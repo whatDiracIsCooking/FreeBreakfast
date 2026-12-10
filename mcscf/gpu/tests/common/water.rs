@@ -1743,3 +1743,562 @@ where
         .collect(),
     })
 }
+
+/// The QD Lagrangian's multipliers, held over a moved point, as
+/// `lagrangian::Tenants::qd_lagrangian` leaves them: Z over the packed
+/// pairs, z every root's in the full layout side by side, z^c (`n_mo²`
+/// column-major), Θ a rotating pair each and ζ every pair r < s.
+pub struct QdMultipliers<'m> {
+    pub z_o: &'m [f64],
+    pub z_c: &'m [f64],
+    pub zc: &'m [f64],
+    pub theta: &'m [f64],
+    pub zeta: &'m [f64],
+}
+
+/// L_QD's terms at a point (`docs/nevpt2_gradient.md`, "The QD functional
+/// and its Lagrangian"): `L = Σ_M ρ_M E_M + Σ_MN W_MN C_MN + Z · g_SA +
+/// Σ_r 2 w_r z_r · (H − E_r) c_r + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr)
+/// ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩`, E[W] its first two.
+#[derive(Clone, Copy, Debug)]
+pub struct QdTerms {
+    pub e_cas: f64,
+    pub e_corr: f64,
+    pub orbital: f64,
+    pub ci: f64,
+    pub pairs: f64,
+    pub phi: f64,
+}
+
+impl QdTerms {
+    /// L, then each term in the doc's order.
+    pub fn all(&self) -> [f64; 7] {
+        let l = self.e_cas + self.e_corr + self.orbital + self.ci + self.pairs + self.phi;
+        [
+            l,
+            self.e_cas,
+            self.e_corr,
+            self.orbital,
+            self.ci,
+            self.pairs,
+            self.phi,
+        ]
+    }
+
+    /// E[W] = Σ_M ρ_M E_M + Σ_MN W_MN C_MN.
+    pub fn energy(&self) -> f64 {
+        self.e_cas + self.e_corr
+    }
+}
+
+/// L_QD's evaluation at a moved point, the multipliers held (#3533; the
+/// QD sibling of [`Moved`]): at orbitals C′ and unit roots c′_r, every term
+/// rebuilt there. h and B over C′ on the host and up; the couplings C_MN by
+/// `qd_adjoint::builders` (each root's own dm3 and f3s, each ordered
+/// pair's transition dm3, ε at γ_SA rebuilt from the roots) and the QD walk
+/// forward, `qd::sc_effective_hamiltonian` or `qd::pc_effective_hamiltonian`
+/// at its floor; the active space at C′ and the Fock by `fock::build` at
+/// γ_SA's RDMs, so g_SA and f^SA = F^I + F^A; and H₀ c′_r by the spare sigma
+/// over C′'s active space, so E_r, each root's CI term and each pair's
+/// ⟨c_s|H|c_r⟩.
+pub struct QdMoved {
+    roots: usize,
+    floor: f64,
+    c: DeviceBuf<f64>,
+    vectors: DeviceBuf<f64>,
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    arrays: DeviceBuf<f64>,
+    scratch: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    integrals: [DeviceBuf<f64>; 4],
+    matrices: [DeviceBuf<f64>; 4],
+    fock_scratch: DeviceBuf<f64>,
+    sigma: DeviceBuf<f64>,
+    host: Option<PinnedBuf<f64>>,
+    host_info: Option<PinnedBuf<i32>>,
+}
+
+impl QdMoved {
+    /// The evaluation's buffers from `budget` at the water's shape over
+    /// `roots` roots, PC's walk at `floor` ([`SA_PC_FLOOR`] at [`Sa`]'s
+    /// points).
+    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>, roots: usize, floor: f64) -> Result<QdMoved> {
+        use fb_mcscf::nevpt2::{pc, qd_adjoint, sc};
+        let f = s.functional();
+        let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
+        let (dim, count) = (s.dim(), s.count());
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let (bd, bp) = f.builders_scratch(dim)?;
+        let (sd, sp) = sc::class_energies_scratch(&f.counts, BATCH)?;
+        let (pd, pp) = pc::class_energies_scratch(&f.counts, BATCH, s.lwork)?;
+        let scratch = [
+            bd,
+            sd,
+            pd,
+            rdm::scratch_len(a, dim),
+            sizing.scratch_len(CiLayout::Full),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let host = [
+            bp,
+            sp,
+            pp,
+            n * m,
+            q * m * m,
+            m * m,
+            roots * dim,
+            count,
+            a.pow(4),
+            sizing.staging_len(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let dev = |len: usize| budget.device(0, len.max(1));
+        Ok(QdMoved {
+            roots,
+            floor,
+            c: dev(n * m),
+            vectors: dev(roots * dim),
+            h_mo: dev(m * m),
+            b_mo: dev(q * m * m),
+            arrays: dev(qd_adjoint::arrays_len(&f, roots).0),
+            scratch: dev(scratch),
+            info: budget.device::<i32>(0, 1),
+            gamma: dev(a * a),
+            gamma2: dev(a.pow(4)),
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: [m * m, m * m, m * m, count].map(dev),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            sigma: dev(dim),
+            host: Some(budget.pinned(0, host)),
+            host_info: Some(budget.pinned::<i32>(0, 1)),
+        })
+    }
+
+    /// C′ and the roots up, and h and B over C′ on the host and up.
+    fn upload<E>(
+        &mut self,
+        s: &Shared<E>,
+        held: &mut Held<'_>,
+        b_rows: &[f64],
+        c: &[f64],
+        roots: &[f64],
+    ) -> Status {
+        let (n, m) = (s.dims.n_ao, s.water.n_mo);
+        let host_h = host_h_mo(n, &s.water.h, c, m);
+        let host_b = host_b_mo(&s.dims, &s.basis, b_rows, c, m);
+        let mut end = self.host.take().expect("the host end is home");
+        for (host, device) in [
+            (c, &mut self.c),
+            (roots, &mut self.vectors),
+            (&host_h[..], &mut self.h_mo),
+            (&host_b[..], &mut self.b_mo),
+        ] {
+            end[..host.len()].copy_from_slice(host);
+            end = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), end)?
+                .sync()?;
+        }
+        self.host = Some(end);
+        Ok(())
+    }
+
+    /// The active space at the uploaded C′ into `self.integrals`, and the
+    /// Fock there at `self.gamma` and `self.gamma2`: E_core, the energy and
+    /// the orbital gradient, F^I and F^A on the host.
+    #[allow(clippy::type_complexity, reason = "the Fock's three host reads")]
+    fn fock<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+    ) -> Result<(f64, Vec<f64>, Vec<f64>, Vec<f64>)> {
+        let w = &s.water;
+        let (n, m, a, nc) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core);
+        let count = s.count();
+        let [h_eff, eri, ppaa, papa] = &mut self.integrals;
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a * a),
+            eri: part_mut(eri, 0, a.pow(4)),
+            ppaa: part_mut(ppaa, 0, m * m * a * a),
+            papa: part_mut(papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (p.h_ao, part(&self.c, 0, n * m), m),
+            (nc, a),
+            w.e_nuc,
+            (&mut *p.work, &mut *p.slab),
+            &mut into,
+        )?;
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let end = self.host.take().expect("the host end is home");
+        let (_, end) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (p.h_ao, part(&self.c, 0, n * m), m),
+            (nc, a),
+            (e_core, &into),
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, end),
+            &mut matrices,
+        )?;
+        let (g, end) = read(held, &matrices.gradient, count, end)?;
+        let (f_i, end) = read(held, &matrices.inactive, m * m, end)?;
+        let (f_a, end) = read(held, &matrices.active, m * m, end)?;
+        self.host = Some(end);
+        Ok((e_core, g, f_i, f_a))
+    }
+
+    /// The orbital gradient of `Σ_M mix_M E_M + Σ_{r<s} zeta_sr ⟨c_s|H|c_r⟩`
+    /// at the orbitals `c` and the unit `roots` (host, side by side): g^ρ +
+    /// Σ ζ_sr g^(sr), the CAS part of the Z-vector's b_o, by one
+    /// `fock::build` at Σ_M mix_M γ_M plus each pair's symmetrized
+    /// transition RDMs times ζ (`trans_rdm12`), the core once, as tr W = 1
+    /// takes it.
+    #[allow(clippy::too_many_arguments, reason = "the point, the mix and ζ")]
+    pub fn cas_gradient<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        (c, roots): (&[f64], &[f64]),
+        (mix, zeta): (&[f64], &[f64]),
+    ) -> Result<Vec<f64>> {
+        let a = s.water.n_act;
+        let (dim, nr) = (s.dim(), self.roots);
+        self.upload(s, held, b_rows, c, roots)?;
+        let (mut gamma, mut gamma2) = (vec![0.0; a * a], vec![0.0; a.pow(4)]);
+        let mut add = |held: &mut Held<'_>, this: &mut QdMoved, scale: f64| -> Status {
+            let end = this.host.take().expect("the host end is home");
+            let (g1, end) = read(held, &this.gamma, a * a, end)?;
+            let (g2, end) = read(held, &this.gamma2, a.pow(4), end)?;
+            this.host = Some(end);
+            for (x, y) in gamma.iter_mut().zip(&g1) {
+                *x += scale * y;
+            }
+            for (x, y) in gamma2.iter_mut().zip(&g2) {
+                *x += scale * y;
+            }
+            Ok(())
+        };
+        for (r, &rho) in mix.iter().enumerate() {
+            rdm::rdm12(
+                held.gpu(0),
+                p.sets,
+                CiLayout::Full,
+                &[1.0],
+                &part(&self.vectors, r * dim, dim),
+                &mut part_mut(&mut self.gamma, 0, a * a),
+                &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+                &mut self.scratch,
+            )?;
+            add(held, self, rho)?;
+        }
+        let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s_| (r, s_)));
+        for ((r, s_), &z) in pairs.zip(zeta) {
+            if z == 0.0 {
+                continue;
+            }
+            rdm::trans_rdm12(
+                held.gpu(0),
+                p.sets,
+                CiLayout::Full,
+                &part(&self.vectors, s_ * dim, dim),
+                &part(&self.vectors, r * dim, dim),
+                &mut part_mut(&mut self.gamma, 0, a * a),
+                &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+                &mut self.scratch,
+            )?;
+            add(held, self, z)?;
+        }
+        let mut end = self.host.take().expect("the host end is home");
+        for (host, device) in [
+            (&gamma[..], &mut self.gamma),
+            (&gamma2[..], &mut self.gamma2),
+        ] {
+            end[..host.len()].copy_from_slice(host);
+            end = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), end)?
+                .sync()?;
+        }
+        self.host = Some(end);
+        let (_, g, _, _) = self.fock(s, manager, held, p)?;
+        Ok(g)
+    }
+
+    /// L_QD's terms at the orbitals `c` (`n_ao × n_mo` column-major) and the
+    /// unit `roots` side by side, both on the host, at the symmetric `w`
+    /// (`n²`, `W_MN` at `M + n N`), `mult` the multipliers held, over `p`'s
+    /// strings, weights, AO core Hamiltonian, spare sigma and active-space
+    /// scratch, `b_rows` the manager's B read back whole; and, for PC, the
+    /// cut's dropped modes of each root's eight classes, root after root
+    /// (empty for SC).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the point, its walk, W and the multipliers"
+    )]
+    #[allow(clippy::too_many_lines, reason = "L, term by term")]
+    pub fn lagrangian<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        contraction: Contraction,
+        (c, roots): (&[f64], &[f64]),
+        w: &[f64],
+        mult: &QdMultipliers<'_>,
+    ) -> Result<(QdTerms, Vec<usize>)> {
+        use fb_mcscf::nevpt2::{qd, qd_adjoint};
+        let f = s.functional();
+        let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
+        let (dim, nr) = (s.dim(), self.roots);
+        let weights = p.weights.to_vec();
+        self.upload(s, held, b_rows, c, roots)?;
+
+        // Σ_MN W_MN C_MN over E(h, B, c_1 … c_n), ε at γ_SA rebuilt.
+        let (couplings, dropped) = {
+            let gpu = held.gpu(0);
+            let built = qd_adjoint::builders(
+                gpu,
+                &f,
+                &weights,
+                (part(&self.h_mo, 0, m * m), part(&self.b_mo, 0, q * m * m)),
+                p.sets,
+                &part(&self.vectors, 0, nr * dim),
+                &mut self.arrays,
+                &mut self.host,
+                &mut self.scratch,
+            )?;
+            let blocks = built.blocks();
+            let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
+            match contraction {
+                Contraction::Sc => (
+                    qd::sc_effective_hamiltonian(
+                        gpu,
+                        &f.counts,
+                        &blocks,
+                        &pairs,
+                        &[],
+                        BATCH,
+                        &mut self.host,
+                        &mut self.scratch,
+                    )?
+                    .iter()
+                    .map(|e| e.as_ref().map_or(0.0, |e| e.total))
+                    .collect::<Vec<f64>>(),
+                    Vec::new(),
+                ),
+                Contraction::Pc => {
+                    let got = qd::pc_effective_hamiltonian(
+                        gpu,
+                        &f.counts,
+                        &blocks,
+                        &pairs,
+                        &[],
+                        BATCH,
+                        self.floor,
+                        &mut self.host,
+                        &mut self.host_info,
+                        &mut self.scratch,
+                        &mut self.info,
+                    )?;
+                    let dropped = (0..nr)
+                        .flat_map(|r| {
+                            got[r * nr + r]
+                                .as_ref()
+                                .map(|e| e.classes.iter().map(|c| c.dropped).collect::<Vec<_>>())
+                                .unwrap_or_default()
+                        })
+                        .collect();
+                    (
+                        got.iter()
+                            .map(|e| e.as_ref().map_or(0.0, |e| e.total))
+                            .collect(),
+                        dropped,
+                    )
+                }
+            }
+        };
+        let e_corr: f64 = (0..nr)
+            .flat_map(|i| (0..nr).map(move |j| (i, j)))
+            .map(|(i, j)| w[i + nr * j] * couplings[i * nr + j])
+            .sum();
+
+        // γ_SA, the active space and the Fock at C′: g_SA and f^SA.
+        rdm::rdm12(
+            held.gpu(0),
+            p.sets,
+            CiLayout::Full,
+            &weights,
+            &part(&self.vectors, 0, nr * dim),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut self.scratch,
+        )?;
+        let (e_core, g, f_i, f_a) = self.fock(s, manager, held, p)?;
+        let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
+        let phi: f64 = f_i
+            .iter()
+            .zip(&f_a)
+            .zip(mult.zc)
+            .map(|((i, a), z)| (i + a) * z)
+            .sum();
+
+        // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
+        let end = self.host.take().expect("the host end is home");
+        let (h_eff, end) = read(held, &self.integrals[0], a * a, end)?;
+        let (eri, end) = read(held, &self.integrals[1], a.pow(4), end)?;
+        let mut end = p
+            .spare
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
+            .sync()?;
+        let mut h_c = Vec::with_capacity(nr * dim);
+        for r in 0..nr {
+            p.spare.apply(
+                held.gpu(0),
+                p.sets.0,
+                p.sets.1,
+                CiLayout::Full,
+                &part(&self.vectors, r * dim, dim),
+                &mut part_mut(&mut self.sigma, 0, dim),
+                &mut self.scratch,
+            )?;
+            let (hc, back) = read(held, &self.sigma, dim, end)?;
+            end = back;
+            h_c.extend(hc);
+        }
+        self.host = Some(end);
+        let root = |r: usize| &roots[r * dim..(r + 1) * dim];
+        let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+        let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
+        let e_cas: f64 = (0..nr).map(|r| w[r + nr * r] * energies[r]).sum();
+        let ci: f64 = (0..nr)
+            .map(|r| {
+                let z = &mult.z_c[r * dim..(r + 1) * dim];
+                2.0 * weights[r]
+                    * hc(r)
+                        .iter()
+                        .zip(root(r))
+                        .zip(z)
+                        .map(|((h, c), z)| (h - energies[r] * c) * z)
+                        .sum::<f64>()
+            })
+            .sum();
+        let mut pairs = 0.0;
+        let mut rotating = fb_mcscf::zvector::rotating_pairs(&weights);
+        let mut theta = mult.theta.iter();
+        let mut k = 0;
+        for r in 0..nr {
+            for s_ in r + 1..nr {
+                let mut coefficient = mult.zeta[k];
+                if rotating.next() == Some(true) {
+                    let t = theta.next().expect("a Θ a rotating pair");
+                    coefficient += 2.0 * (weights[r] - weights[s_]) * t;
+                }
+                pairs += coefficient * dot(root(s_), hc(r));
+                k += 1;
+            }
+        }
+        Ok((
+            QdTerms {
+                e_cas,
+                e_corr,
+                orbital,
+                ci,
+                pairs,
+                phi,
+            },
+            dropped,
+        ))
+    }
+}
+
+/// PC's floor at [`Sa`]'s points, of S's largest eigenvalue: 2e-2, not
+/// [`PC_FLOOR`]. Over the five roots' (SA2's two, SA3's three) eight
+/// classes S's spectra together are dense from 1e-7 to 1e-1: at every floor
+/// scanned from 1e-7 to 1e-1 some class's largest dropped mode or smallest
+/// kept one is within 1.3× of it, but at 2e-2, where the nearest are
+/// 1.9× under it and 2.7× over it. At 1e-5 root 2 of SA3 drops a Sir mode
+/// at 0.94 of the floor and keeps one at 1.09, and a step of 2⁻¹¹ along its
+/// CI lifts the first over it. So no floor here is an order clear of the
+/// next mode, and the counts' constancy over every stencil, which the
+/// stationarity's generator asserts, is what holds it (#3533). A
+/// stationarity check differentiates the functional at its floor, so any
+/// floor the counts hold still at serves.
+pub const SA_PC_FLOOR: f64 = 2e-2;
+
+/// [`qd_walk`] at PC's `floor` in place of [`PC_FLOOR`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "qd_adjoint's walk, PC's ends and the floor"
+)]
+pub fn qd_walk_at<H>(
+    floor: f64,
+    contraction: Contraction,
+    gpu: &GpuResources,
+    f: &Functional,
+    w: &[f64],
+    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
+    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    host: &mut Option<H>,
+    scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<()>
+where
+    H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+{
+    let (blocks, pairs) = (qd.blocks(), qd.pairs());
+    match contraction {
+        Contraction::Sc => {
+            fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+                gpu, &f.counts, &blocks, &pairs, w, BATCH, bars, lambda, handoff, host, scratch,
+            )?;
+        }
+        Contraction::Pc => {
+            fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+                gpu,
+                &f.counts,
+                &blocks,
+                &pairs,
+                w,
+                BATCH,
+                floor,
+                bars,
+                lambda,
+                handoff,
+                (host, host_info),
+                scratch,
+                info,
+            )?;
+        }
+    }
+    Ok(())
+}
