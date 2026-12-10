@@ -408,15 +408,25 @@ class _Recorder:
     MetricsError = metrics.MetricsError
     COVERAGE_SCHEMA = metrics.COVERAGE_SCHEMA
 
-    def __init__(self) -> None:
-        self.records: list[dict] = []
-
     def host_name(self, _override: str) -> str:
         return "box"
+
+    BADGE_BRANCH = metrics.BADGE_BRANCH
+
+    def __init__(self, push_fails: bool = False) -> None:
+        self.records: list[dict] = []
+        self.badges: list[dict] = []
+        self.push_fails = push_fails
 
     def append_coverage(self, record: dict, repo: Path, worktree: Path):
         self.records.append(record)
         return "c" * 40, worktree / "coverage" / "2026-12.jsonl"
+
+    def publish_badge(self, record: dict, repo: Path) -> str:
+        if self.push_fails:
+            raise metrics.MetricsError("git push: no route")
+        self.badges.append(record)
+        return "b" * 40
 
 
 def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
@@ -458,6 +468,34 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
     assert record["lines"] == {"count": 20, "covered": 19}
     assert record["excluded_lines"] == _line_patterns()
     assert record["commit"] == _SHA and record["result"] == "pass"
+    # The README's badge is the recorded run's.
+    assert recorder.badges == [record]
+
+
+def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    good = gates.CoverageRun(
+        0, ["fb-core-gpu"], {"fb-core": {"count": 20, "covered": 19}}, [], None
+    )
+    monkeypatch.setattr(gates, "coverage_run", lambda *a: good)
+    monkeypatch.setattr(gates, "load_metrics", lambda: _Recorder(push_fails=True))
+    monkeypatch.setattr(gates, "_git", lambda *a: _SHA)
+    cfg = {
+        "GPU_HIP_PRESETS": "hip",
+        "METRICS_HOST": "",
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "m",
+    }
+    floors = tmp_path / "floor.toml"
+    floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-core = { floor = 95.0 }\n")
+    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
+    rc, field, under = gates.nightly_coverage(
+        "nightly", cfg, "default", "8", tmp_path / "n.log", 0
+    )
+    assert (rc, under) == (0, [])
+    assert field.endswith(f"coverage-metrics={'c' * 12}")
+    assert "badge not published: git push: no route" in capsys.readouterr().err
 
 
 # --- the record -------------------------------------------------------------------

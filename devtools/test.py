@@ -2252,6 +2252,16 @@ def nightly_coverage(
         f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
         log=log,
     )
+    # The README's badge. Cosmetic, so a push that fails is said and the
+    # night goes on.
+    try:
+        badge = metrics.publish_badge(record, REPO_ROOT)
+        say(
+            f"{tag}: coverage: badge -> {metrics.BADGE_BRANCH} @ {badge[:12]}",
+            log=log,
+        )
+    except metrics.MetricsError as e:
+        say(f"{tag}: coverage: badge not published: {e}", err=True, log=log)
     return rc, field + f"  coverage-metrics={sha[:12]}", under
 
 
