@@ -14,6 +14,9 @@
 //!   eight classes and their total, each walked over its slabs in batches,
 //!   a given width or the widest its scratch holds, and finished on the
 //!   host as PySCF's `_norm_to_energy`.
+//! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every
+//!   class over n states' pair inputs, the diagonal SC's own classes and
+//!   each transition entry's norms walked as SC's.
 //! - **Partially contracted NEVPT2** ([`pc`]): a class's metric and Dyall
 //!   block solved once into the eigenbasis of the one over the other's
 //!   kept range, then walked over its slabs as SC's, each tuple finished
@@ -26,4 +29,5 @@
 pub mod integrals;
 pub mod intermediates;
 pub mod pc;
+pub mod qd;
 pub mod sc;
