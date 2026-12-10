@@ -34,15 +34,19 @@
 //!   K z's orbital part, at the average's RDMs: `derivative`'s
 //!   [`fock_rotated`](derivative::Tenants::fock_rotated), then `exy`'s and
 //!   `hessian_explicit`'s `rotated`, handed out as their
-//!   [`Connection`] and [`Pieces`].
+//!   [`Connection`] and [`Pieces`]. With a base, root I's and z_c's
+//!   `(γ_I + γ_T, Γ_I + Γ_T)`, the explicit pieces are the root's one
+//!   explicit pass: `rotated`'s two passes with root I's and z's densities
+//!   folded in, no `hessian_explicit::Tenants::build` beside them.
 //! - **z_c's** ([`Tenants::z_c`]) is E_xy at the transition RDMs
 //!   `Σ_r w_r (⟨dc_r|E|c_r⟩ + ⟨c_r|E|dc_r⟩)`, `dc_r = d_r + Σ_s Θ_sr c_s`
 //!   with no core weight, and at F^\[x\] there. Both are formed by exact
 //!   polarization, half the difference of `rdm12` and of `derivative`'s
 //!   F^\[x\] at `c_r + dc_r` and `c_r − dc_r`, and handed out as densities
-//!   ([`Transition`]): the step's one explicit pass takes them beside root
-//!   I's, at `(γ_I + γ_T, Γ_I + Γ_T)` and `F^[x]_I + F^[x]_T`, the core
-//!   once.
+//!   ([`Transition`]): the step's one explicit pass, [`Tenants::z_o`]'s
+//!   with its base, takes them beside root I's at `(γ_I + γ_T, Γ_I +
+//!   Γ_T)`, and its connection `F^[x]_I + F^[x]_T`, the core once. So the
+//!   step calls `z_c` first.
 //!
 //! The host's one-electron, overlap and metric terms are the caller's.
 //!
@@ -56,10 +60,9 @@
 //! question for L_xλ's two manager calls, the operator's transform and the
 //! walk's derivative transform, both over `(n_mo, n_mo)`. L_xy's z part
 //! adds none of its own: its calls are its parts', at `derivative`'s,
-//! `exy`'s and `hessian_explicit`'s `least` and the Lagrangian gradient's
-//! ([`gradient::lagrangian_least`](crate::gradient::lagrangian_least) at
-//! `(n_occ, n_mo)`, the rotated explicit pass's shapes), which a plan that
-//! holds the step declares for them.
+//! `exy`'s and [`hessian_explicit::rotated_least`] (the rotated explicit
+//! pass's shapes, the Lagrangian gradient's, and its base's second pair of
+//! sides), which a plan that holds the step declares for them.
 //!
 //! | C++ (`cpp-final:src/hessian/df_sacasscf_z.cpp`) | Rust |
 //! |---|---|
@@ -557,9 +560,13 @@ impl Tenants<'_> {
     /// [`hessian_explicit::Tenants::rotated`] take it, each laid out with
     /// its rotation for these orbitals and every atom; `(s_x, h_x)` are
     /// every coordinate's first derivatives of S and h, `(metric, m1)` the
-    /// fit's metric and its derivative on gpu0. The manager is made at a
-    /// least holding the three calls'; its passes are over every GPU with
-    /// the GPU guards and the manager's in `held`, the rest on gpu0's
+    /// fit's metric and its derivative on gpu0. `base` is
+    /// [`hessian_explicit::Tenants::rotated`]'s, on the host: at a state
+    /// average's root I, `(γ_I + γ_T, Γ_I + Γ_T)` with [`Self::z_c`]'s
+    /// transition RDMs, and the explicit pieces are then the root's whole
+    /// explicit pass at those densities and along K. The manager is made
+    /// at a least holding the three calls'; its passes are over every GPU
+    /// with the GPU guards and the manager's in `held`, the rest on gpu0's
     /// stream and the host. The host's one-electron, overlap and metric
     /// terms at the pieces' D^AO, W and W_PQ are the caller's.
     ///
@@ -587,7 +594,7 @@ impl Tenants<'_> {
     )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the three parts, the integrals, the fit, the point, z and where the pieces go"
+        reason = "the manager's passes, the three parts, the integrals, the fit, the point, z, the base and where the pieces go"
     )]
     #[track_caller]
     pub fn z_o(
@@ -604,6 +611,7 @@ impl Tenants<'_> {
         (metric, m1): (Part<'_, f64>, Part<'_, f64>),
         point: &Point<'_>,
         z: &[f64],
+        base: Option<(&[f64], &[f64])>,
         (into_connection, into_explicit): (Connection<'_>, Pieces<'_>),
     ) -> Status {
         let Shape {
@@ -681,6 +689,7 @@ impl Tenants<'_> {
             (point.c, m),
             (nc, a),
             (gamma, gamma2),
+            base,
             (metric, m1),
             k,
             (&mut h_store[..q * o * m], &mut h_partner[..q * o * m]),
