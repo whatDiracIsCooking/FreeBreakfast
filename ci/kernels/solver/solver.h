@@ -13,7 +13,12 @@
  * orbitals. A beta list is read by position, as fb_ci::strings lays it out:
  * the N diagonal links over the occupied orbitals ascending, then for the
  * k-th occupied q each of the n - N empty p ascending, at N + k (n - N) + the
- * rank of p among the empty ones. */
+ * rank of p among the empty ones.
+ *
+ * Over a restricted space (docs/rasscf.md, "The space"), a launch takes an
+ * fb_ci_space as the sigma's do: its rows and the vector it reads are both
+ * over the space itself, since S^2 leaves every orbital's occupation and so
+ * maps the space into itself. A NULL space is the plain layout. */
 #pragma once
 
 #include <stdbool.h>
@@ -23,6 +28,9 @@
 #include "common.h"
 
 #include "fb_launch.h"
+
+/* fb_ci_space, a restricted space's tables. */
+#include "sigma/sigma.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,17 +47,23 @@ extern "C" {
 /// triangle reads its mirror. The tables are as fb_ci_gather_d's; every
 /// pointer is a device pointer, and y overlaps none of the others.
 ///
+/// With a space, each vector is row_dimension doubles over its blocks, the
+/// rows are its row_pairs', a link's target is read through its read tables,
+/// which are the same space's, and a target it does not hold is skipped.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n, an
-/// n_alpha or n_beta, or a layout as fb_ci_gather_d refuses, a negative
-/// alpha_per, beta_per or k, k vectors past 2^31 - 1 rows, or a null pointer;
-/// nothing for k zero; otherwise the launch's status. A link outside its set,
+/// n_alpha or n_beta, a layout or a space as fb_ci_gather_d refuses, a space
+/// whose read_dimension is not its row_dimension, a negative alpha_per,
+/// beta_per or k, k vectors past 2^31 - 1 rows, or a null pointer but space;
+/// nothing for no rows; otherwise the launch's status. A link outside its set,
 /// the orbitals or its list is skipped. Launch errors only: a fault inside the
 /// kernel surfaces at the next synchronization.
 fb_launch_status fb_ci_spin_square(wwr_stream stream, bool symmetric, int32_t n, int32_t n_alpha,
                                    int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
                                    const uint64_t *beta_strings, const uint64_t *beta_links,
-                                   int32_t beta_per, double constant, double shift, double scale,
-                                   bool accumulate, int32_t k, const double *x, double *y);
+                                   int32_t beta_per, const fb_ci_space *space, double constant,
+                                   double shift, double scale, bool accumulate, int32_t k,
+                                   const double *x, double *y);
 
 /// shifted = diagonal + scale (diag(S^2) - shift) for every row of a vector,
 /// on stream, in doubles: diag(S^2) of determinant (a, b) is constant less
@@ -59,14 +73,19 @@ fb_launch_status fb_ci_spin_square(wwr_stream stream, bool symmetric, int32_t n,
 /// the two sets' bit patterns by address. Every pointer is a device pointer,
 /// and shifted overlaps neither of the others.
 ///
+/// With a space, the rows are its row_pairs', and diagonal and shifted are
+/// both row_dimension doubles, fb_ci_diagonal's over the same space; its read
+/// tables are not read.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n, an
-/// n_alpha or n_beta, or a layout as fb_ci_gather_d refuses, rows past
-/// 2^31 - 1, or a null pointer; otherwise the launch's status. Launch errors
-/// only.
+/// n_alpha or n_beta, a layout or a space as fb_ci_gather_d refuses, rows past
+/// 2^31 - 1, or a null pointer but space; nothing for no rows; otherwise the
+/// launch's status. Launch errors only.
 fb_launch_status fb_ci_spin_diagonal(wwr_stream stream, bool symmetric, int32_t n, int32_t n_alpha,
                                      int32_t n_beta, const uint64_t *strings_alpha,
-                                     const uint64_t *strings_beta, double constant, double shift,
-                                     double scale, const double *diagonal, double *shifted);
+                                     const uint64_t *strings_beta, const fb_ci_space *space,
+                                     double constant, double shift, double scale,
+                                     const double *diagonal, double *shifted);
 
 /// The preconditioner of the n elements of shifted, on stream, in doubles:
 /// out_i = 1 / max(shifted_i - shift, floor), shift at or under every

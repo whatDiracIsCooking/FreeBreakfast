@@ -25,6 +25,16 @@
 //! vectors about half as long, quintets the nearest spin the penalty lifts.
 //! The roots come out in the full layout either way.
 //!
+//! **Over a restricted space** (`docs/rasscf.md`, "The CI") the solve is
+//! the same over the space's dimension, in the full layout alone: the
+//! layout of its class-pair blocks, which [`SigmaSpans::restricted`] says
+//! the sigma is over, and from which [`Solver::new`] takes it. S² moves
+//! spins between the two strings and leaves every orbital's occupation, so
+//! it maps the space into itself: its gather reads the space's own
+//! elements through the α copy's tables, with no extended rows, and the
+//! penalized diagonal is the space's diag(H). A space of one block over
+//! two one-class sets is a CAS, its path and its numbers unchanged.
+//!
 //! **The Davidson** is [`fb_recipes::davidson`]'s, k = `min(length,
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
@@ -132,6 +142,9 @@ struct Shape {
     dim: usize,
     /// The α set's strings, the symmetric layout's m.
     strings: usize,
+    /// Whether the vectors are over a restricted space of more than one
+    /// block, its tables the α copy's.
+    restricted: bool,
     /// S²'s constant, `S_z (S_z + 1) + N_β`.
     constant: f64,
     /// S(S+1).
@@ -165,7 +178,10 @@ impl Solver {
     /// start (the symmetric layout's), S² X and its dots with X, the
     /// sigma's scratch ([`SigmaSpans::scratch_len`]) and the Davidson's own
     /// ([`Davidson::new`], `lwork` its `syevd` query); pinned, the
-    /// diagonal's and the dots' host ends.
+    /// diagonal's and the dots' host ends. Over a restricted space, which
+    /// `sigma` is over when made by [`SigmaSpans::restricted`] from sets of
+    /// more than one class, the solve is over the space's dimension in the
+    /// full layout, whatever the sector.
     ///
     /// # Errors
     /// `InvalidConfig` for two sets over different orbital counts, or
@@ -186,7 +202,10 @@ impl Solver {
             )));
         }
         let (na, nb) = (alpha.n_electrons(), beta.n_electrons());
-        let layout = match na == nb {
+        // Sets of one class each make a CAS's sigma, or a space of one
+        // block over them, the plain layout (`SigmaSpans::restricted`).
+        let restricted = alpha.classes().len() > 1 || beta.classes().len() > 1;
+        let layout = match na == nb && !restricted {
             true => Layout::Symmetric,
             false => Layout::Full,
         };
@@ -206,6 +225,7 @@ impl Solver {
             length,
             dim: sigma.dim(Layout::Full),
             strings: alpha.count(),
+            restricted,
             constant: 0.25 * two_sz * (two_sz + 2.0) + nb as f64,
             target: 0.25 * two_s * (two_s + 2.0),
         };
@@ -287,6 +307,14 @@ impl Solving<'_> {
             && start.as_ref().is_none_or(|s| s.len() == self.shape.dim * self.shape.roots),
         "vectors holds the roots, and a start is the roots' block"
     )]
+    #[debug_requires(
+        eq!(sigma.dim(Layout::Full), self.shape.dim),
+        "the sigma this solver was laid out for"
+    )]
+    #[debug_requires(
+        !self.shape.restricted || alpha.dimensions().is_some_and(|d| d[0] == self.shape.dim),
+        "over a restricted space, alpha carries its tables"
+    )]
     #[allow(
         clippy::too_many_lines,
         reason = "the diagonal, the Davidson and the roots, turn for turn"
@@ -325,7 +353,7 @@ impl Solving<'_> {
             gpu,
             shape.n,
             (alpha, beta),
-            symmetric,
+            (symmetric, shape.restricted),
             (shape.constant, shape.target, PENALTY),
             &*diagonal,
             shifted,
@@ -381,7 +409,7 @@ impl Solving<'_> {
                 gpu,
                 n,
                 (alpha, beta),
-                symmetric,
+                (symmetric, shape.restricted),
                 (shape.constant, shape.target, PENALTY),
                 true,
                 input.len() / length,
@@ -412,7 +440,7 @@ impl Solving<'_> {
             gpu,
             n,
             (alpha, beta),
-            symmetric,
+            (symmetric, shape.restricted),
             (shape.constant, 0.0, 1.0),
             false,
             r,
@@ -483,7 +511,7 @@ impl Solving<'_> {
             gpu,
             shape.n,
             (alpha, beta),
-            shape.layout == Layout::Symmetric,
+            (shape.layout == Layout::Symmetric, shape.restricted),
             (shape.constant, 0.0, 1.0),
             false,
             x.len() / shape.length,
