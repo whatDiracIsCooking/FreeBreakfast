@@ -1,0 +1,28 @@
+{
+  "cases": {
+    "h2o_skew_631g": {
+      "difference": [
+        [
+          -2.995527283065395
+        ],
+        [
+          -1.3857140590448107
+        ]
+      ],
+      "value": [
+        -49.229330140843565
+      ]
+    }
+  },
+  "directions": [
+    33161,
+    33162
+  ],
+  "h": 0.005,
+  "provenance": {
+    "card": "NVIDIA RTX A6000",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test gradient_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "revision": "e612409c84d4"
+  },
+  "seed": 3316
+}
