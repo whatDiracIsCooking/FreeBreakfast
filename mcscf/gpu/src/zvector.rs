@@ -88,8 +88,9 @@
 //! 4. **Dynamic weights** ([`Dynamic`]): the operator is `A + G W′ Gᵀ`
 //!    and λ by Woodbury from the fixed-weight λ₀ above and the roots'
 //!    z_r = −Y_r = −A⁻¹ g_r the caller has: `(1 + M W′) β = Gᵀ λ₀`,
-//!    `M = GᵀY`, by an LU on the host a column (a pivot at or under 1e-12
-//!    of the largest is `Numerical`, naming β), and `λ = λ₀ + Z W′ β`.
+//!    `M = GᵀY`, by an LU on the host a column
+//!    (`crate::dynamic_response::woodbury`: a pivot at or under 1e-12 of
+//!    the largest is `Numerical`, naming β), and `λ = λ₀ + Z W′ β`.
 //! 5. **The unreduced equations**, one coupled product at λ a batch (plus
 //!    `G W′ Gᵀ λ_o` with dynamic weights): each column's residual over
 //!    every row, the solve's coordinates, back in [`Lambda`]; above 1e-6
@@ -126,7 +127,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
-use crate::dynamic_response::lu_solve;
+use crate::dynamic_response::woodbury;
 use crate::dynamic_weights::DynamicWeights;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::{OP_N, OP_T, home};
@@ -980,24 +981,14 @@ impl BlockTenants<'_> {
                 gl[..r * kb].copy_from_slice(&host[..r * kb]);
                 m.copy_from_slice(&host[r * k..][..r * r]);
                 *h_io = Some(host);
+                woodbury(
+                    (&*m, &*w_prime),
+                    d.weights.0.beta(),
+                    &gl[..r * kb],
+                    (&mut *lu, &mut *x),
+                    &mut c[..r * kb],
+                )?;
                 for j in 0..kb {
-                    for (at, a) in lu.iter_mut().enumerate() {
-                        let (row, col) = (at % r, at / r);
-                        let mw: f64 = (0..r).map(|q| m[row + r * q] * w_prime[q + r * col]).sum();
-                        *a = f64::from(u8::from(row == col)) + mw;
-                    }
-                    x.copy_from_slice(&gl[j * r..][..r]);
-                    if !lu_solve(lu, x, r) {
-                        return Err(Error::numerical(format!(
-                            "mcscf: the CP-CASSCF's 1 + M W′ is singular at \
-                             dynamic_weights_beta = {:e}: the weights' fixed point is not \
-                             isolated",
-                            d.weights.0.beta()
-                        )));
-                    }
-                    for row in 0..r {
-                        c[j * r + row] = (0..r).map(|q| w_prime[row + r * q] * x[q]).sum();
-                    }
                     let all = r * (r - 1) / 2;
                     for (place, (pair, _, _)) in rotations(weights).enumerate() {
                         theta[j * p + place] += (0..r)

@@ -341,6 +341,54 @@ fn correct(dots: &[f64], weights: DynamicWeights, energies: &[f64]) -> Result<Ve
         .collect())
 }
 
+/// The CP-CASSCF block solve's Woodbury step
+/// (`docs/casscf_hessian.md`, "Dynamic weights"), on the host: for each
+/// R-row column g of `rhs` (Gᵀ λ₀'s), b from `(1 + M W′) b = g`,
+/// `(M W′)_rt = Σ_q M_rq W′_qt` over the column-major R × R `m` and
+/// `w_prime`, and `W′ b` into the same column of `into`; `lu` and `x` its
+/// R × R and R of work. `beta` is the weights' β, which a refusal names.
+///
+/// # Errors
+/// `Numerical` naming β for a singular `1 + M W′` (a pivot of its LU at or
+/// under 1e-12 of its largest element): the weights' fixed point is not
+/// isolated.
+#[debug_requires(
+    eq!(m.len(), x.len() * x.len())
+        && eq!(w_prime.len(), m.len())
+        && eq!(lu.len(), m.len())
+        && eq!(rhs.len() % x.len(), 0)
+        && eq!(into.len(), rhs.len()),
+    "M, W′ and the LU are R × R, and rhs and into R-row columns"
+)]
+pub(crate) fn woodbury(
+    (m, w_prime): (&[f64], &[f64]),
+    beta: f64,
+    rhs: &[f64],
+    (lu, x): (&mut [f64], &mut [f64]),
+    into: &mut [f64],
+) -> Result<()> {
+    let r = x.len();
+    for (g, c) in rhs.chunks_exact(r).zip(into.chunks_exact_mut(r)) {
+        for (at, a) in lu.iter_mut().enumerate() {
+            let (row, col) = (at % r, at / r);
+            let mw: f64 = (0..r).map(|q| m[row + r * q] * w_prime[q + r * col]).sum();
+            *a = f64::from(u8::from(row == col)) + mw;
+        }
+        x.copy_from_slice(g);
+        if !lu_solve(lu, x, r) {
+            return Err(Error::numerical(format!(
+                "mcscf: the CP-CASSCF's 1 + M W′ is singular at \
+                 dynamic_weights_beta = {beta:e}: the weights' fixed point is not \
+                 isolated"
+            )));
+        }
+        for (row, c) in c.iter_mut().enumerate() {
+            *c = (0..r).map(|q| w_prime[row + r * q] * x[q]).sum();
+        }
+    }
+    Ok(())
+}
+
 /// x ← A⁻¹ x for the `n × n` column-major `a`, by Gaussian elimination
 /// with partial pivoting, `a` overwritten; false when a pivot is at or
 /// under [`SINGULAR`] of A's largest element.
@@ -380,7 +428,7 @@ pub(crate) fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{correct, lu_solve};
+    use super::{correct, lu_solve, woodbury};
     use crate::dynamic_weights::DynamicWeights;
     use fb_core::error_handling::ErrorKind;
 
@@ -417,5 +465,43 @@ mod tests {
         assert!(e.message.contains("dynamic_weights_beta = 3e0"), "{e}");
         let u = correct(&[0.3, 0.1, 0.1, 0.2, 1.0, -0.5], weights, &energies).unwrap();
         assert!(u.iter().sum::<f64>().abs() <= 1e-15, "{u:?}");
+    }
+
+    /// The CP solve's singular 1 + M W′ is refused as `Numerical`, naming
+    /// β, by the rank-one construction above (M = −1 / (2c)); a regular
+    /// one's W′ b meets the system, column by column, and sums to 0.
+    #[test]
+    fn the_cp_solves_singular_system_is_refused_naming_beta() {
+        let weights = DynamicWeights::new(3.0).unwrap();
+        let w = weights.jacobian(&[-1.2, -1.0]);
+        let half = 1.0 / (2.0 * w[0]);
+        let (mut lu, mut x, mut into) = ([0.0; 4], [0.0; 2], [0.0; 4]);
+        let rhs = [1.0, 0.0, 0.3, -0.7];
+        let e = woodbury(
+            (&[-half, 0.0, 0.0, -half], &w),
+            weights.beta(),
+            &rhs,
+            (&mut lu, &mut x),
+            &mut into,
+        )
+        .expect_err("refused");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.message.contains("1 + M W′ is singular"), "{e}");
+        assert!(e.message.contains("dynamic_weights_beta = 3e0"), "{e}");
+
+        let m = [0.4, -0.1, 0.2, 0.3];
+        woodbury((&m, &w), weights.beta(), &rhs, (&mut lu, &mut x), &mut into).unwrap();
+        // c = W′ b with b = g − M c from the system, so c + W′ M c = W′ g.
+        for (g, c) in rhs.as_chunks::<2>().0.iter().zip(into.as_chunks::<2>().0) {
+            assert!((c[0] + c[1]).abs() <= 1e-15, "{c:?}");
+            let m_c: Vec<f64> = (0..2)
+                .map(|row| (0..2).map(|q| m[row + 2 * q] * c[q]).sum())
+                .collect();
+            for row in 0..2 {
+                let w_g: f64 = (0..2).map(|q| w[row + 2 * q] * g[q]).sum();
+                let w_mc: f64 = (0..2).map(|q| w[row + 2 * q] * m_c[q]).sum();
+                assert!((c[row] + w_mc - w_g).abs() <= 1e-13, "{c:?}");
+            }
+        }
     }
 }
