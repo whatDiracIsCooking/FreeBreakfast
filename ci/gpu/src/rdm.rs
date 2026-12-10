@@ -67,12 +67,16 @@
 //! ([`rdm3_scratch_len`]); [`trans_rdm3`] is the transition dm1, dm2 and
 //! dm3 between two vectors from the same gather; [`rdm3_adjoint`] is
 //! [`rdm3`] run backwards, from bars on dm3, f3ca and f3ac onto the vector's
-//! and `(tu|vw)`'s. Their own conventions are in their own docs.
+//! and `(tu|vw)`'s, and [`trans_rdm3_adjoint`] [`trans_rdm3`]'s dm3 run
+//! backwards onto the bra's and the ket's apart. Their own conventions are
+//! in their own docs.
 
 #![forbid(unsafe_code)]
 
 mod rdm3;
-pub use rdm3::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3};
+pub use rdm3::{
+    rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint,
+};
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;

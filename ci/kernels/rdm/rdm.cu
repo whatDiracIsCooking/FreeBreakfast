@@ -505,7 +505,9 @@ __global__ void __launch_bounds__(kFourWarps)
 // <M| E_pq |J> = s, R's element [pq, M]; and it is also <J| E_qp |M> = s, so
 // two links in a row, J to M by (p, q) and M to K by (p', q'), are
 // <J| E_qp E_q'p' |K> = s s', L2's element [(q, p, q', p'), K]. Only the K in
-// the tile add, so every tile walks every J and nothing is atomic.
+// the tile add, so every tile walks every J and nothing is atomic. Between
+// two vectors R's bar goes onto the ket's and L2's onto the bra's, one
+// launch each with the other bar null.
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_gather_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                                const uint64_t *const alpha_links, const int32_t alpha_per,
@@ -536,71 +538,75 @@ __global__ void __launch_bounds__(kFourWarps)
   const uint64_t *const b = beta_links + (static_cast<size_t>(jb) * beta_per);
   double acc = 0.0;
 
-  // R: one link of J, to K.
-  for (int32_t e = 0; e < alpha_per; ++e) {
-    const uint64_t l = a[e];
-    if (link_inside(l, n_alpha, n)) {
-      if (const int64_t k = column(link_target(l), jb); k >= 0) {
-        acc += sign(l) * r_bar[(pair(l) * ld) + k];
+  // R: one link of J, to K. A null r_bar adds nothing.
+  if (r_bar != nullptr) {
+    for (int32_t e = 0; e < alpha_per; ++e) {
+      const uint64_t l = a[e];
+      if (link_inside(l, n_alpha, n)) {
+        if (const int64_t k = column(link_target(l), jb); k >= 0) {
+          acc += sign(l) * r_bar[(pair(l) * ld) + k];
+        }
       }
     }
-  }
-  for (int32_t e = 0; e < beta_per; ++e) {
-    const uint64_t l = b[e];
-    if (link_inside(l, n_beta, n)) {
-      if (const int64_t k = column(ja, link_target(l)); k >= 0) {
-        acc += sign(l) * r_bar[(pair(l) * ld) + k];
+    for (int32_t e = 0; e < beta_per; ++e) {
+      const uint64_t l = b[e];
+      if (link_inside(l, n_beta, n)) {
+        if (const int64_t k = column(ja, link_target(l)); k >= 0) {
+          acc += sign(l) * r_bar[(pair(l) * ld) + k];
+        }
       }
     }
   }
 
-  // L2: J to M by l, then M to K by o.
-  for (int32_t e = 0; e < alpha_per; ++e) {
-    const uint64_t l = a[e];
-    if (!link_inside(l, n_alpha, n)) {
-      continue;
-    }
-    const int64_t pq = reversed(l) * nn;
-    const uint32_t ma = link_target(l);
-    const uint64_t *const m = alpha_links + (static_cast<size_t>(ma) * alpha_per);
-    for (int32_t f = 0; f < alpha_per; ++f) {
-      const uint64_t o = m[f];
-      if (link_inside(o, n_alpha, n)) {
-        if (const int64_t k = column(link_target(o), jb); k >= 0) {
-          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+  // L2: J to M by l, then M to K by o. A null l2_bar adds nothing.
+  if (l2_bar != nullptr) {
+    for (int32_t e = 0; e < alpha_per; ++e) {
+      const uint64_t l = a[e];
+      if (!link_inside(l, n_alpha, n)) {
+        continue;
+      }
+      const int64_t pq = reversed(l) * nn;
+      const uint32_t ma = link_target(l);
+      const uint64_t *const m = alpha_links + (static_cast<size_t>(ma) * alpha_per);
+      for (int32_t f = 0; f < alpha_per; ++f) {
+        const uint64_t o = m[f];
+        if (link_inside(o, n_alpha, n)) {
+          if (const int64_t k = column(link_target(o), jb); k >= 0) {
+            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+          }
+        }
+      }
+      for (int32_t f = 0; f < beta_per; ++f) {
+        const uint64_t o = b[f];
+        if (link_inside(o, n_beta, n)) {
+          if (const int64_t k = column(ma, link_target(o)); k >= 0) {
+            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+          }
         }
       }
     }
-    for (int32_t f = 0; f < beta_per; ++f) {
-      const uint64_t o = b[f];
-      if (link_inside(o, n_beta, n)) {
-        if (const int64_t k = column(ma, link_target(o)); k >= 0) {
-          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+    for (int32_t e = 0; e < beta_per; ++e) {
+      const uint64_t l = b[e];
+      if (!link_inside(l, n_beta, n)) {
+        continue;
+      }
+      const int64_t pq = reversed(l) * nn;
+      const uint32_t mb = link_target(l);
+      for (int32_t f = 0; f < alpha_per; ++f) {
+        const uint64_t o = a[f];
+        if (link_inside(o, n_alpha, n)) {
+          if (const int64_t k = column(link_target(o), mb); k >= 0) {
+            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+          }
         }
       }
-    }
-  }
-  for (int32_t e = 0; e < beta_per; ++e) {
-    const uint64_t l = b[e];
-    if (!link_inside(l, n_beta, n)) {
-      continue;
-    }
-    const int64_t pq = reversed(l) * nn;
-    const uint32_t mb = link_target(l);
-    for (int32_t f = 0; f < alpha_per; ++f) {
-      const uint64_t o = a[f];
-      if (link_inside(o, n_alpha, n)) {
-        if (const int64_t k = column(link_target(o), mb); k >= 0) {
-          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
-        }
-      }
-    }
-    const uint64_t *const m = beta_links + (static_cast<size_t>(mb) * beta_per);
-    for (int32_t f = 0; f < beta_per; ++f) {
-      const uint64_t o = m[f];
-      if (link_inside(o, n_beta, n)) {
-        if (const int64_t k = column(ja, link_target(o)); k >= 0) {
-          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+      const uint64_t *const m = beta_links + (static_cast<size_t>(mb) * beta_per);
+      for (int32_t f = 0; f < beta_per; ++f) {
+        const uint64_t o = m[f];
+        if (link_inside(o, n_beta, n)) {
+          if (const int64_t k = column(ja, link_target(o)); k >= 0) {
+            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+          }
         }
       }
     }
@@ -791,10 +797,10 @@ fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const int32_t n, const int32_
   const int64_t n_det = vector_rows(false, n_alpha, n_beta);
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
       begin < 0 || width < 0 || int64_t{begin} + width > n_det || alpha_links == nullptr ||
-      beta_links == nullptr || r_bar == nullptr || l2_bar == nullptr || y == nullptr) {
+      beta_links == nullptr || y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  if (width == 0) {
+  if (width == 0 || (r_bar == nullptr && l2_bar == nullptr)) {
     return FB_LAUNCH_SUCCESS;
   }
   rdm3_gather_adjoint_kernel<<<blocks(n_det), free_breakfast::kFourWarps, 0,

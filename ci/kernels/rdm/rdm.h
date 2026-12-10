@@ -3,8 +3,8 @@
  * M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
  * one vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
  * 3-RDM: the gather of R and L2 (between a bra and a ket), the
- * consume's copy of (tu|vw), fdm2 and the wedge, and one vector's adjoint
- * of them, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu
+ * consume's copy of (tu|vw), fdm2 and the wedge, and their adjoints, of
+ * one vector and between two, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu
  * defines them, fb_ci.h includes this, and devtools/rust-bindings.py reads
  * it into fb-ci. Plain C: no templates, no vendor types.
  *
@@ -169,13 +169,15 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
                                         const double *fdm2_ca_bar, const double *fdm2_ac_bar,
                                         const double *consume_bar, double *eri_bar);
 
-/// One vector's fb_ci_rdm3_gather transposed, on stream, in doubles: from
-/// r_bar (n^2 x width) and l2_bar (n^4 x width), the bars on the R and L2 of
+/// fb_ci_rdm3_gather transposed, on stream, in doubles: from r_bar
+/// (n^2 x width) and l2_bar (n^4 x width), the bars on the R and L2 of
 /// determinants begin to begin + width - 1 in the gather's layout, added into
 /// y, n_alpha n_beta doubles: for every determinant J, y(J) gains the sums
 /// over the tile's K of r_bar[tu, K] <K| E_tu |J> and of l2_bar[pqrs, K]
 /// <J| E_pq E_rs |K>, by J's own links and, for L2, the intermediate
-/// string's after them. One thread a determinant of every one, writing its
+/// string's after them. A null r_bar or l2_bar adds nothing of its own: one
+/// vector's bar takes both, and between two vectors the ket's takes r_bar
+/// and the bra's l2_bar. One thread a determinant of every one, writing its
 /// own element alone; a link outside its set or the orbitals is skipped.
 /// alpha_links holds n_alpha alpha_per words and beta_links n_beta
 /// beta_per; every pointer is a device pointer, and y overlaps none of the
@@ -184,7 +186,8 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
 /// begin or width, determinants that end past the vector's, or a null
-/// pointer; nothing for no width; otherwise the launch's status. Launch
+/// alpha_links, beta_links or y; nothing for no width or both bars null;
+/// otherwise the launch's status. Launch
 /// errors only: a fault inside the kernel surfaces at the next
 /// synchronization.
 fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, int32_t n, int32_t n_alpha,
