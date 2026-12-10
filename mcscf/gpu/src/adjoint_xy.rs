@@ -88,6 +88,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
 
 use crate::gradient::{MoAdjoint, whole};
+use crate::hessian_explicit::atom_functions;
 use crate::{OP_N, OP_T, RIGHT, home};
 
 /// The GPU everything past the manager's passes runs on.
@@ -368,23 +369,6 @@ pub struct Skeleton<'a> {
     /// −½ L⁻ᵀ sym(G) L⁻¹, `n_aux × n_aux`, which the host's metric Hessian
     /// contracts.
     pub w: &'a mut [f64],
-}
-
-/// Each atom's aux functions, in order.
-fn atom_functions(aux: &BasisSet) -> Vec<Range<usize>> {
-    let end = |shell: u32| {
-        if shell < aux.nshells() {
-            aux.ao_offset_sphe(shell) as usize
-        } else {
-            aux.nao_sphe() as usize
-        }
-    };
-    (0..aux.natoms())
-        .map(|atom| {
-            let first = aux.atom_shell_offset(atom);
-            end(first)..end(first + aux.atom_shell_count(atom))
-        })
-        .collect()
 }
 
 /// `out = α Cᵀ A C` for the `n × n` A at C, `n × m`, through `half`

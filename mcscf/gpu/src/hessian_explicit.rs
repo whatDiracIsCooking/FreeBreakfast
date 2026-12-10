@@ -564,7 +564,7 @@ pub struct Pieces<'a> {
 }
 
 /// Each atom's aux functions, in order.
-fn atom_functions(aux: &BasisSet) -> Vec<Range<usize>> {
+pub(crate) fn atom_functions(aux: &BasisSet) -> Vec<Range<usize>> {
     let end = |shell: u32| {
         if shell < aux.nshells() {
             aux.ao_offset_sphe(shell) as usize
