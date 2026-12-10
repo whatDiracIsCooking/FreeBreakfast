@@ -1108,7 +1108,7 @@ impl ResidualPhase {
 
 /// The larger of the contractions' scratch, in doubles: `usize::MAX` for
 /// one [`contract_bytes`] refuses, so no grant holds it.
-pub(super) fn scratch(specs: &[Spec]) -> usize {
+pub(crate) fn scratch(specs: &[Spec]) -> usize {
     specs
         .iter()
         .map(|(spec, a, b, out)| contract_bytes(spec, a, b, out).map_or(usize::MAX, |n| n / 8))

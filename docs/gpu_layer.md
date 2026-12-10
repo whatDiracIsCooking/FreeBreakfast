@@ -973,6 +973,7 @@ GPUs onto one of them.
   `fb_cc::ccsd::dress::DressPhase::upload_vv`, the same buffer taking
   `B̃_vv`'s host slab up a run at a time to a GPU that holds it,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,
+  `fb_cc::eom::right::RightPhase::run_share`,
   `fb_cc::ccsd::lambda::LambdaPhase::run_share`, and the CCSD density
   phase's `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
   `fb_cc::ccsd::density::DensityPhase::densities` (the body of its
