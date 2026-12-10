@@ -1,0 +1,820 @@
+{
+ "description": "Frozen-core SC- and PC-NEVPT2 per root over a multi-root DFCASCI on the polished DF (SA-)CASSCF orbitals of casscf_df.json's cases named here (casscf_gradient_reference.py's route, over the tree's cc-pVDZ and cc-pVDZ-JKFIT JSON): per frozen_core value (as the [nevpt2] key spells it; 0 is the all-electron answer) and its count n_frozen, each root's eight SC classes' norms and energies (PySCF's class functions with the lowest n_frozen canonical core orbitals sliced out of dfnevpt2's integrals; h1eff over the whole core), their sum e_corr and the total, and block2's PC with frozen=n_frozen per class and its total, on the root's canonical state (active natural orbitals). Hartree",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "block2": "0.5.4",
+  "numpy": "2.5.4",
+  "command": "OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py --only frozen_core"
+ },
+ "checks": {
+  "zero": "the class functions at n_frozen = 0 against PySCF's NEVPT.kernel, per class norm and energy",
+  "no_core_class": "frozen Sr and Srs, which have no core index, against the all-electron ones, norm and energy",
+  "tolerance": 1e-12,
+  "block2_sc": "block2's SC against PySCF's, per class energy",
+  "block2_sc_tolerance": 1e-10,
+  "invariance": "SC and PC again with the active orbitals mixed by a fixed random rotation, the CI carried along, per class",
+  "invariance_tolerance": 1e-10,
+  "max_difference": {
+   "zero": 0.0,
+   "no_core_class": 0.0,
+   "block2_sc": 5.412337245047638e-16,
+   "invariance": 2.2620794126737565e-15
+  }
+ },
+ "cases": [
+  {
+   "name": "h2o_ccpvdz",
+   "from": "h2o_ccpvdz",
+   "ncas": 4,
+   "nelecas": 4,
+   "ncore": 3,
+   "weights": [
+    1.0
+   ],
+   "aux_basis": {
+    "name": "cc-pVDZ-JKFIT",
+    "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+    "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+    "naux": 116
+   },
+   "casscf_energies": [
+    -76.07783581719588
+   ],
+   "variants": [
+    {
+     "frozen_core": 0,
+     "n_frozen": 0,
+     "roots": [
+      {
+       "casci_energy": -76.07783581719588,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.0188228585966907,
+         "energy": -0.005322709460844142
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 0.001142424189153979,
+         "energy": -0.00011289843626066656
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.22839440950945938,
+         "energy": -0.039828400911805256
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.0432080032519135,
+         "energy": -0.005527561130376765
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.19838480863513056,
+         "energy": -0.032037738914969985
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.13222485476644152,
+         "energy": -0.020504861565304837
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": 0.010358565863762983,
+         "energy": -0.001122710646236015
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.17233708992543076,
+         "energy": -0.04493651470614527
+        }
+       ],
+       "e_corr": -0.14939339577194294,
+       "energy": -76.22722921296781,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.0053967007920651695
+        },
+        {
+         "name": "Si",
+         "energy": -0.0001134894323763789
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.03982840091180526
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.0055447071926781714
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.0320978249873604
+        },
+        {
+         "name": "Srs",
+         "energy": -0.020580923518418122
+        },
+        {
+         "name": "Sij",
+         "energy": -0.001134200226830844
+        },
+        {
+         "name": "Sir",
+         "energy": -0.0450178740594783
+        }
+       ],
+       "e_pc_total": -0.14971412112101265
+      }
+     ]
+    },
+    {
+     "frozen_core": "auto",
+     "n_frozen": 1,
+     "roots": [
+      {
+       "casci_energy": -76.07783581719588,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.0188228585966907,
+         "energy": -0.005322709460844142
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 0.00020545636105121987,
+         "energy": -7.111778304907533e-05
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.20783385336292526,
+         "energy": -0.03914805829557613
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.026970617620626015,
+         "energy": -0.004974252405753691
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.18790725019115417,
+         "energy": -0.031632788372234905
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.13222485476644152,
+         "energy": -0.020504861565304837
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": 0.004099083092572361,
+         "energy": -0.0009476353541758317
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.16069721686021,
+         "energy": -0.0444551055487449
+        }
+       ],
+       "e_corr": -0.1470565287856835,
+       "energy": -76.22489234598156,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.0053967007920651695
+        },
+        {
+         "name": "Si",
+         "energy": -7.170298450830565e-05
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.03914805829557614
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.004991348461505913
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.0316928261190004
+        },
+        {
+         "name": "Srs",
+         "energy": -0.020580923518418122
+        },
+        {
+         "name": "Sij",
+         "energy": -0.0009590846517616345
+        },
+        {
+         "name": "Sir",
+         "energy": -0.04453642788717242
+        }
+       ],
+       "e_pc_total": -0.1473770727100081
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "h2co_ccpvdz_sa2",
+   "from": "h2co_ccpvdz_sa2",
+   "ncas": 3,
+   "nelecas": 4,
+   "ncore": 6,
+   "weights": [
+    0.5,
+    0.5
+   ],
+   "aux_basis": {
+    "name": "cc-pVDZ-JKFIT",
+    "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+    "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+    "naux": 186
+   },
+   "casscf_energies": [
+    -113.9049288584857,
+    -113.75507875380653
+   ],
+   "variants": [
+    {
+     "frozen_core": 0,
+     "n_frozen": 0,
+     "roots": [
+      {
+       "casci_energy": -113.90492885848569,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.03093386704417224,
+         "energy": -0.015350810779403862
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 2.268098265653311e-05,
+         "energy": -2.2198767822213813e-05
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.4919844851256101,
+         "energy": -0.10063713057257141
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.036152600473438865,
+         "energy": -0.008027157114975004
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.42879773816896494,
+         "energy": -0.09203193727548316
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.17348256155193886,
+         "energy": -0.03145795838445348
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": 0.004517227135018376,
+         "energy": -0.0014615346063887036
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.11082808265731058,
+         "energy": -0.03918623549665587
+        }
+       ],
+       "e_corr": -0.2881749629977537,
+       "energy": -114.19310382148345,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.015924006032189977
+        },
+        {
+         "name": "Si",
+         "energy": -2.2198767823654026e-05
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.10063713057257143
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.008028852207078236
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09206010331333447
+        },
+        {
+         "name": "Srs",
+         "energy": -0.03156282289998005
+        },
+        {
+         "name": "Sij",
+         "energy": -0.0014615346063888157
+        },
+        {
+         "name": "Sir",
+         "energy": -0.039304457263059936
+        }
+       ],
+       "e_pc_total": -0.2890011056624266
+      },
+      {
+       "casci_energy": -113.75507875380652,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.015058310041068716,
+         "energy": -0.00656907804847804
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 0.0018656487531232974,
+         "energy": -0.0019851924042400657
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.4919844851256102,
+         "energy": -0.10072725484993181
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.055457622336251254,
+         "energy": -0.014800462707792285
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.42094947237695574,
+         "energy": -0.09161012031555796
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.1513699575302267,
+         "energy": -0.02696144366881266
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": -5.2452839927112963e-17,
+         "energy": -0.0
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.10296505607103469,
+         "energy": -0.03814211348626071
+        }
+       ],
+       "e_corr": -0.28079566548107354,
+       "energy": -114.0358744192876,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.006775642202731638
+        },
+        {
+         "name": "Si",
+         "energy": -0.0020245287368049953
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.10072725484993181
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.01480046270779229
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09173772583378068
+        },
+        {
+         "name": "Srs",
+         "energy": -0.02701695374371673
+        },
+        {
+         "name": "Sij",
+         "energy": 2.152876689862759e-17
+        },
+        {
+         "name": "Sir",
+         "energy": -0.03843379075146189
+        }
+       ],
+       "e_pc_total": -0.28151635882622
+      }
+     ]
+    },
+    {
+     "frozen_core": "auto",
+     "n_frozen": 2,
+     "roots": [
+      {
+       "casci_energy": -113.90492885848569,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.03093386704417224,
+         "energy": -0.015350810779403862
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 2.268098265653311e-05,
+         "energy": -2.2198767822213813e-05
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.4223184321598271,
+         "energy": -0.09765989530917712
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.02947274522672094,
+         "energy": -0.0077283482727395405
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.4037576130407111,
+         "energy": -0.09090259266307169
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.17348256155193886,
+         "energy": -0.03145795838445348
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": 0.0037980928959228323,
+         "energy": -0.0014272123917442251
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.10675814327647319,
+         "energy": -0.038972141409903543
+        }
+       ],
+       "e_corr": -0.2835211579783157,
+       "energy": -114.188450016464,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.015924006032189977
+        },
+        {
+         "name": "Si",
+         "energy": -2.2198767823654026e-05
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.09765989530917711
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.007730040461446202
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09093074391150485
+        },
+        {
+         "name": "Srs",
+         "energy": -0.03156282289998005
+        },
+        {
+         "name": "Sij",
+         "energy": -0.001427212391744337
+        },
+        {
+         "name": "Sir",
+         "energy": -0.039090350233062725
+        }
+       ],
+       "e_pc_total": -0.2843472700069289
+      },
+      {
+       "casci_energy": -113.75507875380652,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.015058310041068716,
+         "energy": -0.00656907804847804
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 0.0018656487531232974,
+         "energy": -0.0019851924042400657
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.422318146855804,
+         "energy": -0.0977454788177316
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.04804593551067243,
+         "energy": -0.014473918277051797
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.39566491752343136,
+         "energy": -0.09043364676307916
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.1513699575302267,
+         "energy": -0.02696144366881266
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": -4.6000400601690514e-17,
+         "energy": -0.0
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.09888993702527286,
+         "energy": -0.03792946911107547
+        }
+       ],
+       "e_corr": -0.2760982270904688,
+       "energy": -114.03117698089699,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.006775642202731638
+        },
+        {
+         "name": "Si",
+         "energy": -0.0020245287368049953
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.0977454788177316
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.0144739182770518
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09056118430239939
+        },
+        {
+         "name": "Srs",
+         "energy": -0.02701695374371673
+        },
+        {
+         "name": "Sij",
+         "energy": 2.1520322805150534e-17
+        },
+        {
+         "name": "Sir",
+         "energy": -0.03822112206548166
+        }
+       ],
+       "e_pc_total": -0.2768188281459178
+      }
+     ]
+    },
+    {
+     "frozen_core": 1,
+     "n_frozen": 1,
+     "roots": [
+      {
+       "casci_energy": -113.90492885848569,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.03093386704417224,
+         "energy": -0.015350810779403862
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 2.268098265653311e-05,
+         "energy": -2.2198767822213813e-05
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.4582841935718578,
+         "energy": -0.09955868220504535
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.03174728855415782,
+         "energy": -0.007871008865262104
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.4082966363529981,
+         "energy": -0.09121551024089383
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.17348256155193886,
+         "energy": -0.03145795838445348
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": 0.004095905894990732,
+         "energy": -0.0014460126658172702
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.10791453175056401,
+         "energy": -0.03906165212214999
+        }
+       ],
+       "e_corr": -0.2859838340308481,
+       "energy": -114.19091269251653,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.015924006032189977
+        },
+        {
+         "name": "Si",
+         "energy": -2.2198767823654026e-05
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.09955868220504532
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.007872702183200093
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09124366294265529
+        },
+        {
+         "name": "Srs",
+         "energy": -0.03156282289998005
+        },
+        {
+         "name": "Sij",
+         "energy": -0.0014460126658173821
+        },
+        {
+         "name": "Sir",
+         "energy": -0.03917987028521311
+        }
+       ],
+       "e_pc_total": -0.2868099579819249
+      },
+      {
+       "casci_energy": -113.75507875380652,
+       "classes": [
+        {
+         "name": "Sr",
+         "excitation": "(-1)'",
+         "norm": 0.015058310041068716,
+         "energy": -0.00656907804847804
+        },
+        {
+         "name": "Si",
+         "excitation": "(+1)'",
+         "norm": 0.0018656487531232974,
+         "energy": -0.0019851924042400657
+        },
+        {
+         "name": "Sijrs",
+         "excitation": "(0)",
+         "norm": 0.4582869951743418,
+         "energy": -0.09965076201294562
+        },
+        {
+         "name": "Sijr",
+         "excitation": "(+1)",
+         "norm": 0.050170256284066725,
+         "energy": -0.014611610775160953
+        },
+        {
+         "name": "Srsi",
+         "excitation": "(-1)",
+         "norm": 0.4013743215039586,
+         "energy": -0.09083199538441725
+        },
+        {
+         "name": "Srs",
+         "excitation": "(-2)",
+         "norm": 0.1513699575302267,
+         "energy": -0.02696144366881266
+        },
+        {
+         "name": "Sij",
+         "excitation": "(+2)",
+         "norm": -4.7007522775975877e-17,
+         "energy": -0.0
+        },
+        {
+         "name": "Sir",
+         "excitation": "(0)'",
+         "norm": 0.09992541877442362,
+         "energy": -0.038012031080374806
+        }
+       ],
+       "e_corr": -0.2786221133744294,
+       "energy": -114.03370086718094,
+       "pc_class_energies": [
+        {
+         "name": "Sr",
+         "energy": -0.006775642202731638
+        },
+        {
+         "name": "Si",
+         "energy": -0.0020245287368049958
+        },
+        {
+         "name": "Sijrs",
+         "energy": -0.09965076201294562
+        },
+        {
+         "name": "Sijr",
+         "energy": -0.014611610775160957
+        },
+        {
+         "name": "Srsi",
+         "energy": -0.09095958474796376
+        },
+        {
+         "name": "Srs",
+         "energy": -0.02701695374371673
+        },
+        {
+         "name": "Sij",
+         "energy": 2.1524143220677845e-17
+        },
+        {
+         "name": "Sir",
+         "energy": -0.038303702295688274
+        }
+       ],
+       "e_pc_total": -0.27934278451501193
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

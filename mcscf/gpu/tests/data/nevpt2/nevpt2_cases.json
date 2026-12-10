@@ -1,0 +1,171 @@
+{
+ "description": "N2 at 1.1 Angstrom (D2h), DF-NEVPT2 of the lowest singlet: per case the directory of .npy arrays the data README lists, and here its space, energies (hartree) and the generator's measured gate misses",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "block2": "0.5.4",
+  "numpy": "2.5.4",
+  "command": "OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py"
+ },
+ "geometry_bohr": [
+  [
+   "N",
+   [
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "N",
+   [
+    0.0,
+    0.0,
+    2.0786987370215684
+   ]
+  ]
+ ],
+ "tolerances": {
+  "invariance": 1e-10,
+  "block2_sc": 1e-10,
+  "b_blocks": 1e-12,
+  "classes_from_arrays": 1e-12,
+  "residual": 1e-09
+ },
+ "cases": {
+  "n2_ccpvdz_cas44_df": {
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-RHF",
+   "polish": null,
+   "ncore": 5,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "nvirt": 19,
+   "naux": 140,
+   "e_rhf": -108.95348837904704,
+   "e_casci": -109.01770806034625,
+   "e_sc": -0.23493264506388348,
+   "e_pc": -0.23507889448755806,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 1.5543122344752192e-15,
+    "pc_invariance": 9.71445146547012e-17,
+    "block2_sc": 1.5612511283791264e-16,
+    "b_blocks": 1.1102230246251565e-16,
+    "classes_from_arrays": 7.632783294297951e-17,
+    "residual": 2.8037483015123487e-15
+   }
+  },
+  "n2_ccpvdz_cas44_casscf_df": {
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-CASSCF",
+   "polish": "|g| < 1e-10",
+   "ncore": 5,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "nvirt": 19,
+   "naux": 140,
+   "e_rhf": null,
+   "e_casci": -109.04587574866954,
+   "e_sc": -0.20708101395420908,
+   "e_pc": -0.2072408975725275,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 2.5717275531356165e-15,
+    "pc_invariance": 2.7755575615628914e-17,
+    "block2_sc": 1.48318857196017e-16,
+    "b_blocks": 1.2747853250078472e-16,
+    "classes_from_arrays": 1.214306433183765e-16,
+    "residual": 1.0976955073790225e-15
+   }
+  },
+  "n2_ccpvdz_cas88_df": {
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-RHF",
+   "polish": null,
+   "ncore": 3,
+   "ncas": 8,
+   "nelecas": [
+    4,
+    4
+   ],
+   "nvirt": 17,
+   "naux": 140,
+   "e_rhf": -108.95348837904704,
+   "e_casci": -109.03318221525899,
+   "e_sc": -0.2170716676370715,
+   "e_pc": -0.21863995878181214,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 2.942091015256665e-15,
+    "pc_invariance": 4.579669976578771e-15,
+    "block2_sc": 1.3614526173100217e-12,
+    "b_blocks": 1.3739009929736312e-15,
+    "classes_from_arrays": 2.7755575615628914e-16,
+    "residual": 3.3122742910430736e-10
+   }
+  },
+  "n2_ccpvdz_cas1010_df": {
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-RHF",
+   "polish": null,
+   "ncore": 2,
+   "ncas": 10,
+   "nelecas": [
+    5,
+    5
+   ],
+   "nvirt": 16,
+   "naux": 140,
+   "e_rhf": -108.95348837904704,
+   "e_casci": -109.04796145659762,
+   "e_sc": -0.19470200925070358,
+   "e_pc": -0.2000661381468888,
+   "rdm3": false,
+   "checks": {
+    "sc_invariance": 2.8033131371785203e-14,
+    "pc_invariance": 5.065392549852277e-15,
+    "block2_sc": 8.952560914821106e-12,
+    "b_blocks": 8.465450562766819e-16,
+    "classes_from_arrays": 7.494005416219807e-16,
+    "residual": 5.91310419560313e-10
+   }
+  },
+  "n2_ccpvtz_cas1010_df": {
+   "basis": "cc-pVTZ",
+   "aux_basis": "cc-pVTZ-JKFIT",
+   "orbitals": "DF-RHF",
+   "polish": null,
+   "ncore": 2,
+   "ncas": 10,
+   "nelecas": [
+    5,
+    5
+   ],
+   "nvirt": 48,
+   "naux": 158,
+   "e_rhf": -108.98287713360959,
+   "e_casci": -109.05908297358043,
+   "e_sc": -0.29334110605713487,
+   "e_pc": -0.2989118560993862,
+   "rdm3": false,
+   "checks": {
+    "sc_invariance": 1.3877787807814457e-15,
+    "pc_invariance": 2.0317081350640365e-14,
+    "block2_sc": 2.065708715193182e-12,
+    "b_blocks": 2.5743296383495817e-15,
+    "classes_from_arrays": 1.4988010832439613e-15,
+    "residual": 4.293403149621151e-10
+   }
+  }
+ }
+}
