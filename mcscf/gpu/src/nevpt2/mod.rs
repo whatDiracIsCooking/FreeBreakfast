@@ -14,6 +14,10 @@
 //!   eight classes and their total, each walked over its slabs in batches,
 //!   a given width or the widest its scratch holds, and finished on the
 //!   host as PySCF's `_norm_to_energy`.
+//! - **Strongly contracted NEVPT2 backwards** ([`sc_adjoint`]): a class
+//!   energy's raw partial derivatives onto a bar a field of its inputs
+//!   and onto Λ, each term's einsum run with the output and an operand
+//!   swapping roles, for the gradient.
 //! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every
 //!   class over n states' pair inputs, the diagonal SC's own classes and
 //!   each transition entry's norms walked as SC's.
@@ -31,3 +35,4 @@ pub mod intermediates;
 pub mod pc;
 pub mod qd;
 pub mod sc;
+pub mod sc_adjoint;
