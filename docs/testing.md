@@ -1999,7 +1999,7 @@ test that reads them compares against them as point 3 says, and a guard
 test hashes the script's inputs against the reference's
 (`steps/tests/cubic_reference_guard.rs`). Where it is of a function, a
 manager call or a step a test runs in-process, the generator is the Rust
-case above. Four differences are still taken each run, by
+case above. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
@@ -2008,7 +2008,11 @@ the dynamic weights' Jacobian and Hessian in `fb-mcscf`, the sech²
 weights' closed form at a few energies in microseconds (#3086, #3102),
 and the rotated F^[x], connection terms and explicit two-electron pieces
 in `fb-mcscf` (`rotation_device.rs`), a parameter difference at
-C exp(±ε K) at one geometry, seconds on the water fixture (#3106, #3266).
+C exp(±ε K) at one geometry, seconds on the water fixture (#3106, #3266),
+and the EOM-CCSD right sigma against the `ccsd` step's residual turn at
+`t ± h R` in `fb-steps` (`steps/src/steps/eom/right/tests.rs`), two turns
+on the water fixture in milliseconds, the tree against itself at one point
+(#3489).
 `doc_check/tests/fd_references.rs` fails a committed reference without
 its command, provenance, generator case or guard, and a stencil outside a
 generator case, its step named anything; each exemption, and each

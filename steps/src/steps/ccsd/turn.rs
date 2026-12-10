@@ -39,7 +39,7 @@ use crate::steps::{GPU0, OP_N, OP_T, log_widths};
 /// # Errors
 /// A phase's, a copy's or the update's failure; `InvalidConfig` with no
 /// device; `Numerical` at `max_iterations`, naming the last two.
-pub(super) fn iterate(
+pub(crate) fn iterate(
     out: &mut CcsdOutput,
     view: &View<'_, MainBus, CcsdStep>,
     held: &mut Held<'_>,
@@ -141,16 +141,16 @@ pub(super) fn iterate(
 
 /// What every turn reads: the cut and its phases, the GPUs dealt over,
 /// every orbital's energy and the MO store's three blocks.
-pub(super) struct Context<'a> {
-    pub(super) cut: Cut,
-    pub(super) p: Phases,
-    pub(super) n: usize,
-    pub(super) eps: &'a [f64],
-    pub(super) store: [&'a [f64]; 3],
+pub(crate) struct Context<'a> {
+    pub(crate) cut: Cut,
+    pub(crate) p: Phases,
+    pub(crate) n: usize,
+    pub(crate) eps: &'a [f64],
+    pub(crate) store: [&'a [f64]; 3],
 }
 
 /// The ring stream of one GPU's step streams.
-pub(super) fn ring_of(
+pub(crate) fn ring_of(
     its: &fb_core_gpu::flow::GpuStreams,
 ) -> Result<&fb_core_gpu::device::ForkStream> {
     (its.streams().first()).ok_or_else(|| Error::config("the ccsd step has a ring stream a GPU"))
@@ -167,7 +167,7 @@ impl Context<'_> {
         clippy::too_many_arguments,
         reason = "the turn's GPUs, buffers and amplitudes"
     )]
-    fn turn(
+    pub(crate) fn turn(
         &self,
         held: &mut Held<'_>,
         streams: &StepStreams,

@@ -17,20 +17,20 @@ use crate::steps::GPU0;
 /// dress phase's four slabs and its batches' shares, F̃, and the ladder's
 /// slices of every GPU but gpu0, on their way to gpu0's sum. `B̃_vv`'s
 /// slab is empty where one GPU holds it ([`Phases::held`]).
-pub(super) struct Work {
-    pub(super) oo: HeapSlab<f64>,
-    pub(super) vo: HeapSlab<f64>,
-    pub(super) ov: HeapSlab<f64>,
-    pub(super) vv: HeapSlab<f64>,
-    pub(super) shares: HeapSlab<f64>,
-    pub(super) fock: HeapSlab<f64>,
-    pub(super) slices: HeapSlab<f64>,
+pub(crate) struct Work {
+    pub(crate) oo: HeapSlab<f64>,
+    pub(crate) vo: HeapSlab<f64>,
+    pub(crate) ov: HeapSlab<f64>,
+    pub(crate) vv: HeapSlab<f64>,
+    pub(crate) shares: HeapSlab<f64>,
+    pub(crate) fock: HeapSlab<f64>,
+    pub(crate) slices: HeapSlab<f64>,
 }
 
 impl Work {
     /// Its buffers' lengths at `cut` and `p` over `n` GPUs, in its
     /// fields' order.
-    pub(super) fn lens(cut: &Cut, p: &Phases, n: usize) -> [usize; 7] {
+    pub(crate) fn lens(cut: &Cut, p: &Phases, n: usize) -> [usize; 7] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
         let vv = if p.held && n == 1 { 0 } else { vv };
         let n = cut.f + cut.o + cut.v;
@@ -38,7 +38,7 @@ impl Work {
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub(super) fn budget(lens: [usize; 7], budget: &Budget<'_>) -> Work {
+    pub(crate) fn budget(lens: [usize; 7], budget: &Budget<'_>) -> Work {
         let [oo, vo, ov, vv, shares, fock, slices] = lens.map(|l| budget.heap(l));
         Work {
             oo,
@@ -53,37 +53,37 @@ impl Work {
 }
 
 /// One GPU's tenants, carved once.
-pub(super) struct OnGpu<'l> {
-    pub(super) amps: DeviceScratch<'l, f64>,
-    pub(super) u: DeviceScratch<'l, f64>,
-    pub(super) g: DeviceScratch<'l, f64>,
-    pub(super) up: DeviceScratch<'l, f64>,
-    pub(super) out: DeviceScratch<'l, f64>,
+pub(crate) struct OnGpu<'l> {
+    pub(crate) amps: DeviceScratch<'l, f64>,
+    pub(crate) u: DeviceScratch<'l, f64>,
+    pub(crate) g: DeviceScratch<'l, f64>,
+    pub(crate) up: DeviceScratch<'l, f64>,
+    pub(crate) out: DeviceScratch<'l, f64>,
     /// `B̃_vv`, held through the turn; empty where it is not.
-    pub(super) vv: DeviceScratch<'l, f64>,
-    pub(super) phases: DeviceScratch<'l, f64>,
-    pub(super) h_up: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_amps: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_out: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_dress: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_ladder: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_landing: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_residual: Option<PinnedScratch<'l, f64>>,
+    pub(crate) vv: DeviceScratch<'l, f64>,
+    pub(crate) phases: DeviceScratch<'l, f64>,
+    pub(crate) h_up: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_amps: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_out: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_dress: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_ladder: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_landing: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_residual: Option<PinnedScratch<'l, f64>>,
 }
 
 /// gpu0's update tenants, carved once.
-pub(super) struct Gpu0<'l> {
-    pub(super) omega: DeviceScratch<'l, f64>,
-    pub(super) star: DeviceScratch<'l, f64>,
-    pub(super) ring: DiisRing<'l>,
-    pub(super) scalars: DeviceScratch<'l, f64>,
-    pub(super) h_scalars: Option<PinnedScratch<'l, f64>>,
-    pub(super) h_singular: Option<PinnedScratch<'l, i32>>,
+pub(crate) struct Gpu0<'l> {
+    pub(crate) omega: DeviceScratch<'l, f64>,
+    pub(crate) star: DeviceScratch<'l, f64>,
+    pub(crate) ring: DiisRing<'l>,
+    pub(crate) scalars: DeviceScratch<'l, f64>,
+    pub(crate) h_scalars: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_singular: Option<PinnedScratch<'l, i32>>,
 }
 
 /// `B̃_vv` as the ladder and residual phases read it: `vv`, held on this
 /// GPU through the turn ([`Phases::held`]), or else `host`, its slab.
-pub(super) fn b_vv<'a>(held: bool, vv: &'a DeviceScratch<'_, f64>, host: &'a [f64]) -> Vv<'a> {
+pub(crate) fn b_vv<'a>(held: bool, vv: &'a DeviceScratch<'_, f64>, host: &'a [f64]) -> Vv<'a> {
     if held {
         Vv::Device(part(vv, 0, vv.len()))
     } else {
@@ -93,7 +93,7 @@ pub(super) fn b_vv<'a>(held: bool, vv: &'a DeviceScratch<'_, f64>, host: &'a [f6
 
 /// A pinned buffer that is home: every one is between the calls that
 /// take it.
-pub(super) fn home<T>(buffer: &mut Option<T>) -> Result<T> {
+pub(crate) fn home<T>(buffer: &mut Option<T>) -> Result<T> {
     buffer
         .take()
         .ok_or_else(|| Error::config("the ccsd step's pinned buffer is held by a copy"))
@@ -101,7 +101,7 @@ pub(super) fn home<T>(buffer: &mut Option<T>) -> Result<T> {
 
 /// The offsets in `up` ([`Cut::up_lens`]): F̃'s four blocks, `B̃_oo`,
 /// `B̃_vo`, the orbital energies and `B_ov`.
-pub(super) fn up_at(c: &Cut) -> [(usize, usize); 8] {
+pub(crate) fn up_at(c: &Cut) -> [(usize, usize); 8] {
     let (q, o, v) = (c.q, c.o, c.v);
     let lens = [
         o * v,
@@ -124,7 +124,7 @@ pub(super) fn up_at(c: &Cut) -> [(usize, usize); 8] {
 /// `up`: `F̃_ov`, `F̃_vo`, `F′_oo = F̃_oo + Φ_oo` and `F′_vv = F̃_vv −
 /// Φ_vv`, from F̃ (`n_mo × n_mo` row-major) and the last Φ, `phi`, `Φ_vv`
 /// then `Φ_oo`.
-pub(super) fn fill_fock(c: &Cut, fock: &[f64], phi: &[f64], up: &mut [f64]) {
+pub(crate) fn fill_fock(c: &Cut, fock: &[f64], phi: &[f64], up: &mut [f64]) {
     let (f, o, v) = (c.f, c.o, c.v);
     let (nocc, n) = (f + o, f + o + v);
     let at = up_at(c);
@@ -146,7 +146,7 @@ pub(super) fn fill_fock(c: &Cut, fock: &[f64], phi: &[f64], up: &mut [f64]) {
 }
 
 /// One GPU's tenants of `t`, carved from `scratch`.
-pub(super) fn carve<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'l> {
+pub(crate) fn carve<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'l> {
     OnGpu {
         amps: scratch.device(k, t.amps),
         u: scratch.device(k, t.u),
@@ -166,7 +166,7 @@ pub(super) fn carve<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'
 }
 
 /// gpu0's update tenants of `t`, carved from `scratch`.
-pub(super) fn carve_gpu0<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
+pub(crate) fn carve_gpu0<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
     Gpu0 {
         omega: scratch.device(GPU0, t.omega),
         star: scratch.device(GPU0, t.star),
@@ -186,7 +186,7 @@ pub(super) fn carve_gpu0<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
 
 /// On gpu0, from its amplitudes, `u` and `(ia|jb)`: the energy into the
 /// scalars' head, Φ after `‖Δt‖²`.
-pub(super) fn energy_and_phi(
+pub(crate) fn energy_and_phi(
     gpu: &GpuResources,
     (c, p): (&Cut, &Phases),
     on: &mut OnGpu<'_>,
@@ -211,7 +211,7 @@ pub(super) fn energy_and_phi(
 ///
 /// # Errors
 /// A copy's, a permute's or a pinned end's failure.
-pub(super) fn sum_on_gpu0(
+pub(crate) fn sum_on_gpu0(
     gpu: &GpuResources,
     (c, p): (&Cut, &Phases),
     n: usize,
