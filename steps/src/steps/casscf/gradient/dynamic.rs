@@ -215,6 +215,10 @@ impl Spans {
             &part(gradients, b * count, count),
         )?;
         v.copy_from_slice(&u);
+        // The Hessian's control with the corrections off: u = 0, v = e_I.
+        if crate::steps::casscf::hessian::corrections_off() {
+            v.fill(0.0);
+        }
         if let Some(coupling) = self.coupling {
             return coupling.solve(
                 scratch,

@@ -217,6 +217,8 @@ pub use steps::casscf::gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable}
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::casscf::hessian::CasscfDfHessianOutput;
+#[cfg(feature = "test-support")]
+pub use steps::casscf::hessian::DYNAMIC_CORRECTIONS_OFF;
 pub use steps::casscf::hessian::df::CasscfDfHessianStep;
 pub use steps::casscf::hessian::response::{
     CasscfHessianResponseOutput, CasscfHessianResponseStep,

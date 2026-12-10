@@ -154,7 +154,7 @@ Two facts of a method are all a step needs:
   method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
   under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
   #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
-  CASSCF (#3108; a state average's root #3380), and `[nac]` to `casscf_nac` under the
+  CASSCF (#3108; a state average's root #3380; a dynamically weighted one #3111), and `[nac]` to `casscf_nac` under the
   CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
   implements no property, under the CASSCF for every flat property
   table but `[gradient]`, `[hessian]` and `[nac]`, and under every other method for

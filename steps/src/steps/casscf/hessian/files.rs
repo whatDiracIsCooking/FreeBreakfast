@@ -138,6 +138,20 @@ pub(super) const SA_TERMS: [&str; 5] = [
     "rotation",
 ];
 
+/// A dynamically weighted root's seven parts by name, in the order
+/// [`CasscfHessianOutput::terms`] holds them: [`SA_TERMS`], each at the
+/// mix v, then the W′ and W″ corrections, `dynamic_first` and
+/// `dynamic_second`: `hessian.json`'s `terms` keys.
+pub(super) const DW_TERMS: [&str; 7] = [
+    SA_TERMS[0],
+    SA_TERMS[1],
+    SA_TERMS[2],
+    SA_TERMS[3],
+    SA_TERMS[4],
+    DYNAMIC_TERMS[0],
+    DYNAMIC_TERMS[1],
+];
+
 /// `hessian.json`'s name.
 const TOTAL_RECORD: &str = "hessian.json";
 /// The Hessian's file, `3 n_atom × 3 n_atom`.
@@ -145,16 +159,21 @@ const FILE: &str = "hessian.npy";
 
 /// The CASSCF Hessian of one root on the host and what the run found of
 /// it: its parts under `[hessian] terms`, its checks, the root and the
-/// weights, of a state average z's record, the CP columns' record and the
-/// frequencies.
+/// weights, with dynamic weights β and the mix v, of a state average z's
+/// record, the CP columns' record and the frequencies.
 pub struct CasscfHessianOutput {
     pub(super) total: HeapSlab<f64>,
     pub(super) terms: Option<HeapSlab<f64>>,
     /// The parts' names, [`TERMS`] of one root, [`SA_TERMS`] of a state
-    /// average's.
+    /// average's, [`DW_TERMS`] with dynamic weights.
     pub(super) names: &'static [&'static str],
     pub(super) root: usize,
     pub(super) weights: HeapSlab<f64>,
+    /// `[casscf] dynamic_weights_beta` past one root; none otherwise.
+    pub(super) beta: Option<f64>,
+    /// With dynamic weights the mix v = e_I + u, a weight a root; empty
+    /// otherwise.
+    pub(super) mix: HeapSlab<f64>,
     /// `casscf_response`'s largest true residual and its products, all of
     /// them; none for one root.
     pub(super) z: Option<(f64, usize)>,
@@ -185,8 +204,11 @@ impl CasscfHessianOutput {
     /// `−Σ W S^xy` among them) and `response` (E_xλ λ^y). Of a state
     /// average's root: `exy` (E_xy at the Lagrangian, z's part folded in),
     /// `lxlambda_lambda` (L_xλ λ^y, which the total takes with its
-    /// transpose), `root_hessian` (λ^x · ∇²E_I λ^y) and `third` (λ^x ·
-    /// T(·, λ^y, z)).
+    /// transpose), `root_hessian` (λ^x · ∇²E_I λ^y), `third` (λ^x ·
+    /// T(·, λ^y, z)) and `rotation` (the eliminated pairs'). With dynamic
+    /// weights those five at the mix v and the dynamic z, then
+    /// `dynamic_first` (H′, the W′ cross terms) and `dynamic_second` (H″,
+    /// the W″ term).
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.total.len().max(1);
         let names = self.names;
@@ -199,6 +221,14 @@ impl CasscfHessianOutput {
     #[must_use]
     pub fn root(&self) -> (usize, &[f64]) {
         (self.root, &self.weights)
+    }
+
+    /// With dynamic weights `[casscf] dynamic_weights_beta` and the mix
+    /// v = e_I + u (`docs/casscf_hessian.md`, "Dynamic weights"), a weight
+    /// a root; none at fixed weights or one root.
+    #[must_use]
+    pub fn dynamic(&self) -> Option<(f64, &[f64])> {
+        self.beta.map(|beta| (beta, &self.mix[..]))
     }
 
     /// Of a state average's root, `casscf_response`'s largest true
@@ -247,6 +277,9 @@ struct TotalRecord {
     root: usize,
     weights: Vec<f64>,
     z: Option<ZRecord>,
+    dynamic_weights_beta: Option<f64>,
+    #[serde(default)]
+    mix: Vec<f64>,
 }
 
 /// `hessian.json`'s `z`, a state average's.
@@ -275,6 +308,16 @@ pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
                     out.weights.len()
                 )));
             }
+            if r.dynamic_weights_beta != out.beta || r.mix.len() != out.mix.len() {
+                return Err(Error::config(format!(
+                    "[{}] load = true: '{TOTAL_RECORD}' is at dynamic_weights_beta = {:?}, not \
+                     [casscf]'s {:?}",
+                    CasscfHessianStep::TABLE,
+                    r.dynamic_weights_beta,
+                    out.beta
+                )));
+            }
+            out.mix.copy_from_slice(&r.mix);
             (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
             (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
             out.weights.copy_from_slice(&r.weights);
@@ -299,6 +342,10 @@ fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
         "cp": { "products": products, "residual": residual, "rho": rho },
         "frequencies": out.frequencies(),
     });
+    if let Some((beta, mix)) = out.dynamic() {
+        record["dynamic_weights_beta"] = beta.into();
+        record["mix"] = mix.into();
+    }
     if let Some((residual, products)) = out.z {
         record["z"] = json!({ "products": products, "residual": residual });
     }
