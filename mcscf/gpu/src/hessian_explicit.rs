@@ -42,22 +42,27 @@
 //! core diagonal. With no core there is no cross side: the J and
 //! exchange pieces are zero.
 //!
+//! **The rotation**, [`Tenants::rotated`]: the same five pieces'
+//! derivative along C → C (1 + ε K) at fixed MO-basis RDMs, L_xy's z_o
+//! part (`docs/casscf_hessian.md`, "The state-averaged Hessian").
+//!
 //! | C++ (`cpp-final:src/hessian/df_casscf_two_electron.cpp`) | Rust |
 //! |---|---|
 //! | `df_casscf_two_electron` at one root's RDMs | [`Tenants::build`], at any (γ, Γ, ω), as often as a body calls it |
 //! | its J, K and active cross pieces, an occupied atom block a walk | [`HessianInto::cross`]'s two sides, and the active block's Gram matrix |
 //! | `df_casscf_two_electron_footprint` | [`Spans`], [`least`] |
-//! | the rotation K's derivative | not ported here: L_xy's z_o part (#3106) |
+//! | its `rotation` K, the product rule over `[C_o \| C̃_o]` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`] |
 
 use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, Part, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_side_mode,
+    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
+    wwr_blas_fill_mode, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -180,7 +185,8 @@ struct Shape {
 /// run's derivative slab and its metric term, the r-gauge block of every
 /// coordinate and the Gram matrix on the device; γ, Γ, the two exchange
 /// slabs, the active pairs, the five fitted vectors and the Gram matrix's
-/// host end pinned.
+/// host end pinned. [`Spans::with_rotation`] lays [`Tenants::rotated`]'s
+/// own past them.
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the pass's and the records'.
@@ -210,6 +216,41 @@ pub struct Spans {
     h_act: Span<f64>,
     h_vectors: Span<f64>,
     h_gram: Span<f64>,
+    rotation: Option<RotationSpans>,
+}
+
+/// [`Tenants::rotated`]'s own spans past [`Spans::new`]'s on gpu0.
+struct RotationSpans {
+    c_tilde: Span<f64>,
+    plus: Span<f64>,
+    minus: Span<f64>,
+    d_core: Span<f64>,
+    d_act: Span<f64>,
+    d_side: Span<f64>,
+    c_x: Span<f64>,
+    blocks: Span<f64>,
+    h_kappa: Span<f64>,
+    h_tmp: Span<f64>,
+    h_zero: Span<f64>,
+    h_vectors: Span<f64>,
+    h_minus: Span<f64>,
+}
+
+/// [`RotationSpans`] carved.
+struct Rotation<'a> {
+    c_tilde: DeviceScratch<'a, f64>,
+    plus: DeviceScratch<'a, f64>,
+    minus: DeviceScratch<'a, f64>,
+    d_core: DeviceScratch<'a, f64>,
+    d_act: DeviceScratch<'a, f64>,
+    d_side: DeviceScratch<'a, f64>,
+    c_x: DeviceScratch<'a, f64>,
+    blocks: DeviceScratch<'a, f64>,
+    h_kappa: Option<PinnedScratch<'a, f64>>,
+    h_tmp: PinnedScratch<'a, f64>,
+    h_zero: PinnedScratch<'a, f64>,
+    h_vectors: PinnedScratch<'a, f64>,
+    h_minus: PinnedScratch<'a, f64>,
 }
 
 impl Spans {
@@ -273,9 +314,53 @@ impl Spans {
             h_act: pinned.span(blk),
             h_vectors: pinned.span(5 * q),
             h_gram: pinned.span(n3 * n3),
+            rotation: None,
         };
         spans.gpu0 = (device.bytes(), pinned.bytes());
         spans
+    }
+
+    /// These spans with [`Tenants::rotated`]'s own laid out past them on
+    /// gpu0: on the device C̃_occ = C K_occ and C_occ ± C̃_occ (`n_ao
+    /// n_occ` each), the rotated densities D_cL, D_aL and the first
+    /// Coulomb side's `D_cL + 2 D_aL` (`n_ao²` each), the rotated active
+    /// pairs fitted (`n_aux n_act²`) and their r-gauge block of every
+    /// coordinate (`3 n_atom n_aux n_act²`); pinned K's host end
+    /// (`n_mo²`), the store's work (`n_aux n_occ²`), the functional's zero
+    /// RDMs, eight fitted vectors and the second pass's three pieces.
+    /// [`Tenants::build`] is the same in either.
+    #[must_use]
+    pub fn with_rotation(mut self) -> Spans {
+        let Shape {
+            n,
+            m,
+            nc,
+            a,
+            q,
+            atoms,
+            ..
+        } = self.shape;
+        let (o, n3, blk) = (nc + a, 3 * atoms, q * a * a);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let _: Span<u8> = device.span(self.gpu0.0);
+        let _: Span<u8> = pinned.span(self.gpu0.1);
+        self.rotation = Some(RotationSpans {
+            c_tilde: device.span(n * o),
+            plus: device.span(n * o),
+            minus: device.span(n * o),
+            d_core: device.span(n * n),
+            d_act: device.span(n * n),
+            d_side: device.span(n * n),
+            c_x: device.span(blk),
+            blocks: device.span(n3 * blk),
+            h_kappa: pinned.span(m * m),
+            h_tmp: pinned.span(q * o * o),
+            h_zero: pinned.span(a * a + a.pow(4)),
+            h_vectors: pinned.span(8 * q),
+            h_minus: pinned.span(3 * n3 * n3),
+        });
+        self.gpu0 = (device.bytes(), pinned.bytes());
+        self
     }
 
     /// The `(device, pinned)` bytes the step declares on gpu0, the
@@ -332,6 +417,21 @@ impl Spans {
             fit: ResidentScratch::new(scratch, (0, 0)),
             pass: ResidentScratch::new(scratch, self.hessian_past),
             records: ResidentScratch::new(scratch, self.records_past),
+            rotation: self.rotation.map(|r| Rotation {
+                c_tilde: dev(r.c_tilde),
+                plus: dev(r.plus),
+                minus: dev(r.minus),
+                d_core: dev(r.d_core),
+                d_act: dev(r.d_act),
+                d_side: dev(r.d_side),
+                c_x: dev(r.c_x),
+                blocks: dev(r.blocks),
+                h_kappa: pin(r.h_kappa),
+                h_tmp: scratch.pinned(GPU0, r.h_tmp),
+                h_zero: scratch.pinned(GPU0, r.h_zero),
+                h_vectors: scratch.pinned(GPU0, r.h_vectors),
+                h_minus: scratch.pinned(GPU0, r.h_minus),
+            }),
         }
     }
 }
@@ -369,6 +469,7 @@ pub struct Tenants<'a> {
     fit: ResidentScratch<'a>,
     pass: ResidentScratch<'a>,
     records: ResidentScratch<'a>,
+    rotation: Option<Rotation<'a>>,
 }
 
 /// Where [`Tenants::build`] leaves its pieces, on the host: the caller's slices,
@@ -764,148 +865,815 @@ impl Tenants<'_> {
             )?;
         }
 
-        // 7. Every coordinate's active block in the r gauge, a run of atoms at
-        //    a time: r^x = B^[x] − ½ L⁻¹ M^x c_aa.
-        let functions = atom_functions(bases.1);
-        manager.transform_derivative(
-            dims,
-            bases,
+        // 7. Every coordinate's active block in the r gauge.
+        r_gauge(
+            manager,
+            (dims, bases),
             held,
             records,
-            0..atoms,
-            (c_act_orbitals, a),
-            (c_act_orbitals, a),
-            m1,
-            (&mut slab, most),
-            |gpu, run, derivative| {
-                let s = run.len();
-                let cols = 3 * s * a2;
-                let mut term = part_mut(&mut metric_term, 0, 3 * s * blk);
-                gpu.stream().zero(&mut term)?;
-                // M^x c_aa: [P on A] M¹_PQ c_Q into A's rows, and
-                // Σ_(Q on A) M¹_QP c_Q into every row.
-                for atom in run.clone() {
-                    let pa = &functions[atom];
-                    if pa.is_empty() {
-                        continue;
-                    }
-                    let qai = pa.len() as i32;
-                    for k in 0..3 {
-                        let at = (3 * (atom - run.start) + k) * blk;
-                        let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            qai,
-                            a2i,
-                            qi,
-                            1.0,
-                            &m1k,
-                            qi,
-                            &c_act,
-                            qi,
-                            1.0,
-                            &mut part_mut(&mut term, at + pa.start, blk - pa.start),
-                            qi,
-                        )?;
-                        gpu.gemm(
-                            OP_T,
-                            OP_N,
-                            qi,
-                            a2i,
-                            qai,
-                            1.0,
-                            &m1k,
-                            qi,
-                            &part(&c_act, pa.start, blk - pa.start),
-                            qi,
-                            1.0,
-                            &mut part_mut(&mut term, at, blk),
-                            qi,
-                        )?;
-                    }
-                }
-                fb_recipes::trsm(
-                    gpu,
-                    LEFT,
-                    LOWER,
-                    OP_N,
-                    NON_UNIT,
-                    qi,
-                    cols as i32,
-                    1.0,
-                    &factor,
-                    qi,
-                    &mut term,
-                    qi,
-                )?;
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    qi,
-                    cols as i32,
-                    1.0,
-                    &derivative,
-                    qi,
-                    -0.5,
-                    &term,
-                    qi,
-                    &mut part_mut(&mut blocks, 3 * run.start * blk, 3 * s * blk),
-                    qi,
-                )
-            },
+            (c_act_orbitals, c_act_orbitals, a),
+            (m1, part(&factor, 0, q * q), part(&c_act, 0, blk)),
+            (&mut slab, &mut metric_term, &mut blocks),
+            most,
         )?;
 
-        // 8. The Gram matrix, a run of coordinates y at a time: Z^y = r^y Γᵀ
-        //    into the metric term's room, then `Z^yᵀ r^x` into rows y.
-        {
-            let gpu = held.gpu(GPU0);
-            let mut up = home(h_gamma2, "Γ");
-            up.copy_from_slice(gamma2);
-            *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
-            let (blki, n3i) = (blk as i32, n3 as i32);
-            for y0 in (0..n3).step_by(3 * most) {
-                let width = (3 * most).min(n3 - y0);
-                let wi = width as i32;
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_T,
-                    qi,
-                    a2i,
-                    a2i,
-                    1.0,
-                    &part(&blocks, y0 * blk, width * blk),
-                    qi,
-                    i64::from(blki),
-                    &gamma2_device,
-                    a2i,
-                    0,
-                    0.0,
-                    &mut part_mut(&mut metric_term, 0, width * blk),
-                    qi,
-                    i64::from(blki),
-                    wi,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    wi,
-                    n3i,
-                    blki,
-                    1.0,
-                    &part(&metric_term, 0, width * blk),
-                    blki,
-                    &blocks,
-                    blki,
-                    0.0,
-                    &mut part_mut(&mut gram, y0, n3 * n3 - y0),
-                    n3i,
-                )?;
-            }
-            let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
-            cross_active.copy_from_slice(&back[..n3 * n3]);
-            *h_gram = Some(back);
-        }
+        // 8. The Gram matrix `Σ Γ r^x r^y`, and down.
+        let gpu = held.gpu(GPU0);
+        let mut up = home(h_gamma2, "Γ");
+        up.copy_from_slice(gamma2);
+        *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
+        gram_of(
+            gpu,
+            (part(&blocks, 0, n3 * blk), part(&blocks, 0, n3 * blk)),
+            part(&gamma2_device, 0, a2 * a2),
+            (&mut metric_term, &mut gram),
+            (q, a2, n3, most),
+        )?;
+        let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
+        cross_active.copy_from_slice(&back[..n3 * n3]);
+        *h_gram = Some(back);
         Ok(())
     }
+}
+
+impl Tenants<'_> {
+    /// The five pieces' derivative along the orbital rotation
+    /// C → C (1 + ε K) at fixed MO-basis RDMs into `into`, each where
+    /// [`Self::build`] leaves it (`docs/casscf_hessian.md`, "The
+    /// state-averaged Hessian": L_xy's z_o part), for the functional at
+    /// ω = 1 and the averaged `(γ̄, Γ̄)`. `kappa` is K, antisymmetric
+    /// `n_mo × n_mo` on gpu0 (column-major, C's columns), and C̃ = C K;
+    /// `store` and `partner` are the host's `n_aux × n_occ × n_mo`: on
+    /// return T^w, [`EriManager::transform`] of C by C_occ, and the
+    /// widened store with K folded into its slab, fitted. Every other
+    /// argument is [`Self::build`]'s.
+    ///
+    /// | Piece | Its derivative |
+    /// |---|---|
+    /// | [`Pieces::three_center`], [`Pieces::w`] | the gradient's widened store at a zero functional and `(γ̄, Γ̄)` (the Lagrangian's z_o part, `docs/casscf_gradient.md`), fitted against T^w, and the four Coulomb pairs of `½ (D_c\|D_c) + (D_c\|D̄_a)`'s derivative, `(d_aL + d_cL, D_c)`, `(d_c, D_aL)`, `(d_c + d̄_a, D_cL)`, `(d_cL, D̄_a)`; two [`EriManager::hessian`] passes, the store's columns cut between them at `n_occ` |
+    /// | [`Pieces::cross_coulomb`] | by linearity in one side: the sides `(D_cL + 2 D_aL, D_c)` in the first pass and `(D_c + 2 D̄_a, D_cL)` in the second, every density symmetric |
+    /// | [`Pieces::cross_exchange`] | `2 Q(r′, r)`, Q the unrotated cross's symmetric form and r′ the derivative of r over (C_core, C_occ), by exact polarization: `r′ = ½ (r[P₊] − r[P₋])`, P± = C_occ ± C̃_occ on both factors, each side of the unrotated call's shape, its slab `±c′`, `c′` the fitted pairs' derivative from T^w; the two passes' exchange differenced |
+    /// | [`Pieces::cross_active`] | `2 (G + Gᵀ)`, `G_xy = Σ_tuvw Γ̄_tuvw X^x_tu r^y_vw`, X the r-gauge block of [`EriManager::transform_derivative`] over (C̃_act, C_act), its fitted pairs from T^w |
+    ///
+    /// The manager is made at a least holding [`least`]'s and
+    /// [`gradient::lagrangian_least`]'s at `(n_occ, n_mo)`: the transform
+    /// of C by C_occ and the passes over the widened store are the
+    /// Lagrangian gradient's shapes.
+    ///
+    /// # Errors
+    /// [`Self::build`]'s.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_rotation`]. As
+    /// [`Self::build`]'s.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao) && le!(2, n_mo),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most \
+         n_ao, and two orbitals for a rotation"
+    )]
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao)
+            && eq!(self.shape.q, dims.n_aux)
+            && eq!(self.shape.m, n_mo)
+            && eq!(self.shape.nc, n_core)
+            && eq!(self.shape.a, n_act)
+            && eq!(self.shape.atoms, bases.0.natoms() as usize),
+        "the tenants were laid out for these dimensions"
+    )]
+    #[debug_requires(
+        fits_i32!((3 * self.shape.atoms * dims.n_aux).checked_mul(n_act * n_act)),
+        "every coordinate's active block, 3 n_atom n_aux n_act², is a 32-bit extent"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_ao² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo)
+            && eq!(metric.len(), dims.n_aux * dims.n_aux)
+            && eq!(m1.len(), 3 * dims.n_aux * dims.n_aux)
+            && eq!(kappa.len(), n_mo * n_mo),
+        "C is n_ao × n_mo, the metric n_aux², M¹ 3 n_aux² and K n_mo²"
+    )]
+    #[debug_requires(
+        eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+        "γ is n_act² and Γ n_act⁴"
+    )]
+    #[debug_requires(
+        eq!(store.len(), dims.n_aux * (n_core + n_act) * n_mo) && eq!(partner.len(), store.len()),
+        "the store and its partner are n_aux × n_occ × n_mo"
+    )]
+    #[debug_requires(
+        [
+            into.three_center.len(),
+            into.cross_coulomb.len(),
+            into.cross_exchange.len(),
+            into.cross_active.len(),
+        ]
+        .iter()
+        .all(|&len| len == 9 * self.shape.atoms * self.shape.atoms)
+            && eq!(into.w.len(), dims.n_aux * dims.n_aux),
+        "each piece is 3 n_atom × 3 n_atom and W n_aux²"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's passes, the orbitals, the RDMs, the fit, the rotation and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[track_caller]
+    pub fn rotated(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (gamma, gamma2): (&[f64], &[f64]),
+        (metric, m1): (Part<'_, f64>, Part<'_, f64>),
+        kappa: Part<'_, f64>,
+        (store, partner): (&mut [f64], &mut [f64]),
+        into: Pieces<'_>,
+    ) -> Status {
+        EriManager::derivatives_reach(dims)?;
+        let Shape {
+            n,
+            m,
+            q,
+            atoms,
+            most,
+            ..
+        } = self.shape;
+        let (nc, a, o) = (n_core, n_act, n_core + n_act);
+        let (a2, n3) = (a * a, 3 * atoms);
+        let blk = q * a2;
+        let Pieces {
+            three_center,
+            cross_coulomb,
+            cross_exchange,
+            cross_active,
+            w,
+        } = into;
+        let Tenants {
+            d,
+            d_core,
+            d_act,
+            gamma: gamma_device,
+            half,
+            right,
+            factor,
+            tile,
+            flag,
+            core,
+            c_act,
+            gamma2: gamma2_device,
+            slab,
+            metric_term,
+            blocks,
+            gram,
+            h_gamma,
+            h_gamma2,
+            h_side,
+            h_partner_side,
+            h_act,
+            h_gram,
+            fit,
+            pass,
+            records,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            c_tilde,
+            plus,
+            minus,
+            d_core: d_core_l,
+            d_act: d_act_l,
+            d_side,
+            c_x,
+            blocks: x_blocks,
+            h_kappa,
+            h_tmp,
+            h_zero,
+            h_vectors,
+            h_minus,
+        } = rotation
+            .as_mut()
+            .expect("the spans were laid out with the rotation");
+        let (mut d, mut d_core, mut d_act) = (whole(d), whole(d_core), whole(d_act));
+        let (mut gamma_device, mut half, mut right) =
+            (whole(gamma_device), whole(half), whole(right));
+        let (mut factor, mut tile) = (whole(factor), whole(tile));
+        let (mut core, mut c_act, mut gamma2_device) =
+            (whole(core), whole(c_act), whole(gamma2_device));
+        let (mut slab, mut metric_term) = (whole(slab), whole(metric_term));
+        let (mut blocks, mut gram) = (whole(blocks), whole(gram));
+        let (mut c_tilde, mut plus, mut minus) = (whole(c_tilde), whole(plus), whole(minus));
+        let (mut d_core_l, mut d_act_l, mut d_side) =
+            (whole(d_core_l), whole(d_act_l), whole(d_side));
+        let (mut c_x, mut x_blocks) = (whole(c_x), whole(x_blocks));
+        // The extents the BLAS takes, each within the contracts' i32.
+        let (ni, mi, qi, ai, ci, oi) =
+            (n as i32, m as i32, q as i32, a as i32, nc as i32, o as i32);
+        let c_core = part(&c, 0, n * nc.max(1));
+        let c_act_orbitals = part(&c, n * nc, n * a);
+        let c_occ = part(&c, 0, n * o);
+
+        // 1. On gpu0: K's host end, C̃_occ = C K_occ and P± = C_occ ±
+        //    C̃_occ; D_c, D̄_a and the side D_c + 2 D̄_a; D_cL, D_aL and the
+        //    side D_cL + 2 D_aL; C_occ G at ω = 1; the metric's factor.
+        let k = {
+            let gpu = held.gpu(GPU0);
+            let mut up = home(h_gamma, "γ");
+            up.copy_from_slice(gamma);
+            *h_gamma = Some(turn_read!(gpu.stream().upload(&mut gamma_device, up)?)?);
+            let k = turn_read!(gpu.stream().download(home(h_kappa, "K"), &kappa)?)?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                oi,
+                mi,
+                1.0,
+                &c,
+                ni,
+                &part(&kappa, 0, m * o),
+                mi,
+                0.0,
+                &mut c_tilde,
+                ni,
+            )?;
+            for (sign, into) in [(1.0, &mut plus), (-1.0, &mut minus)] {
+                gpu.geam(
+                    OP_N, OP_N, ni, oi, 1.0, &c_occ, ni, sign, &c_tilde, ni, into, ni,
+                )?;
+            }
+            let c_tilde_core = part(&c_tilde, 0, n * nc.max(1));
+            let c_tilde_act = part(&c_tilde, n * nc, n * a);
+            if nc > 0 {
+                gpu.gemm(
+                    OP_N,
+                    OP_T,
+                    ni,
+                    ni,
+                    ci,
+                    2.0,
+                    &c_core,
+                    ni,
+                    &c_core,
+                    ni,
+                    0.0,
+                    &mut d_core,
+                    ni,
+                )?;
+                for (left, right_factor, beta) in
+                    [(&c_tilde_core, &c_core, 0.0), (&c_core, &c_tilde_core, 1.0)]
+                {
+                    gpu.gemm(
+                        OP_N,
+                        OP_T,
+                        ni,
+                        ni,
+                        ci,
+                        2.0,
+                        left,
+                        ni,
+                        right_factor,
+                        ni,
+                        beta,
+                        &mut d_core_l,
+                        ni,
+                    )?;
+                }
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut right, 0, n * nc), &c_core)?;
+            } else {
+                gpu.stream().zero(&mut d_core)?;
+                gpu.stream().zero(&mut d_core_l)?;
+            }
+            // C_act γ̄, C_occ G's active columns, D̄_a = (C_act γ̄) C_actᵀ
+            // and D_aL = C̃_act (C_act γ̄)ᵀ + (C_act γ̄) C̃_actᵀ.
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                ai,
+                ai,
+                1.0,
+                &c_act_orbitals,
+                ni,
+                &gamma_device,
+                ai,
+                0.0,
+                &mut half,
+                ni,
+            )?;
+            gpu.stream()
+                .copy_device(&mut part_mut(&mut right, n * nc, n * a), &half)?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ni,
+                ai,
+                1.0,
+                &half,
+                ni,
+                &c_act_orbitals,
+                ni,
+                0.0,
+                &mut d_act,
+                ni,
+            )?;
+            let half_part = part(&half, 0, n * a);
+            for (left, right_factor, beta) in [
+                (&c_tilde_act, &half_part, 0.0),
+                (&half_part, &c_tilde_act, 1.0),
+            ] {
+                gpu.gemm(
+                    OP_N,
+                    OP_T,
+                    ni,
+                    ni,
+                    ai,
+                    1.0,
+                    left,
+                    ni,
+                    right_factor,
+                    ni,
+                    beta,
+                    &mut d_act_l,
+                    ni,
+                )?;
+            }
+            gpu.geam(
+                OP_N, OP_N, ni, ni, 1.0, &d_core, ni, 2.0, &d_act, ni, &mut d, ni,
+            )?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                ni,
+                1.0,
+                &d_core_l,
+                ni,
+                2.0,
+                &d_act_l,
+                ni,
+                &mut d_side,
+                ni,
+            )?;
+            gpu.stream().copy_device(&mut factor, &metric)?;
+            // The manager factored this metric at its build and refused one
+            // not positive definite: the flag is not read.
+            fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, flag)?;
+            k
+        };
+
+        // 2. The fitted vectors: d_c, d̄_a, d_cL, d_aL, then the pairs'
+        //    d_aL + d_cL and d_c + d̄_a, and the sides' d_c + 2 d̄_a and
+        //    d_cL + 2 d_aL.
+        let (d_c, rest) = h_vectors.split_at_mut(q);
+        let (d_sa, rest) = rest.split_at_mut(q);
+        let (d_cl, rest) = rest.split_at_mut(q);
+        let (d_al, rest) = rest.split_at_mut(q);
+        let (v1, rest) = rest.split_at_mut(q);
+        let (v3, rest) = rest.split_at_mut(q);
+        let (v_side, v_side_l) = rest.split_at_mut(q);
+        let v_side_l = &mut v_side_l[..q];
+        for (density, into) in [
+            (&d_core, &mut *d_c),
+            (&d_act, &mut *d_sa),
+            (&d_core_l, &mut *d_cl),
+            (&d_act_l, &mut *d_al),
+        ] {
+            manager.coulomb_vector(dims, bases.0, held, part(density, 0, n * n), into)?;
+        }
+        for i in 0..q {
+            v1[i] = d_al[i] + d_cl[i];
+            v3[i] = d_c[i] + d_sa[i];
+            v_side[i] = d_c[i] + 2.0 * d_sa[i];
+            v_side_l[i] = d_cl[i] + 2.0 * d_al[i];
+        }
+        let (d_c, d_sa, d_cl, d_al) = (&*d_c, &*d_sa, &*d_cl, &*d_al);
+        let (v1, v3, v_side, v_side_l) = (&*v1, &*v3, &*v_side, &*v_side_l);
+
+        // 3. T^w, the widened store at a zero functional and (γ̄, Γ̄) with
+        //    K folded in, fitted in place with its Wᴷ, then the four
+        //    pairs' Wᴶ onto it.
+        manager.transform(dims, bases.0, held, (c, m), (c_occ, o), partner)?;
+        store.fill(0.0);
+        h_zero.fill(0.0);
+        let (zero, zero2) = h_zero.split_at(a2);
+        gradient::widened_store(
+            partner,
+            store,
+            &mut h_tmp[..q * o * o],
+            (q, nc, a, m),
+            &k[..m * m],
+            ((zero, &zero2[..a2 * a2], 0.0), (gamma, gamma2)),
+        );
+        manager.fit(dims, held, fit, usize::MAX, store, partner, w)?;
+        gradient::add_coulomb_weight(w, q, &[(v1, d_c), (d_c, d_al), (v3, d_cl), (d_cl, d_sa)]);
+
+        // 4. The exchange sides' slabs, `(Q, i, p)` at `Q + n_aux (i +
+        //    n_core p)`, fitted by L⁻ᵀ: c′ of (C_core, C_occ)'s pairs,
+        //    `T′_ip = Σ_r K_ri T_pr + K_rp T_ir`, and c G, `(T G)_ip`, from
+        //    T^w's `T_xr` at `Q + n_aux (x + n_occ r)`.
+        let (mut side, mut partner_side) = (home(h_side, "side"), home(h_partner_side, "side"));
+        if nc > 0 {
+            let t = |x: usize, r: usize| q * (x + o * r);
+            side[..q * nc * o].fill(0.0);
+            partner_side[..q * nc * o].fill(0.0);
+            for p in 0..o {
+                for i in 0..nc {
+                    let to = q * (i + nc * p);
+                    for r in 0..m {
+                        let (ki, kp) = (k[r + m * i], k[r + m * p]);
+                        let (from_p, from_i) = (t(p, r), t(i, r));
+                        for j in 0..q {
+                            side[to + j] += ki * partner[from_p + j] + kp * partner[from_i + j];
+                        }
+                    }
+                    if p < nc {
+                        partner_side[to..to + q].copy_from_slice(&partner[t(i, p)..t(i, p) + q]);
+                    } else {
+                        for u in 0..a {
+                            let g = gamma[u + a * (p - nc)];
+                            let from = t(i, nc + u);
+                            for j in 0..q {
+                                partner_side[to + j] += g * partner[from + j];
+                            }
+                        }
+                    }
+                }
+            }
+            let gpu = held.gpu(GPU0);
+            side = fitted(gpu, &factor, &mut core, side, (qi, ci * oi))?;
+            side = turn_read!(gpu.stream().download(side, &core)?)?;
+            partner_side = fitted(gpu, &factor, &mut core, partner_side, (qi, ci * oi))?;
+            partner_side = turn_read!(gpu.stream().download(partner_side, &core)?)?;
+        }
+
+        // 5. The two passes: the widened store's columns `[0, cut)` with
+        //    the first two pairs and P₊'s cross, `[cut, n_mo)` with the
+        //    other two and P₋'s, the slab of P₋'s side −c′; the second's
+        //    pieces into the rotation's own host end, then added, its
+        //    exchange subtracted.
+        let cut = if o < m { o } else { m - 1 };
+        let (three_minus, rest) = h_minus.split_at_mut(n3 * n3);
+        let (coulomb_minus, exchange_minus) = rest.split_at_mut(n3 * n3);
+        let exchange_minus = &mut exchange_minus[..n3 * n3];
+        let sides = q * nc * o;
+        let pairs = [
+            [
+                (v1, part(&d_core, 0, n * n)),
+                (d_c, part(&d_act_l, 0, n * n)),
+            ],
+            [
+                (v3, part(&d_core_l, 0, n * n)),
+                (d_cl, part(&d_act, 0, n * n)),
+            ],
+        ];
+        let [first_pairs, second_pairs] = pairs;
+        for (sign, outputs, (columns, pass_pairs)) in [
+            (1.0, 0, (0..cut, first_pairs)),
+            (-1.0, 1, (cut..m, second_pairs)),
+        ] {
+            let (three, coulomb, exchange) = if outputs == 0 {
+                (
+                    &mut *three_center,
+                    &mut *cross_coulomb,
+                    &mut *cross_exchange,
+                )
+            } else {
+                (&mut *three_minus, &mut *coulomb_minus, &mut *exchange_minus)
+            };
+            let cross = if nc > 0 {
+                let factors = if sign > 0.0 { &plus } else { &minus };
+                let (vector, density) = if sign > 0.0 {
+                    (v_side_l, part(&d_side, 0, n * n))
+                } else {
+                    (v_side, part(&d, 0, n * n))
+                };
+                let (t_vector, t_density) = if sign > 0.0 {
+                    (d_c, part(&d_core, 0, n * n))
+                } else {
+                    (d_cl, part(&d_core_l, 0, n * n))
+                };
+                let first = CrossSide::new(
+                    &side[..sides],
+                    part(factors, 0, n * nc),
+                    part(factors, 0, n * o),
+                    (vector, density),
+                );
+                let second = CrossSide::new(
+                    &partner_side[..sides],
+                    c_core,
+                    part(&right, 0, n * o),
+                    (t_vector, t_density),
+                );
+                Some((m1, [first, second], [coulomb, exchange]))
+            } else {
+                coulomb.fill(0.0);
+                exchange.fill(0.0);
+                None
+            };
+            manager.hessian(
+                dims,
+                bases,
+                held,
+                pass,
+                &pass_pairs,
+                Store::new(
+                    &store[q * o * columns.start..q * o * columns.end],
+                    c_occ,
+                    part(&c, n * columns.start, n * columns.len()),
+                    -1.0,
+                ),
+                HessianInto {
+                    three_center: three,
+                    exchange: None,
+                    gradient: None,
+                    cross,
+                    localized: None,
+                },
+            )?;
+            // P₋'s side takes −c′: r[P₊] − r[P₋] = 2 r′ to the last term.
+            side[..sides].iter_mut().for_each(|v| *v = -*v);
+        }
+        for (into, minus_piece, sign) in [
+            (&mut *three_center, &*three_minus, 1.0),
+            (&mut *cross_coulomb, &*coulomb_minus, 1.0),
+            (&mut *cross_exchange, &*exchange_minus, -1.0),
+        ] {
+            for (x, y) in into.iter_mut().zip(minus_piece) {
+                *x += sign * y;
+            }
+        }
+        *h_side = Some(side);
+        *h_partner_side = Some(partner_side);
+
+        // 6. The active pairs fitted, c_aa = L⁻ᵀ T_aa, and the rotated
+        //    ones, `c_X = L⁻ᵀ T_X`, `(T_X)_ut = Σ_r K_r,t T_ur`, both
+        //    `(Q, u, t)` at `Q + n_aux (u + n_act t)` as the derivative's
+        //    blocks over (C_act, C_act) and (C̃_act, C_act).
+        {
+            let t = |x: usize, r: usize| q * (x + o * r);
+            let gpu = held.gpu(GPU0);
+            let mut up = home(h_act, "active pairs");
+            for tt in 0..a {
+                for u in 0..a {
+                    let (from, to) = (t(nc + u, nc + tt), q * (u + a * tt));
+                    up[to..to + q].copy_from_slice(&partner[from..from + q]);
+                }
+            }
+            up = fitted(gpu, &factor, &mut c_act, up, (qi, (a * a) as i32))?;
+            up[..blk].fill(0.0);
+            for tt in 0..a {
+                for u in 0..a {
+                    let to = q * (u + a * tt);
+                    for r in 0..m {
+                        let kr = k[r + m * (nc + tt)];
+                        if kr == 0.0 {
+                            continue;
+                        }
+                        let from = t(nc + u, r);
+                        for j in 0..q {
+                            up[to + j] += kr * partner[from + j];
+                        }
+                    }
+                }
+            }
+            *h_act = Some(fitted(gpu, &factor, &mut c_x, up, (qi, (a * a) as i32))?);
+        }
+        *h_kappa = Some(k);
+
+        // 7. Every coordinate's r-gauge block over (C_act, C_act) and X's
+        //    over (C̃_act, C_act).
+        let c_tilde_act = part(&c_tilde, n * nc, n * a);
+        for (left, fitted_pairs, into) in [
+            (c_act_orbitals, part(&c_act, 0, blk), &mut blocks),
+            (c_tilde_act, part(&c_x, 0, blk), &mut x_blocks),
+        ] {
+            r_gauge(
+                manager,
+                (dims, bases),
+                held,
+                records,
+                (left, c_act_orbitals, a),
+                (m1, part(&factor, 0, q * q), fitted_pairs),
+                (&mut slab, &mut metric_term, into),
+                most,
+            )?;
+        }
+
+        // 8. G = ⟨X^x, r^y Γ̄⟩, and the piece 2 (G + Gᵀ).
+        let gpu = held.gpu(GPU0);
+        let mut up = home(h_gamma2, "Γ");
+        up.copy_from_slice(gamma2);
+        *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
+        gram_of(
+            gpu,
+            (part(&blocks, 0, n3 * blk), part(&x_blocks, 0, n3 * blk)),
+            part(&gamma2_device, 0, a2 * a2),
+            (&mut metric_term, &mut gram),
+            (q, a2, n3, most),
+        )?;
+        let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
+        for x in 0..n3 {
+            for y in 0..n3 {
+                cross_active[x * n3 + y] = 2.0 * (back[y + n3 * x] + back[x + n3 * y]);
+            }
+        }
+        *h_gram = Some(back);
+        Ok(())
+    }
+}
+
+/// `end` uploaded into `into` and fitted there, `L⁻ᵀ` against the metric's
+/// lower factor over `columns` columns of `n_aux` rows: the end back.
+fn fitted<'a>(
+    gpu: &GpuResources,
+    factor: &PartMut<'_, f64>,
+    into: &mut PartMut<'_, f64>,
+    end: PinnedScratch<'a, f64>,
+    (qi, columns): (i32, i32),
+) -> Result<PinnedScratch<'a, f64>> {
+    let end = turn_read!(gpu.stream().upload(&mut *into, end)?)?;
+    fb_recipes::trsm(
+        gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, columns, 1.0, factor, qi, into, qi,
+    )?;
+    Ok(end)
+}
+
+/// Every coordinate's block over `(left, right)`, `n_act` columns each,
+/// moved to the r gauge into `blocks` a run of atoms at a time: `r^x =
+/// B^[x] − ½ L⁻¹ M^x c`, c the same factors' pairs fitted on gpu0, M^x
+/// from M¹'s rows on the coordinate's atom by two gemms, and one trsm
+/// against `factor`, the metric's lower factor.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager's walk, its factors, the fit and the tenants it runs in"
+)]
+fn r_gauge(
+    manager: &EriManager,
+    (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+    held: &mut Held<'_>,
+    records: &mut ResidentScratch<'_>,
+    (left, right, a): (Part<'_, f64>, Part<'_, f64>, usize),
+    (m1, factor, fitted_pairs): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (slab, metric_term, blocks): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+    ),
+    most: usize,
+) -> Status {
+    let q = dims.n_aux;
+    let (a2, atoms) = (a * a, bases.0.natoms() as usize);
+    let blk = q * a2;
+    let (qi, a2i) = (q as i32, a2 as i32);
+    let functions = atom_functions(bases.1);
+    manager.transform_derivative(
+        dims,
+        bases,
+        held,
+        records,
+        0..atoms,
+        (left, a),
+        (right, a),
+        m1,
+        (slab, most),
+        |gpu, run, derivative| {
+            let s = run.len();
+            let cols = 3 * s * a2;
+            let mut term = part_mut(&mut *metric_term, 0, 3 * s * blk);
+            gpu.stream().zero(&mut term)?;
+            // M^x c: [P on A] M¹_PQ c_Q into A's rows, and
+            // Σ_(Q on A) M¹_QP c_Q into every row.
+            for atom in run.clone() {
+                let pa = &functions[atom];
+                if pa.is_empty() {
+                    continue;
+                }
+                let qai = pa.len() as i32;
+                for k in 0..3 {
+                    let at = (3 * (atom - run.start) + k) * blk;
+                    let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        qai,
+                        a2i,
+                        qi,
+                        1.0,
+                        &m1k,
+                        qi,
+                        &fitted_pairs,
+                        qi,
+                        1.0,
+                        &mut part_mut(&mut term, at + pa.start, blk - pa.start),
+                        qi,
+                    )?;
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        qi,
+                        a2i,
+                        qai,
+                        1.0,
+                        &m1k,
+                        qi,
+                        &part(&fitted_pairs, pa.start, blk - pa.start),
+                        qi,
+                        1.0,
+                        &mut part_mut(&mut term, at, blk),
+                        qi,
+                    )?;
+                }
+            }
+            fb_recipes::trsm(
+                gpu,
+                LEFT,
+                LOWER,
+                OP_N,
+                NON_UNIT,
+                qi,
+                cols as i32,
+                1.0,
+                &factor,
+                qi,
+                &mut term,
+                qi,
+            )?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                qi,
+                cols as i32,
+                1.0,
+                &derivative,
+                qi,
+                -0.5,
+                &term,
+                qi,
+                &mut part_mut(&mut *blocks, 3 * run.start * blk, 3 * s * blk),
+                qi,
+            )
+        },
+    )
+}
+
+/// The Gram matrix `gram[y + 3 n_atom x] = ⟨X^x, r^y Γ⟩`, `Σ_tuvw Γ_tuvw
+/// X^x_tu r^y_vw`, of the blocks `(r, x)` (one `n_aux n_act²` block a
+/// coordinate), a run of `3 most` coordinates y at a time: `Z^y = r^y Γᵀ`
+/// into `z` by one strided-batched gemm, then `Z^yᵀ X` into rows y.
+fn gram_of(
+    gpu: &GpuResources,
+    (r, x): (Part<'_, f64>, Part<'_, f64>),
+    gamma2: Part<'_, f64>,
+    (z, gram): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+    (q, a2, n3, most): (usize, usize, usize, usize),
+) -> Status {
+    let blk = q * a2;
+    let (qi, a2i, blki, n3i) = (q as i32, a2 as i32, blk as i32, n3 as i32);
+    for y0 in (0..n3).step_by(3 * most) {
+        let width = (3 * most).min(n3 - y0);
+        let wi = width as i32;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            qi,
+            a2i,
+            a2i,
+            1.0,
+            &part(&r, y0 * blk, width * blk),
+            qi,
+            i64::from(blki),
+            &gamma2,
+            a2i,
+            0,
+            0.0,
+            &mut part_mut(&mut *z, 0, width * blk),
+            qi,
+            i64::from(blki),
+            wi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            wi,
+            n3i,
+            blki,
+            1.0,
+            &part(&*z, 0, width * blk),
+            blki,
+            &x,
+            blki,
+            0.0,
+            &mut part_mut(&mut *gram, y0, n3 * n3 - y0),
+            n3i,
+        )?;
+    }
+    Ok(())
 }
