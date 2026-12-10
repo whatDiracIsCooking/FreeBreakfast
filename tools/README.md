@@ -167,6 +167,17 @@ emit/casscf_stretched_reference.py
                   0.2) added by the per-pair rotation rule; and H2CO's
                   H . d by a Richardson difference of PySCF's analytic DF
                   gradients. Needs PySCF.
+emit/casscf_dipole_derivative_reference.py
+                  Write mcscf/gpu/tests/data/casscf_dipole_derivative.json:
+                  the fixed-weight DF-CASSCF dipole derivative of H2CO
+                  CAS(4,3) (state-specific and SA-2, PySCF's analytic DF
+                  gradients) and of the stretched water (state-specific,
+                  (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2), every root,
+                  casscf_stretched_reference.py's exact gradient), each a
+                  Richardson difference in the field of the relaxed
+                  gradient, re-solved at every field point, with its error
+                  estimate; and the state-specific water's IR intensities
+                  from casscf_hessian.json's Hessian. Needs PySCF.
 emit/casscf_nac_reference.py
                   Write mcscf/gpu/tests/data/casscf_nac.json and its .npy
                   orbitals: PySCF's DF SA-CASSCF nonadiabatic couplings and
