@@ -1207,7 +1207,7 @@ fn offsets(lens: &[usize]) -> Vec<usize> {
     reason = "the intermediates and their bars, the state's bars and the scratch"
 )]
 #[track_caller]
-fn builds_adjoint(
+pub(super) fn builds_adjoint(
     gpu: &GpuResources,
     n: usize,
     inputs: &EnergyInputs<'_>,
@@ -1337,7 +1337,7 @@ fn gather(add: &str) -> Result<String> {
 /// The doubles of scratch [`builds_adjoint`] takes for `which`'s rows, or
 /// a slice-add's fdm2 bar, `n_act⁴`, and the most of its gather and its
 /// rows'.
-fn rows_adjoint_scratch(which: Intermediate, n: usize) -> Result<usize> {
+pub(super) fn rows_adjoint_scratch(which: Intermediate, n: usize) -> Result<usize> {
     let all = [n; 6];
     let rows_most = |rows: &[Row]| -> Result<usize> {
         let mut most = 0;

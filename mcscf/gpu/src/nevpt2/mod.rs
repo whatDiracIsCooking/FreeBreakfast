@@ -25,6 +25,9 @@
 //!   block solved once into the eigenbasis of the one over the other's
 //!   kept range, then walked over its slabs as SC's, each tuple finished
 //!   on the host in that basis.
+//! - **Partially contracted NEVPT2 backwards** ([`pc_adjoint`]): a
+//!   class's solve run backwards at its eigenbasis held, its bars onto
+//!   SC's block bars and through [`sc_adjoint`]'s sweep, for the gradient.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -33,6 +36,7 @@
 pub mod integrals;
 pub mod intermediates;
 pub mod pc;
+pub mod pc_adjoint;
 pub mod qd;
 pub mod sc;
 pub mod sc_adjoint;
