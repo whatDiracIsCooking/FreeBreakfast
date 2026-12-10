@@ -35,6 +35,20 @@
 //!   Its round trip: a second run loads the CASSCF and the three steps
 //!   from the first's files, and the loaded response's and Hessian's
 //!   `Output`s are the writer's bitwise.
+//! - **A state average's root**, `casscf_df_hessian` at (0.7, 0.3) and
+//!   (0.5, 0.3, 0.2) in a plan built by hand with `casscf_response`, its
+//!   root `[gradient] root`'s and no `[hessian]`: E_xy at the Lagrangian,
+//!   z's part folded into the explicit pass, with the host's terms at its
+//!   D, W and W_PQ, against the fixture's `exy + exy_z` within 1e-7
+//!   hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar); F^\[x\] at the
+//!   root's one-hot weights, the right-hand sides at the average's
+//!   (`rhs_orb`, `rhs_ci`, `rhs_theta`) and at the root's one-hot weights
+//!   (`root_rhs_*`) against the fixture's within 1e-9 of each array's
+//!   largest (`derivative`'s bar, no solve in them), the MO-basis arrays
+//!   turned into the run's canonical orbitals, which are the fixture's up
+//!   to a turn within each of the core, active and virtual blocks, and the
+//!   CI ones by each root's sign against the fixture's. One
+//!   root of each average is the fast tier's, the rest slow.
 //! - **H₂CO's H·d**, slow: the state-specific CAS(4,3) from the file's
 //!   orbitals and CI, against the committed difference of PySCF's
 //!   gradient within twice its recorded error estimate plus 1e-7, the two
@@ -62,10 +76,12 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config,
-    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
+    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus,
+    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// E_xy against the fixture's, hartree/bohr².
@@ -539,4 +555,341 @@ fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
     for (x, r) in response.residuals().iter().enumerate() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
+}
+
+/// A state average's root's E_xy with its z part against the fixture's
+/// `exy + exy_z`, hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar).
+const SA_EXY_BAR: f64 = 1e-7;
+/// The right-hand sides and F^\[x\] against the fixture's, of each array's
+/// largest element (`derivative`'s bar: no solve of this tree's in them).
+const RHS_BAR: f64 = 1e-9;
+
+/// The fixture's case `name`.
+fn sa_case(name: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(mcscf_data("casscf_hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case")
+        .clone()
+}
+
+/// The fixture's `arrays[key]`.
+fn fixture_array(arrays: &serde_json::Value, key: &str) -> Vec<f64> {
+    let file = arrays[key].as_str().unwrap_or_else(|| panic!("{key}"));
+    fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data
+}
+
+/// The state average `case`'s config for its root `root`: the CASSCF from
+/// the fixture's orbitals and CI at its weights, `casscf_response`'s root
+/// `[gradient] root`'s, no `[hessian]` (which setup refuses beside a
+/// state average until the sum is built).
+// FULL CHAIN: the fixture's stretched water has no committed run directory;
+// its CASSCF starts from the fixture's orbitals and CI.
+fn sa_config(case: &serde_json::Value, root: usize) -> Config {
+    let name = case["name"].as_str().unwrap();
+    let reference = serde_json::json!({
+        "name": name,
+        "atoms": case["atoms"],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "6-31g",
+        "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_hessian_");
+    let c = fixture_array(&case["arrays"], "c");
+    let ci = fb_io::npy::read_npy(&mcscf_data(case["arrays"]["ci"].as_str().unwrap())).unwrap();
+    // The tree's 6-31G O shells against PySCF's, as `config`'s.
+    let tree = [0, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12];
+    let n = tree.len();
+    let mut start = vec![0.0; n * n];
+    for (to, &from) in tree.iter().enumerate() {
+        for k in 0..n {
+            start[to + n * k] = c[from + n * k];
+        }
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("casscf_hessian_{name}_start"));
+    std::fs::create_dir_all(&dir).unwrap();
+    fb_io::npy::write_npy(&dir.join("casscf_orbitals.npy"), &[n, n], &start).unwrap();
+    fb_io::npy::write_npy(&dir.join("casscf_ci.npy"), &ci.shape, &ci.data).unwrap();
+    config.input = Some(dir);
+    config.output = Some(common::fresh_output(&format!(
+        "casscf_hessian_{name}_{root}"
+    )));
+    let weights: Vec<String> = (case["weights"].as_array().unwrap().iter())
+        .map(|w| format!("{}", w.as_f64().unwrap()))
+        .collect();
+    let casscf = format!(
+        "ncas = 4\nnelecas = 4\nnroots = {}\nweights = [{}]\nstart = \"input\"\n\
+         conv_tol = 1e-12\nconv_tol_grad = {CONV_TOL_GRAD:e}\n",
+        weights.len(),
+        weights.join(", ")
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    config
+        .set_table("gradient", &format!("root = {root}\n"))
+        .unwrap();
+    config
+}
+
+/// `case`'s root `root` through `casscf_df_hessian` in a plan by hand, its
+/// E_xy with its z part against `exy + exy_z`, its right-hand sides at the
+/// average's and the root's one-hot weights and F^\[x\] against the
+/// fixture's.
+// FULL CHAIN: the fixture's stretched water has no committed run directory;
+// its CASSCF starts from the fixture's orbitals and CI.
+fn sa_root_matches_the_fixture(name: &str, root: usize) {
+    let _card = common::hold_the_card();
+    let case = sa_case(name);
+    let config = sa_config(&case, root);
+    let executor = Executor::new(config.resources.host_task_threads);
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(CasscfResponseStep)
+        .add(HessianShellStep)
+        .add(CasscfDfHessianStep);
+    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("the setup");
+    // The run's record, which makes the output directory, is `run`'s.
+    std::fs::create_dir_all(bus.shared().config.output.as_ref().unwrap()).unwrap();
+    let plan = dag.build(bus).expect("the plan");
+    plan.budget(&executor).expect("the budget");
+    plan.execute(&executor).expect("the steps run");
+    let shared = plan.bus().shared();
+    let out = plan.output(CasscfDfHessianStep);
+    let n3 = 3 * shared.dims.n_atom;
+    let weights: Vec<f64> = (case["weights"].as_array().unwrap().iter())
+        .map(|w| w.as_f64().unwrap())
+        .collect();
+    let nr = weights.len();
+    let mut one_hot = vec![0.0; nr];
+    one_hot[root] = 1.0;
+    assert_eq!(out.one_hot(), one_hot, "the root's one-hot weights");
+    let arrays = &case["roots"][root]["arrays"];
+
+    // E_xy at the Lagrangian: the seven device pieces and the host's.
+    let aux = shared.aux.as_ref().unwrap();
+    let charges = point_charges(&shared.molecule);
+    let (d, w) = (out.d(), out.energy_weighted());
+    let host = [
+        kinetic_hessian(&shared.basis, d),
+        potential_en_hessian(&shared.basis, &charges, d),
+        overlap_hessian(&shared.basis, w)
+            .iter()
+            .map(|v| -v)
+            .collect(),
+        metric_hessian(aux, out.w()),
+        nuclear_repulsion_hessian(&shared.molecule),
+    ];
+    let pieces: Vec<&[f64]> = out.terms().map(|(_, t)| t).collect();
+    let exy: Vec<f64> = (0..n3 * n3)
+        .map(|at| {
+            pieces.iter().map(|t| t[at]).sum::<f64>() + host.iter().map(|h| h[at]).sum::<f64>()
+        })
+        .collect();
+    let (f_exy, f_z) = (fixture_array(arrays, "exy"), fixture_array(arrays, "exy_z"));
+    // The fixture's (x, y) at x + n3 y; ours at x n3 + y.
+    let want: Vec<f64> = (0..n3 * n3)
+        .map(|at| {
+            let from = at / n3 + n3 * (at % n3);
+            f_exy[from] + f_z[from]
+        })
+        .collect();
+    let off = gap(&exy, &want);
+    println!(
+        "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} hartree/bohr² \
+         (bar {SA_EXY_BAR:.0e})",
+        largest(&want)
+    );
+
+    // The stacks, as `fb-mcscf`'s derivative test compares them, in the
+    // run's MO gauge: its canonical orbitals are the fixture's up to a turn
+    // within the core, the active and the virtual blocks, O = C_runᵀ S C,
+    // and an MO-basis array X is O X Oᵀ there.
+    let (m, nc, a) = (13, 3, 4);
+    let dir = shared.config.output.as_ref().unwrap();
+    let ran = fb_io::npy::read_npy(&dir.join("casscf_orbitals.npy"))
+        .unwrap()
+        .data;
+    let packed_s = fb_integrals_host::s_overlap::overlap(&shared.basis);
+    let tree = [0, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12];
+    let c = fixture_array(&case["arrays"], "c");
+    let block = |p: usize| usize::from(p >= nc) + usize::from(p >= nc + a);
+    let mut o = vec![0.0; m * m];
+    for p in 0..m {
+        for q in 0..m {
+            let mut dot = 0.0;
+            for mu in 0..m {
+                for (nu, &from) in tree.iter().enumerate() {
+                    let (hi, lo) = (mu.max(nu), mu.min(nu));
+                    dot += ran[mu + m * p] * packed_s[hi * (hi + 1) / 2 + lo] * c[from + m * q];
+                }
+            }
+            if block(p) != block(q) {
+                assert!(
+                    dot.abs() < 1e-6,
+                    "orbitals {p} and {q} share no block: {dot}"
+                );
+            }
+            o[p + m * q] = dot;
+        }
+    }
+    let turn = |full: &[f64]| -> Vec<f64> {
+        // (p, q, x) at p + m (q + m x).
+        let mut out = vec![0.0; full.len()];
+        for x in 0..full.len() / (m * m) {
+            let at = |p: usize, q: usize| p + m * (q + m * x);
+            for p in 0..m {
+                for q in 0..m {
+                    out[at(p, q)] = (0..m)
+                        .flat_map(|r| (0..m).map(move |t| (r, t)))
+                        .map(|(r, t)| o[p + m * r] * full[at(r, t)] * o[q + m * t])
+                        .sum();
+                }
+            }
+        }
+        out
+    };
+    // The roots are the fixture's up to a sign each, t_r, with the active
+    // orbitals unturned (a turn there would move the determinants' phases).
+    for t in nc..nc + a {
+        assert!(o[t + m * t] > 0.99, "active orbital {t} is the fixture's");
+    }
+    let ci_ran = fb_io::npy::read_npy(&dir.join("casscf_ci.npy"))
+        .unwrap()
+        .data;
+    let ci_fixture = fixture_array(&case["arrays"], "ci");
+    let dim = ci_fixture.len() / nr;
+    let t: Vec<f64> = (0..nr)
+        .map(|r| {
+            let at = r * dim..(r + 1) * dim;
+            let dot: f64 = ci_ran[at.clone()]
+                .iter()
+                .zip(&ci_fixture[at])
+                .map(|(x, y)| x * y)
+                .sum();
+            assert!(
+                dot.abs() > 0.99,
+                "root {r} is the fixture's up to a sign: {dot}"
+            );
+            dot.signum()
+        })
+        .collect();
+    // A CI covector, `dim × nroots` a coordinate, is linear in its root.
+    let signed =
+        |ci: &[f64]| -> Vec<f64> { (0..ci.len()).map(|at| ci[at] * t[at / dim % nr]).collect() };
+    let pairs = Pairs::new(m, nc, a).unwrap();
+    let count = pairs.count();
+    let packed = |full: &[f64]| -> Vec<f64> {
+        let mut out = vec![0.0; n3 * count];
+        for x in 0..n3 {
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = pairs.position(p, q) {
+                        out[x * count + at] = full[p + m * (q + m * x)];
+                    }
+                }
+            }
+        }
+        out
+    };
+    let t = &t;
+    let thetas = |theta: &[f64], at: &[f64]| -> Vec<f64> {
+        let rotating: Vec<(usize, usize)> = (0..nr)
+            .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
+            .zip(rotating_pairs(at))
+            .filter_map(|(pair, rotates)| rotates.then_some(pair))
+            .collect();
+        (0..n3)
+            .flat_map(|x| {
+                (rotating.iter()).map(move |&(r, s)| theta[s + nr * (r + nr * x)] * t[r] * t[s])
+            })
+            .collect()
+    };
+    let f_x = fixture_array(arrays, "fock_x");
+    // (x, p, q) at x + n3 (p + m q), as `fb-mcscf`'s derivative test reads
+    // it, then turned.
+    let fock_fixture: Vec<f64> = (0..n3 * m * m)
+        .map(|at| f_x[at / (m * m) + n3 * (at % (m * m))])
+        .collect();
+    let fock_want = turn(&fock_fixture);
+    let [root_orb, root_ci, root_theta] = out.root_rhs();
+    let checks: [(&str, &[f64], Vec<f64>); 7] = [
+        ("fock_x", out.fock(), fock_want),
+        (
+            "rhs_orb",
+            out.rhs_orbital(),
+            packed(&turn(&fixture_array(&case["arrays"], "rhs_orb"))),
+        ),
+        (
+            "rhs_ci",
+            out.rhs_ci(),
+            signed(&fixture_array(&case["arrays"], "rhs_ci")),
+        ),
+        (
+            "rhs_theta",
+            out.rhs_theta(),
+            thetas(&fixture_array(&case["arrays"], "rhs_theta"), &weights),
+        ),
+        (
+            "root_rhs_orb",
+            root_orb,
+            packed(&turn(&fixture_array(arrays, "root_rhs_orb"))),
+        ),
+        (
+            "root_rhs_ci",
+            root_ci,
+            signed(&fixture_array(arrays, "root_rhs_ci")),
+        ),
+        (
+            "root_rhs_theta",
+            root_theta,
+            thetas(&fixture_array(arrays, "root_rhs_theta"), &one_hot),
+        ),
+    ];
+    let mut worst = Vec::new();
+    for (what, got, want) in &checks {
+        let (off, top) = (gap(got, want), largest(want));
+        println!(
+            "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {RHS_BAR:.0e} relative)"
+        );
+        worst.push((what, off, top));
+    }
+    assert!(off <= SA_EXY_BAR, "E_xy + its z part is off by {off:e}");
+    for (what, off, top) in worst {
+        assert!(off <= RHS_BAR * top, "{what} is off by {off:e}");
+    }
+}
+
+/// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,
+/// 0.2)'s third: the fast tier's (the module's list).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_state_averages_root_matches_the_fixture() {
+    sa_root_matches_the_fixture("h2o_631g_sa2_unequal", 1);
+    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 2);
+}
+
+/// The averages' other roots, slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_state_averages_root_matches_the_fixture() {
+    if fast_tests() {
+        return;
+    }
+    sa_root_matches_the_fixture("h2o_631g_sa2_unequal", 0);
+    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 0);
+    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 1);
 }
