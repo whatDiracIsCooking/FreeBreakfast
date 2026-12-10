@@ -479,14 +479,23 @@ root I's densities and z's together, so z's part has no piece of its own
 and is not written apart; then `lxlambda_lambda` (L_xλ λ^y, which the
 total takes with its transpose), `root_hessian`, `third` and `rotation`,
 the eliminated pairs' term, zero when no pair holding root I has equal
-weights.
+weights. With dynamic weights the response's first three are at the mix v
+and the dynamic z, `root_hessian` Σ_s v_s λ^x · ∇²E_s λ^y, one one-hot
+product a root over Λ and z together (a product at v itself is no
+average's, v having negative entries), `rotation` zero since every pair
+rotates, and two more follow, `dynamic_first`, H′, and `dynamic_second`,
+H″, `fb_mcscf::dynamic_hessian::corrections` of the per-root scalars:
+E_s^(x) + V_nn^x and every root's one-hot right-hand sides from
+`casscf_df_hessian`, g_s·λ^x, a_r = z·g_r over the orbital rows,
+z·g_r^(x) against those right-hand sides and z·H_r·λ^x from the root's
+product.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_shell` | The DF-RHF Hessian's ([`hessian.md`](hessian.md), "Steps"): the one-electron second and first derivatives and M¹ by shell pair, on the host, reading nothing | The one-electron store | exists |
 | `casscf_response` | As in the gradient ([`casscf_gradient.md`](casscf_gradient.md), "Steps"): z, and with dynamic weights the per-root solves, M, u and v | z_o, z_c, Θ, v; with dynamic weights every root's z_r = −Y_r and g_r, the Woodbury step's | #3088, #3090, #3411 |
 | `casscf_df_hessian` | Under the manager's lock and every GPU's, at one root's RDMs (a state average's root: the walk at the average's weights and again one-hot on root I, `sa_terms`' `z_c`, then the connection at root I's and z_c's densities and `z_o`'s one explicit pass with them as its base; with dynamic weights no run at the average's weights but one one-hot on every root, all `nroots` stacks resident, the average's right-hand sides their weighted sum plus Σ_rs W′_rs E_s^(x) g_r on the orbital rows, and F^[x], root I's own and the base the mix v's, Σ_s v_s of the roots'; a host cap that cannot hold every root's stacks refused `Unsupported` naming the walk a root at a time, #3300): `derivative`'s walk over the atoms, a run at a time (the widest whose derivative J/K the ERI buffer holds), I^x's F^[x], h_eff^x and (tu\|vw)^x through `jk_derivative` and `transform_derivative` and the CP right-hand sides; the gradient's store, partner and pairs at the Lagrangian's functional (the mix v's with dynamic weights), one `EriManager::hessian` pass with the J and core-exchange cross sides, and the active block's Gram matrix from `transform_derivative`; `exy`'s connection terms at F^[x] | E_xy's device pieces by term: explicit pass, J, K and active cross terms, the connection's three; W_PQ, D^AO and W for the host's one-electron, overlap and metric terms, which `casscf_hessian` contracts with V_nn^xy; F^[x], the right-hand sides and H̃^x, a coordinate each; at a state average the right-hand sides at the average's weights, Θ's among them, and at root I's one-hot ones, F^[x] root I's; with dynamic weights those at the mix v, Θ over every pair, and every root's one-hot stacks and E_s^(x) + V_nn^x | #3097, #3098, #3103, #3106, #3266, #3107, #3378, #3410 |
-| `casscf_hessian_response` | From `casscf_df_hessian`'s stacks: the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x (Θ's at a state average), the response and at a state average's root its terms by name (`lxlambda_lambda`, L_xλ λ^y; `root_hessian`; `third`; `rotation`, the eliminated pairs'), the residuals; with dynamic weights each root's g_s·λ^x, the orbital rows' alone (a root's CI gradient vanishes at converged CI) | #3099, #3108, #3100, #3102, #3104, #3105, #3109, #3110, #3379, #3299, #3411, #3111 |
+| `casscf_hessian_response` | From `casscf_df_hessian`'s stacks: the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x (Θ's at a state average), the response and at a state average's root its terms by name (`lxlambda_lambda`, L_xλ λ^y; `root_hessian`; `third`; `rotation`, the eliminated pairs'), the residuals; with dynamic weights each root's g_s·λ^x, the orbital rows' alone (a root's CI gradient vanishes at converged CI), the terms at the mix and `dynamic_first` and `dynamic_second`, H′ and H″ | #3099, #3108, #3100, #3102, #3104, #3105, #3109, #3110, #3379, #3299, #3411, #3412 |
 | `casscf_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrized form, the frequencies (and the dipole derivative and intensities, "The dipole derivative", #3116, #3117) | `hessian.npy`, `hessian.json` | #3108, #3380 |
 
 ## Config
@@ -518,7 +527,7 @@ atoms.
 | Step | On the host | On gpu0 |
 |---|---|---|
 | `casscf_df_hessian` | state-specific, the gradient's store and partner, `n_aux n_occ²` each, charged and refused past the host cap; a state average's, `n_aux n_occ n_mo` each, in `sa_terms`' pinned scratch; the pairs' fitted vectors; the terms, `n²` each; F^[x], the right-hand sides and H̃^x, `n (n_mo² + n_pairs + nroots · dim + nroots²)`; with dynamic weights every root's F^[x] and right-hand sides besides, `nroots n (n_mo² + n_pairs + nroots · dim + nroots − 1)`, and E_s^(x), `nroots n`; pinned, S^x of every coordinate and a run's h^x, `(n + 6 s) n_ao²` | the pass's batches in the ERI buffer; the active block's Gram, `3 s n_aux n_act²`; a run's derivative blocks (`fb_mcscf::derivative`'s) |
-| `casscf_hessian_response` | λ^x, `n (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; at a state average pinned, the eliminated pairs' ℋ^x and θ^x, `2 n nroots²`, and every root's term, `n² nroots`; with dynamic weights g_s·λ^x, `nroots n`, and e^x, G^x and h_r, `nroots (n + n · n_pairs + n_pairs)` | a block of CP columns and their four CG vectors; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds"); with dynamic weights G and the roots' z_o and z_c, `nroots (2 n_pairs + nroots · dim)`, uploaded from `casscf_response`'s |
+| `casscf_hessian_response` | λ^x, `n (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; at a state average pinned, the eliminated pairs' ℋ^x and θ^x, `2 n nroots²`, and every root's term, `n² nroots`; with dynamic weights g_s·λ^x, `nroots n`, and pinned Λ with z past it, `(n + 1)(n_pairs + nroots · dim + n_Θ)`, one root's product over them, `(n + 1)²`, the one-hot weights, `nroots²`, and the per-root scalars a_r, z·g_r^(x) and z·H_r·λ^x, `nroots (1 + 2 n)` | a block of CP columns and their four CG vectors; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds"); with dynamic weights G and the roots' z_o and z_c, `nroots (2 n_pairs + nroots · dim)`, uploaded from `casscf_response`'s |
 | `casscf_hessian` | the sum and the modes, `n²` each, the weights, and under `[hessian] terms` the parts, `n²` each (three of one root, five of a state average's) | the eigensolve |
 
 ## The bars
@@ -681,6 +690,7 @@ device bytes against the budget's charge.
 | `casscf_df_hessian` with dynamic weights: every root's one-hot walk, the W′ right-hand side, E_xy at the mix v | #3410 |
 | `casscf_hessian_response` at a state average's root: λ^x with Θ, L_xλ, T(·, ·, z) and root I's own Hessian | #3379 |
 | `casscf_hessian_response` with dynamic weights: λ^x by the block solve's Woodbury path from `casscf_response`'s kept z_r and g_r, each root's g_s·λ^x | #3411 |
+| `casscf_hessian_response` with dynamic weights: the terms at the mix v (L_xλ over the mix's right-hand sides, Σ_s v_s ∇²E_s a root at a time, T at the dynamic z), the per-root scalars and the W′ and W″ corrections, `dynamic_first` and `dynamic_second` | #3412 |
 | `casscf_hessian`, state-specific, and its frequencies | #3108 |
 | `casscf_hessian` at a state average's root: the sum, `hessian.json`'s fields, `[hessian] root`'s refusals, the plan and the example | #3380 |
 | A state average's pairs of equal weights in the steps: the eliminated term, `rotation`, and the refusals | #3299 |

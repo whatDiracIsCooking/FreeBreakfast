@@ -1,12 +1,11 @@
-//! `casscf_df_hessian` and `casscf_hessian_response` at a dynamically
-//! weighted root on a card (tier 4, `docs/casscf_hessian.md`, "Dynamic
-//! weights", "The bars"): `fb-mcscf`'s `dw_casscf_hessian.json`, the skew
-//! H₂CO CAS(4,3), two singlets, cc-pVDZ over cc-pVDZ-JKFIT, through a plan
-//! built by hand ending at `casscf_df_hessian` (root 0's at
-//! `casscf_hessian_response`), `casscf_response` beside it and `[gradient] root`
-//! the root (setup refuses `dynamic_weights_beta` beside `[hessian]` until
-//! #3111), the CASSCF started from `dw_casscf_derivatives.json`'s orbitals
-//! and CI through `[casscf] start = "input"`.
+//! The CASSCF Hessian's steps at a dynamically weighted root on a card
+//! (tier 4, `docs/casscf_hessian.md`, "Dynamic weights", "The bars"):
+//! `fb-mcscf`'s `dw_casscf_hessian.json`, the skew H₂CO CAS(4,3), two
+//! singlets, cc-pVDZ over cc-pVDZ-JKFIT, through a plan built by hand
+//! ending at `casscf_hessian`, `casscf_response` beside it and `[gradient]
+//! root` the root (setup refuses `dynamic_weights_beta` beside `[hessian]`
+//! until #3111), the CASSCF started from `dw_casscf_derivatives.json`'s
+//! orbitals and CI through `[casscf] start = "input"`.
 //!
 //! **The bar, by analysis, one run a root and β.** At β = 3 and β = 10,
 //! each root I's dynamically weighted gradient through z,
@@ -35,9 +34,19 @@
 //! `G W′ Gᵀ λ_o`, are printed, not gated: the Woodbury correction is
 //! outside the bound the block solve's stops hold (#3403).
 //!
+//! **The Hessian, one run a root and β.** H_I·d along each of the file's
+//! two directions against its `hessian_direction`, within twice its
+//! recorded `error_estimate` (each under 1e-7 hartree/bohr²) plus
+//! [`DIRECTIONAL_BAR`], 1e-7, the bar of the page ("The bars") and the
+//! fixed-weight cases' (`casscf_hessian_device.rs`): the total holds every
+//! fixed-weight term at the mix v and z (E_xy, L_xλ, Σ_s v_s ∇²E_s and T)
+//! and the W′ and W″ corrections, H′ and H″, together. Its asymmetry before
+//! symmetrizing under 1e-8 and its sum rule under 1e-7, the fixed-weight
+//! cases' bars. Not gated apart: H′, H″ and the terms at the mix, which
+//! the total holds; their sizes, and H·d without H′ and H″, are printed.
+//!
 //! Each β is a slow case, which returns at once under
-//! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases"). Not gated
-//! here: E_xy at the mix, which the total's case holds (#3412).
+//! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -55,9 +64,9 @@ use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config,
-    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
+    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus,
+    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -69,6 +78,13 @@ const LOOP_BAR: f64 = 1e-8;
 const ENERGY_BAR: f64 = 1e-8;
 /// `[casscf] response_tolerance`'s default.
 const RESPONSE_TOLERANCE: f64 = 1e-10;
+/// H_I·d against the reference past twice its error estimate,
+/// hartree/bohr² (`docs/casscf_hessian.md`, "The bars").
+const DIRECTIONAL_BAR: f64 = 1e-7;
+/// The asymmetry before symmetrizing, hartree/bohr².
+const ASYMMETRY_BAR: f64 = 1e-8;
+/// The sum rule, hartree/bohr².
+const SUM_RULE_BAR: f64 = 1e-7;
 
 /// `fb-mcscf`'s test data.
 fn data() -> PathBuf {
@@ -109,8 +125,9 @@ fn start(beta: f64) -> PathBuf {
     input
 }
 
-/// At `beta`, root `root` through the chain to `casscf_df_hessian`, built
-/// by hand: its gradient through z against the file's, element by element.
+/// At `beta`, root `root` through the chain to `casscf_hessian`, built by
+/// hand: its gradient through z against the file's, element by element,
+/// then its Hessian along the file's directions.
 // FULL CHAIN: the file's geometry has no committed run directory, and the
 // CASSCF's start is the file's orbitals and CI.
 fn root_matches_the_reference(beta: f64, root: usize) {
@@ -159,10 +176,9 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         .add(CasscfStep)
         .add(HessianShellStep)
         .add(CasscfResponseStep)
-        .add(CasscfDfHessianStep);
-    if root == 0 {
-        dag.add(CasscfHessianResponseStep);
-    }
+        .add(CasscfDfHessianStep)
+        .add(CasscfHessianResponseStep)
+        .add(CasscfHessianStep);
     let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
     // The run's record, which makes the output directory, is `run`'s.
     std::fs::create_dir_all(&output).unwrap();
@@ -227,6 +243,70 @@ fn root_matches_the_reference(beta: f64, root: usize) {
     if root == 0 {
         each_root_through_lambda(&plan, &case, beta);
     }
+    hessian_along_the_directions(&plan, &case, (beta, root));
+}
+
+/// At `beta`, root `root`'s Hessian along each of the file's directions
+/// against its H_I·d, its asymmetry and its sum rule (the module doc's).
+fn hessian_along_the_directions(
+    plan: &Plan<MainBus>,
+    case: &serde_json::Value,
+    (beta, root): (f64, usize),
+) {
+    let hessian = plan.output(CasscfHessianStep);
+    let response = plan.output(CasscfHessianResponseStep);
+    let h = hessian.total();
+    let n3 = 3 * plan.bus().shared().dims.n_atom;
+    let names: Vec<&str> = response.terms().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        [
+            "lxlambda_lambda",
+            "root_hessian",
+            "third",
+            "rotation",
+            "dynamic_first",
+            "dynamic_second"
+        ],
+        "the response's terms by name"
+    );
+    let corrections: Vec<&[f64]> = (response.terms())
+        .filter(|(name, _)| name.starts_with("dynamic"))
+        .map(|(_, t)| t)
+        .collect();
+    let apply = |m: &[f64], d: &[f64]| -> Vec<f64> {
+        (0..n3)
+            .map(|x| (0..n3).map(|y| m[x * n3 + y] * d[y]).sum())
+            .collect()
+    };
+    for direction in case["directions"].as_array().unwrap() {
+        let d = rows(&direction["direction"]);
+        let want_root = &direction["roots"][root];
+        let want = rows(&want_root["hessian_direction"]);
+        let hd = apply(h, &d);
+        let off = (hd.iter().zip(&want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+        let estimate = want_root["error_estimate"].as_f64().unwrap();
+        assert!(
+            estimate < DIRECTIONAL_BAR,
+            "the reference's estimate {estimate:e}"
+        );
+        let bar = 2.0 * estimate + DIRECTIONAL_BAR;
+        let (first, second) = (apply(corrections[0], &d), apply(corrections[1], &d));
+        let without = (hd.iter().zip(&want).zip(first.iter().zip(&second)))
+            .fold(0.0_f64, |l, ((a, b), (p, q))| l.max((a - p - q - b).abs()));
+        println!(
+            "beta {beta} root {root}: H·d off {off:.3e} of max {:.4e} (bar {bar:.3e}, the \
+             estimate {estimate:.1e}); |H′d| {:.2e}, |H″d| {:.2e}, without them off {without:.2e}",
+            common::max_abs(&want),
+            common::max_abs(&first),
+            common::max_abs(&second)
+        );
+        assert!(off <= bar, "beta {beta} root {root}: H·d is off by {off:e}");
+    }
+    let (asymmetry, sum_rule) = (hessian.asymmetry(), hessian.sum_rule());
+    println!("beta {beta} root {root}: asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
+    assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
+    assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
 }
 
 /// At `beta`, every root's dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x of the
@@ -288,7 +368,8 @@ fn each_root_through_lambda(plan: &Plan<MainBus>, case: &serde_json::Value, beta
     }
 }
 
-/// β = 3: each root's gradient through z against the reference's. Slow.
+/// β = 3: each root's gradient through z and Hessian against the
+/// reference's. Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient() {
@@ -300,7 +381,8 @@ fn skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient() {
     root_matches_the_reference(3.0, 1);
 }
 
-/// β = 10: each root's gradient through z against the reference's. Slow.
+/// β = 10: each root's gradient through z and Hessian against the
+/// reference's. Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {

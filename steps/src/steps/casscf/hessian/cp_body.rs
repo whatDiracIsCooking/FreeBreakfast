@@ -141,14 +141,23 @@ pub(super) fn compute(
     drop(point);
 
     // The average's point and the solve; at a state average's root then
-    // root I's RDMs and Fock, and its own parameter Hessian over Λ.
+    // root I's RDMs and Fock, and its own parameter Hessian over Λ; with
+    // dynamic weights each root's in turn, over Λ and z, at the mix.
     let x2 = out.response.len();
-    for (index, at) in [weights, one_hot].into_iter().enumerate() {
-        let solving = index == 0;
-        if !(solving || averaged) {
-            break;
-        }
-        let pass = if solving {
+    let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
+    let passes = match (&mix, averaged) {
+        (Some(_), _) => 1 + r,
+        (None, true) => 2,
+        (None, false) => 1,
+    };
+    for pass in 0..passes {
+        let solving = pass == 0;
+        let at: &[f64] = match (&hots, pass) {
+            (_, 0) => weights,
+            (Some(hots), s) => &hots[(s - 1) * r..s * r],
+            (None, _) => one_hot,
+        };
+        let pass_scope = if solving {
             scope!(info, "solve")
         } else {
             scope!(info, "root_hessian")
@@ -227,23 +236,41 @@ pub(super) fn compute(
                 woodbury::g_lambda(g, &out.lambda_orbital, count, &mut out.g_lambda);
             }
         } else if let Some(sa) = &mut sa {
-            let mut relaxed = relaxed.at_weights(one_hot);
+            let mut relaxed = relaxed.at_weights(at);
             let lambda = (
                 &out.lambda_orbital[..],
                 &out.lambda_ci[..],
                 &out.lambda_theta[..],
             );
             let columns = columns(lambda, (count, dim * r), n3);
-            sa.root_hessian(
-                held,
-                &mut relaxed,
-                (&columns, out.columns),
-                (weights, one_hot),
-                &mut out.terms[x2..2 * x2],
-            )?;
+            let into = &mut out.terms[x2..2 * x2];
+            if let (Some(mix), Some(z)) = (&mut mix, &z) {
+                // Root s's ∇²E_s over Λ and z, weighted into the mix's.
+                if pass == 1 {
+                    into.fill(0.0);
+                    mix.fill(&columns, z);
+                }
+                let (both, product) = mix.split();
+                sa.root_hessian(
+                    held,
+                    &mut relaxed,
+                    (&both, out.columns),
+                    (weights, at),
+                    product,
+                )?;
+                mix.add(pass - 1, z.mix()[pass - 1], into);
+            } else {
+                sa.root_hessian(
+                    held,
+                    &mut relaxed,
+                    (&columns, out.columns),
+                    (weights, at),
+                    into,
+                )?;
+            }
         }
         h_hessian = host;
-        drop(pass);
+        drop(pass_scope);
     }
 
     let Some(sa) = &mut sa else {
@@ -268,12 +295,14 @@ pub(super) fn compute(
             CasscfHessianResponseStep::NAME
         ))
     })?;
+    // The root's own right-hand sides, with dynamic weights the mix v's
+    // over every pair, which the converged weights name as they do Λ's.
     let [orbital, ci, theta] = stacks.root_rhs();
     let rhs = Rhs {
         orbital,
         ci,
         theta,
-        weights: one_hot,
+        weights: if mix.is_some() { weights } else { one_hot },
     };
     let aux = aux_basis::<CasscfHessianResponseStep>(shared)?;
     let lambda = (
@@ -284,6 +313,7 @@ pub(super) fn compute(
     let columns = columns(lambda, (count, dim * r), n3);
     let (lxl, rest) = out.terms.split_at_mut(x2);
     let (rest, rotation) = rest.split_at_mut(2 * x2);
+    let rotation = &mut rotation[..x2];
     sa.operator_terms(
         manager,
         (shared, (&dims.eri, (&shared.basis, aux))),
@@ -331,17 +361,17 @@ pub(super) fn compute(
         },
     )?;
     rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
-    // The response: L_xλ Λ, its transpose, root I's, the third's and the
-    // eliminated pairs'.
-    let (lxl, root, third, rotation) = (
-        &out.terms[..x2],
-        &out.terms[x2..2 * x2],
-        &out.terms[2 * x2..3 * x2],
-        &out.terms[3 * x2..],
-    );
+    // With dynamic weights H′ and H″ (the `mix` module's).
+    if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
+        mix.corrections((beta, casscf.energies()), &z, &stacks, out);
+    }
+    // The response: L_xλ Λ, its transpose, and every other term.
     for (at, e) in out.response.iter_mut().enumerate() {
         let (x, y) = (at / n3, at % n3);
-        *e = lxl[at] + lxl[y * n3 + x] + root[at] + third[at] + rotation[at];
+        *e = out.terms[y * n3 + x]
+            + (out.terms.chunks_exact(x2))
+                .map(|term| term[at])
+                .sum::<f64>();
     }
     Ok(())
 }
