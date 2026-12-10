@@ -191,6 +191,16 @@ pub struct Tenants<'a> {
 }
 
 impl Tenants<'_> {
+    /// The roots' CI vectors [`Self::solve`] left on gpu0, root k at
+    /// `[k dim, (k + 1) dim)` in the full layout, `dim` the sigma's: for a
+    /// caller that keeps them past the body, a perturbation theory over the
+    /// CASCI's roots among them. Before a solve their contents are
+    /// undefined.
+    #[must_use]
+    pub fn vectors(&self) -> Part<'_, f64> {
+        part(&self.vectors, 0, self.shape.roots * self.shape.dim)
+    }
+
     /// The CASCI of the roots the tenants were laid out for at the
     /// orbitals `c` (`n_ao × n_mo`: the core, the active space, the rest),
     /// over the manager `manager` of `dims` and `basis` (the SCF's, with

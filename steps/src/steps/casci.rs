@@ -16,7 +16,7 @@ pub mod options;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -30,6 +30,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::{Space, StringSpans};
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu, read_file};
+pub use options::KeepReference;
 use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 
 /// The CASCI (`[casci]`), the run's method: `casci`, after the SCF, RHF or
@@ -64,8 +65,8 @@ use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 #[derive(Clone, Copy)]
 pub struct CasciStep;
 
-/// The CASCI's roots, ascending in energy, on the host: it holds nothing
-/// on a GPU past its run.
+/// The CASCI's roots, ascending in energy, on the host; on gpu0 its C and
+/// CI vectors only where a reader asked them kept ([`KeepReference`]).
 pub struct CasciOutput {
     space: Space,
     core_energy: f64,
@@ -77,6 +78,9 @@ pub struct CasciOutput {
     occupations: HeapSlab<f64>,
     iterations: usize,
     sets: (StringSet, StringSet),
+    /// C in the space's order, `n_ao × n_ao`, and the roots' CI vectors,
+    /// root r at `[r dim, (r + 1) dim)` in the full layout, where kept.
+    kept: Option<(DeviceBuf<f64>, DeviceBuf<f64>)>,
 }
 
 impl CasciOutput {
@@ -120,6 +124,18 @@ impl CasciOutput {
         (&self.sets.0, &self.sets.1)
     }
 
+    /// The orbitals the roots are over, `n_ao × n_ao` in the space's
+    /// order (core, active, virtual), where a reader asked them kept.
+    pub(crate) fn c(&self) -> Option<&DeviceBuf<f64>> {
+        self.kept.as_ref().map(|k| &k.0)
+    }
+
+    /// Root r's CI vector at `[r dim, (r + 1) dim)`, the full layout, where
+    /// a reader asked them kept.
+    pub(crate) fn vectors(&self) -> Option<&DeviceBuf<f64>> {
+        self.kept.as_ref().map(|k| &k.1)
+    }
+
     /// The roots' indices.
     fn roots(&self) -> std::ops::Range<usize> {
         0..self.energies.len()
@@ -130,7 +146,7 @@ impl Step<MainBus> for CasciStep {
     const NAME: &'static str = "casci";
     type Output = CasciOutput;
     type Reads = (EriStep, CoreHamiltonianStep, ScfStep);
-    type Request = ();
+    type Request = KeepReference;
 
     fn slot(bus: &MainBus) -> &Slot<CasciOutput> {
         &bus.casci
@@ -153,7 +169,8 @@ impl Step<MainBus> for CasciStep {
 
     /// Its scratch on gpu0 (the module's `layout`): the strings, the
     /// sigma's table, the manager call's and the body's; the manager's lock
-    /// and every GPU's; in the `Output`, the roots on the heap.
+    /// and every GPU's; in the `Output`, the roots on the heap, and on gpu0 C and the
+    /// CI vectors where a reader asked them kept ([`KeepReference`]).
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -189,6 +206,10 @@ impl Step<MainBus> for CasciStep {
             rdm1: budget.heap(r * a * a),
             occupations: budget.heap(r * a),
             iterations: 0,
+            kept: budget.request::<KeepReference>().0.then(|| {
+                let dim = sets.0.count() * sets.1.count();
+                (budget.device(GPU0, n * n), budget.device(GPU0, dim * r))
+            }),
             sets,
         };
         let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
@@ -249,6 +270,11 @@ impl Step<MainBus> for CasciStep {
             (alpha, beta.unwrap_or(alpha)),
             (&mut out.rdm1, &mut out.occupations),
         )?;
+        if let Some((kept_c, kept_vectors)) = out.kept.as_mut() {
+            let stream = held.gpu(GPU0).stream();
+            stream.copy_device(kept_c, &part(&c, 0, n * n))?;
+            stream.copy_device(kept_vectors, &body.vectors())?;
+        }
         out.core_energy = core_energy;
         out.energies.copy_from_slice(&roots.energies);
         out.spin_squares.copy_from_slice(&roots.spin_squares);

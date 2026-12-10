@@ -215,7 +215,7 @@ pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::casci::options::{CasciStart, CasciTable};
-pub use steps::casci::{CasciOutput, CasciStep};
+pub use steps::casci::{CasciOutput, CasciStep, KeepReference};
 pub use steps::casscf::gradient::df::{CasscfDfGradientOutput, CasscfDfGradientStep};
 pub use steps::casscf::gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};

@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 35] = [
+const EXAMPLES: [&str; 36] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -91,6 +91,7 @@ const EXAMPLES: [&str; 35] = [
     "casscf_sa_hessian.toml",
     "casscf_dw_hessian.toml",
     "nevpt2.toml",
+    "nevpt2_casci.toml",
     "qd_nevpt2.toml",
     "qd_nevpt2_dw.toml",
 ];
@@ -788,6 +789,41 @@ fn nevpt2_example() {
         (number(&root["energy"]) - reference - correlation).abs() <= 1e-12,
         "{text}"
     );
+}
+
+/// The NEVPT2 example over a `[casci]`: its SCF energy at the DF-RHF's
+/// bar, `casci.json`'s three roots, and `nevpt2.json`'s three: SC, each
+/// root's reference energy `casci.json`'s, its classes' sum its
+/// correlation energy and the two its total (1e-12, the reassociation).
+/// The values are `nevpt2_device.rs`'s to check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_casci_example() {
+    let dir = ran("example_nevpt2_casci", "nevpt2_casci.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap()
+    };
+    let (casci, json) = (read("casci.json"), read("nevpt2.json"));
+    println!("nevpt2.json: {json}");
+    assert_eq!(json["contraction"], "sc", "{json}");
+    let roots = json["roots"].as_array().unwrap();
+    let energies = casci["energies"].as_array().unwrap();
+    assert_eq!((roots.len(), energies.len()), (3, 3), "{json}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    for (root, energy) in roots.iter().zip(energies) {
+        assert_eq!(number(&root["reference_energy"]), number(energy), "{json}");
+        let classes = root["classes"].as_array().unwrap();
+        assert!(
+            classes.iter().all(|c| number(&c["energy"]) <= 0.0),
+            "{json}"
+        );
+        let sum: f64 = classes.iter().map(|c| number(&c["energy"])).sum();
+        let correlation = number(&root["correlation_energy"]);
+        assert!((sum - correlation).abs() <= 1e-12, "{json}");
+        let total = number(&root["reference_energy"]) + correlation;
+        assert!((number(&root["energy"]) - total).abs() <= 1e-12, "{json}");
+    }
 }
 
 /// The QD-NEVPT2 examples, fixed and dynamic weights: each SCF energy at

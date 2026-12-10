@@ -1,0 +1,28 @@
+# The state-specific SC-NEVPT2 of water's three lowest singlets in cc-pVDZ
+# over a DF-CASCI of the DF-RHF's orbitals, CAS(4,4) over the frontier
+# orbitals, fitted in cc-pVDZ-JKFIT. Writes the SCF's files, as rhf.toml
+# does, the CASCI's, as casci.toml does, then nevpt2.json (each root's
+# reference energy, its eight classes, their sum and the total); beside
+# budget.txt and timing.json. The CASCI keeps its orbitals and CI vectors
+# on the GPU for the step, which casci.toml's run does not.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # NEVPT2 over a CASCI is first order in the orbitals' error: tighten the SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casci]                # the reference; load = true is refused here, its files hold no CI vectors
+ncas = 4
+nelecas = 4
+nroots = 3
+
+[nevpt2]               # the run's method, over every root of the [casci]
+contraction = "sc"     # default "pc"

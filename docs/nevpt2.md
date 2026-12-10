@@ -429,8 +429,13 @@ over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. Until their issues land,
-its setup refuses a `[casci]` reference (#3500) and an open shell
-(#3285), each naming its issue. `frozen_core` (#3499) resolves once to a
+its setup refuses an open shell (#3285), naming its issue. Over a
+`[casci]` (#3500) the step reads C, the CI vectors and the roots'
+energies from `CasciOutput`, which keeps them on gpu0 at the step's
+request (`KeepReference`); `casscf` and `casci` are each an optional
+read of the step, planned by which table the config writes, so the run's
+method is NEVPT2 over either. A `[casci]` that loads is refused: its
+files hold no CI vectors. `frozen_core` (#3499) resolves once to a
 count, reported in the run's lines and `nevpt2.json`. With
 `quasi_degenerate` (#3284) the same body canonicalizes once over F^I +
 F^A(Σ w_r γ_r) at `CasscfOutput::weights`, the converged ones of fixed

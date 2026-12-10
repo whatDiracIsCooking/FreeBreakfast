@@ -516,7 +516,8 @@ impl Config {
     }
 
     /// The run's method, the energy step of the top of the chain the
-    /// method tables present form by `Reads` (`[scf]`, `[mp2]`; a dotted
+    /// method tables present form by `Reads`, optional reads among them
+    /// (`[scf]`, `[mp2]`; a dotted
     /// table makes its method's): MP2 wherever `[mp2]` is, which reads the
     /// SCF; `None` with no method table (`docs/step.tmp.md`, "The four
     /// rules").
@@ -524,7 +525,10 @@ impl Config {
         let energies: Vec<_> = (STEPS.iter())
             .filter(|r| r.kind == StepKind::Energy && self.tables.at(r.table).is_some())
             .collect();
-        let read_by = |m: &registry::Row, r: &registry::Row| (r.reads)().contains(&(m.name, false));
+        // An optional read is an edge too: `nevpt2` reads whichever of
+        // `casscf` and `casci` the config has, and is above either.
+        let read_by =
+            |m: &registry::Row, r: &registry::Row| (r.reads)().iter().any(|&(n, _)| n == m.name);
         (energies.iter().copied()).find(|m| !energies.iter().any(|r| read_by(m, r)))
     }
 

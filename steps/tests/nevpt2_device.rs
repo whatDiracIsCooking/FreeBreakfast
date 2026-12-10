@@ -1,6 +1,7 @@
 //! `[nevpt2]` on a card (tier 4): `fb-mcscf`'s
 //! `nevpt2/n2_ccpvdz_cas44_casscf_df` (N₂ at 1.1 Å in cc-pVDZ, CAS(4,4)
-//! over its DF-CASSCF, PySCF's SC and block2's PC over cc-pVDZ-JKFIT and
+//! over its DF-CASSCF, and `n2_ccpvdz_cas44_df`, over its DF-RHF through
+//! `[casci]`, PySCF's SC and block2's PC over cc-pVDZ-JKFIT and
 //! the tree's basis JSON) through [`fb_steps::run`], the chain from the
 //! run's own DF-RHF to the CASSCF and the step, SC and PC, each class and
 //! the total against the goldens; and the step's file's round trip
@@ -15,7 +16,11 @@
 //! a residual scaled to it, by as little; each moves a class energy by
 //! that times an O(0.1) derivative, ~1e-9, under the goldens' own 1e-7
 //! agreement with the fitted reference. The CASSCF energy itself is held
-//! to the golden's at 1e-8, `casscf_device.rs`'s bar.
+//! to the golden's at 1e-8, `casscf_device.rs`'s bar. Over a `[casci]`
+//! the orbitals are the DF-RHF's: at `[scf] commutator_tolerance = 1e-11`
+//! they are off the converged RHF's by that over the HOMO–LUMO gap, ~1e-11,
+//! and the CI is solved to the CASCI's 1e-12 relative residual, so a class
+//! moves by ~1e-12, the CASCI energy held to the golden's at the same 1e-8.
 //!
 //! **SC's Srs on N₂ is not a number at that bar.** N₂'s degenerate π
 //! virtuals are split arbitrarily by the canonicalization (by `syevd`
@@ -39,7 +44,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2Step, run};
+use fb_steps::{CasciStep, CasscfStep, Config, Nevpt2Step, run};
 
 /// A class energy's and a total's bar, hartree.
 const BAR: f64 = 1e-7;
@@ -47,6 +52,8 @@ const BAR: f64 = 1e-7;
 const CASSCF_BAR: f64 = 1e-8;
 /// The case.
 const CASE: &str = "n2_ccpvdz_cas44_casscf_df";
+/// The case over the DF-RHF's orbitals, through `[casci]`.
+const CASCI_CASE: &str = "n2_ccpvdz_cas44_df";
 
 /// `fb-mcscf`'s NEVPT2 data.
 fn data() -> PathBuf {
@@ -54,20 +61,21 @@ fn data() -> PathBuf {
 }
 
 /// The golden array `name` of the case.
-fn golden(name: &str) -> Vec<f64> {
-    let path = data().join(CASE).join(format!("{name}.npy"));
+fn golden(case: &str, name: &str) -> Vec<f64> {
+    let path = data().join(case).join(format!("{name}.npy"));
     fb_io::npy::read_npy(&path).unwrap().data
 }
 
-/// The case's config: its geometry, cc-pVDZ and cc-pVDZ-JKFIT, `[casscf]`
-/// over the frontier CAS(4,4) at `conv_tol_grad = 1e-9`, and `[nevpt2]`
-/// at `contraction`.
+/// Case `name`'s config: its geometry, cc-pVDZ and cc-pVDZ-JKFIT, the
+/// frontier CAS(4,4) as `[casscf]` at `conv_tol_grad = 1e-9`, or for
+/// [`CASCI_CASE`] as `[casci]` over a DF-RHF at `commutator_tolerance =
+/// 1e-11` (the module's "The bar"), and `[nevpt2]` at `contraction`.
 // FULL CHAIN: the case's N2 has no committed run directory, and the
-// CASSCF it reads is the step's reference, which none holds.
-fn config(contraction: &str) -> Config {
+// CASSCF or CASCI it reads is the step's reference, which none holds.
+fn config(name: &str, contraction: &str) -> Config {
     let text = std::fs::read_to_string(data().join("nevpt2_cases.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let case = &json["cases"][CASE];
+    let case = &json["cases"][name];
     assert_eq!(case["aux_basis"], "cc-pVDZ-JKFIT");
     assert_eq!(
         (case["ncore"].as_u64(), case["ncas"].as_u64()),
@@ -81,32 +89,46 @@ fn config(contraction: &str) -> Config {
         "basis": "cc-pvdz", "aux_basis": "cc-pvdz-jkfit",
     });
     let mut config = common::reference_config(&reference, "nevpt2_");
-    let casscf = "ncas = 4\nnelecas = 4\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\nmax_cycle = 100\n";
-    config.set_table("casscf", casscf).unwrap();
+    if name == CASCI_CASE {
+        let scf = "energy_tolerance = 1e-13\ncommutator_tolerance = 1e-11\nmax_iterations = 200\n";
+        config.set_table("scf", scf).unwrap();
+        config
+            .set_table("casci", "ncas = 4\nnelecas = 4\n")
+            .unwrap();
+    } else {
+        let casscf =
+            "ncas = 4\nnelecas = 4\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\nmax_cycle = 100\n";
+        config.set_table("casscf", casscf).unwrap();
+    }
     let nevpt2 = format!("contraction = \"{contraction}\"\n");
     config.set_table("nevpt2", &nevpt2).unwrap();
     config
 }
 
-/// The case at `contraction` against `classes` and `total`, the goldens'
-/// arrays, every class but `skip` (the module doc's Srs), and the total
-/// where none is skipped.
-fn reaches_the_goldens(contraction: &str, classes: &str, total: &str, skip: Option<usize>) {
-    let ran = run(config(contraction), Backing::Real).expect("the chain runs");
-    let casscf = ran.plan.output(CasscfStep);
+/// Case `name` at `contraction` against `classes` and `total`, the
+/// goldens' arrays, every class but `skip` (the module doc's Srs), and the
+/// total where none is skipped; its reference's energy, the CASSCF's or
+/// the CASCI's, the golden's at [`CASSCF_BAR`].
+fn reaches_the_goldens(
+    name: &str,
+    contraction: &str,
+    (classes, total): (&str, &str),
+    skip: Option<usize>,
+) {
+    let ran = run(config(name, contraction), Backing::Real).expect("the chain runs");
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(data().join("nevpt2_cases.json")).unwrap())
             .unwrap();
-    let e_casscf = reference["cases"][CASE]["e_casci"].as_f64().unwrap();
-    let miss = (casscf.energies()[0] - e_casscf).abs();
-    println!(
-        "{CASE}: E_CASSCF {:.12}, |dE| {miss:.1e}",
-        casscf.energies()[0]
-    );
-    assert!(miss <= CASSCF_BAR, "the CASSCF: |dE| = {miss:e}");
-    drop(casscf);
+    let e_casscf = reference["cases"][name]["e_casci"].as_f64().unwrap();
+    let got = match name {
+        CASCI_CASE => ran.plan.output(CasciStep).energies()[0],
+        _ => ran.plan.output(CasscfStep).energies()[0],
+    };
+    let miss = (got - e_casscf).abs();
+    println!("{name}: E_reference {got:.12}, |dE| {miss:.1e}");
+    assert!(miss <= CASSCF_BAR, "{name}'s reference: |dE| = {miss:e}");
     let out = ran.plan.output(Nevpt2Step);
-    let (want, got) = (golden(classes), out.class_energies(0));
+    let (want, got) = (golden(name, classes), out.class_energies(0));
     for (k, (g, w)) in got.iter().zip(&want).enumerate() {
         let miss = (g - w).abs();
         println!("{contraction} class {k}: {g:.12} against {w:.12}, |d| {miss:.1e}");
@@ -114,7 +136,7 @@ fn reaches_the_goldens(contraction: &str, classes: &str, total: &str, skip: Opti
             assert!(miss <= BAR, "{contraction} class {k}: |d| = {miss:e}");
         }
     }
-    let total = golden(total)[0];
+    let total = golden(name, total)[0];
     let miss = (out.correlation_energies()[0] - total).abs();
     println!("{contraction} total: |d| {miss:.1e}");
     if skip.is_none() {
@@ -128,14 +150,27 @@ fn reaches_the_goldens(contraction: &str, classes: &str, total: &str, skip: Opti
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sc_over_the_casscf_is_pyscfs() {
-    reaches_the_goldens("sc", "class_energies", "e_nevpt2_total", Some(5));
+    let goldens = ("class_energies", "e_nevpt2_total");
+    reaches_the_goldens(CASE, "sc", goldens, Some(5));
 }
 
 /// PC: block2's eight class energies and total.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_over_the_casscf_is_block2s() {
-    reaches_the_goldens("pc", "pc_class_energies", "e_pc_total", None);
+    reaches_the_goldens(CASE, "pc", ("pc_class_energies", "e_pc_total"), None);
+}
+
+/// Over a `[casci]` of the run's DF-RHF: SC's class energies, every one but
+/// Srs, which the split of N₂'s degenerate π virtuals moves as over the
+/// CASSCF (the module doc's), and PC's every class and total.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn over_the_casci_sc_is_pyscfs_and_pc_block2s() {
+    let goldens = ("class_energies", "e_nevpt2_total");
+    reaches_the_goldens(CASCI_CASE, "sc", goldens, Some(5));
+    let goldens = ("pc_class_energies", "e_pc_total");
+    reaches_the_goldens(CASCI_CASE, "pc", goldens, None);
 }
 
 /// Water's SC and PC, every class and the total against

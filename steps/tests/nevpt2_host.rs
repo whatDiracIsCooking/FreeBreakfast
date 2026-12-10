@@ -8,7 +8,9 @@
 //! - An unknown `contraction`, and an unknown key, refused by the parse
 //!   at their line.
 //! - Both `[casscf]` and `[casci]`, and neither, `InvalidConfig` naming
-//!   the two tables; a `[casci]` reference, naming #3500.
+//!   the two tables; a `[casci]` that loads.
+//! - Over a `[casci]`, `casci` and `nevpt2` planned, `casci` asked to keep
+//!   its C and CI vectors.
 //! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
 //!   refused naming both, and over one root; N_α ≠ N_β, `Unsupported`
 //!   naming #3285.
@@ -98,15 +100,18 @@ fn an_unknown_contraction_or_key_is_refused_at_its_line() {
     }
 }
 
-/// Both references, neither, and a `[casci]` alone are refused at the
-/// table's line, naming the tables and, for `[casci]`, the issue that
-/// builds it.
+/// Both references and neither are refused at the table's line, naming
+/// the tables; so is a `[casci]` that loads, whose files hold no CI
+/// vectors.
 #[test]
-fn both_references_neither_and_a_casci_are_refused_naming_the_tables() {
+fn both_references_neither_and_a_loaded_casci_are_refused_naming_the_tables() {
     for (tables, names) in [
         (format!("{CASSCF}{CASCI}"), ["[casscf]", "[casci]"]),
         (String::new(), ["[casscf]", "[casci]"]),
-        (CASCI.to_owned(), ["[casci]", "#3500"]),
+        (
+            format!("{CASCI}load = true\n"),
+            ["[casci] load", "CI vectors"],
+        ),
     ] {
         let error = refused(&tables, dry("", FITTED, &format!("{tables}[nevpt2]\n")));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
@@ -115,6 +120,25 @@ fn both_references_neither_and_a_casci_are_refused_naming_the_tables() {
         }
         assert!(error.message.contains("[nevpt2]"), "{error}");
     }
+}
+
+/// Over a `[casci]` the run plans `casci` and `nevpt2` and no `casscf`,
+/// NEVPT2 the run's method, at either contraction and with a frozen core;
+/// `casci` keeps its C and CI vectors only for it: the plan's request of
+/// `casci` is to keep them, and without `[nevpt2]` there is none.
+#[test]
+fn over_a_casci_the_run_plans_casci_and_nevpt2_and_casci_keeps_its_vectors() {
+    use fb_steps::{CasciStep, KeepReference};
+    for keys in ["", "contraction = \"sc\"\nfrozen_core = true\n"] {
+        let run = dry("", FITTED, &format!("{CASCI}[nevpt2]\n{keys}")).unwrap();
+        for step in ["scf", "eri", "casci", "nevpt2"] {
+            assert!(run.table.contains(step), "{step}: {}", run.table);
+        }
+        assert!(!run.table.contains("casscf"), "{}", run.table);
+        assert_eq!(run.plan.request(CasciStep), KeepReference(true));
+    }
+    let run = dry("", FITTED, CASCI).unwrap();
+    assert_eq!(run.plan.request(CasciStep), KeepReference(false));
 }
 
 /// `quasi_degenerate` plans and budgets over a `[casscf]` of two roots,
