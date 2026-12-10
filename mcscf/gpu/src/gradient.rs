@@ -1679,7 +1679,7 @@ fn add_response(
     clippy::type_complexity,
     reason = "the functional's RDMs and ω, and the average's"
 )]
-fn widened_store(
+pub(crate) fn widened_store(
     t: &[f64],
     store: &mut [f64],
     tmp: &mut [f64],

@@ -180,6 +180,12 @@ const EXEMPT: [(&str, &str, &str); 10] = [
          no geometry is displaced (#3106)",
     ),
     (
+        "mcscf/gpu/tests/rotation_device.rs",
+        "five_point",
+        "the explicit pieces' parameter difference at one geometry, C exp(±h K) and \
+         exp(±2 h K), seconds on the water fixture; no geometry is displaced (#3266)",
+    ),
+    (
         "orbital_opt/gpu/src/gdm.rs",
         "the_gradient_is_the_energys_derivative_along_a_rotation",
         "a 12-orbital model energy at four rotations, milliseconds; no step's \
