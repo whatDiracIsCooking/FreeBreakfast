@@ -21,6 +21,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_hessian_directional.json`, `casscf_hessian_directional_<case>_{c,ci}.npy` | The Hessian's second basis: H₂CO CAS(4,3) cc-pVDZ, state-specific and SA-2 at (0.5, 0.5), each root's H·d along one committed random unit d, with its error estimate, and R0's orbitals (the tree's AO order and normalization) and CI | `tools/emit/casscf_stretched_reference.py --part directional`, the Richardson central difference (h, 2h) of PySCF's analytic `df.grad.casscf` / `df.grad.sacasscf`, each displaced solve polished to \|g\| < 1e-10, refused past an estimate of 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part directional` |
 | `casscf_dipole_derivative.json` | The fixed-weight dipole derivative's and IR intensities' tests (#3116, #3117): per case each root's ∂μ_c/∂x, 3 n_atom × 3, by a Richardson difference in the field of an analytic relaxed gradient, with each element's error estimate; H₂CO CAS(4,3) cc-pVDZ state-specific and SA-2 at `casscf_hessian_directional.json`'s R₀, the stretched water state-specific, (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2) at `casscf_hessian.json`'s, the skew H₂CO at dynamic weights (β = 3 and 10, both roots) at `dw_casscf_hessian.json`'s, and the state-specific water's frequencies and intensities from that file's Hessian | `tools/emit/casscf_dipole_derivative_reference.py`, PySCF's `df.grad.casscf` / `df.grad.sacasscf` (H₂CO), `casscf_stretched_reference.py`'s exact gradient (the water) and `casscf_hessian_prototype.py`'s dynamically weighted one (the skew H₂CO) at h + F · r, re-solved at every field point, refused past an estimate or a sum over atoms of 1e-7 e: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_dipole_derivative_reference.py` |
 | `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests (`tests/nac_device.rs`: every ordered pair's transition terms, g^(IJ), h_IJ, `trans_1` and `csf` of H₂CO SA-2 and the skew SA-3, the latter solved from the unequal case's `c`): PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
+| `nevpt2/` (`<case>/<array>.npy`, `nevpt2_cases.json`, `nevpt2_df_frozen_core.json`) | `fb_mcscf::nevpt2`'s tests: N2's DF-NEVPT2 inputs (B blocks, CI, RDMs, h1eff and the external integral blocks) and answers, PySCF's SC and block2's PC per class, at CAS(4,4) to (10,10); frozen-core SC and PC on `h2o_ccpvdz` and `h2co_ccpvdz_sa2` ("`nevpt2/`" below has the layouts and gates) | `tools/emit/nevpt2_reference.py`, carried from `cpp-final:tools/emit/nevpt2_reference.py` and `nevpt2_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py` |
 
 The PySCF generators read the tree's own `data/basis` and `data/aux_basis`
 JSON. `tests/pytest/test_casscf_gradient_reference.py` holds the gradient's
@@ -319,3 +320,127 @@ over atoms under 1.2e-10, their field points' \|F\| under 1.3e-11, and one
 more Newton step moves their weights by at most 4.4e-12. The run takes
 about seven minutes at eight threads for the fixed weights and twelve for
 the dynamic ones (`--only` each).
+
+## `nevpt2/`
+
+The DF-NEVPT2 references `fb_mcscf::nevpt2`'s tests read: strongly
+contracted NEVPT2 by PySCF (`pyscf.mrpt.NEVPT` over `dfnevpt2`'s fitted
+integrals) and partially contracted by block2
+(`pyblock2.icmr.icnevpt2_full.WickICNEVPT2`, over the same integrals),
+written by `tools/emit/nevpt2_reference.py`, the port of
+`cpp-final:tools/emit/nevpt2_reference.py` and `nevpt2_golden.py`. No file
+here is hand-edited.
+
+### Cases
+
+N2 at 1.1 Å along z, every orbital and integral over this tree's
+`data/basis` and `data/aux_basis` JSON (not PySCF's library sets), with
+D2h symmetry so that each degenerate π pair is split by irrep. SC-NEVPT2
+contracts per virtual pair, so an arbitrary split of a degenerate pair
+would move Srs by up to 5e-6. Everything two-electron is fitted: the
+DF-RHF, the DFCASCI and every integral block. The state is the lowest
+singlet's CASCI vector, refined until |H c − E c| < 1e-9. It is
+canonicalized as `NEVPT.kernel` does it: core and virtuals over its own
+Fock, the active space its natural orbitals (`cas_natorb=True`).
+`nevpt2_cases.json` records each case's space, energies, the generator's
+measured gate misses and its provenance.
+
+| case | basis / aux basis | orbitals | ncore | CAS (e, o) | nvirt | naux | dm3/f3 |
+|---|---|---|---:|---|---:|---:|---|
+| `n2_ccpvdz_cas44_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 5 | (4, 4) | 19 | 140 | yes |
+| `n2_ccpvdz_cas44_casscf_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-CASSCF, polished to \|g\| < 1e-10 | 5 | (4, 4) | 19 | 140 | yes |
+| `n2_ccpvdz_cas88_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 3 | (8, 8) | 17 | 140 | yes |
+| `n2_ccpvdz_cas1010_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 2 | (10, 10) | 16 | 140 | no |
+| `n2_ccpvtz_cas1010_df` | cc-pVTZ / cc-pVTZ-JKFIT | DF-RHF | 2 | (10, 10) | 48 | 158 | no |
+
+**dm3, f3ca and f3ac are written only up to CAS(8,8).** Each is n_act⁶
+doubles, 8 MB at CAS(10,10), over the 3 MB per-file
+`check-added-large-files` limit. Past it a test builds them from `ci`.
+
+### Files
+
+One `<case>/<array>.npy` per array, `'<f8'`, Fortran order past one index
+(`np.load` returns the logically indexed tensor). Index names: `c` core,
+`a`/`p q r s` active, `v` virtual, `L` auxiliary. Each external block is
+exactly the slice and transpose PySCF's class function takes from its
+`eris` (`pyscf/mrpt/nevpt2.py`, the `eris` branch of `Sr` … `Sir`).
+
+| array | shape | what |
+|---|---|---|
+| `ci` | (na, nb) | the CI vector, PySCF `cistring` order |
+| `dm1`, `dm2` | a², a⁴ | `fci.rdm.make_dm123('FCI3pdm_kern_sf', ...)` |
+| `dm3` | a⁶ | the same call's third, raw (**not** `reorder_dm123`ed) |
+| `f3ca`, `f3ac` | a⁶ | `mrpt.nevpt2._contract4pdm('NEVPTkern_cedf_aedf' / 'NEVPTkern_aedf_ecdf', aaaa, ...)`, `aaaa = ppaa[a, a]` |
+| `h1e` | (a, a) | `h1eff[a, a]` |
+| `h2e` | a⁴ | physicist: `h2e[p,q,r,s] = (pr\|qs)`, `ppaa[a, a].transpose(0,2,1,3)` |
+| `e_core`, `e_virt` | (c,), (v,) | canonical orbital energies (sorted within each irrep) |
+| `h1e_v_Sr` | (v, a) | `h1eff[v, a] - einsum('mbbn->mn', h2e_v_Sr)` |
+| `h1e_v_Si`, `h1e_v_Sir` | (a, c), (v, c) | `h1eff[a, c]`, `h1eff[v, c]` |
+| `h2e_v_Sr` | (v, a, a, a) | `ppaa[v, a].transpose(0,2,1,3)` |
+| `h2e_v_Si` | (a, a, c, a) | `ppaa[a, c].transpose(0,2,1,3)` |
+| `cvcv` | (c, v, c, v) | `(cv\|cv)` |
+| `h2e_v_Sijr` | (v, a, c, c) | `pacv[c].transpose(3,1,2,0)` |
+| `h2e_v_Srsi` | (v, v, c, a) | `pacv[v].transpose(3,0,2,1)` |
+| `h2e_v_Srs` | (v, v, a, a) | `papa[v, :, v].transpose(0,2,1,3)` |
+| `h2e_v_Sij` | (a, a, c, c) | `papa[c, :, c].transpose(1,3,0,2)` |
+| `h2e_v1_Sir` | (v, a, c, a) | `ppaa[v, c].transpose(0,2,1,3)` |
+| `h2e_v2_Sir` | (v, a, a, c) | `papa[v, :, c].transpose(0,3,1,2)` |
+| `B_aa`, `B_ca`, `B_va`, `B_cv` | (L, ·, ·) | MO three-index blocks, `(pq\|rs) = Σ_L B[L,p,q] B[L,r,s]` (metric folded in) |
+| `class_norms`, `class_energies` | (8,) | PySCF's per-class SC answer, order Sr, Si, Sijrs, Sijr, Srsi, Srs, Sij, Sir |
+| `e_nevpt2_total` | (1,) | the SC correlation energy, the sum of `class_energies` |
+| `pc_class_energies` | (8,) | block2's PC per-class answer, the same order |
+| `e_pc_total` | (1,) | the PC correlation energy |
+
+Every integral array is built from the written B blocks alone. The
+generator computes PySCF's eight class functions over integrals made from
+those four blocks, with every other block NaN, and requires them to give
+the kernel's norms and energies (1e-12). It also requires the B blocks to
+reproduce `dfnevpt2._ERIS`'s (1e-12).
+
+### `nevpt2/nevpt2_df_frozen_core.json`
+
+Frozen-core SC and PC per root on `casscf_df.json`'s `h2o_ccpvdz` and
+`h2co_ccpvdz_sa2`. Each starts from the same orbitals over cc-pVDZ /
+cc-pVDZ-JKFIT, goes through `casscf_gradient_reference.py`'s `minimum`
+(mc1step and mc2step, each polished to |g| < 1e-10), and is checked against
+`casscf_df.json`'s energies. Over that minimum is a multi-root DFCASCI whose
+roots are the dense singlets. Each `frozen_core` value is recorded as the
+`[nevpt2]` key spells it (0 is the all-electron answer, `"auto"` PySCF's
+`chemcore`, a count the lowest canonical core orbitals). For each value
+and root the file has the eight SC classes' norms and energies, `e_corr`,
+`energy` and block2's PC per class with `e_pc_total`. PySCF's NEVPT has no
+frozen core, so SC is its class functions with the frozen orbitals sliced
+out of `dfnevpt2._ERIS`'s integrals and orbital energies. `h1eff` stays
+over the whole core, as block2's `frozen` and BAGEL's SMITH take it. PC is
+block2's `frozen=n` over the same integrals.
+
+### The gates
+
+The generator writes nothing on a miss:
+
+- SC's total is the sum of its classes (1e-12), and NEVPT took its DF
+  branch.
+- SC and PC are invariant to an active-orbital rotation. Each is computed
+  again with the active orbitals mixed by a fixed random rotation and the
+  CI vector carried along, and must agree per class to 1e-10 (rounding
+  over the class sums).
+- block2's SC equals PySCF's per class, and PC's Sijrs SC's, to 1e-10.
+- No two canonical core or virtual orbitals of one irrep lie within 1e-6.
+- Frozen core: the class functions at n = 0 equal PySCF's kernel, and
+  frozen Sr and Srs (no core index) the all-electron ones, to 1e-12.
+
+`tests/pytest/test_nevpt2_reference.py` holds the files to this table with
+the standard library. With the `tools` group, it also reruns the generator
+on `n2_ccpvdz_cas44_df` and compares every SC and PC class energy to 1e-8
+hartree. CI's fast tier skips that half, and the nightly runs it.
+
+### Regenerating
+
+```sh
+OMP_NUM_THREADS=12 uv run --frozen --group tools python \
+    tools/emit/nevpt2_reference.py
+```
+
+`--only <case>` (an N2 case, or `frozen_core`) with `--out <dir>` writes
+one. A rerun agrees to threaded rounding, not byte for byte; the sign of an
+orbital, and with it of a B block or the CI vector, is the eigensolver's.

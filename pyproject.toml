@@ -60,6 +60,16 @@ tools = [
     # The geometry optimizer PySCF's pyscf.geomopt.geometric_solver drives:
     # experimental/cope_rearrangement's constrained relaxed scans.
     "geometric>=1.1",
+    # block2's partially contracted NEVPT2 (pyblock2.icmr.icnevpt2_full),
+    # the PC reference tools/emit/nevpt2_reference.py writes: PySCF has no
+    # PC-NEVPT2.
+    "block2>=0.5.4",
+    # The linux-x86_64 block2 wheel links libmkl_intel_lp64.so.2 and declares
+    # these in ITS metadata, but uv locks block2 from metadata that lacks them
+    # (the sdist / macOS wheel), so without these the import fails with
+    # "libmkl_intel_lp64.so.2: cannot open shared object file".
+    "mkl<=2024.2.2; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "intel-openmp; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 # The numeric stack the Python suite typically needs to validate GPU output
