@@ -223,25 +223,36 @@ overlap, and its f is compared as the group's sum.
 
 ## The solver
 
-`fb-recipes`' nonsymmetric Davidson (#3483), in `davidson`'s module
-beside the symmetric one, sharing its `Start` and `Preconditioner` and its
-device layout: V and AV on gpu0 within a carved lease, `space × roots`
-columns of `o v + o² v²` doubles each, the pairing their inner product.
+`fb-recipes`' nonsymmetric Davidson (#3504, over #3483's kernel), in
+`davidson`'s module beside the symmetric one, sharing its `Start` and
+`Preconditioner` and its device layout: V and AV on gpu0 within a carved
+lease, `space × roots` columns of `o v + o² v²` doubles each, the pairing
+their inner product. Its layout is `Davidson::nonsymmetric`, its solve
+`Eigensolver::solve_nonsymmetric`.
 
 - **The start**: `roots` singles unit vectors, at the `roots` smallest
   `ε_a − ε_i`, ties by index (a, i order).
-- **An iteration**: `G = Vᵀ A V`, read to the host; its eigenpairs by a
-  real Hessenberg reduction and shifted QR, written in the module; the
-  `roots` of smallest real part, the Ritz vectors and residuals
-  `A X − X diag(θ)`; each unconverged root's correction `r / (θ − d)`, d
-  the orbital-energy differences of "The decisions", projected off V twice
-  and normalised; when V would pass `space × roots` columns, a collapse to
-  the Ritz vectors.
+- **An iteration**: `G = Vᵀ A V` on gpu0, never read back; its `roots`
+  eigenpairs of least real part on the device by `fb_recipes::hessenberg_qr`
+  (a real Hessenberg reduction and double-shift QR in one block, its
+  working matrices the layout's workspace of `hessenberg_qr_workspace_bytes`);
+  the Ritz vectors and residuals `A X − V (G Y)`, which is `A X − X diag(θ)`
+  for a real pair; each unconverged root's correction `r / (θ − d)`, d the
+  orbital-energy differences of "The decisions", projected off V twice and
+  orthonormalised; when V would pass `space × roots` columns, a collapse to
+  the Ritz vectors, orthonormalised on the device by a transform from their
+  Gram matrix. The turn's one host read brings the Ritz values' real and
+  imaginary parts, the norms, the corrections' and the Ritz vectors' Gram
+  matrices and the kernel's flag; nothing of order `m²` comes down.
+- **The cap**: the subspace, `space × roots`, at most the kernel's
+  `FB_HESSENBERG_QR_MAX_ORDER` (512), refused by the layout naming it:
+  there is no host solver and no vendor path, since neither backend has a
+  portable `geev`.
 - **Convergence**: each root's residual 2-norm, `‖A R − θ R‖` at
   `‖R‖ = 1`, under `[eom] tolerance`.
 - **Statuses, never panics**: a selected Ritz pair with an imaginary part
-  above `1e-10 |θ|` at convergence, naming the pair; `MaxIterationsExceeded`
-  naming the largest residual.
+  above `1e-10 |θ|` at convergence, naming the pair; the kernel's flag
+  nonzero; `MaxIterationsExceeded` naming the largest residual.
 - **The left vectors**: the same solve with the left sigma as the product,
   started from the roots' R_k (the identity map: with no metric, a
   right vector is the left one of a symmetric A).

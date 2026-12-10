@@ -94,6 +94,17 @@
 //! pieces of the projected problem are public for such a caller too:
 //! [`jacobi`], the cyclic Jacobi on the host (not the device recipe of
 //! the crate's root), and [`ascending`], the order of its eigenvalues.
+//!
+//! **The nonsymmetric solve** is the same iteration over an operator that
+//! need not be symmetric, in a layout of its own
+//! ([`Davidson::nonsymmetric`], then [`Eigensolver::solve_nonsymmetric`]):
+//! the lowest k real eigenvalues by right vectors, EOM-CCSD's
+//! (`docs/eom_ccsd.md`, "The solver"). Its projected problem is solved on
+//! gpu0 by the crate's [`hessenberg_qr`](crate::hessenberg_qr), its order
+//! capped by the kernel's; its residuals are `AX − V (G Y)`, so a complex
+//! pair's are its own; and its collapse orthonormalizes the Ritz vectors,
+//! which a nonsymmetric operator's are not. The submodule's doc has the
+//! iteration.
 
 #![forbid(unsafe_code)]
 
@@ -109,6 +120,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::JACOBI_MAX_ORDER;
+
+mod nonsymmetric;
 
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;
@@ -237,6 +250,9 @@ pub struct Davidson {
     /// `syevd`'s work buffer, its flag and the flag's host end: above
     /// [`JACOBI_MAX_ORDER`] only.
     vendor: Option<(Span<f64>, Span<i32>, Span<i32>)>,
+    /// [`hessenberg_qr`](crate::hessenberg_qr)'s workspace, its flag and
+    /// the flag's host end: [`Davidson::nonsymmetric`]'s only.
+    hessenberg: Option<(Span<f64>, Span<i32>, Span<i32>)>,
     /// The shifted preconditioner, `n × k`, and its host end:
     /// [`Davidson::shifted`]'s.
     shift: Option<(Span<f64>, Span<f64>)>,
@@ -268,6 +284,9 @@ pub struct Eigensolver<'a> {
     /// `syevd`'s work buffer and flag: the large path's, and what says a
     /// solve takes it.
     vendor: Option<(DeviceScratch<'a, f64>, DeviceScratch<'a, i32>)>,
+    /// [`hessenberg_qr`](crate::hessenberg_qr)'s workspace and flag: the
+    /// nonsymmetric layout's, and what says it is one.
+    hessenberg: Option<(DeviceScratch<'a, f64>, DeviceScratch<'a, i32>)>,
     /// The shifted preconditioner, `n × k`: [`Davidson::shifted`]'s.
     shift: Option<DeviceScratch<'a, f64>>,
     /// Its host end, home between turns.
@@ -276,7 +295,7 @@ pub struct Eigensolver<'a> {
     /// which ends the solver.
     h: Option<PinnedScratch<'a, f64>>,
     h_z: Option<PinnedScratch<'a, f64>>,
-    /// The flag's host end, the large path's.
+    /// The flag's host end, the large path's or the nonsymmetric one's.
     h_info: Option<PinnedScratch<'a, i32>>,
     /// The 1.0's host end, until the run's first solve uploads it.
     h_one: Option<PinnedScratch<'a, f64>>,
@@ -346,6 +365,7 @@ impl Davidson {
             z,
             one,
             vendor,
+            hessenberg: None,
             shift: None,
             h_scalars: pinned.span(read.max(s * s + s)),
             h_z: pinned.span(k * k),
@@ -379,6 +399,13 @@ impl Davidson {
             ),
             None => (None, None),
         };
+        let (hessenberg, h_info) = match self.hessenberg {
+            Some((work, info, h_flag)) => (
+                Some((dev(work), scratch.device(GPU0, info))),
+                Some(scratch.pinned(GPU0, h_flag)),
+            ),
+            None => (None, h_info),
+        };
         let (shift, h_shift) = match self.shift {
             Some((p, h_p)) => (Some(dev(p)), Some(scratch.pinned(GPU0, h_p))),
             None => (None, None),
@@ -399,6 +426,7 @@ impl Davidson {
             z: dev(self.z),
             one: dev(self.one),
             vendor,
+            hessenberg,
             shift,
             h_shift,
             h: Some(scratch.pinned(GPU0, self.h_scalars)),
@@ -470,6 +498,7 @@ impl Eigensolver<'_> {
             || (self.shift.is_some() && !matches!(start, Start::Units(_, Some(_)))),
         "a shifted preconditioner has the layout's shifted tenants and no dense start"
     )]
+    #[debug_requires(self.hessenberg.is_none(), "the layout is Davidson::new's")]
     #[allow(
         clippy::too_many_arguments,
         reason = "the problem, its start, its stop, its results and its operator"
@@ -502,6 +531,7 @@ impl Eigensolver<'_> {
             z,
             one,
             vendor,
+            hessenberg: _,
             shift,
             h_shift: home_shift,
             h: home,
