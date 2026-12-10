@@ -47,8 +47,13 @@
 //!   largest (`derivative`'s bar, no solve in them), the MO-basis arrays
 //!   turned into the run's canonical orbitals, which are the fixture's up
 //!   to a turn within each of the core, active and virtual blocks, and the
-//!   CI ones by each root's sign against the fixture's. One
-//!   root of each average is the fast tier's, the rest slow.
+//!   CI ones by each root's sign against the fixture's. The same plan
+//!   ends at `casscf_hessian_response`: λ^x, Θ among it, in the same
+//!   gauge against the fixture's `lambda_*` within 1e-7 of each block's
+//!   largest, and the root's three response terms against `lxl_lambda`,
+//!   `root_hessian_lambda` and `third` within 1e-7 hartree/bohr²
+//!   (`df_sacasscf_hessian_gpu.cpp`'s bars), the unreduced residuals
+//!   printed. One root of each average is the fast tier's, the rest slow.
 //! - **H₂CO's H·d**, slow: the state-specific CAS(4,3) from the file's
 //!   orbitals and CI, against the committed difference of PySCF's
 //!   gradient within twice its recorded error estimate plus 1e-7, the two
@@ -368,7 +373,7 @@ fn fixture_square(case: &serde_json::Value, key: &str, n3: usize) -> Vec<f64> {
 fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
     let response = plan.output(CasscfHessianResponseStep);
     let hessian = plan.output(CasscfHessianStep);
-    let (orbital, ci) = response.lambda();
+    let (orbital, ci, _) = response.lambda();
     let products: Vec<f64> = response.products().iter().map(|&p| p as f64).collect();
     let (energy, norm) = hessian.energy();
     Vec::from([
@@ -564,6 +569,13 @@ const SA_EXY_BAR: f64 = 1e-7;
 /// largest element (`derivative`'s bar: no solve of this tree's in them).
 const RHS_BAR: f64 = 1e-9;
 
+/// λ^x against the fixture's, of each block's largest element (the
+/// fixture's own solve tolerance, `df_sacasscf_hessian_gpu.cpp`'s bar).
+const LAMBDA_BAR: f64 = 1e-7;
+/// A state average's root's response terms against the fixture's,
+/// hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bars).
+const TERMS_BAR: f64 = 1e-7;
+
 /// The fixture's case `name`.
 fn sa_case(name: &str) -> serde_json::Value {
     let text = std::fs::read_to_string(mcscf_data("casscf_hessian.json")).unwrap();
@@ -638,10 +650,11 @@ fn sa_config(case: &serde_json::Value, root: usize) -> Config {
     config
 }
 
-/// `case`'s root `root` through `casscf_df_hessian` in a plan by hand, its
-/// E_xy with its z part against `exy + exy_z`, its right-hand sides at the
-/// average's and the root's one-hot weights and F^\[x\] against the
-/// fixture's.
+/// `case`'s root `root` through `casscf_df_hessian` and
+/// `casscf_hessian_response` in a plan by hand, its E_xy with its z part
+/// against `exy + exy_z`, its right-hand sides at the average's and the
+/// root's one-hot weights and F^\[x\], λ^x and the response terms against
+/// the fixture's.
 // FULL CHAIN: the fixture's stretched water has no committed run directory;
 // its CASSCF starts from the fixture's orbitals and CI.
 fn sa_root_matches_the_fixture(name: &str, root: usize) {
@@ -660,7 +673,8 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         .add(CasscfStep)
         .add(CasscfResponseStep)
         .add(HessianShellStep)
-        .add(CasscfDfHessianStep);
+        .add(CasscfDfHessianStep)
+        .add(CasscfHessianResponseStep);
     let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("the setup");
     // The run's record, which makes the output directory, is `run`'s.
     std::fs::create_dir_all(bus.shared().config.output.as_ref().unwrap()).unwrap();
@@ -865,11 +879,61 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         println!(
             "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {RHS_BAR:.0e} relative)"
         );
-        worst.push((what, off, top));
+        worst.push((what, off, top, RHS_BAR));
     }
+
+    // `casscf_hessian_response`: λ^x in the run's gauge, as the stacks,
+    // each block of each array's largest, and the three terms absolute.
+    let response = plan.output(CasscfHessianResponseStep);
+    let (lambda_o, lambda_c, lambda_theta) = response.lambda();
+    let lambdas: [(&str, &[f64], Vec<f64>); 3] = [
+        (
+            "lambda_orb",
+            lambda_o,
+            packed(&turn(&fixture_array(&case["arrays"], "lambda_orb"))),
+        ),
+        (
+            "lambda_ci",
+            lambda_c,
+            signed(&fixture_array(&case["arrays"], "lambda_ci")),
+        ),
+        (
+            "lambda_theta",
+            lambda_theta,
+            thetas(&fixture_array(&case["arrays"], "lambda_theta"), &weights),
+        ),
+    ];
+    for (what, got, want) in &lambdas {
+        let (off, top) = (gap(got, want), largest(want));
+        println!(
+            "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {LAMBDA_BAR:.0e} relative)"
+        );
+        worst.push((what, off, top, LAMBDA_BAR));
+    }
+    // Printed, not gated: the solve holds H̃'s true residual, and λ is
+    // held to the fixture above.
+    let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
+    println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
+    let mut terms = Vec::new();
+    let fixture = ["lxl_lambda", "root_hessian_lambda", "third"];
+    for ((term, got), key) in response.terms().zip(fixture) {
+        let f = fixture_array(arrays, key);
+        let want: Vec<f64> = (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect();
+        let off = gap(got, &want);
+        println!(
+            "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} hartree/bohr² \
+             (bar {TERMS_BAR:.0e})",
+            largest(&want)
+        );
+        terms.push((term, off));
+    }
+    assert_eq!(terms.len(), 3, "the three response terms");
     assert!(off <= SA_EXY_BAR, "E_xy + its z part is off by {off:e}");
-    for (what, off, top) in worst {
-        assert!(off <= RHS_BAR * top, "{what} is off by {off:e}");
+    for (what, off, top, bar) in worst {
+        assert!(off <= bar * top, "{what} is off by {off:e}");
+    }
+    for (term, off) in terms {
+        assert!(off <= TERMS_BAR, "{term} is off by {off:e}");
     }
 }
 

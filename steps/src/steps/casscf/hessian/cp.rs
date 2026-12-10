@@ -1,0 +1,236 @@
+//! `casscf_hessian_response`'s scratch ([`CpTenants`]), with a state
+//! average's root's own past it ([`SaSpans`]), and its batch of CP
+//! columns ([`cp_columns`]), in a module of their own beside the step,
+//! which would pass its length's cap with them.
+
+use fb_ci::rdm;
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{Layout, Span};
+use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::Response;
+use fb_mcscf::solve::resolved;
+use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
+use fb_mcscf::{derivative, fock, hessian, sa_terms, third_derivative};
+
+use super::tenants::atoms;
+use crate::bus::{Dims, Shared};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::space_of;
+use crate::steps::eri::EriStep;
+use crate::steps::selection::{Space, StringSpans};
+
+/// `casscf_hessian_response`'s scratch on gpu0, one layout for
+/// `mem_budget`'s declaration and the body's carving: the active-space
+/// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
+/// scratch and H's store, then H̃'s response for a batch of `k` columns
+/// ([`Response::new`]) and the block solve's ([`BlockSpans::new`]), both
+/// strings, the two sigmas' tables (H₀'s and the response's H′) and the
+/// active-space call's scratch; pinned, the strings' staging, the
+/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
+/// host ends, the sigma's staging and H's host (its diagonal at its
+/// head), then theirs; at a state average's root, [`SaSpans`] past them.
+pub(super) struct CpTenants {
+    pub(super) device: Layout,
+    pub(super) pinned: Layout,
+    pub(super) h_eff: Span<f64>,
+    pub(super) eri: Span<f64>,
+    pub(super) ppaa: Span<f64>,
+    pub(super) papa: Span<f64>,
+    pub(super) gamma: Span<f64>,
+    pub(super) gamma2: Span<f64>,
+    pub(super) matrices: [Span<f64>; 4],
+    pub(super) fock: Span<f64>,
+    pub(super) rdm: Span<f64>,
+    pub(super) store: Span<f64>,
+    pub(super) strings: StringSpans,
+    pub(super) sigmas: (SigmaSpans, SigmaSpans),
+    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
+    pub(super) h_slab: Span<f64>,
+    pub(super) h_energy: Span<f64>,
+    pub(super) h_h_eff: Span<f64>,
+    pub(super) h_eri: Span<f64>,
+    pub(super) h_sigma: Span<f64>,
+    pub(super) h_hessian: Span<f64>,
+    pub(super) response: Response,
+    pub(super) block: BlockSpans,
+    /// A state average's root's own; none for one root.
+    pub(super) root: Option<SaSpans>,
+}
+
+/// A state average's root's tenants past [`CpTenants`]' own
+/// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
+/// derivative integrals' walk ([`derivative::Spans`]), the operator at z
+/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), each in
+/// runs of at most the derivative's atoms; on gpu0 M¹, z and two blocks
+/// of `k` columns of the operator's layout, the columns in and their
+/// covectors out; pinned, M¹'s, S^x's, h^x's and V^x's host ends (every
+/// coordinate), z_o's and z_c's reads, z in the operator's layout, a
+/// block's host end and L_xλ, a column a coordinate.
+pub(super) struct SaSpans {
+    pub(super) walk: derivative::Spans,
+    pub(super) op: third_derivative::Spans,
+    pub(super) terms: sa_terms::Spans,
+    pub(super) m1: Span<f64>,
+    pub(super) z: Span<f64>,
+    pub(super) v: Span<f64>,
+    pub(super) y: Span<f64>,
+    pub(super) h_m1: Span<f64>,
+    pub(super) h_sx: Span<f64>,
+    pub(super) h_hx: Span<f64>,
+    pub(super) h_vx: Span<f64>,
+    pub(super) h_z_o: Span<f64>,
+    pub(super) h_z_c: Span<f64>,
+    pub(super) h_z: Span<f64>,
+    pub(super) h_io: Span<f64>,
+    pub(super) h_lxl: Span<f64>,
+}
+
+/// [`CpTenants`] over `space` and the strings `sets` at the average's
+/// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past
+/// one root [`SaSpans`], its walk in runs of at most `most` atoms.
+///
+/// # Errors
+/// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
+/// [`SigmaSpans::new`]'s.
+#[allow(clippy::too_many_lines, reason = "one tenant a line")]
+pub(super) fn cp_layout(
+    dims: &Dims,
+    space: &Space,
+    sets: &(StringSet, StringSet),
+    weights: &[f64],
+    (k, most): (usize, usize),
+) -> Result<CpTenants> {
+    let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
+    let m = n;
+    let roots = weights.len();
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (m2a2, a4) = (m * m * a * a, a.pow(4));
+    let h_eff = device.span(a * a);
+    let eri = device.span(a4);
+    let ppaa = device.span(m2a2);
+    let papa = device.span(m2a2);
+    let gamma = device.span(a * a);
+    let gamma2 = device.span(a4);
+    let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
+    let fock = device.span(fock::scratch_len(n, m, a));
+    let rdm = device.span(rdm::scratch_len(a, dim));
+    let store = device.span(hessian::store_len(n, m, nc, a));
+    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
+    let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
+    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
+    let response = Response::new(
+        &mut device,
+        &mut pinned,
+        &sigmas.0,
+        (&sets.0, &sets.1),
+        (m, nc, a),
+        (roots, k),
+    );
+    let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
+    let root = if roots > 1 {
+        let (n3, orbitals) = (3 * dims.n_atom, (m, nc, a));
+        let theta = rotating_pairs(weights).filter(|&p| p).count();
+        let size = count + dim * roots + theta;
+        let walk = derivative::Spans::new(
+            (&mut device, &mut pinned),
+            &dims.eri,
+            &sigmas.0,
+            orbitals,
+            (roots, most),
+        );
+        let op = third_derivative::Spans::new(
+            (&mut device, &mut pinned),
+            &dims.eri,
+            (&sets.0, &sets.1),
+            orbitals,
+            roots,
+        )?;
+        let terms = sa_terms::Spans::new(
+            (&mut device, &mut pinned),
+            &dims.eri,
+            orbitals,
+            (dim, weights),
+            most,
+        )?;
+        Some(SaSpans {
+            walk,
+            op,
+            terms,
+            m1: device.span(3 * q * q),
+            z: device.span(size),
+            v: device.span(k * size),
+            y: device.span(k * size),
+            h_m1: pinned.span(3 * q * q),
+            h_sx: pinned.span(n3 * n * n),
+            h_hx: pinned.span(n3 * n * n),
+            h_vx: pinned.span(n3 * n * n),
+            h_z_o: pinned.span(count),
+            h_z_c: pinned.span(dim * roots),
+            h_z: pinned.span(size),
+            h_io: pinned.span(k * size),
+            h_lxl: pinned.span(n3 * size),
+        })
+    } else {
+        None
+    };
+    Ok(CpTenants {
+        h_slab: pinned.span(q * a * m),
+        h_energy: pinned.span(2),
+        h_h_eff: pinned.span(a * a),
+        h_eri: pinned.span(a4),
+        h_sigma: pinned.span(sigmas.0.staging_len()),
+        h_hessian: pinned.span(hessian::host_len(m, nc, a)),
+        device,
+        pinned,
+        h_eff,
+        eri,
+        ppaa,
+        papa,
+        gamma,
+        gamma2,
+        matrices,
+        fock,
+        rdm,
+        store,
+        strings,
+        sigmas,
+        active_space,
+        response,
+        block,
+        root,
+    })
+}
+
+/// `[casscf]`'s weights, `[1.0]` for one root; None before setup's
+/// refusals of them.
+pub(super) fn weights_of(shared: &Shared) -> Option<Vec<f64>> {
+    let casscf = shared.options::<CasscfStep>();
+    resolved(&casscf.weights, casscf.nroots, None).ok()
+}
+
+/// The CP columns a batch of the block solve takes: the widest, from one
+/// to `3 n_atom`, whose [`CpTenants`] are within `[eri] mem_per_gpu`
+/// (unset, the manager's default), device and pinned, as the
+/// derivative's runs are ([`atoms`]); 1 when none is, the least, which the
+/// device cap then accepts or refuses. None before setup's refusals of
+/// the space or the weights.
+pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
+    let (space, sets) = space_of(shared).ok()?;
+    let weights = weights_of(shared)?;
+    let dims = &shared.dims;
+    let most = atoms(shared);
+    let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
+    let widths: Vec<usize> = (1..=3 * dims.n_atom).collect();
+    let bytes = |k| {
+        cp_layout(dims, &space, &sets, &weights, (k, most)).map_or((usize::MAX, usize::MAX), |t| {
+            (t.device.bytes(), t.pinned.bytes())
+        })
+    };
+    Some(fb_core_gpu::budget::widest(&widths, (limit, limit), bytes).unwrap_or(1))
+}

@@ -7,10 +7,13 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::HeapSlab;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::solve::resolved;
+use fb_mcscf::zvector::rotating_pairs;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::response::CasscfHessianResponseStep;
+use super::sa_response::RESPONSE_TERMS;
 use super::sum::CasscfHessianStep;
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
@@ -19,22 +22,29 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::hessian::rows;
 
 /// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
-/// state-specific Hessian"),
+/// state-specific Hessian", "The state-averaged Hessian"),
 ///
 /// ```text
 /// A λ^x = −∂_x g        E_xλ λ^y = G^x_o · λ^y_o + G^x_c · λ^y_c
 /// ```
 ///
-/// λ^x a column a coordinate on the host, λ_o over the packed pairs and
-/// λ_c unweighted in PySCF's `gen_g_hop` coordinates, G^x the energy's
-/// rows of `casscf_df_hessian`'s right-hand sides; the response, `3 n_atom
-/// × 3 n_atom` at `x · 3 n_atom + y` in hartree/bohr², as formed, before
-/// any symmetrizing; each column's products of H̃ and unreduced residual,
-/// and the probe column's Rayleigh quotient ρ ≥ λ_min(H̃).
+/// λ^x a column a coordinate on the host, λ_o over the packed pairs, λ_c
+/// unweighted in PySCF's `gen_g_hop` coordinates (`dim` a root, root r's
+/// from `r dim`) and at a state average Θ, a pair that rotates at its
+/// weights a column; G^x the energy's rows of `casscf_df_hessian`'s
+/// right-hand sides. The response, `3 n_atom × 3 n_atom` at
+/// `x · 3 n_atom + y` in hartree/bohr², as formed, before any
+/// symmetrizing: of one root
+/// E_xλ λ^y, of a state average's root its three terms (`terms`, each
+/// laid out as the response) summed, L_xλ Λ twice, once transposed. Each
+/// column's products of H̃ and unreduced residual, and the probe column's
+/// Rayleigh quotient ρ ≥ λ_min(H̃).
 pub struct CasscfHessianResponseOutput {
     pub(super) lambda_orbital: HeapSlab<f64>,
     pub(super) lambda_ci: HeapSlab<f64>,
+    pub(super) lambda_theta: HeapSlab<f64>,
     pub(super) response: HeapSlab<f64>,
+    pub(super) terms: HeapSlab<f64>,
     pub(super) products: HeapSlab<usize>,
     pub(super) residuals: HeapSlab<f64>,
     pub(super) rho: f64,
@@ -44,16 +54,27 @@ pub struct CasscfHessianResponseOutput {
 }
 
 impl CasscfHessianResponseOutput {
-    /// `E_xλ λ^y`, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`.
+    /// The response, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`: `E_xλ
+    /// λ^y` of one root, the three [`Self::terms`] summed of a state
+    /// average's, `lxlambda_lambda` with its transpose.
     #[must_use]
     pub fn response(&self) -> &[f64] {
         &self.response
     }
 
-    /// λ_o, the packed pairs a column, and λ_c, `dim` a column.
+    /// A state average's root's response terms by name, each laid out as
+    /// [`Self::response`]: `lxlambda_lambda`, L_xλ λ^y; `root_hessian`,
+    /// λ^x · ∇²E_I λ^y; `third`, λ^x · T(·, λ^y, z). None for one root.
+    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = self.response.len().max(1);
+        RESPONSE_TERMS.into_iter().zip(self.terms.chunks_exact(len))
+    }
+
+    /// λ_o, the packed pairs a column; λ_c, `dim × nroots` a column; and
+    /// Θ, a rotating pair a column, empty for one root.
     #[must_use]
-    pub fn lambda(&self) -> (&[f64], &[f64]) {
-        (&self.lambda_orbital, &self.lambda_ci)
+    pub fn lambda(&self) -> (&[f64], &[f64], &[f64]) {
+        (&self.lambda_orbital, &self.lambda_ci, &self.lambda_theta)
     }
 
     /// Each column's products of H̃, its true residual's among them.
@@ -101,9 +122,11 @@ pub(super) fn response_files(
     dims: &Dims,
 ) -> Vec<File<CasscfHessianResponseOutput>> {
     let n3 = 3 * dims.n_atom;
-    let Ok(space) = config.options::<CasscfStep>().space(config, dims) else {
+    let casscf = config.options::<CasscfStep>();
+    let Ok(space) = casscf.space(config, dims) else {
         return Vec::new();
     };
+    let r = casscf.nroots;
     let (na, nb) = space.electrons;
     let dim: usize = [na, nb]
         .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
@@ -114,7 +137,7 @@ pub(super) fn response_files(
     let orbital: HostArray<CasscfHessianResponseOutput> =
         (|o| &o.lambda_orbital, |o| &mut o.lambda_orbital);
     let ci: HostArray<CasscfHessianResponseOutput> = (|o| &o.lambda_ci, |o| &mut o.lambda_ci);
-    Vec::from([
+    let mut files = Vec::from([
         File::<CasscfHessianResponseOutput>::record(
             RECORD,
             |out, _| {
@@ -154,8 +177,32 @@ pub(super) fn response_files(
             false,
             orbital,
         ),
-        File::host("casscf_lambda_ci.npy", Vec::from([dim, n3]), false, ci),
-    ])
+        File::host("casscf_lambda_ci.npy", Vec::from([dim, r, n3]), false, ci),
+    ]);
+    if r > 1 {
+        let Ok(weights) = resolved(&casscf.weights, r, None) else {
+            return files;
+        };
+        let theta = rotating_pairs(&weights).filter(|&p| p).count();
+        let lambda_theta: HostArray<CasscfHessianResponseOutput> =
+            (|o| &o.lambda_theta, |o| &mut o.lambda_theta);
+        let terms: HostArray<CasscfHessianResponseOutput> = (|o| &o.terms, |o| &mut o.terms);
+        files.extend([
+            File::host(
+                "casscf_lambda_theta.npy",
+                Vec::from([theta, n3]),
+                false,
+                lambda_theta,
+            ),
+            File::host(
+                "casscf_response_terms.npy",
+                Vec::from([RESPONSE_TERMS.len(), n3, n3]),
+                true,
+                terms,
+            ),
+        ]);
+    }
+    files
 }
 
 /// The three parts by name, in the order [`CasscfHessianOutput::terms`]
