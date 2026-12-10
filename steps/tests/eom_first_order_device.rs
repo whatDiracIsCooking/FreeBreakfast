@@ -2,15 +2,11 @@
 //! `docs/eom_ccsd.md`, "The bars"): the frozen-core water of
 //! `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its four first-order
 //! blocks' summaries and F̃ˣ against the dense script's at its probe
-//! singles vector, 1e-12 relative.
+//! singles vector, 1e-10 relative.
 //!
-//! **The fixture.** The script's B is formed from the tree's own AO B and
-//! the JSON's orbitals, `c` in the tree's AO normalisation: the committed
-//! run directory `runs/h2o_ccpvdz` (the script's geometry and sets) is
-//! copied with its orbitals and energies replaced by the JSON's, loaded,
-//! and its `mo_store` is the store the dress phase reads, at the JSON's
-//! t1 and ε. The run is the SCF loaded and the `[ccsd]` chain the store
-//! belongs to; its amplitudes are not read.
+//! **The fixture** is `common::eom`'s: the script's B formed from the
+//! tree's own AO B and the JSON's orbitals, and the run directory's
+//! `mo_store` the store the dress phase reads, at the JSON's t1 and ε.
 //!
 //! **The bar, 1e-10 relative**, the reference's own input error: the
 //! script's B is PySCF's, which the tree's B meets to 1e-10 of B's
@@ -32,81 +28,13 @@
 
 mod common;
 
-use std::sync::Mutex;
-
-use fb_cc::ccsd::dress::{DressPhase, Dressed};
+use common::eom::{case, dims, dress, flat, misses, probes, store};
+use fb_cc::ccsd::dress::DressPhase;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources};
-use fb_steps::{Config, MoStoreStep, run};
-use serde_json::Value;
 
 /// The bar, relative.
 const BAR: f64 = 1e-10;
-
-/// The frozen-core water's case of `eom_ccsd_terms.json`.
-fn case() -> Value {
-    let text = std::fs::read_to_string(common::data("eom_ccsd_terms.json")).unwrap();
-    let all: Value = serde_json::from_str(&text).unwrap();
-    (all["cases"].as_array().unwrap().iter())
-        .find(|c| c["name"] == "h2o_ccpvdz_fc")
-        .expect("the frozen-core water")
-        .clone()
-}
-
-/// A nested JSON array's numbers, row-major.
-fn flat(x: &Value) -> Vec<f64> {
-    match x {
-        Value::Array(items) => items.iter().flat_map(flat).collect(),
-        v => vec![v.as_f64().expect("a number")],
-    }
-}
-
-/// The script's probe singles vector: `sin(1 + a + v i)` over `o × v`,
-/// scaled with its symmetrized `cos` doubles partner to a unit 2-norm.
-fn probe(o: usize, v: usize) -> Vec<f64> {
-    let p1: Vec<f64> = (0..o * v).map(|k| (1.0 + k as f64).sin()).collect();
-    let at = |i: usize, j: usize, a: usize, b: usize| (b + v * (a + v * (j + o * i))) as f64;
-    let mut sq: f64 = p1.iter().map(|x| x * x).sum();
-    for i in 0..o {
-        for j in 0..o {
-            for a in 0..v {
-                for b in 0..v {
-                    let x = 0.5 * ((1.0 + at(i, j, a, b)).cos() + (1.0 + at(j, i, b, a)).cos());
-                    sq += x * x;
-                }
-            }
-        }
-    }
-    p1.iter().map(|x| x / sq.sqrt()).collect()
-}
-
-/// The MO store of the run directory with the JSON's orbitals and
-/// energies in place of its own: `(oo, vo, vv)`.
-fn store(case: &Value) -> [Vec<f64>; 3] {
-    let n = case["arrays"]["eps"]["shape"][0].as_u64().unwrap() as usize;
-    let dir = std::env::temp_dir().join(format!("eom_first_order_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let from = common::runs().join("h2o_ccpvdz");
-    for entry in std::fs::read_dir(&from).unwrap() {
-        let entry = entry.unwrap();
-        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
-    }
-    let c = flat(&case["arrays"]["c"]["values"]);
-    fb_io::npy::write_npy_c(&dir.join("orbitals.npy"), &[n, n], &c).unwrap();
-    let eps = flat(&case["arrays"]["eps"]["values"]);
-    fb_io::npy::write_npy(&dir.join("orbital_energies.npy"), &[n], &eps).unwrap();
-    let toml = std::fs::read_to_string(common::runs().join("h2o_ccpvdz.toml")).unwrap();
-    let text = format!("input = \"{}\"\n{toml}[ccsd]\n", dir.display());
-    let mut config = Config::parse(&text, &common::runs()).unwrap();
-    config.output = None;
-    config.resources.nan_fill = true;
-    config.options_mut::<fb_steps::ScfStep>().load = true;
-    let ran = run(config, Backing::Real).expect("the chain runs");
-    let out = ran.plan.output(MoStoreStep);
-    let blocks = [out.oo().to_vec(), out.vo().to_vec(), out.vv().to_vec()];
-    std::fs::remove_dir_all(&dir).unwrap();
-    blocks
-}
 
 /// The dense script's frozen-core water: B̃ˣ's blocks and F̃ˣ against the
 /// JSON's at [`BAR`].
@@ -115,16 +43,12 @@ fn store(case: &Value) -> [Vec<f64>; 3] {
 fn the_first_order_dress_matches_the_dense_scripts() {
     let _card = common::hold_the_card();
     let case = case();
-    let (f, o, v) = (
-        case["frozen"].as_u64().unwrap() as usize,
-        case["n_act"].as_u64().unwrap() as usize,
-        case["n_vir"].as_u64().unwrap() as usize,
-    );
-    let (q, n) = (case["n_aux"].as_u64().unwrap() as usize, f + o + v);
-    let store = store(&case);
+    let (f, o, v, q) = dims(&case);
+    let n = f + o + v;
+    let store = store(&case, "eom_first_order");
     let eps = flat(&case["arrays"]["eps"]["values"]);
     let t1 = flat(&case["arrays"]["t1"]["values"]);
-    let r1 = probe(o, v);
+    let (r1, _) = probes(o, v);
 
     let phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
     let devices = vec![0];
@@ -132,55 +56,15 @@ fn the_first_order_dress_matches_the_dense_scripts() {
     let ledger = Ledger::new(caps, Backing::Real, devices, false);
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
-    let lens = phase.host_lens();
+    let held = gpu.lock().unwrap();
+    let ring = ForkStream::new(0);
     let store = [&store[0][..], &store[1][..], &store[2][..]];
     // The dress at t1, for F̃, then the first-order dress along r1.
-    let mut ends = Vec::new();
-    for along in [None, Some(&r1[..])] {
-        let mut host: Vec<Vec<f64>> = lens.iter().map(|&l| vec![f64::NAN; l]).collect();
-        {
-            let [oo, vo, ov, vv, shares] = &mut host[..] else {
-                unreachable!()
-            };
-            let out = Mutex::new(Dressed {
-                oo,
-                vo,
-                ov,
-                vv,
-                shares,
-            });
-            let mut scratch = budget.device::<f64>(0, phase.device_len());
-            let staging = budget.pinned::<f64>(0, phase.staging_len());
-            let held = gpu.lock().unwrap();
-            let ring = ForkStream::new(0);
-            match along {
-                None => phase.run_share(
-                    (0, 1),
-                    &held,
-                    &ring,
-                    staging,
-                    store,
-                    &t1,
-                    &mut scratch,
-                    &out,
-                    None,
-                ),
-                Some(r1) => phase.run_first_order_share(
-                    (0, 1),
-                    &held,
-                    &ring,
-                    staging,
-                    store,
-                    (&t1, r1),
-                    &mut scratch,
-                    &out,
-                    None,
-                ),
-            }
-            .unwrap();
-        }
-        ends.push(host);
-    }
+    let on = (&budget, &*held, &ring);
+    let ends = [
+        dress(&phase, on, store, &t1, None),
+        dress(&phase, on, store, &t1, Some(&r1)),
+    ];
     let mut fock = vec![f64::NAN; n * n];
     phase.fock(&eps, &t1, &ends[0][4], &mut fock);
     let mut fock_x = vec![f64::NAN; n * n];
@@ -210,22 +94,7 @@ fn the_first_order_dress_matches_the_dense_scripts() {
                 }
             }
         }
-        let norm = block.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let largest = block.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
-        let sines = (0..block.len()).map(|k| (1.0 + k as f64).sin());
-        let s_norm = sines.clone().map(|s| s * s).sum::<f64>().sqrt();
-        let probe: f64 = sines.zip(&block).map(|(s, x)| s * x).sum();
-        let want = &first[name];
-        let (w_norm, w_largest, w_probe) = (
-            want["norm"].as_f64().unwrap(),
-            want["largest"].as_f64().unwrap(),
-            want["probe"].as_f64().unwrap(),
-        );
-        let misses = [
-            (norm - w_norm).abs() / w_norm,
-            (largest - w_largest).abs() / w_norm,
-            (probe - w_probe).abs() / (w_norm * s_norm),
-        ];
+        let misses = misses(&block, &first[name]);
         println!(
             "B̃ˣ_{name}: norm, largest, probe off by {:.1e} {:.1e} {:.1e} relative",
             misses[0], misses[1], misses[2]

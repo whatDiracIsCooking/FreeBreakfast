@@ -13,6 +13,9 @@
 //!   `(1 − t) B_Q (1 + t)` by its blocks, a row's arithmetic the same in
 //!   any batch.
 //!
+//! The methods: `ccsd`, the closed-shell DF-CCSD energy's phases and its
+//! gradient's; `eom`, EOM-CCSD's over them (`docs/eom_ccsd.md`).
+//!
 //! Like `fb-mp2` it takes its inputs as buffers and slices and knows
 //! nothing of steps: every call runs on the caller's `GpuResources` and its
 //! stream, over `fb_core_gpu::budget`'s buffers or slices cut from them; it
@@ -27,7 +30,7 @@
 //! (`docs/testing.md`, "Selection: the workspace graph is the selection
 //! graph"). `bindings` and `launch` are the two modules that hold `unsafe`
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints");
-//! `ccsd` forbids it. One crate for the family: a later
+//! `ccsd` and `eom` forbid it. One crate for the family: a later
 //! coupled-cluster method is a further module of it, not a crate.
 //!
 //! The kernel library has no C++ ancestor: it is written for this tree,
@@ -40,6 +43,7 @@
 #[rustfmt::skip]
 mod bindings;
 pub mod ccsd;
+pub mod eom;
 mod launch;
 
 pub use bindings::*;

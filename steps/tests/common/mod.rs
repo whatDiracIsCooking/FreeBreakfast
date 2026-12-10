@@ -10,7 +10,8 @@
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
 //! it, this process's VRAM on an AMD card, and the stretched water dimer
 //! the screen's cases share ([`dimer`]); the finite-difference references
-//! ([`fd`]); the kernels' centres' terms at a seeded Γ ([`centres`], `fb-integrals`'
+//! ([`fd`]); the EOM-CCSD phases' fixture of `eom_ccsd_terms.json`
+//! ([`eom`]); the kernels' centres' terms at a seeded Γ ([`centres`], `fb-integrals`'
 //! file); and
 //! the allocation record,
 //! installed in every test binary of the steps, so the wrapper fails a step
@@ -49,6 +50,7 @@ use fb_steps::{
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
 pub mod centres;
 pub mod dimer;
+pub mod eom;
 pub mod fd;
 
 /// The allocation record: every body the wrapper calls in this binary is
