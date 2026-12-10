@@ -75,7 +75,10 @@
 //! ([`rotating_pairs`]) the rotation row `c_s · H′(x_o) c_r + (E_s − E_r)
 //! Θ_sr`, unscaled (the averaged Hessian's over `2 (w_r − w_s)`), Θ_sr the
 //! coefficient of c_s in root r's part, which joins x_c along the roots
-//! before H_oc. It solves nothing: x_c = δ and Θ_sr = −c_s · H′ c_r /
+//! before H_oc. Its image under `H₀ − E_r` is taken as `(E_s − E_r) c_s`,
+//! its value at exact roots, so the CI rows see x_c alone and not the
+//! roots' own residual times Θ (`docs/casscf_hessian.md`, "The bound on
+//! the response tolerance"). It solves nothing: x_c = δ and Θ_sr = −c_s · H′ c_r /
 //! (E_s − E_r) make the CI and rotation rows vanish and the orbital rows
 //! H̃ x_o, the elimination H̃ is. H′(x_o) is step 1's on x_o itself, H_oc
 //! step 4's on `x_c / ‖x_c‖` scaled back, `H₀ − E_r` one sigma of the
@@ -675,8 +678,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let (norms, rest) = rest.split_at_mut(k);
         let (_, read) = rest.split_at_mut(k);
 
-        // X = x_c in the layout, through δ's place, with Θ's part along the
-        // roots, X_r += Σ_s Θ_sr c_s: one gemm of C by the k rotations.
+        // X = x_c in the layout, through δ's place, and Y = (H₀ − E_r) X
+        // through b's.
         let gpu = held.gpu(GPU0);
         let mut xc = part_mut(delta, 0, l * vectors);
         match layout {
@@ -685,21 +688,58 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .stream()
                 .copy_device(&mut xc, &part(x_c, 0, l * vectors))?,
         }
-        if !theta.is_empty() {
-            let mut io = h_io.take().expect("the host end is home");
-            io[..rk].fill(0.0);
-            let per = theta.len() / k;
-            for j in 0..k {
-                for ((low, high), value) in rotations().zip(&theta[j * per..][..per]) {
-                    io[high + r * (low + r * j)] = *value;
-                    io[low + r * (high + r * j)] = -*value;
-                }
-            }
-            let mut rotation = part_mut(projection, 0, rk);
-            *h_io = Some(turn_read!(gpu.stream().upload(&mut rotation, io)?)?);
+        let mut y = part_mut(b, 0, l * vectors);
+        sigma.apply(gpu, alpha, beta, layout, &xc, &mut y, sigma_scratch)?;
+        for v in 0..vectors {
             gpu.gemm(
-                OP_N, OP_N, li, vi, ri, 1.0, &*c, li, &rotation, ri, 1.0, &mut xc, li,
+                OP_N,
+                OP_N,
+                li,
+                1,
+                1,
+                -energies[v % r],
+                &part(&xc, v * l, l),
+                li,
+                &*ones,
+                1,
+                1.0,
+                &mut part_mut(&mut y, v * l, l),
+                li,
             )?;
+        }
+        // Θ's part along the roots, X_r += Σ_s Θ_sr c_s, and its exact
+        // image Y_r += Σ_s (E_s − E_r) Θ_sr c_s: one gemm of C by the k
+        // rotations each. Taking (H₀ − E_r) c_s as (E_s − E_r) c_s leaves
+        // the roots' own residual out of the CI rows, which at the solution
+        // it is not (`docs/casscf_hessian.md`, "The bound on the response
+        // tolerance").
+        if !theta.is_empty() {
+            let per = theta.len() / k;
+            for scaled in [false, true] {
+                let mut io = h_io.take().expect("the host end is home");
+                io[..rk].fill(0.0);
+                for j in 0..k {
+                    for ((low, high), value) in rotations().zip(&theta[j * per..][..per]) {
+                        // Root `low`'s part along c_high and root `high`'s
+                        // along c_low, each times E_s − E_r in Y.
+                        let (along_high, along_low) = match scaled {
+                            false => (*value, -*value),
+                            true => {
+                                let gap = energies[high] - energies[low];
+                                (*value * gap, *value * gap)
+                            }
+                        };
+                        io[high + r * (low + r * j)] = along_high;
+                        io[low + r * (high + r * j)] = along_low;
+                    }
+                }
+                let mut rotation = part_mut(projection, 0, rk);
+                *h_io = Some(turn_read!(gpu.stream().upload(&mut rotation, io)?)?);
+                let to = if scaled { &mut y } else { &mut xc };
+                gpu.gemm(
+                    OP_N, OP_N, li, vi, ri, 1.0, &*c, li, &rotation, ri, 1.0, to, li,
+                )?;
+            }
         }
         // Each column's ‖X‖², past the overlaps' place.
         gpu.gemm_strided_batched(
@@ -722,26 +762,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             k as i32,
         )?;
 
-        // Y = (H₀ − E_r) X through b's place, then H′(x_o) c a column.
-        let mut y = part_mut(b, 0, l * vectors);
-        sigma.apply(gpu, alpha, beta, layout, &xc, &mut y, sigma_scratch)?;
-        for v in 0..vectors {
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                li,
-                1,
-                1,
-                -energies[v % r],
-                &part(&xc, v * l, l),
-                li,
-                &*ones,
-                1,
-                1.0,
-                &mut part_mut(&mut y, v * l, l),
-                li,
-            )?;
-        }
+        // Then H′(x_o) c a column onto Y.
         let mut host = h_columns.take().expect("the host end is home");
         host = turn_read!(gpu.stream().download(host, &part(x_o, 0, count * k))?)?;
         for j in 0..k {

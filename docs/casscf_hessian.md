@@ -312,14 +312,38 @@ is
 ‖r‖² = r_o² + ‖e_w + e_δ‖² + r_Θ²
 ```
 
-r_o H̃'s true residual (the orbital rows, H_oc taken at the same δ as
-H̃'s product), e_w the CI rows' own solve's (w's), e_δ the inner CI
-responses' left in λ_c = δ + w, and r_Θ the rotation rows', exact up to
-rounding (Θ is read off δ's part along the roots). Two solves each
-stopped at τ would let ‖r‖ reach √2 τ, and at a state average's root the
-CI rows' share sits near τ. Each stops at τ/2, so ‖r‖ ≤ τ while
-‖e_δ‖ ≤ ε = (√3 − 1) τ / 2, about 0.37 τ:
+Its four parts:
+
+- **r_o**, H̃'s true residual: the orbital rows, H_oc taken at the same
+  δ as H̃'s product.
+- **e_w**, the CI rows' own solve's, w's.
+- **e_δ**, the inner CI responses' error left in λ_c = δ + w.
+- **r_Θ**, the rotation rows', exact up to rounding: Θ is read off δ's
+  part along the roots.
+
+Two solves each stopped at τ would let ‖r‖ reach √2 τ, and at a state
+average's root the CI rows' share sits near τ. Each stops at τ/2, so
+‖r‖ ≤ τ while ‖e_δ‖ ≤ ε = (√3 − 1) τ / 2, about 0.37 τ:
 τ²/4 + (τ/2 + ε)² = τ².
+
+**Θ's part along the roots is left out of the CI rows, by definition.**
+Θ_sr joins root r's CI part as Θ_sr c_s, and the CI rows take
+P (H₀ − E_r) of it. At the solution, (H₀ − E_r) c_s = (E_s − E_r) c_s,
+which P removes. So the coupled product takes (H₀ − E_r) c_s as
+(E_s − E_r) c_s, which the rotation rows keep as their diagonal, and the
+CI rows see x_c alone. H̃'s products, the solves and the residual's check
+are all that one operator. Formed through H₀ instead, the term is
+Σ_s Θ_sr P (H₀ − E_s) c_s, the roots' own residual times Θ. That is a
+property of the converged CASSCF, not of the CP solve, and no stop of the
+solve can reduce it. #3443's field column has Θ = 11.7 and reached
+1.4e-10 through it.
+
+**The roots' residual is a separate floor on the solution's accuracy.**
+λ solves the CP equations at the roots as given. The equations at exact
+roots differ by at most ‖Θ‖ max_s ‖P (H₀ − E_s) c_s‖ in a column's CI
+rows, and λ moves by that over A's least curvature. It is set by the
+CASSCF's convergence, not by τ, and the unreduced residual is not gated
+at τ plus it.
 
 **e_δ is held to ε by construction, at the column's own size.** H̃'s
 product takes a column x along its unit direction x̂ and scales back by
@@ -335,9 +359,9 @@ itself, and its δ is λ_c's. A column small enough keeps the relative
 stop, and the cost is inner sweeps on the large ones, not products of
 H̃. What is outside the construction is what is outside the stops of
 every `pcg` here: the recurrence's drift from the true residual, at
-rounding. The device tests' gate on every column's unreduced residual,
-at one root, at a state average's and on columns scaled thirty times,
-checks it. The same stops serve one root. With dynamic weights, the
+rounding. The device tests' gate on every column's unreduced residual
+under τ, at one root, at every state average's (the unequal weights'
+with Θ included) and on columns scaled thirty times, checks it. The same stops serve one root. With dynamic weights, the
 Woodbury correction is outside this bound.
 
 ### The dipole derivative
