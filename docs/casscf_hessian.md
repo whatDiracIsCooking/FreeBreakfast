@@ -716,10 +716,71 @@ is not built.
 
 ## What a run measured
 
-Filled by #3112: one molecule past the test sizes, state-specific, a
-state average and dynamically weighted, all on CUDA on one card, the
-stage table's rows, the CP columns' products and J/K passes, and the peak
-device bytes against the budget's charge.
+All-trans decapentaene, C₁₀H₁₂ (22 atoms, the idealized planar geometry
+of [`casscf_gradient.md`](casscf_gradient.md), "What a run measured"), in
+cc-pVDZ / cc-pVDZ-JKFIT (200 AOs, 976 aux functions), CAS(6,6) over
+canonical orbitals 33–37 and 42, `conv_tol_grad` 1e-8. The cases are one
+root, and root 1 of two roots at equal weights, at (0.7, 0.3) and at
+`dynamic_weights_beta` 3 (converged weights 0.587, 0.413). Each column is
+one run of the release binary on the RTX 3080 (sm_86, 10 GB, CUDA, driver
+580.126.20), at commit a630bc54, on 2026-12-10, with the card's lock held
+for the set and no other process on the card before or after each run.
+`[resources]` and `[eri]` are the defaults (`devices = [0]`, `mem_per_gpu`
+unset) and `sync_stages = true`. The times are not held to a bar.
+
+Times are each step's `run` from `timing.json`, out of execute mode.
+Counts are the steps' own lines and the scopes' counts: a J/K pass is a
+`contract` scope, and a walk is `derivative`'s `walk` scope. The host's
+load average was 70 to 81 through the set, from other work on the box,
+so host-side times are inflated; the passes on the card are not.
+
+| | One root | Two roots, equal, root 1 | (0.7, 0.3), root 1 | β = 3, root 1 |
+|---|---|---|---|---|
+| Execute mode; its gradient's; the ratio | 313.5 s; 8.73 s; 36× | 658.3 s; 28.44 s; 23× | 668.4 s; 28.27 s; 24× | 673.9 s; 33.13 s; 20× |
+| `casscf`; `casscf_response` | 7.6 s; — | 23.3 s; 3.3 s | 24.1 s; 3.3 s | 26.5 s; 5.8 s |
+| `casscf_df_hessian` | 28.3 s, 9 % | 191.4 s, 29 % | 193.8 s, 29 % | 189.7 s, 28 % |
+| its derivative: runs of atoms; walks, J/K passes; time | 1 of 22; 4, 66; 18.7 s | 22 of 1; 176, 132; 58.0 s | 22 of 1; 176, 132; 59.8 s | 22 of 1; 176, 132; 60.7 s |
+| its explicit pass, passes; cross terms | 2.3 s, 1; 3.9 s | 4.5 s, 2; 10.9 s | 4.5 s, 2; 10.0 s | 4.5 s, 2; 9.0 s |
+| its `explicit` scope whole, the rotation's walks and J/K passes in it at a state average | 7.4 s | 133.2 s: 440, 134 | 133.8 s: 440, 134 | 128.7 s: 440, 134 |
+| `casscf_hessian_response` | 276.2 s, 88 % | 439.0 s, 67 % | 446.0 s, 67 % | 450.6 s, 67 % |
+| its CP columns, products, J/K passes; the solve | 69, 1729, 3059; 276.0 s | 66, 1815, 4110; 373.5 s | 66, 1738, 4098; 379.7 s | 66, 1765, 4106; 378.3 s |
+| its largest unreduced residual; the probe's ρ | 2.4e-10; 0.215 | 6.1e-11; 0.155 | 6.3e-11; 0.234 | 7.4e-11; 0.224 |
+| root I's parameter Hessian, its J/K passes; T(·, ·, z); L_xλ | —; —; — | 5.9 s, 100; 19.3 s; 40.1 s | 6.3 s, 100; 20.4 s; 39.4 s | 12.2 s, 202; 19.6 s; 40.3 s |
+| `casscf_hessian` | 0.22 s | 0.16 s | 0.19 s | 0.13 s |
+| Step scratch on gpu0, device: `casscf_df_hessian`, packed | 2.81 GiB | 3.41 GiB | 3.41 GiB | 3.41 GiB |
+| The budget's device charge, `total`; the process's peak | 4.08 GiB; 5664 MiB | 4.69 GiB; 6286 MiB | 4.69 GiB; 6286 MiB | 4.69 GiB; 6286 MiB |
+
+The gradients' runs are the same configs with `[gradient]` in place of
+`[hessian]`. Their `casscf` is the same loop. Their `casscf_response`
+took 3.1, 2.8 and 6.3 s and their `casscf_df_gradient` 0.45, 0.91,
+1.10 and 1.16 s. Device bytes are the process's `used_memory` from
+`nvidia-smi`, sampled every 100 ms. As in the gradient, what the peak
+holds past the charge (1.6 GiB) is the context, the handles and the
+derivative kernels' stack, which [`memory.md`](memory.md), "Caps and
+margins", leaves to the device margin.
+
+Where the time goes:
+
+- **The CP solve.** It is the Hessian, 88 % of one root's and two thirds
+  of a state average's. It makes one J/K pass a column a product, at
+  84 ms each: 3059 to 4110 passes for 1729 to 1815 products, the block
+  product of `fb_mcscf::hessian::Hessian::block` (#3096) uncalled (#3134).
+  One root's 69 columns are the 66 coordinates and the field's three
+  (#3442). Its largest unreduced residual, 2.4e-10, is past the
+  response tolerance's 1e-10 (#3511).
+- **The derivative walk.** At a state average it takes runs of one atom,
+  where one root takes all 22 in one. That is the width that fits
+  `sa_terms`' `3 s n_aux n_mo²` within `[eri] mem_per_gpu` (#3452), and
+  #3478 would hold that buffer apart from the run.
+- **The `explicit` scope** of a state average's root (z_c's walks, the
+  rotated pass and the connection) is 129 to 134 s. Its scoped walks,
+  J/K passes, fits, pass and cross terms are 60 s of that, and the rest
+  is unscoped (#3510).
+- **The third derivative.** T(·, ·, z) is 20 s and L_xλ 40 s at every
+  state average. Dynamic weights cost a second one-hot parameter Hessian
+  (12 s against 6 s) and nothing else past the fixed weights' run.
+- **The ratio to the gradient** is 36 at one root and 20 to 24 at a state
+  average, whose gradient carries its CASSCF's 28 to 31 macro iterations.
 
 ## Where each piece is built
 
