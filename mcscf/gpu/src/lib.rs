@@ -51,6 +51,7 @@ pub mod gradient;
 pub mod hessian;
 pub mod hessian_explicit;
 pub mod nac;
+pub mod nevpt2;
 pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod root_rotation;
