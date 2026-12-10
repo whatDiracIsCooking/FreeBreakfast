@@ -375,6 +375,22 @@ than one PR is split by you, not asked about: file the pieces into the
 milestone (B5), wire them, and close the original as superseded with a
 comment naming them.
 
+**Size every issue before its agent launches**, not only at the start:
+read its Scope and Acceptance again right before dispatch. Split it when it
+carries more than one of these:
+- an independent derivation piece or module;
+- a reference generator, or a new machinery inside one;
+- acceptance cases that each need their own code path (another system,
+  another weight regime);
+- a refusal set or a capacity path (a walk under a cap) beside the main
+  feature.
+
+Split it, too, when one evaluation of its checks, timed and multiplied, is
+past about 15 minutes. Keeping the original issue with its trimmed scope is
+fine. Write the cut into both bodies, and make the trimmed issue refuse the
+split-off case by name until the split-off lands. Splitting after an agent is
+hours in is the failure this rule is for.
+
 ## B3. Pre-flight, once
 
 ```bash
@@ -506,6 +522,12 @@ While any issue is ready or in flight:
      #<n>") to rebase onto it and carry on. When the blocker is one more
      agent could hit (a flake, a broken hook), tell every in-flight agent
      who owns it — two agents once fixed the same flake in parallel.
+   - **"SPLIT: <done, left, proposed cut, questions>"** → the issue is too
+     big for one PR, and nothing is blocking it. Settle the design questions
+     the cut exposes yourself, by the docs (where an issue and a design page
+     disagree, the page holds). File the cut (B5), write the decisions into
+     both bodies, and wire the blockers. Then send the agent the first piece,
+     in the same worktree.
 
    Agents do not ask: a design or naming question the issue left open is
    decided by the agent, by the docs and the surrounding code, and stated in
@@ -767,7 +789,11 @@ Rules:
   left undone (or "follow-ups: none").
 - Read <scratchpad>/m<N>-rules.md first and again whenever told it changed:
   it holds this run's grants and lessons.
-- Budget: about 60 minutes of your own work after the first build. Stop at
+- Budget: about 60 minutes of your own work after the first build. If you
+  can see the issue will not fit, or you are at about 3× the budget without
+  green, stop. Push nothing half-done, and reply "SPLIT:" with what is done
+  and green, what is left, a proposed cut into issues, and any design
+  question the cut exposes. That is not STUCK. Stop at
   the issue's acceptance bar; name anything beyond it as a follow-up rather
   than doing it. A timing run is 3–4 SCF iterations, never a full
   convergence. Slower than a "no slower" bar → ship it behind an option,
