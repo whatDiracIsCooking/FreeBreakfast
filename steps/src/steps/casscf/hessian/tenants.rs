@@ -22,6 +22,7 @@ use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms};
 
+use super::cp::cp_layout;
 use super::root::{PointSpans, RootSpans};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
@@ -256,20 +257,43 @@ fn run_least(shared: &Shared, aux: &BasisSet, s: usize) -> (usize, usize) {
 /// The atoms a run of [`derivative::Tenants::run`] takes: the widest `s`
 /// whose derivative J/K run is within `[eri] mem_per_gpu` (unset, the
 /// manager's default), device and pinned, its stacks' `3 s n_mo²` a 32-bit
-/// extent; 1 when none is, the least, which the step demands of the `eri`
-/// step in any case. The widest is the fastest: the derivative J/K walks
-/// the aux atoms once a run.
+/// extent; at a state average also the widest whose [`layout`] at `s` is
+/// within it, and `casscf_hessian_response`'s ([`cp_layout`]) at one CP
+/// column, every buffer the run carves a coordinate at a time among them,
+/// `sa_terms`' `3 s n_aux n_mo²` the largest, itself a 32-bit extent; 1
+/// when none is, the least, which the step demands of the `eri` step and
+/// the device cap then accepts or refuses. The widest is the fastest: the
+/// derivative J/K walks the aux atoms once a run.
 pub(super) fn atoms(shared: &Shared) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 1;
     };
     let dims = &shared.dims;
     let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
+    let averaged = shared.options::<CasscfStep>().nroots > 1;
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let admissible: Vec<usize> = (1..=dims.n_atom)
-        .filter(|&s| i32::try_from(3 * s * dims.n_ao * dims.n_ao).is_ok())
+        .filter(|&s| i32::try_from(3 * s * n * n).is_ok())
+        .filter(|&s| !averaged || i32::try_from(3 * s * q * n * n).is_ok())
         .collect();
-    fb_core_gpu::budget::widest(&admissible, (limit, limit), |s| run_least(shared, aux, s))
-        .unwrap_or(1)
+    let at = (averaged)
+        .then(|| space_of(shared).ok().zip(layout_weights(shared).ok()))
+        .flatten();
+    fb_core_gpu::budget::widest(&admissible, (limit, limit), |s| {
+        let (device, pinned) = run_least(shared, aux, s);
+        let Some(((space, sets), (weights, dynamic))) = &at else {
+            return (device, pinned);
+        };
+        let at_s = layout(dims, space, sets, s, (weights, *dynamic))
+            .map(|t| (t.device.bytes(), t.pinned.bytes()));
+        let cp = cp_layout(dims, space, sets, (weights, *dynamic), (1, s))
+            .map(|t| (t.device.bytes(), t.pinned.bytes()));
+        match (at_s, cp) {
+            (Ok(df), Ok(cp)) => (device.max(df.0).max(cp.0), pinned.max(df.1).max(cp.1)),
+            _ => (usize::MAX, usize::MAX),
+        }
+    })
+    .unwrap_or(1)
 }
 
 /// The step's calls' least of the ERI buffer over `gpus` GPUs, device and
