@@ -1,9 +1,10 @@
-//! SC-QD-NEVPT2's couplings over n states: the port of
+//! QD-NEVPT2's couplings over n states, SC's and PC's: the port of
 //! `cpp-final:src/nevpt2/energy/qd.cpp`'s `sc_effective_hamiltonian` and
-//! `energy.cpp`'s `sc_couplings`, the C++ README's "SC-QD-NEVPT2" the
-//! spec, `docs/nevpt2.md`'s "QD-NEVPT2" the design.
+//! `pc_effective_hamiltonian`, `energy.cpp`'s `sc_couplings` and
+//! `pc.cpp`'s `pc_couplings`, the C++ README's "SC-QD-NEVPT2" and
+//! "PC-QD-NEVPT2" the spec, `docs/nevpt2.md`'s "QD-NEVPT2" the design.
 //!
-//! **The coupling** of class k, ⟨I|V|Ψ_J⁽¹⁾⟩, is
+//! **SC's coupling** of class k, ⟨I|V|Ψ_J⁽¹⁾⟩, is
 //!
 //! ```text
 //! C_IJ = −Σ_t T̄^t_IJ / (Δ_t + H^J_t / N^J_t) = Σ_t T̄^t_IJ c^J_t
@@ -18,19 +19,30 @@
 //! what the diagonal runs. Sijrs reads no RDM: its off-diagonal is
 //! ⟨I|J⟩ = 0 times its energy.
 //!
+//! **PC's coupling** of class k is `C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}`
+//! (PC's "A transition entry"): ket J's own S, K and S₁, cut and solved
+//! once by its diagonal walk, whose U_J and amplitudes g_J are the ket, and
+//! `y_{I←J}` the walk over pair (J, I)'s transition RDMs, unsymmetrized
+//! and with no mean, so C is not symmetric. At I = J it is
+//! [`pc::class_energies`]; a diagonal walk's refusal names the class and
+//! the state.
+//!
 //! **The call shape** is the step's: the diagonal once, every state's own
 //! entry and no other, which walks each state's classes once and hands
 //! back its amplitudes, the kets; then per unordered pair I < J its two
 //! transition entries alone, the kets passed back, so no state's own walk
-//! runs twice. Each transition entry walks its norm table once, and the
-//! pair's two couplings read the two walks.
+//! runs twice. Each transition entry walks each class once: SC's its norm
+//! table, the pair's two couplings reading the two walks; PC's its own
+//! coupling against the other state's ket.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `sc_effective_hamiltonian`, `qd_states`, `qd_omissions` | [`sc_effective_hamiltonian`], its `InvalidConfig` errors |
 //! | `sc_couplings`, `add_pair_shares` | its body: [`class_energies`] on the diagonal, the mean of two transition entries' norms against the kets off it |
 //! | `ScAmplitudes`, `CachedKets` | the diagonal's [`ClassEnergy::amplitudes`], passed back as `kets` |
-//! | `ClassEnergies` per element | [`ClassEnergies`], `None` where the entry is omitted |
+//! | `pc_effective_hamiltonian`, `pc_couplings`, `state_error` | [`pc_effective_hamiltonian`], its refusals' context naming the state |
+//! | `PcAmplitudes`, `PcCachedKets` | the diagonal's [`pc::ClassEnergy::u`] and [`pc::ClassEnergy::g`], passed back as `kets` |
+//! | `ClassEnergies`, `PcClassEnergies` per element | [`ClassEnergies`], [`pc::ClassEnergies`], `None` where the entry is omitted |
 //!
 //! H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI) and its diagonalization are the
 //! step's.
@@ -39,9 +51,11 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
+use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
 use super::integrals::{Counts, MoBlocks};
+use super::pc;
 use super::sc::{
     Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies, transition_norms,
 };
@@ -132,8 +146,9 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<Option<ClassEnergies>>> {
-    let n = states(pairs)?;
-    let own = omissions(pairs, n, kets.len())?;
+    let who = "nevpt2::sc_effective_hamiltonian";
+    let n = states(who, pairs)?;
+    let own = omissions(who, pairs, n, kets.len())?;
     #[allow(
         clippy::disallowed_macros,
         reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
@@ -207,25 +222,173 @@ fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
     Ok(ClassEnergies { classes, total })
 }
 
+/// PC's couplings of `pairs`, n × n entries row-major over the MO blocks
+/// `blocks` on gpu0, as [`sc_effective_hamiltonian`] takes them: either
+/// every diagonal entry is given and `kets` is empty, or none is and
+/// `kets` holds the n states' own [`pc::ClassEnergies`], a diagonal call's
+/// elements, whose U and amplitudes are the kets.
+///
+/// Each element is the entry's eight classes: at I = J state I's
+/// [`pc::class_energies`] at `floor`, U and amplitudes included; off it,
+/// each class's `energy` the coupling `C_IJ` over pair (J, I)'s
+/// transition RDMs and ket J (the module's "PC's coupling"), its cut ket
+/// J's and its U and amplitudes empty, `total` the classes' sum. `None`
+/// where the entry is omitted. `scratch`, `host`, `info` and `host_info`
+/// hold [`pc::class_energies_scratch`]'s doubles at `batch` and one
+/// `i32` each; each walk is PC's at `batch`.
+///
+/// ```no_run
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::GpuResources;
+/// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mcscf::nevpt2::pc::ClassEnergies;
+/// use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian;
+/// use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs};
+///
+/// // The step's shape over two states: the diagonal, then the pair.
+/// fn two_states(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     blocks: &MoBlocks<DeviceBuf<f64>>,
+///     own: [EnergyInputs<'_>; 2],
+///     pair: [EnergyInputs<'_>; 2],
+///     host: (&mut Option<PinnedBuf<f64>>, &mut Option<PinnedBuf<i32>>),
+///     scratch: (&mut DeviceBuf<f64>, &mut DeviceBuf<i32>),
+/// ) -> fb_core::error_handling::Result<[f64; 4]> {
+///     let (batch, floor) = (Batch::Budget, 0.0);
+///     let (host, host_info) = host;
+///     let (scratch, info) = scratch;
+///     let diagonal = [Some(own[0]), None, None, Some(own[1])];
+///     let diagonal = pc_effective_hamiltonian(
+///         gpu, counts, blocks, &diagonal, &[], batch, floor, host, host_info, scratch, info,
+///     )?;
+///     let kets: Vec<ClassEnergies> = [0, 3].map(|k| diagonal[k].clone().unwrap()).to_vec();
+///     let off = [None, Some(pair[0]), Some(pair[1]), None];
+///     let off = pc_effective_hamiltonian(
+///         gpu, counts, blocks, &off, &kets, batch, floor, host, host_info, scratch, info,
+///     )?;
+///     let total = |e: &Option<ClassEnergies>| e.as_ref().map_or(0.0, |e| e.total);
+///     Ok([total(&diagonal[0]), total(&off[1]), total(&off[2]), total(&diagonal[3])])
+/// }
+/// ```
+///
+/// # Errors
+/// [`sc_effective_hamiltonian`]'s `InvalidConfig` for the pairs and the
+/// kets, before anything is enqueued; [`pc::class_energy`]'s, the first
+/// walk's to fail, with the state it walked for (the ket's, off the
+/// diagonal) in its context, among them a ket whose U or amplitudes are
+/// not its class's (`InvalidConfig`) and a diagonal's refusal
+/// (`Numerical`, naming the class).
+///
+/// # Panics
+/// [`pc::class_energy`]'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc::class_energies' and the kets"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<Option<pc::ClassEnergies>>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let who = "nevpt2::pc_effective_hamiltonian";
+    let n = states(who, pairs)?;
+    let own = omissions(who, pairs, n, kets.len())?;
+    let of_state = |j: usize| move |e: Error| e.with_context(format!("{who}: state {j}"));
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "n² elements of eight classes' sums and the diagonal's kets, the call's answer"
+    )]
+    let mut out: Vec<Option<pc::ClassEnergies>> = vec![None; n * n];
+    if own {
+        for j in 0..n {
+            if let Some(inputs) = &pairs[j * n + j] {
+                let energies = pc::class_energies(
+                    gpu, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
+                )
+                .map_err(of_state(j))?;
+                out[j * n + j] = Some(energies);
+            }
+        }
+    }
+    let kets: Vec<pc::ClassEnergies> = if own {
+        (0..n).filter_map(|j| out[j * n + j].clone()).collect()
+    } else {
+        kets.to_vec()
+    };
+    for j in 0..n {
+        for i in 0..j {
+            // C_IJ reads pair (J, I) and ket J, C_JI pair (I, J) and ket I.
+            for (bra, ket) in [(i, j), (j, i)] {
+                let Some(inputs) = &pairs[ket * n + bra] else {
+                    continue;
+                };
+                let classes: Vec<pc::ClassEnergy> = Class::ALL
+                    .iter()
+                    .zip(&kets[ket].classes)
+                    .map(|(&class, of_ket)| {
+                        pc::coupling(
+                            gpu, class, counts, blocks, inputs, of_ket, batch, host, host_info,
+                            scratch, info,
+                        )
+                        .map_err(of_state(ket))
+                    })
+                    .collect::<Result<_>>()?;
+                let total = classes.iter().map(|c| c.energy).sum();
+                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                    .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
+                out[bra * n + ket] = Some(pc::ClassEnergies { classes, total });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Whether two device views are one: the same start and length.
 fn same(a: Part<'_, f64>, b: Part<'_, f64>) -> bool {
     std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len()
 }
 
 /// n, when `pairs` is n × n for some n ≥ 1, some entry is given and every
-/// given entry shares the first's integrals, δ and orbital energies.
-fn states(pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
+/// given entry shares the first's integrals, δ and orbital energies; the
+/// errors name `who`.
+fn states(who: &str, pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
     let n = pairs.len().isqrt();
     if n == 0 || n * n != pairs.len() {
         return Err(Error::config(format!(
-            "nevpt2::sc_effective_hamiltonian: {} pair inputs is not n × n for any n ≥ 1",
+            "{who}: {} pair inputs is not n × n for any n ≥ 1",
             pairs.len()
         )));
     }
     let Some(first) = pairs.iter().flatten().next() else {
-        return Err(Error::config(
-            "nevpt2::sc_effective_hamiltonian: every entry is omitted",
-        ));
+        return Err(Error::config(format!("{who}: every entry is omitted")));
     };
     let shared = |p: &EnergyInputs<'_>| {
         same(p.h1e, first.h1e)
@@ -240,8 +403,8 @@ fn states(pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
     for (at, p) in pairs.iter().enumerate() {
         if p.as_ref().is_some_and(|p| !shared(p)) {
             return Err(Error::config(format!(
-                "nevpt2::sc_effective_hamiltonian: pair ({}, {}) does not share the first given \
-                 entry's integrals, δ and orbital energies",
+                "{who}: pair ({}, {}) does not share the first given entry's integrals, δ and \
+                 orbital energies",
                 at / n,
                 at % n
             )));
@@ -251,12 +414,12 @@ fn states(pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
 }
 
 /// Whether the diagonal is given, when `pairs`' (n × n) omitted entries
-/// are as [`sc_effective_hamiltonian`] takes them: every diagonal entry or
-/// none, each off-diagonal beside its transpose, and `kets` kets the n
-/// states' with the diagonal omitted and none beside it.
-fn omissions(pairs: &[Option<EnergyInputs<'_>>], n: usize, kets: usize) -> Result<bool> {
+/// are as [`sc_effective_hamiltonian`] and [`pc_effective_hamiltonian`]
+/// take them: every diagonal entry or none, each off-diagonal beside its
+/// transpose, and `kets` kets the n states' with the diagonal omitted and
+/// none beside it.
+fn omissions(who: &str, pairs: &[Option<EnergyInputs<'_>>], n: usize, kets: usize) -> Result<bool> {
     let given = |i: usize, j: usize| pairs[i * n + j].is_some();
-    let who = "nevpt2::sc_effective_hamiltonian";
     for i in 0..n {
         if given(i, i) != given(0, 0) {
             return Err(Error::config(format!(
