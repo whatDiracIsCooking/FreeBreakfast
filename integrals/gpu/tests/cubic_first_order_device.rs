@@ -612,7 +612,7 @@ impl Step<Run> for Probe {
                     gradient: None,
                     cross: Some((
                         part(&out.m1.0, 0, 3 * q * q),
-                        [side, side],
+                        &[[side, side]],
                         [&mut j[..], &mut k[..]],
                     )),
                     localized: None,

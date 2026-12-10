@@ -806,7 +806,7 @@ impl Tenants<'_> {
         // 5. The explicit pass over the gradient's store and pairs, with the
         //    J and core-exchange cross sides.
         {
-            let cross = if nc > 0 {
+            let sides = (nc > 0).then(|| {
                 let first = CrossSide::new(
                     &side[..q * nc * o],
                     c_core,
@@ -819,16 +819,15 @@ impl Tenants<'_> {
                     part(&right, 0, n * o),
                     (d_c, part(&d_core, 0, n * n)),
                 );
-                Some((
-                    m1,
-                    [first, second],
-                    [&mut *cross_coulomb, &mut *cross_exchange],
-                ))
-            } else {
+                [[first, second]]
+            });
+            if sides.is_none() {
                 cross_coulomb.fill(0.0);
                 cross_exchange.fill(0.0);
-                None
-            };
+            }
+            let cross = sides
+                .as_ref()
+                .map(|sides| (m1, &sides[..], [&mut *cross_coulomb, &mut *cross_exchange]));
             manager.hessian(
                 dims,
                 bases,
@@ -1348,7 +1347,7 @@ impl Tenants<'_> {
             } else {
                 (&mut *three_minus, &mut *coulomb_minus, &mut *exchange_minus)
             };
-            let cross = if nc > 0 {
+            let pair = (nc > 0).then(|| {
                 let factors = if sign > 0.0 { &plus } else { &minus };
                 let (vector, density) = if sign > 0.0 {
                     (v_side_l, part(&d_side, 0, n * n))
@@ -1372,12 +1371,15 @@ impl Tenants<'_> {
                     part(&right, 0, n * o),
                     (t_vector, t_density),
                 );
-                Some((m1, [first, second], [coulomb, exchange]))
-            } else {
+                [[first, second]]
+            });
+            if pair.is_none() {
                 coulomb.fill(0.0);
                 exchange.fill(0.0);
-                None
-            };
+            }
+            let cross = pair
+                .as_ref()
+                .map(|pair| (m1, &pair[..], [coulomb, exchange]));
             manager.hessian(
                 dims,
                 bases,

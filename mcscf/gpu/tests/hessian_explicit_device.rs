@@ -644,7 +644,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
                     gradient: None,
                     cross: Some((
                         part(&eri.m1, 0, 3 * q * q),
-                        [side, side],
+                        &[[side, side]],
                         [&mut j[..], &mut k[..]],
                     )),
                     localized: None,

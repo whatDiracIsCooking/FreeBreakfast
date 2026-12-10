@@ -56,23 +56,30 @@ pub struct HessianInto<'a> {
     /// again at `ssgeri3`, over the same cells. It is what the explicit
     /// term is the derivative of at fixed Γ.
     pub gradient: Option<&'a mut [f64]>,
-    /// The cross terms over the fit, `(M¹, [store, partner], [coulomb,
-    /// exchange])`: given `M¹` on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A
-    /// the centre of P at `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
-    /// `metric_derivative_into`), and a store and its partner, each a
-    /// [`CrossSide`] (`EriManager::hessian`'s step 3), Coulomb's
+    /// The cross terms over the fit, `(M¹, pairs, [coulomb, exchange])`:
+    /// given `M¹` on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of
+    /// P at `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
+    /// `metric_derivative_into`), and one or two pairs
+    /// of a store and its partner, each a [`CrossSide`]
+    /// (`EriManager::hessian`'s step 3), every side of one shape: Coulomb's
     /// `½ (t_Sᵀ t_T + t_Tᵀ t_S)` and exchange's `−Σ_ip (r_S,ipᵀ r_T,ip +
-    /// r_T,ipᵀ r_S,ip)`, in that order, each laid out as `three_center`.
+    /// r_T,ipᵀ r_S,ip)`, each summed over the pairs, in that order, each
+    /// laid out as `three_center`. Two pairs are two Gram contractions over
+    /// the one walk's derivative integrals: the sum of two one-pair passes
+    /// in a single pass.
     #[allow(
         clippy::type_complexity,
-        reason = "M¹, the two sides and the two terms, spelled out"
+        reason = "M¹, the pairs of sides and the two terms, spelled out"
     )]
-    pub cross: Option<(Part<'a, f64>, [CrossSide<'a>; 2], [&'a mut [f64]; 2])>,
+    pub cross: Option<(Part<'a, f64>, &'a [[CrossSide<'a>; 2]], [&'a mut [f64]; 2])>,
     /// The cross terms' exchange over localized occupied pairs, distant
     /// ones dropped ([`Localized`]): given with `cross` whose store is
     /// its own partner at `k = n_occ` and whose factors are `C U`.
     pub localized: Option<Localized<'a>>,
 }
+
+/// The pairs of sides [`HessianInto::cross`] takes in one pass at most.
+const MAX_PAIRS: usize = 2;
 
 /// One side of the Hessian's cross terms ([`HessianInto::cross`]), a store
 /// and its one Coulomb pair (`EriManager::hessian`'s step 3), each side of
@@ -329,9 +336,66 @@ impl EriManager {
             dims,
             (n_occ, n_atom, columns, nb),
             (cells, h_cells),
-            (1, false),
+            (1, 1, false),
         );
         (l.r.bytes(), l.p.bytes())
+    }
+
+    /// [`Self::hessian_least`] for a pass of two pairs of sides
+    /// ([`HessianInto::cross`]), four sides of `n_occ` left columns at
+    /// `columns` store columns a batch: each side's columns and blocks,
+    /// the second pair's two Coulomb vectors and fitted vectors, and on a
+    /// GPU past gpu0 its copies of the second pair's factors, past one
+    /// pair's at four sides. What a plan whose pass takes two pairs hands
+    /// [`Self::new`] as its `least`.
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// let one = EriManager::hessian_least(&dims, &aux, 5, 1);
+    /// let two = EriManager::hessian_two_pairs_least(&dims, &aux, 5, 1);
+    /// assert!(two.0 > one.0 && two.1 >= one.1);
+    /// ```
+    #[must_use]
+    pub fn hessian_two_pairs_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        n_occ: usize,
+        columns: usize,
+    ) -> (usize, usize) {
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
+        let n_atom = aux.natoms() as usize;
+        let l = cross_layout(
+            dims,
+            (n_occ, n_atom, columns, nb),
+            (cells, h_cells),
+            (2 * MAX_PAIRS, MAX_PAIRS, false),
+        );
+        (l.r.bytes(), l.p.bytes())
+    }
+
+    /// The cross terms' least of `into` at one column a batch, at the
+    /// explicit store's `n_occ`: [`Self::hessian_least`]'s for one pair,
+    /// [`Self::hessian_two_pairs_least`]'s for two, none without them.
+    fn cross_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        store: &Store<'_>,
+        into: &HessianInto<'_>,
+    ) -> (usize, usize) {
+        let n_occ = store.left.len() / dims.n_ao;
+        match into.cross.as_ref().map(|(_, pairs, _)| pairs.len()) {
+            None => (0, 0),
+            Some(1) => Self::hessian_least(dims, aux, n_occ, 1),
+            Some(_) => Self::hessian_two_pairs_least(dims, aux, n_occ, 1),
+        }
     }
 
     /// [`Self::hessian_least`] with U, the swapped half's `X L`
@@ -351,7 +415,7 @@ impl EriManager {
             dims,
             (n_occ, n_atom, columns, nb),
             (cells, h_cells),
-            (1, true),
+            (1, 1, true),
         );
         (l.r.bytes(), l.p.bytes())
     }
@@ -430,7 +494,11 @@ impl EriManager {
     ///    `(d, D)`: `−2 Σ_ij r^xᵀ_ij r^y_ij` and `t^xᵀ t^y`. The MP2
     ///    Hessian's are its separable density's (`docs/mp2_hessian.md`, "The
     ///    Hessian"). A partner that is the store, the same slab and factors,
-    ///    is built once.
+    ///    is built once. **Two pairs** are four sides of one shape over the
+    ///    same walk, each pair's products added into the one Gram matrix
+    ///    of each term: the sum of two one-pair passes, the derivative
+    ///    integrals formed once. Their least is
+    ///    [`Self::hessian_two_pairs_least`].
     ///    Exchange's sum is over the columns (i, p), and L⁻¹ and `M^x` act
     ///    on each column alone, so a **batch** is a run of right columns p:
     ///    r for every coordinate x at the columns (i, p) of its p, `3 n_atom
@@ -527,42 +595,41 @@ impl EriManager {
         "M¹ is 3 n_aux²"
     )]
     #[debug_requires(
-        into.cross.as_ref().is_none_or(|(_, [a, b], _)| {
-            [a, b].iter().all(|side| {
-                let (l, r, (dv, density)) = (side.left, side.right, side.coulomb);
-                [l.len(), r.len()].iter().all(|len| {
-                    len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
-                }) && side.slab.len() * dims.n_ao * dims.n_ao == dims.n_aux * l.len() * r.len()
-                    && dv.len() == dims.n_aux
-                    && density.len() == dims.n_ao * dims.n_ao
-            }) && a.left.len() == b.left.len()
-                && a.right.len() == b.right.len()
+        into.cross.as_ref().is_none_or(|(_, pairs, _)| {
+            let first = pairs.first().map(|[a, _]| (a.left.len(), a.right.len()));
+            (1..=MAX_PAIRS).contains(&pairs.len())
+                && pairs.iter().flatten().all(|side| {
+                    let (l, r, (dv, density)) = (side.left, side.right, side.coulomb);
+                    [l.len(), r.len()].iter().all(|len| {
+                        len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
+                    }) && side.slab.len() * dims.n_ao * dims.n_ao == dims.n_aux * l.len() * r.len()
+                        && dv.len() == dims.n_aux
+                        && density.len() == dims.n_ao * dims.n_ao
+                        && first == Some((l.len(), r.len()))
+                })
         }),
-        "the cross terms' store and partner are each n_aux × n_occ × k with whole factors, \
-         of one shape, each pair n_aux against n_ao × n_ao"
+        "the cross terms are one or two pairs of a store and its partner, every side \
+         n_aux × n_occ × k with whole factors, of one shape, each pair n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
         into.localized.as_ref().is_none_or(|loc| {
-            into.cross.as_ref().is_some_and(|(_, [a, b], _)| {
-                std::ptr::eq(a.slab, b.slab)
+            into.cross.as_ref().is_some_and(|(_, pairs, _)| {
+                let [a, b] = &pairs[0];
+                pairs.len() == 1
+                    && std::ptr::eq(a.slab, b.slab)
                     && a.left.as_ptr() == b.left.as_ptr()
                     && a.right.as_ptr() == b.right.as_ptr()
                     && a.left.len() == a.right.len()
                     && loc.rotation.len() * dims.n_ao * dims.n_ao == a.left.len() * a.left.len()
             }) && loc.threshold >= 0.0
         }),
-        "localized cross terms are over a store that is its own partner at k = n_occ, \
+        "localized cross terms are one pair, a store that is its own partner at k = n_occ, \
          U n_occ × n_occ, τ not negative"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[debug_requires(
-        le!(Self::reached(dims, || {
-            let n_occ = store.left.len() / dims.n_ao;
-            (into.cross.as_ref()).map_or((0, 0), |_| Self::hessian_least(dims, bases.1, n_occ, 1))
-        }).0, self.least.0) && le!(Self::reached(dims, || {
-            let n_occ = store.left.len() / dims.n_ao;
-            (into.cross.as_ref()).map_or((0, 0), |_| Self::hessian_least(dims, bases.1, n_occ, 1))
-        }).1, self.least.1),
+        le!(Self::reached(dims, || Self::cross_least(dims, bases.1, &store, &into)).0, self.least.0)
+            && le!(Self::reached(dims, || Self::cross_least(dims, bases.1, &store, &into)).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
@@ -677,14 +744,14 @@ impl EriManager {
             cross,
             localized,
         } = into;
-        if let Some((m1, sides, terms)) = cross {
+        if let Some((m1, pairs, terms)) = cross {
             let stage = fb_core_gpu::scope!("cross terms");
             let (kept, columns) = cross_terms(
                 d,
                 bases,
                 (&mut gpus, &mut state, &self.l),
                 ons,
-                (&sides, m1),
+                (pairs, m1),
                 localized.as_ref().map(|loc| (loc.rotation, loc.threshold)),
                 terms,
             )?;
@@ -841,7 +908,9 @@ fn explicit(
 /// batches, the two pairs' fitted vectors; on a GPU past gpu0, its copies
 /// of both sides' factors (at k up to `n_ao`) and M¹, the second side's
 /// left region, on one side, a localized batch's gathered left factor on
-/// every GPU; a localized run's U (`n_occ²`). Pinned: the twos,
+/// every GPU; a localized run's U (`n_occ²`); with a second pair of sides
+/// ([`SecondPair`]), past them, its two Coulomb vectors and fitted vectors
+/// and on a GPU past gpu0 its copies of its factors. Pinned: the twos,
 /// one column of a slab (`n_aux n_occ`), a block's cells, the host end of
 /// a factor or M¹ crossing from gpu0, of the Gram matrix and t summed onto
 /// gpu0, and of the fitted vectors.
@@ -863,6 +932,7 @@ struct CrossLayout {
     rc: [usize; 2],
     m1: usize,
     rot: usize,
+    second: Option<SecondPair>,
     h_twos: usize,
     h_pairs: usize,
     h_cells: usize,
@@ -872,15 +942,28 @@ struct CrossLayout {
     h_dd: usize,
 }
 
+/// A second pair of sides' own regions in [`CrossLayout`], laid out after
+/// every one-pair region, so that a pass of one pair is laid out as before:
+/// its two Coulomb vectors t (`3 n_atom n_aux` each), its fitted vectors
+/// (`n_aux` each), and its factors' copies on a GPU past gpu0.
+struct SecondPair {
+    t: usize,
+    dd: usize,
+    lc: [usize; 2],
+    rc: [usize; 2],
+}
+
+/// [`CrossLayout`] at `sides` sides of `pairs` pairs (two pairs are four
+/// sides; one pair one side when the partner is the store, else two).
 fn cross_layout(
     d: &EriDims,
     (n_occ, n_atom, columns, nb): (usize, usize, usize, usize),
     (cells, h_cells): (usize, usize),
-    (sides, held): (usize, bool),
+    (sides, pairs, held): (usize, usize, bool),
 ) -> CrossLayout {
     let (n, q, n3) = (d.n_ao, d.n_aux, 3 * n_atom);
     let (mut r, mut p) = (Regions::default(), Regions::default());
-    CrossLayout {
+    let mut layout = CrossLayout {
         twos: r.add::<f64>(n),
         cf: r.add::<f64>(sides * q * n_occ * columns),
         x: r.add::<f64>(3 * n * n * nb),
@@ -896,6 +979,7 @@ fn cross_layout(
         rc: [r.add::<f64>(n * n), r.add::<f64>(n * n)],
         m1: r.add::<f64>(3 * q * q),
         rot: r.add::<f64>(n_occ * n_occ),
+        second: None,
         h_twos: p.add::<f64>(n),
         h_pairs: p.add::<f64>(q * n_occ),
         h_cells: p.add::<u8>(h_cells),
@@ -905,12 +989,23 @@ fn cross_layout(
         h_dd: p.add::<f64>(q),
         r,
         p,
+    };
+    if pairs > 1 {
+        let r = &mut layout.r;
+        layout.second = Some(SecondPair {
+            t: r.add::<f64>(2 * n3 * q),
+            dd: r.add::<f64>(2 * q),
+            lc: [r.add::<f64>(n * n_occ), r.add::<f64>(n * n_occ)],
+            rc: [r.add::<f64>(n * n), r.add::<f64>(n * n)],
+        });
     }
+    layout
 }
 
 /// The store columns a batch of the cross terms in an ERI buffer of
 /// `room` `(device, pinned)` bytes, at `n_occ` left and `k` right columns
-/// over `n_atom` atoms and `sizes` ([`block_sizes`]), `sides` sides, on
+/// over `n_atom` atoms and `sizes` ([`block_sizes`]), `sides` sides of
+/// `pairs` pairs, on
 /// `n_gpus` GPUs, and whether U is held over the walks: the widest that
 /// fits, evened over the walks it gives, the walks at least one a GPU (at
 /// most k), U held when that costs no walk; `None` when no column fits,
@@ -919,7 +1014,7 @@ fn cross_batches(
     d: &EriDims,
     (n_occ, k, n_atom, sizes): (usize, usize, usize, (usize, usize, usize)),
     room: (usize, usize),
-    (sides, n_gpus): (usize, usize),
+    (sides, pairs, n_gpus): (usize, usize, usize),
 ) -> Option<(usize, bool)> {
     let (nb, cells, h_cells) = sizes;
     let (q, max) = (d.n_aux, i32::MAX as usize);
@@ -928,7 +1023,7 @@ fn cross_batches(
             d,
             (n_occ, n_atom, columns, nb),
             (cells, h_cells),
-            (sides, held),
+            (sides, pairs, held),
         );
         [
             q * n_occ * columns,
@@ -950,8 +1045,10 @@ fn cross_batches(
 }
 
 /// The cross terms ([`EriManager::hessian`]'s step 3), into `[coulomb,
-/// exchange]` on the host: one side when the partner is the store (the
-/// same slab and factors), else two; the batches cut from gpu0's ERI
+/// exchange]` on the host, summed over `pairs`: one pair is one side when
+/// the partner is the store (the same slab and factors), else two; two
+/// pairs are four sides, each pair's products added into the one Gram
+/// matrix of each term. The batches cut from gpu0's ERI
 /// buffer, on several GPUs the factors and M¹ to the others through the
 /// host, every GPU over its run of the batches ([`cross_columns`]), then
 /// the Gram matrix and both t summed onto gpu0, Coulomb's Gram matrix
@@ -964,23 +1061,30 @@ fn cross_terms(
     (basis, aux): (&BasisSet, &BasisSet),
     (gpus, state, ls): (&mut [&mut GpuResources], &mut [GpuState], &[DeviceBuf<f64>]),
     ons: &mut [OnGpu<'_>],
-    (sides, m1): (&[CrossSide<'_>; 2], Part<'_, f64>),
+    (pairs_of, m1): (&[[CrossSide<'_>; 2]], Part<'_, f64>),
     localized: Option<(&[f64], f64)>,
     [coulomb, exchange]: [&mut [f64]; 2],
 ) -> Result<(usize, usize)> {
     let (n, q, n_atom) = (d.n_ao, d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
-    let [a, b] = sides;
-    let one_side = std::ptr::eq(a.slab, b.slab)
+    let n_pairs = pairs_of.len();
+    let [a, b] = pairs_of[0];
+    // Every pair's sides in order, a pair's partner after its store; a
+    // pair of one side's partner is never read but by its Coulomb vector.
+    let sides: [CrossSide<'_>; 2 * MAX_PAIRS] =
+        std::array::from_fn(|s| pairs_of[(s / 2).min(n_pairs - 1)][s % 2]);
+    let one_side = n_pairs == 1
+        && std::ptr::eq(a.slab, b.slab)
         && a.left.as_ptr() == b.left.as_ptr()
         && a.right.as_ptr() == b.right.as_ptr();
-    let n_sides = if one_side { 1 } else { 2 };
+    let n_sides = if one_side { 1 } else { 2 * n_pairs };
     let (o, k) = (a.left.len() / n, a.right.len() / n);
     let kept = kept_pairs(d, basis, &ons[GPU0].bra);
     let bra_recs = bra_work(&kept);
     let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-    let Some((columns, held)) = cross_batches(d, (o, k, n_atom, sizes), room, (n_sides, n_gpus))
+    let Some((columns, held)) =
+        cross_batches(d, (o, k, n_atom, sizes), room, (n_sides, n_pairs, n_gpus))
     else {
         return Err(Error::unsupported(
             "[eri] mem_per_gpu: no batch of one store column of the Hessian's cross terms \
@@ -991,7 +1095,7 @@ fn cross_terms(
         d,
         (o, n_atom, columns, sizes.0),
         (sizes.1, sizes.2),
-        (n_sides, held),
+        (n_sides, n_pairs, held),
     );
     if n_gpus > 1 {
         for (gpu, st) in gpus.iter().zip(state.iter()) {
@@ -999,18 +1103,9 @@ fn cross_terms(
         }
         for (s, side) in sides[..n_sides].iter().enumerate() {
             let (lo, ro) = (n * o, n * k);
-            broadcast(
-                state,
-                &side.left,
-                &l.r.span(l.lc[s], lo),
-                &l.p.span(l.h_x, lo),
-            )?;
-            broadcast(
-                state,
-                &side.right,
-                &l.r.span(l.rc[s], ro),
-                &l.p.span(l.h_x, ro),
-            )?;
+            let (lc, rc) = copies(&l, s);
+            broadcast(state, &side.left, &l.r.span(lc, lo), &l.p.span(l.h_x, lo))?;
+            broadcast(state, &side.right, &l.r.span(rc, ro), &l.p.span(l.h_x, ro))?;
         }
         let m = 3 * q * q;
         broadcast(state, &m1, &l.r.span(l.m1, m), &l.p.span(l.h_x, m))?;
@@ -1027,6 +1122,7 @@ fn cross_terms(
         l: &l,
         shape: (o, k),
         n_sides,
+        n_pairs,
         columns,
         held,
         sizes,
@@ -1041,7 +1137,7 @@ fn cross_terms(
             (basis, aux),
             (gpu, st, l_fac),
             on,
-            sides,
+            &sides[..2 * n_pairs],
             m1,
             &plan,
             mine,
@@ -1057,9 +1153,36 @@ fn cross_terms(
         st.ring[0].fork_from(gpu.stream())?;
     }
     let (hl, tl) = (n3 * n3, n3 * q);
+    let (n3i, qi) = (n3 as i32, q as i32);
     let OnGpu {
         gram, t, h_gram, ..
     } = &mut ons[GPU0];
+    // ½ (t_Sᵀ t_T + t_Tᵀ t_S) of the second pair first, from gpu0's own
+    // t: gpu0's first batch alone builds t, so its sum over the GPUs is
+    // gpu0's. The first pair's then adds onto it after the sums.
+    let first_beta = if let Some(second) = &l.second {
+        let t2 = state[GPU0].buf.tenant(&l.r.span::<f64>(second.t, 2 * tl));
+        for (first, other, beta) in [(0, tl, 0.0), (tl, 0, 1.0)] {
+            gpus[GPU0].gemm(
+                OP_T,
+                OP_N,
+                n3i,
+                n3i,
+                qi,
+                0.5,
+                &part(&t2, first, tl),
+                qi,
+                &part(&t2, other, tl),
+                qi,
+                beta,
+                &mut part_mut(&mut *gram, hl, hl),
+                n3i,
+            )?;
+        }
+        1.0
+    } else {
+        0.0
+    };
     {
         let (mut exchange_sum, mut t_sum) =
             (part_mut(&mut *gram, 0, hl), part_mut(&mut *t, 0, 2 * tl));
@@ -1074,9 +1197,8 @@ fn cross_terms(
         reduce(gpus, state, &mut fragments)?;
     }
     // ½ (t_Sᵀ t_T + t_Tᵀ t_S).
-    let (n3i, qi) = (n3 as i32, q as i32);
     let gpu0 = &mut *gpus[GPU0];
-    for (first, second, beta) in [(0, tl, 0.0), (tl, 0, 1.0)] {
+    for (first, second, beta) in [(0, tl, first_beta), (tl, 0, 1.0)] {
         gpu0.gemm(
             OP_T,
             OP_N,
@@ -1112,8 +1234,17 @@ fn cross_terms(
     Ok((pairs, columns))
 }
 
+/// Side `s`'s left and right copy regions of `l` on a GPU past gpu0: the
+/// first pair's, then the second's.
+fn copies(l: &CrossLayout, s: usize) -> (usize, usize) {
+    match (&l.second, s) {
+        (Some(second), 2..) => (second.lc[s - 2], second.rc[s - 2]),
+        _ => (l.lc[s], l.rc[s]),
+    }
+}
+
 /// What every GPU's share of the cross terms reads of their cut: the
-/// layout, the store's `(n_occ, k)`, its sides, the store columns a
+/// layout, the store's `(n_occ, k)`, its sides and pairs, the store columns a
 /// batch, whether U is held over the walks, [`block_sizes`], the kept
 /// pairs and each class's bra records over them ([`bra_work`]), and a
 /// localized run's `(U, τ)`.
@@ -1121,6 +1252,7 @@ struct CrossPlan<'p> {
     l: &'p CrossLayout,
     shape: (usize, usize),
     n_sides: usize,
+    n_pairs: usize,
     columns: usize,
     held: bool,
     sizes: (usize, usize, usize),
@@ -1146,7 +1278,7 @@ fn cross_columns(
     (basis, aux): (&BasisSet, &BasisSet),
     (gpu, st, l_fac): (&GpuResources, &mut GpuState, &DeviceBuf<f64>),
     on: &mut OnGpu<'_>,
-    sides: &[CrossSide<'_>; 2],
+    sides: &[CrossSide<'_>],
     m1: Part<'_, f64>,
     plan: &CrossPlan<'_>,
     mine: &[Range<usize>],
@@ -1158,6 +1290,7 @@ fn cross_columns(
         l,
         shape: (o, k),
         n_sides,
+        n_pairs,
         columns,
         held,
         sizes,
@@ -1167,23 +1300,35 @@ fn cross_columns(
     } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
-    let [lc0, lc1] = l.lc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * o)));
-    let rcs = l.rc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * k)));
+    // Each side's copies of its factors, the first pair's two regions
+    // always laid out.
+    let copies_of = |s: usize| (s < n_sides.max(2)).then(|| copies(l, s));
+    let lcs: [_; 2 * MAX_PAIRS] = std::array::from_fn(|s| {
+        copies_of(s).map(|(lc, _)| buf.tenant(&l.r.span::<f64>(lc, n * o)))
+    });
+    let rcs: [_; 2 * MAX_PAIRS] = std::array::from_fn(|s| {
+        copies_of(s).map(|(_, rc)| buf.tenant(&l.r.span::<f64>(rc, n * k)))
+    });
     let m1c = buf.tenant(&l.r.span::<f64>(l.m1, 3 * q * q));
     let on0 = gpu.gpu() == GPU0;
     // On one side (as every localized run is) the partner's copy region
     // is free, and holds the left factor's columns gathered a batch.
-    let (lc1, mut gathered) = if n_sides == 2 {
-        (Some(lc1), None)
+    let [lc0, lc1, lc2, lc3] = lcs;
+    let (lc1, mut gathered) = if n_sides >= 2 {
+        (lc1, None)
     } else {
-        (None, Some(lc1))
+        (None, lc1)
     };
-    let factors: [(Part<'_, f64>, Part<'_, f64>); 2] = std::array::from_fn(|s| {
-        match (on0, s, &lc1) {
-            (false, 0, _) => (part(&lc0, 0, n * o), part(&rcs[0], 0, n * k)),
-            (false, 1, Some(lc1)) => (part(lc1, 0, n * o), part(&rcs[1], 0, n * k)),
-            // gpu0's, or a second side that is never read.
-            _ => (sides[s].left, sides[s].right),
+    let lcs = [lc0, lc1, lc2, lc3];
+    let factors: [(Part<'_, f64>, Part<'_, f64>); 2 * MAX_PAIRS] = std::array::from_fn(|s| {
+        match (on0, &lcs[s], &rcs[s]) {
+            (false, Some(lc), Some(rc)) if s < n_sides => (part(lc, 0, n * o), part(rc, 0, n * k)),
+            // gpu0's, or a side that is never read.
+            _ => sides
+                .get(s)
+                .map_or((sides[0].left, sides[0].right), |side| {
+                    (side.left, side.right)
+                }),
         }
     });
     let m1 = if on0 { m1 } else { part(&m1c, 0, 3 * q * q) };
@@ -1200,9 +1345,19 @@ fn cross_columns(
     let mut v = buf.tenant(&l.r.span::<f64>(l.v, sizes.0 * o * columns));
     let mut cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
     let mut r = buf.tenant(&l.r.span::<f64>(l.blocks, n_sides * n3 * q * o * columns));
-    let mut t = buf.tenant(&l.r.span::<f64>(l.t, 2 * n3 * q));
+    // Each pair's two Coulomb vectors t and fitted vectors, the second's
+    // in its own regions.
+    let mut ts: [_; MAX_PAIRS] = std::array::from_fn(|p| match (p, &l.second) {
+        (0, _) => Some(buf.tenant(&l.r.span::<f64>(l.t, 2 * n3 * q))),
+        (_, Some(second)) => Some(buf.tenant(&l.r.span::<f64>(second.t, 2 * n3 * q))),
+        _ => None,
+    });
+    let mut dds: [_; MAX_PAIRS] = std::array::from_fn(|p| match (p, &l.second) {
+        (0, _) => Some(buf.tenant(&l.r.span::<f64>(l.dd, 2 * q))),
+        (_, Some(second)) => Some(buf.tenant(&l.r.span::<f64>(second.dd, 2 * q))),
+        _ => None,
+    });
     let mut gram = buf.tenant(&l.r.span::<f64>(l.gram, n3 * n3));
-    let mut dd = buf.tenant(&l.r.span::<f64>(l.dd, 2 * q));
     let mut rot = buf.tenant(&l.r.span::<f64>(l.rot, o * o));
     let (left, lower, non_unit) = (
         wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
@@ -1210,7 +1365,9 @@ fn cross_columns(
         wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
     );
     let (ni, qi, n3i) = (n as i32, q as i32, n3 as i32);
-    gpu.stream().zero(&mut t)?;
+    for t in ts.iter_mut().flatten() {
+        gpu.stream().zero(t)?;
+    }
     gpu.stream().zero(&mut gram)?;
 
     // The twos up on the ring stream, behind the GPU's work so far.
@@ -1258,7 +1415,10 @@ fn cross_columns(
             let mut h_d = pinned.tenant(&l.p.span::<f64>(l.h_dd, q));
             for (s, side) in sides.iter().enumerate() {
                 h_d.copy_from_slice(side.coulomb.0);
-                let d_up = (ring.stream()).upload(&mut part_mut(&mut dd, s * q, q), h_d)?;
+                let dd = dds[s / 2]
+                    .as_mut()
+                    .expect("a pair's fitted vectors' region");
+                let d_up = (ring.stream()).upload(&mut part_mut(dd, (s % 2) * q, q), h_d)?;
                 h_d = ring_wait!(d_up)?;
             }
         }
@@ -1346,9 +1506,12 @@ fn cross_columns(
                             nb as i64,
                             ni,
                         )?;
+                        let t = ts[s / 2]
+                            .as_mut()
+                            .expect("a pair's Coulomb vectors' region");
                         for (a, ma) in orbital.iter().enumerate() {
-                            let at = s * n3 * q + (3 * a + kx) * q + p0;
-                            let mut out = part_mut(&mut t, at, nb);
+                            let at = (s % 2) * n3 * q + (3 * a + kx) * q + p0;
+                            let mut out = part_mut(t, at, nb);
                             // g^x = −2 Σ_{m on A} E(P, m) + [P on A] 2 Σ_m E(P, m).
                             if !ma.is_empty() {
                                 gpu.gemv(
@@ -1571,8 +1734,17 @@ fn cross_columns(
                     )?;
                 }
                 if coulomb {
-                    for s in 0..2 {
-                        let (ds, slab) = (part(&dd, s * q, q), s * n3 * q + (3 * a + kx) * q);
+                    for s in 0..2 * n_pairs {
+                        let (t, dd) = (
+                            ts[s / 2]
+                                .as_mut()
+                                .expect("a pair's Coulomb vectors' region"),
+                            dds[s / 2]
+                                .as_ref()
+                                .expect("a pair's fitted vectors' region"),
+                        );
+                        let slab = (s % 2) * n3 * q + (3 * a + kx) * q;
+                        let ds = part(dd, (s % 2) * q, q);
                         gpu.gemm(
                             OP_N,
                             OP_N,
@@ -1585,7 +1757,7 @@ fn cross_columns(
                             &ds,
                             qi,
                             1.0,
-                            &mut part_mut(&mut t, slab + pa.start, q - pa.start),
+                            &mut part_mut(t, slab + pa.start, q - pa.start),
                             qi,
                         )?;
                         gpu.gemm(
@@ -1600,7 +1772,7 @@ fn cross_columns(
                             &part(&ds, pa.start, q - pa.start),
                             qi,
                             1.0,
-                            &mut part_mut(&mut t, slab, q),
+                            &mut part_mut(t, slab, q),
                             qi,
                         )?;
                     }
@@ -1624,31 +1796,33 @@ fn cross_columns(
             qi,
         )?;
         if coulomb {
-            fb_recipes::trsm(
-                gpu,
-                left,
-                lower,
-                OP_N,
-                non_unit,
-                qi,
-                2 * n3i,
-                1.0,
-                l_fac,
-                qi,
-                &mut t,
-                qi,
-            )?;
+            for t in ts.iter_mut().flatten() {
+                fb_recipes::trsm(
+                    gpu,
+                    left,
+                    lower,
+                    OP_N,
+                    non_unit,
+                    qi,
+                    2 * n3i,
+                    1.0,
+                    l_fac,
+                    qi,
+                    t,
+                    qi,
+                )?;
+            }
         }
         stage.end([gpu.stream()])?;
         let stage = fb_core_gpu::scope!(trace, "Gram");
-        // Exchange's Gram matrix += −(r_Sᵀ r_T + r_Tᵀ r_S), −2 r_Sᵀ r_S on
-        // one side.
-        let pairs: &[(usize, usize, f64)] = if n_sides == 1 {
-            &[(0, 0, -2.0)]
-        } else {
-            &[(0, 1, -1.0), (1, 0, -1.0)]
+        // Exchange's Gram matrix += −(r_Sᵀ r_T + r_Tᵀ r_S) a pair, −2 r_Sᵀ
+        // r_S on one side.
+        let products: &[(usize, usize, f64)] = match n_sides {
+            1 => &[(0, 0, -2.0)],
+            2 => &[(0, 1, -1.0), (1, 0, -1.0)],
+            _ => &[(0, 1, -1.0), (1, 0, -1.0), (2, 3, -1.0), (3, 2, -1.0)],
         };
-        for &(first, second, alpha) in pairs {
+        for &(first, second, alpha) in products {
             gpu.gemm(
                 OP_T,
                 OP_N,
@@ -2572,7 +2746,7 @@ impl EriManager {
                     three_center: &mut three_center[at..at + slice],
                     exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),
                     gradient: None,
-                    cross: Some((m1, [side_a, side_x], [&mut *j, &mut *k])),
+                    cross: Some((m1, &[[side_a, side_x]], [&mut *j, &mut *k])),
                     localized: None,
                 },
             )?;
@@ -2759,7 +2933,7 @@ mod tests {
         let sizes = block_sizes(aux, &Sizing::Plan(d));
         let least = |columns| EriManager::hessian_least(d, aux, o, columns);
         let batches = |room, n_gpus| {
-            cross_batches(d, (o, o, n_atom, sizes), room, (1, n_gpus)).map(|(c, _)| c)
+            cross_batches(d, (o, o, n_atom, sizes), room, (1, 1, n_gpus)).map(|(c, _)| c)
         };
         let one = least(1);
         assert_eq!(batches(one, 1), Some(1));
@@ -2769,12 +2943,75 @@ mod tests {
         assert_eq!(batches(least(o), 9), Some(1));
         assert_eq!(batches((one.0 - 1, one.1), 1), None);
         assert_eq!(batches((one.0, one.1 - 1), 1), None);
-        let partnered = |room| cross_batches(d, (o, d.n_ao, n_atom, sizes), room, (2, 1));
+        let partnered = |room| cross_batches(d, (o, d.n_ao, n_atom, sizes), room, (2, 1, 1));
         assert_eq!(partnered(least(2)), Some((1, false)));
         assert_eq!(partnered(one), None);
         let held = EriManager::hessian_held_least(d, aux, o, o);
-        let walks = |room| cross_batches(d, (o, o, n_atom, sizes), room, (1, 1));
+        let walks = |room| cross_batches(d, (o, o, n_atom, sizes), room, (1, 1, 1));
         assert_eq!(walks(least(o)), Some((o, false)));
         assert_eq!(walks(held), Some((o, true)));
+    }
+
+    /// A second pair of sides is charged past one pair's layout, which it
+    /// leaves as it was: one pair's regions are its own at two sides, the
+    /// second's four regions (its t, fitted vectors and factors' copies)
+    /// are laid out after them, the first pair's at four sides, and
+    /// [`EriManager::hessian_two_pairs_least`] is that layout. Its least
+    /// takes one column a batch of two pairs, a byte less of either kind
+    /// none, and one pair's least at two sides holds no batch of two.
+    #[test]
+    fn a_second_pair_is_charged_past_one_pairs_layout() {
+        let (d, aux) = &water();
+        let (o, n_atom, k) = (5, 3, 7);
+        let sizes = block_sizes(aux, &Sizing::Plan(d));
+        let layout = |columns, sides, pairs| {
+            cross_layout(
+                d,
+                (o, n_atom, columns, sizes.0),
+                (sizes.1, sizes.2),
+                (sides, pairs, false),
+            )
+        };
+        let (one, two) = (layout(1, 2, 1), layout(1, 4, 2));
+        assert!(one.second.is_none());
+        let second = two.second.as_ref().expect("the second pair's regions");
+        let (n, q) = (d.n_ao, d.n_aux);
+        let laid = one.r.0.len();
+        assert_eq!(two.r.0.len(), laid + 6);
+        assert_eq!(
+            [
+                second.t,
+                second.dd,
+                second.lc[0],
+                second.lc[1],
+                second.rc[0],
+                second.rc[1]
+            ],
+            [laid, laid + 1, laid + 2, laid + 3, laid + 4, laid + 5]
+        );
+        let bytes = |n: usize| n * size_of::<f64>();
+        assert_eq!(
+            two.r.0[laid..],
+            [
+                bytes(2 * 3 * n_atom * q),
+                bytes(2 * q),
+                bytes(n * o),
+                bytes(n * o),
+                bytes(n * n),
+                bytes(n * n)
+            ]
+        );
+        // The first pair's regions but the sides' columns and blocks.
+        for (at, (a, b)) in one.r.0.iter().zip(&two.r.0).enumerate() {
+            let doubled = at == one.cf || at == one.blocks;
+            assert_eq!(*b, if doubled { 2 * a } else { *a }, "region {at}");
+        }
+        assert_eq!(one.p.0, two.p.0);
+        let least = EriManager::hessian_two_pairs_least(d, aux, o, 1);
+        assert_eq!(least, (two.r.bytes(), two.p.bytes()));
+        let batches = |room| cross_batches(d, (o, k, n_atom, sizes), room, (4, 2, 1));
+        assert_eq!(batches(least), Some((1, false)));
+        assert_eq!(batches((least.0 - 1, least.1)), None);
+        assert_eq!(batches(EriManager::hessian_least(d, aux, o, 2)), None);
     }
 }
