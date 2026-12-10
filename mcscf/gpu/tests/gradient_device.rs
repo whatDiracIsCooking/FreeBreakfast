@@ -31,6 +31,13 @@
 //! [`gradient::Tenants::lagrangian`]'s, against the committed five-point
 //! difference of its closed form at 1e-7 hartree/bohr, and at a zero
 //! adjoint the Lagrangian's own at 1e-12.
+//!
+//! **The root pairs** (`docs/nevpt2_gradient.md`, "The QD functional and
+//! its Lagrangian"; the section above [`PairsS`]): τ and ζ of
+//! [`gradient::Tenants::root_pairs`] held to the stationarity of a model
+//! Lagrangian along each equal pair's rotation, and the symmetric
+//! combination of transition functionals to the coupling at a one-hot pair
+//! and to the sum of the calls at two.
 
 #![allow(
     clippy::disallowed_macros,
@@ -256,6 +263,7 @@ struct Run {
     eri: Slot<Eri>,
     gradient: Slot<GradientOutput>,
     adjoint: Slot<AdjointOutput>,
+    pairs: Slot<PairsOutput>,
 }
 
 impl Bus for Run {
@@ -753,13 +761,23 @@ impl Step<Run> for GradientS {
 
 /// The plan of `name` on gpu0, budgeted and run.
 fn run(name: &str) -> Plan<Run> {
-    plan(case(name), "cc-pvdz", None)
+    plan(case(name), "cc-pvdz", Which::Gradient)
+}
+
+/// Which step a plan runs beside the manager's.
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    /// The state-specific gradient's.
+    Gradient,
+    /// The extra adjoint's, running the Lagrangian when it is true.
+    Adjoint(bool),
+    /// The root pairs' and the symmetric combination's.
+    Pairs,
 }
 
 /// The plan of `case` in the orbital basis `orbital` on gpu0, budgeted and
-/// run: the gradient's step, or with `adjoint` the extra adjoint's,
-/// running the Lagrangian when it is true.
-fn plan(case: Case, orbital: &str, adjoint: Option<bool>) -> Plan<Run> {
+/// run: `which`'s step beside the manager's.
+fn plan(case: Case, orbital: &str, which: Which) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let name = case.name.clone();
     let place =
@@ -817,16 +835,18 @@ fn plan(case: Case, orbital: &str, adjoint: Option<bool>) -> Plan<Run> {
             alpha,
             beta,
             lwork,
-            lagrangian: adjoint == Some(true),
+            lagrangian: which == Which::Adjoint(true),
         },
         eri: Slot::new(),
         gradient: Slot::new(),
         adjoint: Slot::new(),
+        pairs: Slot::new(),
     });
     let mut dag = Dag::new();
-    match adjoint {
-        None => dag.add(EriS).add(GradientS),
-        Some(_) => dag.add(EriS).add(AdjointS),
+    match which {
+        Which::Gradient => dag.add(EriS).add(GradientS),
+        Which::Adjoint(_) => dag.add(EriS).add(AdjointS),
+        Which::Pairs => dag.add(EriS).add(PairsS),
     };
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
@@ -1396,7 +1416,7 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_extra_adjoints_part_matches_the_difference_of_its_closed_form() {
-    let plan = plan(carried(&SKEW_WATER), "6-31g", Some(true));
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Which::Adjoint(true));
     let s = &plan.bus().shared;
     let out = plan.output(AdjointS);
     let reference = fd::read(TEST, &TAKEN, ADJOINT_CASE);
@@ -1425,7 +1445,7 @@ fn the_extra_adjoints_part_matches_the_difference_of_its_closed_form() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_zero_extra_adjoint_leaves_the_lagrangian() {
-    let plan = plan(carried(&SKEW_WATER), "6-31g", Some(true));
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Which::Adjoint(true));
     let s = &plan.bus().shared;
     let out = plan.output(AdjointS);
     let (none, zero) = (&out.gradients[0], &out.gradients[1]);
@@ -1447,7 +1467,7 @@ fn writes_the_difference_references() {
         return;
     }
     let energy = |at: &[f64]| {
-        plan(carried(at), "6-31g", Some(false))
+        plan(carried(at), "6-31g", Which::Adjoint(false))
             .output(AdjointS)
             .energy
     };
@@ -1475,4 +1495,550 @@ fn writes_the_difference_references() {
         },
     )]);
     fd::write(TEST, &TAKEN, &cases);
+}
+
+// The root pairs (`docs/nevpt2_gradient.md`, "The QD functional and its
+// Lagrangian"): three orthonormal roots, the lowest eigenvectors of a
+// random symmetric H over the CI space, and a model functional F(c) =
+// ½ Σ_r c_rᵀ A_r c_r of A_r random symmetric, whose raw CI adjoint is
+// ȳ_r = A_r c_r. Along a pair's rotation c_r → c_r + θ c_s, c_s → c_s −
+// θ c_r both F and ⟨c_s|H|c_r⟩ are quadratics in θ, so the Lagrangian
+// L(θ) = F + ζ_sr ⟨c_s|H|c_r⟩ is one, and its derivative at 0 vanishes
+// exactly when L(θ) = L(−θ): an identity, no finite difference. The
+// symmetric combination is held to the coupling at its one-hot pair, and
+// beside a root's mix at two pairs to the sum of the three calls.
+
+/// The root pairs' seed.
+const PAIRS_SEED: u64 = 3320;
+/// The weights τ and ζ are taken at: three equal pairs, one, none.
+const PAIR_WEIGHTS: [[f64; 3]; 3] = [
+    [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
+    [0.4, 0.4, 0.2],
+    [0.5, 0.3, 0.2],
+];
+/// The rotation angle L is taken at, ±θ.
+const ANGLE: f64 = 0.1;
+/// L′(0) along an equal pair's rotation, the issue's bar: τ + ζ (E_s −
+/// E_r) is ζ's quotient's rounding, about ε |τ|.
+const STATIONARY_BAR: f64 = 1e-8;
+/// τ against the host's dot products of the roots and ȳ, of order 1 over
+/// 36 determinants: the gemm's rounding.
+const TAU_BAR: f64 = 1e-13;
+/// The combination's fold against the host's sum of the pairs'
+/// `trans_rdm12`: the same reads summed in another order.
+const FOLD_BAR: f64 = 1e-14;
+/// The combination at a one-hot pair against the coupling, the issue's:
+/// the same sums but for the widened store's order.
+const ONE_HOT_BAR: f64 = 1e-12;
+/// The combination at two pairs beside a root's mix against the three
+/// calls' sum, the issue's: three passes' rounding against one.
+const LINEAR_BAR: f64 = 1e-10;
+/// The combination's two pairs: (0, 1) at 0.7 and (2, 1) at −1.3, the
+/// second in the other triangle.
+const TWO_PAIRS: [(usize, usize, f64); 2] = [(0, 1, 0.7), (2, 1, -1.3)];
+
+/// What the root pairs' step leaves.
+struct PairsOutput {
+    c: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    y_bar: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    inactive: DeviceBuf<f64>,
+    ppaa: DeviceBuf<f64>,
+    papa: DeviceBuf<f64>,
+    d: DeviceBuf<f64>,
+    w: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+    layout: Option<(gradient::Spans, StringSpans)>,
+    /// H's three lowest eigenvalues and eigenvectors, H, and the A_r.
+    energies: Vec<f64>,
+    vectors: Vec<f64>,
+    hamiltonian: Vec<f64>,
+    models: Vec<Vec<f64>>,
+    /// τ and ζ at each of [`PAIR_WEIGHTS`].
+    split: Vec<(Vec<f64>, Vec<f64>)>,
+    /// The fold of [`TWO_PAIRS`] by `pair_rdms` and by the host, γ then Γ.
+    folded: [Vec<f64>; 2],
+    summed: [Vec<f64>; 2],
+    /// The coupling (0, 1) and the one-hot combination at random z, then
+    /// at zero z root 0's Lagrangian, the couplings of [`TWO_PAIRS`] and
+    /// their combination beside root 0's mix.
+    gradients: Vec<Contracted>,
+}
+
+/// The P matrix of `pairs` over three roots, `P_rs` at `r + 3 s`.
+fn pair_matrix(pairs: &[(usize, usize, f64)]) -> Vec<f64> {
+    let mut p = vec![0.0; 9];
+    for &(r, s, v) in pairs {
+        p[r + 3 * s] += v;
+    }
+    p
+}
+
+#[derive(Clone, Copy)]
+struct PairsS;
+
+impl Step<Run> for PairsS {
+    const NAME: &'static str = "pairs";
+    type Output = PairsOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<PairsOutput> {
+        &bus.pairs
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let r = &s.case;
+        let o = r.n_core + r.n_act;
+        let (device, pinned) = gradient::adjoint_least(&s.dims, &s.aux, (o, r.n_mo), gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<PairsOutput> {
+        let n = s.dims.n_ao;
+        let r = &s.case;
+        let (m, a, o) = (r.n_mo, r.n_act, r.n_core + r.n_act);
+        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX))?;
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let dim = s.alpha.count() * s.beta.count();
+        let grad = gradient::Spans::lagrangian(
+            &s.dims,
+            s.basis.natoms() as usize,
+            (m, r.n_core, a),
+            (3, dim),
+        );
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let (d, p) = grad.gpu0();
+        let _: Span<u8> = device.span(d);
+        let _: Span<u8> = pinned.span(p);
+        let sets = (
+            device.span(DeviceStringSet::staging_len(&s.alpha)),
+            device.span(DeviceStringSet::staging_len(&s.beta)),
+        );
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        for gpu in 1..budget.gpus() {
+            let (d, p) = grad.others();
+            budget.scratch(gpu, Kind::Device, d);
+            budget.scratch(gpu, Kind::Pinned, p);
+        }
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        let staging = [n * m, n * n, count, 3 * dim, m * m * a * a]
+            .into_iter()
+            .max()
+            .unwrap();
+        Ok(PairsOutput {
+            c: budget.device(0, n * m),
+            roots: budget.device(0, 3 * dim),
+            y_bar: budget.device(0, 3 * dim),
+            z_o: budget.device(0, count),
+            z_c: budget.device(0, 3 * dim),
+            inactive: budget.device(0, m * m),
+            ppaa: budget.device(0, m * m * a * a),
+            papa: budget.device(0, m * m * a * a),
+            d: budget.device(0, n * n),
+            w: budget.device(0, n * n),
+            gamma: budget.device(0, a * a),
+            gamma2: budget.device(0, a.pow(4)),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            staging: Some(budget.pinned(0, staging)),
+            strings_staging: Some(budget.pinned(0, strings)),
+            layout: Some((grad, sets)),
+            energies: Vec::new(),
+            vectors: Vec::new(),
+            hamiltonian: Vec::new(),
+            models: Vec::new(),
+            split: Vec::new(),
+            folded: [Vec::new(), Vec::new()],
+            summed: [Vec::new(), Vec::new()],
+            gradients: Vec::new(),
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the roots, τ and ζ, the fold and six Lagrangians"
+    )]
+    fn compute(
+        out: &mut PairsOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.case;
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (m, nc, a) = (r.n_mo, r.n_core, r.n_act);
+        let manager = &view.read(EriS).manager;
+        let c = r.start.as_ref().expect("the carried orbitals");
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, c, &mut out.c, staging)?;
+        let (grad_spans, sets) = out.layout.take().expect("laid out once");
+        let mut sets = (
+            DeviceStringSet::new(lease.device(0, sets.0), &s.alpha),
+            DeviceStringSet::new(lease.device(0, sets.1), &s.beta),
+        );
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut sets.0, &s.alpha), (&mut sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let sets = (&sets.0, &sets.1);
+        let dim = s.alpha.count() * s.beta.count();
+        let count = Pairs::new(m, nc, a)?.count();
+
+        // The roots: H's three lowest eigenvectors; ȳ_r = A_r c_r.
+        out.hamiltonian = symmetric(PAIRS_SEED, dim);
+        let mut eigen = out.hamiltonian.clone();
+        let mut u = vec![0.0; dim * dim];
+        jacobi(&mut eigen, &mut u, dim);
+        let order = ascending(&eigen, dim);
+        out.energies = order[..3].iter().map(|&k| eigen[k + dim * k]).collect();
+        out.vectors = (order[..3].iter())
+            .flat_map(|&k| u[dim * k..dim * (k + 1)].to_vec())
+            .collect();
+        out.models = (0..3u64)
+            .map(|k| symmetric(PAIRS_SEED + 1 + k, dim))
+            .collect();
+        let y: Vec<f64> = (0..3)
+            .flat_map(|k| {
+                let c_k = &out.vectors[dim * k..dim * (k + 1)];
+                mul(&out.models[k], (dim, dim), false, c_k, 1)
+            })
+            .collect();
+        staging = upload(held, &out.vectors, &mut out.roots, staging)?;
+        staging = upload(held, &y, &mut out.y_bar, staging)?;
+        let mut lagrange = grad_spans.carve(lease)?;
+        for weights in &PAIR_WEIGHTS {
+            let (mut tau, mut zeta) = (vec![f64::NAN; 3], vec![f64::NAN; 3]);
+            lagrange.root_pairs(
+                held,
+                (part(&out.roots, 0, 3 * dim), part(&out.y_bar, 0, 3 * dim)),
+                (weights, &out.energies),
+                (&mut tau, &mut zeta),
+            )?;
+            out.split.push((tau, zeta));
+        }
+
+        // The fold of the two pairs, by `pair_rdms` and by the host.
+        let roots = part(&out.roots, 0, 3 * dim);
+        lagrange.pair_rdms(
+            held,
+            (sets, roots),
+            &pair_matrix(&TWO_PAIRS),
+            (&mut out.gamma, &mut out.gamma2),
+        )?;
+        let (g1, g2);
+        (g1, staging) = download(held, &out.gamma, a * a, staging)?;
+        (g2, staging) = download(held, &out.gamma2, a.pow(4), staging)?;
+        out.folded = [g1, g2];
+        out.summed = [vec![0.0; a * a], vec![0.0; a.pow(4)]];
+        for (low, high, p) in TWO_PAIRS {
+            rdm::trans_rdm12(
+                held.gpu(0),
+                sets,
+                CiLayout::Full,
+                &part(&out.roots, low * dim, dim),
+                &part(&out.roots, high * dim, dim),
+                &mut out.gamma,
+                &mut out.gamma2,
+                &mut out.rdm_scratch,
+            )?;
+            for (k, (buf, len)) in [(&out.gamma, a * a), (&out.gamma2, a.pow(4))]
+                .into_iter()
+                .enumerate()
+            {
+                let got;
+                (got, staging) = download(held, buf, len, staging)?;
+                for (to, from) in out.summed[k].iter_mut().zip(&got) {
+                    *to += p * from;
+                }
+            }
+        }
+
+        // Random F^I, ppaa and papa, and multipliers; then the Lagrangians.
+        let seed = PAIRS_SEED + 10;
+        staging = upload(held, &symmetric(seed, m), &mut out.inactive, staging)?;
+        staging = upload(
+            held,
+            &uniform(seed + 1, m * m * a * a),
+            &mut out.ppaa,
+            staging,
+        )?;
+        staging = upload(
+            held,
+            &uniform(seed + 2, m * m * a * a),
+            &mut out.papa,
+            staging,
+        )?;
+        let z_o: Vec<f64> = (fd::direction(seed + 3, count).iter())
+            .map(|v| 0.1 * v)
+            .collect();
+        let z_c: Vec<f64> = (fd::direction(seed + 4, 3 * dim).iter())
+            .map(|v| 0.1 * v)
+            .collect();
+        let theta = fd::direction(seed + 5, 3);
+        staging = upload(held, &z_o, &mut out.z_o, staging)?;
+        staging = upload(held, &z_c, &mut out.z_c, staging)?;
+        let zeros = (vec![0.0; m * m], vec![0.0; q * m * m]);
+        let zero = gradient::MoAdjoint {
+            h_bar: &zeros.0,
+            lambda: &zeros.1,
+            x: &zeros.0,
+        };
+        let weights = &PAIR_WEIGHTS[0][..];
+        let one_hot = pair_matrix(&[(0, 1, 1.0)]);
+        let both = pair_matrix(&TWO_PAIRS);
+        let root0 = [1.0, 0.0, 0.0];
+        let none = [0.0; 3];
+        // (mix, combination: None a coupling's pair, extra adjoint or not,
+        // the multipliers random).
+        enum Call<'p> {
+            Lagrangian(&'p [f64]),
+            Coupling((usize, usize), f64),
+            Combination(&'p [f64], &'p [f64]),
+        }
+        let calls = [
+            (Call::Coupling((0, 1), 1.0), true),
+            (Call::Combination(&none, &one_hot), true),
+            (Call::Lagrangian(&root0), false),
+            (
+                Call::Coupling((TWO_PAIRS[0].0, TWO_PAIRS[0].1), TWO_PAIRS[0].2),
+                false,
+            ),
+            (
+                Call::Coupling((TWO_PAIRS[1].0, TWO_PAIRS[1].1), TWO_PAIRS[1].2),
+                false,
+            ),
+            (Call::Combination(&root0, &both), false),
+        ];
+        let n_atom = s.basis.natoms() as usize;
+        for (call, random) in &calls {
+            if !random {
+                held.gpu(0).stream().zero(&mut out.z_o)?;
+                held.gpu(0).stream().zero(&mut out.z_c)?;
+            }
+            let theta = if *random { &theta[..] } else { &[0.0; 3][..] };
+            let mut three_center = vec![f64::NAN; 3 * n_atom];
+            let mut w_pq = vec![f64::NAN; q * q];
+            let rows = if matches!(call, Call::Combination(..)) {
+                m
+            } else {
+                nc + a
+            };
+            let mut store = vec![f64::NAN; q * rows * m];
+            let mut partner = vec![f64::NAN; q * rows * m];
+            let solution = (sets, part(&out.roots, 0, 3 * dim), weights);
+            let multipliers = (part(&out.z_o, 0, count), part(&out.z_c, 0, 3 * dim), theta);
+            let integrals = (
+                part(&out.inactive, 0, m * m),
+                part(&out.ppaa, 0, m * m * a * a),
+                part(&out.papa, 0, m * m * a * a),
+            );
+            let into = GradientInto {
+                three_center: &mut three_center,
+                w: &mut w_pq,
+                exchange: None,
+            };
+            let bases = (&s.dims, (&s.basis, &s.aux));
+            let c = (part(&out.c, 0, n * m), m);
+            let scale = match call {
+                Call::Lagrangian(mix) => {
+                    lagrange.lagrangian(
+                        manager,
+                        bases,
+                        held,
+                        c,
+                        (nc, a),
+                        solution,
+                        mix,
+                        multipliers,
+                        integrals,
+                        (&mut store, &mut partner),
+                        (&mut out.d, &mut out.w),
+                        into,
+                    )?;
+                    1.0
+                }
+                Call::Coupling(pair, scale) => {
+                    lagrange.coupling(
+                        manager,
+                        bases,
+                        held,
+                        c,
+                        (nc, a),
+                        solution,
+                        (*pair, &none),
+                        multipliers,
+                        integrals,
+                        (&mut store, &mut partner),
+                        (&mut out.d, &mut out.w),
+                        into,
+                    )?;
+                    *scale
+                }
+                Call::Combination(mix, pairs) => {
+                    lagrange.with_adjoint(
+                        manager,
+                        bases,
+                        held,
+                        c,
+                        (nc, a),
+                        solution,
+                        (*mix, Some(*pairs)),
+                        multipliers,
+                        integrals,
+                        &zero,
+                        (&mut store, &mut partner),
+                        (&mut out.d, &mut out.w),
+                        into,
+                    )?;
+                    1.0
+                }
+            };
+            let (d, w);
+            (d, staging) = download(held, &out.d, n * n, staging)?;
+            (w, staging) = download(held, &out.w, n * n, staging)?;
+            let scaled = |v: Vec<f64>| v.into_iter().map(|x| scale * x).collect();
+            out.gradients.push(Contracted {
+                d: scaled(d),
+                w: scaled(w),
+                three_center: scaled(three_center),
+                w_pq: scaled(w_pq),
+            });
+        }
+        out.staging = Some(staging);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// `xᵀ a y` of the symmetric `n × n` `a`.
+fn form(x: &[f64], a: &[f64], y: &[f64]) -> f64 {
+    let n = x.len();
+    (0..n)
+        .map(|j| y[j] * (0..n).map(|i| x[i] * a[i + n * j]).sum::<f64>())
+        .sum()
+}
+
+/// τ against the host's dot products at every weight, ζ its quotient at
+/// the equal pairs and zero at the rest; along each equal pair's rotation
+/// the Lagrangian F + ζ_sr ⟨c_s|H|c_r⟩ is even in θ, its derivative at 0
+/// under 1e-8, and with ζ's sign flipped it is not.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_root_pair_multipliers_hold_the_lagrangian_stationary() {
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Which::Pairs);
+    let out = plan.output(PairsS);
+    let dim = out.vectors.len() / 3;
+    let root = |v: &[f64], k: usize| v[dim * k..dim * (k + 1)].to_vec();
+    let y: Vec<Vec<f64>> = (0..3)
+        .map(|k| mul(&out.models[k], (dim, dim), false, &root(&out.vectors, k), 1))
+        .collect();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let pairs = [(0, 1), (0, 2), (1, 2)];
+    for (weights, (tau, zeta)) in PAIR_WEIGHTS.iter().zip(&out.split) {
+        for (at, (rotates, &(r, s))) in fb_mcscf::zvector::rotating_pairs(weights)
+            .zip(&pairs)
+            .enumerate()
+        {
+            let host = dot(&root(&out.vectors, s), &y[r]) - dot(&root(&out.vectors, r), &y[s]);
+            let off = (tau[at] - host).abs();
+            assert!(off <= TAU_BAR, "{weights:?} ({r}, {s}): τ off by {off:e}");
+            let gap = out.energies[s] - out.energies[r];
+            let want = if rotates { 0.0 } else { -tau[at] / gap };
+            assert_eq!(zeta[at], want, "{weights:?} ({r}, {s}): ζ");
+            if rotates {
+                continue;
+            }
+            // L along c_r → c_r + θ c_s, c_s → c_s − θ c_r.
+            let lagrangian = |theta: f64, z: f64| {
+                let mut c: Vec<Vec<f64>> = (0..3).map(|k| root(&out.vectors, k)).collect();
+                let (cr, cs) = (c[r].clone(), c[s].clone());
+                c[r] = cr.iter().zip(&cs).map(|(a, b)| a + theta * b).collect();
+                c[s] = cs.iter().zip(&cr).map(|(a, b)| a - theta * b).collect();
+                let f: f64 = (0..3)
+                    .map(|k| 0.5 * form(&c[k], &out.models[k], &c[k]))
+                    .sum();
+                f + z * form(&c[s], &out.hamiltonian, &c[r])
+            };
+            let odd = |z: f64| (lagrangian(ANGLE, z) - lagrangian(-ANGLE, z)).abs();
+            let slope = odd(zeta[at]) / 2.0 / ANGLE;
+            println!(
+                "{weights:?} ({r}, {s}): τ {:.6e}, ζ {:.6e}, L′(0) {slope:.2e}",
+                tau[at], zeta[at]
+            );
+            assert!(slope <= STATIONARY_BAR, "({r}, {s}): L′(0) is {slope:e}");
+            assert!(
+                odd(-zeta[at]) / 2.0 / ANGLE > 1e3 * STATIONARY_BAR,
+                "({r}, {s}): the wrong sign of ζ is stationary too"
+            );
+        }
+    }
+}
+
+/// `pair_rdms`' fold against the host's sum of the pairs' `trans_rdm12`,
+/// and the symmetric combination at a one-hot pair against the coupling's
+/// gradient at 1e-12, at two pairs beside root 0's mix against the sum of
+/// root 0's Lagrangian and the two couplings at 1e-10.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_combination_of_transition_functionals_is_linear_in_its_pairs() {
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Which::Pairs);
+    let s = &plan.bus().shared;
+    let out = plan.output(PairsS);
+    let fold = worst(&out.folded[0], &out.summed[0]).max(worst(&out.folded[1], &out.summed[1]));
+    let g: Vec<Vec<f64>> = out.gradients.iter().map(|g| contracted(s, g)).collect();
+    let one_hot = worst(&g[1], &g[0]);
+    let sum: Vec<f64> = (0..g[2].len())
+        .map(|i| g[2][i] + g[3][i] + g[4][i])
+        .collect();
+    let linear = worst(&g[5], &sum);
+    println!(
+        "fold off {fold:.2e}; one-hot off {one_hot:.2e} (largest {:.3e}); two pairs off \
+         {linear:.2e} (largest {:.3e})",
+        largest(&g[0]),
+        largest(&sum)
+    );
+    assert!(fold <= FOLD_BAR, "the fold is off by {fold:e}");
+    assert!(
+        one_hot <= ONE_HOT_BAR,
+        "the one-hot combination is off by {one_hot:e}"
+    );
+    assert!(linear <= LINEAR_BAR, "the two pairs are off by {linear:e}");
+}
+
+/// The largest `|x_i|`.
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }

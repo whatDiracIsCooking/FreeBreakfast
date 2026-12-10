@@ -75,8 +75,9 @@ use crate::zvector::rotating_pairs;
 
 /// The GPU the transition RDMs are formed on: the privileged one.
 const GPU0: usize = 0;
-/// The least gap, in hartree, of an eliminated pair.
-const GAP_FLOOR: f64 = 1e-8;
+/// The least gap, in hartree, of an eliminated pair, and of a pair
+/// [`crate::gradient::Tenants::root_pairs`] divides by.
+pub(crate) const GAP_FLOOR: f64 = 1e-8;
 /// The most an eliminated pair may mix, per bohr.
 const MAX_ROTATION: f64 = 10.0;
 
