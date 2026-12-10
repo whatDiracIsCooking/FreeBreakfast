@@ -61,6 +61,14 @@ t1-dressed blocks, the densities by block with Γ only as its three-index
 contraction, the Z-vector and the store, the steps and what each holds,
 the bars, the dense script that checked the equations, and the issue that
 builds each piece.
+[`eom_ccsd.md`](eom_ccsd.md), the DF-EOM-CCSD singlet excitation
+energies and oscillator strengths under `[eom]`, is written the same way:
+the plain eigenproblem over the residuals' own Jacobian, the right sigma
+in three-index dressed form through the first-order dress, the left sigma
+as Λ's homogeneous part, the EOM-CC transition densities, the
+nonsymmetric Davidson's use, the steps and what each holds, the config,
+the bars, the dense script that checked the equations, and the issue that
+builds each piece.
 [`cubic.md`](cubic.md), the DF-RHF cubic force constants under
 `[scf]` with `[cubic]`, is written the same way: the 2n + 1 form over a
 robust fit in four groups by integral derivative order, the CPHF's
