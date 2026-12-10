@@ -61,11 +61,11 @@ energy's and the gradient's modules do. The Hessian adds:
   degenerate pairs' terms and the dynamic corrections.
 
 What it reads of `fb_mcscf`: `adjoint_xy` (#3346), the DF second
-derivative at an MO adjoint; the z terms at a caller's multipliers and
-ζ's three shares, in `hessian` (#3347, #3352); `third_derivative`,
-`derivative`, `exy`, `relaxed_hessian` and `zvector` as the CASSCF Hessian
-uses them; `dynamic_weights`' W′ and W″ and `dynamic_hessian`'s
-corrections. `fb-steps` holds the steps under
+derivative at an MO adjoint; the z terms at a caller's multipliers, in
+`sa_terms` (#3347, #3460, #3461), and ζ's three shares, in `hessian`
+(#3352); `third_derivative`, `derivative`, `exy`, `relaxed_hessian` and
+`zvector` as the CASSCF Hessian uses them; `dynamic_weights`' W′ and W″
+and `dynamic_hessian`'s corrections. `fb-steps` holds the steps under
 `steps/src/steps/nevpt2/hessian/` ("Steps").
 
 ## The equations
@@ -316,7 +316,7 @@ stationarity, so the rows are the same formula at N = E^corr[W] + Φ^SA.
 
 The multipliers meet the CASSCF gradient in three places, each a second
 derivative of Z·g at the gradient's own Z (`nevpt2.tex`, "Assembly";
-#3347):
+#3347, #3460, #3461):
 
 | Place | The term | Through |
 |---|---|---|
@@ -884,7 +884,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | SC's second order: Sijrs's product | #3457 |
 | SC's second order: the empty perturbers over every class, and the walk's per-direction report | #3458 |
 | `adjoint_xy`, the DF second derivative at an MO adjoint | #3346 |
-| The z terms at a caller's multipliers, one root included | #3347 |
+| The z terms at one root, I^x Z and Λᵀ T Λ, and the Z·g reference | #3347 |
 | The builders' tangent over a state average, with a weight tangent | #3348 |
 | SC's second order: Sir, Sr, Si and the Dyall sweep's tangent | #3349 |
 | PC's second order: the class solve's tangent, Sijr, Srsi, Srs, Sij | #3350 |
@@ -911,6 +911,8 @@ memory beside the budget's charge, all on CUDA on one card.
 | The dynamically weighted QD Hessian through the steps | #3371 |
 | Open shells: a doublet's references and the Hessian through the steps | #3372 |
 | "What a run measured" and the crate docs | #3373 |
+| L_AB, Z·∂²g/∂R∂R, at a caller's multipliers | #3460 |
+| Every pair's rotation as a parameter of the operator and the z terms | #3461 |
 
 ## Out of scope
 

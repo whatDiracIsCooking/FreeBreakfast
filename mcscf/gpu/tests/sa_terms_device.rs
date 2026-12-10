@@ -33,6 +33,10 @@
 //!   largest element: the stacks are linear in v and the Θ rule keeps
 //!   them so; both sides are the one operator's, so only rounding
 //!   separates them.
+//! - **No right-hand side**, the two-root averages at root 0's z (#3347):
+//!   L_xλ with `rhs` none against the one-hot result less root 0's stacks
+//!   in the operator's layout (the module's Θ rule), to 1e-10 of the
+//!   largest element: one addition apart.
 //!
 //! Measured on the RTX 3080 (CUDA): `lxl_lambda` within 3.0e-11 at every
 //! root, of a largest 0.8; I^F z within 1.5e-12 of its largest element
@@ -86,6 +90,9 @@ const BAR: f64 = 1e-7;
 const FIELD_BAR: f64 = 1e-10;
 /// Linearity in v, of the largest element.
 const LINEAR_BAR: f64 = 1e-10;
+/// With no right-hand side against the one-hot result less its stacks, of
+/// the largest element: one addition apart, so rounding.
+const NONE_BAR: f64 = 1e-10;
 /// The mix the linearity is taken at.
 const MIX: [f64; 2] = [0.3, 0.7];
 const CASES: [&str; 4] = [
@@ -338,10 +345,39 @@ struct Got {
     one_hot: Vec<Vec<f64>>,
     field: Vec<Vec<f64>>,
     linear: Option<[Vec<f64>; 3]>,
+    /// For a two-root average, root 0's one-hot right-hand side in the
+    /// operator's layout.
+    rhs: Option<Vec<f64>>,
 }
 
 /// A right-hand side's stacks on the host: orbital, CI, Θ, and its weights.
 type Owned = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// `owned`, `n3` coordinates' stacks of `count` pairs and `ci` CI rows
+/// each, as columns in the operator's layout at the average's `weights`
+/// (`sa_terms`' "The layout"): the packed pairs, the CI rows, then a Θ a
+/// pair rotating at `weights`, `owned`'s row where its weights rotate the
+/// pair too and 0 where they do not.
+fn in_layout(
+    (orbital, ci_rows, theta, at): &Owned,
+    weights: &[f64],
+    (count, ci, n3): (usize, usize, usize),
+) -> Vec<f64> {
+    let own = rotating_pairs(at).filter(|&p| p).count();
+    let mut out = Vec::new();
+    for x in 0..n3 {
+        out.extend_from_slice(&orbital[x * count..][..count]);
+        out.extend_from_slice(&ci_rows[x * ci..][..ci]);
+        let mut from = theta[x * own..][..own].iter();
+        for (average, mix) in rotating_pairs(weights).zip(rotating_pairs(at)) {
+            let row = if mix { from.next().copied() } else { None };
+            if average {
+                out.push(row.unwrap_or(0.0));
+            }
+        }
+    }
+    out
+}
 
 /// `owned` as `lxl` takes it.
 fn as_rhs((orbital, ci, theta, weights): &Owned) -> Rhs<'_> {
@@ -621,6 +657,7 @@ impl Step<Run> for ProbeS {
                 one_hot: Vec::new(),
                 field: Vec::new(),
                 linear: None,
+                rhs: None,
             };
             // The tree's dipole integrals give the generator's h^F to
             // their own agreement with PySCF's, which `derivative_device.rs`
@@ -666,6 +703,8 @@ impl Step<Run> for ProbeS {
                 };
                 got.one_hot.push(lxl(Some(&stacks_at[r]), held)?);
                 if nroots == 2 && r == 0 {
+                    let ci = dim * nroots;
+                    got.rhs = Some(in_layout(&stacks_at[0], &case.weights, (count, ci, n3)));
                     got.linear = Some([
                         lxl(Some(&stacks_at[2]), held)?,
                         lxl(Some(&stacks_at[1]), held)?,
@@ -946,6 +985,24 @@ fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
             assert!(
                 top > 0.0 && largest(alone) > 0.0 && off <= LINEAR_BAR * top,
                 "{name}: L_xλ is not linear in v, off by {off:e} of {top:e}"
+            );
+            // With no right-hand side: the one-hot result less root 0's
+            // stacks in the operator's layout.
+            let rhs = got.rhs.as_ref().expect("root 0's stacks");
+            let e0 = &got.one_hot[0];
+            let top = largest(e0);
+            let off = (alone.iter())
+                .zip(e0.iter().zip(rhs))
+                .fold(0.0_f64, |w, (z, (e, g))| w.max((z - (e - g)).abs()));
+            println!(
+                "{name} with no right-hand side: off the one-hot result less its stacks by \
+                 {off:.2e} of max {top:.3e} ({:.2e} relative, bar {NONE_BAR:.0e})",
+                off / top
+            );
+            assert!(
+                top > 0.0 && off <= NONE_BAR * top,
+                "{name}: no right-hand side is not the one-hot result less its stacks, \
+                 off by {off:e} of {top:e}"
             );
         }
     }

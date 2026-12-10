@@ -73,6 +73,16 @@ about ten seconds:
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_hessian_prototype.py --fixture
+
+With `--z-terms` it writes `mcscf/gpu/tests/data/sa_terms_one_root.json`
+(Z_TERMS, #3347; `--z-terms <path>` elsewhere), in about ten seconds: at
+casscf_hessian.json's one-root water, a seeded Z and three columns Lambda,
+and the three places Z meets the CASSCF gradient as mixed differences of
+Z . g along the displaced Lowdin path, which fb-mcscf's
+`sa_terms_one_root_device.rs` is held to:
+
+    OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
+        tools/emit/casscf_hessian_prototype.py --z-terms
 """
 
 from __future__ import annotations
@@ -116,6 +126,21 @@ FIXTURE_COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/casscf_hessian_prototype.py --fixture"
 )
+# The z terms at one root (#3347): casscf_hessian.json's one-root case, a
+# seeded Z and Z_COLUMNS columns Lambda, elements up to Z_SCALE, and the
+# mixed differences of Z . g at Z_STEP (bohr, and along the columns), each
+# error estimate under a tenth of the device's 1e-7 bar.
+Z_TERMS = ROOT / "mcscf/gpu/tests/data/sa_terms_one_root.json"
+Z_TERMS_COMMAND = (
+    "OMP_NUM_THREADS=12 uv run --frozen --group tools python "
+    "tools/emit/casscf_hessian_prototype.py --z-terms"
+)
+Z_CASE = "h2o_631g"
+Z_SEED = 3347
+Z_COLUMNS = 3
+Z_SCALE = 0.1
+Z_STEP = 4e-3
+Z_ESTIMATE = 1e-8
 
 WATER = {"atoms": WATER_STRETCHED, "basis": "6-31g.json", "ncas": 4, "nelecas": (2, 2)}
 H2CO = {
@@ -1724,6 +1749,198 @@ def check_roots(solver, ref, a, results):
     return ok
 
 
+# --- the z terms at one root: Z.g's differences (#3347) ---------------------
+
+
+def z_basis(model, root):
+    """A singlet CI basis whose first column is the committed root itself
+    (no symmetrization or QR, which may turn its sign): the root's
+    complement in the singlet space."""
+    shape = (model.na, model.nb)
+    s2 = np.array(
+        [
+            fci.spin_op.contract_ss(d.reshape(shape), model.ncas, model.nelecas).ravel()
+            for d in np.eye(model.ndet)
+        ]
+    )
+    w, u = np.linalg.eigh(0.5 * (s2 + s2.T))
+    singlets = u[:, np.abs(w) < 1e-8]
+    rest = singlets - np.outer(root, root @ singlets)
+    u = np.linalg.svd(rest, full_matrices=False)[0]
+    return np.hstack([root[:, None], u[:, : model.nv - 1]])
+
+
+def device_pairs(model):
+    """fb-mcscf's packed pairs (`orbital_pairs::Pairs`): for each occupied
+    q, every p of a later space, K[p, q] at that slot."""
+    nc, o = model.ncore, model.nocc
+    return [(p, q) for q in range(o) for p in range(nc if q < nc else o, model.nmo)]
+
+
+def mixed(f, h):
+    """The mixed second derivative of f(a, b) at 0: the central difference
+    D(h) = (f(h, h) - f(h, -h) - f(-h, h) + f(-h, -h)) / 4h^2 taken to
+    fourth order by Richardson, R(h) = (4 D(h) - D(2h)) / 3, and its error
+    estimate |R(h) - R(2h)|, which bounds R(h)'s truncation (15 times its
+    own) and carries its rounding."""
+
+    def d(s):
+        return (f(s, s) - f(s, -s) - f(-s, s) + f(-s, -s)) / (4 * s * s)
+
+    d1, d2, d4 = d(h), d(2 * h), d(4 * h)
+    r1, r2 = (4 * d1 - d2) / 3, (4 * d2 - d4) / 3
+    return r1, abs(r1 - r2)
+
+
+def write_z_terms(path=Z_TERMS):
+    """Z_TERMS: at casscf_hessian.json's one-root water (h2o_631g, its
+    orbitals and root), a seeded random Z = (z_o, z_c) and Lambda of three
+    columns in fb-mcscf's operator layout, and the three places Z meets the
+    gradient as mixed differences of F(R, lambda) = Z . g(R, lambda):
+    L_AB = d2F/dR_x dR_y at lambda = 0, L_Ax = d2F/dR_x dt at t Lambda_j,
+    and Lambda^T (Z . d2g/dlambda2) Lambda = d2F/ds dt at s Lambda_i +
+    t Lambda_j. g is the exact gradient over the orbitals C(R) e^K, C(R) =
+    C (C^T S(R) C)^-1/2, and the root e^A c; every entry's error estimate
+    is under Z_ESTIMATE or nothing is written. `path` is where, Z_TERMS
+    unless a regeneration's check writes elsewhere."""
+    doc = json.loads((FIXTURE.parent / "casscf_hessian.json").read_text())
+    entry = next(c for c in doc["cases"] if c["name"] == Z_CASE)
+    arrays = {k: np.load(FIXTURE.parent / v) for k, v in entry["arrays"].items()}
+    c0, root = arrays["c"], arrays["ci"][:, 0]
+    atoms = [(a["symbol"], tuple(a["coord"])) for a in entry["atoms"]]
+    case = {
+        "atoms": atoms,
+        "basis": f"{entry['basis']}.json",
+        "ncas": entry["ncas"],
+        "nelecas": tuple(entry["nelecas"]),
+    }
+    x0 = np.array([r for _, r in atoms], dtype=float)
+    nelectron = 2 * entry["ncore"] + sum(entry["nelecas"])
+    model = Model(case, c0.shape[1], nelectron, [1.0])
+    v = z_basis(model, root)
+    pairs = device_pairs(model)
+    rng = np.random.default_rng(Z_SEED)
+
+    def column():
+        """One column, the device's (packed pairs, then d in the
+        determinants) and the prototype's lambda."""
+        packed = Z_SCALE * rng.uniform(-1, 1, len(pairs))
+        # d: random determinants projected on the singlets off the root, a
+        # projector whatever basis spans them.
+        rest = v[:, 1:]
+        d = rest @ (rest.T @ (Z_SCALE * rng.uniform(-1, 1, model.ndet)))
+        k = np.zeros((model.nmo, model.nmo))
+        for (p, q), val in zip(pairs, packed, strict=True):
+            k[p, q], k[q, p] = val, -val
+        lam = np.concatenate([[k[p, q] for p, q in model.pairs], rest.T @ d])
+        return np.concatenate([packed, d]), lam
+
+    z_dev, z_lam = column()
+    columns = [column() for _ in range(Z_COLUMNS)]
+    w = np.ones((1, 1))
+    points = {}
+
+    def point(coords):
+        key = coords.tobytes()
+        if key not in points:
+            geom = Geometry(case, coords)
+            points[key] = Point(model, geom, c0 @ inv_sqrt(c0.T @ geom.s @ c0), v)
+        return points[key]
+
+    def f(coords, lam=None):
+        return float(z_lam @ point(coords).gradient(w, lam))
+
+    at0 = point(x0)
+    residual = at0.hmat()[0, 0] - entry["energies"][0]
+    n = x0.size
+    ok, worst = True, 0.0
+    terms = {}
+
+    def record(name, rows):
+        nonlocal ok, worst
+        value = [[r[0] for r in row] for row in rows]
+        estimate = [[r[1] for r in row] for row in rows]
+        top = max(max(row) for row in estimate)
+        worst = max(worst, top)
+        ok &= top <= Z_ESTIMATE
+        report(f"{name}'s error estimate", top, Z_ESTIMATE)
+        terms[name] = {"value": value, "estimate": estimate}
+
+    record(
+        "l_ab",
+        [
+            [
+                mixed(
+                    lambda a, b, x=x, y=y: f(displaced(displaced(x0, x, a), y, b)),
+                    Z_STEP,
+                )
+                for y in range(n)
+            ]
+            for x in range(n)
+        ],
+    )
+    record(
+        "l_ax",
+        [
+            [
+                mixed(
+                    lambda a, b, x=x, lam=lam: f(displaced(x0, x, a), b * lam),
+                    Z_STEP,
+                )
+                for _, lam in columns
+            ]
+            for x in range(n)
+        ],
+    )
+    record(
+        "third",
+        [
+            [
+                mixed(lambda a, b, li=li, lj=lj: f(x0, a * li + b * lj), Z_STEP)
+                for _, lj in columns
+            ]
+            for _, li in columns
+        ],
+    )
+    if not ok:
+        print(f"an error estimate past {Z_ESTIMATE:.0e}: {path.name} not written")
+        return False
+    out = {
+        "description": "The z terms at one root (sa_terms_one_root_device.rs, "
+        "#3347): at casscf_hessian.json's h2o_631g (the stretched water, "
+        "CAS(4,4), 6-31G / cc-pVDZ-JKFIT, its committed orbitals and root), a "
+        "seeded random Z and three columns Lambda in fb-mcscf's operator "
+        "layout (the packed pairs, then d in the determinants, off the root, "
+        "singlet), and the mixed differences of F(R, lambda) = Z . g(R, "
+        "lambda), g the exact gradient over C(R) e^K, C(R) = C (C^T S(R) "
+        "C)^-1/2, and e^A c: l_ab [x][y] = d2F/dR_x dR_y, l_ax [x][j] = "
+        "d2F/dR_x dt at t Lambda_j, third [i][j] = d2F/ds dt at s Lambda_i + "
+        "t Lambda_j. Each value is the Richardson mixed central difference "
+        "over h and 2h, its estimate the gap to the same over 2h and 4h. "
+        "Bohr, hartree.",
+        "provenance": {
+            "pyscf": __import__("pyscf").__version__,
+            "numpy": np.__version__,
+            "command": Z_TERMS_COMMAND,
+        },
+        "case": Z_CASE,
+        "seed": Z_SEED,
+        "step": Z_STEP,
+        "estimate_bar": Z_ESTIMATE,
+        "energy_off_fixture": float(residual),
+        "z_g": f(x0),
+        "z": z_dev.tolist(),
+        "lambda": [d.tolist() for d, _ in columns],
+        **terms,
+    }
+    path.write_text(json.dumps(out, indent=1) + "\n")
+    print(
+        f"wrote {path}: worst estimate {worst:.2e}, "
+        f"energy off the fixture's {residual:.2e}"
+    )
+    return True
+
+
 def main():
     # PySCF's own OpenMP over the CI's tiny strings costs ~30 ms a call in
     # thread start-up at 8 threads; numpy's BLAS keeps OMP_NUM_THREADS.
@@ -1734,6 +1951,10 @@ def main():
         write_fixture()
         print(f"wall {time.time() - t0:.0f} s")
         return
+    if names[:1] == ["--z-terms"]:
+        ok = write_z_terms(*(Path(p) for p in names[1:2]))
+        print(f"wall {time.time() - t0:.0f} s")
+        sys.exit(0 if ok else 1)
     ok = True
     for case in CASES:
         if names and case["name"] not in names:

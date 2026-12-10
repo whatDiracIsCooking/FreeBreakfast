@@ -59,6 +59,17 @@
 //!
 //! The host's one-electron, overlap and metric terms are the caller's.
 //!
+//! **At one root**, a one-root reference's multipliers Z = (z_o, z_c) of a
+//! caller's Lagrangian (a NEVPT2 gradient's E_cas + Z·g;
+//! `docs/nevpt2_hessian.md`, "The Z terms"), the same functions take one
+//! root of weight 1 with no right-hand side: Z·∂²g/∂R∂λ is [`Tenants::lxl`]
+//! with `rhs` `None` (∂_x ∂_λ E is the energy's own term, not Z's), the
+//! operator built at Z, and Λᵀ (Z·∂²g/∂λ∂λ) Λ over a caller's columns is
+//! that operator's [`ThirdDerivative::apply`], then Λᵀ Y. The operator has
+//! no rotations among one root, so Z is the packed pairs and z_c, `dim`
+//! doubles off the root. Z·∂²g/∂R∂R at one root is #3460's, every pair's
+//! rotation as a parameter #3461's.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]): on gpu0 a run's h^x and τ^x (`3 s n_mo²` each), its
@@ -83,6 +94,8 @@
 //! | `lxy`, z_o's: `df_casscf_exy` along K_z | [`Tenants::z_o`], the pieces |
 //! | `lxy`, z_c's: half the difference of `df_casscf_exy` at c ± dc | [`Tenants::z_c`], the transition RDMs and F^\[x\] by the same polarization, for the step's one explicit pass |
 //! | `third` | [`ThirdDerivative::apply`] |
+//! | `df_casscf_z`, one root: `lxlambda` with no right-hand side, `third` over Λ | [`Tenants::lxl`] at one root of weight 1 with `rhs` `None`; [`ThirdDerivative::apply`] over Λ, then Λᵀ Y |
+//! | `df_sacasscf_z`'s two-root check | none: one root of weight 1 is taken |
 
 use std::ops::Range;
 
