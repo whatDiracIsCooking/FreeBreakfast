@@ -1,0 +1,518 @@
+//! `fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian` (tier 4): the
+//! QD-NEVPT2 Lagrangian in the W form and its Z-vector at fixed weights,
+//! SC and PC (PC at `water::PC_FLOOR`), on `common::water`'s
+//! state-averaged point (`Sa`): `casscf_fock.json`'s water, cc-pVDZ /
+//! cc-pVDZ-JKFIT, CAS(4,4), all-electron, an SA-CASSCF converged in the
+//! test from the mixed orbitals, then the core and the virtuals
+//! canonicalized over f^SA. It runs at SA2 (0.5, 0.5), whose pair is a ζ
+//! pair, and SA3 (0.5, 0.3, 0.2), whose pairs all rotate. It is not
+//! `h6_631g_sa2` or `h2co_ccpvdz_sa2_weighted`: their fixtures carry no
+//! orbitals, CI, h_AO or B, so E[W] cannot be built on them; they stay
+//! with #3330.
+//!
+//! - **The Z-vector**
+//!   (`the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc`): at a
+//!   seeded symmetric W₁ of trace 1, the block solve's unreduced residual
+//!   at or under `[casscf] response_tolerance`'s 1e-10, at both weight sets.
+//! - **Linearity** (`the_outputs_are_linear_in_w_sc_and_pc`): W₁ of trace
+//!   1 and a seeded symmetric W₂ of trace 0. Every output at W₁ + W₂ (the
+//!   mix and ω, ζ, Z, z and Θ, and h̄, Λ and X) is the sum of the two
+//!   within 1e-8 of its largest element: L is linear in W, the core
+//!   through ω, and each side is a solve at 1e-10, whose multipliers carry
+//!   its residual over the solve's smallest eigenvalue.
+//! - **One root** (`at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`):
+//!   on `common::water`'s one-root point (`Cas`) at W = [1], every output
+//!   (z^c, Z, z, h̄, Λ and X) within 1e-10 of its largest element of
+//!   `Tenants::lagrangian`'s: the same arithmetic, `qd_adjoint` at one root
+//!   being `sc_adjoint`'s and g^ρ the CASSCF's own gradient.
+//!
+//! The W form's refusals are `lagrangian.rs`'s unit test
+//! `a_wrong_w_or_weight_is_refused`.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::EriManager;
+use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants};
+use fb_mcscf::zvector::rotating_pairs;
+
+mod common;
+
+use common::fd;
+use common::water::{self, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};
+
+/// The two state averages.
+const SA2: [f64; 2] = [0.5, 0.5];
+const SA3: [f64; 3] = [0.5, 0.3, 0.2];
+/// The seeds of W₁ and W₂.
+const W_SEEDS: [u64; 2] = [33_290, 33_291];
+/// Linearity, of the largest element: two solves' tolerances.
+const LINEAR: f64 = 1e-8;
+/// One root against the single-state Lagrangian, of the largest element.
+const ONE_ROOT: f64 = 1e-10;
+
+const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
+
+/// A seeded symmetric `n × n` W of trace `trace`, column-major.
+fn seeded_w(seed: u64, n: usize, trace: f64) -> Vec<f64> {
+    let v = fd::direction(seed, n * n);
+    let mut w = vec![0.0; n * n];
+    for r in 0..n {
+        for s in 0..n {
+            w[r + n * s] = 0.5 * (v[r + n * s] + v[s + n * r]);
+        }
+    }
+    let shift = (trace - (0..n).map(|r| w[r + n * r]).sum::<f64>()) / n as f64;
+    for r in 0..n {
+        w[r + n * r] += shift;
+    }
+    w
+}
+
+/// One call's outputs, flattened in a fixed order: the mix and ω, ζ, Z, z,
+/// Θ, h̄, Λ and X (`NAMES`).
+type Outputs = [Vec<f64>; 9];
+const NAMES: [&str; 9] = ["mix and ω", "ζ", "Z", "z", "Θ", "h̄", "Λ", "X", "z^c"];
+
+/// One weight set's and contraction's results.
+struct Got {
+    name: String,
+    /// The outputs at W₁, W₂ and W₁ + W₂.
+    at: [Outputs; 3],
+    residuals: [f64; 3],
+}
+
+/// The one-root identity's results: the single-state's and the QD's.
+struct OneRoot {
+    contraction: Contraction,
+    single: [Vec<f64>; 6],
+    qd: [Vec<f64>; 6],
+}
+
+/// The probe's own buffers on gpu0.
+struct Bufs {
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    x: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    host: Option<PinnedBuf<f64>>,
+    host_info: Option<PinnedBuf<i32>>,
+}
+
+struct ProbeOutput {
+    cas: Cas,
+    sa: [Sa; 2],
+    spans: [Option<Spans>; 3],
+    bufs: Bufs,
+    got: Vec<Got>,
+    one_root: Vec<OneRoot>,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// The head `len` of `device` down through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<f64>> {
+    let end = staging.take().expect("the staging is home");
+    let end = held
+        .gpu(0)
+        .stream()
+        .download(end, &part(device, 0, len))?
+        .sync()?;
+    let got = end[..len].to_vec();
+    *staging = Some(end);
+    Ok(got)
+}
+
+/// h̄, Λ and X down.
+fn sums(held: &mut Held<'_>, s: &Shared<()>, b: &mut Bufs) -> Result<[Vec<f64>; 3]> {
+    let f = s.functional();
+    let (mm, q) = (f.n_mo() * f.n_mo(), f.counts.aux);
+    Ok([
+        download(held, &b.h_bar, mm, &mut b.host)?,
+        download(held, &b.lambda, q * mm, &mut b.host)?,
+        download(held, &b.x, mm, &mut b.host)?,
+    ])
+}
+
+/// `qd_lagrangian` at `w` over a point's fields, its outputs and residual.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point's fields, W and the walk"
+)]
+fn qd_at(
+    tenants: &mut Tenants<'_>,
+    s: &Shared<()>,
+    manager: &EriManager,
+    held: &mut Held<'_>,
+    point: (
+        [fb_core_gpu::device::Part<'_, f64>; 5],
+        (
+            &fb_ci::strings::DeviceStringSet<'_>,
+            &fb_ci::strings::DeviceStringSet<'_>,
+        ),
+    ),
+    (weights, energies, w): (&[f64], &[f64], &[f64]),
+    contraction: Contraction,
+    (relaxed, diagonal): (
+        &mut fb_mcscf::relaxed_hessian::RelaxedHessian<'_, '_>,
+        &[f64],
+    ),
+    b: &mut Bufs,
+) -> Result<(Outputs, f64)> {
+    let f = s.functional();
+    let (n, m, q, dim, count) = (weights.len(), f.n_mo(), f.counts.aux, s.dim(), s.count());
+    let mm = m * m;
+    let ([c, h_ao, h_mo, b_mo, roots], sets) = point;
+    let rotating = rotating_pairs(weights).filter(|&r| r).count();
+    let (mut inactive, mut z_o, mut z_c, mut theta, mut zeta) = (
+        vec![0.0; mm],
+        vec![0.0; count],
+        vec![0.0; n * dim],
+        vec![0.0; rotating],
+        vec![0.0; n * (n - 1) / 2],
+    );
+    let out = {
+        let (host_info, info) = (&mut b.host_info, &mut b.info);
+        tenants.qd_lagrangian(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (c, h_ao, h_mo, b_mo),
+            (sets, roots),
+            (weights, energies, w),
+            |gpu, qd, bars, lambda, handoff, host, scratch| {
+                water::qd_walk(
+                    contraction,
+                    gpu,
+                    &f,
+                    w,
+                    qd,
+                    bars,
+                    lambda,
+                    handoff,
+                    host,
+                    scratch,
+                    (host_info, info),
+                )
+            },
+            (relaxed, diagonal, TOLERANCE),
+            (
+                &mut part_mut(&mut b.h_bar, 0, mm),
+                &mut part_mut(&mut b.lambda, 0, q * mm),
+                &mut part_mut(&mut b.x, 0, mm),
+            ),
+            (&mut inactive, &mut z_o, &mut z_c, &mut theta, &mut zeta),
+        )?
+    };
+    println!(
+        "{contraction:?} at {weights:?}: ω {}, mix {:?}, ζ {zeta:?}, max |z^c| {:.3e}, Z-vector \
+         {} products at {:.3e}",
+        out.omega, out.mix, out.multipliers.max_z, out.products, out.residual
+    );
+    let [h_bar, lambda, x] = sums(held, s, b)?;
+    let mut mix = out.mix.clone();
+    mix.push(out.omega);
+    Ok((
+        [mix, zeta, z_o, z_c, theta, h_bar, lambda, x, inactive],
+        out.residual,
+    ))
+}
+
+impl Step<Run<ProbeOutput, ()>> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<()>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<()>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let f = s.functional();
+        let (m, q) = (f.n_mo(), f.counts.aux);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let layouts = (&mut device, &mut pinned);
+        let cas = Cas::new(s, budget, (&mut *layouts.0, &mut *layouts.1))?;
+        let sa = [
+            Sa::new(s, budget, (&mut *layouts.0, &mut *layouts.1), &SA2)?,
+            Sa::new(s, budget, (&mut *layouts.0, &mut *layouts.1), &SA3)?,
+        ];
+        let mut spans = Vec::new();
+        for roots in [1, 2, 3] {
+            let one = water::walks_scratch(s)?;
+            let qd = water::qd_walks_scratch(s, roots)?;
+            spans.push(Some(Spans::new(
+                &mut *layouts.0,
+                &mut *layouts.1,
+                &f,
+                (&s.alpha, &s.beta),
+                (&s.dims, roots),
+                (one.0.max(qd.0), one.1.max(qd.1)),
+            )?));
+        }
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        let spans: [Option<Spans>; 3] = spans.try_into().unwrap_or_else(|_| unreachable!());
+        Ok(ProbeOutput {
+            cas,
+            sa,
+            spans,
+            bufs: Bufs {
+                h_bar: budget.device(0, m * m),
+                lambda: budget.device(0, q * m * m),
+                x: budget.device(0, m * m),
+                info: budget.device::<i32>(0, 1),
+                host: Some(budget.pinned(0, (q * m * m).max(3 * s.dim()))),
+                host_info: Some(budget.pinned::<i32>(0, 1)),
+            },
+            got: Vec::new(),
+            one_root: Vec::new(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let f = s.functional();
+        let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
+        let mm = m * m;
+        let mut tenants: Vec<Tenants<'_>> = out
+            .spans
+            .iter_mut()
+            .map(|sp| sp.take().expect("laid out once").carve(lease))
+            .collect();
+        let bufs = &mut out.bufs;
+
+        // One root: Tenants::lagrangian against qd_lagrangian at W = [1].
+        let one_root = &mut out.one_root;
+        let [one, two, three] = &mut tenants[..] else {
+            unreachable!("three layouts")
+        };
+        out.cas.run(s, manager, held, lease, |held, p| {
+            for contraction in CONTRACTIONS {
+                let (mut inactive, mut z_o, mut z_c) =
+                    (vec![0.0; mm], vec![0.0; count], vec![0.0; dim]);
+                {
+                    let b = &mut *bufs;
+                    let (host_info, info) = (&mut b.host_info, &mut b.info);
+                    one.lagrangian(
+                        manager,
+                        (&s.dims, &s.basis),
+                        held,
+                        (p.c, p.h_ao, p.h_mo, p.b_mo),
+                        (p.sets, p.vector),
+                        |gpu, built, bars, lambda, host, scratch| {
+                            water::walk(
+                                contraction,
+                                gpu,
+                                &f,
+                                built,
+                                bars,
+                                lambda,
+                                host,
+                                scratch,
+                                (host_info, info),
+                            )
+                        },
+                        (&mut *p.relaxed, &p.gradient, &p.diagonal, TOLERANCE),
+                        (
+                            &mut part_mut(&mut b.h_bar, 0, mm),
+                            &mut part_mut(&mut b.lambda, 0, q * mm),
+                            &mut part_mut(&mut b.x, 0, mm),
+                        ),
+                        (&mut inactive, &mut z_o, &mut z_c),
+                    )?;
+                }
+                let [h_bar, lambda, x] = sums(held, s, bufs)?;
+                let single = [inactive, z_o, z_c, h_bar, lambda, x];
+                let (qd, _) = qd_at(
+                    one,
+                    s,
+                    manager,
+                    held,
+                    ([p.c, p.h_ao, p.h_mo, p.b_mo, p.vector], p.sets),
+                    (&[1.0], &[p.energy], &[1.0]),
+                    contraction,
+                    (&mut *p.relaxed, &p.diagonal),
+                    bufs,
+                )?;
+                let [_, _, z_o, z_c, _, h_bar, lambda, x, inactive] = qd;
+                one_root.push(OneRoot {
+                    contraction,
+                    single,
+                    qd: [inactive, z_o, z_c, h_bar, lambda, x],
+                });
+            }
+            Ok(())
+        })?;
+
+        // The state averages: W₁, W₂ and W₁ + W₂.
+        let got = &mut out.got;
+        for (sa, tenants) in out.sa.iter_mut().zip([two, three]) {
+            sa.run(s, manager, held, lease, |held, p| {
+                let n = p.weights.len();
+                let w1 = seeded_w(W_SEEDS[0], n, 1.0);
+                let w2 = seeded_w(W_SEEDS[1], n, 0.0);
+                let w12: Vec<f64> = w1.iter().zip(&w2).map(|(a, b)| a + b).collect();
+                for contraction in CONTRACTIONS {
+                    let mut at = Vec::new();
+                    let mut residuals = [0.0; 3];
+                    for (k, w) in [&w1, &w2, &w12].into_iter().enumerate() {
+                        let (outputs, residual) = qd_at(
+                            tenants,
+                            s,
+                            manager,
+                            held,
+                            ([p.c, p.h_ao, p.h_mo, p.b_mo, p.roots], p.sets),
+                            (p.weights, &p.energies, w),
+                            contraction,
+                            (&mut *p.relaxed, &p.diagonal),
+                            bufs,
+                        )?;
+                        at.push(outputs);
+                        residuals[k] = residual;
+                    }
+                    got.push(Got {
+                        name: format!("{contraction:?} at {:?}", p.weights),
+                        at: at.try_into().unwrap_or_else(|_| unreachable!()),
+                        residuals,
+                    });
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The largest absolute element.
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// The largest |a − b| and the scale, the larger of the two's largest.
+fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
+    assert_eq!(a.len(), b.len(), "the lengths");
+    let w = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+    (w, largest(a).max(largest(b)))
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
+    let plan = water::run(Probe, ());
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), 4);
+    for g in got {
+        for (k, r) in g.residuals.iter().enumerate() {
+            assert!(
+                *r <= TOLERANCE,
+                "{} at W{}: the residual {r:.3e} is past {TOLERANCE:e}",
+                g.name,
+                k + 1
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_outputs_are_linear_in_w_sc_and_pc() {
+    let plan = water::run(Probe, ());
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), 4);
+    for g in got {
+        for (k, name) in NAMES.iter().enumerate() {
+            let sum: Vec<f64> = g.at[0][k]
+                .iter()
+                .zip(&g.at[1][k])
+                .map(|(a, b)| a + b)
+                .collect();
+            let (w, scale) = worst(&g.at[2][k], &sum);
+            println!(
+                "{}: {name} at W₁ + W₂ off the sum by {w:.1e} of {scale:.3e}",
+                g.name
+            );
+            assert!(
+                w <= LINEAR * scale.max(f64::MIN_POSITIVE),
+                "{}: {name} is not linear in W: off by {w:.3e} of {scale:.3e}",
+                g.name
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
+    let plan = water::run(Probe, ());
+    let one_root = &plan.output(Probe).one_root;
+    assert_eq!(one_root.len(), CONTRACTIONS.len());
+    let names = ["z^c", "Z", "z", "h̄", "Λ", "X"];
+    for o in one_root {
+        for (k, name) in names.iter().enumerate() {
+            let (w, scale) = worst(&o.single[k], &o.qd[k]);
+            println!(
+                "{:?}: {name} off the single state's by {w:.1e} of {scale:.3e}",
+                o.contraction
+            );
+            assert!(
+                w <= ONE_ROOT * scale,
+                "{:?}: {name} misses the single state's by {w:.3e} of {scale:.3e}",
+                o.contraction
+            );
+        }
+    }
+}

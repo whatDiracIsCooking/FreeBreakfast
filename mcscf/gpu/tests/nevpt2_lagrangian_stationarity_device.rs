@@ -190,7 +190,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
             &mut pinned,
             &f,
             (&s.alpha, &s.beta),
-            &s.dims,
+            (&s.dims, 1),
             water::walks_scratch(s)?,
         )?;
         budget.scratch(0, Kind::Device, device.bytes());

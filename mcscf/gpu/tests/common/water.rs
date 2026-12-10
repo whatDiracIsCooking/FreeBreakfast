@@ -1236,3 +1236,451 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
     let pc = fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint_scratch(&c, BATCH, s.lwork)?;
     Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
 }
+
+/// The state-averaged water (#3329; #3532 and #3533 read it): at
+/// `casscf_fock.json`'s geometry, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
+/// all-electron, a state average over `weights` converged in the test by
+/// `fb_mcscf::solve` from [`Water`]'s mixed orbitals to ‖g‖ < 1e-8, the
+/// roots `fb_ci`'s solver's; then the core and the virtuals canonicalized
+/// over f^SA = F^I + F^A(γ_SA) by `fb_mcscf::canonical`, explicitly, as
+/// #3507 found the inactive multipliers need; then h, B, the active space,
+/// the Fock at γ_SA, its gradient, H and H̃ at the weights there, handed
+/// to the test's closure as an [`SaPoint`].
+pub struct Sa {
+    weights: Vec<f64>,
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    integrals: [DeviceBuf<f64>; 4],
+    matrices: [DeviceBuf<f64>; 4],
+    fock_scratch: DeviceBuf<f64>,
+    store: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    fsum: DeviceBuf<f64>,
+    r: DeviceBuf<f64>,
+    canonical: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    staging_info: Option<PinnedBuf<i32>>,
+    /// The host end of every read, the point's own and the test's.
+    pub staging: Option<PinnedBuf<f64>>,
+    strings: Option<PinnedBuf<u64>>,
+    slab: Vec<f64>,
+    layouts: Option<(Tables, fb_mcscf::solve::Spans, Response, SigmaSpans)>,
+}
+
+/// The state-averaged point [`Sa::run`] hands the test: on gpu0 the
+/// canonical C, h and B over every orbital, the AO core Hamiltonian and
+/// the roots side by side, with their strings; on the host the weights,
+/// the roots' energies (E_core included), γ_SA (`n_act²`), f^SA (`n_mo²`,
+/// column-major), the SA gradient and H's diagonal over the packed pairs,
+/// and C, h and B; H̃ at the weights; a spare sigma, the staging and the
+/// active space's scratch.
+pub struct SaPoint<'p, 'a, 't> {
+    pub c: Part<'p, f64>,
+    pub h_mo: Part<'p, f64>,
+    pub b_mo: Part<'p, f64>,
+    pub h_ao: Part<'p, f64>,
+    pub roots: Part<'p, f64>,
+    pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    pub weights: &'p [f64],
+    pub energies: Vec<f64>,
+    pub gamma_sa: Vec<f64>,
+    pub f_sa: Vec<f64>,
+    pub gradient: Vec<f64>,
+    pub diagonal: Vec<f64>,
+    pub relaxed: &'p mut RelaxedHessian<'a, 't>,
+    pub spare: &'p mut Sigma<'a>,
+    pub host_c: &'p [f64],
+    pub host_h: &'p [f64],
+    pub host_b: &'p [f64],
+    pub staging: &'p mut Option<PinnedBuf<f64>>,
+    pub work: &'p mut ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    pub slab: &'p mut [f64],
+}
+
+/// The SA solve's gradient tolerance, and its macro iterations. SA3 from
+/// the one-root orbitals is at |g| 1.5e-7 after the default 50 and stalls
+/// between 1e-9 and 3e-9 by 200, the solve's floor here, so the point is
+/// taken at 1e-8: the Lagrangian's multipliers are solved for whatever
+/// g_SA is, and its residual enters a gradient only as g_SA · Z.
+const SA_CONV_TOL_GRAD: f64 = 1e-8;
+const SA_MAX_CYCLE: usize = 200;
+
+impl Sa {
+    /// The point's tenants at `weights` after what `device` and `pinned`
+    /// already hold, and its buffers from `budget`; the manager's demands
+    /// are [`Cas::demands`].
+    pub fn new<E>(
+        s: &Shared<E>,
+        budget: &Budget<'_>,
+        (device, pinned): (&mut Layout, &mut Layout),
+        weights: &[f64],
+    ) -> Result<Sa> {
+        let w = &s.water;
+        let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
+        let (dim, count, nr) = (s.dim(), s.count(), weights.len());
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let solve = fb_mcscf::solve::Spans::new(
+            device,
+            pinned,
+            &s.dims,
+            (&sizing, &s.alpha, &s.beta),
+            (m, nc, a),
+            nr,
+            |o| s.lwork(o),
+        )?;
+        let response = Response::new(
+            device,
+            pinned,
+            &sizing,
+            (&s.alpha, &s.beta),
+            (m, nc, a),
+            (nr, 1),
+        );
+        let spare = SigmaSpans::new(device, &s.alpha, &s.beta)?;
+        let tables = Tables::new(device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        let staging = [
+            n * m,
+            n * n,
+            m * m * q,
+            host_len(m, nc, a),
+            sizing.staging_len(),
+            nr * dim,
+            count,
+            m * m,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let dev = |len: usize| budget.device(0, len.max(1));
+        Ok(Sa {
+            weights: weights.to_vec(),
+            c: dev(n * m),
+            h: dev(n * n),
+            h_mo: dev(m * m),
+            b_mo: dev(m * m * q),
+            gamma: dev(a * a),
+            gamma2: dev(a.pow(4)),
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: [m * m, m * m, m * m, count].map(dev),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            store: dev(store_len(n, m, nc, a)),
+            roots: dev(nr * dim),
+            rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            fsum: dev(m * m),
+            r: dev(m * m),
+            canonical: dev(canonical::scratch_len(n, (m, nc, a), |o| s.lwork(o))?),
+            info: budget.device::<i32>(0, 2),
+            staging_info: Some(budget.pinned::<i32>(0, 2)),
+            staging: Some(budget.pinned(0, staging)),
+            strings: Some(budget.pinned(0, strings)),
+            slab: vec![f64::NAN; q * a * m],
+            layouts: Some((tables, solve, response, spare)),
+        })
+    }
+
+    /// The state-averaged point (the type's doc), then `then` over it.
+    #[allow(clippy::too_many_lines, reason = "the point, step by step")]
+    pub fn run<E, T>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        lease: &Lease<'_>,
+        then: impl FnOnce(&mut Held<'_>, SaPoint<'_, '_, '_>) -> Result<T>,
+    ) -> Result<T> {
+        let w = &s.water;
+        let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
+        let (dim, count) = (s.dim(), s.count());
+        let nr = self.weights.len();
+        let weights = self.weights.clone();
+        let (tables, solve, response, spare) = self.layouts.take().expect("laid out once");
+        let mut t: Carved<'_> = tables.carve(lease, (&s.alpha, &s.beta));
+        let mut spare = spare.carve(lease, 0);
+        let mut strings = self.strings.take().expect("the staging is home");
+        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        self.strings = Some(strings);
+        let mut staging = self.staging.take().expect("the staging is home");
+        for (host, device) in [(&w.c[..], &mut self.c), (&w.h[..], &mut self.h)] {
+            staging[..host.len()].copy_from_slice(host);
+            staging = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), staging)?
+                .sync()?;
+        }
+
+        // The state average, converged from the mixed orbitals.
+        let options = fb_mcscf::solve::Options {
+            conv_tol_grad: SA_CONV_TOL_GRAD,
+            max_cycle: SA_MAX_CYCLE,
+            ..fb_mcscf::solve::Options::default()
+        };
+        let solution = solve.carve(lease).solve(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&self.h, 0, n * n), w.e_nuc),
+            (&mut t.sigma, &mut t.response),
+            (&t.sets.0, &t.sets.1),
+            (&weights, &options),
+            None,
+            (&mut self.c, &mut self.roots),
+        )?;
+        let energies = solution.roots.energies.clone();
+        println!(
+            "the SA water at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
+            solution.gradient_norm,
+            solution.iterations.len()
+        );
+        assert!(
+            solution.gradient_norm < SA_CONV_TOL_GRAD,
+            "the SA solve stopped at |g| {:.1e}",
+            solution.gradient_norm
+        );
+
+        // γ_SA, the active space and the Fock at the solve's C, f^SA, and
+        // the core and the virtuals canonical over it.
+        rdm::rdm12(
+            held.gpu(0),
+            (&t.sets.0, &t.sets.1),
+            CiLayout::Full,
+            &weights,
+            &part(&self.roots, 0, nr * dim),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut self.rdm_scratch,
+        )?;
+        let [h_eff, eri, ppaa, papa] = &mut self.integrals;
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a * a),
+            eri: part_mut(eri, 0, a.pow(4)),
+            ppaa: part_mut(ppaa, 0, m * m * a * a),
+            papa: part_mut(papa, 0, m * m * a * a),
+        };
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let mut e_core = 0.0;
+        for pass in 0..2 {
+            e_core = manager.active_space(
+                &s.dims,
+                &s.basis,
+                held,
+                (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+                (nc, a),
+                w.e_nuc,
+                (&mut t.work, &mut self.slab),
+                &mut into,
+            )?;
+            (_, staging) = fock::build(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+                (nc, a),
+                (e_core, &into),
+                (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+                (&mut self.fock_scratch, staging),
+                &mut matrices,
+            )?;
+            let gpu = held.gpu(0);
+            let square = Block::whole(&[m * m]);
+            permute(
+                gpu,
+                1.0,
+                (&part(&matrices.inactive, 0, m * m), &square),
+                0.0,
+                (&mut self.fsum, &square),
+            )?;
+            permute(
+                gpu,
+                1.0,
+                (&part(&matrices.active, 0, m * m), &square),
+                1.0,
+                (&mut self.fsum, &square),
+            )?;
+            if pass == 1 {
+                break;
+            }
+            let mut orbital = vec![0.0; m];
+            let (up, host_info) = canonical::canonicalize(
+                gpu,
+                n,
+                (m, nc, a),
+                &part(&self.fsum, 0, m * m),
+                &mut part_mut(&mut self.c, 0, n * m),
+                &mut part_mut(&mut self.r, 0, m * m),
+                &mut self.canonical,
+                &mut self.info,
+                staging,
+                self.staging_info.take().expect("the staging is home"),
+                &mut orbital,
+            )?;
+            staging = up.sync()?;
+            self.staging_info = Some(host_info);
+        }
+
+        // h and B at the canonical C, H₀ there, g_SA and H, then H̃.
+        let (host_c, back) = read(held, &self.c, n * m, staging)?;
+        let (gamma_sa, back) = read(held, &self.gamma, a * a, back)?;
+        let (f_sa, back) = read(held, &self.fsum, m * m, back)?;
+        let (h_eff, back) = read(held, &into.h_eff, a * a, back)?;
+        let (eri, back) = read(held, &into.eri, a.pow(4), back)?;
+        staging = t
+            .sigma
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, back)?
+            .sync()?;
+        let (b_rows, _) = manager.b_whole()?;
+        let host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &host_c, m);
+        let host_h = host_h_mo(n, &w.h, &host_c, m);
+        for (host, device) in [(&host_h[..], &mut self.h_mo), (&host_b[..], &mut self.b_mo)] {
+            staging[..host.len()].copy_from_slice(host);
+            staging = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), staging)?
+                .sync()?;
+        }
+        let (g, back) = read(held, &matrices.gradient, count, staging)?;
+        let (hessian, host) = Hessian::new(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (nc, a),
+            &into,
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            &matrices,
+            (&mut self.store, back),
+        )?;
+        let diagonal = host[..count].to_vec();
+        self.staging = Some(host);
+        let mut responding = response.carve(lease);
+        let mut relaxed = RelaxedHessian::new(
+            hessian,
+            held,
+            (&t.sigma, &mut t.response),
+            (&t.sets.0, &t.sets.1),
+            (&energies, &weights, part(&self.roots, 0, nr * dim)),
+            (
+                part(&matrices.inactive, 0, m * m),
+                part(&into.ppaa, 0, m * m * a * a),
+                part(&into.papa, 0, m * m * a * a),
+            ),
+            &mut responding,
+        )?
+        .response_tolerance(response_tolerance_for(TOLERANCE));
+        println!(
+            "the canonical SA point: |g_SA| {:.1e}",
+            g.iter().map(|v| v * v).sum::<f64>().sqrt()
+        );
+        then(
+            held,
+            SaPoint {
+                c: part(&self.c, 0, n * m),
+                h_mo: part(&self.h_mo, 0, m * m),
+                b_mo: part(&self.b_mo, 0, m * m * q),
+                h_ao: part(&self.h, 0, n * n),
+                roots: part(&self.roots, 0, nr * dim),
+                sets: (&t.sets.0, &t.sets.1),
+                weights: &self.weights,
+                energies: energies.clone(),
+                gamma_sa,
+                f_sa,
+                gradient: g,
+                diagonal,
+                relaxed: &mut relaxed,
+                spare: &mut spare,
+                host_c: &host_c,
+                host_h: &host_h,
+                host_b: &host_b,
+                staging: &mut self.staging,
+                work: &mut t.work,
+                slab: &mut self.slab,
+            },
+        )
+    }
+}
+
+/// `contraction`'s QD walk backwards at W over `qd`'s pair inputs, as
+/// `lagrangian::Tenants::qd_lagrangian` takes it (`qd_adjoint`'s walk):
+/// SC-QD's couplings at H̄ = W, or PC-QD's at [`PC_FLOOR`].
+#[allow(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
+pub fn qd_walk<H>(
+    contraction: Contraction,
+    gpu: &GpuResources,
+    f: &Functional,
+    w: &[f64],
+    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
+    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    host: &mut Option<H>,
+    scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<()>
+where
+    H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+{
+    let blocks = qd.blocks();
+    let pairs = qd.pairs();
+    match contraction {
+        Contraction::Sc => {
+            fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+                gpu,
+                &f.counts,
+                &blocks,
+                &pairs,
+                w,
+                BATCH,
+                bars,
+                lambda,
+                &mut *handoff,
+                host,
+                scratch,
+            )?;
+        }
+        Contraction::Pc => {
+            fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+                gpu,
+                &f.counts,
+                &blocks,
+                &pairs,
+                w,
+                BATCH,
+                PC_FLOOR,
+                bars,
+                lambda,
+                &mut *handoff,
+                (host, host_info),
+                scratch,
+                info,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The scratch either QD walk backwards takes over `roots`, `(device,
+/// pinned)`.
+pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)> {
+    let c = s.functional().counts;
+    let sc = fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&c, BATCH)?;
+    let pc = fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(
+        &c, roots, BATCH, s.lwork,
+    )?;
+    Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
+}

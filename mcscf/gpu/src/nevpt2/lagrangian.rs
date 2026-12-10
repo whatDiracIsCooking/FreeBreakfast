@@ -56,6 +56,46 @@
 //! | `lagrangian_asymmetry`, `check_asymmetry` | [`Tenants::gate`], run by [`Tenants::lagrangian`] after the solve |
 //! | `lagrangian_fock` | `EriManager::active_space` and [`fock::build`] at the orbitals, in the gate's tenants |
 //!
+//! # The QD Lagrangian in the W form
+//!
+//! [`Tenants::qd_lagrangian`] is the same at a caller's symmetric W over a
+//! state average's roots (`docs/nevpt2_gradient.md`, "The QD functional
+//! and its Lagrangian", "The Z-vector's right-hand sides"; `nevpt2.tex`
+//! eq. `qdL`):
+//!
+//! ```text
+//! L = E[W] + Z · g_SA + Σ_r 2 w_r z_r · (H − E_r) c_r
+//!     + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩
+//! ```
+//!
+//! 1. **W refused or taken**: n² long, finite, symmetric to 1e-12, of
+//!    trace 1 (a state) or 0 (a coupling's numerator) within 1e-12, every
+//!    weight at or over [`ROTATION_WEIGHT_TOLERANCE`]; else `InvalidConfig`.
+//!    ω = tr W, the mix ρ = diag W.
+//! 2. **E\[W\] backwards**, `qd_adjoint` over the caller's QD walk at W: h̄,
+//!    Λ, every root's raw ȳ_r, and ε_SA.
+//! 3. **z^c** over A^corr and ε_SA, and **Φ^SA**'s adjoint at the weights,
+//!    added field by field; X and A over the sums.
+//! 4. **τ and ζ**: the overlaps `M_ij = c_i · ȳ_j` (one gemm), τ_sr =
+//!    c_s · ȳ_r − c_r · ȳ_s every pair, ζ_sr = −τ_sr / (E_s − E_r) at a pair
+//!    of equal weights (0 at a rotating one), two equal-weight roots under
+//!    1e-8 hartree apart refused `Numerical` (`fb_mcscf::gradient`'s
+//!    `root_pairs` split).
+//! 5. **The right-hand sides**, the energy's rows: b_o = pack(A) +
+//!    g^ρ + Σ ζ_sr g^(sr), one [`fock::build`] at γ_ρ + Σ ζ_sr γ^(sr) (the pairs'
+//!    symmetrized transition RDMs, ¼ (γ(c_r + c_s) − γ(c_r − c_s)), Γ alike),
+//!    the Fock's gradient affine in the RDMs, so its core part is taken
+//!    ω times by subtracting (1 − ω) times the gradient at zero RDMs;
+//!    b_c,r = Q ȳ_r, Q = 1 − Σ_s c_s c_sᵀ, every root; b_Θ,sr = τ_sr on
+//!    each rotating pair, in [`rotating_pairs`]' order.
+//! 6. **The Z-vector**, [`BlockTenants::solve`] at one column on the
+//!    caller's H̃ at the weights, its unreduced residual held to the
+//!    tolerance: (Z, z, Θ) in the solve's coordinates.
+//!
+//! At one root of weight 1 and W = \[1\] it is [`Tenants::lagrangian`]'s
+//! arithmetic: `qd_adjoint` is `sc_adjoint`'s, no pair, and g^ρ the
+//! CASSCF's own gradient.
+//!
 //! # The symmetry gate
 //!
 //! L is stationary in every rotation, so its total X^L is symmetric in
@@ -102,14 +142,16 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{Built, Functional, orbital_source, sc_adjoint};
+use super::qd_adjoint::{self, Handoff, QdBuilt};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
 use super::zc;
 use crate::fock::{self, Matrices};
+use crate::gradient::split_pairs;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
-use crate::zvector::{BlockSpans, BlockTenants, Lambda};
-use crate::{OP_N, home};
+use crate::zvector::{BlockSpans, BlockTenants, Lambda, ROTATION_WEIGHT_TOLERANCE, rotating_pairs};
+use crate::{OP_N, OP_T, home};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
@@ -118,6 +160,8 @@ const GPU0: usize = 0;
 /// 1e-10 through ‖∂g‖, z^c's division to round-off, the CI response's
 /// tolerance times y (`cpp-final`'s `kAsymmetryTolerance`).
 const ASYMMETRY: f64 = 1e-8;
+/// W's symmetry, and its trace's distance from 1 or 0, is held to this.
+const W_SYMMETRY: f64 = 1e-12;
 /// The five-point stencil's offsets and weights, d/dε F = Σ_k w_k F(o_k s)
 /// / (12 s), exact for a polynomial of degree 4.
 const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
@@ -154,12 +198,36 @@ pub struct Lagrangian {
     pub asymmetry: [f64; 6],
 }
 
+/// What [`Tenants::qd_lagrangian`] returns beside the sums and the
+/// multipliers it leaves.
+#[derive(Clone, Debug)]
+pub struct QdLagrangian<T> {
+    /// The QD walk's, as `qd_adjoint` returns it.
+    pub walked: T,
+    /// ε_SA over every orbital.
+    pub epsilon: Vec<f64>,
+    /// The mix ρ = diag W the derivative pass takes, at ω.
+    pub mix: Vec<f64>,
+    /// ω = tr W, 1 or 0: the core's weight in the mix.
+    pub omega: f64,
+    /// max |z^c| and the smallest inactive gap.
+    pub multipliers: zc::Multipliers,
+    /// Φ^SA = ⟨z^c, f^SA⟩ at the point.
+    pub phi: f64,
+    /// The products of H̃ the solve took.
+    pub products: usize,
+    /// Its unreduced residual, at or under the tolerance.
+    pub residual: f64,
+}
+
 /// The Lagrangian's tenants of the caller's scratch: the one layout
 /// `mem_budget` declares and the body carves ([`Spans::carve`]).
 pub struct Spans {
     f: Functional,
+    roots: usize,
     dim: usize,
     count: usize,
+    overlaps: Span<f64>,
     arrays: Span<f64>,
     bars: Span<f64>,
     y: Span<f64>,
@@ -220,8 +288,10 @@ enum Source<'s> {
 /// ([`Spans::carve`]).
 pub struct Tenants<'a> {
     f: Functional,
+    roots: usize,
     dim: usize,
     count: usize,
+    overlaps: DeviceScratch<'a, f64>,
     arrays: DeviceScratch<'a, f64>,
     bars: DeviceScratch<'a, f64>,
     y: DeviceScratch<'a, f64>,
@@ -239,9 +309,15 @@ pub struct Tenants<'a> {
 
 impl Spans {
     /// The tenants after what `device` and `pinned` already hold, for the
-    /// functional `f` of one root over the strings `alpha` and `beta`,
-    /// `n_ao` AO functions, and a class walk taking `walk`'s `(device,
-    /// pinned)` doubles. On gpu0: the builders' arrays and their bars
+    /// functional `f` over the strings `alpha` and `beta`, the manager's
+    /// `dims`, `roots` roots (1 for [`Tenants::lagrangian`], the state
+    /// average's for [`Tenants::qd_lagrangian`]), and a class walk taking
+    /// `walk`'s `(device, pinned)` doubles, the most of the walks the
+    /// tenants will be handed: one root's, or a QD walk's at `roots`. The
+    /// builders' arrays and bars and the scratch hold one root's layout
+    /// and the QD one's ([`qd_adjoint::arrays_len`],
+    /// [`qd_adjoint::adjoint_scratch`]); ȳ, Φ's scratch and the block
+    /// solve are over `roots`, and the roots' overlaps take `roots²` more. On gpu0: the builders' arrays and their bars
     /// ([`Functional::arrays_len`] each), y (the CI dimension), A, z^c
     /// (`n_mo²` each), 𝒲 (`n_act²`), the packed pairs, one scratch the most
     /// of [`Functional::adjoint_scratch`]'s beside the walk's,
@@ -264,7 +340,7 @@ impl Spans {
         pinned: &mut Layout,
         f: &Functional,
         (alpha, beta): (&StringSet, &StringSet),
-        dims: &EriDims,
+        (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
     ) -> Result<Spans> {
         let n_ao = dims.n_ao;
@@ -272,31 +348,38 @@ impl Spans {
         let dim = alpha.count() * beta.count();
         let count = Pairs::new(m, f.frozen + f.counts.core, act)?.count();
         let sigma = SigmaSpans::new(device, alpha, beta)?;
-        let (ad, ap) = f.adjoint_scratch(dim)?;
         let (sd, sp) = f.source_scratch(n_ao);
-        let (zd, zp, zw) = zc::adjoint_scratch(f, 1, &sigma);
-        // Φ's host work, then the right-hand sides b_o and b_c.
-        let work = zw.max(count + dim);
+        let (zd, zp, zw) = zc::adjoint_scratch(f, roots, &sigma);
+        let pairs = roots * roots.saturating_sub(1) / 2;
+        // Φ's host work, then the right-hand sides b_o, b_c and b_Θ.
+        let work = zw.max(count + roots * dim + 2 * pairs);
+        // One root's layout and the QD one's, which at one root is larger.
+        let (qa, qb) = qd_adjoint::arrays_len(f, roots);
+        let (len, bars_len) = (qa.max(f.arrays_len()), qb.max(f.arrays_len()));
+        let (od, op) = f.adjoint_scratch(dim)?;
+        let (qd, qp) = qd_adjoint::adjoint_scratch(f, dim, walk)?;
+        let (ad, ap) = (od.max(qd), op.max(qp));
         let scratch = ad.max(walk.0).max(sd).max(zd);
-        let host = [ap, walk.1, sp, zp, m * m, dim, count]
+        let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
             .into_iter()
             .max()
             .unwrap_or(1);
-        let len = f.arrays_len();
         Ok(Spans {
             f: *f,
+            roots,
             dim,
             count,
+            overlaps: device.span(roots * roots),
             arrays: device.span(len),
-            bars: device.span(len),
-            y: device.span(dim),
+            bars: device.span(bars_len),
+            y: device.span(roots * dim),
             a: device.span(m * m),
             z: device.span(m * m),
             w_act: device.span(act * act),
             packed: device.span(count),
             scratch: device.span(scratch),
             sigma,
-            block: BlockSpans::new(device, pinned, (count, 1, dim), 1),
+            block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
             host: pinned.span(host),
             work: pinned.span(work),
             gate: GateSpans::new(device, pinned, f, dims, (dim, count)),
@@ -313,8 +396,10 @@ impl Spans {
         let dev = |span| scratch.device(GPU0, span);
         Tenants {
             f: self.f,
+            roots: self.roots,
             dim: self.dim,
             count: self.count,
+            overlaps: dev(self.overlaps),
             arrays: dev(self.arrays),
             bars: dev(self.bars),
             y: dev(self.y),
@@ -404,6 +489,292 @@ impl<'a> Tenants<'a> {
         refuse(&worst)
     }
 
+    /// The QD Lagrangian in the W form (the module's "The QD Lagrangian in
+    /// the W form") at the orbitals `c` (`n_ao × n_mo`), the core
+    /// Hamiltonian `h_ao`, `h_mo` and `b_mo` as [`Self::lagrangian`] takes
+    /// them, the state average's `roots`, unit vectors side by side in the
+    /// full layout over `strings`, at `weights` with their `energies`, and
+    /// the caller's symmetric `w` (`n²`, `W_MN` at `M + n N`), with the QD
+    /// walk `walk` (`qd_adjoint`'s, handed gpu0 first). `relaxed` is H̃ at
+    /// the weights, `diagonal` H's diagonal over the pairs; `tolerance` is
+    /// `[casscf] response_tolerance`. The sums' h̄, Λ and X go into
+    /// `h_bar`, `lambda` and `x`; A and ȳ + y^c (every root's) stay in the
+    /// tenants. z^c into `inactive` (`n_mo²`), Z into `z_o` (the pairs), z
+    /// into `z_c` (every root's, the full layout), Θ into `theta` (a
+    /// rotating pair each) and ζ into `zeta` (every pair r < s, 0 at a
+    /// rotating one). The manager holds [`Self::lagrangian`]'s and
+    /// [`Self::gate`]'s leasts.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, before anything is enqueued, for a W not n², not
+    /// finite, not symmetric to 1e-12 or of a trace other than 1 or 0, or
+    /// a weight under 1e-8; `Numerical` for two equal-weight roots under
+    /// 1e-8 hartree apart, or a Z-vector whose unreduced residual is past
+    /// `tolerance`; `qd_adjoint`'s, the walk's, [`orbital_source`]'s,
+    /// [`zc::multipliers`]', [`zc::adjoint`]'s, [`fock::build`]'s and
+    /// [`BlockTenants::solve`]'s; a read's or an enqueue's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it; `qd_adjoint`'s, [`orbital_source`]'s and
+    /// [`BlockTenants::solve`]'s.
+    #[debug_requires(
+        eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
+        "the tenants are laid out for the state average's roots, an energy a root"
+    )]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
+    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.roots * self.dim)
+            && eq!(theta.len(), rotating_pairs(weights).filter(|&r| r).count())
+            && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
+        "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, W, the walk, the solve and the outputs"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[track_caller]
+    pub fn qd_lagrangian<T>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (weights, energies, w): (&[f64], &[f64], &[f64]),
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c, theta, zeta): (
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+        ),
+    ) -> Result<QdLagrangian<T>> {
+        let f = self.f;
+        let n = weights.len();
+        let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
+        let (mm, dim, count) = (m * m, self.dim, self.count);
+        let (len, pairs) = (n * dim, n * (n - 1) / 2);
+        let omega = check_w(w, weights)?;
+        let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
+
+        // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA.
+        let qd = {
+            let gpu: &GpuResources = held.gpu(GPU0);
+            qd_adjoint::qd_adjoint(
+                gpu,
+                &f,
+                weights,
+                (h_mo, b_mo),
+                strings,
+                &roots,
+                |built, bars, lambda, handoff, host, scratch| {
+                    walk(gpu, built, bars, lambda, handoff, host, scratch)
+                },
+                (&mut self.arrays, &mut self.bars),
+                (h_bar, lambda, &mut part_mut(&mut self.y, 0, len)),
+                &mut self.host,
+                &mut self.scratch,
+            )?
+        };
+
+        // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
+        orbital_source(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            c,
+            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (&mut part_mut(x, 0, mm), &mut self.a),
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+        let stream = held.gpu(GPU0).stream();
+        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
+        let multipliers = zc::multipliers(&f, &end[..mm], &qd.epsilon, inactive)?;
+        end[..mm].copy_from_slice(inactive);
+        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
+        let phi = zc::adjoint(
+            held.gpu(GPU0),
+            &f,
+            (h_mo, b_mo),
+            (&mut self.sigma, strings),
+            (weights, roots),
+            part(&self.z, 0, mm),
+            (
+                h_bar,
+                lambda,
+                &mut part_mut(&mut self.y, 0, len),
+                &mut self.w_act,
+            ),
+            (&mut self.host, &mut self.work[..]),
+            &mut self.scratch,
+        )?;
+        orbital_source(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            c,
+            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (&mut part_mut(x, 0, mm), &mut self.a),
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+
+        // 4. τ and ζ from M_ij = c_i · ȳ_j.
+        let (b_o, rest) = self.work.split_at_mut(count);
+        let (b_c, rest) = rest.split_at_mut(len);
+        let (b_theta, rest) = rest.split_at_mut(pairs);
+        let tau = &mut rest[..pairs];
+        {
+            // `Pairs::new` and the sigma's layout held n_mo² and the roots'
+            // block within the BLAS's i32.
+            let (ni, di) = (n as i32, dim as i32);
+            let gpu = held.gpu(GPU0);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ni,
+                ni,
+                di,
+                1.0,
+                &roots,
+                di,
+                &part(&self.y, 0, len),
+                di,
+                0.0,
+                &mut self.overlaps,
+                ni,
+            )?;
+        }
+        let stream = held.gpu(GPU0).stream();
+        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+        let end = turn_read!(stream.download(end, &part(&self.overlaps, 0, n * n))?)?;
+        let overlaps = &end[..n * n];
+        split_pairs(overlaps, (weights, energies), (tau, zeta))?;
+
+        // 5. b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s, then b_Θ, then b_o.
+        let mut rotations = 0;
+        for (at, rotates) in rotating_pairs(weights).enumerate() {
+            if rotates {
+                b_theta[rotations] = tau[at];
+                rotations += 1;
+            }
+        }
+        let along: Vec<f64> = overlaps.to_vec();
+        let end = turn_read!(stream.download(end, &part(&self.y, 0, len))?)?;
+        b_c.copy_from_slice(&end[..len]);
+        let end = turn_read!(stream.download(end, &roots)?)?;
+        for r in 0..n {
+            for s_ in 0..n {
+                let dot = along[s_ + n * r];
+                for (b, cs) in b_c[r * dim..(r + 1) * dim]
+                    .iter_mut()
+                    .zip(&end[s_ * dim..(s_ + 1) * dim])
+                {
+                    *b -= dot * cs;
+                }
+            }
+        }
+        self.host = Some(end);
+        self.gate.rho_gradient(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            (c, h_ao),
+            (strings, roots, dim),
+            (&mix, omega),
+            zeta,
+            b_o,
+        )?;
+        let gpu = held.gpu(GPU0);
+        Pairs::new(m, nc, f.counts.act)?.pack(gpu, &self.a, &mut self.packed)?;
+        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+        let end = turn_read!(gpu.stream().download(end, &part(&self.packed, 0, count))?)?;
+        for (b, a) in b_o.iter_mut().zip(&end[..count]) {
+            *b += a;
+        }
+        self.host = Some(end);
+
+        // 6. The Z-vector, one column, its unreduced residual held.
+        let (mut products, mut residuals) = ([0], [0.0]);
+        self.block.solve(
+            held,
+            relaxed,
+            (b_o, b_c, &b_theta[..rotations]),
+            diagonal,
+            tolerance,
+            None,
+            &mut Lambda {
+                orbital: z_o,
+                ci: z_c,
+                theta,
+                products: &mut products,
+                residuals: &mut residuals,
+            },
+        )?;
+        let residual = residuals[0];
+        if residual.is_nan() || residual > tolerance {
+            return Err(Error::numerical(format!(
+                "nevpt2 QD Lagrangian: the Z-vector's unreduced residual is {residual:.3e} after \
+                 {} products, above the response tolerance {tolerance:e}",
+                products[0]
+            )));
+        }
+        Ok(QdLagrangian {
+            walked: qd.walked,
+            epsilon: qd.epsilon,
+            mix,
+            omega,
+            multipliers,
+            phi,
+            products: products[0],
+            residual,
+        })
+    }
+
     /// The single-state Lagrangian (the module's steps) at the orbitals `c`
     /// (`n_ao × n_mo` column-major), the core Hamiltonian `h_ao` (`n_ao²`),
     /// `h_mo` = Cᵀ h C (`n_mo²`) and `b_mo`,
@@ -443,6 +814,7 @@ impl<'a> Tenants<'a> {
         "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
     )]
     #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
     #[debug_requires(
         eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
         "H̃ is one root's, at weight 1"
@@ -517,7 +889,7 @@ impl<'a> Tenants<'a> {
                 &vector,
                 |built, bars, lambda, host, scratch| walk(gpu, built, bars, lambda, host, scratch),
                 (&mut self.arrays, &mut self.bars),
-                (h_bar, lambda, &mut self.y),
+                (h_bar, lambda, &mut part_mut(&mut self.y, 0, dim)),
                 &mut self.host,
                 &mut self.scratch,
             )?
@@ -550,7 +922,12 @@ impl<'a> Tenants<'a> {
             (&mut self.sigma, strings),
             (&[1.0], vector),
             part(&self.z, 0, mm),
-            (h_bar, lambda, &mut self.y, &mut self.w_act),
+            (
+                h_bar,
+                lambda,
+                &mut part_mut(&mut self.y, 0, dim),
+                &mut self.w_act,
+            ),
             (&mut self.host, &mut self.work[..]),
             &mut self.scratch,
         )?;
@@ -695,7 +1072,8 @@ impl GateSpans {
 
 impl FockAt<'_> {
     /// The generalized Fock at the orbitals `c` and the RDMs `rdms`, into
-    /// `into` (`n_mo²`, column-major): the active space at `c` and
+    /// `into` (`n_mo²`, column-major), and with `gradient_into` its orbital
+    /// gradient over the packed pairs: the active space at `c` and
     /// [`fock::build`] over it.
     #[allow(
         clippy::too_many_arguments,
@@ -709,7 +1087,7 @@ impl FockAt<'_> {
         (h_ao, c, m): (Part<'_, f64>, Part<'_, f64>, usize),
         (nc, act): (usize, usize),
         (gamma, gamma2): (Part<'_, f64>, Part<'_, f64>),
-        into: &mut [f64],
+        (into, gradient_into): (&mut [f64], Option<&mut [f64]>),
     ) -> Result<()> {
         let FockAt {
             integrals,
@@ -759,6 +1137,14 @@ impl FockAt<'_> {
         let stream = held.gpu(GPU0).stream();
         let host = turn_read!(stream.download(host, &part(&fock.generalized, 0, m * m))?)?;
         into.copy_from_slice(&host[..m * m]);
+        let host = match gradient_into {
+            Some(g) => {
+                let host = turn_read!(stream.download(host, &part(&fock.gradient, 0, count))?)?;
+                g.copy_from_slice(&host[..count]);
+                host
+            }
+            None => host,
+        };
         *end = Some(host);
         Ok(())
     }
@@ -877,7 +1263,7 @@ impl Gate<'_> {
             (h_ao, c, m),
             (nc, act),
             (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
-            f_l,
+            (f_l, None),
         )?;
 
         // F′ along C (1 + ε κ(Z)) at the root's RDMs, by the stencil.
@@ -910,7 +1296,7 @@ impl Gate<'_> {
                     (h_ao, part(moved, 0, n * m), m),
                     (nc, act),
                     (part(gamma, 0, aa), part(gamma2, 0, a4)),
-                    f_k,
+                    (f_k, None),
                 )?;
                 for (p, v) in f_prime.iter_mut().zip(&*f_k) {
                     *p += weight * v / (12.0 * step);
@@ -935,6 +1321,178 @@ impl Gate<'_> {
     }
 }
 
+impl Gate<'_> {
+    /// b_o's Fock part, g^ρ + Σ ζ_sr g^(sr), into `into` over the packed
+    /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
+    /// [`FockAt::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
+    /// times one at zero RDMs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the roots, the mix and ζ"
+    )]
+    fn rho_gradient(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        f: &Functional,
+        (c, h_ao): (Part<'_, f64>, Part<'_, f64>),
+        (strings, roots, dim): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, usize),
+        (mix, omega): (&[f64], f64),
+        zeta: &[f64],
+        into: &mut [f64],
+    ) -> Result<()> {
+        let (m, nc, act) = (f.n_mo(), f.frozen + f.counts.core, f.counts.act);
+        let (mm, aa, a4, n) = (m * m, act * act, act.pow(4), mix.len());
+        let Gate { device, fock, host } = self;
+        let [
+            _,
+            _,
+            shifted,
+            _,
+            _,
+            _,
+            _,
+            gamma_l,
+            gamma2_l,
+            tmp,
+            tmp2,
+            rdm_scratch,
+        ] = device;
+        let (f_host, rest) = host.split_at_mut(mm);
+        let g0 = &mut rest[..into.len()];
+        let (two, four, one) = (
+            Block::whole(&[aa]),
+            Block::whole(&[a4]),
+            Block::whole(&[dim]),
+        );
+        let gpu = held.gpu(GPU0);
+        let stream = gpu.stream();
+        stream.zero(&mut part_mut(gamma_l, 0, aa))?;
+        stream.zero(&mut part_mut(gamma2_l, 0, a4))?;
+        let mut add = |gpu: &GpuResources,
+                       vector: &dyn Fn(&mut DeviceScratch<'_, f64>) -> Result<()>,
+                       scale: f64|
+         -> Result<()> {
+            vector(shifted)?;
+            rdm::rdm12(
+                gpu,
+                strings,
+                CiLayout::Full,
+                &[1.0],
+                &part(shifted, 0, dim),
+                tmp,
+                tmp2,
+                rdm_scratch,
+            )?;
+            permute(gpu, scale, (&part(tmp, 0, aa), &two), 1.0, (gamma_l, &two))?;
+            permute(
+                gpu,
+                scale,
+                (&part(tmp2, 0, a4), &four),
+                1.0,
+                (gamma2_l, &four),
+            )
+        };
+        for (r, &rho) in mix.iter().enumerate() {
+            if rho != 0.0 {
+                let root = part(&roots, r * dim, dim);
+                add(gpu, &|v| stream.copy_device(v, &root), rho)?;
+            }
+        }
+        let root_pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
+        for ((r, s_), &z) in root_pairs.zip(zeta) {
+            if z == 0.0 {
+                continue;
+            }
+            let (cr, cs) = (part(&roots, r * dim, dim), part(&roots, s_ * dim, dim));
+            for sign in [1.0, -1.0] {
+                add(
+                    gpu,
+                    &|v| {
+                        stream.copy_device(v, &cr)?;
+                        permute(gpu, sign, (&cs, &one), 1.0, (v, &one))
+                    },
+                    0.25 * sign * z,
+                )?;
+            }
+        }
+        fock.run(
+            manager,
+            (dims, basis),
+            held,
+            (h_ao, c, m),
+            (nc, act),
+            (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
+            (f_host, Some(into)),
+        )?;
+        if omega != 1.0 {
+            let stream = held.gpu(GPU0).stream();
+            stream.zero(&mut part_mut(tmp, 0, aa))?;
+            stream.zero(&mut part_mut(tmp2, 0, a4))?;
+            fock.run(
+                manager,
+                (dims, basis),
+                held,
+                (h_ao, c, m),
+                (nc, act),
+                (part(tmp, 0, aa), part(tmp2, 0, a4)),
+                (f_host, Some(g0)),
+            )?;
+            for (g, z) in into.iter_mut().zip(&*g0) {
+                *g -= (1.0 - omega) * z;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// W's and the weights' refusal before a QD Lagrangian (the module's "The
+/// QD Lagrangian in the W form", step 1): ω = tr W, 1 or 0.
+fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
+    let n = weights.len();
+    let refuse = |why: String| Err(Error::config(format!("nevpt2 QD Lagrangian: {why}")));
+    if w.len() != n * n {
+        return refuse(format!(
+            "W holds {} elements, not the {n} × {n} of the roots",
+            w.len()
+        ));
+    }
+    if let Some(v) = w.iter().find(|v| !v.is_finite()) {
+        return refuse(format!("W holds {v}, not finite"));
+    }
+    for r in 0..n {
+        for s in 0..r {
+            let gap = (w[r + n * s] - w[s + n * r]).abs();
+            if gap > W_SYMMETRY {
+                return refuse(format!(
+                    "W is not symmetric: W_{r}{s} and W_{s}{r} differ by {gap:.3e}, past \
+                     {W_SYMMETRY:e}"
+                ));
+            }
+        }
+    }
+    if let Some(r) = weights
+        .iter()
+        .position(|&x| x.is_nan() || x < ROTATION_WEIGHT_TOLERANCE)
+    {
+        return refuse(format!(
+            "the weights {weights:?} hold root {r}'s under {ROTATION_WEIGHT_TOLERANCE:e}: it \
+             has no CI row to divide into"
+        ));
+    }
+    let trace: f64 = (0..n).map(|r| w[r + n * r]).sum();
+    if (trace - 1.0).abs() <= W_SYMMETRY {
+        return Ok(1.0);
+    }
+    if trace.abs() <= W_SYMMETRY {
+        return Ok(0.0);
+    }
+    refuse(format!(
+        "tr W is {trace}, neither 1 (a state) nor 0 (a coupling) within {W_SYMMETRY:e}"
+    ))
+}
+
 /// The gate's refusal of `worst`, the first block past the bar in
 /// [`BLOCKS`]' order.
 fn refuse(worst: &[f64; 6]) -> Result<[f64; 6]> {
@@ -948,4 +1506,34 @@ fn refuse(worst: &[f64; 6]) -> Result<[f64; 6]> {
         }
     }
     Ok(*worst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_w;
+    use fb_core::error_handling::ErrorKind;
+
+    /// The W form's refusals (`docs/nevpt2_gradient.md`, "The QD
+    /// functional and its Lagrangian", its rules row's check): each constructed W or weight is
+    /// `InvalidConfig`, naming what is wrong; a W of trace 1 and one of
+    /// trace 0 are taken at ω 1 and 0.
+    #[test]
+    fn a_wrong_w_or_weight_is_refused() {
+        let weights = [0.5, 0.5];
+        let good = [0.6, 0.2, 0.2, 0.4];
+        assert_eq!(check_w(&good, &weights).unwrap(), 1.0);
+        assert_eq!(check_w(&[0.3, 0.1, 0.1, -0.3], &weights).unwrap(), 0.0);
+        let cases: [(&[f64], &[f64], &str); 5] = [
+            (&[1.2, 0.2, 0.2, 0.8], &weights, "tr W is 2"),
+            (&good[..3], &weights, "W holds 3 elements"),
+            (&[0.6, 0.2, 0.2 + 1e-11, 0.4], &weights, "not symmetric"),
+            (&[0.6, f64::NAN, f64::NAN, 0.4], &weights, "not finite"),
+            (&good, &[1.0 - 1e-9, 1e-9], "under 1e-8"),
+        ];
+        for (w, weights, why) in cases {
+            let e = check_w(w, weights).expect_err(why);
+            assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
+            assert!(e.to_string().contains(why), "{why}: {e}");
+        }
+    }
 }
