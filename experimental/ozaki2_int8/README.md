@@ -19,7 +19,8 @@ every moduli count. On a GH200, whose fp64 runs on tensor cores, it is
 exact and slower than native fp64 at every K shape ("GH200"). On the pass's own operands from a gly10 SCF ("Real B"),
 16 moduli are more accurate than native `Dsyrk` in absolute terms and
 pass an energy gate fixed in advance. It does not wire anything into
-the K pass.
+the K pass. "Where it goes" is the plan for a runtime switch that sends
+every fp64 GEMM through it.
 
 ## How it works
 
@@ -548,6 +549,133 @@ So the next measurement is inside the pass: J, K's product and B's
 upload timed apart on each card. That decides whether a general Ozaki
 route has more to win than K's product.
 
+## Where it goes: a runtime fp64 GEMM swap (planned, 2026-12-10)
+
+Nothing below is built or measured. It is the design agreed for taking
+the scheme out of this probe, and the measurements that decide its open
+points.
+
+### The switch
+
+One `[resources]` key, a TOML boolean, `fp64_emulation = true`,
+replaces `fp64_emulation_bits` and the cuBLAS Ozaki-I path behind it
+(`docs/gpu_layer.md`). Default off. When on, it is a **blanket swap**:
+every `f64` `GpuResources::gemm` runs as Ozaki II at 16 moduli, with no
+size threshold and no per-card guard. Whether it pays on a card and a
+molecule is the user's call. On a card with fp64 tensor cores (the
+GH200 above) it is slower, and the key's doc line says so.
+
+The dispatch lives inside the wrapper, as `syrk`'s emulation does
+today (`core/gpu/src/device/gpu/blas.rs`), so no call site changes.
+
+What stays native whatever the key:
+
+- `gemv` and `symv`: memory-bound, and emulating them is what made
+  #2225 2.4× slower.
+- `gemm_strided_batched`: many small products by construction.
+- `native_syrk`: the Cholesky's trailing update, which must leave C's
+  other triangle alone.
+- Every `f32` call.
+
+Two fallbacks to native are correctness, not tuning:
+
+- **A non-finite input.** Truncation to an int64 does not carry a NaN or
+  an Inf. The scale phase already takes each column's max, so it sees
+  one and sends the call native.
+- **A call the workspace cannot hold** even at its smallest slab. The run
+  warns once.
+
+### `syrk` and `symm`: by timing
+
+Each joins the swap only if emulation wins at its own call sites'
+shapes on both consumer cards. Otherwise it stays native.
+
+- **`syrk`** as a full-square product beats native `Dsyrk` 7.4–12× on
+  the 3080 and about 5× on the gfx1200 at K's shapes ("Real B"). Still
+  owed: small and near-square shapes, where the wasted half of the
+  square costs most. A reconstruct that writes only the requested
+  triangle would make it behave as the native `syrk` does.
+- **`symm`** (A symmetric, one triangle stored) is unmeasured. Its
+  production call sites are two: `integrals/gpu/src/df_eri/mo_product.rs`
+  and `integrals/gpu/src/conventional/pass.rs`. The comparison is
+  three-way at their shapes: native `Dsymm`, native `Dgemm` on a mirrored
+  A, and Ozaki with a reduce that reads the stored triangle for both
+  halves.
+
+### Scratch: a fixed workspace, no new arguments
+
+The probe holds all 16 planes of a whole operand, about twice its fp64
+bytes. A wrapper cannot ask its callers for that. Instead `GpuResources`
+reserves one workspace from `fb_core_gpu::budget` at setup, and a call
+of any size streams through it:
+
+- **Slabs over the inner dimension.** Each column's scale is fixed from
+  the whole operand first. Then each k-slab's planes are written, its
+  int8 GEMMs run, and each int32 output is reduced mod m_i into a
+  residue accumulator. The CRT window is sized for the total k, so the
+  result is the same integers. This also lifts the int32 bound of k ≤
+  131,071.
+- **Chunks of moduli**, a few planes at a time rather than 16, when a
+  slab is still too big, at the cost of re-reading the operand.
+
+The workspace bounds the slab, not the call. What does not shrink is
+the residue accumulators, 16 bytes per entry of C.
+
+### Plumbing
+
+- WarpWraps' C ABI gains one call: a strided-batched `GemmEx`, int8 in,
+  int32 out, on cuBLAS and hipBLAS. The probe calls the vendor directly
+  from `ozaki.cu` for want of it.
+- The scale, reduce and reconstruct kernels move into a kernel library
+  `fb-core-gpu` links from inside `core/`. `alpha`, `beta` and the two
+  `op`s fold into reduce's indexing and reconstruct.
+- Tested bitwise against the host's i128 product, as here.
+
+### Accuracy: the tests decide
+
+Only K's product has real-operand evidence ("Real B"), and nothing in
+an SCF reads K's small entries relative to themselves. Gradients,
+response and correlated methods might. The check is the existing tests
+with the key on: tier 4 and the nightly's cases, to see which
+tolerances break. A second pass does not fit the push gate's budget, so
+it is a nightly leg.
+
+### A target past K: NEVPT2's dm3 and f3
+
+`cpp-final:src/nevpt2/rdm`'s build of dm3, f3ca and f3ac is, per tile
+of determinants, three GEMMs of one shape: `dm3 += L2 Rᵀ` and
+`f3 += L2 Wᵀ` per order, each n⁴ × n² with the tile's width as the
+inner dimension. At CAS(12,12) (853,776 determinants, 9 tiles on the
+16 GiB gfx1200) that is a 20,736 × 144 product over about 95,000, the
+long-inner shape where the squares above gained 8–20×.
+
+By flop count the three are about 1.5e13 flops at CAS(12,12). At the
+gfx1200's `Dgemm` rate measured here (about 0.45 TFLOP/s) that is about
+34 s of the 42 s the C++ test recorded. So the build would be about 80%
+GEMM, and 10× on it would take it to about 12 s. This is an estimate
+from two unrelated measurements, not a timing. The adjoint has the same
+GEMMs transposed, and QD-NEVPT2 runs the build per pair of states.
+
+What this case forces:
+
+- **The fixed workspace.** The build plans its tile to nearly the whole
+  card (16.1 GB at CAS(12,12)). Planes for a whole tile cannot exist.
+  With slabbing, a 1 GiB workspace holds about 3,200 determinants of
+  planes at n = 12, so a tile is about 30 slabs.
+- **Its own replay.** A row of L2 or R runs across determinants, so it
+  follows the CI coefficients, far more peaked than K's operands. The
+  per-entry bound scales as a row's max times the other row's sum, and
+  NEVPT2's denominators cancel. The C++ tests held dm3 and f3 to 1e-12
+  of the largest entry. Capture L2 and R from a real CAS(10,10) and
+  CAS(12,12) and replay them, as "Real B" did for K.
+- **The consume step stays native.** `W = (tu|vw) · L2` is strided
+  batched GEMMs with an inner dimension of n² = 144, about 5% of the
+  GEMM work, so a visible share once the three are 10× faster.
+
+The first evidence is cheap: synthetic rows in this driver at
+20,736 × 144, inner 95,000 and one slab of 3,200, on both consumer
+cards.
+
 ## What it does not show
 
 - **The K pass's real B** in the timing tables above. Those inputs are
@@ -555,8 +683,9 @@ route has more to win than K's product.
   has the pass's own.
 - **Memory.** The probe holds 16 int8 planes per operand and 16 int32
   outputs. At gly10's 200 rows that is 364 MB of planes and 35 MB of
-  outputs, against 182 MB for the fp64 operand. A pass would size them
-  in `fb_core_gpu::budget`. That is the opposite of cuBLAS's emulation,
+  outputs, against 182 MB for the fp64 operand. The runtime swap would
+  stream them through a fixed workspace from `fb_core_gpu::budget`
+  instead ("Where it goes"). That is the opposite of cuBLAS's emulation,
   whose scratch is outside the budget and OOMed the gly10 gradient.
 - **A whole SCF.** As with `emulated-dgemm`, a single-call win has to
   survive the pass's other calls. The emulation here is per call by
