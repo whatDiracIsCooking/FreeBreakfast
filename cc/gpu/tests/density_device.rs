@@ -4,8 +4,9 @@
 //! `equations`; at the reference alone, D the HF density exactly and the
 //! generalized Fock matrix and the energy the SCF's; the narrowest blocks
 //! and batches and two logical GPUs of one card against the widest one-GPU
-//! run; and, with no device, a grant a byte under the least refused and
-//! the phase's cut held under `t2` and the three-index rows.
+//! run; the homogeneous phase's D and Γ3 their parts linear in λ; and,
+//! with no device, a grant a byte under the least refused and the phase's
+//! cut held under `t2` and the three-index rows.
 
 #![allow(
     clippy::disallowed_methods,
@@ -767,6 +768,59 @@ fn the_narrowest_cut_and_two_gpus_match_the_widest_one_gpu_run() {
         eprintln!(
             "{what} against the widest one-GPU run: D, Γ3, F^g at {:.2e}, {:.2e}, {:.2e} of their bars, the energy {gap:e} against {bar_e:e}",
             worst[0], worst[1], worst[2]
+        );
+    }
+}
+
+/// The left sigma's switch (`docs/eom_ccsd.md`, "The left sigma"): the
+/// [`homogeneous`](DensityPhase::homogeneous) phase's D and Γ3 at seeded
+/// multipliers are the ground state's at them less its at `λ = 0`, the
+/// parts linear in λ, within three runs' rounding, each the first case's
+/// bar; at `λ = 0` they are zero, every element exactly, so neither the
+/// reference's terms nor E's are left on. The widest one-GPU run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_homogeneous_densities_are_the_parts_linear_in_lambda() {
+    let dims = DIMS;
+    let (n, o, v) = (dims.n(), dims.o, dims.v);
+    let inp = inputs(dims, 3178, true);
+    let abs = Inputs {
+        b: inp.b.abs(),
+        t1: inp.t1.abs(),
+        t2: inp.t2.abs(),
+        l1: inp.l1.abs(),
+        l2: inp.l2.abs(),
+    };
+    let (size_d, size_g) = densities(dims, &abs, &|c: f64| c.abs());
+    let ulp = 3.0 * (n * n) as f64 * f64::EPSILON;
+    let (bar_d, bar_g) = (ulp * size_d.largest(), ulp * size_g.largest());
+    let zero = Inputs {
+        b: inp.b.clone(),
+        t1: inp.t1.clone(),
+        t2: inp.t2.clone(),
+        l1: T::zeros(&[o, v]),
+        l2: T::zeros(&[o, o, v, v]),
+    };
+    let (h, _, _) = reference_scf(dims, &inp.b);
+    let (ledger, gpus) = two_gpus();
+    let full = DensityPhase::new(dims.q, dims.f, o, v, usize::MAX).unwrap();
+    let left = full.homogeneous();
+    let run = |phase: &DensityPhase, at: &Inputs| {
+        cards(&ledger, &gpus[..1], at).run(phase, 1, dims, at, &h)
+    };
+    let (at_l, at_0) = (run(&full, &inp), run(&full, &zero));
+    let less = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<_>>();
+    let got = run(&left, &inp);
+    let worst = within("D, homogeneous", &got.d, &less(&at_l.d, &at_0.d), bar_d);
+    eprintln!("D, homogeneous, against D(λ) − D(0): {worst:e}, the bar {bar_d:e}");
+    let worst = within("Γ3, homogeneous", &got.g3, &less(&at_l.g3, &at_0.g3), bar_g);
+    eprintln!("Γ3, homogeneous, against Γ3(λ) − Γ3(0): {worst:e}, the bar {bar_g:e}");
+    let got = run(&left, &zero);
+    for (what, x) in [("D", &got.d), ("Γ3", &got.g3)] {
+        let at = x.iter().position(|&y| y != 0.0);
+        assert!(
+            at.is_none(),
+            "{what}, homogeneous at λ = 0: element {at:?} is not zero"
         );
     }
 }
