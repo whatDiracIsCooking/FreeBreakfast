@@ -11,7 +11,7 @@ reads are at `cpp-final:tools/emit/` (#2371), and so are the CASCI, CASSCF
 and NEVPT2 references that `nevpt2_hessian/` imported
 (`active_integrals`, `fci`, `casci`, `casscf`, `casscf_nac`,
 `nevpt2`, `nevpt2_gradient` and `qd_nevpt2`'s `_reference.py`, #2956;
-`casscf_gradient`'s came back with the crates' gradient, #3078, `casscf_nac`'s with its coupling, #3080, and `casci`'s, rewritten over density fitting, with the `[casci]` step, #3064). The C++ generators that sat here (`sad`,
+`casscf_gradient`'s came back with the crates' gradient, #3078, `casscf_nac`'s with its coupling, #3080, `casci`'s, rewritten over density fitting, with the `[casci]` step, #3064, and `nevpt2`'s and `qd_nevpt2`'s with the crates' NEVPT2, #3271 and #3272). The C++ generators that sat here (`sad`,
 `mmd_records`, `qd_nevpt2_gradient`, `qd_nevpt2_hessian`,
 `nevpt2_hessian/`, and `extract_integral_golden.py`, which copied
 FelizJueves's libcint fixtures into `cpp-final:test/gtest/data/`) are at
@@ -193,6 +193,23 @@ emit/casscf_nac_reference.py
                   difference of the states' overlaps, the references
                   fb-mcscf's fixed-weight coupling is tested against.
                   Needs PySCF.
+emit/nevpt2_reference.py
+                  Write mcscf/gpu/tests/data/nevpt2/: N2's DF-NEVPT2
+                  inputs (B blocks, CI, RDMs, h1eff, the external integral
+                  blocks) and PySCF's SC and block2's PC per class at
+                  CAS(4,4) to (10,10), and the frozen-core SC and PC of
+                  H2O and H2CO SA-2, the references fb_mcscf::nevpt2 is
+                  tested against. Needs PySCF and block2.
+emit/qd_nevpt2_reference.py
+                  Write mcscf/gpu/tests/data/qd_nevpt2/: SC- and
+                  PC-QD-NEVPT2 over polished DF SA-CASSCFs (H2CO SA-2 at
+                  equal and unequal weights, the skew H2CO SA-3 at equal
+                  and dynamic weights, three hydrogen cases): every pair's
+                  transition RDMs, the per-class transition norms and
+                  couplings, H_eff and its spectrum, checked against
+                  PySCF's and block2's diagonal and, on the hydrogen
+                  cases, the brute force over every determinant. Needs
+                  PySCF and block2.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
