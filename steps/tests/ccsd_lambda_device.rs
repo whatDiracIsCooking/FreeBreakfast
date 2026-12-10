@@ -27,7 +27,9 @@
 //!   with no iteration, bit for bit.
 //!
 //! And where the step's `run` goes, by stage (`docs/ccsd_gradient.md`,
-//! "Λ"; `docs/diagnostics.md`, "Scopes"): its rows, held to no bar.
+//! "Λ"; `docs/diagnostics.md`, "Scopes"): its rows, held to no bar; and
+//! on one GPU its host waits, counted exactly: none in a turn past its
+//! phases' rings and one an update.
 
 #![allow(
     clippy::disallowed_macros,
@@ -300,5 +302,59 @@ fn the_lambda_turn_reports_its_stages() {
         "ccsd_lambda: run {:.3?} over {iterations} iterations, its rows {:.3?}",
         time.run,
         total(&top)
+    );
+}
+
+/// On one GPU a Λ turn makes no host wait of its own past its phases'
+/// rings (`docs/ccsd_gradient.md`, "Λ"): the turn's waits are its
+/// GPU-thread stages', the rings' inside them, its `sum` makes none, and
+/// an update makes one, its `download`'s read of the update, λ, the ring's
+/// flag and g1's upload. A row's `syncs` are the process's
+/// (`fb_core_gpu::flow::ScopeTime::syncs`), so the counts are exact only
+/// while no other step runs: the case asserts that no other step of the
+/// chain overlaps `ccsd_lambda` in time, which the chain's DAG gives, every
+/// other step reading it or read by it. Water on one GPU, `sync_stages`
+/// off, whose own syncs a row would count.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_gpus_lambda_turn_waits_only_in_its_rings() {
+    let _card = common::hold_the_card();
+    let mut config = lambda(0);
+    config.resources.devices = Vec::from([0]);
+    let run = ran(config);
+    let iterations = run.plan.output(CcsdLambdaStep).iterations() as u64;
+    let time = (run.steps.iter())
+        .find(|t| t.name == "ccsd_lambda")
+        .expect("ccsd_lambda ran");
+    for other in run.steps.iter().filter(|t| t.name != "ccsd_lambda") {
+        assert!(
+            other.ended <= time.began || time.ended <= other.began,
+            "step '{}' ran beside ccsd_lambda, so the process's syncs are not its alone",
+            other.name
+        );
+    }
+    let rows = &time.scopes;
+    let at = |parent: Option<usize>, name: &str| -> usize {
+        (rows.iter())
+            .position(|r| r.parent == parent && r.gpu.is_none() && r.name == name)
+            .unwrap_or_else(|| panic!("no row {name} under {parent:?}"))
+    };
+    let (turn, update) = (at(None, "turn"), at(None, "update"));
+    let (sum, download) = (at(Some(turn), "sum"), at(Some(update), "download"));
+    let stages: u64 = (rows.iter())
+        .filter(|r| r.parent == Some(turn))
+        .map(|r| r.syncs)
+        .sum();
+    println!(
+        "ccsd_lambda on one GPU, {iterations} iterations: a turn's waits {}, its stages' {stages}, \
+         its sum's {}; an update's {}, its download's {}",
+        rows[turn].syncs, rows[sum].syncs, rows[update].syncs, rows[download].syncs
+    );
+    assert_eq!(rows[sum].syncs, 0, "the sum waits on nothing");
+    assert_eq!(rows[turn].syncs, stages, "a turn waits only in its stages");
+    assert_eq!(rows[update].syncs, iterations, "one wait an update");
+    assert_eq!(
+        rows[download].syncs, iterations,
+        "the update's wait is its read"
     );
 }
