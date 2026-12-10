@@ -218,7 +218,11 @@ over reverse, two kinds of term in one sweep:
   PC's the solve's, differentiated through its own factorization, the kept
   span's rotation by its Daleckii–Krein derivative. The bars at fixed
   multipliers, polynomials of degree at most five along a line, by the
-  three-point weights (3/2, −3/5, 1/10), exact.
+  three-point weights (3/2, −3/5, 1/10), exact. Sijrs has no finish: its
+  bars along Ḃ at fixed ε are polynomials too (Λ's cubic, the orbital
+  energies' quartic), by the same weights; along ε̇ they are rational in
+  D = ε_i + ε_j − ε_a − ε_b, so that part is analytic, the reverse's own
+  permutes, gemms and `divide_t1` with each 1/D's tangent −Ḋ / D².
 - **J̇ᵀ Ē**: every builder term's adjoint at the fixed bars with one other
   operand at its tangent, the same einsum with the operand swapped; `rdm3`'s
   share by the bra/ket adjoint at (c, u) and (u, c) and the one-vector

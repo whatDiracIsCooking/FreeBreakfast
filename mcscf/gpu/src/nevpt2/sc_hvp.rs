@@ -6,7 +6,7 @@
 //! "The SC Hessian-vector product"), for the Hessian
 //! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"). One class's
 //! product is [`class_energy_hvp`], over the scratch [`hvp_scratch`] sizes:
-//! Sijr's, Srsi's, Srs's and Sij's.
+//! Sijrs's, Sijr's, Srsi's, Srs's and Sij's.
 //!
 //! # The two terms
 //!
@@ -70,9 +70,31 @@
 //! Eight reverse passes a direction: the base point's (its finish's reads,
 //! at zero multipliers), the six shifted, and the multipliers' tangent's.
 //!
+//! # Sijrs
+//!
+//! Sijrs has no finish to differentiate: E = Σ g θ / D, g = (ia|jb) from
+//! B and D = ε_i + ε_j − ε_a − ε_b, and its bars are 2 θ / D on the slab,
+//! hence Λ, and −g θ / D² on the orbital energies. Its tangent along (Ḃ,
+//! ε̇) is the sum of the two parts, the tangent being linear in the
+//! direction:
+//!
+//! - **along Ḃ at fixed ε**, the six shifted passes of its reverse at
+//!   B ± k s Ḃ by the same weights, each at its rung's coefficient: Λ's
+//!   bar is cubic in B and the orbital energies' quartic, so the stencil is
+//!   **exact** here too, `s` the power of two nearest a 64th of ‖B‖ / ‖Ḃ‖;
+//! - **along ε̇ at fixed B**, analytically, since the bars are rational in
+//!   D: one walk of the reverse's own permutes, gemms and `divide_t1`
+//!   with each 1/D's tangent −Ḋ / D², Ḋ applied by a scale per j and one
+//!   per (i, a, b) (`sijrs_along` in [`super::sc_adjoint`]). No difference
+//!   is taken, and no kernel of its own.
+//!
+//! Seven reverse walks a direction, the analytic one giving the class's
+//! norm and energy.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
-//! | `class_energies_hvp` along one direction, one class of Sijr, Srsi, Srs, Sij | [`class_energy_hvp`] |
+//! | `class_energies_hvp` along one direction, one class of Sijrs, Sijr, Srsi, Srs, Sij | [`class_energy_hvp`] |
+//! | `sijrs_tangent_kernel`, `sijrs_adjoint_tangent_kernel` | Sijrs's shifted reverse passes along Ḃ and its analytic walk along ε̇ |
 //! | its footprint | [`hvp_scratch`]: the shifted inputs beside [`adjoint_scratch`] |
 //! | `ScMultipliers`, `fixed_adjoint` | `Seed::Fixed` through the reverse's own walk |
 //! | `class_energies_tangent`'s (Ṅ, Ḣ, Δ̇) | the shifted passes' reads, by the exact weights |
@@ -93,14 +115,17 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, MoBlocks};
 use super::sc::{Batch, Class, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
-use super::sc_adjoint::{EnergyBars, Report, Seed, adjoint_scratch, fixed};
+use super::sc_adjoint::{
+    EnergyBars, Report, Seed, adjoint_scratch, fixed, reverse, sijrs_along, sijrs_along_scratch,
+};
 use crate::OP_N;
 
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
 /// A's derivative, exact for A a polynomial of degree at most six.
 const LINE: [(f64, f64); 3] = [(1.0, 1.5), (2.0, -0.6), (3.0, 0.1)];
 
-/// The classes [`class_energy_hvp`] takes.
+/// The classes [`class_energy_hvp`] takes through a finish at fixed
+/// multipliers; Sijrs's is its own (the module's "Sijrs").
 const TAKEN: [Class; 4] = [Class::Sijr, Class::Srsi, Class::Srs, Class::Sij];
 
 /// The device lengths of the shifted inputs over `counts`: the fields of
@@ -131,9 +156,9 @@ fn shifted_lens(c: &Counts) -> [usize; 15] {
 /// The `(device, pinned)` doubles of scratch [`class_energy_hvp`] takes for
 /// `class` over `counts` at `batch`: the shifted inputs (every device field
 /// of [`EnergyInputs`] but δ at its whole length, and the five B blocks)
-/// beside [`adjoint_scratch`]'s, and a
-/// host end of the reverse's, or the eight doubles the step's sizes are read
-/// through.
+/// beside [`adjoint_scratch`]'s (Sijrs's with its orbital energies'
+/// direction beside it), and a host end of the reverse's, or the eight
+/// doubles the step's sizes are read through.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -150,7 +175,11 @@ fn shifted_lens(c: &Counts) -> [usize; 15] {
 /// # Errors
 /// [`adjoint_scratch`]'s.
 pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
-    let (device, pinned) = adjoint_scratch(class, counts, batch)?;
+    let (device, pinned) = if class == Class::Sijrs {
+        sijrs_along_scratch(counts, batch)?
+    } else {
+        adjoint_scratch(class, counts, batch)?
+    };
     let shifted: usize = shifted_lens(counts).iter().sum();
     Ok((shifted + device.max(8), pinned.max(8)))
 }
@@ -164,10 +193,11 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
 /// `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles. It returns the class's norm, energy and
 /// amplitudes at `inputs`, as the forward's, from the base point's reads.
-/// It synchronizes a few times a slab, eight walks a call.
+/// It synchronizes a few times a slab, eight walks a call (Sijrs's
+/// seven).
 ///
 /// # Errors
-/// `Unsupported` for Sijrs, Sr, Si and Sir; `InvalidConfig` for `scratch`
+/// `Unsupported` for Sr, Si and Sir; `InvalidConfig` for `scratch`
 /// or `host` under [`hvp_scratch`]'s; `Numerical` when a one-function class
 /// is one at some rung and not at another (the step moved dm1's trace past
 /// its rounding); the reverse's errors.
@@ -223,10 +253,10 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    if !TAKEN.contains(&class) {
+    if class != Class::Sijrs && !TAKEN.contains(&class) {
         return Err(Error::unsupported(format!(
-            "nevpt2 {class:?} Hessian-vector product: only Sijr's, Srsi's, Srs's and Sij's are \
-             built"
+            "nevpt2 {class:?} Hessian-vector product: only Sijrs's, Sijr's, Srsi's, Srs's and \
+             Sij's are built"
         )));
     }
     if !walked(class, counts) {
@@ -245,13 +275,28 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     }
     let (dot_inputs, dot_blocks) = (direction.1, direction.0);
     let (mut held, mut work) = split_at_mut(scratch, shifted_len);
+    let sijrs = class == Class::Sijrs;
     let step = line_step(
         gpu,
         (blocks, inputs),
         (dot_blocks, dot_inputs),
+        sijrs,
         host,
         &mut work,
     )?;
+    if sijrs {
+        return sijrs_hvp(
+            gpu,
+            counts,
+            (blocks, inputs),
+            (dot_blocks, dot_inputs),
+            (batch, step),
+            bars,
+            (lambda, frozen),
+            host,
+            (&mut held, &mut work),
+        );
+    }
 
     // The base point's reads, at zero multipliers.
     let none = Seed::Fixed {
@@ -379,6 +424,74 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut work,
     )?;
     Ok(m.energy)
+}
+
+/// [`class_energy_hvp`] of Sijrs (the module's "Sijrs"): the six shifted
+/// passes of its reverse along Ḃ at fixed ε at the step `step`, none when
+/// the direction moves no B, then its bars' tangent along ε̇, analytic,
+/// which gives its norm and energy. The shifted inputs go into `held`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_hvp's, the step and the shifted inputs"
+)]
+#[track_caller]
+fn sijrs_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    (batch, step): (Batch, Option<f64>),
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    (held, work): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+) -> Result<ClassEnergy> {
+    let lens = shifted_lens(counts);
+    if let Some(s) = step {
+        for (k, w) in LINE {
+            for sign in [1.0, -1.0] {
+                let t = sign * k * s;
+                let (at_inputs, at_blocks) = shift(
+                    gpu,
+                    &lens,
+                    (blocks, inputs),
+                    (dot_blocks, dot_inputs),
+                    t,
+                    held,
+                    (inputs.e_core, inputs.e_virt),
+                )?;
+                let seed = Seed::Own {
+                    weight: sign * w / (2.0 * k * s),
+                    a: &[],
+                };
+                reverse(
+                    gpu,
+                    Class::Sijrs,
+                    counts,
+                    &at_blocks,
+                    &at_inputs,
+                    batch,
+                    seed,
+                    bars,
+                    (&mut *lambda, frozen),
+                    host,
+                    work,
+                )?;
+            }
+        }
+    }
+    sijrs_along(
+        gpu,
+        counts,
+        blocks,
+        inputs,
+        batch,
+        (dot_inputs.e_core, dot_inputs.e_virt),
+        bars,
+        (lambda, frozen),
+        host,
+        work,
+    )
 }
 
 /// The finish's multipliers at one point, in the amplitudes' order, a
@@ -608,13 +721,15 @@ where
 
 /// The step the line is taken at (the module's "Exact by degree"): the
 /// power of two nearest a 64th of the smallest ‖x‖ / ‖ẋ‖ over the groups
-/// the direction moves, or none when it moves nothing. Its squares are
-/// summed on the device into `work`'s head and read through the host end.
+/// the direction moves, B's alone when `b_only`, or none when it moves
+/// none of them. Its squares are summed on the device into `work`'s head
+/// and read through the host end.
 #[track_caller]
 fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
     (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    b_only: bool,
     host: &mut Option<H>,
     work: &mut PartMut<'_, f64>,
 ) -> Result<Option<f64>> {
@@ -665,7 +780,7 @@ fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (sq[2], sq[5]),
         (sq[6], sq[7]),
     ];
-    let ratio = pairs
+    let ratio = pairs[..if b_only { 1 } else { pairs.len() }]
         .iter()
         .filter(|(_, d)| *d > 0.0)
         .map(|&(x, d)| {

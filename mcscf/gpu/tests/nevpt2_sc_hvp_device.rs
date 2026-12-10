@@ -2,10 +2,13 @@
 //! from `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ:
 //!
-//! - **Each of Sijr, Srsi, Srs and Sij against the difference of its
-//!   bars**: the product along two random directions, each moving every
+//! - **Each of Sijrs, Sijr, Srsi, Srs and Sij against the difference of
+//!   its bars**: the product along two random directions, each moving every
 //!   field of `EnergyInputs` but δ and every element of B in the MO basis
-//!   (the blocks the slabs read, B_vc as B_cv's corner), contracted with a
+//!   (the blocks the slabs read, B_vc as B_cv's corner), and Sijrs's also
+//!   along the first's orbital energies alone and its B alone, so its
+//!   analytic ε̇ part and its exact Ḃ part are each held on its own;
+//!   contracted with a
 //!   fixed random unit weight over every bar and Λ, against the committed
 //!   five-point difference of `class_energy_adjoint`'s bars contracted
 //!   with the same weight (`tests/data/nevpt2_sc_hvp_device_fd.json`, the
@@ -23,7 +26,8 @@
 //!   A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`, A the contraction; at h =
 //!   2⁻¹⁰ the generator's own half-step ladder puts the first under 1e-8 of
 //!   the largest term on every case (3.3e-9 at worst, Sij at two active
-//!   holes).
+//!   holes). Sijrs's bars are rational in the orbital energies, a D of
+//!   order one, so its truncation along ε̇ is of the same order.
 //! - **The product is symmetric**: ⟨u, HVP v⟩ against ⟨v, HVP u⟩ over the
 //!   two directions, each the pairing of the inputs' direction with the
 //!   product's bars and of B's with Λ's, within 1e-10 of the largest term.
@@ -84,7 +88,13 @@ const VARIANTS: [Variant; 3] = [
         case: "n2_ccpvdz_cas44_casscf_df",
         dm1: 1.0,
         mixed: true,
-        classes: &[Class::Sijr, Class::Srsi, Class::Srs, Class::Sij],
+        classes: &[
+            Class::Sijrs,
+            Class::Sijr,
+            Class::Srsi,
+            Class::Srs,
+            Class::Sij,
+        ],
     },
     // dm1's trace 2: Srs is a one-function class.
     Variant {
@@ -365,6 +375,35 @@ fn direction(seed: u64, at: &Point) -> Point {
     }
 }
 
+/// The directions `class` is held along at `at`: `TAKEN`'s two, and for
+/// Sijrs the first's orbital energies alone and its B alone.
+fn directions(class: Class, at: &Point) -> Vec<Point> {
+    let mut out: Vec<Point> = TAKEN.directions.iter().map(|&s| direction(s, at)).collect();
+    if class == Class::Sijrs {
+        let d = &out[0];
+        let zero = |x: &[f64]| vec![0.0; x.len()];
+        let eps = Point {
+            fields: (0..d.fields.len())
+                .map(|k| {
+                    if k >= 10 {
+                        d.fields[k].clone()
+                    } else {
+                        zero(&d.fields[k])
+                    }
+                })
+                .collect(),
+            b: zero(&d.b),
+        };
+        let b = Point {
+            fields: d.fields.iter().map(|f| zero(f)).collect(),
+            b: d.b.clone(),
+        };
+        out.push(eps);
+        out.push(b);
+    }
+    out
+}
+
 /// `full`'s corner `[x0, x0 + nx) × [y0, y0 + ny)`, `[x][y][Q]`, or its
 /// swap `[y][x][Q]`, over `n_mo` orbitals.
 fn corner(
@@ -625,9 +664,8 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
             let (e, bars) = adjoint(&budget, &gpu, &c, class, &at);
             let value: f64 = w.terms(&bars).iter().sum();
             fd::guard(TEST, &reference, &[e, value], GUARD);
-            for (u, &seed) in TAKEN.directions.iter().enumerate() {
-                let d = direction(seed, &at);
-                let (got, product) = hvp(&budget, &gpu, &c, class, (&at, &d), Batch::Budget);
+            for (u, d) in directions(class, &at).iter().enumerate() {
+                let (got, product) = hvp(&budget, &gpu, &c, class, (&at, d), Batch::Budget);
                 let forward = energy(&budget, &gpu, &c, class, &at);
                 assert!(
                     (got.energy - forward).abs() <= ENERGY,
@@ -652,7 +690,7 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 7);
 }
 
 #[test]
@@ -713,14 +751,13 @@ fn writes_the_difference_references() {
                     .sum()
             };
             let mut difference = Vec::new();
-            for &seed in &TAKEN.directions {
-                let d = direction(seed, &at);
+            for d in &directions(class, &at) {
                 // The step and its half: the ladder's change is the
                 // truncation's size, which the bar must clear.
                 let at_step = |step: f64| -> f64 {
                     let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
                         .iter()
-                        .map(|t| a(&at.moved(&d, t * step)))
+                        .map(|t| a(&at.moved(d, t * step)))
                         .collect();
                     (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * step)
                 };
