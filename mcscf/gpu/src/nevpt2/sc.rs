@@ -207,7 +207,7 @@ pub struct ClassEnergy {
 
 impl ClassEnergy {
     /// A class with no perturber.
-    fn none() -> ClassEnergy {
+    pub(super) fn none() -> ClassEnergy {
         ClassEnergy {
             norm: 0.0,
             energy: 0.0,
@@ -226,13 +226,13 @@ pub struct ClassEnergies {
     pub total: f64,
 }
 
-/// A class's walk: its step and its scratch.
-struct Plan {
+/// A class's walk, forward or backwards: its step and its scratch.
+pub(super) struct Plan {
     /// The batch's width, at most the extent.
-    step: usize,
+    pub(super) step: usize,
     /// Doubles on gpu0 and pinned.
-    device: usize,
-    pinned: usize,
+    pub(super) device: usize,
+    pub(super) pinned: usize,
 }
 
 /// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
@@ -454,7 +454,7 @@ pub(super) fn h_terms(class: Class) -> &'static [Term] {
 
 /// A batch's `h1e_v`'s extents, and how many doubles a dense copy of it
 /// takes in the walk (Si's columns), at a batch of `nb`.
-fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
+pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
     match class {
         Class::Sr => ([nb, c.act], 0),
         Class::Si => ([c.act, nb], c.act * nb),
@@ -507,6 +507,7 @@ pub(super) fn one_function(class: Class) -> Option<(Intermediate, Intermediate)>
     }
 }
 
+/// The forward walk of `class` at a batch of `width`, 0 the whole extent.
 fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
     let (n, nc, nv) = (counts.act, counts.core, counts.virt);
     let extent = extent(class, counts);
@@ -565,19 +566,25 @@ fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
     })
 }
 
-/// The widest batch whose [`plan`] fits `room`, `(device, pinned)`
-/// doubles (the module's "The batch").
-fn fit(class: Class, counts: &Counts, room: (usize, usize)) -> Result<usize> {
+/// The widest batch whose plan, `plan` of a width, fits `room`, `(device,
+/// pinned)` doubles (the module's "The batch"): the forward's [`plan`] or
+/// the reverse's.
+pub(super) fn fit(
+    class: Class,
+    counts: &Counts,
+    room: (usize, usize),
+    plan: impl Fn(usize) -> Result<Plan>,
+) -> Result<usize> {
     let widths: Vec<usize> = (1..=extent(class, counts).max(1)).collect();
     let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
     let room_bytes = (bytes(room.0) as u64, bytes(room.1) as u64);
     let fits = widest(&widths, room_bytes, |w| {
-        plan(class, counts, w).map_or((usize::MAX, usize::MAX), |p| {
+        plan(w).map_or((usize::MAX, usize::MAX), |p| {
             (bytes(p.device), bytes(p.pinned))
         })
     });
     fits.ok_or_else(|| {
-        let least = plan(class, counts, 1).map_or((0, 0), |p| (p.device, p.pinned));
+        let least = plan(1).map_or((0, 0), |p| (p.device, p.pinned));
         Error::config(format!(
             "nevpt2 {class:?}: a batch of one row takes {} doubles of scratch and {} of its host \
              end, and the budget holds {} and {}",
@@ -695,7 +702,9 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let width = match batch {
         Batch::Width(w) => w,
-        Batch::Budget => fit(class, counts, (scratch.len(), host_len))?,
+        Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {
+            plan(class, counts, w)
+        })?,
     };
     let plan = plan(class, counts, width)?;
     if scratch.len() < plan.device || host_len < plan.pinned {
