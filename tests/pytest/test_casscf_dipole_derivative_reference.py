@@ -1,6 +1,7 @@
 """mcscf/gpu/tests/data/casscf_dipole_derivative.json, the fixed-weight
 DF-CASSCF dipole derivative's references (#3114): the file held to its
-generator's schema and recorded checks with the standard library alone,
+generator's schema and recorded checks with the standard library alone
+(the skew H2CO at dynamic weights, beta = 3 and 10, among them: #3298),
 and (slow, the `tools` group) the generator rerun against the committed
 file.
 
@@ -33,6 +34,8 @@ NAMES = [
     "h2o_631g",
     "h2o_631g_sa3_unequal",
     "h2o_631g_sa3_mixed",
+    "h2co_skew_ccpvdz_dw2_beta3",
+    "h2co_skew_ccpvdz_dw2_beta10",
 ]
 ERROR_BAR = 1e-7
 ENERGY_AGREEMENT = 1e-9
@@ -54,13 +57,24 @@ def test_the_file_records_its_generator():
 @pytest.mark.parametrize("case", DOC["cases"], ids=lambda c: c["name"])
 def test_r0_is_the_hessian_fixtures(case):
     stem, name = case["r0_from"].split(":")
-    assert name == case["name"]
+    name = case["name"] if "beta" in case else name
     fixture = json.loads((DATA / stem).read_text())
-    (want,) = [c for c in fixture["cases"] if c["name"] == name]
+    if "beta" in case:
+        # The dynamic weights' R0 is dw_casscf_hessian.json's, by beta.
+        assert name == case["name"]
+        (want,) = [c for c in fixture["cases"] if c["beta"] == case["beta"]]
+        assert case["r0_from"] == f"{stem}:beta{case['beta']:g}"
+        weight_bar = ENERGY_AGREEMENT
+        assert case["checks"]["field_residual"] < 1e-10
+        assert case["checks"]["field_weights"] < 1e-10
+    else:
+        assert name == case["name"]
+        (want,) = [c for c in fixture["cases"] if c["name"] == name]
+        weight_bar = 1e-15
     assert len(case["energies"]) == len(case["weights"]) == len(case["roots"])
     for x, y in zip(case["energies"], want["energies"], strict=True):
         assert abs(x - y) < ENERGY_AGREEMENT
-    assert case["weights"] == pytest.approx(want["weights"], abs=1e-15)
+    assert case["weights"] == pytest.approx(want["weights"], abs=weight_bar)
     assert 0.0 <= case["checks"]["r0_energies"] < ENERGY_AGREEMENT
     assert 0.0 <= case["checks"]["dipole_integrals"] < 1e-9
 
