@@ -1,0 +1,652 @@
+//! NEVPT2's two-electron integrals over density fitting, the port of
+//! `cpp-final:src/nevpt2/density_fitting` (its forward half): the five MO
+//! blocks of the fitted B the classes read ([`mo_blocks`]), the active
+//! `h2e[t, u, v, w] = (tv|uw)` ([`h2e`]), and the ten external four-index
+//! blocks built **slab by slab** ([`slab`]), each over a batch of its
+//! batch axis, so no whole external block need exist on the device.
+//!
+//! `(pq|rs) = Σ_Q B_Q,pq B_Q,rs`, the metric already folded into B.
+//! **No `(Q|vv)` block**: no class has two virtuals in one charge
+//! distribution. **The frozen core is the caller's column range**: the
+//! blocks are built over the orbitals it hands [`mo_blocks`], from the
+//! first unfrozen one on, and [`Counts::core`] counts the correlated core
+//! alone.
+//!
+//! # Layouts
+//!
+//! **Row-major, the last index fastest**, the tree's tensor convention
+//! (`fb_recipes::einsum::Block`'s), where the C++ was column-major:
+//!
+//! - **A B block** `B_xy` is `[x][y][Q]`, element `(Q, x, y)` at
+//!   `Q + n_aux (y + n_y x)`: the aux index fastest, as
+//!   `EriManager::transform` leaves its slab, so a run of `x` is one
+//!   contiguous run of rows. The C++'s `[Q][p][q]` column-major put `p`
+//!   between `Q` and `q`; here `q` is.
+//! - **A slab** is its block's physicist tensor, the table's first
+//!   column, row-major ([`ExtBlock::shape`]), its batch axis
+//!   ([`ExtBlock::batch_axis`]) `range.len()` long.
+//! - **`h2e`** is `n_act⁴`, `[t][u][v][w]`; it is the same array read
+//!   column-major, since `(tv|uw)` is symmetric under the reversal of its
+//!   four indices.
+//!
+//! # The slab table
+//!
+//! The C++ README's, unchanged: `C[x, y, z, w] = (xy|zw) =
+//! Σ_Q X_Q,xy Y_Q,zw` over `x` in the batch, then slab axis `k` is `C`'s
+//! axis `axes[k]`. `c` (and `i`, `j`) core, `a` (and `b`, `c`, `p`, `t`,
+//! `u`, `v`) active, `r` (and `s`, `x`, `y`) virtual.
+//!
+//! | block | physicist slab | X | Y | C | axes | batch axis |
+//! |---|---|---|---|---|---|---|
+//! | Sr | `[r,a,b,c] = (rb\|ac)` | B_va | B_aa | `[r,b,a,c]` | 0 2 1 3 | 0 |
+//! | Si | `[t,u,i,v] = (it\|uv)` | B_ca | B_aa | `[i,t,u,v]` | 1 2 0 3 | 2 |
+//! | Sijrs | `[i,a,j,b] = (ia\|jb)` | B_cv | B_cv | `[i,a,j,b]` | 0 1 2 3 | 0 |
+//! | Sijr | `[r,p,j,i] = (rj\|ip)` | B_vc | B_ca | `[r,j,i,p]` | 0 3 1 2 | 0 |
+//! | Srsi | `[x,y,i,t] = (xi\|yt)` | B_vc | B_va | `[x,i,y,t]` | 0 2 1 3 | 0 |
+//! | SrsiT | `[y,x,i,t] = (xt\|yi)` | B_va | B_vc | `[x,t,y,i]` | 2 0 3 1 | 1 |
+//! | Srs | `[r,s,t,u] = (rt\|su)` | B_va | B_va | `[r,t,s,u]` | 0 2 1 3 | 0 |
+//! | Sij | `[t,u,i,j] = (it\|ju)` | B_ca | B_ca | `[i,t,j,u]` | 1 3 0 2 | 2 |
+//! | Sir1 | `[r,t,i,u] = (ri\|tu)` | B_vc | B_aa | `[r,i,t,u]` | 0 2 1 3 | 0 |
+//! | Sir2 | `[r,u,t,i] = (rt\|iu)` | B_va | B_ca | `[r,t,i,u]` | 0 3 1 2 | 0 |
+//!
+//! SrsiT is Srsi's whole block batched along its second axis. The batch
+//! is always over the **first** orbital of X's pair, which is why B_vc is
+//! kept beside B_cv.
+//!
+//! # How a slab is built
+//!
+//! X's batch, `x` in `[b0, b1)` for every `y`, is one contiguous run of
+//! `(b1 − b0) n_y` rows of `n_aux` in the `[x][y][Q]` layout, so **one
+//! gemm**, `C = X_b Yᵀ` over the aux index, writes `C` row-major
+//! `[x][y][z][w]`; the C++, whose aux index was not beside `y`, took a
+//! strided-batched gemm over `y` for the same product. Then one
+//! `fb_recipes::einsum::permute` of `C` into the slab, from the caller's
+//! scratch the slab's own size ([`ExtBlock::scratch`]); Sijrs needs none,
+//! its gemm writes the slab. `h2e` is the same build over B_aa × B_aa,
+//! axes 0 2 1 3 ([`h2e_scratch`]).
+//!
+//! **The footprints are the counts'** ([`Counts`]), never the blocks', so
+//! a step sizes them in its `mem_budget` before any block exists.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `MoBlocks` (counts and five owned buffers) | [`MoBlocks`] over the caller's slices, and [`Counts`] |
+//! | `ExtBlock` | [`ExtBlock`] |
+//! | `mo_blocks`, four `b_mo` calls and a permute | [`mo_blocks`]: two `EriManager::transform`s, active × every orbital and core × virtual, and four permutes |
+//! | `mo_blocks_footprint` | [`mo_blocks_scratch`] and [`mo_blocks_least`] |
+//! | `h2e`, `h2e_footprint` | [`h2e`], [`h2e_scratch`] |
+//! | `slab`, `build_slab`, `permute_slab` | [`slab`]: one gemm and `fb_recipes::einsum::permute` |
+//! | `slab_footprint` | [`ExtBlock::scratch`] |
+//! | `batch_axis`, `block_shape` (both overloads) | [`ExtBlock::batch_axis`], [`ExtBlock::shape`] over [`Counts`] |
+//! | `SlabOperands`, `BlockOperand`, `slab_axes`, `slab_pair`, `pair_extents` | the private `Mo` and `ExtBlock`'s private methods |
+//!
+//! # Limits
+//!
+//! The gemm runs in the BLAS's 32-bit dispatch: a slab whose `(b1 − b0)
+//! n_y` or `n_z n_w`, or an aux count, past `i32::MAX` is refused as
+//! `InvalidConfig`, before anything is enqueued. An empty slab writes
+//! nothing; `n_aux = 0` writes zeros.
+
+use std::ops::Range;
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::{Error, Status};
+use fb_core::{eq, le};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_recipes::einsum::{Block, permute};
+
+use crate::{OP_N, OP_T};
+
+/// gpu0, where every block lives.
+const GPU0: usize = 0;
+
+/// The counts the blocks and slabs are sized from: aux functions, and
+/// the correlated core, active and virtual orbitals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counts {
+    /// Fitting functions, `n_aux`: the fast index of every block.
+    pub aux: usize,
+    /// Core orbitals past the frozen ones.
+    pub core: usize,
+    /// Active orbitals.
+    pub act: usize,
+    /// Virtual orbitals.
+    pub virt: usize,
+}
+
+impl Counts {
+    /// Each block's length in doubles: `n_aux n_x n_y`.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+    /// let lens = counts.lens();
+    /// assert_eq!((lens.aa, lens.ca, lens.va), (90, 60, 120));
+    /// assert_eq!(lens.cv, lens.vc);
+    /// ```
+    #[must_use]
+    pub fn lens(&self) -> MoBlocks<usize> {
+        let len = |m: Mo| {
+            let [x, y] = m.extents(self);
+            self.aux * x * y
+        };
+        MoBlocks {
+            aa: len(Mo::Aa),
+            ca: len(Mo::Ca),
+            va: len(Mo::Va),
+            cv: len(Mo::Cv),
+            vc: len(Mo::Vc),
+        }
+    }
+}
+
+/// B in the MO basis over the blocks NEVPT2 reads, each `[x][y][Q]`
+/// row-major (the module's "Layouts"): `T` a device slice for the
+/// blocks, or their lengths ([`Counts::lens`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MoBlocks<T> {
+    /// B_aa, `n_act × n_act × n_aux`.
+    pub aa: T,
+    /// B_ca, `n_core × n_act × n_aux`.
+    pub ca: T,
+    /// B_va, `n_virt × n_act × n_aux`.
+    pub va: T,
+    /// B_cv, `n_core × n_virt × n_aux`.
+    pub cv: T,
+    /// B_vc, `n_virt × n_core × n_aux`: B_cv with its orbital pair
+    /// swapped, since a slab batches over the first orbital of X's pair.
+    pub vc: T,
+}
+
+impl<T> MoBlocks<T> {
+    /// The block `m`.
+    fn get(&self, m: Mo) -> &T {
+        match m {
+            Mo::Aa => &self.aa,
+            Mo::Ca => &self.ca,
+            Mo::Va => &self.va,
+            Mo::Cv => &self.cv,
+            Mo::Vc => &self.vc,
+        }
+    }
+}
+
+/// One of the MO blocks, as a slab's operand names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mo {
+    Aa,
+    Ca,
+    Va,
+    Cv,
+    Vc,
+}
+
+impl Mo {
+    /// Its orbital pair's extents, `[n_x, n_y]`.
+    fn extents(self, c: &Counts) -> [usize; 2] {
+        match self {
+            Mo::Aa => [c.act, c.act],
+            Mo::Ca => [c.core, c.act],
+            Mo::Va => [c.virt, c.act],
+            Mo::Cv => [c.core, c.virt],
+            Mo::Vc => [c.virt, c.core],
+        }
+    }
+}
+
+/// The external two-electron blocks of the eight classes, each in the
+/// physicist layout PySCF's `Sxxx` takes from its `eris`; the module's
+/// slab table has each one's operands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtBlock {
+    /// `[r, a, b, c] = (rb|ac)`, v a a a, batched over r.
+    Sr,
+    /// `[t, u, i, v] = (it|uv)`, a a c a, batched over i.
+    Si,
+    /// `[i, a, j, b] = (ia|jb)`, c v c v, batched over i.
+    Sijrs,
+    /// `[r, p, j, i] = (rj|ip)`, v a c c, batched over r.
+    Sijr,
+    /// `[x, y, i, t] = (xi|yt)`, v v c a, batched over x.
+    Srsi,
+    /// Srsi again, batched over y: `[y, x, i, t] = (xt|yi)`.
+    SrsiT,
+    /// `[r, s, t, u] = (rt|su)`, v v a a, batched over r.
+    Srs,
+    /// `[t, u, i, j] = (it|ju)`, a a c c, batched over i.
+    Sij,
+    /// `[r, t, i, u] = (ri|tu)`, v a c a, batched over r.
+    Sir1,
+    /// `[r, u, t, i] = (rt|iu)`, v a a c, batched over r.
+    Sir2,
+}
+
+impl ExtBlock {
+    /// Every block, in the table's order.
+    pub const ALL: [ExtBlock; 10] = [
+        ExtBlock::Sr,
+        ExtBlock::Si,
+        ExtBlock::Sijrs,
+        ExtBlock::Sijr,
+        ExtBlock::Srsi,
+        ExtBlock::SrsiT,
+        ExtBlock::Srs,
+        ExtBlock::Sij,
+        ExtBlock::Sir1,
+        ExtBlock::Sir2,
+    ];
+
+    /// The table's X and Y.
+    fn pair(self) -> [Mo; 2] {
+        match self {
+            ExtBlock::Sr => [Mo::Va, Mo::Aa],
+            ExtBlock::Si => [Mo::Ca, Mo::Aa],
+            ExtBlock::Sijrs => [Mo::Cv, Mo::Cv],
+            ExtBlock::Sijr => [Mo::Vc, Mo::Ca],
+            ExtBlock::Srsi => [Mo::Vc, Mo::Va],
+            ExtBlock::SrsiT => [Mo::Va, Mo::Vc],
+            ExtBlock::Srs => [Mo::Va, Mo::Va],
+            ExtBlock::Sij => [Mo::Ca, Mo::Ca],
+            ExtBlock::Sir1 => [Mo::Vc, Mo::Aa],
+            ExtBlock::Sir2 => [Mo::Va, Mo::Ca],
+        }
+    }
+
+    /// The table's axes: slab axis `k` is `C`'s axis `axes[k]`.
+    fn axes(self) -> [usize; 4] {
+        match self {
+            ExtBlock::Sijrs => [0, 1, 2, 3],
+            ExtBlock::Si => [1, 2, 0, 3],
+            ExtBlock::Sijr | ExtBlock::Sir2 => [0, 3, 1, 2],
+            ExtBlock::SrsiT => [2, 0, 3, 1],
+            ExtBlock::Sij => [1, 3, 0, 2],
+            ExtBlock::Sr | ExtBlock::Srsi | ExtBlock::Srs | ExtBlock::Sir1 => [0, 2, 1, 3],
+        }
+    }
+
+    /// The slab axis a batch restricts: `C`'s first, the first orbital of
+    /// X's pair. 0, but Si's and Sij's 2 and SrsiT's 1.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::integrals::ExtBlock;
+    ///
+    /// assert_eq!(ExtBlock::Sr.batch_axis(), 0);
+    /// assert_eq!(ExtBlock::SrsiT.batch_axis(), 1);
+    /// assert_eq!(ExtBlock::Sij.batch_axis(), 2);
+    /// ```
+    #[must_use]
+    pub fn batch_axis(self) -> usize {
+        let axes = self.axes();
+        (0..4).find(|&k| axes[k] == 0).unwrap_or(0)
+    }
+
+    /// The whole block's extents, in its physicist order; a slab's are the
+    /// same with its [`Self::batch_axis`] the batch's length.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::integrals::{Counts, ExtBlock};
+    ///
+    /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+    /// assert_eq!(ExtBlock::Sijr.shape(&counts), [4, 3, 2, 2]);
+    /// assert_eq!(ExtBlock::SrsiT.shape(&counts), ExtBlock::Srsi.shape(&counts));
+    /// ```
+    #[must_use]
+    pub fn shape(self, counts: &Counts) -> [usize; 4] {
+        let c = self.c_dims(counts, None);
+        self.axes().map(|k| c[k])
+    }
+
+    /// The doubles of scratch [`slab`] takes over a batch of `width`: `C`,
+    /// the slab's own count, but none for Sijrs, whose gemm writes the
+    /// slab.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::integrals::{Counts, ExtBlock};
+    ///
+    /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+    /// assert_eq!(ExtBlock::Sr.scratch(&counts, 2), 2 * 3 * 3 * 3);
+    /// assert_eq!(ExtBlock::Sijrs.scratch(&counts, 2), 0);
+    /// ```
+    #[must_use]
+    pub fn scratch(self, counts: &Counts, width: usize) -> usize {
+        if self.axes() == IDENTITY {
+            return 0;
+        }
+        self.c_dims(counts, Some(width)).iter().product()
+    }
+
+    /// `C`'s extents `[n_b, n_y, n_z, n_w]`, `n_b` X's whole first extent
+    /// or `width`.
+    fn c_dims(self, counts: &Counts, width: Option<usize>) -> [usize; 4] {
+        let [x, y] = self.pair().map(|m| m.extents(counts));
+        [width.unwrap_or(x[0]), x[1], y[0], y[1]]
+    }
+}
+
+/// The identity's axes: `C` is the slab.
+const IDENTITY: [usize; 4] = [0, 1, 2, 3];
+
+/// The doubles of scratch [`h2e`] takes: its gemm's product, `n_act⁴`.
+#[must_use]
+pub fn h2e_scratch(n_act: usize) -> usize {
+    n_act.pow(4)
+}
+
+/// The `(device, host)` doubles of scratch [`mo_blocks`] takes beside the
+/// blocks: on gpu0 the active orbitals' transform against every orbital,
+/// `n_aux n_act (n_core + n_act + n_virt)`, which the active blocks are
+/// permuted out of; pinned, the larger of its and the core × virtual
+/// transform's slab, which `EriManager::transform` leaves on the host.
+#[must_use]
+pub fn mo_blocks_scratch(counts: &Counts) -> (usize, usize) {
+    let all = counts.aux * counts.act * (counts.core + counts.act + counts.virt);
+    (all, all.max(counts.lens().cv))
+}
+
+/// The `(device, pinned)` bytes of the ERI buffer [`mo_blocks`]'s two
+/// transforms take at aux batches of one row: the larger of each of
+/// `EriManager::transform_least`'s, what the caller's plan hands
+/// `EriManager::new` as its `least`.
+#[must_use]
+pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
+    let all = counts.core + counts.act + counts.virt;
+    let a = EriManager::transform_least(dims, (counts.act, all));
+    let b = EriManager::transform_least(dims, (counts.core.max(1), counts.virt.max(1)));
+    (a.0.max(b.0), a.1.max(b.1))
+}
+
+/// The five MO blocks of the manager's B over the orbitals `c`, into
+/// `out` on gpu0: two `EriManager::transform`s, the active orbitals
+/// against every orbital and the core against the virtuals, each left in
+/// the host end `host` and uploaded, the first into `scratch`, out of
+/// which B_aa, B_ca and B_va are permuted, the second into B_cv, which is
+/// permuted into B_vc.
+///
+/// `c` is `n_ao × (n_core + n_act + n_virt)`, column-major on gpu0: the
+/// correlated orbitals alone, a frozen core's columns left out by the
+/// caller, then the core, the active and the virtual ones in order. It
+/// takes no lock: the manager's and the GPUs' come in `held`, as for
+/// `EriManager::transform`, and waits on each upload before the host end
+/// is reused. `host` and `scratch` are laid out by [`mo_blocks_scratch`].
+///
+/// # Errors
+/// `EriManager::transform`'s: a launch's, a copy's or the library's
+/// failure, and `Unsupported` when the ERI buffer holds no batch of one
+/// row (the manager was not made at [`mo_blocks_least`]); and a permute's
+/// failure.
+///
+/// # Panics
+/// `EriManager::transform`'s: the manager's state held elsewhere. If
+/// `host` is not home: an earlier upload failed and took it.
+#[debug_requires(le!(1, counts.act), "an active orbital")]
+#[debug_requires(eq!(counts.aux, dims.n_aux), "the counts are the manager's")]
+#[debug_requires(
+    eq!(c.len(), dims.n_ao * (counts.core + counts.act + counts.virt)),
+    "C is n_ao × (n_core + n_act + n_virt)"
+)]
+#[debug_requires(
+    le!(mo_blocks_scratch(counts).0, scratch.len())
+        && host.as_ref().is_none_or(|h| mo_blocks_scratch(counts).1 <= h.len()),
+    "the scratch and the host end hold mo_blocks_scratch's doubles"
+)]
+#[debug_requires(
+    out.aa.len() == counts.lens().aa
+        && out.ca.len() == counts.lens().ca
+        && out.va.len() == counts.lens().va
+        && out.cv.len() == counts.lens().cv
+        && out.vc.len() == counts.lens().vc,
+    "the blocks are Counts::lens' lengths"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager's call and the module's three tenants"
+)]
+#[track_caller]
+pub fn mo_blocks(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    c: Part<'_, f64>,
+    counts: &Counts,
+    host: &mut Option<PinnedScratch<'_, f64>>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut MoBlocks<impl DeviceSliceMut<f64>>,
+) -> Status {
+    let (n, q) = (dims.n_ao, counts.aux);
+    let (nc, na, nv) = (counts.core, counts.act, counts.virt);
+    let m = nc + na + nv;
+
+    // The active orbitals against every one: T[t][p][Q].
+    let len = q * na * m;
+    transform_up(
+        manager,
+        (dims, basis),
+        held,
+        (part(&c, n * nc, n * na), na),
+        (part(&c, 0, n * m), m),
+        host,
+        &mut part_mut(scratch, 0, len),
+    )?;
+    let gpu = held.gpu(GPU0);
+    let t = part(scratch, 0, len);
+    let whole = [na, m, q];
+    // B_aa[t][u] = T[t][n_c + u]; B_ca[i][t] = T[t][i]; B_va[r][t] =
+    // T[t][n_c + n_a + r].
+    for (at, cols, axes, to) in [
+        (0, nc, [1, 0, 2], &mut out.ca),
+        (nc, na, [0, 1, 2], &mut out.aa),
+        (nc + na, nv, [1, 0, 2], &mut out.va),
+    ] {
+        let from = Block::of(&whole, &[0, at, 0], &[na, cols, q]).permuted(&axes);
+        let target = Block::whole(from.dims());
+        permute(gpu, 1.0, (&t, &from), 0.0, (to, &target))?;
+    }
+
+    // The core against the virtuals, B_cv itself, and B_vc its pair
+    // swapped.
+    if nc > 0 && nv > 0 {
+        transform_up(
+            manager,
+            (dims, basis),
+            held,
+            (part(&c, 0, n * nc), nc),
+            (part(&c, n * (nc + na), n * nv), nv),
+            host,
+            &mut out.cv,
+        )?;
+        let gpu = held.gpu(GPU0);
+        let from = Block::whole(&[nc, nv, q]).permuted(&[1, 0, 2]);
+        permute(
+            gpu,
+            1.0,
+            (&out.cv, &from),
+            0.0,
+            (&mut out.vc, &Block::whole(&[nv, nc, q])),
+        )?;
+    }
+    Ok(())
+}
+
+/// `EriManager::transform` of `left` against `right` into the host end,
+/// then up into `to`, its whole length, waited on so the host end comes
+/// home.
+#[track_caller]
+fn transform_up(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    left: (Part<'_, f64>, usize),
+    right: (Part<'_, f64>, usize),
+    host: &mut Option<PinnedScratch<'_, f64>>,
+    to: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let mut end = crate::home(host, "transform's");
+    let len = to.len();
+    manager.transform(dims, basis, held, left, right, &mut end[..len])?;
+    let gpu = held.gpu(GPU0);
+    *host = Some(turn_read!(gpu.stream().upload(to, end)?)?);
+    Ok(())
+}
+
+/// The active `h2e[t, u, v, w] = (tv|uw)`, physicist, `n_act⁴` doubles
+/// row-major, into the head of `out` on `gpu`'s stream: one gemm over
+/// B_aa × B_aa into `scratch`, [`h2e_scratch`]'s doubles, and a permute.
+/// Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
+/// "Limits"), before anything is enqueued; the gemm's or the permute's
+/// failure.
+#[debug_requires(eq!(blocks.aa.len(), counts.lens().aa), "B_aa is n_act² n_aux")]
+#[debug_requires(le!(h2e_scratch(counts.act), out.len()), "out holds n_act⁴")]
+#[debug_requires(
+    le!(h2e_scratch(counts.act), scratch.len()),
+    "the scratch holds h2e_scratch's doubles"
+)]
+#[track_caller]
+pub fn h2e(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let operands = ([Mo::Aa, Mo::Aa], [0, 2, 1, 3]);
+    build(gpu, counts, blocks, operands, 0..counts.act, out, scratch)
+}
+
+/// `block` over `range` of its [`ExtBlock::batch_axis`], into the head
+/// of `out` on `gpu`'s stream: `C[x, y, z, w] = Σ_Q X_Q,xy Y_Q,zw` over
+/// `x` in `range`, one gemm into `scratch` ([`ExtBlock::scratch`]'s
+/// doubles at `range.len()`), then a permute into the slab, its
+/// [`ExtBlock::shape`] with the batch axis `range.len()` long, row-major
+/// (none for Sijrs, which the gemm writes). An empty slab enqueues
+/// nothing. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
+/// "Limits"), before anything is enqueued; the gemm's or the permute's
+/// failure.
+#[debug_requires(
+    le!(range.start, range.end) && le!(range.end, block.shape(counts)[block.batch_axis()]),
+    "the batch lies in the block's batch axis"
+)]
+#[debug_requires(
+    le!(block.scratch(counts, range.len()), scratch.len()),
+    "the scratch holds ExtBlock::scratch's doubles"
+)]
+#[debug_requires(
+    le!(
+        block.c_dims(counts, Some(range.len())).iter().product::<usize>(),
+        out.len()
+    ),
+    "out holds the slab"
+)]
+#[debug_requires(
+    block
+        .pair()
+        .iter()
+        .all(|&m| blocks.get(m).len() == *counts.lens().get(m)),
+    "X and Y are Counts::lens' lengths"
+)]
+#[track_caller]
+pub fn slab(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    block: ExtBlock,
+    range: Range<usize>,
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    build(
+        gpu,
+        counts,
+        blocks,
+        (block.pair(), block.axes()),
+        range,
+        out,
+        scratch,
+    )
+}
+
+/// The one gemm and the permute of [`slab`] and [`h2e`], over X and Y
+/// and the axes, `x` in `range`.
+#[track_caller]
+fn build(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    ([x, y], axes): ([Mo; 2], [usize; 4]),
+    range: Range<usize>,
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let q = counts.aux;
+    let [_, ny] = x.extents(counts);
+    let [nz, nw] = y.extents(counts);
+    let nb = range.len();
+    let (rows, cols) = (nb * ny, nz * nw);
+    let len = rows * cols;
+    if len == 0 {
+        return Ok(());
+    }
+    let dispatch = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 slab: its gemm's {what} {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (m, n, k) = (
+        dispatch("n_z n_w", cols)?,
+        dispatch("n_b n_y", rows)?,
+        dispatch("aux count", q)?,
+    );
+    let identity = axes == IDENTITY;
+    if q == 0 {
+        // No fitting function: the slab is zero, which a gemm of inner
+        // extent 0 is not promised to write on both backends.
+        return gpu.stream().zero(&mut part_mut(out, 0, len));
+    }
+    let x_b = part(blocks.get(x), range.start * ny * q, rows * q);
+    let y_all = part(blocks.get(y), 0, cols * q);
+    {
+        // Row-major C[(x, y)][(z, w)] is column-major Cᵀ = Yᵀ X_b, each
+        // operand's aux column as it lies.
+        let mut product = if identity {
+            part_mut(out, 0, len)
+        } else {
+            part_mut(scratch, 0, len)
+        };
+        let ld = k.max(1);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            m,
+            n,
+            k,
+            1.0,
+            &y_all,
+            ld,
+            &x_b,
+            ld,
+            0.0,
+            &mut product,
+            m.max(1),
+        )?;
+    }
+    if identity {
+        return Ok(());
+    }
+    let c_dims = [nb, ny, nz, nw];
+    let from = Block::whole(&c_dims).permuted(&axes);
+    let to = Block::whole(from.dims());
+    permute(gpu, 1.0, (&part(scratch, 0, len), &from), 0.0, (out, &to))
+}
