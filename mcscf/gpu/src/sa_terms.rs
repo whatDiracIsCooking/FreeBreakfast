@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! L_xλ = ∂_x ∂_λ E_v + Σ_r w_r ∂_x (∇²E_r) z = G_v^x + I^x z
+//! L_λF = G_v^F + I^F z
 //! ```
 //!
 //! **The right-hand side G_v^x** is the caller's: [`derivative`]'s
@@ -26,6 +27,14 @@
 //! [`derivative::Tenants::integrals`], the atoms walked a run at a time,
 //! each run's h^x, τ^x and B^x handed to the operator and its covectors
 //! read back before the next.
+//!
+//! **L_λF** ([`Tenants::lxf`]), a field component F_c's column, is the same
+//! function at other integrals (`docs/casscf_hessian.md`, "The dipole
+//! derivative"): I^F = (h^F, 0), h^F = Cᵀ r_c C the caller's, with no τ
+//! and no B, so no walk and no manager pass; [`ThirdDerivative::apply_integrals`]
+//! at `(h^F, 0, 0)`, read back as L_xλ's runs are, then G_v^F, the field's
+//! [`Rhs`] (`derivative`'s [`field`](derivative::Tenants::field) stacks at
+//! v), added by the same rule.
 //!
 //! **L_xy's z part** is E_xy at the derivative of the averaged densities
 //! along z, E_xy being affine in them at a fixed core:
@@ -68,6 +77,7 @@
 //! |---|---|
 //! | `casscf_z_terms`' `lxlambda`: `df_derivatives` at `rhs_weights`, packed, plus `df_integral_derivatives` over the operator | [`Tenants::lxl`]: the caller's stacks at v ([`Rhs`]), packed, plus I^x z |
 //! | `rhs_weights` empty | `rhs` `None`: I^x z alone |
+//! | none: the C++ tree has no CASSCF dipole derivative | [`Tenants::lxf`]: L_λF at h^F, I^F z plus the field's [`Rhs`] |
 //! | Θ packed for every pair when any rotates | Θ for the pairs that rotate at w, [`rotating_pairs`]' rule, as the operator holds them |
 //! | `casscf_z_terms_footprint`'s L_xλ part | [`Spans::new`]'s layout, [`least`] |
 //! | `lxy`, z_o's: `df_casscf_exy` along K_z | [`Tenants::z_o`], the pieces |
@@ -488,29 +498,108 @@ impl Tenants<'_> {
                     &mut part_mut(&mut self.w, 0, s * q * m2),
                 ),
             )?;
-            op.apply_integrals(
-                held,
-                s,
-                (
-                    &part(&self.h, 0, s * m2),
-                    &part(&self.tau, 0, s * m2),
-                    &part(&self.w, 0, s * q * m2),
-                ),
-                &mut part_mut(&mut self.y, 0, s * size),
-            )?;
-            let io = home(&mut self.h_io, "covectors' read");
-            let io = turn_read!(
-                held.gpu(GPU0)
-                    .stream()
-                    .download(io, &part(&self.y, 0, s * size))?
-            )?;
-            out[3 * start * size..3 * run.end * size].copy_from_slice(&io[..s * size]);
-            self.h_io = Some(io);
+            self.apply(held, op, &mut out[3 * start * size..3 * run.end * size])?;
             start = run.end;
         }
         if let Some(rhs) = rhs {
             self.add(rhs, op.weights(), out);
         }
+        Ok(())
+    }
+
+    /// L_λF (the module's "L_λF") into `out`, a column of
+    /// [`ThirdDerivative::size`] a field component, `c` at column `c`: I^F z
+    /// by `op`, the operator at the average and z, at `h_f`, the three
+    /// components' h^F = Cᵀ r_c C (`n_mo²` each, on the host), with τ and
+    /// B zero; then `rhs`, the field's right-hand side at v over its three
+    /// columns, added as [`Self::lxl`] adds a coordinate's, or nothing
+    /// with `None`. On gpu0's stream: h^F's upload a piece of the pinned
+    /// read's length at a time, the operator, and the covectors' read.
+    ///
+    /// # Errors
+    /// The operator's, an enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took its host
+    /// end with it.
+    #[debug_requires(
+        eq!(op.size(), self.shape.size) && eq!(op.weights().len(), self.shape.roots),
+        "the operator is at the spans' roots and layout"
+    )]
+    #[debug_requires(
+        eq!(h_f.len(), 3 * self.shape.m * self.shape.m) && eq!(out.len(), 3 * self.shape.size),
+        "h^F and out are the three components'"
+    )]
+    #[debug_requires(
+        rhs.as_ref().is_none_or(|v| {
+            let roots = v.weights.len();
+            roots == self.shape.roots
+                && v.orbital.len() == 3 * self.shape.count
+                && v.ci.len() == 3 * self.shape.dim * roots
+                && v.theta.len() == 3 * rotating_pairs(v.weights).filter(|&p| p).count()
+        }),
+        "the right-hand side is the three components' stacks at v, a weight a root"
+    )]
+    #[track_caller]
+    pub fn lxf(
+        &mut self,
+        held: &mut Held<'_>,
+        op: &mut ThirdDerivative<'_, '_>,
+        h_f: &[f64],
+        rhs: Option<&Rhs<'_>>,
+        out: &mut [f64],
+    ) -> Status {
+        let Shape { m, q, .. } = self.shape;
+        let (m2, s) = (m * m, 3);
+        {
+            let stream = held.gpu(GPU0).stream();
+            let mut io = home(&mut self.h_io, "h^F's upload");
+            let mut start = 0;
+            while start < h_f.len() {
+                let len = io.len().min(h_f.len() - start);
+                io[..len].copy_from_slice(&h_f[start..start + len]);
+                io = turn_read!(stream.upload(&mut part_mut(&mut self.h, start, len), io)?)?;
+                start += len;
+            }
+            self.h_io = Some(io);
+            stream.zero(&mut part_mut(&mut self.tau, 0, s * m2))?;
+            stream.zero(&mut part_mut(&mut self.w, 0, s * q * m2))?;
+        }
+        self.apply(held, op, out)?;
+        if let Some(rhs) = rhs {
+            self.add(rhs, op.weights(), out);
+        }
+        Ok(())
+    }
+
+    /// `op`'s [`ThirdDerivative::apply_integrals`] over the tenants' first
+    /// `out.len() / size` columns of h, τ and W, read back into `out`.
+    fn apply(
+        &mut self,
+        held: &mut Held<'_>,
+        op: &mut ThirdDerivative<'_, '_>,
+        out: &mut [f64],
+    ) -> Status {
+        let Shape { m, q, size, .. } = self.shape;
+        let (m2, s) = (m * m, out.len() / size);
+        op.apply_integrals(
+            held,
+            s,
+            (
+                &part(&self.h, 0, s * m2),
+                &part(&self.tau, 0, s * m2),
+                &part(&self.w, 0, s * q * m2),
+            ),
+            &mut part_mut(&mut self.y, 0, s * size),
+        )?;
+        let io = home(&mut self.h_io, "covectors' read");
+        let io = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(io, &part(&self.y, 0, s * size))?
+        )?;
+        out.copy_from_slice(&io[..s * size]);
+        self.h_io = Some(io);
         Ok(())
     }
 

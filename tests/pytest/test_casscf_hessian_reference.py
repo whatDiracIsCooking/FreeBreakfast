@@ -102,6 +102,8 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
         return top, [{"hessian": (n, n), "relaxed_fd": (n, n)}] * nroots
     top |= vector_shapes("rhs_", nmo, ndet, nroots, theta, (n,))
     top |= vector_shapes("lambda_", nmo, ndet, nroots, theta, (n,))
+    if nroots > 1:
+        top["lxf_h"] = (nmo, nmo, 3)
     roots = []
     for r in range(nroots):
         want = dict.fromkeys(TERMS, (n, n))
@@ -115,6 +117,7 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
             want |= vector_shapes("root_rhs_", nmo, ndet, nroots, theta, (n,))
             want |= vector_shapes("lxl_z_", nmo, ndet, nroots, theta, (n,))
             want |= vector_shapes("lxl_z_fd_", nmo, ndet, nroots, theta)
+            want |= vector_shapes("lxf_z_", nmo, ndet, nroots, theta, (3,))
         if any(r in pair for pair in case["eliminated_pairs"]):
             want |= {"coupling": (nroots, n), "rot": (n, n)}
         roots.append(want)
@@ -170,6 +173,14 @@ def test_each_hessian_case_has_its_arrays_and_checks(case):
             assert (fd["coordinate"], fd["step"]) == (LXL_Z_COORDINATE, 1e-3)
             assert 0.0 < fd["error_estimate"] < ERROR_BAR
             assert fd["lxl_z_vs_fd"] < fd["error_estimate"]
+        if "lxf_z_orb" in want:
+            # I^F z (#3381): its lambda step well under the device test's
+            # 1e-10 of the largest element, and the field's difference
+            # within its rounding.
+            fz = root["lxf_z"]
+            assert fz["field_step"] == 1e-4
+            assert 0.0 < fz["error_estimate"] < 2e-11 * fz["largest"]
+            assert fz["vs_field_difference"] < 1e-7 * fz["largest"]
         if "rot" in want:
             # The eliminated term is load-bearing: without it, or with one
             # copy of it, the Hessian misses the relaxed energies.

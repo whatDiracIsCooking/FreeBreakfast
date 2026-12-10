@@ -14,6 +14,19 @@
 //! - **L_xλ λ^y against `lxl_lambda`**, every root, to 1e-7 hartree/bohr²
 //!   absolute (`df_sacasscf_hessian_gpu.cpp`'s bar, `docs/casscf_hessian.md`,
 //!   "The bars"): the right-hand side at the root's one-hot weights.
+//! - **I^F z** (`lxf`, no right-hand side), every root, its three field
+//!   components at the generator's h^F = Cᵀ r_c C about the origin
+//!   (`lxf_h`; the tree's dipole integrals give it to their agreement with
+//!   PySCF's, ~1e-11 relative, printed), against `lxf_z`, the generator's
+//!   SA Hessian along z at fixed parameters at the integrals (h^F, 0), to
+//!   1e-10 of its largest
+//!   element: E is linear in the integrals, so that is the field's
+//!   derivative of the SA Hessian along z, and the generator holds its own
+//!   λ-step error under 2e-11 of the largest and meets the ±1e-4 central
+//!   difference in the field within that difference's rounding (≲ 1e-8).
+//!   The CI rows are compared by their singlet parts, as
+//!   `integral_derivative_device.rs` compares I^x z: the fixture's roots
+//!   carry a quintet part under 1e-6 that its covectors leave out.
 //! - **Linearity in v**, the two-root averages at root 0's z: L_xλ at
 //!   v = (0.3, 0.7) less the multipliers' term alone (`rhs` none) against
 //!   0.3 and 0.7 times the one-hot results less the same, to 1e-10 of the
@@ -22,8 +35,9 @@
 //!   separates them.
 //!
 //! Measured on the RTX 3080 (CUDA): `lxl_lambda` within 3.0e-11 at every
-//! root, of a largest 0.8; linearity within 4.8e-15 of the largest
-//! element; 3.4 s.
+//! root, of a largest 0.8; I^F z within 1.5e-12 of its largest element
+//! (the tree's h^F off the generator's by 8.8e-11); linearity within
+//! 1.3e-14 of the largest element; 3.3 s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -54,6 +68,7 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
+use fb_integrals_host::r_moment::moment_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point, Stacks};
 use fb_mcscf::fock::{self, Matrices};
@@ -63,10 +78,12 @@ use fb_mcscf::third_derivative::{self, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 mod common;
-use common::pyscf_rows;
+use common::{pyscf_rows, singlet};
 
 /// L_xλ λ^y against `lxl_lambda`, hartree/bohr² absolute.
 const BAR: f64 = 1e-7;
+/// I^F z against `lxf_z`, of its largest element.
+const FIELD_BAR: f64 = 1e-10;
 /// Linearity in v, of the largest element.
 const LINEAR_BAR: f64 = 1e-10;
 /// The mix the linearity is taken at.
@@ -121,10 +138,12 @@ fn pack(
     out
 }
 
-/// One root's z in the operator's layout and its `lxl_lambda`.
+/// One root's z in the operator's layout, its `lxl_lambda`, and `lxf_z`,
+/// the three field components' columns in the operator's layout.
 struct Root {
     z: Vec<f64>,
     lxl_lambda: Vec<f64>,
+    lxf_z: Vec<f64>,
 }
 
 struct Case {
@@ -135,6 +154,8 @@ struct Case {
     ci: Vec<f64>,
     /// λ^x, every coordinate's column in the operator's layout.
     lambda: Vec<f64>,
+    /// The generator's h^F = Cᵀ r_c C, `3 n_mo²`.
+    h_f: Vec<f64>,
     roots: Vec<Root>,
 }
 
@@ -309,11 +330,13 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
     (sx, tx)
 }
 
-/// One case's results: each root's L_xλ at its one-hot weights, and for a
-/// two-root average at root 0's z, L_xλ at v = [`MIX`], at e_1 and with no
-/// right-hand side, every coordinate's column in the operator's layout.
+/// One case's results: each root's L_xλ at its one-hot weights and its
+/// I^F z, and for a two-root average at root 0's z, L_xλ at v = [`MIX`],
+/// at e_1 and with no right-hand side, every coordinate's (or field
+/// component's) column in the operator's layout.
 struct Got {
     one_hot: Vec<Vec<f64>>,
+    field: Vec<Vec<f64>>,
     linear: Option<[Vec<f64>; 3]>,
 }
 
@@ -596,8 +619,22 @@ impl Step<Run> for ProbeS {
             }
             let mut got = Got {
                 one_hot: Vec::new(),
+                field: Vec::new(),
                 linear: None,
             };
+            // The tree's dipole integrals give the generator's h^F to
+            // their own agreement with PySCF's, which `derivative_device.rs`
+            // holds; I^F z is taken at the generator's, printed against.
+            let tree = field(s, &case.c);
+            let h_f = &case.h_f;
+            let apart = tree
+                .iter()
+                .zip(h_f)
+                .fold(0.0_f64, |w, (a, b)| w.max((a - b).abs()));
+            println!(
+                "{}: the tree's h^F off the generator's by {apart:.2e}",
+                case.name
+            );
             for (r, root) in case.roots.iter().enumerate() {
                 let size = root.z.len();
                 staging = upload(held, &root.z, &mut out.z, staging)?;
@@ -635,6 +672,9 @@ impl Step<Run> for ProbeS {
                         lxl(None, held)?,
                     ]);
                 }
+                let mut l = vec![f64::NAN; 3 * size];
+                terms.lxf(held, &mut op, h_f, None, &mut l)?;
+                got.field.push(l);
             }
             out.got.push(got);
         }
@@ -643,6 +683,28 @@ impl Step<Run> for ProbeS {
     }
 
     no_files!();
+}
+
+/// h^F = Cᵀ r_c C at the orbitals `c` (the tree's AO rows), the dipole
+/// integrals r_c about the origin, `3 n_mo²`.
+fn field(s: &Shared, c: &[f64]) -> Vec<f64> {
+    let n = s.dims.n_ao;
+    let m = s.orbitals.0;
+    let mut r = vec![0.0; 3 * n * n];
+    moment_into(&s.basis, [0.0; 3], 1, &mut r);
+    let mut h_f = vec![0.0; 3 * m * m];
+    for k in 0..3 {
+        let rk = &r[k * n * n..][..n * n];
+        for q in 0..m {
+            let rc: Vec<f64> = (0..n)
+                .map(|mu| (0..n).map(|nu| rk[mu + n * nu] * c[nu + n * q]).sum())
+                .collect();
+            for p in 0..m {
+                h_f[k * m * m + p + m * q] = (0..n).map(|mu| c[mu + n * p] * rc[mu]).sum();
+            }
+        }
+    }
+    h_f
 }
 
 /// The plan on gpu0, budgeted and run.
@@ -725,6 +787,7 @@ fn run() -> Plan<Run> {
                     Root {
                         z: three(ra, "z_", 1),
                         lxl_lambda: array(ra, "lxl_lambda"),
+                        lxf_z: three(ra, "lxf_z_", 3),
                     }
                 })
                 .collect();
@@ -733,6 +796,7 @@ fn run() -> Plan<Run> {
                 c,
                 ci: array(arrays, "ci"),
                 lambda: three(arrays, "lambda_", n3),
+                h_f: array(arrays, "lxf_h"),
                 roots,
                 weights,
             }
@@ -799,7 +863,7 @@ fn largest(x: &[f64]) -> f64 {
 /// Every check, over one run.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn lxl_is_the_fixtures_and_linear_in_the_weights() {
+fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
     let plan = run();
     let s = &plan.bus().shared;
     let n3 = 3 * s.molecule.natoms() as usize;
@@ -832,6 +896,36 @@ fn lxl_is_the_fixtures_and_linear_in_the_weights() {
                 largest(&want.lxl_lambda)
             );
             assert!(off <= BAR, "{name} root {r}: L_xλ λ off by {off:e}");
+        }
+        let pairs = Pairs::new(s.orbitals.0, s.orbitals.1, s.orbitals.2)
+            .unwrap()
+            .count();
+        let ci = ci_dim(s) * case.weights.len();
+        assert_eq!(
+            got.field.len(),
+            case.roots.len(),
+            "{name}: every root's field ran"
+        );
+        for (r, (want, field)) in case.roots.iter().zip(&got.field).enumerate() {
+            // Each component's CI rows by their singlet parts.
+            let mut have = field.clone();
+            for column in have.chunks_exact_mut(size) {
+                let rows = singlet(&s.alpha, &s.beta, &column[pairs..pairs + ci]);
+                column[pairs..pairs + ci].copy_from_slice(&rows);
+            }
+            let top = largest(&want.lxf_z);
+            let off = (have.iter())
+                .zip(&want.lxf_z)
+                .fold(0.0_f64, |w, (g, f)| w.max((g - f).abs()));
+            println!(
+                "{name} root {r}: I^F z off `lxf_z` by {off:.2e} of max {top:.3e} \
+                 ({:.2e} relative, bar {FIELD_BAR:.0e})",
+                off / top
+            );
+            assert!(
+                top > 0.0 && off <= FIELD_BAR * top,
+                "{name} root {r}: I^F z off by {off:e} of {top:e}"
+            );
         }
         if let Some([mix, e1, alone]) = &got.linear {
             let e0 = &got.one_hot[0];

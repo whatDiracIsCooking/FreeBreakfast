@@ -1,7 +1,8 @@
 //! What `fb-mcscf`'s tests share: the finite-difference references
 //! ([`fd`]), the host's κ, rotation and corrected gradient a difference
 //! of the orbital gradient is taken over, PySCF's AO order
-//! ([`pyscf_rows`]), and a step's device tables ([`Tables`]).
+//! ([`pyscf_rows`]), a CI covector's singlet part ([`singlet`]), and a
+//! step's device tables ([`Tables`]).
 
 #![allow(
     dead_code,
@@ -183,4 +184,43 @@ pub fn pyscf_rows(basis: &BasisSet) -> Vec<usize> {
         row += width;
     }
     row_of
+}
+
+/// `S² x` over the full layout's determinants, `I_α n_β + I_β`:
+/// `S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`, at `S_z = 0`.
+pub fn spin_square(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
+    let nb = beta.count();
+    let mut y: Vec<f64> = x.iter().map(|v| beta.n_electrons() as f64 * v).collect();
+    for ia in 0..alpha.count() {
+        for ra in alpha.replacements(ia) {
+            for ib in 0..nb {
+                let value = x[ia * nb + ib];
+                for rb in beta.replacements(ib) {
+                    if rb.p == ra.q && rb.q == ra.p {
+                        let to = ra.target as usize * nb + rb.target as usize;
+                        y[to] -= f64::from(ra.sign) * f64::from(rb.sign) * value;
+                    }
+                }
+            }
+        }
+    }
+    y
+}
+
+/// The singlet part of every `dim` column of `x`: `(S² − 2)(S² − 6) / 12`,
+/// the projector onto S = 0 where S is 0, 1 or 2 (four electrons, S_z =
+/// 0).
+pub fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
+    let dim = alpha.count() * beta.count();
+    x.chunks(dim)
+        .flat_map(|col| {
+            let s1 = spin_square(alpha, beta, col);
+            let t: Vec<f64> = s1.iter().zip(col).map(|(s, c)| s - 2.0 * c).collect();
+            let s2 = spin_square(alpha, beta, &t);
+            s2.iter()
+                .zip(&t)
+                .map(|(s, t)| (s - 6.0 * t) / 12.0)
+                .collect::<Vec<f64>>()
+        })
+        .collect()
 }

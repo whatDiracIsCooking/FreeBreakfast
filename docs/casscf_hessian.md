@@ -642,7 +642,7 @@ device bytes against the budget's charge.
 | "What a run measured" | #3112 |
 | "The dipole derivative" and "Intensities", the prototype's finite-field check | #3113 |
 | The dipole derivative's references | #3114 |
-| A field as a perturbation in `fb-mcscf` | #3115 |
+| A field as a perturbation in `fb-mcscf` | #3115, #3381 |
 | The dipole derivative and intensities in the steps, fixed weights | #3116 |
 | The same with dynamic weights | #3117 |
 

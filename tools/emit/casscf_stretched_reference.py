@@ -17,6 +17,15 @@ beside them: three parts, each its own manifest.
   fixed parameters, with its error estimate, from the committed point
   beside casscf_hessian.json, added to that manifest without touching its
   other entries (the `hessian` part runs it too).
+- `lxf_z`: each state average's root, I^F z for the three components of a
+  uniform field (docs/casscf_hessian.md, "The dipole derivative"): the SA
+  Hessian along z at fixed parameters at the integrals (h^F, 0), h^F =
+  C^T r_c C about the origin, which the energy's linearity in the
+  integrals makes the field's derivative of the SA Hessian along z; with
+  its error estimate, the step against half the step, and held against
+  the central difference in the field (+-LXF_FIELD) of the SA Hessian
+  along z at h + F r_c. Added to the manifest without touching its other
+  entries (the `hessian` part runs it too).
 - `directional`: casscf_hessian_directional.json, H2CO CAS(4,3), from other
   code: a Richardson central difference of PySCF's analytic DF gradients.
 
@@ -107,7 +116,7 @@ Arrays are '<f8' Fortran-order .npy files beside the manifest.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_stretched_reference.py \\
-        [--part gradient|hessian|lxl_z_fd|directional]
+        [--part gradient|hessian|lxl_z_fd|lxf_z|directional]
 
 Re-run it to regenerate (every part when no --part is given); the files are
 never hand-edited. A rerun agrees to threaded rounding, not byte for byte.
@@ -196,6 +205,8 @@ X_STEP = 1e-3
 INTEGRAL_STEP = 1e-4
 # I^x z's committed difference: the one coordinate (H1's y) it is along.
 LXL_Z_COORDINATE = 4
+# I^F z's check: the field's central difference step (a.u.).
+LXF_FIELD = 1e-4
 
 # Tolerances, each a little above what the run measures (the manifest's
 # `checks` has the measured values).
@@ -1269,6 +1280,91 @@ def lxl_z_difference(out: pathlib.Path, norms: numpy.ndarray) -> None:
     print(f"wrote {manifest}", flush=True)
 
 
+def lxf_z(out: pathlib.Path, norms: numpy.ndarray) -> None:
+    """Each state average's root: I^F z for the three components of a
+    uniform field, `hvp(w_SA, z)` at the integrals (h^F, 0), h^F = C^T r_c C
+    about the origin, at the committed point (`c`, `ci`, each root's z) in
+    `out`. E is linear in the integrals, so this is the field's derivative
+    of the SA Hessian along z at fixed parameters, which no difference in
+    the field needs; its error estimate is the hvp's step against half the
+    step, and it must meet the central difference in the field (+-LXF_FIELD)
+    of the SA Hessian along z at h + F r_c within that difference's
+    rounding, the hvp's over 2 LXF_FIELD. Written beside the manifest as
+    the case's `lxf_h`, the three h^F (a component on the last axis), and
+    each root's `lxf_z_{orb,ci,theta}` (the same) and its `lxf_z` record,
+    the manifest's other entries as they were."""
+    manifest = out / f"{HESSIAN_STEM}.json"
+    doc = json.loads(manifest.read_text())
+    x0 = numpy.array([coord for _, coord in WATER_STRETCHED])
+    for record in doc["cases"]:
+        case = next(c for c in HESSIAN_CASES if c["name"] == record["name"])
+        if len(case["weights"]) == 1 or case.get("only"):
+            continue
+        t0 = time.time()
+        name = case["name"]
+        geom = Geometry(case, x0)
+        model = Model(case, geom.nao, geom.mol.nelectron)
+        w_sa = numpy.diag(model.weights)
+        c = numpy.load(out / record["arrays"]["c"]) * norms[:, None]
+        v = fixture_basis(model, numpy.load(out / record["arrays"]["ci"]))
+        ref = Point(model, geom, c, v)
+        with geom.mol.with_common_orig((0.0, 0.0, 0.0)):
+            r_ao = geom.mol.intor("int1e_r")
+        r_mo = [c.T @ r @ c for r in r_ao]
+        record["arrays"]["lxf_h"] = save(
+            out, f"{HESSIAN_STEM}_{name}_lxf_h", numpy.stack(r_mo, axis=-1)
+        )
+        zero = numpy.zeros_like(ref.gm)
+        for root in record["roots"]:
+            r = root["root"]
+            parts = ("orb", "ci", "theta") if model.thetas else ("orb", "ci")
+            z = vector_in(
+                model,
+                ref,
+                {k: numpy.load(out / root["arrays"][f"z_{k}"]) for k in parts},
+            )
+            columns, estimate, field_miss = [], 0.0, 0.0
+            for h_f in r_mo:
+                hz = ref.hvp(w_sa, z, ints=(h_f, zero))
+                half = ref.hvp(w_sa, z, ints=(h_f, zero), step=LAMBDA_STEP / 2)
+                plus, minus = (
+                    ref.hvp(w_sa, z, ints=(ref.hm + s * LXF_FIELD * h_f, ref.gm))
+                    for s in (1, -1)
+                )
+                fd = (plus - minus) / (2 * LXF_FIELD)
+                cov = covector_out(model, ref, hz)
+                estimate = max(
+                    estimate,
+                    max(worst(cov[k], covector_out(model, ref, half)[k]) for k in cov),
+                )
+                field_miss = max(
+                    field_miss,
+                    max(worst(cov[k], covector_out(model, ref, fd)[k]) for k in cov),
+                )
+                columns.append(cov)
+            largest = max(numpy.abs(col[k]).max() for col in columns for k in col)
+            print(
+                f"{name} root {r}: I^F z max {largest:.3e}, step vs half step "
+                f"{estimate:.1e}, vs the field's difference {field_miss:.1e}"
+            )
+            assert estimate < 2e-11 * largest, (name, r, "I^F z's step", estimate)
+            assert field_miss < 1e-7 * largest, (name, r, "I^F z vs field", field_miss)
+            for k, val in stack(columns).items():
+                key = f"lxf_z_{k}"
+                root["arrays"][key] = save(
+                    out, f"{HESSIAN_STEM}_{name}_root{r}_{key}", val
+                )
+            root["lxf_z"] = {
+                "field_step": LXF_FIELD,
+                "error_estimate": estimate,
+                "vs_field_difference": field_miss,
+                "largest": float(largest),
+            }
+        print(f"  {name}: I^F z in {time.time() - t0:.0f} s")
+    manifest.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {manifest}", flush=True)
+
+
 def third_action(point: Point, w, z, cols: numpy.ndarray, step) -> numpy.ndarray:
     """cols^T (z . d2 g_SA / dlambda dlambda) cols: the mixed fourth-order
     difference, in (eta, e), of cols^T g(eta col_y + e z)."""
@@ -2094,7 +2190,7 @@ def write_directional(out: pathlib.Path, cases: list, step: float) -> None:
     print(f"wrote {manifest}", flush=True)
 
 
-PARTS = ("gradient", "hessian", "lxl_z_fd", "directional")
+PARTS = ("gradient", "hessian", "lxl_z_fd", "lxf_z", "directional")
 
 
 def main() -> None:
@@ -2127,6 +2223,8 @@ def main() -> None:
         write_hessian(args.out, chosen(HESSIAN_CASES), norms)
     if "hessian" in parts or "lxl_z_fd" in parts:
         lxl_z_difference(args.out, norms)
+    if "hessian" in parts or "lxf_z" in parts:
+        lxf_z(args.out, norms)
     if "directional" in parts:
         write_directional(args.out, chosen(DIRECTIONAL_CASES), args.step)
     print(f"done in {time.time() - t0:.0f} s", flush=True)
