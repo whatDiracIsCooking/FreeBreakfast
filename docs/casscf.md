@@ -545,8 +545,9 @@ over the C++ tree's, each a follow-up of #3066.
 
 AVAS, the CI's single-precision first stage, the conventional ERI, Molden,
 an FCI step, and everything past the energy: the gradient and the coupling
-(#3077) and the rest. Not done, as in the C++ tree: active–active
-rotations (RAS, GAS), frozen orbitals, root following, a preconditioned
-response CG. A state average over some components of a degenerate state
+(#3077) and the rest. The restricted active space, its active–active
+rotations among them, is [`rasscf.md`](rasscf.md)'s. Not done, as in the
+C++ tree: GAS, frozen orbitals, root following, a preconditioned response
+CG. A state average over some components of a degenerate state
 and not the others is ill-posed (the C++ tree's ¹Π of HF): average every
 component or none, which nothing detects.
