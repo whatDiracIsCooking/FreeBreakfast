@@ -155,7 +155,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 8] = [
+const EXEMPT: [(&str, &str, &str); 9] = [
     (
         "basis/src/molecule.rs",
         "the_repulsion_hessian_is_its_gradients_central_difference",
@@ -166,6 +166,12 @@ const EXEMPT: [(&str, &str, &str); 8] = [
         "jacobian_matches_the_central_difference",
         "the sech² weights' closed form at a few energies in microseconds; no step's \
          quantity is differenced (#3086)",
+    ),
+    (
+        "mcscf/gpu/tests/rotation_device.rs",
+        "central",
+        "a parameter difference at one geometry, C exp(±ε K), seconds on the water fixture; \
+         no geometry is displaced (#3106)",
     ),
     (
         "orbital_opt/gpu/src/gdm.rs",
