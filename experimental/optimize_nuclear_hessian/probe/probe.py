@@ -20,13 +20,16 @@ The rows:
 - **baseline**: the tree's lockstep PCG from U = 0, preconditioner
   `(ε_a − ε_i)⁻¹`, Fletcher-Reeves β (`recipes/gpu/src/pcg.rs`).
 - **outer**: flexible PCG on the exact operator, Polak-Ribière β, its
-  preconditioner an approximate solve with an inner operator (an `Inner`).
+  preconditioner an approximate solve with an inner operator (an `Inner`):
+  1, diagonal + exact Coulomb by Woodbury; 2, the exact operator in fp32;
+  3, the exchange kept for the Pipek-Mezey pairs at or past τ, in fp64 and
+  fp32 (#3339); 4, operator 1 preconditioning operator 2's and operator
+  3's inner solves (#3339), the latter at operator 3's leading row on gly5.
 
 An exact fp64 product is counted for every active column of every outer
 sweep and for the closing true residual's product over every column. An
-`Inner` counts its own work in the `Count` it is handed; #3339 adds its
-operators as more `Inner`s, and neither the outer loop nor the counting
-changes.
+`Inner` counts its own work in the `Count` it is handed; neither the outer
+loop nor the counting changes with the operator.
 
 How the products are computed is not what is counted. The probe forms the
 explicit `A` once (`(n_vir n_occ)²` doubles, 4.6 GB at gly5) and its fp32
@@ -37,7 +40,9 @@ n_occ²)` multiply-adds a column, fp64 or fp32 by the product's precision.
     OMP_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 uv run --group tools \\
         python experimental/optimize_nuclear_hessian/probe/probe.py
 
-It prints each row and writes `probe.json` beside itself.
+It prints each row and writes `probe.json` beside itself. `--cache DIR`
+keeps PySCF's DF Fock derivative (`make_h1`, most of gly5's run) a molecule
+there, read on the next run.
 """
 
 from __future__ import annotations
@@ -56,7 +61,7 @@ from dataclasses import dataclass, field  # noqa: E402
 
 import numpy as np  # noqa: E402
 import scipy.linalg  # noqa: E402
-from pyscf import gto, lib, scf  # noqa: E402
+from pyscf import gto, lib, lo, scf  # noqa: E402
 from pyscf.df.hessian import rhf as df_rhf_hessian  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -73,6 +78,9 @@ INNER_RELATIVE = 1e-2
 # The fp32-to-fp64 rate ratios the fp64-equivalent flops are read at:
 # A100, H100 and GH200; the RTX 3080.
 RATIOS = (2, 64)
+# Operator 3's pair thresholds: 1e-4, 1e-5 and `docs/hessian.md`'s measured
+# point for `cross_pair_threshold`, 3.2e-6.
+TAUS = (1e-4, 1e-5, 3.2e-6)
 
 
 @dataclass
@@ -88,8 +96,9 @@ class System:
     """The CPHF of one molecule: the exact operator, the right-hand sides and
     the page's counts at its sizes."""
 
-    def __init__(self, name: str, xyz: pathlib.Path):
+    def __init__(self, name: str, xyz: pathlib.Path, cache: pathlib.Path | None):
         t0 = time.perf_counter()
+        self.cache = cache
         lines = xyz.read_text().splitlines()
         symbols = {line.split()[0] for line in lines[2 : 2 + int(lines[0])]}
         mol = gto.M(
@@ -131,6 +140,7 @@ class System:
             ov[q0:q1] = np.einsum("pa,Qpq,qi->Qai", cv, block, co, optimize=True)
         del cderi
         self.b_ov = ov.reshape(self.naux, self.n)
+        self.co = co
         t_blocks = time.perf_counter() - t0
 
         t0 = time.perf_counter()
@@ -180,8 +190,17 @@ class System:
     def _rhs(self, co: np.ndarray, cv: np.ndarray) -> np.ndarray:
         """`B^x`, `n × 3 n_atom`, from PySCF's DF Fock derivative `h1ao`."""
         mol, mf = self.mol, self.mf
-        hessian = df_rhf_hessian.Hessian(mf)
-        h1ao = hessian.make_h1(mf.mo_coeff, mf.mo_occ)
+        # PySCF's DF Fock derivative in the AO basis, which no MO phase
+        # reaches: read from `--cache` when an earlier run wrote it there.
+        path = self.cache / f"{self.name}_h1ao.npy" if self.cache else None
+        if path is not None and path.exists():
+            h1ao = np.load(path)
+        else:
+            hessian = df_rhf_hessian.Hessian(mf)
+            h1ao = np.asarray(hessian.make_h1(mf.mo_coeff, mf.mo_occ))
+            if path is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                np.save(path, h1ao)
         s1a = -mol.intor("int1e_ipovlp", comp=3)
         slices = mol.aoslice_by_atom()
         columns, dms = [], []
@@ -334,6 +353,176 @@ class Fp32Exact(Inner):
         return z.astype(np.float64)
 
 
+class Localized:
+    """The occupied orbitals by Pipek-Mezey (Mulliken populations, as
+    `df_hessian`'s), once a system: the rotation `U` (`C_o U`), the fitted
+    pair norms `‖L⁻¹ (ij|P)‖` and the exchange `K_ai,bj = (ab|ij) + (aj|bi)`
+    in those orbitals, laid `[a, i, b, j]`, `n × n`, fp64. The exchange is
+    `4 (ai|bj) − A` turned by `U` on both occupied indices; Coulomb's term
+    is invariant under it."""
+
+    def __init__(self, system: System):
+        t0 = time.perf_counter()
+        nv, no = system.nv, system.no
+        pm = lo.PM(system.mol, system.co)
+        pm.pop_method = "mulliken"
+        co_loc = pm.kernel()
+        # C_o U = C_o_loc, U orthogonal.
+        self.u = system.co.T @ system.mf.get_ovlp() @ co_loc
+        cderi = np.asarray(system.mf.with_df._cderi)
+        nao = system.mol.nao
+        norms = np.zeros((no, no))
+        for q0 in range(0, system.naux, 128):
+            q1 = min(q0 + 128, system.naux)
+            block = lib.unpack_tril(cderi[q0:q1]).reshape(q1 - q0, nao, nao)
+            oo = np.einsum("pi,Qpq,qj->Qij", co_loc, block, co_loc, optimize=True)
+            norms += np.einsum("Qij,Qij->ij", oo, oo)
+        del cderi
+        self.norms = np.sqrt(norms)
+        exchange = system.b_ov.T @ system.b_ov
+        exchange *= 4.0
+        exchange -= system.a64
+        self.exchange = turn(exchange, self.u.T, nv, no)
+        del exchange
+        self.seconds = time.perf_counter() - t0
+        print(
+            f"  localized: Pipek-Mezey and the exchange turned {self.seconds:.1f} s",
+            flush=True,
+        )
+
+
+def turn(x: np.ndarray, u: np.ndarray, nv: int, no: int) -> np.ndarray:
+    """`Σ_kl u_ik x_ak,bl u_jl`: an `n × n` matrix indexed `a * n_occ + i`
+    turned by `u` on both occupied indices."""
+    n = nv * no
+    y = (x.reshape(n * nv, no) @ u.T).reshape(nv, no, n)
+    return np.matmul(u, y).reshape(n, n)
+
+
+def localized(system: System) -> Localized:
+    if not hasattr(system, "localized"):
+        system.localized = Localized(system)
+    return system.localized
+
+
+class InnerPcg(Inner):
+    """An inner operator `D + Ã` solved as operator 2: the baseline's PCG in
+    the operator's precision, a column stopped at `INNER_RELATIVE` of the
+    outer residual's norm. Its preconditioner is the diagonal, or under
+    operator 4 operator 1's Woodbury inverse in the same precision. A
+    subclass sets `matrix` (Ã, in `dtype`) and `product` (its multiply-adds
+    a column) in `build`. A Woodbury application counts its multiply-adds
+    by precision, not as an inner product-column."""
+
+    dtype = np.float32
+    woodbury = False
+
+    def build(self, system, count):
+        super().build(system, count)
+        self.gaps = system.gaps.astype(self.dtype)
+        if self.woodbury:
+            b, d = system.b_ov, system.gaps
+            core = (b / d[None, :]) @ b.T
+            core[np.diag_indices_from(core)] += 0.25
+            naux = system.naux
+            count.flops["fp64"] += naux * naux * system.n + naux**3 / 3
+            self.factor = scipy.linalg.cho_factor(core.astype(self.dtype), lower=True)
+            self.b = b.astype(self.dtype)
+
+    def precondition(self, u, count):
+        dr = u / self.gaps[:, None]
+        if not self.woodbury:
+            return dr
+        count.flops[precision(self.dtype)] += u.shape[1] * self.system.woodbury_apply
+        t = scipy.linalg.cho_solve(self.factor, self.b @ dr)
+        return (dr - (self.b.T @ t) / self.gaps[:, None]).astype(self.dtype)
+
+    def solve(self, r, columns, count):
+        key = precision(self.dtype)
+
+        def apply(u):
+            count.inner[key] += u.shape[1]
+            count.flops[key] += u.shape[1] * self.product
+            return self.gaps[:, None] * u + self.matrix @ u
+
+        tolerance = INNER_RELATIVE * np.linalg.norm(r, axis=0)
+        z, _, _ = pcg(
+            apply,
+            lambda u, _: self.precondition(u, count),
+            r,
+            tolerance,
+            False,
+            self.dtype,
+        )
+        return z.astype(np.float64)
+
+
+def precision(dtype) -> str:
+    return "fp64" if np.dtype(dtype) == np.float64 else "fp32"
+
+
+class Screened(InnerPcg):
+    """Operator 3: in Pipek-Mezey occupied orbitals, the exchange
+    `(ab|ij) + (aj|bi)` kept only for the pairs ij whose fitted pair norm
+    `‖L⁻¹ (ij|P)‖` is at or past τ, Coulomb's term whole, turned back to the
+    canonical orbitals: `Ã = A + U [(1 − kept) ∘ K_loc] Uᵀ`.
+
+    Its product a column is what the kept blocks cost: Coulomb from the
+    store, `2 n_aux n_vir n_occ`; the exchange from the kept pairs' explicit
+    `n_vir × n_vir` blocks, `n_vir²` an ordered pair; and the turn of the
+    column into the localized orbitals and back, `2 n_vir n_occ²`. The
+    blocks' build, `2 n_aux n_vir²` an unordered kept pair from the fp64
+    store, is counted once in fp64; the localization is not counted."""
+
+    def __init__(self, tau: float, dtype, woodbury: bool = False):
+        self.tau, self.dtype, self.woodbury = tau, dtype, woodbury
+        label = f"τ {tau:.1e}, {precision(dtype)}"
+        self.name = (
+            f"4: operator 1 preconditioning operator 3's inner ({label})"
+            if woodbury
+            else f"3: exchange kept for nearby pairs ({label})"
+        )
+
+    def build(self, system, count):
+        super().build(system, count)
+        loc = localized(system)
+        nv, no, n, naux = system.nv, system.no, system.n, system.naux
+        kept = loc.norms >= self.tau
+        dropped = (~kept).astype(np.float64)
+        delta = loc.exchange.reshape(nv, no, nv, no) * dropped[None, :, None, :]
+        matrix = turn(delta.reshape(n, n), loc.u, nv, no)
+        del delta
+        matrix += system.a64
+        self.matrix = matrix.astype(self.dtype, copy=False)
+        del matrix
+        ordered = int(kept.sum())
+        unordered = int(np.triu(kept).sum())
+        diagonal = int(np.diag(kept).sum())
+        self.product = 2 * naux * n + nv * nv * ordered + 2 * nv * no * no
+        count.flops["fp64"] += 2 * naux * nv * nv * unordered
+        size = np.dtype(self.dtype).itemsize
+        self.pairs = {
+            "pairs_kept": unordered,
+            "pairs": no * (no + 1) // 2,
+            "kept_bytes": size
+            * ((unordered - diagonal) * nv * nv + diagonal * nv * (nv + 1) // 2),
+            "triangle_bytes": size * n * (n + 1) // 2,
+        }
+
+
+class Fp32ExactNested(InnerPcg):
+    """Operator 4 over operator 2: the exact operator in fp32, its inner
+    solve preconditioned by operator 1's Woodbury inverse in fp32."""
+
+    name = "4: operator 1 preconditioning operator 2's inner"
+    woodbury = True
+
+    def build(self, system, count):
+        super().build(system, count)
+        self.matrix = system.a32
+        self.product = system.store_product
+
+
 def solve(system: System, inner: Inner, baseline: bool, b, tolerance):
     """One row: the outer solve over b's columns, then the closing true
     residual by one exact product over every column."""
@@ -372,11 +561,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--molecules", nargs="+", default=list(MOLECULES))
     parser.add_argument("--out", default=str(HERE / "probe.json"))
+    parser.add_argument(
+        "--cache",
+        help="a directory for PySCF's DF Fock derivative `h1ao` a molecule,"
+        " read when present, else computed and written there",
+    )
     args = parser.parse_args()
 
+    cache = pathlib.Path(args.cache) if args.cache else None
     out = {}
-    for name in args.molecules:
-        system = System(name, ROOT / "tests" / "data" / MOLECULES[name])
+    leading = None
+    # gly5 first: operator 4's operator-3 row is read off gly5's.
+    for name in sorted(args.molecules, key=lambda m: m != "gly5"):
+        system = System(name, ROOT / "tests" / "data" / MOLECULES[name], cache)
         ncoord = system.rhs.shape[1]
         sums = system.rhs.reshape(system.n, -1, 3).sum(axis=1)
         print(
@@ -398,9 +595,29 @@ def main() -> None:
         ):
             rows[key] = solve(system, Diagonal(), True, b, tol)
             print(f"  {key}: {rows[key]}", flush=True)
-        for inner in (Woodbury(), Fp32Exact()):
+        inners = [Woodbury(), Fp32Exact()]
+        inners += [Screened(t, d) for t in TAUS for d in (np.float64, np.float32)]
+        inners.append(Fp32ExactNested())
+        # Popped, so a row's operator (its matrix) is freed before the next.
+        while inners:
+            inner = inners.pop(0)
             rows[inner.name] = solve(system, inner, False, system.rhs, TOLERANCE)
+            rows[inner.name].update(getattr(inner, "pairs", {}))
             print(f"  {inner.name}: {rows[inner.name]}", flush=True)
+            del inner
+        # Operator 3 under operator 4 at operator 3's leading row by
+        # fp64-equivalent flops at ratio 2 on gly5 (the first molecule when
+        # it is run; else this molecule's own).
+        if leading is None:
+            leading = min(
+                ((t, d) for t in TAUS for d in (np.float64, np.float32)),
+                key=lambda td: rows[Screened(*td).name]["gflop_fp64_equivalent_at_2"],
+            )
+        inner = Screened(*leading, woodbury=True)
+        rows[inner.name] = solve(system, inner, False, system.rhs, TOLERANCE)
+        rows[inner.name].update(inner.pairs)
+        print(f"  {inner.name}: {rows[inner.name]}", flush=True)
+        del inner
         out[name] = {
             "nao": system.mol.nao,
             "naux": system.naux,
@@ -408,6 +625,11 @@ def main() -> None:
             "nvir": system.nv,
             "coordinates": ncoord,
             "setup_s": system.timing,
+            "localization_s": system.localized.seconds,
+            "operator_4_screened_at": {
+                "tau": leading[0],
+                "precision": precision(leading[1]),
+            },
             "rows": rows,
         }
         del system
