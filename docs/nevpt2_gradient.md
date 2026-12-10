@@ -575,8 +575,9 @@ partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
 it does, `gradient.json` holding the NEVPT2 energy and the response's
 record ("Config"). `[nevpt2]` is the response's options, held by the
 plan, and refuses with `[gradient]` the keys of "Config",
-`quasi_degenerate` naming #3330 and `frozen_core` naming #3531 until they
-land.
+`quasi_degenerate` naming #3330 until it lands. `frozen_core`'s count is
+the functional's frozen orbitals (`fb_mcscf::nevpt2::adjoint::Functional`),
+the walk's scratch charged at the correlated frame.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
@@ -652,7 +653,7 @@ keeps a factor over that.
 | Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
 | The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |
 | The extra adjoint's part of a gradient | the difference of its closed form | 1e-7 hartree/bohr | the difference's error at h = 5e-3 |
-| The single-state SC and PC gradients from the config, every component | the carried Richardson values | 1e-6 hartree/bohr | above |
+| The single-state SC and PC gradients from the config, every component, every electron and with a frozen core | the carried Richardson values; `nevpt2_gradient_frozen_core.json`'s (#3531) | 1e-6 hartree/bohr | above |
 | Each QD state's, fixed weights; dynamic weights; open shells | the carried differences; #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3337's | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |

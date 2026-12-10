@@ -25,6 +25,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
 use crate::bus::Shared;
+use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::{Space, StringSpans};
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards:
@@ -33,20 +34,23 @@ use crate::steps::selection::{Space, StringSpans};
 /// (`fb_mcscf::nevpt2::state`).
 const WALK_BYTES: usize = 1 << 30;
 
-/// The functional's shape at `space`: every orbital an AO's, no frozen
-/// core (#3531 adds it).
+/// The functional's shape at `space`: every orbital an AO's, the lowest
+/// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
+/// correlated core (`docs/nevpt2_gradient.md`, "Frozen core").
 pub(super) fn functional(shared: &Shared, space: &Space) -> Functional {
     let d = &shared.dims.eri;
     let (nc, a) = (space.n_core, space.n_act);
     let (na, nb) = space.electrons;
+    // `Nevpt2Table::check` refuses a count past the reference's core.
+    let frozen = shared.options::<Nevpt2Step>().frozen(&shared.dims).min(nc);
     Functional {
         counts: Counts {
             aux: d.n_aux,
-            core: nc,
+            core: nc - frozen,
             act: a,
             virt: d.n_ao - nc - a,
         },
-        frozen: 0,
+        frozen,
         electrons: na + nb,
     }
 }

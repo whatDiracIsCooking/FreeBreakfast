@@ -38,6 +38,7 @@ names a file's generator and its command, run from the checkout root.
 | `nevpt2/` (`<case>/<array>.npy`, `nevpt2_cases.json`, `nevpt2_df_frozen_core.json`) | `fb_mcscf::nevpt2`'s tests: N2's DF-NEVPT2 inputs (B blocks, CI, RDMs, h1eff and the external integral blocks) and answers, PySCF's SC and block2's PC per class, at CAS(4,4) to (10,10); frozen-core SC and PC on `h2o_ccpvdz` and `h2co_ccpvdz_sa2` ("`nevpt2/`" below has the layouts and gates) | `tools/emit/nevpt2_reference.py`, carried from `cpp-final:tools/emit/nevpt2_reference.py` and `nevpt2_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py` |
 | `qd_nevpt2/` (`<case>/<array>.npy`, `<case>/pair_<I>_<J>/<array>.npy`, `qd_nevpt2.json`) | `fb_mcscf::nevpt2`'s quasi-degenerate tests: per case the shared DF inputs (B blocks, h1eff, orbital energies), the signed CI vectors, every ordered pair's transition dm1, dm2, dm3, f3ca and f3ac, per class the transition norms and SC and PC couplings, and SC's and PC's H_eff, eigenvalues and eigenvectors; H₂CO SA-2 at equal and unequal weights, the skew H₂CO SA-3 at equal and at dynamic weights (β = 3), and three hydrogen cases checked by the brute force over every determinant ("`qd_nevpt2/`" below has the layouts and gates) | `tools/emit/qd_nevpt2_reference.py`, carried from `cpp-final:tools/emit/qd_nevpt2_reference.py` and `nevpt2_transition_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/qd_nevpt2_reference.py` |
 | `nevpt2_gradient/nevpt2_gradient.json` | The single-state SC- and PC-NEVPT2 gradient's tests (#3327): skew H₂O CAS(4,4) and H₂CO CAS(6,6) in cc-pVDZ, the numerical gradients of PySCF's DF SC-NEVPT2 and block2's PC-NEVPT2 total energies and of the DF-CASSCF's, each re-converged at every displaced geometry, Richardson values with error bars ("`nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_gradient.json`, written by `cpp-final:tools/emit/nevpt2_gradient_reference.py` (PySCF and block2; not ported, the data is frozen) |
+| `nevpt2_gradient/nevpt2_gradient_frozen_core.json` | The single-state SC- and PC-NEVPT2 gradient's frozen-core test (#3531): `nevpt2_gradient.json`'s skew H₂O with its O 1s frozen (`frozen_core = 1`), the same differences of the frozen-core energies ("`nevpt2_gradient/`" below) | `tools/emit/nevpt2_gradient_reference.py` (PySCF and block2; the port of the tag's generator with a frozen-core mode), `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_gradient_reference.py`, about 75 s |
 | `qd_nevpt2_gradient/<case>.json`, `qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json` | The SC- and PC-QD-NEVPT2 gradient's tests (#3330): central differences of this tree's own QD-NEVPT2 energies, every H_eff eigenstate, and of each DF-SA-CASSCF root's, along three seeded directions (every Cartesian component on two cases), Richardson values with error bars that carry the energies' noise; and the single-state cross-check against `nevpt2_gradient.json` ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_gradient/`, written by `cpp-final:tools/qd_nevpt2_gradient/` (`free-breakfast-qd-nevpt2-gradient`, C++ on a GPU; not ported, the data is frozen) |
 | `qd_nevpt2_gradient/qd_nevpt2_frozen_core.json` | The frozen-core QD-NEVPT2 gradient's case (#3330): SC- and PC-QD-NEVPT2 with the lowest SA-canonical core orbitals frozen on `qd_nevpt2/`'s `h2co_ccpvdz_sa2` and `h2co_skew_ccpvdz_sa3`, per class the diagonal couplings, H_eff, its eigenvalues and eigenvectors ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2/qd_nevpt2_frozen_core.json`, written by `cpp-final:tools/emit/qd_nevpt2_reference.py --frozen-core` (PySCF's class functions over the sliced integrals, block2's `frozen`; #3272 ported that generator without this mode) |
 | `nevpt2_hessian/{h2co_skew_sto3g,nh3_cs_sto3g,h2co_neardeg_sto3g,hcn_sto3g}.json` | The one-root SC and PC Hessian's tests (#3363, #3365): semi-numerical Hessians of PySCF's DF SC-NEVPT2, block2's PC-NEVPT2 and the DF-CASSCF energies, re-converged at every point, each element with its recorded bar; `tests/nevpt2_hessian_references.rs` reads each through `tests/common/nevpt2_hessian.rs` ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/nevpt2_hessian/`, written by `cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py` (PySCF and block2; not ported, the data is frozen) |
@@ -695,8 +696,9 @@ block, is the eigensolver's.
 
 `nevpt2_gradient.json`, the single-state NEVPT2 gradient's oracle, carried
 unedited from `cpp-final:test/gtest/data/nevpt2_gradient/` and written there
-by `cpp-final:tools/emit/nevpt2_gradient_reference.py`, which is not ported:
-the data is frozen. No reference program has a NEVPT2 nuclear gradient, so
+by `cpp-final:tools/emit/nevpt2_gradient_reference.py`: the data is frozen,
+its bytes pinned, and the port (#3531) writes only the frozen-core file
+beside it. No reference program has a NEVPT2 nuclear gradient, so
 the oracle is the numerical gradient of re-converged energies, over the
 same fitting set as the tree (`docs/nevpt2/nevpt2.tex`, "Verification").
 The bar an analytic gradient is held to is **1e-6 hartree/bohr**, not 1e-7,
@@ -746,6 +748,26 @@ within 1e-3 of 1), and PC must keep exactly `pc_kept_modes`; none missed.
 **Measured**: Richardson against the finest difference within 1.4e-7, error
 bars at most 3.5e-9, translational sums under 8.3e-9, the CASSCF's
 Richardson gradient within 2.0e-9 of PySCF's analytic one.
+
+`nevpt2_gradient_frozen_core.json` is the same schema plus `frozen_core`
+per case (the count, the lowest canonical core orbitals of the root's
+Fock, the core canonicalized whole), written by this tree's port,
+`tools/emit/nevpt2_gradient_reference.py`: `h2o_skew_ccpvdz` with its O 1s
+frozen, on the carried case's steps and fragment. Its energies are SC by
+`nevpt2_reference.py`'s `sc_classes(..., nfrozen)` and PC by its
+`block2(..., frozen=)` over `dfnevpt2`'s integrals, the modes
+`nevpt2/nevpt2_df_frozen_core.json` is written by; its provenance drops
+`threads` (the rerun agrees to threaded rounding), its `guard` keeps
+`pc_tau` alone and its `tolerances` add `error_bar` (1e-7, each error bar's
+bound). **Measured**: Richardson against the finest difference within
+6.7e-8, error bars at most 3.4e-9, translational sums under 1.0e-9, the
+CASSCF's Richardson gradient within 2.5e-9 of PySCF's analytic one and
+1.8e-9 of the carried file's; freezing the 1s moves SC's and PC's gradient
+by 7.1e-4.
+
+| Case | frozen_core | steps (bohr) | fragment |
+|---|---|---|---|
+| `h2o_skew_ccpvdz` | 1 (the O 1s) | 5e-4, 2.5e-4, 1.25e-4 | `h2o_skew_ccpvdz.toml`, `frozen_core` added by the test |
 
 Neither case is shared with `nevpt2/`, whose frozen-core water is
 `casscf_df.json`'s symmetric one: that water's two lowest canonical

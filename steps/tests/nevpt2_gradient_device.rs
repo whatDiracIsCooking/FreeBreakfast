@@ -1,8 +1,10 @@
 //! `nevpt2_response` on a card (tier 4): `[gradient]` beside `[nevpt2]`
 //! from the config on `h2o_skew_ccpvdz` (`tests/data/nevpt2_gradient/`'s
 //! fragment, `fb-mcscf`'s `nevpt2_gradient.json` case: skewed water,
-//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC; and
-//! the step's files' round trip (`docs/step_files.md`, "The round-trip
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC; the
+//! gradients against `nevpt2_gradient.json`'s Richardson values, and with
+//! the O 1s frozen against `nevpt2_gradient_frozen_core.json`'s; and the
+//! step's files' round trip (`docs/step_files.md`, "The round-trip
 //! tests").
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
@@ -106,21 +108,25 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
     }
 }
 
-/// Case `name` of `fb-mcscf`'s `nevpt2_gradient.json`, its fragment run
-/// with `[gradient]` at `contraction`: `casscf_gradient`'s total against
-/// the case's Richardson value of the contraction's energy, every
+/// Case `name` of `fb-mcscf`'s `nevpt2_gradient/<file>`, its fragment run
+/// with `[gradient]` at `contraction` and `[nevpt2] frozen_core` at the
+/// case's `frozen_core` (0 where it has none): `casscf_gradient`'s total
+/// against the case's Richardson value of the contraction's energy, every
 /// component at [`GRADIENT_BAR`], and its sum over atoms at
-/// [`TRANSLATION_BAR`].
+/// [`TRANSLATION_BAR`]. With a frozen core, z^c's frozen–correlated block
+/// is not zero: the pairs past the frozen orbitals are divided too.
 // FULL CHAIN: the cases' geometries have no committed run directory, and
 // the CASSCF they read is the gradient's reference, which none holds.
-fn reaches_the_richardson_values(name: &str, contraction: &str) {
+fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json");
+        .join("../mcscf/gpu/tests/data/nevpt2_gradient")
+        .join(file);
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let case = (json["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
         .expect("the case");
+    let frozen = case["frozen_core"].as_u64().unwrap_or(0);
     let want: Vec<f64> = (case["gradients"][contraction]["richardson"]
         .as_array()
         .unwrap())
@@ -129,9 +135,19 @@ fn reaches_the_richardson_values(name: &str, contraction: &str) {
     .collect();
     let dir = common::data("nevpt2_gradient");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
-    let text = format!("{text}contraction = \"{contraction}\"\n[gradient]\n");
+    // With a frozen core, `nevpt2_response` writes z^c for the check below.
+    let write = if frozen > 0 {
+        "[nevpt2_response]\nwrite = true\n"
+    } else {
+        ""
+    };
+    let text = format!(
+        "{text}contraction = \"{contraction}\"\nfrozen_core = {frozen}\n[gradient]\n{write}"
+    );
     let mut config = Config::parse(&text, &dir).unwrap();
-    config.output = None;
+    let output = (frozen > 0)
+        .then(|| common::fresh_output(&format!("nevpt2_gradient_frozen_{contraction}")));
+    config.output.clone_from(&output);
     let ran = run(config, Backing::Real).expect("the gradient's run");
     let got = ran.plan.output(CasscfGradientStep).total().to_vec();
     assert_eq!(got.len(), want.len(), "{name}: an atom's three components");
@@ -165,6 +181,20 @@ fn reaches_the_richardson_values(name: &str, contraction: &str) {
             "{name} {contraction}: axis {axis} sums to {sum:e}"
         );
     }
+    if let Some(output) = output {
+        let zc = fb_io::npy::read_npy(&output.join("nevpt2_inactive.npy")).unwrap();
+        let (n, nf) = (zc.shape[0], usize::try_from(frozen).unwrap());
+        let ncore = case["ncore"].as_u64().unwrap();
+        let block = (0..nf)
+            .flat_map(|i| (nf..usize::try_from(ncore).unwrap()).map(move |j| (i, j)))
+            .map(|(i, j)| zc.data[i + j * n].abs())
+            .fold(0.0, f64::max);
+        println!("{name} {contraction}: z^c's frozen–correlated block reaches {block:.3e}");
+        assert!(
+            block > 0.0,
+            "{name} {contraction}: z^c skips the frozen pairs"
+        );
+    }
 }
 
 /// Skewed water's SC and PC gradients.
@@ -172,7 +202,7 @@ fn reaches_the_richardson_values(name: &str, contraction: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_are_the_richardson_values() {
     for contraction in ["sc", "pc"] {
-        reaches_the_richardson_values("h2o_skew_ccpvdz", contraction);
+        reaches_the_richardson_values("nevpt2_gradient.json", "h2o_skew_ccpvdz", contraction);
     }
 }
 
@@ -181,7 +211,22 @@ fn water_sc_and_pc_gradients_are_the_richardson_values() {
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
     for contraction in ["sc", "pc"] {
-        reaches_the_richardson_values("h2co_ccpvdz", contraction);
+        reaches_the_richardson_values("nevpt2_gradient.json", "h2co_ccpvdz", contraction);
+    }
+}
+
+/// Skewed water's SC and PC gradients with its O 1s frozen (`frozen_core
+/// = 1`, what `true` resolves to), against
+/// `nevpt2_gradient_frozen_core.json`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values(
+            "nevpt2_gradient_frozen_core.json",
+            "h2o_skew_ccpvdz",
+            contraction,
+        );
     }
 }
 

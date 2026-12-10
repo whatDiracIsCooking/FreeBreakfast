@@ -162,11 +162,16 @@ const TAG: &str = "cpp-final:";
 /// semi-numerical ladders, differences of re-converged gradients. No test case writes them, so the scan
 /// above does not see them; this list does. The data README beside them
 /// names each generator, and a pytest guard holds each file to its schema
-/// and its pinned bytes.
-const CARRIED: [(&str, &str); 28] = [
+/// and its pinned bytes. A generator ported into the tree since writes a
+/// file of its own beside them, listed with the port's path (#3531).
+const CARRIED: [(&str, &str); 29] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient_frozen_core.json",
+        "tools/emit/nevpt2_gradient_reference.py",
     ),
     (
         "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2.json",
@@ -279,7 +284,8 @@ const CARRIED: [(&str, &str); 28] = [
 ];
 
 /// What is wrong with `carried` under `root`: a listed file that is not
-/// there, a generator not cited at [`TAG`] or not named by the data README
+/// there, a generator neither cited at [`TAG`] nor a file in the tree, or
+/// not named by the data README
 /// of the file's crate (`<crate>/tests/data/README.md`), and a `.json`
 /// beside a listed file that the list does not hold.
 fn carried_problems(root: &Path, carried: &[(&str, &str)]) -> Vec<String> {
@@ -292,9 +298,9 @@ fn carried_problems(root: &Path, carried: &[(&str, &str)]) -> Vec<String> {
             out.push(format!("{path}: listed as carried, but not there"));
             continue;
         }
-        if !generator.starts_with(TAG) {
+        if !generator.starts_with(TAG) && !root.join(generator).is_file() {
             out.push(format!(
-                "{path}: its generator `{generator}` is not cited at {TAG}"
+                "{path}: its generator `{generator}` is not cited at {TAG} nor a file in the tree"
             ));
         }
         let data = path

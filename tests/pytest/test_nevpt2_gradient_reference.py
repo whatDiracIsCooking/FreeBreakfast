@@ -8,8 +8,14 @@ the one the Rust energy computes; each file to
 doc_check/tests/fd_references.rs's list of carried references; each
 gradient case's config fragment under steps/tests/data/nevpt2_gradient/ to
 its geometry, basis, space and weights; and each Hessian to its own ladder
-and bars, and each case to its row in the data README. The standard library
-alone.
+and bars, and each case to its row in the data README.
+
+And nevpt2_gradient/nevpt2_gradient_frozen_core.json (#3531), the one file
+this tree generates there, by its port tools/emit/nevpt2_gradient_reference.py:
+held to its schema, case list and error bars, its CASSCF gradient to the
+carried file's of the same case, and its README row (fast, the standard
+library alone); and the generator rerun against it (slow, the `tools`
+group).
 """
 
 from __future__ import annotations
@@ -18,6 +24,8 @@ import hashlib
 import json
 import re
 import struct
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -32,6 +40,18 @@ QD_ENERGY = DATA / "qd_nevpt2"
 FRAGMENTS = ROOT / "steps" / "tests" / "data" / "nevpt2_gradient"
 FD_REFERENCES = ROOT / "doc_check" / "tests" / "fd_references.rs"
 DATA_README = DATA / "README.md"
+
+# The file the port writes, by its path under DATA, and the port.
+GENERATED = "nevpt2_gradient/nevpt2_gradient_frozen_core.json"
+EMIT = ROOT / "tools" / "emit" / "nevpt2_gradient_reference.py"
+# Its frozen-core cases: name -> the frozen count, the O 1s (`true`'s).
+FROZEN_CASES = {"h2o_skew_ccpvdz": 1}
+# The carried file's CASSCF gradient against the port's of the same case:
+# the same functional differenced on the same ladder, rounding apart.
+SAME_CASSCF = 1e-8
+# A rerun against the committed file: threaded BLAS sums in another order,
+# energies ~1e-12 apart over a step of 1.25e-4.
+RERUN = 1e-8
 
 # The carried bytes, `cpp-final`'s, by their SHA-256's first 64 bits. A
 # change to any is a regeneration this tree cannot do: the generators are
@@ -187,7 +207,7 @@ def test_the_carried_files_are_the_tags_bytes():
         for p in d.iterdir()
         if p.is_file()
     }
-    assert found == set(SHA256)
+    assert found == set(SHA256) | {GENERATED}
     for name, digest in SHA256.items():
         assert hashlib.sha256((DATA / name).read_bytes()).hexdigest()[:16] == digest, (
             name
@@ -203,6 +223,10 @@ def test_fd_references_lists_each_file_with_its_generator():
         re.findall(r'"mcscf/gpu/tests/data/([^"]+)",\s*"(cpp-final:[^"]+)"', block)
     )
     assert set(listed) == set(SHA256)
+    generated = (
+        f'"mcscf/gpu/tests/data/{GENERATED}",\n        "{EMIT.relative_to(ROOT)}",'
+    )
+    assert generated in block
     assert listed["nevpt2_gradient/nevpt2_gradient.json"].endswith(
         "nevpt2_gradient_reference.py"
     )
@@ -263,6 +287,70 @@ def test_the_single_state_file():
         assert len(case["displaced"]) == 3 * n
         for family in ("casscf", "sc", "pc"):
             check_family(case["gradients"][family], len(case["steps"]), n)
+
+
+def test_frozen_core_reference_holds_its_bars():
+    """The port's file: the carried file's schema and `frozen_core`, its
+    case list, every family's error bars and Richardson values, its sums
+    over atoms, its geometry and CASSCF gradient the carried case's, and
+    its README row."""
+    doc = load(GENERATED)
+    carried = {
+        c["name"]: c for c in load("nevpt2_gradient/nevpt2_gradient.json")["cases"]
+    }
+    assert "nevpt2_gradient_reference.py" in doc["provenance"]["command"]
+    assert doc["tolerances"]["error_bar"] <= ERROR_BAR
+    assert {c["name"]: c["frozen_core"] for c in doc["cases"]} == FROZEN_CASES
+    for case in doc["cases"]:
+        name, n = case["name"], len(case["atoms"])
+        old = carried[name]
+        assert set(case) == set(old) | {"frozen_core"}, name
+        assert coords(case["atoms"]) == coords(old["atoms"])
+        for key in ("basis", "ncore", "ncas", "nelecas", "active", "steps"):
+            assert case[key] == old[key], key
+        assert 0 < case["frozen_core"] < case["ncore"]
+        assert [c["name"] for c in case["classes"]] == [
+            "Sr", "Si", "Sijrs", "Sijr", "Srsi", "Srs", "Sij", "Sir",
+        ]  # fmt: skip
+        for scheme in ("sc", "pc"):
+            total = case["energies"]["casscf"] + case["e_corr"][scheme]
+            assert abs(total - case["energies"][scheme]) < 1e-10
+        assert len(case["displaced"]) == 3 * n
+        for family in ("casscf", "sc", "pc"):
+            entry = case["gradients"][family]
+            check_family(entry, len(case["steps"]), n)
+            for axis in range(3):
+                total = sum(row[axis] for row in entry["richardson"])
+                assert abs(total) < doc["tolerances"]["translation"], (family, axis)
+        assert (
+            miss(
+                flat(case["gradients"]["casscf"]["richardson"]),
+                flat(old["gradients"]["casscf"]["richardson"]),
+            )
+            < SAME_CASSCF
+        )
+    text = DATA_README.read_text()
+    section = text[text.index("## `nevpt2_gradient/`") :]
+    section = section[: section.find("\n## ", 1)]
+    assert "`nevpt2_gradient_frozen_core.json`" in section
+    assert f"`{EMIT.relative_to(ROOT)}`" in section
+
+
+@pytest.mark.slow
+def test_the_generator_reproduces_the_frozen_core_reference(tmp_path):
+    """The port rerun (about a minute and a half) against the committed
+    file: every Richardson value and the reference energies."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    pytest.importorskip("pyblock2", reason="needs the `tools` dependency group")
+    out = tmp_path / "frozen_core.json"
+    subprocess.run([sys.executable, str(EMIT), "--out", str(out)], check=True, cwd=ROOT)
+    new = {c["name"]: c for c in json.loads(out.read_text())["cases"]}
+    for old in load(GENERATED)["cases"]:
+        case = new[old["name"]]
+        for family in ("casscf", "sc", "pc"):
+            got = flat(case["gradients"][family]["richardson"])
+            assert miss(got, flat(old["gradients"][family]["richardson"])) < RERUN
+            assert abs(case["energies"][family] - old["energies"][family]) < RERUN
 
 
 @pytest.mark.parametrize("name", [*QD_CASES, CROSS_CHECK])
