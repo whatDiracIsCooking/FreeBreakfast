@@ -90,6 +90,12 @@ E_xy = Σ D^AO h^xy + V_nn^xy                                  one-electron and 
   gradient's `n_occ × n_occ` slab state-specific and the widened
   `n_occ × n_mo` slab with z_o folded in at a state average, its partner
   T (T^w), its scale −1, its pairs the gradient's two (four with z_o).
+  At a state average the pass is `hessian_explicit::Tenants::rotated`'s
+  two, the widened store's columns cut at n_occ, root I's and z's
+  densities its base: their store in the occupied columns, their pairs
+  merged into the first pass's two and their J and core-exchange sides a
+  second pair of `HessianInto::cross` in the first pass, so the one pass
+  is those two and no other.
 - **The cross term**, r^x = L⁻¹ (T^x − M^x c), [`hessian.md`](hessian.md)'s
   whole-response gauge, in three pieces at a root's densities, n_occ
   pairs a side:

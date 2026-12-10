@@ -12,7 +12,8 @@
 //! C exp(ε K), C exp(−ε K) and C with K = root 0's `z_orb`,
 //! `hessian_explicit`'s at C exp(±h K) and C exp(±2 h K), then the rotated
 //! calls at C; and for every root `sa_terms`' z_o pieces at its own z and
-//! z_c's transition densities, folded into E_xy beside the averaged ones.
+//! z_c's transition densities, then z_o's again with root's and z's
+//! densities folded into its explicit pass.
 //!
 //! - **Each rotated piece against the difference** of the unrotated one,
 //!   within 1e-7 of its largest element. F^\[x\] and `exy`'s take the
@@ -42,12 +43,21 @@
 //!   less E_xy at the averaged alone. E_xy is affine in (γ, Γ, F^\[x\]) at
 //!   a fixed core, so the difference is the transition densities' E_xy
 //!   exactly, the core's part counted once and cancelling; `z_c` forms
-//!   them by polarization at `c_r ± dc_r`, no difference quotient.
+//!   them by polarization at `c_r ± dc_r`, no difference quotient. As the
+//!   step takes it: `z_c` first, then `z_o` with the base `(γ̄ + γ_T,
+//!   Γ̄ + Γ_T)`, its explicit pieces the one pass at those densities and
+//!   along K, its connection pieces beside `exy`'s at them.
+//! - **The folded explicit pass against its parts**, every root: `z_o`'s
+//!   explicit pieces with the base against `build`'s at the base plus
+//!   `z_o`'s without it, within 1e-10 of each piece's largest element. Both
+//!   sides contract the same integrals and differ only in the order of the
+//!   sums, so the bar is rounding.
 //!
 //! Measured on the RTX 3080 (CUDA): `hessian_explicit`'s pieces within
 //! 5.3e-9 of the largest element (`three_center`), `exy`'s `weight` 4.6e-8
-//! and the rest under 1e-8; `exy_z` within 7.5e-11 of a largest 2.0e-2,
-//! its z_o part as large as the whole; 16 s.
+//! and the rest under 1e-8; the folded pieces within 1.5e-12 of their
+//! largest (`three_center`), the rest under 5e-13; `exy_z` within 4.0e-11
+//! of a largest 2.0e-2, its z_o part as large as the whole; 10 s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -99,6 +109,10 @@ const BAR: f64 = 1e-7;
 /// L_xy's z part against the fixture's `exy_z`, hartree/bohr²
 /// (`df_sacasscf_hessian_gpu.cpp`'s bar).
 const EXY_Z_BAR: f64 = 1e-7;
+/// The explicit pass with a base folded in against `build` at the base
+/// plus the rotation alone, of each piece's largest element: the same
+/// integrals summed in another order, so rounding.
+const FOLD_BAR: f64 = 1e-10;
 /// The difference's step along K.
 const EPSILON: f64 = 1e-4;
 /// The explicit pieces' five-point step along K: their pass's accumulation
@@ -343,10 +357,12 @@ struct Got {
 }
 
 /// One root's L_xy z part by piece: `(exy, hessian_explicit)` rotated by
-/// its K, and at c + dc and c − dc.
+/// its K, and at c + dc and c − dc; and rotated with c + dc's densities
+/// folded into the explicit pass.
 struct ZParts {
     o: (Pieces, Explicit),
     c: [(Pieces, Explicit); 2],
+    folded: (Pieces, Explicit),
 }
 
 struct Probe {
@@ -398,8 +414,7 @@ impl Step<Run> for ProbeS {
             EriManager::active_space_least(&s.dims, (m, a), RING),
             derivative::least(&s.dims, &s.aux, (m, nc, a)),
             exy::least(&s.dims, m),
-            hessian_explicit::least(&s.dims, &s.aux, (nc, a), 1),
-            gradient::lagrangian_least(&s.dims, &s.aux, (nc + a, m), 1),
+            hessian_explicit::rotated_least(&s.dims, &s.aux, (m, nc, a), 1),
         ];
         let most = calls
             .into_iter()
@@ -524,9 +539,6 @@ impl Step<Run> for ProbeS {
         staging = upload(held, &s.h, &mut out.h, staging)?;
         let pieces = || -> Pieces {
             [n3 * n3, n3 * n3, n3 * n3, n * n, n * n].map(|len| vec![f64::NAN; len])
-        };
-        let explicit_empty = || -> Explicit {
-            [n3 * n3, n3 * n3, n3 * n3, n3 * n3, q * q].map(|len| vec![f64::NAN; len])
         };
         for (index, case) in s.cases.iter().enumerate() {
             let nroots = case.weights.len();
@@ -707,38 +719,9 @@ impl Step<Run> for ProbeS {
                         )?,
                     );
                     for root in &case.roots {
-                        let mut o = (pieces(), explicit_empty());
-                        {
-                            let [second, fock, twice, density, weight] = &mut o.0;
-                            let [three_center, cross_coulomb, cross_exchange, cross_active, w] =
-                                &mut o.1;
-                            terms.z_o(
-                                manager,
-                                (&s.dims, (&s.basis, &s.aux)),
-                                held,
-                                (&mut tenants, &mut connection, &mut explicit),
-                                (&sx, &hx),
-                                fit,
-                                &point,
-                                &root.z,
-                                (
-                                    Connection {
-                                        second,
-                                        fock,
-                                        twice,
-                                        density,
-                                        weight,
-                                    },
-                                    hessian_explicit::Pieces {
-                                        three_center,
-                                        cross_coulomb,
-                                        cross_exchange,
-                                        cross_active,
-                                        w,
-                                    },
-                                ),
-                            )?;
-                        }
+                        // z_c's transition RDMs first, as the step takes
+                        // them, then z_o alone and with root's and z's
+                        // densities folded in.
                         let mut g_t = vec![f64::NAN; a * a];
                         let mut g2_t = vec![f64::NAN; a.pow(4)];
                         let mut f_t = vec![f64::NAN; n3 * m * m];
@@ -787,9 +770,23 @@ impl Step<Run> for ProbeS {
                                 None,
                             )?,
                         );
+                        let mut z_o = |base| {
+                            z_o_pieces(
+                                &mut terms,
+                                (manager, s),
+                                held,
+                                (&mut tenants, &mut connection, &mut explicit),
+                                (&sx, &hx, fit),
+                                (&point, &root.z),
+                                base,
+                            )
+                        };
+                        let o = z_o(None)?;
+                        let one = z_o(Some((&g[..], &g2[..])))?;
                         z.push(ZParts {
                             o,
                             c: [folded, base.clone()],
+                            folded: one,
                         });
                     }
                     // The explicit pieces at the five-point stencil's C.
@@ -876,6 +873,7 @@ fn explicit_pieces(
                 (c, m),
                 (nc, a),
                 (gamma, gamma2),
+                None,
                 fit,
                 kappa,
                 (&mut store, &mut partner),
@@ -884,6 +882,65 @@ fn explicit_pieces(
         }
     }
     Ok(got)
+}
+
+/// `sa_terms`' z_o pieces at `point` and z, with `base` folded into the
+/// explicit pass or not.
+#[allow(
+    clippy::type_complexity,
+    reason = "the four tenants, the integrals and the fit, the point and z, the base"
+)]
+fn z_o_pieces(
+    terms: &mut sa_terms::Tenants<'_>,
+    (manager, s): (&EriManager, &Shared),
+    held: &mut Held<'_>,
+    (walk, connection, explicit): (
+        &mut derivative::Tenants<'_>,
+        &mut exy::Tenants<'_>,
+        &mut hessian_explicit::Tenants<'_>,
+    ),
+    (sx, hx, fit): (&[f64], &[f64], (Part<'_, f64>, Part<'_, f64>)),
+    (point, z): (&Point<'_>, &[f64]),
+    base: Option<(&[f64], &[f64])>,
+) -> Result<(Pieces, Explicit)> {
+    let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+    let n3 = 3 * s.molecule.natoms() as usize;
+    let mut connection_got: Pieces =
+        [n3 * n3, n3 * n3, n3 * n3, n * n, n * n].map(|l| vec![f64::NAN; l]);
+    let mut explicit_got: Explicit =
+        [n3 * n3, n3 * n3, n3 * n3, n3 * n3, q * q].map(|l| vec![f64::NAN; l]);
+    {
+        let [second, fock, twice, density, weight] = &mut connection_got;
+        let [three_center, cross_coulomb, cross_exchange, cross_active, w] = &mut explicit_got;
+        terms.z_o(
+            manager,
+            (&s.dims, (&s.basis, &s.aux)),
+            held,
+            (walk, connection, explicit),
+            (sx, hx),
+            fit,
+            point,
+            z,
+            base,
+            (
+                Connection {
+                    second,
+                    fock,
+                    twice,
+                    density,
+                    weight,
+                },
+                hessian_explicit::Pieces {
+                    three_center,
+                    cross_coulomb,
+                    cross_exchange,
+                    cross_active,
+                    w,
+                },
+            ),
+        )?;
+    }
+    Ok((connection_got, explicit_got))
 }
 
 /// `exy`'s five pieces at C, the RDMs `(γ, Γ)` with the core's own part
@@ -1150,8 +1207,8 @@ fn five_point([plus, minus, plus2, minus2]: [&[f64]; 4]) -> Vec<f64> {
         .collect()
 }
 
-/// `got` against `want` within [`BAR`] of `got`'s largest element.
-fn check(what: &str, got: &[f64], want: &[f64]) {
+/// `got` against `want` within `bar` of `got`'s largest element.
+fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
     assert_eq!(got.len(), want.len(), "{what}'s lengths");
     let largest = got.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
     let gap = got
@@ -1159,11 +1216,11 @@ fn check(what: &str, got: &[f64], want: &[f64]) {
         .zip(want)
         .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
     println!(
-        "{what}: {gap:.2e} of max {largest:.4e}, {:.2e} relative (bar {BAR:.0e})",
+        "{what}: {gap:.2e} of max {largest:.4e}, {:.2e} relative (bar {bar:.0e})",
         gap / largest
     );
     assert!(
-        largest > 0.0 && gap <= BAR * largest,
+        largest > 0.0 && gap <= bar * largest,
         "{what} is off by {gap:e} of {largest:e}"
     );
 }
@@ -1190,7 +1247,12 @@ fn the_rotations_are_their_central_differences() {
                 }
             }
         }
-        check(&format!("{name} fock_rotated"), &got.fock_rotated, &want);
+        check(
+            &format!("{name} fock_rotated"),
+            &got.fock_rotated,
+            &want,
+            BAR,
+        );
         let [plus, minus, _] = &got.pieces;
         for (((key, rotated), plus), minus) in ["second", "fock", "twice", "density", "weight"]
             .iter()
@@ -1198,7 +1260,12 @@ fn the_rotations_are_their_central_differences() {
             .zip(plus)
             .zip(minus)
         {
-            check(&format!("{name} exy {key}"), rotated, &central(plus, minus));
+            check(
+                &format!("{name} exy {key}"),
+                rotated,
+                &central(plus, minus),
+                BAR,
+            );
         }
         for ((key, rotated), at) in [
             "three_center",
@@ -1216,17 +1283,46 @@ fn the_rotations_are_their_central_differences() {
                 &format!("{name} hessian_explicit {key}"),
                 rotated,
                 &five_point([&p1[at], &m1[at], &p2[at], &m2[at]]),
+                BAR,
             );
         }
-        // L_xy's z part: z_o's rotated pieces and half the difference of
-        // E_xy at c + dc and c − dc, against the fixture's `exy_z`.
+        // L_xy's z part as the step takes it: z_o's connection pieces, the
+        // connection at the averaged and transition densities and the one
+        // explicit pass with them folded into z_o's, less E_xy at the
+        // averaged, against the fixture's `exy_z`. The folded pass's pieces
+        // first, against `build` at those densities plus z_o's alone.
         for (r, (root, parts)) in case.roots.iter().zip(&got.z).enumerate() {
+            let [plus, base] = &parts.c;
+            for ((key, folded), at) in [
+                "three_center",
+                "cross_coulomb",
+                "cross_exchange",
+                "cross_active",
+                "w",
+            ]
+            .iter()
+            .zip(&parts.folded.1)
+            .zip(0..)
+            {
+                let want: Vec<f64> = (parts.o.1[at].iter().zip(&plus.1[at]))
+                    .map(|(x, y)| x + y)
+                    .collect();
+                check(
+                    &format!("{name} root {r} folded {key}"),
+                    folded,
+                    &want,
+                    FOLD_BAR,
+                );
+            }
+            let connection: Pieces = std::array::from_fn(|at| {
+                (parts.folded.0[at].iter().zip(&plus.0[at]))
+                    .map(|(x, y)| x + y)
+                    .collect()
+            });
+            let step = assembled(s, &(connection, parts.folded.1.clone()));
             let z_o = assembled(s, &parts.o);
-            let [plus, minus] = &parts.c;
-            let (plus, minus) = (assembled(s, plus), assembled(s, minus));
-            let z: Vec<f64> = (0..z_o.len())
-                .map(|i| z_o[i] + plus[i] - minus[i])
-                .collect();
+            let minus = assembled(s, base);
+            let z: Vec<f64> = (0..step.len()).map(|i| step[i] - minus[i]).collect();
             let gap = z
                 .iter()
                 .zip(&root.exy_z)

@@ -44,14 +44,17 @@
 //!
 //! **The rotation**, [`Tenants::rotated`]: the same five pieces'
 //! derivative along C → C (1 + ε K) at fixed MO-basis RDMs, L_xy's z_o
-//! part (`docs/casscf_hessian.md`, "The state-averaged Hessian").
+//! part (`docs/casscf_hessian.md`, "The state-averaged Hessian"), with
+//! [`Tenants::build`]'s at a base functional folded into its two passes:
+//! a state-averaged root's one explicit pass, root I's and z's densities
+//! with z_o.
 //!
 //! | C++ (`cpp-final:src/hessian/df_casscf_two_electron.cpp`) | Rust |
 //! |---|---|
 //! | `df_casscf_two_electron` at one root's RDMs | [`Tenants::build`], at any (γ, Γ, ω), as often as a body calls it |
 //! | its J, K and active cross pieces, an occupied atom block a walk | [`HessianInto::cross`]'s two sides, and the active block's Gram matrix |
 //! | `df_casscf_two_electron_footprint` | [`Spans`], [`least`] |
-//! | its `rotation` K, the product rule over `[C_o \| C̃_o]` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`] |
+//! | its `rotation` K, the product rule over `[C_o \| C̃_o]` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`], [`rotated_least`] |
 
 use std::ops::Range;
 
@@ -112,6 +115,56 @@ pub fn least(
         cross(o, 1),
         cross(n_core, SIDES),
         EriManager::transform_derivative_least(dims, aux, (n_act, n_act)),
+    ]
+    .into_iter()
+    .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
+}
+
+/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::rotated`]'s
+/// manager calls take at their least, at `n_mo` orbitals, `n_core` core and
+/// `n_act` active over `n_gpus` GPUs: [`least`]'s, the Lagrangian
+/// gradient's at `(n_occ, n_mo)` ([`gradient::lagrangian_least`]: the
+/// transform of C by C_occ and the passes over the widened store), and the
+/// first pass's with a base, two pairs of cross sides
+/// ([`EriManager::hessian_two_pairs_least`], at the explicit store's
+/// `n_occ` and at two sides of `n_core`). What the `eri` step makes the
+/// buffer at for a plan that calls it.
+///
+/// ```
+/// use fb_integrals::df_eri::EriDims;
+/// use fb_mcscf::hessian_explicit::{least, rotated_least};
+///
+/// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+/// let place = |stamp: fb_basis::BasisStamp| {
+///     stamp.primitive_normalized().place(&molecule).unwrap()
+/// };
+/// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+/// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+/// let dims = EriDims::count(&basis, Some(&aux));
+/// // Oxygen's one core and four active orbitals of 14.
+/// assert!(rotated_least(&dims, &aux, (14, 1, 4), 1).0 > least(&dims, &aux, (1, 4), 1).0);
+/// ```
+#[must_use]
+pub fn rotated_least(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_mo, n_core, n_act): (usize, usize, usize),
+    n_gpus: usize,
+) -> (usize, usize) {
+    let o = n_core + n_act;
+    let reach = EriManager::derivatives_reach(dims).is_ok();
+    let cross = |n_left, columns| {
+        if reach && n_left > 0 && n_core > 0 {
+            EriManager::hessian_two_pairs_least(dims, aux, n_left, columns)
+        } else {
+            (0, 0)
+        }
+    };
+    [
+        least(dims, aux, (n_core, n_act), n_gpus),
+        gradient::lagrangian_least(dims, aux, (o, n_mo), n_gpus),
+        cross(o, 1),
+        cross(n_core, SIDES),
     ]
     .into_iter()
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
@@ -227,9 +280,12 @@ struct RotationSpans {
     d_core: Span<f64>,
     d_act: Span<f64>,
     d_side: Span<f64>,
+    d_base: Span<f64>,
+    right_base: Span<f64>,
     c_x: Span<f64>,
     blocks: Span<f64>,
     h_kappa: Span<f64>,
+    h_base_sides: [Span<f64>; SIDES],
     h_tmp: Span<f64>,
     h_zero: Span<f64>,
     h_vectors: Span<f64>,
@@ -244,9 +300,13 @@ struct Rotation<'a> {
     d_core: DeviceScratch<'a, f64>,
     d_act: DeviceScratch<'a, f64>,
     d_side: DeviceScratch<'a, f64>,
+    d_base: DeviceScratch<'a, f64>,
+    right_base: DeviceScratch<'a, f64>,
     c_x: DeviceScratch<'a, f64>,
     blocks: DeviceScratch<'a, f64>,
     h_kappa: Option<PinnedScratch<'a, f64>>,
+    h_base_side: Option<PinnedScratch<'a, f64>>,
+    h_base_partner_side: Option<PinnedScratch<'a, f64>>,
     h_tmp: PinnedScratch<'a, f64>,
     h_zero: PinnedScratch<'a, f64>,
     h_vectors: PinnedScratch<'a, f64>,
@@ -323,12 +383,16 @@ impl Spans {
     /// These spans with [`Tenants::rotated`]'s own laid out past them on
     /// gpu0: on the device C̃_occ = C K_occ and C_occ ± C̃_occ (`n_ao
     /// n_occ` each), the rotated densities D_cL, D_aL and the first
-    /// Coulomb side's `D_cL + 2 D_aL` (`n_ao²` each), the rotated active
-    /// pairs fitted (`n_aux n_act²`) and their r-gauge block of every
-    /// coordinate (`3 n_atom n_aux n_act²`); pinned K's host end
-    /// (`n_mo²`), the store's work (`n_aux n_occ²`), the functional's zero
-    /// RDMs, eight fitted vectors and the second pass's three pieces.
-    /// [`Tenants::build`] is the same in either.
+    /// Coulomb side's `D_cL + 2 D_aL` (`n_ao²` each), the base's D_b and
+    /// then its first Coulomb side `D_c + 2 D_b` (`n_ao²`) and C_occ G_b
+    /// (`n_ao n_occ`), the rotated active pairs fitted (`n_aux n_act²`)
+    /// and their r-gauge block of every coordinate (`3 n_atom n_aux
+    /// n_act²`); pinned K's host end (`n_mo²`), the base's two exchange
+    /// slabs (`n_aux n_core n_occ` each), the store's work (`n_aux
+    /// n_occ²`), the functional's zero RDMs, ten fitted vectors and the
+    /// second pass's three pieces. The base's `C_act γ_b`, γ_b and Γ_b
+    /// take the tenants of [`Spans::new`] that hold `C_act γ̄`, γ̄ and Γ̄
+    /// once those are spent. [`Tenants::build`] is the same in either.
     #[must_use]
     pub fn with_rotation(mut self) -> Spans {
         let Shape {
@@ -351,12 +415,15 @@ impl Spans {
             d_core: device.span(n * n),
             d_act: device.span(n * n),
             d_side: device.span(n * n),
+            d_base: device.span(n * n),
+            right_base: device.span(n * o),
             c_x: device.span(blk),
             blocks: device.span(n3 * blk),
             h_kappa: pinned.span(m * m),
+            h_base_sides: std::array::from_fn(|_| pinned.span(q * nc * o)),
             h_tmp: pinned.span(q * o * o),
             h_zero: pinned.span(a * a + a.pow(4)),
-            h_vectors: pinned.span(8 * q),
+            h_vectors: pinned.span(10 * q),
             h_minus: pinned.span(3 * n3 * n3),
         });
         self.gpu0 = (device.bytes(), pinned.bytes());
@@ -417,20 +484,27 @@ impl Spans {
             fit: ResidentScratch::new(scratch, (0, 0)),
             pass: ResidentScratch::new(scratch, self.hessian_past),
             records: ResidentScratch::new(scratch, self.records_past),
-            rotation: self.rotation.map(|r| Rotation {
-                c_tilde: dev(r.c_tilde),
-                plus: dev(r.plus),
-                minus: dev(r.minus),
-                d_core: dev(r.d_core),
-                d_act: dev(r.d_act),
-                d_side: dev(r.d_side),
-                c_x: dev(r.c_x),
-                blocks: dev(r.blocks),
-                h_kappa: pin(r.h_kappa),
-                h_tmp: scratch.pinned(GPU0, r.h_tmp),
-                h_zero: scratch.pinned(GPU0, r.h_zero),
-                h_vectors: scratch.pinned(GPU0, r.h_vectors),
-                h_minus: scratch.pinned(GPU0, r.h_minus),
+            rotation: self.rotation.map(|r| {
+                let [base_side, base_partner_side] = r.h_base_sides;
+                Rotation {
+                    c_tilde: dev(r.c_tilde),
+                    plus: dev(r.plus),
+                    minus: dev(r.minus),
+                    d_core: dev(r.d_core),
+                    d_act: dev(r.d_act),
+                    d_side: dev(r.d_side),
+                    d_base: dev(r.d_base),
+                    right_base: dev(r.right_base),
+                    c_x: dev(r.c_x),
+                    blocks: dev(r.blocks),
+                    h_kappa: pin(r.h_kappa),
+                    h_base_side: pin(base_side),
+                    h_base_partner_side: pin(base_partner_side),
+                    h_tmp: scratch.pinned(GPU0, r.h_tmp),
+                    h_zero: scratch.pinned(GPU0, r.h_zero),
+                    h_vectors: scratch.pinned(GPU0, r.h_vectors),
+                    h_minus: scratch.pinned(GPU0, r.h_minus),
+                }
             }),
         }
     }
@@ -914,10 +988,25 @@ impl Tenants<'_> {
     /// | [`Pieces::cross_exchange`] | `2 Q(r′, r)`, Q the unrotated cross's symmetric form and r′ the derivative of r over (C_core, C_occ), by exact polarization: `r′ = ½ (r[P₊] − r[P₋])`, P± = C_occ ± C̃_occ on both factors, each side of the unrotated call's shape, its slab `±c′`, `c′` the fitted pairs' derivative from T^w; the two passes' exchange differenced |
     /// | [`Pieces::cross_active`] | `2 (G + Gᵀ)`, `G_xy = Σ_tuvw Γ̄_tuvw X^x_tu r^y_vw`, X the r-gauge block of [`EriManager::transform_derivative`] over (C̃_act, C_act), its fitted pairs from T^w |
     ///
-    /// The manager is made at a least holding [`least`]'s and
-    /// [`gradient::lagrangian_least`]'s at `(n_occ, n_mo)`: the transform
-    /// of C by C_occ and the passes over the widened store are the
-    /// Lagrangian gradient's shapes.
+    /// **The base** `Some((γ_b, Γ_b))` folds [`Self::build`]'s pieces at the
+    /// functional ω = 1 and `(γ_b, Γ_b)` into these, from the same two
+    /// passes and no third (`docs/casscf_hessian.md`, "The state-averaged
+    /// Hessian": root I's densities and z's, `(γ_I + γ_T, Γ_I + Γ_T)`, in
+    /// the one explicit pass with z_o folded), each piece the sum of
+    /// [`Self::build`]'s at the base and this call's at `None`:
+    ///
+    /// | Piece | The base's part |
+    /// |---|---|
+    /// | [`Pieces::three_center`], [`Pieces::w`] | its store, the widened store's first functional in the occupied columns `[0, n_occ)`, fitted with the rest; its pairs `(d_c + d_b, D_c)` and `(d_c, D_b)` merged into the first pass's `(d_aL + d_cL, D_c)` and `(d_c, D_aL)`, so the pass keeps two |
+    /// | [`Pieces::cross_coulomb`], [`Pieces::cross_exchange`] | its pair of sides, (C_core, C_occ) at the fitted c and (C_core, C_occ G_b) at c G_b, G_b = `diag(1_core, γ_b)`, the Coulomb sides `D_c + 2 D_b` and D_c, the first pass's second pair ([`HessianInto::cross`]) |
+    /// | [`Pieces::cross_active`] | `Σ Γ_b r^x r^y` over the r-gauge blocks the rotation forms, one more Gram matrix |
+    ///
+    /// `None` is the rotation alone, one pair of sides a pass.
+    ///
+    /// The manager is made at a least holding [`rotated_least`]'s: the
+    /// transform of C by C_occ and the passes over the widened store are
+    /// the Lagrangian gradient's shapes, and the base's pass takes two
+    /// pairs of sides.
     ///
     /// # Errors
     /// [`Self::build`]'s.
@@ -959,6 +1048,10 @@ impl Tenants<'_> {
         "γ is n_act² and Γ n_act⁴"
     )]
     #[debug_requires(
+        base.is_none_or(|(g, g2)| g.len() == n_act * n_act && g2.len() == n_act.pow(4)),
+        "the base's γ is n_act² and its Γ n_act⁴"
+    )]
+    #[debug_requires(
         eq!(store.len(), dims.n_aux * (n_core + n_act) * n_mo) && eq!(partner.len(), store.len()),
         "the store and its partner are n_aux × n_occ × n_mo"
     )]
@@ -988,6 +1081,7 @@ impl Tenants<'_> {
         (c, n_mo): (Part<'_, f64>, usize),
         (n_core, n_act): (usize, usize),
         (gamma, gamma2): (&[f64], &[f64]),
+        base: Option<(&[f64], &[f64])>,
         (metric, m1): (Part<'_, f64>, Part<'_, f64>),
         kappa: Part<'_, f64>,
         (store, partner): (&mut [f64], &mut [f64]),
@@ -1048,9 +1142,13 @@ impl Tenants<'_> {
             d_core: d_core_l,
             d_act: d_act_l,
             d_side,
+            d_base,
+            right_base,
             c_x,
             blocks: x_blocks,
             h_kappa,
+            h_base_side,
+            h_base_partner_side,
             h_tmp,
             h_zero,
             h_vectors,
@@ -1070,6 +1168,7 @@ impl Tenants<'_> {
         let (mut d_core_l, mut d_act_l, mut d_side) =
             (whole(d_core_l), whole(d_act_l), whole(d_side));
         let (mut c_x, mut x_blocks) = (whole(c_x), whole(x_blocks));
+        let (mut d_base, mut right_base) = (whole(d_base), whole(right_base));
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, qi, ai, ci, oi) =
             (n as i32, m as i32, q as i32, a as i32, nc as i32, o as i32);
@@ -1221,6 +1320,49 @@ impl Tenants<'_> {
                 &mut d_side,
                 ni,
             )?;
+            // The base's C_act γ_b in C_act γ̄'s tenant, spent: C_occ G_b
+            // and D_b = (C_act γ_b) C_actᵀ.
+            if let Some((gamma_b, _)) = base {
+                let mut up = home(h_gamma, "γ");
+                up.copy_from_slice(gamma_b);
+                *h_gamma = Some(turn_read!(gpu.stream().upload(&mut gamma_device, up)?)?);
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ai,
+                    ai,
+                    1.0,
+                    &c_act_orbitals,
+                    ni,
+                    &gamma_device,
+                    ai,
+                    0.0,
+                    &mut half,
+                    ni,
+                )?;
+                if nc > 0 {
+                    gpu.stream()
+                        .copy_device(&mut part_mut(&mut right_base, 0, n * nc), &c_core)?;
+                }
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut right_base, n * nc, n * a), &half)?;
+                gpu.gemm(
+                    OP_N,
+                    OP_T,
+                    ni,
+                    ni,
+                    ai,
+                    1.0,
+                    &half,
+                    ni,
+                    &c_act_orbitals,
+                    ni,
+                    0.0,
+                    &mut d_base,
+                    ni,
+                )?;
+            }
             gpu.stream().copy_device(&mut factor, &metric)?;
             // The manager factored this metric at its build and refused one
             // not positive definite: the flag is not read.
@@ -1230,15 +1372,19 @@ impl Tenants<'_> {
 
         // 2. The fitted vectors: d_c, d̄_a, d_cL, d_aL, then the pairs'
         //    d_aL + d_cL and d_c + d̄_a, and the sides' d_c + 2 d̄_a and
-        //    d_cL + 2 d_aL.
+        //    d_cL + 2 d_aL; with a base, d_b, its pair's d_c + d_b merged
+        //    into the first, D_b into D_aL's tenant for the second, and its
+        //    first side's D_c + 2 D_b in D_b's and d_c + 2 d_b.
         let (d_c, rest) = h_vectors.split_at_mut(q);
         let (d_sa, rest) = rest.split_at_mut(q);
         let (d_cl, rest) = rest.split_at_mut(q);
         let (d_al, rest) = rest.split_at_mut(q);
         let (v1, rest) = rest.split_at_mut(q);
         let (v3, rest) = rest.split_at_mut(q);
-        let (v_side, v_side_l) = rest.split_at_mut(q);
-        let v_side_l = &mut v_side_l[..q];
+        let (v_side, rest) = rest.split_at_mut(q);
+        let (v_side_l, rest) = rest.split_at_mut(q);
+        let (d_b, v_side_b) = rest.split_at_mut(q);
+        let v_side_b = &mut v_side_b[..q];
         for (density, into) in [
             (&d_core, &mut *d_c),
             (&d_act, &mut *d_sa),
@@ -1247,32 +1393,79 @@ impl Tenants<'_> {
         ] {
             manager.coulomb_vector(dims, bases.0, held, part(density, 0, n * n), into)?;
         }
+        if base.is_some() {
+            manager.coulomb_vector(dims, bases.0, held, part(&d_base, 0, n * n), d_b)?;
+            let gpu = held.gpu(GPU0);
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ni,
+                ai,
+                1.0,
+                &half,
+                ni,
+                &c_act_orbitals,
+                ni,
+                1.0,
+                &mut d_act_l,
+                ni,
+            )?;
+            gpu.stream().copy_device(&mut d_base, &d_core)?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ni,
+                ai,
+                2.0,
+                &half,
+                ni,
+                &c_act_orbitals,
+                ni,
+                1.0,
+                &mut d_base,
+                ni,
+            )?;
+        }
         for i in 0..q {
             v1[i] = d_al[i] + d_cl[i];
             v3[i] = d_c[i] + d_sa[i];
             v_side[i] = d_c[i] + 2.0 * d_sa[i];
             v_side_l[i] = d_cl[i] + 2.0 * d_al[i];
+            if base.is_some() {
+                v1[i] += d_c[i] + d_b[i];
+                v_side_b[i] = d_c[i] + 2.0 * d_b[i];
+            }
         }
-        let (d_c, d_sa, d_cl, d_al) = (&*d_c, &*d_sa, &*d_cl, &*d_al);
-        let (v1, v3, v_side, v_side_l) = (&*v1, &*v3, &*v_side, &*v_side_l);
+        let (d_c, d_sa, d_cl, d_al, d_b) = (&*d_c, &*d_sa, &*d_cl, &*d_al, &*d_b);
+        let (v1, v3, v_side, v_side_l, v_side_b) = (&*v1, &*v3, &*v_side, &*v_side_l, &*v_side_b);
 
-        // 3. T^w, the widened store at a zero functional and (γ̄, Γ̄) with
-        //    K folded in, fitted in place with its Wᴷ, then the four
-        //    pairs' Wᴶ onto it.
+        // 3. T^w, the widened store at the base's functional (a zero one
+        //    without) and (γ̄, Γ̄) with K folded in, fitted in place with
+        //    its Wᴷ, then the pairs' Wᴶ onto it, the base's (d_c + d_b,
+        //    d_c) in the first's merged vector.
         manager.transform(dims, bases.0, held, (c, m), (c_occ, o), partner)?;
         store.fill(0.0);
         h_zero.fill(0.0);
         let (zero, zero2) = h_zero.split_at(a2);
+        let functional = match base {
+            Some((gamma_b, gamma2_b)) => (gamma_b, gamma2_b, 1.0),
+            None => (zero, &zero2[..a2 * a2], 0.0),
+        };
         gradient::widened_store(
             partner,
             store,
             &mut h_tmp[..q * o * o],
             (q, nc, a, m),
             &k[..m * m],
-            ((zero, &zero2[..a2 * a2], 0.0), (gamma, gamma2)),
+            (functional, (gamma, gamma2)),
         );
         manager.fit(dims, held, fit, usize::MAX, store, partner, w)?;
         gradient::add_coulomb_weight(w, q, &[(v1, d_c), (d_c, d_al), (v3, d_cl), (d_cl, d_sa)]);
+        if base.is_some() {
+            gradient::add_coulomb_weight(w, q, &[(d_c, d_b)]);
+        }
 
         // 4. The exchange sides' slabs, `(Q, i, p)` at `Q + n_aux (i +
         //    n_core p)`, fitted by L⁻ᵀ: c′ of (C_core, C_occ)'s pairs,
@@ -1312,12 +1505,45 @@ impl Tenants<'_> {
             partner_side = fitted(gpu, &factor, &mut core, partner_side, (qi, ci * oi))?;
             partner_side = turn_read!(gpu.stream().download(partner_side, &core)?)?;
         }
+        // The base's: c, `T_ip` over (C_core, C_occ), and c G_b, as
+        // [`Self::build`]'s at ω = 1, from T^w's occupied block.
+        let (mut base_side, mut base_partner_side) = (
+            home(h_base_side, "base side"),
+            home(h_base_partner_side, "base side"),
+        );
+        if let (Some((gamma_b, _)), true) = (base, nc > 0) {
+            let t = |x: usize, r: usize| q * (x + o * r);
+            base_partner_side[..q * nc * o].fill(0.0);
+            for p in 0..o {
+                for i in 0..nc {
+                    let to = q * (i + nc * p);
+                    base_side[to..to + q].copy_from_slice(&partner[t(i, p)..t(i, p) + q]);
+                    if p < nc {
+                        base_partner_side[to..to + q]
+                            .copy_from_slice(&partner[t(i, p)..t(i, p) + q]);
+                    } else {
+                        for u in 0..a {
+                            let g = gamma_b[u + a * (p - nc)];
+                            let from = t(i, nc + u);
+                            for j in 0..q {
+                                base_partner_side[to + j] += g * partner[from + j];
+                            }
+                        }
+                    }
+                }
+            }
+            let gpu = held.gpu(GPU0);
+            base_side = fitted(gpu, &factor, &mut core, base_side, (qi, ci * oi))?;
+            base_side = turn_read!(gpu.stream().download(base_side, &core)?)?;
+            base_partner_side = fitted(gpu, &factor, &mut core, base_partner_side, (qi, ci * oi))?;
+            base_partner_side = turn_read!(gpu.stream().download(base_partner_side, &core)?)?;
+        }
 
         // 5. The two passes: the widened store's columns `[0, cut)` with
-        //    the first two pairs and P₊'s cross, `[cut, n_mo)` with the
-        //    other two and P₋'s, the slab of P₋'s side −c′; the second's
-        //    pieces into the rotation's own host end, then added, its
-        //    exchange subtracted.
+        //    the first two pairs and P₊'s cross, the base's pair of sides
+        //    beside it, `[cut, n_mo)` with the other two and P₋'s, the
+        //    slab of P₋'s side −c′; the second's pieces into the rotation's
+        //    own host end, then added, its exchange subtracted.
         let cut = if o < m { o } else { m - 1 };
         let (three_minus, rest) = h_minus.split_at_mut(n3 * n3);
         let (coulomb_minus, exchange_minus) = rest.split_at_mut(n3 * n3);
@@ -1371,7 +1597,26 @@ impl Tenants<'_> {
                     part(&right, 0, n * o),
                     (t_vector, t_density),
                 );
-                [[first, second]]
+                let base_pair = (sign > 0.0 && base.is_some()).then(|| {
+                    [
+                        CrossSide::new(
+                            &base_side[..sides],
+                            c_core,
+                            c_occ,
+                            (v_side_b, part(&d_base, 0, n * n)),
+                        ),
+                        CrossSide::new(
+                            &base_partner_side[..sides],
+                            c_core,
+                            part(&right_base, 0, n * o),
+                            (d_c, part(&d_core, 0, n * n)),
+                        ),
+                    ]
+                });
+                match base_pair {
+                    Some(base_pair) => ([[first, second], base_pair], 2),
+                    None => ([[first, second]; 2], 1),
+                }
             });
             if pair.is_none() {
                 coulomb.fill(0.0);
@@ -1379,7 +1624,7 @@ impl Tenants<'_> {
             }
             let cross = pair
                 .as_ref()
-                .map(|pair| (m1, &pair[..], [coulomb, exchange]));
+                .map(|(pairs, count)| (m1, &pairs[..*count], [coulomb, exchange]));
             manager.hessian(
                 dims,
                 bases,
@@ -1414,6 +1659,8 @@ impl Tenants<'_> {
         }
         *h_side = Some(side);
         *h_partner_side = Some(partner_side);
+        *h_base_side = Some(base_side);
+        *h_base_partner_side = Some(base_partner_side);
 
         // 6. The active pairs fitted, c_aa = L⁻ᵀ T_aa, and the rotated
         //    ones, `c_X = L⁻ᵀ T_X`, `(T_X)_ut = Σ_r K_r,t T_ur`, both
@@ -1488,6 +1735,25 @@ impl Tenants<'_> {
             }
         }
         *h_gram = Some(back);
+
+        // 9. The base's `Σ Γ_b r^x r^y`, Γ_b in Γ̄'s tenant, spent.
+        if let Some((_, gamma2_b)) = base {
+            let mut up = home(h_gamma2, "Γ");
+            up.copy_from_slice(gamma2_b);
+            *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
+            gram_of(
+                gpu,
+                (part(&blocks, 0, n3 * blk), part(&blocks, 0, n3 * blk)),
+                part(&gamma2_device, 0, a2 * a2),
+                (&mut metric_term, &mut gram),
+                (q, a2, n3, most),
+            )?;
+            let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
+            for (piece, b) in cross_active.iter_mut().zip(&back[..n3 * n3]) {
+                *piece += b;
+            }
+            *h_gram = Some(back);
+        }
         Ok(())
     }
 }
