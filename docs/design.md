@@ -114,6 +114,13 @@ rows, a QD state's two terms and the divisions it refuses, the dynamic
 weights' derivation, where there is no Hessian, open shells, the steps
 and what each holds, the config, the bars, and the issue that builds each
 piece.
+[`rasscf.md`](rasscf.md), the RASCI and the state-specific and
+state-averaged RASSCF energies under `[rasci]` and `[rasscf]`, is written
+before its milestone as [`casscf.md`](casscf.md) was, and is that page
+with the active space split in three: the decisions, the space's classes
+and blocks and the extended space the sigma and the RDMs run over, the
+pairs over the active subspaces, the refusals, the config, the
+references and the bars, and the issue that builds each piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by

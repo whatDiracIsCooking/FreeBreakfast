@@ -1,0 +1,353 @@
+# Rust rebuild: the RASCI and RASSCF energies
+
+This page is the design of record for `[rasci]` and `[rasscf]`: the CI
+over a restricted active space at the SCF's orbitals, and the two-step,
+state-specific or state-averaged RASSCF that optimizes the orbitals and
+the CI of `nroots` roots over that space until the weighted energy is
+stationary in both, each over the density fitting of the SCF's
+`EriManager`. It is written before its milestone, as
+[`casscf.md`](casscf.md) was, and is that page with one change: the
+active space is split into three subspaces and the determinants are
+restricted by them. Everything this page does not restate, the loop, its
+CI schedule, the CI-relaxed Hessian, the step over TRAH, the energy at
+fixed orbitals, is [`casscf.md`](casscf.md)'s as written there. The page
+keeps what spans the pieces: the decisions, the space and its layout,
+the pairs, the refusals, the config, the references and bars, and the
+issue that builds each piece. Each piece's own spec is its rustdoc page
+([`design.md`](design.md), "Where a design lives"). Each rule it states
+has a row in [`rules.md`](rules.md), "RASCI and RASSCF", naming its check.
+Where a milestone issue and this page disagree, the page holds.
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Where the determinant space lives | `fb-ci`, generalised in place: `StringSet` ordered by class, a CI vector the concatenation of class-pair blocks; a CAS is the one-class, one-block case, its order, layout and numbers unchanged. No parallel RAS type beside `StringSet`, `Sigma`, `Solver` or `rdm12` | The restriction changes which determinants exist and where each lives, which the kernels read: the sigma's gathers, the RDMs', S²'s. Those launches are `fb-ci`'s, the one crate of the two that holds `unsafe` and a kernel library. A second set of types would be a second copy of every launch, and a CAS's path the one-block case keeps the CASSCF's tests as the RAS's regression |
+| Where the orbital side lives | `fb_mcscf::ras`, a module of `fb-mcscf`: the spec, its refusals and the active subspaces `Pairs` packs | `fb-mcscf` forbids `unsafe` and launches no kernel ([`casscf.md`](casscf.md), "The two crates"), so it can hold what is plain integers and checks, and nothing that indexes a device vector. The spec hands `fb-ci` the numbers its restricted sets take; `fb-ci` never sees the spec, a config key or a pair |
+| Which crates | No new crate | The RAS code has the CASSCF's link footprint, `unsafe` status and dependents in both crates, so no boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused | The CASSCF's ([`casscf.md`](casscf.md), "The decisions") |
+| Where the CI runs | gpu0, fp64 alone | The CASSCF's: the space is smaller than the CAS it restricts, so there is still nothing to split |
+| The layout over several blocks | The full one alone; `Layout::Symmetric` over a space of more than one block is a caller's error | The symmetric layout packs one square block's triangle; over several blocks the string swap maps block (a, b) onto (b, a), which is a pairing of blocks the packing does not have. It halves a singlet's sigma, which a RAS space, already smaller than its CAS, does not need. A CAS keeps it where it is used today |
+| The orbital step | The CASSCF's, over `Pairs` with the inter-subspace active pairs | A rotation across subspaces changes the energy once the space is restricted; one within a subspace still does not |
+
+## The space
+
+**The subspaces.** `ras = [n1, n2, n3]` splits the n_cas = n1 + n2 + n3
+active orbitals, in their order, into RAS1 [0, n1), RAS2 [n1, n1 + n2) and
+RAS3 [n1 + n2, n_cas), active indices. A determinant is in the space when
+RAS1 has at most `max_holes` holes and RAS3 at most `max_electrons`
+electrons, α and β together; RAS2 is unrestricted.
+
+**The class of a string.** A string of one spin has h holes in RAS1 (n1
+less its electrons there) and e electrons in RAS3; (h, e) is its class.
+The strings of one spin are ordered by class, the classes ascending in
+(h, e), h major, and lexically within a class, in `cistring`'s order
+restricted to the class ([`casscf.md`](casscf.md), "Orbitals, pairs and
+conventions"). Each class has a first address and a count, and `address`
+is over that order. The set built is the extended space's (below): every
+string of a class some determinant of it can take. A CAS is one class, (0, 0)
+with n1 = n3 = 0, whose order is `cistring`'s: `StringSet::new` is that
+case and gives exactly what it gives today.
+
+**The replacement lists** keep the fixed stride `N (n − N + 1)` and their
+order. A replacement whose target string is outside the set carries
+`u32::MAX`, a target no set holds, which the kernels skip.
+
+**The blocks.** A pair of classes (h_α, e_α), (h_β, e_β) is allowed when
+h_α + h_β ≤ `max_holes` and e_α + e_β ≤ `max_electrons`. A CI vector is
+the concatenation of the allowed pairs' blocks, **α class major**, β class
+ascending within it, each block **alpha-major** over its two classes'
+strings: the determinant (I_α, I_β) of block b is element
+
+```text
+first(b) + (I_α − first_α(c_α)) n_β(c_β) + (I_β − first_β(c_β))
+```
+
+c_σ its strings' classes, first_σ and n_σ a class's first address and
+count. Its dimension is the sum of the blocks' n_α n_β; one at or past
+2³¹ is refused, as `StringSet::new` refuses a count. A determinant whose
+class pair is not allowed has no element. A CAS is one block and
+`fci.direct_spin1`'s layout, unchanged.
+
+**The extended space.** The sigma's intermediate D
+([`casscf.md`](casscf.md), "The CI"; `fb_ci::sigma`) and the RDMs' run
+over the space at the limits `max_holes + 1` and `max_electrons + 1`.
+Its string sets are the ones built, for both: the space's blocks are a
+subset of the extended space's, each over the same strings, so a
+determinant has one string address in both and a block table each. Why
+one more of each is enough: between two vectors b and c of the space,
+
+```text
+⟨b| E_tu E_vw |c⟩ = Σ_K ⟨b|E_tu|K⟩ ⟨K|E_vw|c⟩
+```
+
+over every determinant K of the sector, and ⟨K|E_vw|c⟩ is non-zero only
+for K one replacement from a determinant of the space. A replacement moves
+one electron, which adds at most one hole to RAS1 and at most one electron
+to RAS3, both at once when it moves from RAS1 to RAS3, so every K that
+contributes is in the extended space, and the sum over its rows is
+complete. σ is that sum with c's coefficients contracted by the
+integrals; Γ is it between two vectors; γ and the one-electron term read
+D on the space's rows alone. S² moves spins between the two strings and
+leaves every orbital's occupation, so it maps the space into itself and
+needs no extended rows.
+
+**Device tables.** A class a string, the block tables of the space and
+of the extended space (a block's first row, its α and β classes' first
+string and count) and the class-pair to block lookup, tenants of the
+buffer `DeviceStringSet` holds. A thread finds its row's block by a search
+over the block firsts and a target's row through the lookup; a target
+outside the space it reads is skipped. There is no table a determinant.
+
+## The pairs
+
+**The spaces** are core, RAS1, RAS2, RAS3 and virtual, in C's column
+order: the core [0, n_core), RAS1, RAS2 and RAS3 in turn over
+[n_core, n_occ), then the virtuals. A rotation within one space is
+redundant; one across two spaces is not, the active–active ones among
+them, since the restriction makes the energy depend on how the active
+orbitals are split. So for q in a space, **p runs over every orbital of
+the later spaces**, q outer and p ascending, x_pq with p > q as
+[`casscf.md`](casscf.md)'s:
+
+| Block | Pairs | Count |
+|---|---|---|
+| core | q core, p in [n_core, n_mo) | n_core (n_mo − n_core) |
+| RAS1 | q in RAS1, p in [n_core + n1, n_mo) | n1 (n_mo − n_core − n1) |
+| RAS2 | q in RAS2, p in [n_core + n1 + n2, n_mo) | n2 (n_mo − n_core − n1 − n2) |
+| RAS3 | q in RAS3, p in [n_occ, n_mo) | n3 (n_mo − n_occ) |
+
+Each block is one column-major block of the `n_mo × n_mo` column-major κ,
+the space's columns and every later row, so a pack or an unpack is one
+`geam` a non-empty space, still no kernel, and an empty space has no
+block. x_pq with q in a space starting at s and ending at t is at that
+block's offset plus (q − s)(n_mo − t) + (p − t). A CASSCF's order is the
+one-subspace case: its core block and its active block, unchanged.
+`position` answers an active–active pair across two subspaces and gives
+none within one. A comparison with PySCF matches pairs by (p, q), as the
+CASSCF's does.
+
+The core–active block is the CASSCF's core block as it stands, every
+active orbital among its rows, and the CASSCF's active–virtual pairs are
+the RAS3 block's and the virtual rows of the RAS1 and RAS2 blocks. What is
+new is the active–active pairs, RAS1–RAS2, RAS1–RAS3 and RAS2–RAS3:
+g_pq = 2 (F_pq − F_qp) over them reads the generalized Fock's active rows,
+which F already holds, and the orbital Hessian at fixed CI and the
+CI-relaxed Hessian gain the terms a CASSCF's κ leaves zero (#3472, #3474).
+A rotation of the active orbitals among themselves is the one-index
+transform of [`casscf.md`](casscf.md)'s H′ with p over the active
+orbitals too.
+
+**Canonicalization** is the CASSCF's: the core and the virtuals alone, in
+the state-averaged Fock. The active orbitals stay as the loop left them,
+since a rotation within a subspace is redundant and one across subspaces
+is not.
+
+## The refusals
+
+`fb_mcscf::ras`'s spec is built from `ras`, N_α, N_β, `max_holes` and
+`max_electrons`, and refuses at construction, `InvalidConfig` naming the
+key:
+
+- **`max_holes = 0`**: RAS1 is always full, so it is core, and its
+  rotations against the core are redundant. Put it in the core.
+- **`max_electrons = 0`**: RAS3 is always empty, so it is virtual, and its
+  rotations against the virtuals are redundant. Put it in the virtuals.
+- **A limit at or above the most its space can hold**: the restriction is
+  none, and its subspace's rotations against RAS2 are redundant. RAS1
+  holds at most Σ_σ min(n1, n_cas − N_σ) holes, RAS3 at most
+  Σ_σ min(n3, N_σ) electrons; at N_α = N_β these are min(2 n1, 2 n_cas − N)
+  and min(2 n3, N). Merge the space into RAS2.
+- **n1 = n3 = 0**: the space is a CAS. Use `[casci]` or `[casscf]`.
+- **A limit given for an empty space**: `max_holes` with n1 = 0,
+  `max_electrons` with n3 = 0. Each limit is required when its space is
+  not empty: there is no default restriction.
+- **No determinant in the space** at the sector's N_α and N_β.
+
+**What nothing detects:** a space whose CI already spans a rotation. In
+`ras = [n1, 0, n3]` with one hole and one electron over a closed-shell
+RAS1, the space is one determinant and its RAS1 → RAS3 singles, which a
+RAS1–RAS3 rotation of that determinant produces to first order; the CI
+and the orbitals then describe the same change, H̃ is near singular along
+those pairs, and the loop slows or stalls. The macro iterations show it;
+nothing refuses it.
+
+## The CI
+
+`fb-ci`'s `solve` over the space: the CASSCF's Davidson over the sigma,
+the penalty λ (S² − S(S+1)), the start at the lowest elements of the
+penalized diagonal, the relative tolerance to max |H̃_ii| and a `start`
+that warm-starts it ([`casscf.md`](casscf.md), "The CI"), over the
+space's dimension and the full layout. `Roots` is over the space.
+
+## The loop
+
+`fb-mcscf`'s `solve` with the spec: `Pairs` over its subspaces and the
+restricted sets, and then the CASSCF's loop, its CI schedule and floor,
+its convergence test, its rejection and its final CI, the step over
+TRAH with the CI-relaxed Hessian and diag(H) as preconditioner
+([`casscf.md`](casscf.md), "The loop", "The CI-relaxed Hessian", "The
+step"), state-specific or state-averaged at fixed weights. Dynamic
+weights over a restricted space are "Dynamic weights" below.
+
+## Where it runs and what it holds
+
+The CASSCF's ([`casscf.md`](casscf.md), "Where it runs and what it
+holds"): every J and K the manager's pass over every GPU, everything else
+on gpu0, the H′ map on the host, every buffer declared in `mem_budget`'s
+scratch layout and none batched. What changes is three sizes:
+
+| Held on gpu0 | Size |
+|---|---|
+| The strings, their lists and the class and block tables | the extended space's sets, a spin each, and a few words a class and a block |
+| The CI vectors and the solver's | dim, the space's dimension, in place of C(n_cas, N_α) C(n_cas, N_β) |
+| The sigma's and the RDMs' G and D | the extended space's rows for one vector, and D for one chunk of them |
+| The packed pairs | the count of "The pairs" |
+
+## Config
+
+`[rasci]` and `[rasscf]`, each following the SCF, RHF or ROHF. `[rasci]`
+takes `[casci]`'s keys and `[rasscf]` `[casscf]`'s
+([`casscf.md`](casscf.md), "Config"), with `ras` in `ncas`'s place:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ras` | (required) | `[n1, n2, n3]`, the orbitals of RAS1, RAS2 and RAS3; n_cas is their sum |
+| `max_holes` | (required when n1 > 0) | The most holes in RAS1, α and β together |
+| `max_electrons` | (required when n3 > 0) | The most electrons in RAS3, α and β together |
+| `active` | the frontier orbitals | The active orbitals' 0-based indices in the SCF's order; **in the order given, the first n1 are RAS1, the next n2 RAS2, the last n3 RAS3**. Left out, the n_cas frontier orbitals ascending, so RAS1 the lowest |
+
+`ncas` is not a key of either: it would restate `ras`'s sum. `nelecas`,
+`nroots` and `start` are `[casci]`'s; `[rasscf]` adds `weights`,
+`conv_tol`, `conv_tol_grad` and `max_cycle` at `[casscf]`'s defaults, and
+`dynamic_weights_beta` as `[casscf]`'s once #3479 lands ("Dynamic
+weights"); until then it is refused as an unknown key. `[rasci] start =
+"input"` takes a `[rasscf]` run's orbitals, `[rasscf] start = "input"` a
+`[rasscf]` run's orbitals and CI and refuses a spec that differs from
+the one written beside them ([`step_files.md`](step_files.md), "The
+CASSCF's start", which #3473 and #3476 extend).
+
+Setup refuses, before anything is allocated: each of "The refusals",
+naming its key; a `nelecas` and multiplicity that do not fit n_cas, as
+`[casci]` refuses them; `[eri] mode = "conventional"`, `Unsupported`
+naming the key; an unknown key; and `[rasci]` or `[rasscf]` beside
+`[casci]`, `[casscf]`, each other, or a table that reads a CASCI's or a
+CASSCF's result, `[gradient]`, `[nac]`, `[hessian]` and `[nevpt2]`,
+naming both tables. `[rasci]` shares `[casci]`'s body and `[rasscf]`
+`[casscf]`'s, each with the spec.
+
+## Dynamic weights
+
+`[rasscf] dynamic_weights_beta = β`, the CASSCF's dynamic weights
+([`casscf.md`](casscf.md), "Dynamic weights") over a restricted space,
+is built last (#3479), which fills this section. Until it lands the key
+is refused as an unknown one.
+
+## What a run writes
+
+`[rasci]` writes what `[casci]` writes, and `[rasscf]` what `[casscf]`
+writes ([`casscf.md`](casscf.md), "What a run writes"), the CI vectors in
+the space's block order with the spec beside them, so a restart checks
+it. The files and their loads are [`step_files.md`](step_files.md)'s,
+added by the steps' issues (#3473, #3476).
+
+## The references
+
+PySCF has no RAS, so every reference restricts PySCF's CAS:
+
+- **`tools/emit/rasci_reference.py`** (#3467): over
+  `fci.direct_spin1`'s layout, the projector P onto the determinants that
+  meet both limits, and P H̃ P, H̃ = H + λ (S² − S(S+1)) the tree's
+  penalty, built dense from `contract_2e` on the space's unit vectors and
+  diagonalized by `eigh`. Its class is an `fcisolver` (`kernel`,
+  `make_rdm1`, `make_rdm12`, `spin_square`). The fixture
+  `ci/gpu/tests/data/ras_direct_spin1.json` carries each case's spec, its
+  strings in class order and its determinants in block order, so a test
+  checks the layout as well as the numbers.
+- **`tools/emit/rasscf_reference.py`** (#3469): DF `mcscf.CASCI` and
+  `mcscf.CASSCF` over that solver, molecule, basis JSON and aux set as
+  `tools/emit/casscf_reference.py` builds them, the CASSCF's
+  `uniq_var_indices` extended by the inter-subspace active pairs and no
+  pair within a subspace. Any PySCF optimiser may drive it: what makes
+  the fixture valid is its guard, ‖g‖ over every pair recomputed from the
+  generalized Fock at the returned orbitals and RDMs, not the route.
+- **`tools/emit/dw_rasscf_reference.py`** (#3479): that fixed-weight
+  RASSCF in the outer loop of `tools/emit/dw_casscf_reference.py`.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"):
+
+- **The references' own guards.** With limits no determinant violates,
+  the masked solver's roots are `fci.direct_spin1`'s at 1e-10 hartree
+  (two diagonalizations' tolerance); no root is written whose residual
+  ‖(P H̃ P − E) c‖ is above 1e-10 (dense `eigh`'s rounding at a few
+  thousand determinants); no minimum is written whose ‖g‖ over every pair
+  is above 1e-8, the bar 1e-8 per-root energies need
+  ([`casscf.md`](casscf.md), "Config"); with no restriction and no
+  active–active pair, the RASSCF generator returns PySCF's own DF-CASSCF
+  energy at 1e-9 (two convergences at `conv_tol` 1e-10).
+- **The strings, the blocks and the pairs**: exact, against brute-force
+  filters of every pattern and the packing formula.
+- **The CI's pieces**: σ, diag(H), γ, Γ, the transition RDMs and S² on a
+  vector against host oracles over the space's determinants at 1e-12
+  relative to the largest element (the same sums in another order); σ,
+  γ and Γ against the fixture at 1e-10, `contract_2e` and `make_rdm12`
+  behind it; a space no limit restricts against the CAS path through the
+  element map at 1e-12 relative; the roots at 1e-10 hartree at a residual
+  of 1e-12 relative, each ⟨S²⟩ the sector's at 1e-8.
+- **The orbital side**: the CASSCF's bars ([`casscf.md`](casscf.md), "The
+  bars") over the RAS pairs: g per pair and ‖g‖ at 1e-7, the doubled
+  `h_diag`, gᵀHg and ‖Hg‖ at 1e-7, and H x and H̃ x against the central
+  difference of the gradient along an active–active direction among
+  others, from committed generated references.
+- **RASCI**: the roots against the DF RASCI reference at 1e-8 hartree,
+  first order in the run's own SCF's error, as the CASCI's.
+- **RASSCF**: each root's energy against the DF RASSCF reference at 1e-8
+  hartree at `conv_tol_grad` 1e-9, first order in ‖g‖
+  ([`casscf.md`](casscf.md), "Config"), with ‖g‖ over every pair rebuilt
+  over the returned orbitals and CI under `conv_tol_grad`; a restart from
+  a run's own files within 1e-8 hartree a root of that run.
+- **Dynamic weights**: the CASSCF's bars, each root at 1e-8 hartree and
+  the weights at 1e-6 (#3479).
+
+A CAS is the one-block case of every piece, so the CASSCF's tests,
+passing unchanged at their bars, are the RAS path's regression.
+
+## Measured
+
+The RASSCF's macro iterations, Hessian products and J/K passes on the
+reference's cases beside the CASSCF's over the same active orbitals:
+filled by #3476, all on CUDA on one card.
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| This page | #3464 |
+| Restricted string sets by class and the determinant blocks | #3465 |
+| `fb_mcscf::ras` and `Pairs` over active subspaces | #3466 |
+| `tools/emit/rasci_reference.py` and its fixture | #3467 |
+| The sigma, diag(H) and the 1-RDM over a space | #3468 |
+| `tools/emit/rasscf_reference.py` and its fixture | #3469 |
+| `rdm12` and the transition RDMs over a space | #3470 |
+| The solver and S² over a space | #3471 |
+| The gradient and the orbital Hessian with active–active pairs | #3472 |
+| `[rasci]` | #3473 |
+| The CI-relaxed Hessian over a space | #3474 |
+| The loop over a space | #3475 |
+| `[rasscf]`, and "Measured" | #3476 |
+| Dynamic weights | #3479 |
+
+## Out of scope
+
+Refused by name where a config can ask: every derivative over a RAS
+reference, the gradient, the coupling and the Hessian with its dipole
+derivative (`[gradient]`, `[nac]`, `[hessian]` beside `[rasci]` or
+`[rasscf]`), and NEVPT2 over a RAS reference (`[nevpt2]` beside them).
+Not built and with no key: GAS, more than three subspaces or limits a
+subspace pair; the symmetric layout over several blocks, a contract of
+the sigma's. And the CASSCF's own out of scope ([`casscf.md`](casscf.md),
+"Out of scope"), AVAS, the conventional ERI, frozen orbitals and root
+following among them.
