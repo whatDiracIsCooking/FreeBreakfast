@@ -14,6 +14,10 @@
 //!   eight classes and their total, each walked over its slabs in batches,
 //!   a given width or the widest its scratch holds, and finished on the
 //!   host as PySCF's `_norm_to_energy`.
+//! - **Partially contracted NEVPT2** ([`pc`]): a class's metric and Dyall
+//!   block solved once into the eigenbasis of the one over the other's
+//!   kept range, then walked over its slabs as SC's, each tuple finished
+//!   on the host in that basis.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -21,4 +25,5 @@
 
 pub mod integrals;
 pub mod intermediates;
+pub mod pc;
 pub mod sc;
