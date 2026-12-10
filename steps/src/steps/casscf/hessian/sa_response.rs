@@ -36,10 +36,13 @@ use fb_mcscf::third_derivative::{self, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::cp::SaSpans;
+use super::field::Field;
+use super::sa_field::Columns;
 use super::tenants::core_first;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 
 /// The response terms of a state average's root, in the order
@@ -47,41 +50,6 @@ use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 /// holds them.
 pub(super) const RESPONSE_TERMS: [&str; 4] =
     ["lxlambda_lambda", "root_hessian", "third", "rotation"];
-
-/// Λ on the host: λ_o (`count` a column), λ_c (`R L` a column) and Θ (a
-/// rotating pair a column), and their parts' lengths a column.
-pub(super) struct Columns<'s> {
-    pub(super) orbital: &'s [f64],
-    pub(super) ci: &'s [f64],
-    pub(super) theta: &'s [f64],
-    pub(super) count: usize,
-    pub(super) rows: usize,
-    pub(super) pairs: usize,
-}
-
-impl Columns<'_> {
-    /// A column's doubles in the operator's layout.
-    fn size(&self) -> usize {
-        self.count + self.rows + self.pairs
-    }
-
-    /// Column `x` into `to` in the operator's layout.
-    fn pack(&self, x: usize, to: &mut [f64]) {
-        let (o, c) = (self.count, self.rows);
-        to[..o].copy_from_slice(&self.orbital[x * o..][..o]);
-        to[o..o + c].copy_from_slice(&self.ci[x * c..][..c]);
-        to[o + c..self.size()].copy_from_slice(&self.theta[x * self.pairs..][..self.pairs]);
-    }
-
-    /// Column `x` against the covector `y` in the operator's layout.
-    fn dot(&self, x: usize, y: &[f64]) -> f64 {
-        let (o, c, p) = (self.count, self.rows, self.pairs);
-        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
-        dot(&self.orbital[x * o..][..o], &y[..o])
-            + dot(&self.ci[x * c..][..c], &y[o..o + c])
-            + dot(&self.theta[x * p..][..p], &y[o + c..o + c + p])
-    }
-}
 
 /// [`SaSpans`] carved, each host end home until its read.
 pub(super) struct Sa<'a> {
@@ -105,6 +73,9 @@ pub(super) struct Sa<'a> {
     pub(super) h_coupling: PinnedScratch<'a, f64>,
     pub(super) h_theta: PinnedScratch<'a, f64>,
     pub(super) h_term: PinnedScratch<'a, f64>,
+    field: Option<Field<'a>>,
+    h_lxf: PinnedScratch<'a, f64>,
+    pub(super) h_squares: Option<PinnedScratch<'a, f64>>,
 }
 
 impl SaSpans {
@@ -139,6 +110,9 @@ impl SaSpans {
             h_coupling: pin(self.h_coupling),
             h_theta: pin(self.h_theta),
             h_term: pin(self.h_term),
+            field: self.field.map(|spans| spans.carve(scratch)),
+            h_lxf: pin(self.h_lxf),
+            h_squares: Some(pin(self.h_squares)),
         }
     }
 }
@@ -230,13 +204,17 @@ impl Sa<'_> {
     }
 
     /// The operator's two terms (the module doc's) into `lxl` and `third`
-    /// (`(x, y)` at `x 3 n_atom + y` each): S^x, h^x and M¹ from
+    /// (`(x, y)` at `x n_x + y` each, x over the `3 n_atom` coordinates and
+    /// y over Λ's `n_x` columns, of the field's three last where it runs),
+    /// and where it runs λ^xᵀ L_λF into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ from
     /// `hessian_shell`'s store (built here past its host cap), z from
     /// `response` in the operator's layout, [`ThirdDerivative::new`] there
     /// at the `point`'s C, h, sets and roots at `weights`, Λᵀ T(·, Λ, z) by
     /// [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ by
     /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
-    /// I's one-hot stacks, and L_xλ Λ.
+    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; where
+    /// the field runs, h^F at C on gpu0 and [`sa_terms::Tenants::lxf`] over
+    /// the same operator with `rhs`' field columns, then λ^x · L_λF.
     ///
     /// # Errors
     /// The parts' and a read's.
@@ -267,11 +245,11 @@ impl Sa<'_> {
         ),
         (lambda, k): (&Columns<'_>, usize),
         rhs: &Rhs<'_>,
-        (lxl, third): (&mut [f64], &mut [f64]),
+        (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]),
     ) -> Status {
         let (o, size) = (lambda.count, lambda.size());
-        let n3 = lambda.orbital.len() / o;
-        let n_atom = n3 / 3;
+        let (n_atom, nx) = (shared.dims.n_atom, lambda.orbital.len() / o);
+        let n3 = 3 * n_atom;
         let integrals = scope!(info, "integrals");
         // M¹ and every coordinate's S^x and h^x.
         let layout = store.layout();
@@ -326,8 +304,8 @@ impl Sa<'_> {
             part(&self.z, 0, size),
             &mut self.op,
         )?;
-        for first in (0..n3).step_by(k) {
-            let kk = k.min(n3 - first);
+        for first in (0..nx).step_by(k) {
+            let kk = k.min(nx - first);
             let mut io = self.h_io.take().expect("the block's host end is home");
             for (j, x) in (first..first + kk).enumerate() {
                 lambda.pack(x, &mut io[j * size..(j + 1) * size]);
@@ -344,7 +322,7 @@ impl Sa<'_> {
             io = turn_read!(on.download(io, &part(&self.y, 0, kk * size))?)?;
             for (j, y) in (first..first + kk).enumerate() {
                 for x in 0..n3 {
-                    third[x * n3 + y] = lambda.dot(x, &io[j * size..(j + 1) * size]);
+                    third[x * nx + y] = lambda.dot(x, &io[j * size..(j + 1) * size]);
                 }
             }
             self.h_io = Some(io);
@@ -352,6 +330,24 @@ impl Sa<'_> {
         drop(terms);
 
         let _lxl = scope!(info, "lxl");
+        // The stacks' coordinates' columns, and the field's past them.
+        let columns = rhs.orbital.len() / o;
+        let parts = [rhs.orbital, rhs.ci, rhs.theta].map(|stack| {
+            let per = stack.len() / columns;
+            stack.split_at(n3 * per)
+        });
+        let coordinates = Rhs {
+            orbital: parts[0].0,
+            ci: parts[1].0,
+            theta: parts[2].0,
+            weights: rhs.weights,
+        };
+        let field_rhs = (columns > n3).then(|| Rhs {
+            orbital: parts[0].1,
+            ci: parts[1].1,
+            theta: parts[2].1,
+            weights: rhs.weights,
+        });
         let q = dims.n_aux;
         self.terms.lxl(
             manager,
@@ -361,13 +357,24 @@ impl Sa<'_> {
             (&self.h_sx[..], &self.h_hx[..]),
             part(&self.m1, 0, 3 * q * q),
             c,
-            Some(rhs),
+            Some(&coordinates),
             &mut self.h_lxl[..n3 * size],
         )?;
         for x in 0..n3 {
-            for y in 0..n3 {
-                lxl[x * n3 + y] = lambda.dot(y, &self.h_lxl[x * size..(x + 1) * size]);
+            for y in 0..nx {
+                lxl[x * nx + y] = lambda.dot(y, &self.h_lxl[x * size..(x + 1) * size]);
             }
+        }
+        let (Some(field), Some(rhs)) = (&mut self.field, field_rhs) else {
+            return Ok(());
+        };
+        let (n, m) = (shared.dims.n_ao, shared.dims.n_ao);
+        let h_f = field.integrals(shared, held, (&c, n, m))?;
+        let into = &mut self.h_lxf[..DIPOLE * size];
+        self.terms.lxf(held, &mut op, h_f, Some(&rhs), into)?;
+        for (at, e) in lxf.iter_mut().enumerate() {
+            let (x, c) = (at / DIPOLE, at % DIPOLE);
+            *e = lambda.dot(x, &self.h_lxf[c * size..(c + 1) * size]);
         }
         Ok(())
     }

@@ -44,17 +44,21 @@ mod cp_body;
 pub mod df;
 mod dynamic;
 mod field;
+mod field_products;
 mod files;
 mod hessian_files;
 mod mix;
 pub mod response;
 mod root;
+mod sa_field;
 mod sa_response;
 pub mod sum;
 mod tenants;
 mod total;
 mod walk;
 mod woodbury;
+
+pub(crate) use field::{fields, stack_columns};
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
@@ -64,7 +68,6 @@ use crate::bus::Config;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian::HessianTable;
-use crate::steps::hessian_response::DIPOLE;
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
 /// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
@@ -150,20 +153,6 @@ pub(crate) fn corrections_off() -> bool {
     return DYNAMIC_CORRECTIONS_OFF.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "test-support"))]
     false
-}
-
-/// The field components whose CP columns a CASSCF Hessian of `roots`
-/// roots carries (`docs/casscf_hessian.md`, "The dipole derivative"): of
-/// one root the dipole's three, last in every stack; none past one root,
-/// whose dipole derivative is not yet written (#3443, #3301, #3117).
-pub(crate) fn fields(roots: usize) -> usize {
-    if roots == 1 { DIPOLE } else { 0 }
-}
-
-/// The columns of a stack of `n_atom` atoms at `roots` roots: a coordinate
-/// each, then [`fields`]' components.
-pub(crate) fn stack_columns(n_atom: usize, roots: usize) -> usize {
-    3 * n_atom + fields(roots)
 }
 
 /// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the

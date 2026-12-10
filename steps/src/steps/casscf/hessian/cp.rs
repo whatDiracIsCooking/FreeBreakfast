@@ -14,8 +14,9 @@ use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
+use super::field::carries;
 use super::files::CasscfHessianResponseOutput;
-use super::tenants::{atoms, layout_weights};
+use super::tenants::{FieldSpans, atoms, layout_weights};
 use super::{mix, stack_columns, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
@@ -78,7 +79,7 @@ pub(super) struct CpTenants {
 /// z_o's and z_c's reads, z in the operator's layout, a block's host end
 /// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ^x and θ^x
 /// (`nroots²` a coordinate) and every root's term (`(3 n_atom)²` a
-/// root).
+/// root); where the field runs, h^F's and the field's terms'.
 pub(super) struct SaSpans {
     pub(super) walk: derivative::Spans,
     pub(super) op: third_derivative::Spans,
@@ -100,6 +101,14 @@ pub(super) struct SaSpans {
     pub(super) h_coupling: Span<f64>,
     pub(super) h_theta: Span<f64>,
     pub(super) h_term: Span<f64>,
+    /// Where the field runs, h^F's ([`FieldSpans::new`]); none where not.
+    pub(super) field: Option<FieldSpans>,
+    /// Where the field runs, L_λF, three columns of the operator's layout,
+    /// and the field's terms' host ends past the coordinates': L_xλ λ^y,
+    /// `3 n_atom × n_x`, and λ^x · ∇²E_I λ^y and λ^x · T(·, λ^y, z), `n_x²`
+    /// each; empty where not.
+    pub(super) h_lxf: Span<f64>,
+    pub(super) h_squares: Span<f64>,
 }
 
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
@@ -162,6 +171,13 @@ pub(super) fn cp_layout(
         let (n3, orbitals) = (3 * dims.n_atom, (m, nc, a));
         let theta = rotating_pairs(weights).filter(|&p| p).count();
         let size = count + dim * roots + theta;
+        // The field's three columns past the coordinates' where it runs.
+        let fields = if carries(weights, dynamic.is_some()) {
+            DIPOLE
+        } else {
+            0
+        };
+        let nx = n3 + fields;
         let walk = derivative::Spans::new(
             (&mut device, &mut pinned),
             &dims.eri,
@@ -206,6 +222,10 @@ pub(super) fn cp_layout(
             h_coupling: pinned.span(n3 * roots * roots),
             h_theta: pinned.span(n3 * roots * roots),
             h_term: pinned.span(n3 * n3 * roots),
+            field: carries(weights, dynamic.is_some())
+                .then(|| FieldSpans::new((&mut device, &mut pinned), (n, m), (false, false))),
+            h_lxf: pinned.span(fields * size),
+            h_squares: pinned.span(fields.min(1) * (n3 + 2 * nx) * nx),
         })
     } else {
         None
@@ -252,7 +272,7 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
     let dims = &shared.dims;
     let most = atoms(shared);
     let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
-    let widths: Vec<usize> = (1..=stack_columns(dims.n_atom, weights.len())).collect();
+    let widths: Vec<usize> = (1..=stack_columns(&shared.config, dims.n_atom)).collect();
     let bytes = |k| {
         cp_layout(dims, &space, &sets, (&weights, dynamic), (k, most))
             .map_or((usize::MAX, usize::MAX), |t| {

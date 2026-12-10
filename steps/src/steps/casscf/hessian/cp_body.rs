@@ -22,7 +22,8 @@ use super::cp::{cp_layout, one_root};
 use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
-use super::sa_response::{Columns, RESPONSE_TERMS};
+use super::sa_field::{Columns, split};
+use super::sa_response::RESPONSE_TERMS;
 use super::tenants::atoms;
 use super::woodbury;
 use crate::bus::MainBus;
@@ -31,6 +32,7 @@ use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::{GPU0, aux_basis};
 
@@ -126,6 +128,8 @@ pub(super) fn compute(
     let mut store = scratch.device(GPU0, t.store);
     let mut responding = t.response.carve(scratch);
     let mut sa = t.root.take().map(|spans| spans.carve(scratch));
+    // Where the field runs, the terms over every column of Λ (`sa_field`).
+    let mut squares = (sa.as_mut().and_then(|sa| sa.h_squares.take())).filter(|_| nx > n3);
     let mut block = t.block.carve(scratch);
     let z = view.read_optional(CasscfResponseStep);
     // With dynamic weights the roots' g_r and z_r up for Woodbury's term.
@@ -231,7 +235,9 @@ pub(super) fn compute(
                     residuals: &mut out.residuals,
                 },
             )?;
-            root_rotation::mixing(weights, &out.lambda_theta)?;
+            // The coordinates' Θ; the field's mix by the field, not by a bohr.
+            let pairs = out.lambda_theta.len() / nx;
+            root_rotation::mixing(weights, &out.lambda_theta[..n3 * pairs])?;
             if let Some(z) = &z {
                 let g = z.roots()[3];
                 woodbury::g_lambda(g, &out.lambda_orbital, count, &mut out.g_lambda);
@@ -243,8 +249,11 @@ pub(super) fn compute(
                 &out.lambda_ci[..],
                 &out.lambda_theta[..],
             );
-            let columns = columns(lambda, (count, dim * r), nx);
-            let into = &mut out.terms[x2..2 * x2];
+            let columns = Columns::new(lambda, (count, dim * r), nx);
+            let into = match &mut squares {
+                Some(squares) => &mut squares[..nx * nx],
+                None => &mut out.terms[x2..2 * x2],
+            };
             if let (Some(mix), Some(z)) = (&mut mix, &z) {
                 // Root s's ∇²E_s over Λ and z, weighted into the mix's.
                 if pass == 1 {
@@ -304,10 +313,18 @@ pub(super) fn compute(
         &out.lambda_ci[..],
         &out.lambda_theta[..],
     );
-    let columns = columns(lambda, (count, dim * r), nx);
+    let columns = Columns::new(lambda, (count, dim * r), nx);
     let (lxl, rest) = out.terms.split_at_mut(x2);
     let (rest, rotation) = rest.split_at_mut(2 * x2);
     let rotation = &mut rotation[..x2];
+    let (f2, xn) = (n3 * DIPOLE, n3 * nx);
+    let (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]) = match &mut squares {
+        Some(squares) => {
+            let (lxl, third) = squares[nx * nx..].split_at_mut(xn);
+            (lxl, &mut third[..xn], &mut out.field_terms[f2..2 * f2])
+        }
+        None => (lxl, &mut rest[x2..], &mut []),
+    };
     sa.operator_terms(
         manager,
         (shared, (&dims.eri, (&shared.basis, aux))),
@@ -316,7 +333,7 @@ pub(super) fn compute(
         (c, h, strings, part(&vectors, 0, dim * r), weights),
         (&columns, out.columns),
         &rhs,
-        (lxl, &mut rest[x2..]),
+        (lxl, third, lxf),
     )?;
     // The eliminated pairs' term (`docs/casscf_hessian.md`, "Root
     // rotations"), every root's into the host's and root I's read out,
@@ -347,7 +364,10 @@ pub(super) fn compute(
         strings,
         &point,
         casscf.energies(),
-        (stacks.hamiltonian(), &out.lambda_orbital),
+        (
+            &stacks.hamiltonian()[..n3 * rr],
+            &out.lambda_orbital[..n3 * count],
+        ),
         &mut Rotations {
             coupling: &mut sa.h_coupling[..n3 * rr],
             theta: &mut sa.h_theta[..n3 * rr],
@@ -355,6 +375,9 @@ pub(super) fn compute(
         },
     )?;
     rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
+    if let Some(squares) = &squares {
+        split(out, squares, (n3, nx));
+    }
     // With dynamic weights H′ and H″ (the `mix` module's).
     // None in the control with the corrections off: their terms zero.
     if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
@@ -373,21 +396,4 @@ pub(super) fn compute(
                 .sum::<f64>();
     }
     Ok(())
-}
-
-/// Λ's `(λ_o, λ_c, Θ)` over `n3` columns, `(count, R L)` its orbital and
-/// CI parts' lengths a column.
-fn columns<'s>(
-    (orbital, ci, theta): (&'s [f64], &'s [f64], &'s [f64]),
-    (count, rows): (usize, usize),
-    n3: usize,
-) -> Columns<'s> {
-    Columns {
-        orbital,
-        ci,
-        theta,
-        count,
-        rows,
-        pairs: theta.len() / n3,
-    }
 }

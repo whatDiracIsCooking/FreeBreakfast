@@ -42,6 +42,7 @@ use super::cp::{cp_columns, cp_layout};
 use super::cp_body;
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
+use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
 use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
@@ -160,7 +161,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         lock_eri_and_every_gpu(budget);
         // Of one root the field's three columns last ("The dipole
         // derivative").
-        let (n3, nx) = (3 * dims.n_atom, stack_columns(dims.n_atom, r));
+        let (n3, nx) = (3 * dims.n_atom, stack_columns(&shared.config, dims.n_atom));
         let count = Pairs::new(dims.n_ao, space.n_core, space.n_act)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
@@ -174,7 +175,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             lambda_ci: budget.heap(nx * dim * r),
             lambda_theta: budget.heap(nx * theta),
             response: budget.heap(n3 * n3),
-            field: budget.heap(fields(r) * n3),
+            field: budget.heap(fields(&shared.config) * n3),
+            field_terms: budget
+                .heap(usize::from(r > 1) * FIELD_TERMS.len() * fields(&shared.config) * n3),
             terms: budget.heap(terms * n3 * n3),
             products: budget.heap(nx),
             residuals: budget.heap(nx),
