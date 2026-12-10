@@ -669,3 +669,270 @@ bound asks; the analytic default's 770 turn equivalents are 80 % the CPHF's step
 works on. The finite difference's 3N points are independent runs, so on several
 cards its time divides where the analytic Hessian's does not: the ratios
 are one card's.
+
+## Verdict
+
+#3192's answer, from the sections above and their PRs alone (no run of
+its own). **The analytic DF-RHF Hessian is already faster than finite
+differences at gly5.** At the defaults it costs 0.252 of the one-sided
+difference and 0.126 of the central one. With the explicit triangle it
+costs 0.081 and 0.041, on the RTX 3080. **What should land first is not a
+prototype.** It is the plain fp64 triangle by default wherever it fits
+the host. Both prototypes lose to it there, because each one takes its
+exact fp64 products from the MO store: 24.0 Gflop a column, against the
+triangle's 0.57. The inner-outer solve is the store's lever on
+fp64-strong cards, for runs past the triangle's host cap. Once the solve
+is the triangle's, `df_hessian` leads.
+
+**The measured table.** gly5 in cc-pVDZ / cc-pVDZ-JKFIT, on the RTX 3080.
+A turn equivalent is "Baseline"'s fp64 J/K pass, 0.359 s.
+
+- **Five rows are #3187's runs:** the two finite differences and the three
+  analytic rows.
+- **Two rows are composites,** as the issue asks.
+  - The composites start from the default run less its `cphf` scope. No
+    file of #3187's run gives that scope apart, so the harness's store
+    solve over the step's own 117 columns stands in for it: 200.3 s
+    ("Harness"). The rest of the default run is 75.8 s: `df_hessian`
+    41.8 s, `hessian_response` less the solve 23.3 s, and the setup and
+    the other steps 10.7 s.
+  - Each prototype's own solve and build are then added: `cphf` and
+    build from its section, over the 114 coordinates alone, since both
+    ran `--coordinates-only`.
+  - **The same construction undershoots the triangle by 15 %.** It gives
+    the explicit row 75.8 + 8.64 + 17.8 = 102.2 s, against its measured
+    88.8 s. Take that as the composites' error.
+
+| Row | Seconds | fp64 turn equivalents | Over one-sided | Over central | Source |
+|---|---|---|---|---|---|
+| finite difference, one-sided, 3N = 114 points | 1094 | 3047 | 1 | 0.5 | "Baseline" |
+| finite difference, central, 6N = 228 points | 2188 | 6095 | 2 | 1 | "Baseline" |
+| analytic, the defaults (CPHF on the MO store) | 276.1 | 769 | 0.252 | 0.126 | "Baseline" |
+| analytic, `explicit_orbital_hessian = true` (fp64 triangle) | 88.8 | 247 | 0.081 | 0.041 | "Baseline" |
+| analytic, `[eri] fp32_copy = true` (fp32 sweeps on the store) | 119.8 | 334 | 0.110 | 0.055 | "Baseline" |
+| analytic, the inner-outer's `cphf` (62.2 s + 7.5 s build) in the default's place | 145.5 | 405 | 0.133 | 0.066 | composite: "Inner-outer" |
+| analytic, the fp32 triangle's `cphf` (32.6 s + 15.2 s build) in the default's place | 123.6 | 344 | 0.113 | 0.057 | composite: "fp32 triangle" |
+
+**The flops a row counts.** Multiply-adds are the probe's and are doubled
+to flops here, so they compare with "Baseline"'s rate in GFLOP/s.
+
+- **The turn:** "Baseline"'s 64.9 GFLOP.
+- **A store product:** `n_aux (n_vir² n_occ + 3 n_vir n_occ²)`, 23.99
+  Gmul-add a column.
+- **A triangle product:** `(n_vir n_occ)²`, 0.572 a column.
+- **The triangle's build:** `1.5 n_aux (n_vir n_occ)²`, 1597, once.
+- **The kept blocks' build:** `2 n_aux n_vir²` a kept pair, 705 for 2118
+  pairs, once. Their product is 0.464 a column ("Probe").
+
+What each row counts, and leaves out:
+
+- **Finite differences:** a point's 17 SCF turns. Not counted: the
+  gradient's steps (2.3 s) and the setup (1.5 s), 3.8 s of a point's
+  9.6 s.
+- **The defaults:** 12.70 store product-columns a column over 117
+  columns.
+- **The triangle:** 12.70 triangle product-columns a column, plus the
+  build.
+- **`fp32_copy`:** 2.00 fp64 and 11.61 fp32 store product-columns a
+  column. This is an estimate. #3187 does not report the split, so it
+  takes the fp32 triangle's harness row, the same recurrence with the
+  same fp32 phase rule (#3191: 12 fp32 sweeps, then the restart and the
+  closing product). Its measured solve is taken as `hessian_response`
+  less the default's non-solve 23.3 s, so 48.5 s.
+- **The inner-outer:** 4.00 store product-columns, 14.60 kept-block fp32
+  product-columns and the blocks' build, over 114 columns.
+- **The fp32 triangle:** 2.00 store product-columns and 11.61 fp32
+  triangle product-columns, plus the build, over 114 columns.
+- **Every analytic row:** the uncounted rest (`df_hessian`, the
+  derivative J/K, B and the setup) is carried at its measured seconds.
+
+**The arithmetic check: each row at the card's own ratio.**
+
+- **The card's ratio:** "Baseline"'s fp32 rate over its fp64 rate,
+  4194 / 181 = 23.2.
+- **The prediction:** a row's counted part, `F_fp64 / rate_fp64 + F_fp32
+  / (R rate_fp64)`, against the measured time of the part it stands for.
+- **At one rate, "Baseline"'s 181 GFLOP/s:**
+  - **Within 1.5×:** finite differences 6.10 s against 5.8 s a point
+    (1.05×), and the triangle 27.0 s against 26.4 s (1.02×).
+  - **Outside, all four rows that make store products:** the defaults
+    393.9 s against 200.3 s (1.97×), `fp32_copy` 77.6 s against 48.5 s
+    (1.60×), the inner-outer 129.1 s against 69.7 s (1.85×), and the fp32
+    triangle 78.5 s against 47.8 s (1.64×).
+- **Why the store rows miss: one rate is what the flop count leaves out.**
+  The store product's gemms contract `n_aux` = 1861 deep at widths of
+  `n_vir n_occ`. They run at 356 GFLOP/s: 1485.9 product-columns × 47.99
+  GFLOP in 200.3 s. That is 1.97× the SCF pass's 181 GFLOP/s on `n_ao` =
+  379 and 1.6× the harness's `n_ao` gemm (217 to 224 GFLOP/s). The two
+  prototype sections both read 0.13 s a store column, 369 GFLOP/s.
+- **At the store's own 356 GFLOP/s,** the other flops at 181 and every
+  fp32 flop at 181 R, every row is within:
+
+| Row | Counted, predicted at R = 23.2 (s) | Measured (s) | Predicted over measured |
+|---|---|---|---|
+| finite difference, a point's 17 turns | 6.1 | 5.8 | 1.05 |
+| the defaults' solve | 200.3 | 200.3 | 1.00 (the rate is fit here) |
+| the triangle's solve and build | 27.0 | 26.4 | 1.02 |
+| `fp32_copy`'s solve (estimated split) | 47.1 | 48.5 | 0.97 |
+| the inner-outer's solve and build | 69.6 | 69.7 | 1.00 |
+| the fp32 triangle's solve and build | 48.7 | 47.8 | 1.02 |
+
+The predicted tables below use that rule, with the card's fp64 rates held
+and its fp32 rate set to R times the SCF pass's. Read them for the
+ordering and the ratios, not the seconds: on a card with full-rate fp64
+every row is faster.
+
+**Predicted at R = 2** (A100, H100, GH200):
+
+| Row | Seconds | fp64 turn equivalents | Over one-sided | Over central |
+|---|---|---|---|---|
+| finite difference, one-sided | 1127 | 3140 | 1 | 0.5 |
+| finite difference, central | 2255 | 6280 | 2 | 1 |
+| the defaults | 276.1 | 769 | 0.245 | 0.122 |
+| the fp64 triangle | 89.4 | 249 | 0.079 | 0.040 |
+| `fp32_copy` | 282.9 | 788 | 0.251 | 0.125 |
+| the inner-outer | 149.3 | 416 | 0.132 | 0.066 |
+| the fp32 triangle | 128.4 | 358 | 0.114 | 0.057 |
+
+**Predicted at R = 64** (the RTX 3080's class, whose datasheet ratio is
+64 but whose measured ratio here is 23.2):
+
+| Row | Seconds | fp64 turn equivalents | Over one-sided | Over central |
+|---|---|---|---|---|
+| finite difference, one-sided | 1127 | 3140 | 1 | 0.5 |
+| finite difference, central | 2255 | 6280 | 2 | 1 |
+| the defaults | 276.1 | 769 | 0.245 | 0.122 |
+| the fp64 triangle | 89.4 | 249 | 0.079 | 0.040 |
+| `fp32_copy` | 108.5 | 302 | 0.096 | 0.048 |
+| the inner-outer | 145.2 | 404 | 0.129 | 0.064 |
+| the fp32 triangle | 124.3 | 346 | 0.110 | 0.055 |
+
+- **The card at hand, at R = 23.2,** lands between the two tables:
+  - the rows at R = 64 are within 10 % of the measured ones (`fp32_copy`
+    108.5 against 119.8 s, the inner-outer 145.2 against 145.5, the fp32
+    triangle 124.3 against 123.6);
+  - at R = 2, `fp32_copy` alone moves far (282.9 s), because its 11.6
+    fp32 store products a column lose their 23× discount.
+- **The order at R = 2:** the fp64 triangle, then the fp32 triangle, then
+  the inner-outer, then the defaults and `fp32_copy`, which tie.
+- **The order at R = 64:** the fp64 triangle, then `fp32_copy`, then the
+  fp32 triangle, then the inner-outer, then the defaults.
+- **The verdict holds at both ratios:** the fp64 triangle leads by 1.2× or
+  more wherever it fits.
+
+**One size up: gly10** (734 AOs, 3606 aux, 155 occupied, 579 virtual, 73
+atoms: 219 coordinates and 222 columns).
+
+- **Counts a column are held at gly5's.** gly10's first 38-atom batch took
+  13 sweeps, against gly5's 12 over the coordinates ("What a run measured"
+  in `docs/hessian.md`). A point's SCF is held at 17 turns.
+- **The kept blocks** are at the probe's bound, 46.3 % of the pairs kept.
+- **Per column:** a turn is 908.5 GFLOP, a store product 337.9 Gmul-add,
+  a triangle product 8.05.
+- **Once a run:** the triangle's build is 43,565 Gmul-add, the kept
+  blocks' at most 13,534.
+- **Flops are TFLOP of counted work.** `docs/hessian.md` measured the
+  uncounted part on the 3080 (`df_hessian` 866 s, the derivative J/K
+  257 s at one atom a batch). At gly10 it is as large as the solve.
+
+| Row | fp64 TFLOP | fp32 TFLOP | fp64-equivalent at 2 | at 64 | Over one-sided at 2 | at 64 | Host bytes beside the 8.75 GB MO store |
+|---|---|---|---|---|---|---|---|
+| finite difference, one-sided, 219 points | 3382 | 0 | 3382 | 3382 | 1 | 1 | none |
+| finite difference, central, 438 points | 6765 | 0 | 6765 | 6765 | 2 | 2 | none |
+| the defaults | 1905 | 0 | 1905 | 1905 | 0.563 | 0.563 | none |
+| the fp64 triangle | 132.6 | 0 | 132.6 | 132.6 | 0.039 | 0.039 | 32.2 GB |
+| `fp32_copy` | 300.0 | 1742 | 1171 | 327.2 | 0.346 | 0.097 | none |
+| the inner-outer | 619.0 | 28.0 | 633.0 | 619.4 | 0.187 | 0.183 | at most 7.4 GB of fp32 blocks |
+| the fp32 triangle | 383.1 | 41.0 | 403.6 | 383.7 | 0.119 | 0.113 | 16.1 GB |
+
+- **The order and the ratios are gly5's.** Every counted row grows as
+  `N⁵`: 3N columns or points, each `N⁴`, and the triangle's build
+  `n_aux (n_vir n_occ)²`. So the counted ratios barely move. The
+  defaults are 0.567 of the one-sided count at gly5 (71.3 of 125.7
+  TFLOP) and 0.563 at gly10, and the triangle 0.039 at both. A store
+  product does 41.9 times a triangle product's work at both sizes
+  (`n_aux (1/n_occ + 3/n_vir)`). What changes with size is the bytes.
+- **The triangle is 32.2 GB of host heap at gly10.** With the 8.75 GB
+  store that is 41 GB together, against the host cap. Where that does not
+  fit, the fp32 triangle needs 25 GB with the store and the inner-outer's
+  blocks 16 GB.
+- **At one atom a batch, streaming leads the triangle's CPHF.** gly10 on
+  the 3080 runs one atom a batch, so each batch's 17 products stream the
+  32.2 GB triangle. That is about 4,700 s ("What a run measured"),
+  against the products' 45 TFLOP (about 250 s at 181 GFLOP/s).
+
+**The recommendation**, each line an issue filed outside the milestone,
+or the reason none is.
+
+- **`[scf.response] explicit_orbital_hessian` unset turns on under
+  `[scf]` with `[hessian]` where the triangle and the MO store fit the
+  host cap: #3556.** It is the rule `[mp2]` with `[hessian]` already
+  has.
+  - Measured 3.1× on the whole gly5 Hessian (276.1 to 88.8 s), with the
+    same Hessian.
+  - By the count it wins once a run makes more than `1.5 n_aux / 40.9`
+    product-columns, 68 at gly5. Every Hessian does.
+- **The CPHF's column block, sized by its own room rather than the
+  derivative J/K's atom batch: #3557.** It follows from #3556: at a narrow
+  atom batch the triangle's stream, not its arithmetic, sets the solve.
+- **The inner-outer solve lands, with #3190's operator** (operator 3 at
+  τ = 1e-4 in fp32: exchange kept for the Pipek-Mezey pairs, Coulomb whole
+  from the store). It lands on the MO store's path alone, behind a key
+  that is off by default.
+  - **The pieces:** #3558 (the flexible outer PCG in `fb-recipes`), #3559
+    (the kept blocks and their fp32 product on `EriManager`) and #3560
+    (the step, the localization driver factored, the τ key, the blocks'
+    tenant).
+  - **It is for runs past the triangle's host cap.** There it measured
+    3.1× over the store's fp64 solve on the 3080 (191.5 to 62.2 s).
+  - **The key stays off by default** because of `fp32_copy`'s restart on
+    the store. That restart is already in the tree and needs 2 exact store
+    products a column against the inner-outer's 4. By the count (48.0 +
+    278.5 / R against 102.2 + 6.8 / R Gflop a coordinate), the inner-outer
+    wins only below R ≈ 5: 1.8× at R = 2, and a loss on the 3080's class.
+  - **The other operators lose to operator 3:** operator 2 on the store
+    loses to it and to `fp32_copy` at both ratios, and operator 4 gains
+    under 1 % over it ("Probe").
+- **The fp32 triangle (#3191; #3027's triangle half) does not land, and
+  no issue is filed.** #3027 is closed: its fp32 product over the fp64
+  triangle already landed.
+  - **What is left is the fp32-held triangle,** and its only gain is host
+    bytes: half the triangle, so it reaches `2^(1/4)` = 1.19 times
+    further in molecule size.
+  - **In that band its cost is the store's fp64 finish,** 30 of its 32.6 s
+    on the 3080.
+  - **It does not pay on either kind of card.** On the 3080's class it
+    ties `fp32_copy` on the store (47.8 s against about 48.5 s measured;
+    124.3 against 108.5 s predicted at R = 64). On fp64-strong cards it
+    beats the inner-outer that #3560 would run there by about 1.4×
+    (52.6 against 73.5 s counted at R = 2).
+  - **That is too narrow a band for a second triangle dtype, a key and a
+    split operator in the solver.** Revisit only if a run that matters
+    sits in it, or if an exact fp64 product cheaper than the store's
+    (the AO J/K pass, unmeasured) removes the finish.
+- **What leads once the solve is cheap: `df_hessian`, #3561.**
+  - **At gly5 with the triangle:** `df_hessian` is 40.3 of 88.8 s (45 %).
+    In `hessian_response`'s 41.0 s, the triangle's build is 17.8 s, the
+    derivative J/K about 13 s, and the solve 8.6 s.
+  - **At gly10:** `df_hessian` is 866 s, against the build's 668 s and a
+    solve of about 250 s by the count once #3557 lands.
+  - **Inside `df_hessian`, the cross terms are 75 % at gly5.** `Y and Z`'s
+    about 98,000 small gemms are 29 %, `X` 24 % and the `trsm` 14 %;
+    `ssd2eri3` is the other 24 %.
+  - **None of these has a flop count.** #3561 counts them against the
+    card's rate and names the lever.
+  - **The triangle's build needs no issue.** It is gemm-bound at the
+    card's fp64 rate (17.6 s predicted against 17.8 s measured), so only a
+    cheaper count would move it, and none is known.
+- **Finite differences need no issue.** Their 3N points are independent
+  runs, so they divide across cards where the analytic Hessian does not.
+  Even so, one-sided differences on twelve cards would only tie the
+  triangle's run on one (1094 / 88.8 = 12.3). The existing `[hessian]`
+  covers what a user would want.
+
+Checked before filing: #3027 (closed: the fp32 products landed), #3134
+(`fb-mcscf`'s J/K passes, not this Hessian), #3478 (the state average's
+`sa_terms`, unrelated), #1088 (Notay's flexible CG for inexact products,
+closed unbuilt; #3558 is the Polak-Ribière outer the probe measured),
+and no open issue on `df_hessian`, the CPHF's atom batch or the triangle's
+default.
