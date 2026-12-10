@@ -216,3 +216,153 @@ fn nevpt2_json_round_trips() {
     assert_eq!(a.norms(0), b.norms(0));
     assert_eq!(a.class_energies(0), b.class_energies(0));
 }
+
+/// `nevpt2_df_frozen_core.json`'s case `name`, and its geometry's and
+/// space's case of `casscf_df.json`.
+fn frozen_case(name: &str) -> (serde_json::Value, serde_json::Value) {
+    let read = |path: PathBuf| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let find = |doc: &serde_json::Value, name: &str| {
+        (doc["cases"].as_array().unwrap().iter())
+            .find(|c| c["name"] == name)
+            .expect("the case")
+            .clone()
+    };
+    let want = find(&read(data().join("nevpt2_df_frozen_core.json")), name);
+    let mut case = find(&read(data().join("../casscf_df.json")), name);
+    case["aux_basis"] = "cc-pvdz-jkfit".into();
+    case["multiplicity"] = 1.into();
+    (want, case)
+}
+
+/// The frozen-core case `case`'s config, `[casscf]` over its space and
+/// weights at `conv_tol_grad = 1e-9` (the module doc's bar), `[nevpt2]`
+/// at `contraction` and `frozen_core = <frozen>`; writing into `output`,
+/// and with `input` the CASSCF loaded from it.
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the CASSCF they read is the step's reference, which none holds.
+fn frozen_config(
+    case: &serde_json::Value,
+    (contraction, frozen): (&str, &str),
+    (input, output): (Option<&Path>, &Path),
+) -> Config {
+    let list = |key: &str| -> String {
+        let values: Vec<String> = case[key]
+            .as_array()
+            .map_or_else(Vec::new, |a| a.iter().map(ToString::to_string).collect());
+        values.join(", ")
+    };
+    let weights = case["weights"].as_array().unwrap().len();
+    let mut config = common::reference_config(case, "nevpt2_");
+    let casscf = format!(
+        "ncas = {}\nnelecas = {}\nactive = [{}]\nnroots = {weights}\nweights = [{}]\n\
+         conv_tol = 1e-12\nconv_tol_grad = 1e-9\nload = {}\n",
+        case["ncas"],
+        case["nelecas"],
+        list("active"),
+        list("weights"),
+        input.is_some()
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    let nevpt2 = format!("contraction = \"{contraction}\"\nfrozen_core = {frozen}\n");
+    config.set_table("nevpt2", &nevpt2).unwrap();
+    config.input = input.map(Path::to_path_buf);
+    config.output = Some(output.to_path_buf());
+    config
+}
+
+/// The frozen-core document's case `name` at `contraction`: the run
+/// unfrozen, then each of its frozen variants over that run's CASSCF,
+/// loaded, so the reference is the same bits. Each root's classes and
+/// total against the document at 1e-7 hartree (its `classes` for SC, its
+/// `pc_class_energies` for PC), `frozen_core` resolved to the variant's
+/// count, and Sr and Srs, which carry no core index, the unfrozen run's at
+/// 1e-12 hartree: the same arithmetic over the same correlated frame but
+/// the core's slices, which neither reads.
+fn frozen_core_case(name: &str, contraction: &str) {
+    let (want, case) = frozen_case(name);
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let (classes, total) = match contraction {
+        "sc" => ("classes", "e_corr"),
+        _ => ("pc_class_energies", "e_pc_total"),
+    };
+    let base = common::fresh_output(&format!("nevpt2_frozen_{name}_{contraction}"));
+    let mut unfrozen = Vec::new();
+    for variant in want["variants"].as_array().unwrap() {
+        let spelled = match variant["frozen_core"].as_str() {
+            Some("auto") => "true".to_owned(),
+            _ => variant["frozen_core"].to_string(),
+        };
+        let first = unfrozen.is_empty();
+        assert!(!first || spelled == "0", "the unfrozen variant first");
+        let spelled = if spelled == "0" {
+            "false".to_owned()
+        } else {
+            spelled
+        };
+        let output = base.join(&spelled);
+        let input = (!first).then(|| base.join("false"));
+        let config = frozen_config(&case, (contraction, &spelled), (input.as_deref(), &output));
+        let ran = run(config, Backing::Real).expect("the chain runs");
+        let out = ran.plan.output(Nevpt2Step);
+        let n_frozen = variant["n_frozen"].as_u64().unwrap() as usize;
+        assert_eq!(out.frozen_core(), n_frozen, "{name} {spelled}");
+        for (r, root) in variant["roots"].as_array().unwrap().iter().enumerate() {
+            let got = out.class_energies(r);
+            for (k, class) in root[classes].as_array().unwrap().iter().enumerate() {
+                let miss = (got[k] - number(&class["energy"])).abs();
+                println!(
+                    "{name} {contraction} {spelled} root {r} {}: |d| {miss:.1e}",
+                    class["name"]
+                );
+                assert!(
+                    miss <= BAR,
+                    "{name} {spelled} root {r} class {k}: |d| = {miss:e}"
+                );
+            }
+            let miss = (out.correlation_energies()[r] - number(&root[total])).abs();
+            assert!(
+                miss <= BAR,
+                "{name} {spelled} root {r} total: |d| = {miss:e}"
+            );
+            if first {
+                unfrozen.push(got.to_vec());
+            }
+            // Sr and Srs, Class::ALL's 0 and 5.
+            for k in [0, 5] {
+                let miss = (got[k] - unfrozen[r][k]).abs();
+                assert!(
+                    miss <= 1e-12,
+                    "{name} {spelled} root {r} class {k}: |d| = {miss:e}"
+                );
+            }
+        }
+    }
+}
+
+/// Water's SC and PC, unfrozen and with its chemical core frozen
+/// (`frozen_core = true`, the 1s).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the step's reference, which none holds; the frozen
+// runs load the unfrozen run's CASSCF.
+fn water_frozen_core_is_pyscfs_and_block2s() {
+    for contraction in ["sc", "pc"] {
+        frozen_core_case("h2o_ccpvdz", contraction);
+    }
+}
+
+/// Formaldehyde's SA2 CASSCF, both roots, SC and PC, unfrozen, with its
+/// chemical core frozen (`true`, two 1s) and with one orbital frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the step's reference, which none holds; the frozen
+// runs load the unfrozen run's CASSCF.
+fn formaldehyde_frozen_core_is_pyscfs_and_block2s() {
+    for contraction in ["sc", "pc"] {
+        frozen_core_case("h2co_ccpvdz_sa2", contraction);
+    }
+}

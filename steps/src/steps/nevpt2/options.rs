@@ -21,7 +21,9 @@ use crate::steps::eri::EriStep;
 /// #3285, which lifts it; both `[casscf]` and `[casci]`, or neither,
 /// naming the two tables; a `[casci]` reference, naming #3500, which
 /// builds it; `quasi_degenerate = true`, naming #3284, which builds it;
-/// a `frozen_core` other than `false`, naming #3499, which builds it; and,
+/// a `frozen_core` past the `[casscf]` core, `true` resolving past it
+/// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
+/// frozen_core`; and,
 /// as parsing refuses them, an unknown `contraction` and an unknown key,
 /// each naming it and its line.
 ///
@@ -55,7 +57,7 @@ pub struct Nevpt2Table {
     /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
     /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
     /// the default, none, `Some(0)`; an integer N, the lowest N. Anything
-    /// but `false` is refused until #3499 builds it.
+    /// past the `[casscf]` core is refused.
     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
     pub frozen_core: Option<usize>,
     /// Whether the `nevpt2` step reads `nevpt2.json` from the run's input
@@ -89,6 +91,15 @@ pub enum Contraction {
     Pc,
     /// Strongly contracted: one perturber an external tuple.
     Sc,
+}
+
+impl Nevpt2Table {
+    /// The frozen core orbitals at `dims`: `frozen_core`'s count, the
+    /// chemical core's ([`Dims::n_core`]) for `true`.
+    #[must_use]
+    pub fn frozen(&self, dims: &Dims) -> usize {
+        self.frozen_core.unwrap_or(dims.n_core)
+    }
 }
 
 impl Table for Nevpt2Table {
@@ -141,12 +152,15 @@ impl Table for Nevpt2Table {
         if self.quasi_degenerate {
             return refused("quasi_degenerate = true is not built yet (#3284)");
         }
-        if self.frozen_core != Some(0) {
+        let space = config.options::<CasscfStep>().space(config, dims)?;
+        let frozen = self.frozen(dims);
+        if frozen > space.n_core {
             let spelled = self
                 .frozen_core
                 .map_or_else(|| "true".to_owned(), |n| n.to_string());
             return refused(&format!(
-                "frozen_core = {spelled}: a frozen core is not built yet (#3499); write false"
+                "frozen_core = {spelled} freezes {frozen} orbitals, past the [casscf] core of {}",
+                space.n_core
             ));
         }
         Ok(())
@@ -179,8 +193,8 @@ struct RootRecord {
 
 /// `nevpt2.json`: the contraction, the frozen core resolved, and each
 /// root's reference energy, its classes, their sum and the total; a load
-/// reads it all back, refusing a record of another contraction or root
-/// count.
+/// reads it all back, refusing a record of another contraction, frozen
+/// count or root count.
 #[derive(Serialize, Deserialize)]
 struct Record {
     contraction: Contraction,
@@ -213,7 +227,7 @@ pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
         .collect();
     let record = Record {
         contraction: out.contraction,
-        frozen_core: 0,
+        frozen_core: out.frozen,
         roots,
     };
     serde_json::to_value(record).expect("the record is plain numbers")
@@ -226,13 +240,16 @@ pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::
     let r: Record = crate::files::read_back::<Nevpt2Step, _>(RECORD, value)?;
     let roots = out.references.len();
     let shaped = r.roots.iter().all(|root| root.classes.len() == 8);
-    if r.contraction != out.contraction || r.roots.len() != roots || !shaped {
+    let same = (r.contraction, r.frozen_core) == (out.contraction, out.frozen);
+    if !same || r.roots.len() != roots || !shaped {
         return Err(Error::config(format!(
-            "[nevpt2] load = true: '{RECORD}' is the {:?} record of {} roots, not the config's \
-             {:?} of {roots}",
+            "[nevpt2] load = true: '{RECORD}' is the {:?} record of {} roots at {} frozen, not \
+             the config's {:?} of {roots} at {}",
             r.contraction,
             r.roots.len(),
-            out.contraction
+            r.frozen_core,
+            out.contraction,
+            out.frozen
         )));
     }
     for (k, root) in r.roots.iter().enumerate() {
@@ -256,10 +273,11 @@ pub(super) fn report(out: &Nevpt2Output) -> Vec<String> {
     for r in 0..out.references.len() {
         lines.push(format!(
             "nevpt2: {what} root {r}: E = {:.10} Eh, E_corr = {:.10} Eh over the reference's \
-             {:.10}",
+             {:.10}, {} core orbitals frozen",
             out.references[r] + out.correlation[r],
             out.correlation[r],
-            out.references[r]
+            out.references[r],
+            out.frozen
         ));
         let classes: Vec<String> = (Class::ALL.iter().enumerate())
             .map(|(k, &class)| {

@@ -425,8 +425,9 @@ active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. Until their issues land,
 its setup refuses a `[casci]` reference (#3500), `quasi_degenerate`
-(#3284), a `frozen_core` other than `false` (#3499) and an open shell
-(#3285), each naming its issue.
+(#3284) and an open shell (#3285), each naming its issue. `frozen_core`
+(#3499) resolves once to a count, reported in the run's lines and
+`nevpt2.json`.
 
 ## What the derivative milestones read
 

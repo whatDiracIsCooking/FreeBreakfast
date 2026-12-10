@@ -24,6 +24,15 @@
 //!    batch the walk's scratch holds; a class PC refuses is the call's
 //!    error.
 //!
+//! **The frozen core** (`docs/nevpt2.md`, "Frozen core"): the core is
+//! canonicalized whole over each root's Fock and its lowest `n_frozen`
+//! frozen, so the frozen and the correlated blocks of F are decoupled and
+//! the correlated core stays canonical. The frozen orbitals stay in the
+//! core density: F^I, h1e and every `h1e_v_*` value are the whole core's.
+//! Only the slices change: the MO blocks are over C_r's columns from
+//! `n_frozen` on, and e_core, `h1e_v_si` and `h1e_v_sir` over the
+//! correlated core, as the class walks' [`Counts`] count it.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` after what the caller's layouts already
 //! hold, and carved once a body ([`Spans::carve`]); the strings are the
@@ -35,8 +44,8 @@ use fb_basis::BasisSet;
 use fb_ci::rdm::{self, rdm3, rdm3_scratch_len};
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::eq;
 use fb_core::error_handling::{Result, Status};
+use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::Held;
@@ -64,13 +73,17 @@ const RDM3_TILE_BYTES: usize = 64 << 20;
 /// tuning: the step's other tenants are O(N³) beside it.
 const WALK_BYTES: usize = 1 << 30;
 
-/// What the roots are over: `n_ao`, `n_aux`, and the core, active and
-/// virtual orbitals, every orbital an AO's (`n_mo = n_ao`).
+/// What the roots are over: `n_ao`, `n_aux`, and the core (the frozen
+/// ones its lowest), active and virtual orbitals, every orbital an AO's
+/// (`n_mo = n_ao`).
 #[derive(Clone, Copy)]
 struct Shape {
     n: usize,
     q: usize,
+    /// The whole core, frozen orbitals among it.
     nc: usize,
+    /// The frozen core, the lowest `nf` canonical core orbitals.
+    nf: usize,
     a: usize,
     v: usize,
     /// A CI vector's length, the full layout.
@@ -80,11 +93,11 @@ struct Shape {
 }
 
 impl Shape {
-    /// The class walk's counts.
+    /// The class walk's counts, its core the correlated one.
     fn counts(&self) -> Counts {
         Counts {
             aux: self.q,
-            core: self.nc,
+            core: self.nc - self.nf,
             act: self.a,
             virt: self.v,
         }
@@ -150,8 +163,9 @@ pub struct Spans {
 impl Spans {
     /// The tenants after what `device` and `pinned` already hold, for the
     /// `roots` roots of CI vectors of `dim` determinants (the full layout)
-    /// over `n_core` core and `n_act` active orbitals of the manager of
-    /// `dims`, every AO an orbital; PC's walks where `pc`, else SC's;
+    /// over `n_core` core, the lowest `n_frozen` of them frozen, and
+    /// `n_act` active orbitals of the manager of `dims`, every AO an
+    /// orbital (the module's "The frozen core"); PC's walks where `pc`, else SC's;
     /// `lwork` is `syevd`'s work at an order. On gpu0: the active-space
     /// integrals and [`EriManager::active_space_scratch`]'s, γ and Γ and
     /// `rdm12`'s scratch, [`fock::build`]'s matrices and scratch, F, R,
@@ -165,12 +179,16 @@ impl Spans {
     /// # Errors
     /// [`Pairs::new`]'s, `lwork`'s, and the contraction's and the walks'
     /// refusals at these counts.
+    #[debug_requires(
+        le!(n_frozen, n_core) && le!(n_core + n_act, dims.n_ao),
+        "the frozen core is the core's, the spaces the orbitals'"
+    )]
     #[allow(clippy::too_many_lines, reason = "one span a tenant")]
     pub fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         dims: &EriDims,
-        (n_core, n_act): (usize, usize),
+        (n_frozen, n_core, n_act): (usize, usize, usize),
         (dim, roots): (usize, usize),
         pc: bool,
         mut lwork: impl FnMut(usize) -> Result<usize>,
@@ -179,6 +197,7 @@ impl Spans {
             n: dims.n_ao,
             q: dims.n_aux,
             nc: n_core,
+            nf: n_frozen,
             a: n_act,
             v: dims.n_ao - n_core - n_act,
             dim,
@@ -218,8 +237,8 @@ impl Spans {
         let one = [
             device.span(a2),
             device.span(v * a),
-            device.span(a * nc),
-            device.span(v * nc),
+            device.span(a * counts.core),
+            device.span(v * counts.core),
         ];
         let bytes = match v {
             0 => 0,
@@ -395,6 +414,7 @@ impl Tenants<'_> {
         let Shape {
             n,
             nc,
+            nf,
             a,
             v,
             dim,
@@ -559,8 +579,8 @@ impl Tenants<'_> {
             for (at, extent, to) in [
                 ([nc, nc], [a, a], &mut h1e),
                 ([nc + a, nc], [v, a], &mut sr),
-                ([nc, 0], [a, nc], &mut si),
-                ([nc + a, 0], [v, nc], &mut sir),
+                ([nc, nf], [a, nc - nf], &mut si),
+                ([nc + a, nf], [v, nc - nf], &mut sir),
             ] {
                 let from = Block::of(&square, &at, &extent);
                 permute(gpu, 1.0, (&fi, &from), 0.0, (to, &Block::whole(&extent)))?;
@@ -571,7 +591,7 @@ impl Tenants<'_> {
                 reference.manager,
                 (dims, basis),
                 held,
-                part(&c_r, 0, n * m),
+                part(&c_r, n * nf, n * (m - nf)),
                 &counts,
                 &mut h_mo,
                 &mut mo,
@@ -623,7 +643,7 @@ impl Tenants<'_> {
                 f3ca: whole(&f3ca),
                 f3ac: whole(&f3ac),
                 delta: whole(&delta),
-                e_core: &epsilon[..nc],
+                e_core: &epsilon[nf..nc],
                 e_virt: &epsilon[nc + a..m],
             };
             let at = r * 8;
