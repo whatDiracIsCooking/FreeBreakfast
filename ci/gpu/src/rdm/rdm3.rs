@@ -60,6 +60,10 @@
 //! [`rdm3_scratch_len`]`(n, width)` holds a tile at least `width` wide. At
 //! one vector for both, at the same tile width, dm3 is [`rdm3`]'s operation
 //! for operation.
+//!
+//! **Its adjoint**, [`trans_rdm3_adjoint`], gives dm3's bars on the bra and
+//! on the ket apart: L2's bar goes onto the bra and R's onto the ket, by the
+//! one-vector adjoint's gather transpose with the other bar left out.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -525,8 +529,8 @@ pub fn rdm3_adjoint(
             n,
             (alpha, beta),
             (begin, count),
-            &r_bar_t,
-            &l2_bar_t,
+            Some(&r_bar_t),
+            Some(&l2_bar_t),
             vector_bar,
         )?;
         tiles += 1;
@@ -540,6 +544,136 @@ pub fn rdm3_adjoint(
             &consume_bar,
             eri_bar,
         )?;
+    }
+    Ok(tiles)
+}
+
+/// The adjoint of [`trans_rdm3`]'s dm3: with `dm3_bar`, `n⁶` in dm3's
+/// layout, the bars of E = ⟨dm3̄, dm3⟩ on the bra into `bra_bar` and on the
+/// ket into `ket_bar`, `n_α n_β` each, both overwritten, on `gpu`'s stream
+/// with its BLAS. Returns the number of tiles. It does not synchronize.
+///
+/// The port of `cpp-final:src/nevpt2/rdm`'s bra/ket `rdms_adjoint` (its
+/// README, "Between two vectors") at null f3 bars, the one call QD-NEVPT2
+/// makes of it: f3ca and f3ac are read on a root's diagonal alone, whose
+/// bars [`rdm3_adjoint`] takes. Per tile, R over the ket and L2 over the
+/// bra are gathered as [`trans_rdm3`] gathers them; dm3's digest
+/// `dm3 += L2 Rᵀ` transposes to two gemms, `L2̄ = dm3̄ R` and
+/// `R̄ = dm3̄ᵀ L2`; and [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint)
+/// runs twice, R̄ alone onto `ket_bar` and L2̄ alone onto `bra_bar`.
+/// dm3 is bilinear in (bra, ket), so each bar is dm3's derivative along
+/// its vector contracted with `dm3_bar`; at one vector for both, their sum
+/// is [`rdm3_adjoint`]'s `vector_bar` without the f3 bars, to roundoff.
+/// No integrals are read. **There are no dm1 and dm2 bars**: dm2 and dm1
+/// are dm3's traces over its last pair, `/ N`, and over its last two,
+/// `/ N²`, between two states as of one, so a caller folds their bars into
+/// `dm3_bar` along those traces.
+///
+/// **The tile is as wide as the scratch allows**, R, L2 and their bars,
+/// [`rdm3_adjoint_scratch_len`]`(n, width, false)` doubles for a tile of
+/// `width` determinants, the widest that fits, at most every determinant.
+/// Any `N_α` and `N_β`.
+///
+/// # Errors
+/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
+/// `Unsupported` for a scratch under
+/// [`rdm3_adjoint_scratch_len`]`(n, 1, false)`, a tile of one determinant;
+/// both before anything is enqueued, the outputs untouched. Then the
+/// failure of an enqueue, a launch or a gemm.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(eq!(dm3_bar.len(), alpha.n_orbitals().pow(6)), "dm3_bar is n⁶")]
+#[debug_requires(
+    eq!(bra_bar.len(), bra.len()) && eq!(ket_bar.len(), ket.len()),
+    "bra_bar and ket_bar are the bra's and the ket's"
+)]
+pub fn trans_rdm3_adjoint(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    dm3_bar: &impl DeviceSlice<f64>,
+    (bra_bar, ket_bar): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let n = alpha.n_orbitals();
+    let (nn, n4) = (n * n, n.pow(4));
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
+    for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
+        if v != n_det {
+            return Err(Error::config(format!(
+                "trans_rdm3_adjoint: the {what} holds {v} doubles, but {n_alpha} × {n_beta} \
+                 determinants are {n_det}"
+            )));
+        }
+    }
+    let per_det = rdm3_adjoint_scratch_len(n, 1, false);
+    if scratch.len() < per_det {
+        return Err(Error::unsupported(format!(
+            "trans_rdm3_adjoint: a tile of one determinant over {n} orbitals needs {per_det} \
+             doubles of scratch, and the scratch holds {}",
+            scratch.len()
+        )));
+    }
+    // The widest tile the scratch holds, at most every determinant, and
+    // narrow enough that n² · width fits the BLAS's i32, as in rdm3_adjoint.
+    let width = (scratch.len() / per_det)
+        .min(n_det)
+        .min(i32::MAX as usize / nn);
+    let (mut r, mut rest) = split_at_mut(scratch, nn * width);
+    let (mut l2, mut rest) = split_at_mut(&mut rest, n4 * width);
+    let (mut r_bar, mut l2_bar) = split_at_mut(&mut rest, nn * width);
+
+    let stream = gpu.stream();
+    stream.zero(bra_bar)?;
+    stream.zero(ket_bar)?;
+    let mut tiles = 0;
+    for begin in (0..n_det).step_by(width) {
+        let count = width.min(n_det - begin);
+        let mut rt = part_mut(&mut r, 0, count * nn);
+        let mut l2t = part_mut(&mut l2, 0, count * n4);
+        let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
+        let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
+        launch::gather_r_l2(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            (bra, ket),
+            &mut rt,
+            &mut l2t,
+        )?;
+        stream.zero(&mut l2_bar_t)?;
+        digest_adjoint(
+            gpu,
+            n,
+            count,
+            dm3_bar,
+            (&l2t, &rt),
+            &mut l2_bar_t,
+            &mut r_bar_t,
+        )?;
+        launch::gather_adjoint(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            Some(&r_bar_t),
+            None,
+            ket_bar,
+        )?;
+        launch::gather_adjoint(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            None,
+            Some(&l2_bar_t),
+            bra_bar,
+        )?;
+        tiles += 1;
     }
     Ok(tiles)
 }

@@ -1,7 +1,7 @@
 //! The rdm family's launches (`ci/kernels/rdm/rdm.h`): the gather of D over
 //! the unpacked orbital pairs and Γ's assembly; and the 3-RDM's gather of R
-//! and L2, the consume's copy of (tu|vw), fdm2 and the wedge, and one
-//! vector's transposes of them for the adjoint. Each gather
+//! and L2, the consume's copy of (tu|vw), fdm2 and the wedge, and their
+//! transposes for the adjoints. Each gather
 //! skips a link outside its set or the orbitals, so what a launch trusts is
 //! the lengths of the slices it is handed against the counts it is given,
 //! which its contracts check.
@@ -394,10 +394,12 @@ pub(crate) fn eri_adjoint(
     launch_status("fb_ci_rdm3_eri_adjoint", launch)
 }
 
-/// [`gather_r_l2`] of one vector transposed: from `r_bar`, `n² × width`, and
-/// `l2_bar`, `n⁴ × width`, the bars on the R and L2 of determinants
-/// `[begin, begin + width)` in its layout, added into `y`, the vector's bar
-/// (`fb_ci_rdm3_gather_adjoint`). Enqueue-only.
+/// [`gather_r_l2`] transposed: from `r_bar`, `n² × width`, and `l2_bar`,
+/// `n⁴ × width`, the bars on the R and L2 of determinants
+/// `[begin, begin + width)` in its layout, added into `y`
+/// (`fb_ci_rdm3_gather_adjoint`). One vector's bar takes both; between two
+/// vectors the ket's takes `r_bar` alone and the bra's `l2_bar` alone, the
+/// other `None`. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (determinants past the vector's);
@@ -409,29 +411,33 @@ pub(crate) fn eri_adjoint(
 )]
 #[requires(le!(rows(false, alpha, beta), y.len()), "y holds the vector")]
 #[requires(
-    le!(width * n * n, r_bar.len()) && le!(width * n.pow(4), l2_bar.len()),
-    "r_bar and l2_bar hold the tile's bars"
+    le!(width * n * n, r_bar.map_or(usize::MAX, DeviceSlice::len))
+        && le!(width * n.pow(4), l2_bar.map_or(usize::MAX, DeviceSlice::len)),
+    "r_bar and l2_bar, when given, hold the tile's bars"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
-pub(crate) fn gather_adjoint(
+pub(crate) fn gather_adjoint<B: DeviceSlice<f64>>(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
-    r_bar: &impl DeviceSlice<f64>,
-    l2_bar: &impl DeviceSlice<f64>,
+    r_bar: Option<&B>,
+    l2_bar: Option<&B>,
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    let r_bar = r_bar.map_or(std::ptr::null(), DeviceSlice::as_ptr);
+    let l2_bar = l2_bar.map_or(std::ptr::null(), DeviceSlice::as_ptr);
     // SAFETY: `y` holds the vector over the two sets' counts and `r_bar`
-    // and `l2_bar` the tile's bars (the contracts); each table holds its
-    // count's lists, and the kernel skips a link outside its set or the n
-    // orbitals and a determinant outside the tile, so no index passes those
-    // counts. `y` has no other user until the work enqueued here finishes
-    // (DeviceSliceMut's promise), so it is apart from what the kernel reads.
+    // and `l2_bar`, each null or the tile's bar (the contracts); each table
+    // holds its count's lists, and the kernel skips a null bar, a link
+    // outside its set or the n orbitals and a determinant outside the tile,
+    // so no index passes those counts. `y` has no other user until the work
+    // enqueued here finishes (DeviceSliceMut's promise), so it is apart
+    // from what the kernel reads.
     let launch = || unsafe {
         fb_ci_rdm3_gather_adjoint(
             gpu.stream().raw(),
@@ -444,8 +450,8 @@ pub(crate) fn gather_adjoint(
             per(beta),
             begin as i32,
             width as i32,
-            r_bar.as_ptr(),
-            l2_bar.as_ptr(),
+            r_bar,
+            l2_bar,
             y,
         )
     };
