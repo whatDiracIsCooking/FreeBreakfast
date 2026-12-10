@@ -65,13 +65,14 @@
 //! SC- and PC-NEVPT2 read: the port of `cpp-final:src/nevpt2/rdm`, tiled
 //! over the determinants at the widest tile its scratch holds
 //! ([`rdm3_scratch_len`]); [`trans_rdm3`] is the transition dm1, dm2 and
-//! dm3 between two vectors from the same gather. Their own conventions are
-//! in their own docs.
+//! dm3 between two vectors from the same gather; [`rdm3_adjoint`] is
+//! [`rdm3`] run backwards, from bars on dm3, f3ca and f3ac onto the vector's
+//! and `(tu|vw)`'s. Their own conventions are in their own docs.
 
 #![forbid(unsafe_code)]
 
 mod rdm3;
-pub use rdm3::{rdm3, rdm3_scratch_len, trans_rdm3};
+pub use rdm3::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3};
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;

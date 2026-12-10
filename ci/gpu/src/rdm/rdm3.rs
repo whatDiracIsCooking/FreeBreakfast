@@ -65,7 +65,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut,
+    wwr_blas_operation,
 };
 
 use crate::launch::rdm as launch;
@@ -294,6 +295,351 @@ pub fn trans_rdm3(
         tiles += 1;
     }
     Ok(tiles)
+}
+
+/// The doubles of scratch [`rdm3_adjoint`] takes over `n` orbitals at a
+/// tile of `width` determinants, with the f3 bars (`f3`) or without. With
+/// them: the consume's `(tu|vw)` copy and its bar and the two fdm2 bars,
+/// `n⁴` each; the two bars on f3 before the wedge, dm3's whole bar and dm3,
+/// `n⁶` each; and the tile's R, L2 and W and their bars, `4 n² + 2 n⁴` a
+/// determinant. Without them, R, L2 and their bars alone, `2 n² + 2 n⁴` a
+/// determinant. A caller budgets `rdm3_adjoint_scratch_len(n, 1, f3)` at
+/// least, and `rdm3_adjoint_scratch_len(n, n_det, f3)` for one tile.
+#[must_use]
+pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
+    let (nn, n4) = (n * n, n.pow(4));
+    if f3 {
+        4 * n4 + 4 * n4 * nn + width * (4 * nn + 2 * n4)
+    } else {
+        width * (2 * nn + 2 * n4)
+    }
+}
+
+/// The adjoint of [`rdm3`]: with `dm3_bar` and, when given, the f3 bars
+/// `(f3ca_bar, f3ac_bar)`, each `n⁶` in its tensor's layout, the bars of
+/// E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the vector into
+/// `vector_bar`, `n_α n_β`, and on `(tu|vw)` into `eri_bar`, `n⁴` in
+/// `eri`'s layout, both overwritten, on `gpu`'s stream with its BLAS.
+/// Returns the number of tiles. It does not synchronize.
+///
+/// The build run backwards, the port of `cpp-final:src/nevpt2/rdm`'s
+/// one-vector `rdms_adjoint` (its README, "The adjoint"). Once, first, the
+/// wedge and fdm2 are transposed, since they ran last:
+/// [`fb_ci_rdm3_wedge_adjoint`](crate::fb_ci_rdm3_wedge_adjoint) per order
+/// gives the bars on f3 before the wedge and on fdm2, and
+/// [`fb_ci_rdm3_fdm2_adjoint`](crate::fb_ci_rdm3_fdm2_adjoint) adds the
+/// fdm2 bars to `dm3_bar`, the bar dm3 carries into the tiles. Per tile of
+/// determinants, R and L2 are gathered as [`rdm3`] gathers them; each
+/// digest `acc += L2 Bᵀ` transposes to two gemms, `L2̄ += acc̄ B` and
+/// `B̄ = acc̄ᵀ L2`, and each consume `W = (tu|vw) · L2` to two loops of
+/// gemms, onto L2̄ and onto the consume's own bar; then
+/// [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint) adds
+/// R̄ and L2̄ onto `vector_bar`, one thread a determinant over every
+/// determinant, so nothing is atomic and the result does not depend on
+/// scheduling. dm3 is summed over the tiles as [`rdm3`] sums it, and after
+/// the last [`fb_ci_rdm3_eri_adjoint`](crate::fb_ci_rdm3_eri_adjoint)
+/// writes `eri_bar` from the fdm2 bars and the consume's.
+///
+/// **`eri_bar` is by each stored element, with no symmetry imposed**: the
+/// build reads `(tu|vw)` as it is given, so a caller whose integrals carry
+/// the eightfold symmetry folds the bar itself. **Without the f3 bars**
+/// only dm3's transposes run: `eri` is not read, and `eri_bar` is written
+/// zero, since dm3 does not read the integrals.
+///
+/// **The tile is as wide as the scratch allows**, as for [`rdm3`]:
+/// [`rdm3_adjoint_scratch_len`]`(n, width, f3)` doubles for a tile of
+/// `width` determinants, the widest that fits, at most every determinant.
+/// Any `N_α` and `N_β`: the adjoint is spin-summed as the build is.
+///
+/// # Errors
+/// `InvalidConfig` for a vector whose length is not `n_α n_β`;
+/// `Unsupported` for a scratch under
+/// [`rdm3_adjoint_scratch_len`]`(n, 1, f3)`, a tile of one determinant;
+/// both before anything is enqueued, the outputs untouched. Then the
+/// failure of an enqueue, a launch or a gemm.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(
+    eq!(eri.len(), alpha.n_orbitals().pow(4)) && eq!(eri_bar.len(), alpha.n_orbitals().pow(4)),
+    "eri and eri_bar are n⁴"
+)]
+#[debug_requires(eq!(dm3_bar.len(), alpha.n_orbitals().pow(6)), "dm3_bar is n⁶")]
+#[debug_requires(
+    f3_bars.as_ref().is_none_or(|(ca, ac)| {
+        ca.len() == alpha.n_orbitals().pow(6) && ac.len() == alpha.n_orbitals().pow(6)
+    }),
+    "the f3 bars are n⁶"
+)]
+#[debug_requires(eq!(vector_bar.len(), vector.len()), "vector_bar is the vector's")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the vector and the integrals, the three bars, the two outputs and \
+              the scratch"
+)]
+pub fn rdm3_adjoint(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    eri: &impl DeviceSlice<f64>,
+    dm3_bar: &impl DeviceSlice<f64>,
+    f3_bars: Option<(Part<'_, f64>, Part<'_, f64>)>,
+    vector_bar: &mut impl DeviceSliceMut<f64>,
+    eri_bar: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let n = alpha.n_orbitals();
+    let (nn, n4, n6) = (n * n, n.pow(4), n.pow(6));
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
+    let f3 = f3_bars.is_some();
+    if vector.len() != n_det {
+        return Err(Error::config(format!(
+            "rdm3_adjoint: the vector holds {} doubles, but {n_alpha} × {n_beta} determinants \
+             are {n_det}",
+            vector.len()
+        )));
+    }
+    if scratch.len() < rdm3_adjoint_scratch_len(n, 1, f3) {
+        return Err(Error::unsupported(format!(
+            "rdm3_adjoint: a tile of one determinant over {n} orbitals needs {} doubles of \
+             scratch, and the scratch holds {}",
+            rdm3_adjoint_scratch_len(n, 1, f3),
+            scratch.len()
+        )));
+    }
+    // The widest tile the scratch holds, at most every determinant, and
+    // narrow enough that n² · width, the consume's leading dimension, fits
+    // the BLAS's i32.
+    let per_det = rdm3_adjoint_scratch_len(n, 1, f3) - rdm3_adjoint_scratch_len(n, 0, f3);
+    let width = ((scratch.len() - rdm3_adjoint_scratch_len(n, 0, f3)) / per_det)
+        .min(n_det)
+        .min(i32::MAX as usize / nn);
+    // Every f3-only region is empty without the f3 bars.
+    let (f4, f6, tw) = if f3 { (n4, n6, nn * width) } else { (0, 0, 0) };
+    let (mut consume, mut rest) = split_at_mut(scratch, f4);
+    let (mut consume_bar, mut rest) = split_at_mut(&mut rest, f4);
+    let (mut fdm2_ca_bar, mut rest) = split_at_mut(&mut rest, f4);
+    let (mut fdm2_ac_bar, mut rest) = split_at_mut(&mut rest, f4);
+    let (mut raw_ca_bar, mut rest) = split_at_mut(&mut rest, f6);
+    let (mut raw_ac_bar, mut rest) = split_at_mut(&mut rest, f6);
+    let (mut dm3_whole_bar, mut rest) = split_at_mut(&mut rest, f6);
+    let (mut dm3, mut rest) = split_at_mut(&mut rest, f6);
+    let (mut r, mut rest) = split_at_mut(&mut rest, nn * width);
+    let (mut l2, mut rest) = split_at_mut(&mut rest, n4 * width);
+    let (mut w, mut rest) = split_at_mut(&mut rest, tw);
+    let (mut r_bar, mut rest) = split_at_mut(&mut rest, nn * width);
+    let (mut l2_bar, mut w_bar) = split_at_mut(&mut rest, n4 * width);
+
+    let stream = gpu.stream();
+    stream.zero(vector_bar)?;
+    if let Some((ca_bar, ac_bar)) = &f3_bars {
+        stream.zero(&mut consume_bar)?;
+        stream.zero(&mut dm3)?;
+        launch::consume_eri(gpu, n, eri, &mut consume)?;
+        // The wedge and fdm2, transposed first: they ran last.
+        launch::wedge_adjoint(gpu, n, ca_bar, &mut raw_ca_bar, &mut fdm2_ca_bar)?;
+        launch::wedge_adjoint(gpu, n, ac_bar, &mut raw_ac_bar, &mut fdm2_ac_bar)?;
+        launch::fdm2_adjoint(
+            gpu,
+            n,
+            eri,
+            (&fdm2_ca_bar, &fdm2_ac_bar),
+            dm3_bar,
+            &mut dm3_whole_bar,
+        )?;
+    } else {
+        stream.zero(eri_bar)?;
+    }
+    // The bar dm3 carries into the tiles: the caller's alone without f3.
+    let carry = if f3 {
+        part(&dm3_whole_bar, 0, n6)
+    } else {
+        part(dm3_bar, 0, n6)
+    };
+    let mut tiles = 0;
+    for begin in (0..n_det).step_by(width) {
+        let count = width.min(n_det - begin);
+        let mut rt = part_mut(&mut r, 0, count * nn);
+        let mut l2t = part_mut(&mut l2, 0, count * n4);
+        let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
+        let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
+        launch::gather_r_l2(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            (vector, vector),
+            &mut rt,
+            &mut l2t,
+        )?;
+        if f3 {
+            // dm3 as rdm3 sums it, for the fdm2s' (tu|vw) bar after the
+            // last tile. As in rdm3, every dimension fits the BLAS's i32.
+            let (nn32, n4_32, c32) = (nn as i32, n4 as i32, count as i32);
+            gpu.gemm(
+                OP_T, OP_N, nn32, n4_32, c32, 1.0, &rt, c32, &l2t, c32, 1.0, &mut dm3, nn32,
+            )?;
+        }
+        stream.zero(&mut l2_bar_t)?;
+        digest_adjoint(
+            gpu,
+            n,
+            count,
+            &carry,
+            (&l2t, &rt),
+            &mut l2_bar_t,
+            &mut r_bar_t,
+        )?;
+        if f3 {
+            let mut wt = part_mut(&mut w, 0, count * nn);
+            let mut w_bar_t = part_mut(&mut w_bar, 0, count * nn);
+            for (ca, raw_bar) in [(true, &raw_ca_bar), (false, &raw_ac_bar)] {
+                consume_w(gpu, n, count, ca, &consume, &l2t, &mut wt)?;
+                digest_adjoint(
+                    gpu,
+                    n,
+                    count,
+                    raw_bar,
+                    (&l2t, &wt),
+                    &mut l2_bar_t,
+                    &mut w_bar_t,
+                )?;
+                consume_adjoint(
+                    gpu,
+                    n,
+                    count,
+                    ca,
+                    (&consume, &l2t),
+                    &w_bar_t,
+                    &mut l2_bar_t,
+                    &mut consume_bar,
+                )?;
+            }
+        }
+        launch::gather_adjoint(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            &r_bar_t,
+            &l2_bar_t,
+            vector_bar,
+        )?;
+        tiles += 1;
+    }
+    if f3 {
+        launch::eri_adjoint(
+            gpu,
+            n,
+            &dm3,
+            (&fdm2_ca_bar, &fdm2_ac_bar),
+            &consume_bar,
+            eri_bar,
+        )?;
+    }
+    Ok(tiles)
+}
+
+/// The transpose of a digest `acc += L2 Bᵀ` over a tile of `count`
+/// determinants, from the bar on `acc` (`n⁴ × n²` row-major, `rows` of
+/// L2's): `L2̄ += acc̄ B` into `l2_bar` and `B̄ = acc̄ᵀ L2` into `b_bar`,
+/// overwritten. L2 and its bar are `n⁴ × count` row-major and B and its
+/// bar `n² × count`, the gather's layout.
+fn digest_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    count: usize,
+    acc_bar: &impl DeviceSlice<f64>,
+    (l2, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    l2_bar: &mut impl DeviceSliceMut<f64>,
+    b_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    // As in rdm3: n² · count and every dimension fit the BLAS's i32.
+    let (nn32, n4_32, c32) = ((n * n) as i32, n.pow(4) as i32, count as i32);
+    // Column-major, L2̄ is count × n⁴, B count × n² and acc̄ n² × n⁴.
+    gpu.gemm(
+        OP_N, OP_N, c32, n4_32, nn32, 1.0, b, c32, acc_bar, nn32, 1.0, l2_bar, c32,
+    )?;
+    gpu.gemm(
+        OP_N, OP_T, c32, nn32, n4_32, 1.0, l2, c32, acc_bar, nn32, 0.0, b_bar, c32,
+    )
+}
+
+/// The transpose of one order's [`consume_w`] over a tile of `count`
+/// determinants, from `w_bar` in W's layout: per contracted x and free f,
+/// `L2̄[p, q, x, f, K] += Σ_a consume[x, a, p, q] W̄[a, f, K]` into `l2_bar`
+/// and `consumē[x, a, p, q] += Σ_K W̄[a, f, K] L2[p, q, x, f, K]` into
+/// `consume_bar` (the ac order with L2's last two axes swapped), one gemm
+/// each, as the forward's.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the tile, the order, the forward's two operands and the three bars"
+)]
+fn consume_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    count: usize,
+    ca: bool,
+    (consume, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    w_bar: &impl DeviceSlice<f64>,
+    l2_bar: &mut impl DeviceSliceMut<f64>,
+    consume_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let nn = n * n;
+    let nw = n * count;
+    // As in consume_w.
+    let (x_stride, f_stride) = if ca { (nw, count) } else { (count, nw) };
+    let (a_stride, w_stride) = if ca { (count, nw) } else { (nw, count) };
+    let (c32, n32, nn32) = (count as i32, n as i32, nn as i32);
+    for f in 0..n {
+        let wf = part(w_bar, f * w_stride, w_bar.len() - f * w_stride);
+        for x in 0..n {
+            let at = x * x_stride + f * f_stride;
+            let b = part(consume, x * nn * n, nn * n);
+            let mut l2_xf = part_mut(l2_bar, at, l2_bar.len() - at);
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                c32,
+                nn32,
+                n32,
+                1.0,
+                &wf,
+                a_stride as i32,
+                &b,
+                nn32,
+                1.0,
+                &mut l2_xf,
+                nn32 * c32,
+            )?;
+            let a = part(l2, at, l2.len() - at);
+            let mut bar_x = part_mut(consume_bar, x * nn * n, nn * n);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                nn32,
+                n32,
+                c32,
+                1.0,
+                &a,
+                nn32 * c32,
+                &wf,
+                a_stride as i32,
+                1.0,
+                &mut bar_x,
+                nn32,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// One order's consume over a tile of `count` determinants into `w`,
