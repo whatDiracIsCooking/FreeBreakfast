@@ -551,3 +551,121 @@ true residuals'.
 ./target/release/harness .run/gly5 ../../tests/data/gly5.xyz \
     --product fp32 --coordinates-only --against-u tri-u.bin
 ```
+
+## Baseline
+
+`baseline/baseline.py` (#3187) is the milestone's baseline: what a nuclear
+Hessian costs by finite differences of the analytic DF-RHF gradient,
+beside what the analytic Hessian costs today, on one card. A small Python
+driver over the release `free-breakfast` binary, no crate changed; each
+run a directory of its own under `.run/baseline/` (gitignored), its
+config written there.
+
+```bash
+cmake --preset cuda && cmake --build build-cuda
+cargo build --release --locked -p fb-steps
+uv run --group numeric python \
+    experimental/optimize_nuclear_hessian/baseline/baseline.py
+```
+
+under the card's lock (`devtools/lib.sh`'s `with_gpu_card cuda`). A run
+whose `timing.json` exists is read, not rerun; `--fresh` starts over.
+
+**The runs.** `--budget-only` of `[scf]` with `[hessian]` at the defaults
+on gly5 and gly10 picks the molecule. `reference` converges the SCF from
+SAD at the commutator tolerance below, with the run's `sync_stages` on, so
+its turn's `contract` stage is the device's time; `rate32` is the same with
+`[eri] fp32_copy`. The three analytic rows load `reference`'s SCF
+(`[scf] load`) with `[hessian]`: the defaults; `[scf.response]
+explicit_orbital_hessian = true`; `[eri] fp32_copy = true`. The
+finite-difference point, `plus`, and its partner `minus` displace one
+coordinate by ±h and run `[scf]` with `[gradient]`, the SCF from
+`reference`'s orbitals (`[guess] type = "orbitals"`, `docs/testing.md`,
+"Timing a step at molecule scale") at the same tolerance. The
+finite-difference Hessian is `plus` times `3 n_atom` (one-sided) and
+`6 n_atom` (central); it is not run in full.
+
+**The size: gly5.** gly10's plan at the defaults is refused on the RTX
+3080, 6.22 GiB of device memory (the ERI buffer's 5.32 GiB at one atom a
+batch, with the step scratch) against the card's defaulted cap of 4.69
+GiB, as `docs/hessian.md`, "What a run measured", found. gly5's fits.
+
+**The step and the SCF's tolerance, by analysis.** The target is 1e-6
+hartree/bohr² on a Hessian element. The central difference
+`H_yx ≈ (g_y(x + h) − g_y(x − h)) / 2h` is off by two terms:
+
+- *Truncation*, `(h² / 6) max|∂³g|`. Its third derivative is bounded by a
+  Morse oscillator at the stiffest bond, the carbonyl:
+  `∂⁴V = 14 D a⁴ = 3.5 k² / D`, with k ≈ 1.0 hartree/bohr² (an HF C=O
+  stretch near 2000 cm⁻¹) and D ≈ 0.28 hartree, 13.5 hartree/bohr⁴,
+  rounded up to 20 for an HF D that is smaller. Any other bond of gly5
+  (C–H, N–H: 2 to 3) is softer, and a Cartesian displacement takes the
+  bond's fourth derivative times `cos⁴` of its angle to the bond.
+- *The gradient's error over 2h*. The gradient is first order in the
+  SCF's commutator: with the orbitals off by the rotation κ that the
+  SCF's residual leaves, `κ = M⁻¹ F_vo`, the gradient moves by
+  `δg_y = 4 U^y · F_vo`, U^y the CPHF solution of `M U^y = B^y`
+  (`docs/hessian.md`, "The equations"; `E_κκ = 4 M`, `E_yκ = −4 B^y`).
+  The SCF stops on `‖e‖ = ‖Xᵀ (F D S − S D F) X‖_F`, which with
+  `D = 2 C_o C_oᵀ` is `2√2 ‖F_vo‖`, so `|δg_y| ≤ √2 ‖U^y‖ ‖e‖`. Each
+  point's error is independent, so the difference is off by at most
+  `2 |δg| / 2h = √2 max‖U^y‖ τ / h`, τ the commutator tolerance.
+  `max_y ‖U^y‖` is 0.459 at gly5 (the `default` row's
+  `orbital_response.npy`).
+
+**h = 3e-4 bohr and `[scf] commutator_tolerance = 1e-10`** (the default
+is 1e-7): truncation 3.0e-7, the gradient's term 2.2e-7, the bound
+5.2e-7 hartree/bohr². The SCF's default tolerance would put the gradient's
+term at 2.2e-4, so it is what the finite-difference Hessian has to pay:
+from the reference's orbitals each point takes 17 turns to 1e-10 (the
+points end at 3.4e-11). The analytic rows' own error is far below it: the
+CPHF's `4 τ² / λ_min`, 1e-11 at τ = 1e-6, and the reference SCF's
+commutator through B, a few times 1e-10.
+
+**The acceptance**, one run: the timed coordinate is the middle carbonyl
+O's z (atom 18, 0-based; coordinate 56), along its C=O bond's larger
+component. The central difference of the `plus` and `minus` gradients
+agrees with the `default` row's Hessian column within **5.4e-8**
+hartree/bohr² in the largest element, against twice the bound, **1.03e-6**
+(the column's largest element 0.539). The `explicit` and `fp32` rows'
+columns agree with it to the same 5.4e-8: the difference is the finite
+difference's, not the analytic rows'.
+
+**The table**, one run a row on 2026-12-10 on the RTX 3080 (CUDA, one
+card, held by `devtools/lib.sh`'s `with_gpu_card cuda`, no other process
+on it before or after), the release binary at ddb3c813, gly5 in cc-pVDZ /
+cc-pVDZ-JKFIT (379 AOs, 1861 aux, 80 occupied, 38 atoms). A row's time is
+its run's setup, budget and execute from `timing.json`; every row starts
+from the same reference SCF (the analytic rows load it, the points start
+from its orbitals), whose own 11.9 s from SAD both approaches pay once
+and no row counts. **The card's rates**, read off the SCF turn's `contract`
+stage under `sync_stages` by the turn's flop count, 64.9 GFLOP (the
+occupied factor's half-transform `2 n_aux n_ao² n_occ`, K's syrk
+`n_ao (n_ao + 1) n_occ n_aux` and J's two gemvs): fp64 0.359 s a pass,
+**181 GFLOP/s** (26 passes); fp32 0.0155 s a pass, **4194 GFLOP/s** (the
+10 fp32 passes of `rate32`'s 27, its 17 fp64 passes taken out at the fp64
+time). A turn equivalent is the time over the fp64 pass's 0.359 s.
+
+| Row | Seconds | fp64 turn equivalents | Analytic over one-sided | Analytic over central |
+|---|---|---|---|---|
+| finite difference: one displaced point (17 SCF turns 5.8 s, the gradient's steps 2.3 s) | 9.6 | 27 | — | — |
+| finite difference, one-sided: × 3N = 114 | 1094 | 3049 | — | — |
+| finite difference, central: × 6N = 228 | 2188 | 6098 | — | — |
+| analytic, the defaults (`hessian_response` 223.6 s, `df_hessian` 41.8 s) | 276.1 | 770 | 0.252 | 0.126 |
+| analytic, `[scf.response] explicit_orbital_hessian = true` (`hessian_response` 41.0 s, `df_hessian` 40.3 s) | 88.8 | 248 | 0.081 | 0.041 |
+| analytic, `[eri] fp32_copy = true` (`hessian_response` 71.8 s, `df_hessian` 40.8 s) | 119.8 | 334 | 0.110 | 0.055 |
+
+The CPHF took 16 sweeps at the defaults and with the triangle, 17 with
+the fp32 early sweeps, each to a largest true residual of 9.9e-7 and 9.8e-7.
+The `default` row also writes the response's files, for ‖U‖: 0.25 s of
+`write`.
+
+**What it says.** On this card the analytic Hessian at the defaults is a
+quarter of the one-sided finite difference and an eighth of the central
+one; with the explicit triangle, 1/12 and 1/24. A displaced point costs
+27 fp64 turns, three fifths of it its 17 SCF turns at the tolerance the
+bound asks; the analytic default's 770 turn equivalents are 80 % the CPHF's step,
+`hessian_response`, the part the milestone's inner-outer solve
+works on. The finite difference's 3N points are independent runs, so on several
+cards its time divides where the analytic Hessian's does not: the ratios
+are one card's.
