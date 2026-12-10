@@ -14,6 +14,10 @@
 //! step `h` named anything, appear only in a generator case's body or a
 //! function exempt with its reason. It is a text scan of that shape, so a
 //! difference spelled another way is not seen.
+//!
+//! A reference carried from the retired C++ tree, whose generator is no
+//! test case, is listed with that generator cited at the tag instead, and
+//! every file beside it is listed too.
 
 #![forbid(unsafe_code)]
 
@@ -145,6 +149,152 @@ fn a_reference_without_its_generator_or_guard_fails() {
     assert!(problems("r", json, Some(always))[0].contains("fd::writing()"));
     let unguarded = "fn gen() { if !fd::writing() { return; } fd::write(); }\n";
     assert!(problems("r", json, Some(unguarded))[0].contains("reads the reference nowhere"));
+}
+
+/// The tag every carried reference's generator is cited at.
+const TAG: &str = "cpp-final:";
+
+/// The references carried from the retired C++ tree, by path from the
+/// repository root, each with the generator that wrote it there, cited at
+/// [`TAG`] and not ported (the data is frozen): whole-calculation
+/// differences of re-converged energies, and the energies a frozen-core
+/// gradient case reads beside them. No test case writes them, so the scan
+/// above does not see them; this list does. The data README beside them
+/// names each generator, and a pytest guard holds each file to its schema
+/// and its pinned bytes.
+const CARRIED: [(&str, &str); 11] = [
+    (
+        "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
+        "cpp-final:tools/emit/nevpt2_gradient_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2_weighted.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_weighted.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h6_631g_sa2.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_ring12_ccpvdz_cas66_sa2.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_ring_sto3g_sa3.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_sto3g_sa3.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/qd_nevpt2_frozen_core.json",
+        "cpp-final:tools/emit/qd_nevpt2_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+];
+
+/// What is wrong with `carried` under `root`: a listed file that is not
+/// there, a generator not cited at [`TAG`] or not named by the data README
+/// of the file's crate (`<crate>/tests/data/README.md`), and a `.json`
+/// beside a listed file that the list does not hold.
+fn carried_problems(root: &Path, carried: &[(&str, &str)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dirs = BTreeSet::new();
+    for &(path, generator) in carried {
+        let file = root.join(path);
+        dirs.extend(file.parent().map(Path::to_owned));
+        if !file.is_file() {
+            out.push(format!("{path}: listed as carried, but not there"));
+            continue;
+        }
+        if !generator.starts_with(TAG) {
+            out.push(format!(
+                "{path}: its generator `{generator}` is not cited at {TAG}"
+            ));
+        }
+        let data = path
+            .find("/tests/data/")
+            .map(|at| &path[..at + "/tests/data/".len()]);
+        let readme =
+            data.and_then(|d| std::fs::read_to_string(root.join(d).join("README.md")).ok());
+        if !readme.is_some_and(|r| r.contains(&format!("`{generator}"))) {
+            out.push(format!(
+                "{path}: its crate's tests/data/README.md does not name `{generator}`"
+            ));
+        }
+    }
+    for dir in dirs {
+        let mut found = BTreeSet::new();
+        fb_doc_check::files_under(&dir, &["json"], &mut found);
+        for file in found {
+            let name = file.strip_prefix(root).unwrap().display().to_string();
+            if !carried.iter().any(|&(path, _)| path == name) {
+                out.push(format!(
+                    "{name}: beside the carried references, but not listed with its generator"
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_carried_reference_names_its_generator() {
+    let problems = carried_problems(&workspace_root(), &CARRIED);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The fixture: the list passes, and a missing file, a generator not at
+/// the tag and a file left off the list each fail, named.
+#[test]
+fn a_carried_reference_without_its_generator_fails() {
+    let root = workspace_root();
+    assert!(carried_problems(&root, &CARRIED).is_empty());
+    let mut missing = CARRIED;
+    missing[0].0 = "mcscf/gpu/tests/data/nevpt2_gradient/absent.json";
+    let problems = carried_problems(&root, &missing);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("absent.json: listed as carried"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("nevpt2_gradient.json: beside"))
+    );
+    let mut untagged = CARRIED;
+    untagged[1].1 = "tools/qd_nevpt2_gradient";
+    assert!(carried_problems(&root, &untagged)[0].contains("not cited at cpp-final:"));
+    let unnamed = [(CARRIED[0].0, "cpp-final:tools/emit/no_such_reference.py")];
+    assert!(carried_problems(&root, &unnamed)[0].contains("does not name"));
+    let unlisted: Vec<_> = CARRIED
+        .iter()
+        .copied()
+        .filter(|&(p, _)| !p.ends_with("_weighted.json"))
+        .collect();
+    let problems = carried_problems(&root, &unlisted);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("h2co_ccpvdz_sa2_weighted.json: beside"))
+    );
 }
 
 /// The divisors of a finite difference as the tree writes them, rustfmt's
