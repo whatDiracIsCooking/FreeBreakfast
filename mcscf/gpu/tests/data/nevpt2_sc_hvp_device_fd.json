@@ -28,6 +28,26 @@
         -0.00021844395790933762
       ]
     },
+    "cas44_casscf_mixed/Sijrs": {
+      "difference": [
+        [
+          -0.00001164436496419822
+        ],
+        [
+          -0.000021410649112311997
+        ],
+        [
+          -0.000022610591084396003
+        ],
+        [
+          0.000010966226119584846
+        ]
+      ],
+      "value": [
+        -0.024185887874103293,
+        -0.00017390492421243256
+      ]
+    },
     "cas44_casscf_mixed/Srs": {
       "difference": [
         [
@@ -93,7 +113,7 @@
   "provenance": {
     "card": "NVIDIA RTX A6000",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_sc_hvp_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
-    "revision": "5bf3c642fe37-dirty"
+    "revision": "d4c814a87f04-dirty"
   },
   "seed": 3345
 }
