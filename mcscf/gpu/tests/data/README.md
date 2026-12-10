@@ -20,6 +20,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_hessian.json`, `casscf_hessian_<case>_<key>.npy`, `casscf_hessian_<case>_root<I>_<key>.npy` | The fixed-weight CASSCF Hessian's tests (`tests/derivative_device.rs`: `c`, `ci`, `rhs_*`, each root's `fock_x`, `root_rhs_*` and `gradient`; `tests/third_derivative_device.rs`: the state averages' `c`, `ci`, `lambda_*`, each root's `z_*`, `third`, `random_*` and `third_random`; `tests/integral_derivative_device.rs`: the state averages' `c`, `ci`, `lambda_*`, each root's `z_*`, `root_rhs_*`, `lxl_lambda`, `lxl_z_fd_*` and its `lxl_z_fd` record; `tests/sa_terms_device.rs`: the state averages' `c`, `ci`, `lambda_*`, `lxf_h`, each root's `z_*`, `lxl_lambda` and `lxf_z_*`): the stretched water's per-term fixture, state-specific and the four state averages carried from `cpp-final:test/gtest/data/casscf_hessian/` (per case `c`, `ci`, `rhs_*`, `lambda_*`; per root E_xy's pieces, `fock`, `fock_x`, the response terms, z's terms, `third`, the eliminated pairs' `coupling` and `rot`, `hessian` and `relaxed_fd`; at a state average I^x z along one coordinate, `lxl_z_fd_*`, the fourth-order central difference (h = 1e-3 bohr) of the SA Hessian along z at fixed parameters, with its `coordinate` and `error_estimate`, |five-point − three-point|, which the `lxl_z_fd` part adds from the committed point without touching the other entries; at a state average `lxf_h`, the three h^F = Cᵀ r_c C about the origin, and each root's I^F z, `lxf_z_*`, the SA Hessian along z at fixed parameters at the integrals (h^F, 0), with its `lxf_z` record (the λ step against half the step, and the ±1e-4 a.u. central difference in the field), which the `lxf_z` part adds the same way), and the partly equal (0.4, 0.4, 0.2)'s `hessian` and `relaxed_fd` by the per-pair rule; `c` in the tree's normalization, its rows in PySCF's AO order (`pyscf_rows`) | `tools/emit/casscf_stretched_reference.py --part hessian`, `cpp-final:tools/emit/casscf_hessian_reference.py` whole again, each Hessian against its Richardson `relaxed_fd` at 1e-7, and `lxl_z_fd_*` within its estimate of the analytic `lxl_z`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part hessian` (`--part lxl_z_fd` for the difference alone, `--part lxf_z` for I^F z alone) |
 | `casscf_hessian_directional.json`, `casscf_hessian_directional_<case>_{c,ci}.npy` | The Hessian's second basis: H₂CO CAS(4,3) cc-pVDZ, state-specific and SA-2 at (0.5, 0.5), each root's H·d along one committed random unit d, with its error estimate, and R0's orbitals (the tree's AO order and normalization) and CI | `tools/emit/casscf_stretched_reference.py --part directional`, the Richardson central difference (h, 2h) of PySCF's analytic `df.grad.casscf` / `df.grad.sacasscf`, each displaced solve polished to \|g\| < 1e-10, refused past an estimate of 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part directional` |
 | `casscf_dipole_derivative.json` | The fixed-weight dipole derivative's and IR intensities' tests (#3116, #3117): per case each root's ∂μ_c/∂x, 3 n_atom × 3, by a Richardson difference in the field of an analytic relaxed gradient, with each element's error estimate; H₂CO CAS(4,3) cc-pVDZ state-specific and SA-2 at `casscf_hessian_directional.json`'s R₀, the stretched water state-specific, (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2) at `casscf_hessian.json`'s, the skew H₂CO at dynamic weights (β = 3 and 10, both roots) at `dw_casscf_hessian.json`'s, and the state-specific water's frequencies and intensities from that file's Hessian | `tools/emit/casscf_dipole_derivative_reference.py`, PySCF's `df.grad.casscf` / `df.grad.sacasscf` (H₂CO), `casscf_stretched_reference.py`'s exact gradient (the water) and `casscf_hessian_prototype.py`'s dynamically weighted one (the skew H₂CO) at h + F · r, re-solved at every field point, refused past an estimate or a sum over atoms of 1e-7 e: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_dipole_derivative_reference.py` |
+| `casscf_dipole_relaxed.json` | `tests/lagrangian_device.rs`'s relaxed dipole (#3382): `casscf_hessian.json`'s stretched water, state-specific, (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2), each root's μ_c = Σ_A Z_A R_Ac − ∂E_I/∂F_c by a five-point difference of its energy in the field, with its error estimate | `tools/emit/casscf_dipole_derivative_reference.py --relaxed`, `casscf_stretched_reference.py`'s energies at h + F · r, re-solved at every field point, refused past an estimate of 1e-7 e: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_dipole_derivative_reference.py --relaxed` |
 | `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests (`tests/nac_device.rs`: every ordered pair's transition terms, g^(IJ), h_IJ, `trans_1` and `csf` of H₂CO SA-2 and the skew SA-3, the latter solved from the unequal case's `c`): PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
 | `nevpt2/` (`<case>/<array>.npy`, `nevpt2_cases.json`, `nevpt2_df_frozen_core.json`) | `fb_mcscf::nevpt2`'s tests: N2's DF-NEVPT2 inputs (B blocks, CI, RDMs, h1eff and the external integral blocks) and answers, PySCF's SC and block2's PC per class, at CAS(4,4) to (10,10); frozen-core SC and PC on `h2o_ccpvdz` and `h2co_ccpvdz_sa2` ("`nevpt2/`" below has the layouts and gates) | `tools/emit/nevpt2_reference.py`, carried from `cpp-final:tools/emit/nevpt2_reference.py` and `nevpt2_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py` |
 
@@ -44,6 +45,11 @@ R₀'s energies the Hessian fixtures' to 1e-9, each error estimate
 recomputed from `coarse` and under 1e-7 e, and each sum over atoms less
 the charge under 1e-7 e; and (slow) reruns it: energies 1e-9 hartree,
 each dipole derivative 1e-7 e.
+`tests/pytest/test_casscf_dipole_relaxed_reference.py` does the same for
+`casscf_dipole_relaxed.json`: R₀ `casscf_hessian.json`'s to 1e-9, each
+dipole and its `coarse` recomputed from `field_energies`, each estimate
+under 1e-7 e; and (slow) reruns it: energies 1e-9 hartree, each dipole
+1e-7 e.
 
 ## `casscf_gradient.json`
 
@@ -320,6 +326,33 @@ over atoms under 1.2e-10, their field points' \|F\| under 1.3e-11, and one
 more Newton step moves their weights by at most 4.4e-12. The run takes
 about seven minutes at eight threads for the fixed weights and twelve for
 the dynamic ones (`--only` each).
+
+## `casscf_dipole_relaxed.json`
+
+The relaxed dipole of each root of the stretched water's DF-CASSCF, the
+check of `gradient::Tenants::lagrangian`'s D as the field's relaxed
+density (#3382). μ_c = Σ_A Z_A R_Ac − ∂E_I/∂F_c about the xyz origin,
+the derivative a five-point central difference over h and 2h of root I's
+energy at h + F · r, F = s h e_c, s = ±1, ±2, ±4, each point re-solved
+from `casscf_hessian.json`'s R₀ by `casscf_stretched_reference.py`'s
+Newton to \|∂E_SA/∂λ\| < `energy_gradient` (1e-13: E_I is no stationary
+point of the average, so its error is first order in the solve's). The
+cases are `h2o_631g`, `h2o_631g_sa3_unequal` and `h2o_631g_sa3_mixed`
+(pair (0, 1) eliminated). The file `casscf_dipole_derivative.json` is
+not touched by this part.
+
+Top level: `field_step`, `offsets`, `error_bar`, `energy_gradient`,
+`provenance` and `cases`:
+
+| Key | Meaning |
+|---|---|
+| `name`, `gradient`, `basis`, `aux_basis`, `atoms`, `charge`, `ncore`, `ncas`, `nelecas`, `weights`, `eliminated_pairs`, `energies`, `r0_from` | The case and its R₀, as in `casscf_dipole_derivative.json` |
+| `nuclear` | Σ_A Z_A R_A, e bohr |
+| `checks` | `r0_energies` (against `r0_from`) |
+| `roots` | Per `root`: `energy`, `field_energies` ([c][s], E_I at F = s h e_c in `offsets`' order), `dipole` (e bohr, the difference over h and 2h), `coarse` (over 2h and 4h), `error_estimate` (\|`dipole` − `coarse`\| / 15 per component), `max_error_estimate` |
+
+As written, at h = 1.25e-4 a.u.: the worst estimate is 7.7e-11 e and
+the run takes about 10 s at eight threads.
 
 ## `nevpt2/`
 

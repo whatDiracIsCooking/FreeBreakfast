@@ -806,6 +806,13 @@ impl Tenants<'_> {
     /// side `Σ_s mix_s g_s`, or the caller's. The manager's fit and pass two run in
     /// the tenants' own resident scratch, at the start of the regions.
     ///
+    /// D, `ω D_c + D_a(γ_v + γ_T) + D_aL + D_cL`, is the mix's relaxed
+    /// density: root I's (or the mix's) with z_c's transition density and z_o's
+    /// rotated one in the AO basis, so a field's first-order response is
+    /// `tr(D h^F)` and the relaxed dipole `Σ_A Z_A R_A − tr(D r)`
+    /// (`docs/casscf_hessian.md`, "The dipole derivative";
+    /// `tests/lagrangian_device.rs` holds it to finite-field energies).
+    ///
     /// # Errors
     /// `InvalidConfig` for a mix of another length than the roots', or not
     /// summing to 1 or to 0 within 1e-12, and `Unsupported` for a basis past

@@ -29,6 +29,17 @@
 //!   PySCF's `df.grad.sacasscf` to 1e-8 hartree/bohr (the state-specific
 //!   bar; the Z-vector's 1e-10 is under it).
 //!
+//! - **The relaxed dipole** (`casscf_dipole_relaxed.json`, #3382): at
+//!   `casscf_hessian.json`'s stretched water, state-specific, (0.5, 0.3,
+//!   0.2) and (0.4, 0.4, 0.2), every root's `Σ_A Z_A R_Ac − tr(d r_c)`,
+//!   d the root's Lagrangian [`gradient::Tenants::lagrangian`] leaves at
+//!   its own Z-vector (the field's relaxed density, `docs/casscf_hessian.md`,
+//!   "The dipole derivative"), against −dE_I/dF_c by a five-point
+//!   difference of PySCF-integral energies in the field, within twice the
+//!   file's error estimate plus 1e-7 e (the milestone's dipole bar: the two
+//!   codes' solves, z's and the orbitals', through dipole integrals of a
+//!   few bohr).
+//!
 //! Every root's energy is held to the fixture's at 1e-8 first, its guard.
 //! Not gated (implied by the unequal-weight fixture): Θ's fold alone. Each
 //! test runs in a few seconds in debug.
@@ -60,6 +71,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, GradientInto};
+use fb_integrals_host::r_moment::moment_into;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
@@ -88,6 +100,8 @@ const CI_TOLERANCE: f64 = 1e-13;
 const CI_ITERATIONS: usize = 200;
 /// H₂CO's CASSCF convergence, the gradient test's.
 const CONV_TOL_GRAD: f64 = 1e-9;
+/// The relaxed dipole's bar past twice the reference's estimate, e bohr.
+const DIPOLE_BAR: f64 = 1e-7;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 /// The mixes of the three unequal roots: summing to 1, and to 0.
@@ -149,11 +163,13 @@ fn rows(v: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// What a root's gradient is held to: the fixture's total, or PySCF's
-/// terms in [`TERMS`]' order then the total.
+/// What a root's Lagrangian is held to: the fixture's total gradient,
+/// PySCF's terms in [`TERMS`]' order then the total, or the relaxed
+/// dipole's three components, each with its bar.
 enum Want {
     Total(Vec<f64>),
     Terms(Vec<Vec<f64>>),
+    Dipole { dipole: Vec<f64>, bar: Vec<f64> },
 }
 
 /// One state average.
@@ -266,6 +282,59 @@ fn formaldehyde() -> Reference {
             want,
             mixes: Vec::new(),
         }],
+    }
+}
+
+/// `casscf_hessian.json`'s stretched water at the relaxed dipole's
+/// references, `casscf_dipole_relaxed.json`: its R0's orbitals and roots,
+/// each root held to `nuclear − dE_I/dF` within twice its estimate plus
+/// [`DIPOLE_BAR`].
+fn relaxed() -> Reference {
+    let fixture = json("casscf_hessian.json");
+    let reference = json("casscf_dipole_relaxed.json");
+    let all = fixture["cases"].as_array().expect("cases");
+    let wanted = reference["cases"].as_array().expect("cases");
+    let first = all
+        .iter()
+        .find(|c| c["name"] == wanted[0]["name"])
+        .expect("the case");
+    let size = |key: &str| first[key].as_u64().expect("a size") as usize;
+    let electrons = floats(&first["nelecas"]);
+    let cases = (wanted.iter())
+        .map(|dipoles| {
+            let name = dipoles["name"].as_str().expect("a name");
+            let case = all.iter().find(|c| c["name"] == name).expect("the case");
+            assert_eq!(case["basis"], "6-31g");
+            assert_eq!(case["aux_basis"], "cc-pvdz-jkfit");
+            let array = |key: &str| read(case["arrays"][key].as_str().expect("a file"));
+            let want = (dipoles["roots"].as_array().expect("roots").iter())
+                .map(|r| Want::Dipole {
+                    dipole: floats(&r["dipole"]),
+                    bar: floats(&r["error_estimate"])
+                        .iter()
+                        .map(|e| 2.0 * e + DIPOLE_BAR)
+                        .collect(),
+                })
+                .collect();
+            Case {
+                name: name.to_owned(),
+                weights: floats(&case["weights"]),
+                energies: floats(&case["energies"]),
+                c: array("c"),
+                ci: Some(array("ci")),
+                want,
+                mixes: Vec::new(),
+            }
+        })
+        .collect();
+    Reference {
+        molecule: Molecule::new(atoms(&first["atoms"]), 0, 1),
+        basis: "6-31g".to_owned(),
+        n_mo: size("nmo"),
+        n_core: size("ncore"),
+        n_act: size("ncas"),
+        electrons: (electrons[0] as usize, electrons[1] as usize),
+        cases,
     }
 }
 
@@ -1179,10 +1248,35 @@ fn terms(s: &Shared, got: &Evaluated) -> Vec<Vec<f64>> {
     terms
 }
 
+/// The relaxed dipole of a Lagrangian's D about the origin,
+/// `Σ_A Z_A R_Ac − tr(D r_c)`, from `r`, the three `r_c` matrices.
+fn dipole(s: &Shared, r: &[f64], d: &[f64]) -> Vec<f64> {
+    let n = s.dims.n_ao;
+    let atoms = s.reference.molecule.atoms();
+    (0..3)
+        .map(|c| {
+            let nuclear: f64 = (atoms.iter())
+                .map(|a| {
+                    let at = [a.position.x, a.position.y, a.position.z];
+                    f64::from(a.element.z()) * at[c]
+                })
+                .sum();
+            let electrons: f64 = (r[c * n * n..(c + 1) * n * n].iter())
+                .zip(d)
+                .map(|(x, y)| x * y)
+                .sum();
+            nuclear - electrons
+        })
+        .collect()
+}
+
 /// Every case's checks (the module's list).
 fn check(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
     let r = &s.reference;
+    let n = s.dims.n_ao;
+    let mut moments = vec![0.0; 3 * n * n];
+    moment_into(&s.basis, [0.0; 3], 1, &mut moments);
     let named: Vec<&str> = TERMS.iter().copied().chain(["total"]).collect();
     for (case, got) in r.cases.iter().zip(&plan.output(Probe).got) {
         let name = &case.name;
@@ -1195,9 +1289,22 @@ fn check(plan: &Plan<Run>) {
             println!("{name} solve {at}: true residual {residual:.2e}");
             assert!(*residual <= TOLERANCE, "{name} solve {at}'s residual");
         }
+        for (root, (got, want)) in got.roots.iter().zip(&case.want).enumerate() {
+            if let Want::Dipole { dipole: want, bar } = want {
+                let mine = dipole(s, &moments, &got.d);
+                for (c, ((g, w), b)) in mine.iter().zip(want).zip(bar).enumerate() {
+                    let missed = (g - w).abs();
+                    println!(
+                        "{name} root {root}: relaxed μ_{c} {g:.10} e bohr, off {missed:.2e} (bar {b:.2e})"
+                    );
+                    assert!(missed <= *b, "{name} root {root}: μ_{c}");
+                }
+            }
+        }
         let roots: Vec<Vec<Vec<f64>>> = got.roots.iter().map(|e| terms(s, e)).collect();
         for (root, (mine, want)) in roots.iter().zip(&case.want).enumerate() {
             let (pairs, bar) = match want {
+                Want::Dipole { .. } => continue,
                 Want::Total(total) => (vec![("total", &mine[5][..], &total[..])], STRETCHED_BAR),
                 Want::Terms(terms) => (
                     (named.iter().zip(mine).zip(terms))
@@ -1250,6 +1357,14 @@ fn check(plan: &Plan<Run>) {
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_roots_and_mixes_match_the_fixture() {
     check(&run(stretched()));
+}
+
+/// The stretched water's relaxed dipole, state-specific, (0.5, 0.3, 0.2)
+/// and (0.4, 0.4, 0.2), every root against finite-field energies.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn stretched_water_relaxed_dipole_matches_finite_field_energies() {
+    check(&run(relaxed()));
 }
 
 /// H₂CO SA-2, this tree's CASSCF, both roots against PySCF's

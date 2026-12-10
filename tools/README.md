@@ -179,7 +179,11 @@ emit/casscf_dipole_derivative_reference.py
                   Richardson difference in the field of the relaxed
                   gradient, re-solved at every field point, with its error
                   estimate; and the state-specific water's IR intensities
-                  from casscf_hessian.json's Hessian. Needs PySCF.
+                  from casscf_hessian.json's Hessian. With --relaxed it
+                  writes casscf_dipole_relaxed.json alone instead: the
+                  stretched water's relaxed dipole, each root's energy
+                  differenced in the field.
+                  Needs PySCF.
 emit/casscf_nac_reference.py
                   Write mcscf/gpu/tests/data/casscf_nac.json and its .npy
                   orbitals: PySCF's DF SA-CASSCF nonadiabatic couplings and

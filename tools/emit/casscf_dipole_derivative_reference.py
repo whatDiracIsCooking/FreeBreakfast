@@ -64,6 +64,18 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   about 30 s of Python whatever the threads, so the 18 a case run over
   DW_WORKERS forked processes, each on one BLAS thread.
 
+**The relaxed dipole** (`--relaxed`, #3382), written to
+mcscf/gpu/tests/data/casscf_dipole_relaxed.json and leaving the file above
+alone: each root's mu_c = sum_A Z_A R_Ac - dE_I / dF_c, the field's
+relaxed density's (gradient::Tenants::lagrangian's d) dipole. For the
+stretched water (`h2o_631g`, `h2o_631g_sa3_unequal`, `h2o_631g_sa3_mixed`),
+each root's E_I at F = s h e_c over the same OFFSETS, re-solved from R0 as
+the gradients' field points are but to |dE_SA / dlambda| < ENERGY_GRADIENT
+(E_I is no stationary point of the average, so its own error is first
+order in the solve's); the five-point difference over h and 2h, the same
+over 2h and 4h as `coarse`, and their gap over 15 as the estimate,
+refused past ERROR_BAR. Energies only.
+
 **Intensities.** For the state-specific water, the harmonic analysis of
 `casscf_hessian.json`'s analytic Hessian (`casscf_hessian_h2o_631g_root0_
 hessian.npy`, symmetrized) by `pyscf.hessian.thermo.harmonic_analysis` at
@@ -74,10 +86,13 @@ docs/hessian.md's ("Intensities") 974.88 km/mol per (e / sqrt(Da))^2.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_dipole_derivative_reference.py [--only NAME] [--time]
+    OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
+        tools/emit/casscf_dipole_derivative_reference.py --relaxed [--time]
 
 `--only NAME` (repeatable) re-runs those cases and keeps the file's
-others. `--time` re-solves one field point of each kind and prints the run's
-estimate, writing nothing. Re-run it to regenerate; the file is never
+others; `--relaxed` writes the relaxed dipole's file alone. `--time`
+re-solves one field point of each kind and prints the run's estimate,
+writing nothing. Re-run it to regenerate; the file is never
 hand-edited. A rerun agrees to threaded rounding, not byte for byte.
 """
 
@@ -106,6 +121,7 @@ import casscf_stretched_reference as stretched  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
 STEM = "casscf_dipole_derivative"
+RELAXED_STEM = "casscf_dipole_relaxed"
 COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/casscf_dipole_derivative_reference.py"
@@ -127,6 +143,10 @@ ERROR_BAR = 1e-7
 # integrals against their difference.
 ENERGY_AGREEMENT = 1e-9
 INTEGRAL_AGREEMENT = 1e-9
+# The relaxed dipole's field points: the SA gradient they are re-solved to.
+# E_I's own error is first order in it, and the five-point difference
+# multiplies an energy's error by at most 1.5 / h, about 1.2e4.
+ENERGY_GRADIENT = 1e-13
 # A field point's roots: each one's overlap with R0's.
 ROOT_OVERLAP = 0.99
 
@@ -291,6 +311,126 @@ def water_gradients(model, ref, a_sa, field) -> list[np.ndarray]:
     w_sa = np.diag(model.weights)
     a_pt = pt.hessian(w_sa, model.p) if model.nroots > 1 else None
     return [pt.root_gradient(r, w_sa, model.p, a_pt)[0] for r in range(model.nroots)]
+
+
+def water_energies(model, ref, a_sa, field) -> np.ndarray:
+    """Each root's energy at the field, re-solved from R0 to ENERGY_GRADIENT."""
+    geom = FieldGeometry(ref.geom.case, ref.geom.coords, 0, field)
+    pt = stretched.newton(model, geom, ref.c, ref.v, a_sa, ENERGY_GRADIENT)
+    overlap = np.abs(np.diag(pt.cs.T @ ref.cs))
+    assert overlap.min() > ROOT_OVERLAP, ("a root changed", overlap)
+    return np.diag(pt.hmat())
+
+
+def relaxed_case(case: dict, timing: bool = False) -> dict | None:
+    """The relaxed dipole of each root: sum_A Z_A R_Ac less the five-point
+    difference of E_I in F_c, its coarse twin and their gap over 15."""
+    t0 = time.time()
+    name = case["name"]
+    print(f"{name} (relaxed dipole): weights {case['weights']}", flush=True)
+    model, ref, a_sa, gap = water_reference(case)
+    mol = ref.geom.mol
+    print(f"  R0 in {time.time() - t0:.0f} s", flush=True)
+    energies = {}
+    for c in range(3):
+        for s in OFFSETS:
+            t1 = time.time()
+            energies[c, s] = water_energies(
+                model, ref, a_sa, s * FIELD_STEP * np.eye(3)[c]
+            )
+            if timing:
+                one = time.time() - t1
+                print(
+                    f"  {name}: one field point in {one:.1f} s; "
+                    f"{3 * len(OFFSETS)} a case: {3 * len(OFFSETS) * one:.0f} s"
+                )
+                return None
+    h = FIELD_STEP
+    nuclear = mol.atom_charges() @ mol.atom_coords()
+    r0 = np.diag(ref.hmat())
+    roots = []
+    for r in range(model.nroots):
+
+        def five(c, k, r=r):
+            e = {s: energies[c, s][r] for s in OFFSETS}
+            return (e[-2 * k] - 8 * e[-k] + 8 * e[k] - e[2 * k]) / (12 * k * h)
+
+        fine = np.array([five(c, 1) for c in range(3)])
+        coarse = np.array([five(c, 2) for c in range(3)])
+        estimate = np.abs(fine - coarse) / 15
+        dipole = nuclear - fine
+        print(
+            f"  {name} root {r}: dipole {dipole} e bohr, error estimate "
+            f"{estimate.max():.1e}",
+            flush=True,
+        )
+        assert estimate.max() < ERROR_BAR, (name, r, estimate.max())
+        roots.append(
+            {
+                "root": r,
+                "energy": float(r0[r]),
+                "field_energies": [
+                    [float(energies[c, s][r]) for s in OFFSETS] for c in range(3)
+                ],
+                "dipole": dipole.tolist(),
+                "coarse": (nuclear - coarse).tolist(),
+                "error_estimate": estimate.tolist(),
+                "max_error_estimate": float(estimate.max()),
+            }
+        )
+    print(f"  {name} done in {time.time() - t0:.0f} s", flush=True)
+    return {
+        "name": name,
+        "gradient": "none: energies (casscf_stretched_reference.py)",
+        "basis": stretched.BASIS[0],
+        "aux_basis": stretched.AUX_BASIS[0],
+        "atoms": atoms_out(mol),
+        "charge": int(mol.charge),
+        "ncore": model.ncore,
+        "ncas": model.ncas,
+        "nelecas": list(model.nelecas),
+        "weights": [float(w) for w in model.weights],
+        "eliminated_pairs": [list(p) for p in model.eliminated],
+        "energies": [float(e) for e in r0],
+        "nuclear": nuclear.tolist(),
+        "r0_from": f"casscf_hessian.json:{name}",
+        "checks": {"r0_energies": gap},
+        "roots": roots,
+    }
+
+
+def relaxed_main(out: pathlib.Path, timing: bool) -> None:
+    """--relaxed: casscf_dipole_relaxed.json, every water case."""
+    t0 = time.time()
+    if timing:
+        relaxed_case(WATER_CASES[2], timing=True)
+        print(f"timing done in {time.time() - t0:.0f} s")
+        return
+    cases = [relaxed_case(c) for c in WATER_CASES]
+    doc = {
+        "description": "The relaxed dipole of each root of the stretched "
+        "water's DF-CASSCF, mu_c = sum_A Z_A R_Ac - dE_I / dF_c about the xyz "
+        "origin: `dipole` the five-point central difference in the field "
+        "over h and 2h of E_I at h_core + F . r (`field_energies`[c] at "
+        "F = s h e_c, s in `offsets`), `coarse` the same over 2h and 4h, "
+        "`error_estimate` |dipole - coarse| / 15 per component, `nuclear` "
+        "sum_A Z_A R_A. Bohr, hartree, e bohr, atomic units of field",
+        "field_step": FIELD_STEP,
+        "offsets": list(OFFSETS),
+        "error_bar": ERROR_BAR,
+        "energy_gradient": ENERGY_GRADIENT,
+        "provenance": {
+            "pyscf": pyscf.__version__,
+            "numpy": np.__version__,
+            "command": COMMAND + " --relaxed",
+            "seconds": round(time.time() - t0),
+        },
+        "cases": cases,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{RELAXED_STEM}.json"
+    path.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {path} in {time.time() - t0:.0f} s", flush=True)
 
 
 def harmonic(mol, hessian: np.ndarray, dmu: np.ndarray) -> dict:
@@ -694,7 +834,19 @@ def main() -> None:
         action="store_true",
         help="time one field point of each kind (the SA water and SA H2CO)",
     )
+    parser.add_argument(
+        "--relaxed",
+        action="store_true",
+        help="write casscf_dipole_relaxed.json (the water's relaxed dipole) alone",
+    )
     args = parser.parse_args()
+    if args.relaxed:
+        if args.only:
+            parser.error(
+                "--relaxed writes every water case; --only is for the other file"
+            )
+        relaxed_main(args.out, args.time)
+        return
     t0 = time.time()
     if args.time:
         h2co_case(H2CO_CASES[1], timing=True)
