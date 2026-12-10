@@ -1,25 +1,38 @@
-//! `fb_mcscf::nevpt2::pc`'s Sijr, Srsi, Srs and Sij on GPU 0 (tier 4),
-//! from golden B blocks, RDMs, active integrals and orbital energies
+//! `fb_mcscf::nevpt2::pc`'s eight classes on GPU 0 (tier 4), from golden
+//! B blocks, RDMs, active integrals and orbital energies
 //! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`" and "`qd_nevpt2/`"):
 //!
-//! - **Each class against block2's** `pc_class_energies` on the five
-//!   `nevpt2/` cases, within 1e-7 hartree: the goldens' own agreement with
-//!   the fitted reference (`docs/nevpt2.md`, "The bars"), far above one
-//!   run's rounding through two eigensolves of order at most `n_act²`. Srs
-//!   and Sij read dm3: the golden one up to CAS(8,8), `fb_ci::rdm::rdm3`'s
-//!   of the golden CI vector past it (within 1e-10 of PySCF's on each
-//!   element, `fb-ci`'s `tests/rdm3_device.rs`).
+//! - **Each class and the total against block2's** `pc_class_energies`
+//!   and `e_pc_total` on the five `nevpt2/` cases, within 1e-7 hartree:
+//!   the goldens' own agreement with the fitted reference
+//!   (`docs/nevpt2.md`, "The bars"), far above one run's rounding through
+//!   two eigensolves of order at most `n_act³`. dm3, f3ca and f3ac are the
+//!   golden ones up to CAS(8,8), `fb_ci::rdm::rdm3`'s of the golden CI
+//!   vector past it (within 1e-10 of PySCF's on each element, `fb-ci`'s
+//!   `tests/rdm3_device.rs`).
 //! - **Each class in batches of three against itself whole**: the energy
 //!   within 1e-13, the same dropped count, and every amplitude within
 //!   1e-10; and from the budget at its least, a batch of one, the energy
-//!   within 1e-13 and the same count. The solve is the same, and the slabs' elements differ by a
-//!   gemm's blocking alone, so only the sum over the tuples reassociates;
-//!   an amplitude `y / (λ + Δ)` carries its denominator's conditioning.
+//!   within 1e-13 and the same count. The solve is the same, and the
+//!   slabs' elements differ by a gemm's blocking alone, so only the sum
+//!   over the tuples reassociates; an amplitude `y / (λ + Δ)` carries its
+//!   denominator's conditioning.
 //! - **The generator's dropped counts**: the `nevpt2/` cases record none,
 //!   so the cut is held to `qd_nevpt2/`'s `pc_dropped`, each root's own
 //!   metrics' cut counts, on its seven cases, every root from its own
 //!   `pair_I_I` RDMs, with the energies to block2's `pc_class_energies`
 //!   at the same 1e-7 hartree.
+//! - **An active rotation**: every input with an active index rotated by
+//!   one random orthogonal U gives each class back within 1e-12 hartree
+//!   with the same dropped counts, on CAS(4,4) and CAS(8,8): a congruence
+//!   of the pencil (K, S), so the rotation reaches the energies only
+//!   through two eigensolves' rounding.
+//! - **The refusals**: a zeroed state's RDMs are `Numerical` naming Sr,
+//!   whose metric is then zero; Sr with every virtual at −1000 Eh, every
+//!   denominator negative, is accepted (no sign test), and with every
+//!   virtual put at one mode's pole, or just beside it, is `Numerical`
+//!   naming Sr for the round-off denominator and the intruder; a floor
+//!   raised past the smallest kept mode drops more, none kept under it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -31,11 +44,14 @@ use std::path::{Path, PathBuf};
 
 use fb_ci::rdm::{rdm3, rdm3_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
-use fb_mcscf::nevpt2::pc::{ClassEnergy, class_energy, scratch};
+use fb_mcscf::nevpt2::pc::{
+    ClassEnergies, ClassEnergy, class_energies, class_energies_scratch, class_energy, scratch,
+};
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 
 /// Every case of `nevpt2/`, the largest last.
@@ -58,20 +74,14 @@ const QD_CASES: [&str; 7] = [
     "h8_ring_sto3g_sa3_polished",
 ];
 
-/// The four classes, and each one's place in PySCF's order.
-const CLASSES: [(Class, usize); 4] = [
-    (Class::Sijr, 3),
-    (Class::Srsi, 4),
-    (Class::Srs, 5),
-    (Class::Sij, 6),
-];
-
 /// Against block2, hartree.
 const BLOCK2: f64 = 1e-7;
 /// A class in batches against itself whole: its energy, and its
 /// amplitudes.
 const BATCHED: f64 = 1e-13;
 const AMPLITUDES: f64 = 1e-10;
+/// A class under an active rotation against itself, hartree.
+const ROTATED: f64 = 1e-12;
 
 fn data(dir: &str, name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -155,16 +165,17 @@ fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     (ledger(), GpuResources::new(0, 0))
 }
 
-/// dm3 of the case at `dir` by `fb_ci::rdm::rdm3`, over its CI vector and
-/// `h2e` (physicist, `h2e[p, q, r, s] = (pr|qs)`), `n_act` orbitals and
-/// `(n_α, n_β)` electrons, in tiles of at most 2048 determinants.
+/// dm3, f3ca and f3ac of the case at `dir` by `fb_ci::rdm::rdm3`, over its
+/// CI vector and `h2e` (physicist, `h2e[p, q, r, s] = (pr|qs)`), `n_act`
+/// orbitals and `(n_α, n_β)` electrons, in tiles of at most 2048
+/// determinants.
 fn rdm3_of(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     dir: &Path,
     n: usize,
     (na, nb): (usize, usize),
-) -> DeviceBuf<f64> {
+) -> [DeviceBuf<f64>; 3] {
     let stream = gpu.stream();
     let (alpha, beta) = (
         StringSet::new(n, na).unwrap(),
@@ -200,25 +211,27 @@ fn rdm3_of(
     let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, 2048));
     let [dm3, f3ca, f3ac] = &mut out;
     rdm3(gpu, (&dev_a, &dev_b), &c, &eri, dm3, f3ca, f3ac, &mut work).unwrap();
-    let [dm3, _, _] = out;
-    dm3
+    out
 }
 
-/// One state's arrays on GPU 0.
-struct State {
+/// One state's arrays on the host, row-major; the RDMs of rank three
+/// none where the case carries none.
+#[derive(Clone)]
+struct Host {
     counts: Counts,
-    blocks: MoBlocks<DeviceBuf<f64>>,
-    /// h1e, h2e, h1e_v_Sr, h1e_v_Si, h1e_v_Sir, dm1, dm2, dm3 and δ.
-    arrays: [DeviceBuf<f64>; 9],
+    /// B_aa, B_ca, B_va, B_cv and B_vc, `[x][y][Q]`.
+    blocks: [Vec<f64>; 5],
+    /// h1e, h2e, h1e_v_Sr, h1e_v_Si, h1e_v_Sir, dm1 and dm2.
+    arrays: [Vec<f64>; 7],
+    /// dm3, f3ca and f3ac.
+    rdm3: Option<[Vec<f64>; 3]>,
     e_core: Vec<f64>,
     e_virt: Vec<f64>,
 }
 
-impl State {
-    /// The shared arrays from `dir`, the state's RDMs from `rdms`, dm3 by
-    /// `rdm3` where `rdms` carries none.
-    fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, rdms: &Path) -> State {
-        let stream = gpu.stream();
+impl Host {
+    /// The shared arrays from `dir`, the state's RDMs from `rdms`.
+    fn load(dir: &Path, rdms: &Path) -> Host {
         let (aa_shape, aa) = block(dir, "B_aa");
         let (_, ca) = block(dir, "B_ca");
         let (_, va) = block(dir, "B_va");
@@ -229,21 +242,160 @@ impl State {
             act: aa_shape[1],
             virt: cv_shape[2],
         };
-        let n = counts.act;
         let vc = permuted(&cv, &[counts.core, counts.virt, counts.aux], &[1, 0, 2]);
-        let blocks = MoBlocks {
-            aa: upload(budget, stream, &aa),
-            ca: upload(budget, stream, &ca),
-            va: upload(budget, stream, &va),
-            cv: upload(budget, stream, &cv),
-            vc: upload(budget, stream, &vc),
+        let rdm3 =
+            golden(rdms, "dm3").map(|(_, dm3)| [dm3, must(rdms, "f3ca").1, must(rdms, "f3ac").1]);
+        Host {
+            counts,
+            blocks: [aa, ca, va, cv, vc],
+            arrays: [
+                must(dir, "h1e").1,
+                must(dir, "h2e").1,
+                must(dir, "h1e_v_Sr").1,
+                must(dir, "h1e_v_Si").1,
+                must(dir, "h1e_v_Sir").1,
+                must(rdms, "dm1").1,
+                must(rdms, "dm2").1,
+            ],
+            rdm3,
+            e_core: must(dir, "e_core").1,
+            e_virt: must(dir, "e_virt").1,
+        }
+    }
+
+    /// Every array with an active index rotated by the orthogonal `u`,
+    /// `n_act × n_act` row-major: each active index `p` of a tensor taken
+    /// to `Σ_q u[q, p] T[.., q, ..]`.
+    fn rotated(&self, u: &[f64]) -> Host {
+        let c = &self.counts;
+        let (n, aux) = (c.act, c.aux);
+        let rot = |t: &[f64], dims: &[usize], axes: &[usize]| {
+            axes.iter()
+                .fold(t.to_vec(), |t, &axis| rotate_axis(&t, dims, axis, u))
         };
-        let device = |at: &Path, name: &str| upload(budget, stream, &must(at, name).1);
+        let [aa, ca, va, cv, vc] = &self.blocks;
+        let [h1e, h2e, sr, si, sir, dm1, dm2] = &self.arrays;
+        let all = [n; 6];
+        Host {
+            counts: *c,
+            blocks: [
+                rot(aa, &[n, n, aux], &[0, 1]),
+                rot(ca, &[c.core, n, aux], &[1]),
+                rot(va, &[c.virt, n, aux], &[1]),
+                cv.clone(),
+                vc.clone(),
+            ],
+            arrays: [
+                rot(h1e, &all[..2], &[0, 1]),
+                rot(h2e, &all[..4], &[0, 1, 2, 3]),
+                rot(sr, &[c.virt, n], &[1]),
+                rot(si, &[n, c.core], &[0]),
+                sir.clone(),
+                rot(dm1, &all[..2], &[0, 1]),
+                rot(dm2, &all[..4], &[0, 1, 2, 3]),
+            ],
+            rdm3: self
+                .rdm3
+                .as_ref()
+                .map(|r| r.clone().map(|t| rot(&t, &all, &[0, 1, 2, 3, 4, 5]))),
+            e_core: self.e_core.clone(),
+            e_virt: self.e_virt.clone(),
+        }
+    }
+
+    /// The state with every RDM zero.
+    fn zeroed(&self) -> Host {
+        let mut out = self.clone();
+        for a in &mut out.arrays[5..] {
+            a.fill(0.0);
+        }
+        if let Some(r) = &mut out.rdm3 {
+            for a in r {
+                a.fill(0.0);
+            }
+        }
+        out
+    }
+}
+
+/// `t`, row-major of extents `dims`, with axis `axis` taken to
+/// `Σ_q u[q, p] t[.., q, ..]`.
+fn rotate_axis(t: &[f64], dims: &[usize], axis: usize, u: &[f64]) -> Vec<f64> {
+    let n = dims[axis];
+    let inner: usize = dims[axis + 1..].iter().product();
+    let outer: usize = dims[..axis].iter().product();
+    let mut out = vec![0.0; t.len()];
+    for o in 0..outer {
+        for p in 0..n {
+            for q in 0..n {
+                let c = u[q * n + p];
+                let (to, from) = ((o * n + p) * inner, (o * n + q) * inner);
+                for k in 0..inner {
+                    out[to + k] += c * t[from + k];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A random orthogonal `n × n`, row-major: Gram–Schmidt over a seeded
+/// generator's columns.
+fn random_orthogonal(n: usize, seed: u64) -> Vec<f64> {
+    let mut state = seed;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+    };
+    let mut cols: Vec<Vec<f64>> = Vec::new();
+    while cols.len() < n {
+        let mut v: Vec<f64> = (0..n).map(|_| next()).collect();
+        for _ in 0..2 {
+            for c in &cols {
+                let dot: f64 = v.iter().zip(c).map(|(a, b)| a * b).sum();
+                v.iter_mut().zip(c).for_each(|(a, b)| *a -= dot * b);
+            }
+        }
+        let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+        cols.push(v.iter().map(|a| a / norm).collect());
+    }
+    (0..n * n).map(|k| cols[k % n][k / n]).collect()
+}
+
+/// One state's arrays on GPU 0.
+struct State {
+    counts: Counts,
+    blocks: MoBlocks<DeviceBuf<f64>>,
+    /// h1e, h2e, h1e_v_Sr, h1e_v_Si, h1e_v_Sir, dm1, dm2, dm3, f3ca, f3ac
+    /// and δ.
+    arrays: [DeviceBuf<f64>; 11],
+    e_core: Vec<f64>,
+    e_virt: Vec<f64>,
+}
+
+impl State {
+    /// `host` on GPU 0, dm3, f3ca and f3ac by `rdm3` from the case at
+    /// `dir` where `host` carries none.
+    fn upload(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, host: &Host) -> State {
+        let stream = gpu.stream();
+        let counts = host.counts;
+        let n = counts.act;
+        let up = |v: &Vec<f64>| upload(budget, stream, v);
+        let [aa, ca, va, cv, vc] = &host.blocks;
+        let blocks = MoBlocks {
+            aa: up(aa),
+            ca: up(ca),
+            va: up(va),
+            cv: up(cv),
+            vc: up(vc),
+        };
         let identity: Vec<f64> = (0..n * n)
             .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
             .collect();
-        let dm3 = match golden(rdms, "dm3") {
-            Some((_, dm3)) => upload(budget, stream, &dm3),
+        let [dm3, f3ca, f3ac] = match &host.rdm3 {
+            Some(r) => r.each_ref().map(up),
             None => {
                 let doc: serde_json::Value = serde_json::from_str(
                     &std::fs::read_to_string(dir.join("../nevpt2_cases.json")).unwrap(),
@@ -255,30 +407,37 @@ impl State {
                 rdm3_of(budget, gpu, dir, n, (count(0), count(1)))
             }
         };
+        let [h1e, h2e, sr, si, sir, dm1, dm2] = host.arrays.each_ref().map(up);
         State {
             counts,
             blocks,
             arrays: [
-                device(dir, "h1e"),
-                device(dir, "h2e"),
-                device(dir, "h1e_v_Sr"),
-                device(dir, "h1e_v_Si"),
-                device(dir, "h1e_v_Sir"),
-                device(rdms, "dm1"),
-                device(rdms, "dm2"),
+                h1e,
+                h2e,
+                sr,
+                si,
+                sir,
+                dm1,
+                dm2,
                 dm3,
+                f3ca,
+                f3ac,
                 upload(budget, stream, &identity),
             ],
-            e_core: must(dir, "e_core").1,
-            e_virt: must(dir, "e_virt").1,
+            e_core: host.e_core.clone(),
+            e_virt: host.e_virt.clone(),
         }
     }
 
-    /// The state's inputs; PC reads no f3ca or f3ac, so dm3 stands in.
+    fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, rdms: &Path) -> State {
+        State::upload(budget, gpu, dir, &Host::load(dir, rdms))
+    }
+
+    /// The state's inputs.
     fn inputs(&self) -> EnergyInputs<'_> {
         let c = &self.counts;
         let n = c.act;
-        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, delta] = &self.arrays;
+        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac, delta] = &self.arrays;
         EnergyInputs {
             h1e: whole(h1e, n * n),
             h2e: whole(h2e, n.pow(4)),
@@ -288,31 +447,31 @@ impl State {
             dm1: whole(dm1, n * n),
             dm2: whole(dm2, n.pow(4)),
             dm3: whole(dm3, n.pow(6)),
-            f3ca: whole(dm3, n.pow(6)),
-            f3ac: whole(dm3, n.pow(6)),
+            f3ca: whole(f3ca, n.pow(6)),
+            f3ac: whole(f3ac, n.pow(6)),
             delta: whole(delta, n * n),
             e_core: &self.e_core,
             e_virt: &self.e_virt,
         }
     }
 
-    /// `class` at `batch`, over scratch and host ends of `scratch`'s
-    /// doubles.
+    /// syevd's work at every order up to the largest basis.
+    fn lwork(&self, gpu: &GpuResources) -> usize {
+        let n = self.counts.act;
+        syevd_lwork(1..=n.pow(3).max(2 * n * n), |k| gpu.syevd_lwork(k)).unwrap()
+    }
+
+    /// `class` of `inputs` at `batch` and `floor`, over scratch and host
+    /// ends of `scratch`'s doubles.
     fn run(
         &self,
         budget: &Budget<'_>,
         gpu: &GpuResources,
+        inputs: &EnergyInputs<'_>,
         class: Class,
-        batch: Batch,
-    ) -> ClassEnergy {
-        let n = self.counts.act;
-        let d = if matches!(class, Class::Sijr | Class::Srsi) {
-            n
-        } else {
-            n * n
-        };
-        let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
-        let (dev, pinned) = scratch(class, &self.counts, batch, lwork).unwrap();
+        (batch, floor): (Batch, f64),
+    ) -> Result<ClassEnergy> {
+        let (dev, pinned) = scratch(class, &self.counts, batch, self.lwork(gpu))?;
         let mut work = budget.device::<f64>(0, dev.max(1));
         let mut info = budget.device::<i32>(0, 1);
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
@@ -322,30 +481,70 @@ impl State {
             class,
             &self.counts,
             &self.blocks,
-            &self.inputs(),
+            inputs,
             batch,
+            floor,
             &mut host,
             &mut host_info,
             &mut work,
             &mut info,
         )
-        .unwrap()
     }
+
+    /// The eight classes, whole, at the round-off cut.
+    fn all(&self, budget: &Budget<'_>, gpu: &GpuResources) -> Result<ClassEnergies> {
+        let batch = Batch::Width(0);
+        let (dev, pinned) = class_energies_scratch(&self.counts, batch, self.lwork(gpu))?;
+        let mut work = budget.device::<f64>(0, dev.max(1));
+        let mut info = budget.device::<i32>(0, 1);
+        let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+        let mut host_info = Some(budget.pinned::<i32>(0, 1));
+        class_energies(
+            gpu,
+            &self.counts,
+            &self.blocks,
+            &self.inputs(),
+            batch,
+            0.0,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+    }
+}
+
+/// `result`'s error, which must be `Numerical` and name `class`.
+fn refused(what: &str, result: Result<ClassEnergy>, class: &str) -> Error {
+    let error = result.expect_err(what);
+    assert_eq!(error.kind, ErrorKind::Numerical, "{what}: {error}");
+    assert!(
+        error.to_string().contains(class),
+        "{what}: {error} names no {class}"
+    );
+    error
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn four_classes_are_block2s_whole_and_in_batches_of_three() {
+fn eight_classes_are_block2s_whole_and_in_batches_of_three() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
         let dir = data("nevpt2", name);
         let state = State::load(&budget, &gpu, &dir, &dir);
+        let inputs = state.inputs();
         let block2 = must(&dir, "pc_class_energies").1;
-        for (class, k) in CLASSES {
-            let all = state.run(&budget, &gpu, class, Batch::Width(0));
-            let in_three = state.run(&budget, &gpu, class, Batch::Width(3));
+        let total = must(&dir, "e_pc_total").1[0];
+        let every = state.all(&budget, &gpu).unwrap();
+        let dt = every.total - total;
+        eprintln!("{name} total: {:.12} ({dt:.1e})", every.total);
+        assert!(dt.abs() < BLOCK2, "{name}'s total is {dt:e} off block2's");
+        for (k, (class, all)) in Class::ALL.into_iter().zip(&every.classes).enumerate() {
+            let in_three = state
+                .run(&budget, &gpu, &inputs, class, (Batch::Width(3), 0.0))
+                .unwrap();
             let de = all.energy - block2[k];
             eprintln!(
                 "{name} {class:?}: {:.12} ({de:.1e}), dropped {}, cut {:.1e}, kept {:.1e}",
@@ -374,7 +573,9 @@ fn four_classes_are_block2s_whole_and_in_batches_of_three() {
                 "{name} {class:?}'s amplitudes in batches of three are {worst:e} off"
             );
             // From the budget at its least: a batch of one.
-            let least = state.run(&budget, &gpu, class, Batch::Budget);
+            let least = state
+                .run(&budget, &gpu, &inputs, class, (Batch::Budget, 0.0))
+                .unwrap();
             let le = least.energy - all.energy;
             eprintln!("{name} {class:?} from the least budget: {le:.1e}");
             assert!(
@@ -387,7 +588,7 @@ fn four_classes_are_block2s_whole_and_in_batches_of_three() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn four_classes_cut_the_qd_goldens_dropped_counts() {
+fn eight_classes_cut_the_qd_goldens_dropped_counts() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
@@ -398,8 +599,14 @@ fn four_classes_cut_the_qd_goldens_dropped_counts() {
         for root in 0..shape[0] {
             let rdms = dir.join(format!("pair_{root}_{root}"));
             let state = State::load(&budget, &gpu, &dir, &rdms);
-            for (class, k) in CLASSES {
-                let got = state.run(&budget, &gpu, class, Batch::Width(0));
+            let every = state.all(&budget, &gpu).unwrap();
+            let want_total: f64 = block2[root * 8..root * 8 + 8].iter().sum();
+            let dt = every.total - want_total;
+            assert!(
+                dt.abs() < BLOCK2,
+                "{name} root {root}'s total is {dt:e} off block2's"
+            );
+            for (k, (class, got)) in Class::ALL.into_iter().zip(&every.classes).enumerate() {
                 let (want, cut) = (block2[root * 8 + k], dropped[root * 8 + k]);
                 let de = got.energy - want;
                 eprintln!(
@@ -417,4 +624,116 @@ fn four_classes_cut_the_qd_goldens_dropped_counts() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_active_rotation_gives_every_class_back() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    for (name, seed) in [("n2_ccpvdz_cas44_df", 44), ("n2_ccpvdz_cas88_df", 88)] {
+        let dir = data("nevpt2", name);
+        let host = Host::load(&dir, &dir);
+        let u = random_orthogonal(host.counts.act, seed);
+        let plain = State::upload(&budget, &gpu, &dir, &host)
+            .all(&budget, &gpu)
+            .unwrap();
+        let turned = State::upload(&budget, &gpu, &dir, &host.rotated(&u))
+            .all(&budget, &gpu)
+            .unwrap();
+        for (class, (a, b)) in Class::ALL
+            .into_iter()
+            .zip(plain.classes.iter().zip(&turned.classes))
+        {
+            let de = b.energy - a.energy;
+            eprintln!(
+                "{name} {class:?} rotated: {de:.1e}, dropped {} and {}",
+                a.dropped, b.dropped
+            );
+            assert!(de.abs() < ROTATED, "{name} {class:?} rotated is {de:e} off");
+            assert_eq!(
+                a.dropped, b.dropped,
+                "{name} {class:?} rotated drops another count"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_zeroed_states_rdms_are_refused_naming_sr() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    let dir = data("nevpt2", "n2_ccpvdz_cas44_df");
+    let state = State::upload(&budget, &gpu, &dir, &Host::load(&dir, &dir).zeroed());
+    let error = state
+        .all(&budget, &gpu)
+        .expect_err("a zeroed state is refused");
+    eprintln!("zeroed: {error}");
+    assert_eq!(error.kind, ErrorKind::Numerical, "{error}");
+    assert!(error.to_string().contains("Sr"), "{error} names no Sr");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn poles_are_refused_and_signs_are_not() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    let dir = data("nevpt2", "n2_ccpvdz_cas44_df");
+    let state = State::load(&budget, &gpu, &dir, &dir);
+    let nv = state.counts.virt;
+    let at = |v: f64| vec![v; nv];
+    let sr = |e_virt: &[f64], floor: f64| {
+        let inputs = EnergyInputs {
+            e_virt,
+            ..state.inputs()
+        };
+        state.run(&budget, &gpu, &inputs, Class::Sr, (Batch::Width(0), floor))
+    };
+
+    // Every virtual at −1000 Eh: every denominator negative, accepted,
+    // and the energy positive.
+    let low = sr(&at(-1000.0), 0.0).unwrap();
+    eprintln!("Sr at −1000 Eh: {:.6e}", low.energy);
+    assert!(
+        low.energy > 0.0,
+        "Sr below its reference is {:e}",
+        low.energy
+    );
+
+    // λ from the amplitudes at two shifts, every virtual at 10 Eh and at
+    // 11: g = y / (λ + 10) and y / (λ + 11), so λ + 10 = g₁₁ / (g₁₀ − g₁₁);
+    // the largest amplitude's tuple and mode.
+    let (g10, g11) = (sr(&at(10.0), 0.0).unwrap(), sr(&at(11.0), 0.0).unwrap());
+    let m = g10.g.len() / nv;
+    let t = (0..g11.g.len())
+        .max_by(|&a, &b| g11.g[a].abs().total_cmp(&g11.g[b].abs()))
+        .unwrap();
+    let lambda = g11.g[t] / (g10.g[t] - g11.g[t]) - 10.0;
+    let y = g11.g[t] * (lambda + 11.0);
+    eprintln!(
+        "Sr's mode {} of virtual {}: λ {lambda:.15e}, y {y:.3e}",
+        t % m,
+        t / m
+    );
+    let error = refused("a pole at round-off", sr(&at(-lambda), 0.0), "Sr");
+    eprintln!("at the pole: {error}");
+    assert!(error.to_string().contains("round-off"), "{error}");
+    let beside = 1e-3 * y.abs();
+    let error = refused("an intruder", sr(&at(beside - lambda), 0.0), "Sr");
+    eprintln!("beside the pole: {error}");
+    assert!(error.to_string().contains("intruder"), "{error}");
+
+    // A floor above the round-off cut's smallest kept mode (9e-4 of the
+    // largest) drops more, and keeps none under it.
+    let plain = sr(&state.e_virt, 0.0).unwrap();
+    let raised = sr(&state.e_virt, 1e-2).unwrap();
+    eprintln!(
+        "Sr dropped {} at the round-off cut (kept {:.1e}), {} at 1e-2 (kept {:.1e})",
+        plain.dropped, plain.kept, raised.dropped, raised.kept
+    );
+    assert!(plain.kept < 1e-2 && raised.dropped > plain.dropped && raised.kept > 1e-2);
 }
