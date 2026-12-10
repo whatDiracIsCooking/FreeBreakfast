@@ -1271,11 +1271,22 @@ impl EriManager {
     /// R's alike. `factors` is `(L, R, k)`, each `n_ao × k` column-major on
     /// gpu0, R `None` for `R = L`: the SCF's `D = 2 C Cᵀ` is `(C, None,
     /// n_occ)`, and a symmetric P in the MO basis is `L = C`, `R = ½ C P`
-    /// over every orbital. `L Rᵀ` is symmetric, so the second and third
-    /// sums are the first's and the metric term's transposes, and only R's
-    /// pairs meet the walk's derivative integrals: L's fitted pairs are
-    /// formed for the metric term alone, so two factors hold twice the
-    /// pairs one does (`n_aux n_ao k` each). `m1` is `M¹`
+    /// over every orbital.
+    ///
+    /// **`L Rᵀ` must be symmetric.** The second and third sums are taken as
+    /// the first's and the metric term's transposes, only R's pairs meet
+    /// the walk's derivative integrals, and the fit reads D's packed pairs,
+    /// so a pair whose `L Rᵀ` is not symmetric gives neither J^(x) nor
+    /// K^(x) of `D` nor of its symmetric part (off by about their own size
+    /// on a skew water). Nothing checks it: it is a property of the
+    /// factors on the device. A non-symmetric pair `(X, X̃)`, a rotation's
+    /// `(C, C K)` among them, is passed as its symmetric part `D = X X̃ᵀ +
+    /// X̃ Xᵀ` at `2 k` columns, `L = ½ [X₊ X₋]` and `R = ½ [X₊ −X₋]` with
+    /// `X± = X ± X̃`, which is one call's walk where the polarization
+    /// `¼ (G[2 X₊ X₊ᵀ] − G[2 X₋ X₋ᵀ])` of one-factor calls is two.
+    /// L's fitted pairs are formed for the metric term alone, so two
+    /// factors hold twice the pairs one does (`n_aux n_ao k` each). `m1`
+    /// is `M¹`
     /// on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of P at
     /// `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
     /// `metric_derivative_into`). `scratch` holds the call's records on
