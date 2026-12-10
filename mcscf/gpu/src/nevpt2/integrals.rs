@@ -1,9 +1,11 @@
 //! NEVPT2's two-electron integrals over density fitting, the port of
-//! `cpp-final:src/nevpt2/density_fitting` (its forward half): the five MO
-//! blocks of the fitted B the classes read ([`mo_blocks`]), the active
-//! `h2e[t, u, v, w] = (tv|uw)` ([`h2e`]), and the ten external four-index
-//! blocks built **slab by slab** ([`slab`]), each over a batch of its
-//! batch axis, so no whole external block need exist on the device.
+//! `cpp-final:src/nevpt2/density_fitting`: the five MO blocks of the
+//! fitted B the classes read ([`mo_blocks`]), the active `h2e[t, u, v, w]
+//! = (tv|uw)` ([`h2e`]), and the ten external four-index blocks built
+//! **slab by slab** ([`slab`]), each over a batch of its batch axis, so no
+//! whole external block need exist on the device; and their adjoints onto
+//! Λ = ∂E/∂B for the gradient ([`h2e_adjoint`], [`slab_adjoint`],
+//! [`mo_blocks_adjoint`]; the module's "The adjoints").
 //!
 //! `(pq|rs) = Σ_Q B_Q,pq B_Q,rs`, the metric already folded into B.
 //! **No `(Q|vv)` block**: no class has two virtuals in one charge
@@ -28,6 +30,11 @@
 //! - **`h2e`** is `n_act⁴`, `[t][u][v][w]`; it is the same array read
 //!   column-major, since `(tv|uw)` is symmetric under the reversal of its
 //!   four indices.
+//! - **Λ** is `[p][q][Q]`, `n_mo × n_mo × n_aux`, element `(Q, p, q)` at
+//!   `Q + n_aux (q + n_mo p)`: B's own layout over every orbital, `p` and
+//!   `q` absolute, the frozen core's first, so `n_mo = n_f + n_core +
+//!   n_act + n_virt`. A block's bar lies at its corner, the correlated
+//!   frame's `n_f` past the whole Λ's.
 //!
 //! # The slab table
 //!
@@ -77,8 +84,50 @@
 //! | `h2e`, `h2e_footprint` | [`h2e`], [`h2e_scratch`] |
 //! | `slab`, `build_slab`, `permute_slab` | [`slab`]: one gemm and `fb_recipes::einsum::permute` |
 //! | `slab_footprint` | [`ExtBlock::scratch`] |
+//! | `h2e_adjoint`, `slab_adjoint`, `build_slab_adjoint` | [`h2e_adjoint`], [`slab_adjoint`]: a permute back and two strided-batched gemms |
+//! | `h2e_adjoint_footprint`, `slab_adjoint_footprint` | the forward's, [`h2e_scratch`] and [`ExtBlock::scratch`]: X's batch is contiguous, so never packed |
+//! | `mo_blocks_adjoint`, its two diagonal bars | [`mo_blocks_adjoint`]: permute-adds, B_cc's bar whole and B_vv's diagonal's, at a frame offset |
+//! | `mo_blocks_adjoint_footprint` | none: B_vc's bar is added through a transposed block |
 //! | `batch_axis`, `block_shape` (both overloads) | [`ExtBlock::batch_axis`], [`ExtBlock::shape`] over [`Counts`] |
 //! | `SlabOperands`, `BlockOperand`, `slab_axes`, `slab_pair`, `pair_extents` | the private `Mo` and `ExtBlock`'s private methods |
+//!
+//! # The adjoints
+//!
+//! The reverse of the builders, for the NEVPT2 nuclear gradient
+//! (`docs/nevpt2_gradient.md`, "The reverse pass and the orbital source
+//! term"; the adjoints of the README at
+//! `cpp-final:src/nevpt2/density_fitting`): bars on the blocks, on `h2e` and on each slab, pulled back
+//! onto Λ ("Layouts"). **Every adjoint adds onto Λ**, so the caller zeroes
+//! it once and walks the slabs one at a time, a slab's bar consumed by its
+//! call. Each is the adjoint of the map **as written**: B_vc is read from
+//! Λ's (core, virtual) corner, B_cv's, never its (virtual, core) one; for
+//! a symmetric B the symmetric adjoint, `(Λ_Q + Λ_Qᵀ) / 2`, is the
+//! consumer's step.
+//!
+//! A slab is `C = X_b Yᵀ` over the aux index and a permute, so with `C̄`
+//! the slab bar permuted back into the scratch (none for Sijrs),
+//!
+//! ```text
+//! X̄_b += C̄ Y        one strided-batched gemm, over x (over y for B_vc)
+//! Ȳ   += C̄ᵀ X_b     one strided-batched gemm, over z
+//! ```
+//!
+//! at `beta = 1` **straight into Λ**: a block's rows of `n_aux` lie in Λ
+//! at a fixed stride over one orbital and `n_aux` apart over the other,
+//! so each gemm's batch reaches its corner and no bar on a block is
+//! formed. X's batch is one contiguous run of its rows, so it is read in
+//! place. Where Y is B_vc (SrsiT) it is taken as B_cv with `C`'s last two
+//! axes swapped, so Ȳ lands plainly at B_cv's corner. Where X and Y are
+//! one block (Sijrs, Srs, Sij, `h2e`) the two gemms add into one corner in
+//! turn on the stream. The slab is quadratic in B, and the adjoint is its
+//! derivative at `blocks`' B, both terms.
+//!
+//! [`mo_blocks_adjoint`] adds bars on the five blocks, B_vc's through its
+//! pair swapped onto B_cv's corner, and the bars on what the builders
+//! read beyond them (`docs/nevpt2_gradient.md`, "The functional E(h, B,
+//! c)"): **B_cc whole**, over the whole core, the frozen one's included,
+//! at Λ's core–core corner, and **B_vv's diagonal**, `B_Q,aa`, on Λ's
+//! diagonal. A bar of no elements adds nothing.
 //!
 //! # Limits
 //!
@@ -94,7 +143,9 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::PinnedScratch;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -198,6 +249,24 @@ impl Mo {
             Mo::Vc => [c.virt, c.core],
         }
     }
+
+    /// Its corner of Λ over `frozen` frozen orbitals, `[first, second]`,
+    /// and whether the pair lies there swapped: B_vc's is B_cv's.
+    fn corner(self, c: &Counts, frozen: usize) -> ([usize; 2], bool) {
+        let (core, act, virt) = (frozen, frozen + c.core, frozen + c.core + c.act);
+        match self {
+            Mo::Aa => ([act, act], false),
+            Mo::Ca => ([core, act], false),
+            Mo::Va => ([virt, act], false),
+            Mo::Cv => ([core, virt], false),
+            Mo::Vc => ([core, virt], true),
+        }
+    }
+}
+
+/// Λ's length in doubles over `frozen` frozen orbitals: `n_aux n_mo²`.
+fn lambda_len(c: &Counts, frozen: usize) -> usize {
+    c.aux * (frozen + c.core + c.act + c.virt).pow(2)
 }
 
 /// The external two-electron blocks of the eight classes, each in the
@@ -649,4 +718,350 @@ fn build(
     let from = Block::whole(&c_dims).permuted(&axes);
     let to = Block::whole(from.dims());
     permute(gpu, 1.0, (&part(scratch, 0, len), &from), 0.0, (out, &to))
+}
+
+/// Λ += the adjoint of [`h2e`] at `blocks`' B_aa for the bar `bar` on
+/// `h2e`, `n_act⁴` row-major, on `gpu`'s stream: the bar permuted back
+/// into `scratch` ([`h2e_scratch`]'s doubles), and two gemms onto B_aa's
+/// corner of Λ (the module's "The adjoints"). `lambda` is Λ and the frozen
+/// orbitals before the correlated frame `counts` counts, so the frame's
+/// Λ lands at the whole one's corner. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
+/// "Limits"), before anything is enqueued; a gemm's or the permute's
+/// failure.
+#[debug_requires(eq!(blocks.aa.len(), counts.lens().aa), "B_aa is n_act² n_aux")]
+#[debug_requires(le!(h2e_scratch(counts.act), bar.len()), "the bar holds n_act⁴")]
+#[debug_requires(
+    le!(h2e_scratch(counts.act), scratch.len()),
+    "the scratch holds h2e_scratch's doubles"
+)]
+#[debug_requires(
+    eq!(lambda.0.len(), lambda_len(counts, lambda.1)),
+    "Λ is n_aux n_mo² over every orbital"
+)]
+#[track_caller]
+pub fn h2e_adjoint(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    bar: &impl DeviceSlice<f64>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let operands = ([Mo::Aa, Mo::Aa], [0, 2, 1, 3]);
+    reverse(
+        gpu,
+        counts,
+        blocks,
+        operands,
+        0..counts.act,
+        bar,
+        lambda,
+        scratch,
+    )
+}
+
+/// Λ += the adjoint of [`slab`] at `blocks`' B for the bar `bar` on
+/// `block` over `range` of its batch axis, the slab's layout, on `gpu`'s
+/// stream: the bar permuted back into `scratch` ([`ExtBlock::scratch`]'s
+/// doubles at `range.len()`; none for Sijrs), and two gemms onto X's and
+/// Y's corners of Λ, both terms of the quadratic slab (the module's "The
+/// adjoints"). `lambda` is Λ and the frozen orbitals before the
+/// correlated frame `counts` counts. An empty slab or `n_aux = 0` adds
+/// nothing. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
+/// "Limits"), before anything is enqueued; a gemm's or the permute's
+/// failure.
+#[debug_requires(
+    le!(range.start, range.end) && le!(range.end, block.shape(counts)[block.batch_axis()]),
+    "the batch lies in the block's batch axis"
+)]
+#[debug_requires(
+    le!(block.scratch(counts, range.len()), scratch.len()),
+    "the scratch holds ExtBlock::scratch's doubles"
+)]
+#[debug_requires(
+    le!(
+        block.c_dims(counts, Some(range.len())).iter().product::<usize>(),
+        bar.len()
+    ),
+    "the bar holds the slab"
+)]
+#[debug_requires(
+    block
+        .pair()
+        .iter()
+        .chain(&[Mo::Cv])
+        .all(|&m| blocks.get(m).len() == *counts.lens().get(m)),
+    "X, Y and B_cv are Counts::lens' lengths"
+)]
+#[debug_requires(
+    eq!(lambda.0.len(), lambda_len(counts, lambda.1)),
+    "Λ is n_aux n_mo² over every orbital"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "slab's, and the bar and Λ in place of its output"
+)]
+#[track_caller]
+pub fn slab_adjoint(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    block: ExtBlock,
+    range: Range<usize>,
+    bar: &impl DeviceSlice<f64>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    reverse(
+        gpu,
+        counts,
+        blocks,
+        (block.pair(), block.axes()),
+        range,
+        bar,
+        lambda,
+        scratch,
+    )
+}
+
+/// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over X and Y and
+/// the axes, `x` in `range`.
+#[allow(clippy::too_many_arguments, reason = "slab_adjoint's")]
+#[track_caller]
+fn reverse(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    ([x, y], axes): ([Mo; 2], [usize; 4]),
+    range: Range<usize>,
+    bar: &impl DeviceSlice<f64>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // Y = B_vc is B_cv with C's last two axes swapped: slab axis k is then
+    // the swapped C's axis SWAP[axes[k]].
+    const SWAP: [usize; 4] = [0, 1, 3, 2];
+    let (y, axes) = if y == Mo::Vc {
+        (Mo::Cv, axes.map(|a| SWAP[a]))
+    } else {
+        (y, axes)
+    };
+    let q = counts.aux;
+    let [_, ny] = x.extents(counts);
+    let [nz, nw] = y.extents(counts);
+    let nb = range.len();
+    let (rows, cols) = (nb * ny, nz * nw);
+    if rows * cols == 0 || q == 0 {
+        return Ok(());
+    }
+    let dispatch = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 slab adjoint: its gemms' {what} {extent} is past the BLAS's 32-bit \
+                 dispatch"
+            ))
+        })
+    };
+    // Every gemm extent and leading dimension; the batch strides are
+    // i64 and Λ's length bounds them.
+    let (q32, rows32, cols32) = (
+        dispatch("aux count", q)?,
+        dispatch("n_b n_y", rows)?,
+        dispatch("n_z n_w", cols)?,
+    );
+    let (nb32, ny32, nz32, nw32) = (
+        dispatch("n_b", nb)?,
+        dispatch("n_y", ny)?,
+        dispatch("n_z", nz)?,
+        dispatch("n_w", nw)?,
+    );
+    let run32 = dispatch("n_y n_z n_w", ny * cols)?;
+    let n_mo = frozen + counts.core + counts.act + counts.virt;
+    // A row of Λ, n_mo n_aux, under Λ's length, a slice's, so an i64.
+    let line = (n_mo * q) as i64;
+
+    // C̄, C's layout [n_b][n_y][n_z][n_w]: the bar, or permuted back.
+    let c_dims = [nb, ny, nz, nw];
+    if axes != IDENTITY {
+        let mut inverse = [0; 4];
+        for (k, &a) in axes.iter().enumerate() {
+            inverse[a] = k;
+        }
+        let from = Block::whole(&axes.map(|a| c_dims[a])).permuted(&inverse);
+        let to = Block::whole(&c_dims);
+        permute(gpu, 1.0, (bar, &from), 0.0, (scratch, &to))?;
+    }
+    let c_bar = if axes == IDENTITY {
+        part(bar, 0, rows * cols)
+    } else {
+        part(scratch, 0, rows * cols)
+    };
+    let x_b = part(blocks.get(x), range.start * ny * q, rows * q);
+    let y_all = part(blocks.get(y), 0, cols * q);
+    // Λ's element (0, p, r).
+    let at = |[p, r]: [usize; 2]| (p * n_mo + r) * q;
+
+    // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows.
+    let ([x0, y0], swapped) = x.corner(counts, frozen);
+    if swapped {
+        // B_vc's (r, i) lies at B_cv's (i, r): over i, the batch's r a
+        // run of rows n_aux apart.
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            q32,
+            nb32,
+            cols32,
+            1.0,
+            &y_all,
+            q32,
+            0,
+            &c_bar,
+            run32,
+            i64::from(cols32),
+            1.0,
+            &mut from(lambda, at([x0, y0 + range.start])),
+            q32,
+            line,
+            ny32,
+        )?;
+    } else {
+        // Over x, its y a run of rows n_aux apart.
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            q32,
+            ny32,
+            cols32,
+            1.0,
+            &y_all,
+            q32,
+            0,
+            &c_bar,
+            cols32,
+            i64::from(run32),
+            1.0,
+            &mut from(lambda, at([x0 + range.start, y0])),
+            q32,
+            line,
+            nb32,
+        )?;
+    }
+
+    // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart.
+    let ([z0, w0], _) = y.corner(counts, frozen);
+    gpu.gemm_strided_batched(
+        OP_N,
+        OP_T,
+        q32,
+        nw32,
+        rows32,
+        1.0,
+        &x_b,
+        q32,
+        0,
+        &c_bar,
+        cols32,
+        i64::from(nw32),
+        1.0,
+        &mut from(lambda, at([z0, w0])),
+        q32,
+        line,
+        nz32,
+    )
+}
+
+/// `slice` from `offset` on.
+fn from(slice: &mut impl DeviceSliceMut<f64>, offset: usize) -> PartMut<'_, f64> {
+    let len = slice.len();
+    part_mut(slice, offset, len - offset)
+}
+
+/// Λ += the adjoint of the blocks' maps from B (the module's "The
+/// adjoints"), on `gpu`'s stream: `bars` the five blocks' bars, each its
+/// block's layout or empty, B_vc's onto B_cv's corner with its pair
+/// swapped back; `cc` B_cc's bar `[i][j][Q]` over the whole core, the
+/// frozen one's first, onto Λ's core–core corner; and `vv_diagonal` the
+/// bar on B_vv's diagonal, `[a][Q]`, onto Λ's. `lambda` is Λ and the
+/// frozen orbitals before the correlated frame `counts` counts, so the
+/// five blocks land at the frame's corners. An empty bar adds nothing.
+/// Enqueue-only.
+///
+/// # Errors
+/// A permute's failure.
+#[debug_requires(
+    [Mo::Aa, Mo::Ca, Mo::Va, Mo::Cv, Mo::Vc]
+        .iter()
+        .all(|&m| [0, *counts.lens().get(m)].contains(&bars.get(m).len())),
+    "each block's bar is Counts::lens' length or empty"
+)]
+#[debug_requires(
+    [0, counts.aux * (frozen + counts.core).pow(2)].contains(&cc.len()),
+    "B_cc's bar is n_aux (n_f + n_core)² or empty"
+)]
+#[debug_requires(
+    [0, counts.aux * counts.virt].contains(&vv_diagonal.len()),
+    "B_vv's diagonal's bar is n_aux n_virt or empty"
+)]
+#[debug_requires(
+    eq!(lambda.len(), lambda_len(counts, frozen)),
+    "Λ is n_aux n_mo² over every orbital"
+)]
+#[track_caller]
+pub fn mo_blocks_adjoint(
+    gpu: &GpuResources,
+    counts: &Counts,
+    bars: &MoBlocks<impl DeviceSlice<f64>>,
+    cc: &impl DeviceSlice<f64>,
+    vv_diagonal: &impl DeviceSlice<f64>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+) -> Status {
+    let q = counts.aux;
+    let n_mo = frozen + counts.core + counts.act + counts.virt;
+    let whole = [n_mo, n_mo, q];
+    for m in [Mo::Aa, Mo::Ca, Mo::Va, Mo::Cv, Mo::Vc] {
+        let bar = bars.get(m);
+        if bar.is_empty() {
+            continue;
+        }
+        let [nx, ny] = m.extents(counts);
+        let ([x0, y0], swapped) = m.corner(counts, frozen);
+        let mut from = Block::whole(&[nx, ny, q]);
+        if swapped {
+            from = from.permuted(&[1, 0, 2]);
+        }
+        let to = Block::of(&whole, &[x0, y0, 0], from.dims());
+        permute(gpu, 1.0, (bar, &from), 1.0, (&mut *lambda, &to))?;
+    }
+    if !cc.is_empty() {
+        let n = frozen + counts.core;
+        let to = Block::of(&whole, &[0, 0, 0], &[n, n, q]);
+        permute(
+            gpu,
+            1.0,
+            (cc, &Block::whole(&[n, n, q])),
+            1.0,
+            (&mut *lambda, &to),
+        )?;
+    }
+    if !vv_diagonal.is_empty() {
+        // B_Q,aa at Q + n_aux (n_mo + 1) a: a row of n_aux every n_mo + 1
+        // of Λ's.
+        let nv = counts.virt;
+        let to = Block::of(&[n_mo, (n_mo + 1) * q], &[n_mo - nv, 0], &[nv, q]);
+        permute(
+            gpu,
+            1.0,
+            (vv_diagonal, &Block::whole(&[nv, q])),
+            1.0,
+            (lambda, &to),
+        )?;
+    }
+    Ok(())
 }
