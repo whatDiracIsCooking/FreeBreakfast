@@ -227,7 +227,8 @@ pub struct Spans {
     roots: usize,
     dim: usize,
     count: usize,
-    overlaps: Span<f64>,
+    /// The roots' overlaps M = Cᵀ ȳ, the QD layout's alone.
+    overlaps: Option<Span<f64>>,
     arrays: Span<f64>,
     bars: Span<f64>,
     y: Span<f64>,
@@ -291,7 +292,7 @@ pub struct Tenants<'a> {
     roots: usize,
     dim: usize,
     count: usize,
-    overlaps: DeviceScratch<'a, f64>,
+    overlaps: Option<DeviceScratch<'a, f64>>,
     arrays: DeviceScratch<'a, f64>,
     bars: DeviceScratch<'a, f64>,
     y: DeviceScratch<'a, f64>,
@@ -308,16 +309,11 @@ pub struct Tenants<'a> {
 }
 
 impl Spans {
-    /// The tenants after what `device` and `pinned` already hold, for the
-    /// functional `f` over the strings `alpha` and `beta`, the manager's
-    /// `dims`, `roots` roots (1 for [`Tenants::lagrangian`], the state
-    /// average's for [`Tenants::qd_lagrangian`]), and a class walk taking
-    /// `walk`'s `(device, pinned)` doubles, the most of the walks the
-    /// tenants will be handed: one root's, or a QD walk's at `roots`. The
-    /// builders' arrays and bars and the scratch hold one root's layout
-    /// and the QD one's ([`qd_adjoint::arrays_len`],
-    /// [`qd_adjoint::adjoint_scratch`]); ȳ, Φ's scratch and the block
-    /// solve are over `roots`, and the roots' overlaps take `roots²` more. On gpu0: the builders' arrays and their bars
+    /// The single-state Lagrangian's tenants after what `device` and
+    /// `pinned` already hold, for the functional `f` over the strings
+    /// `alpha` and `beta`, the manager's `dims`, and a class walk taking
+    /// `walk`'s `(device, pinned)` doubles; at `roots` past 1 the QD
+    /// layout, [`Self::qd`]'s. On gpu0: the builders' arrays and their bars
     /// ([`Functional::arrays_len`] each), y (the CI dimension), A, z^c
     /// (`n_mo²` each), 𝒲 (`n_act²`), the packed pairs, one scratch the most
     /// of [`Functional::adjoint_scratch`]'s beside the walk's,
@@ -339,9 +335,45 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
+        strings: (&StringSet, &StringSet),
+        (dims, roots): (&EriDims, usize),
+        walk: (usize, usize),
+    ) -> Result<Spans> {
+        Self::layout(device, pinned, f, strings, (dims, roots), walk, roots > 1)
+    }
+
+    /// The QD Lagrangian's tenants ([`Tenants::qd_lagrangian`]) over
+    /// `roots`, one included, `walk` the most of the walks they will be
+    /// handed, a QD walk's at `roots` or one root's: [`Self::new`]'s, the
+    /// builders' arrays and bars and the scratch holding one root's layout
+    /// and the QD one's ([`qd_adjoint::arrays_len`],
+    /// [`qd_adjoint::adjoint_scratch`]), ȳ, Φ's scratch and the block solve
+    /// over `roots`, the right-hand sides' host work every root's CI rows
+    /// and two doubles a pair, and the roots' overlaps, `roots²`, last.
+    ///
+    /// # Errors
+    /// [`Self::new`]'s.
+    pub fn qd(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        f: &Functional,
+        strings: (&StringSet, &StringSet),
+        (dims, roots): (&EriDims, usize),
+        walk: (usize, usize),
+    ) -> Result<Spans> {
+        Self::layout(device, pinned, f, strings, (dims, roots), walk, true)
+    }
+
+    /// [`Self::new`]'s and [`Self::qd`]'s layout, the QD tenants with `qd`.
+    #[allow(clippy::too_many_arguments, reason = "new's and the QD switch")]
+    fn layout(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        f: &Functional,
         (alpha, beta): (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
+        qd: bool,
     ) -> Result<Spans> {
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
@@ -350,15 +382,20 @@ impl Spans {
         let sigma = SigmaSpans::new(device, alpha, beta)?;
         let (sd, sp) = f.source_scratch(n_ao);
         let (zd, zp, zw) = zc::adjoint_scratch(f, roots, &sigma);
-        let pairs = roots * roots.saturating_sub(1) / 2;
-        // Φ's host work, then the right-hand sides b_o, b_c and b_Θ.
-        let work = zw.max(count + roots * dim + 2 * pairs);
-        // One root's layout and the QD one's, which at one root is larger.
-        let (qa, qb) = qd_adjoint::arrays_len(f, roots);
-        let (len, bars_len) = (qa.max(f.arrays_len()), qb.max(f.arrays_len()));
-        let (od, op) = f.adjoint_scratch(dim)?;
-        let (qd, qp) = qd_adjoint::adjoint_scratch(f, dim, walk)?;
-        let (ad, ap) = (od.max(qd), op.max(qp));
+        let (ad, ap) = f.adjoint_scratch(dim)?;
+        let (mut len, mut bars_len) = (f.arrays_len(), f.arrays_len());
+        let (mut ad, mut ap) = (ad, ap);
+        // Φ's host work, then the right-hand sides b_o and b_c.
+        let mut work = zw.max(count + roots * dim);
+        if qd {
+            // The QD layout, which at one root is larger; b_Θ and τ.
+            let pairs = roots * roots.saturating_sub(1) / 2;
+            let (qa, qb) = qd_adjoint::arrays_len(f, roots);
+            let (qd_d, qd_p) = qd_adjoint::adjoint_scratch(f, dim, walk)?;
+            (len, bars_len) = (len.max(qa), bars_len.max(qb));
+            (ad, ap) = (ad.max(qd_d), ap.max(qd_p));
+            work = work.max(count + roots * dim + 2 * pairs);
+        }
         let scratch = ad.max(walk.0).max(sd).max(zd);
         let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
             .into_iter()
@@ -369,7 +406,6 @@ impl Spans {
             roots,
             dim,
             count,
-            overlaps: device.span(roots * roots),
             arrays: device.span(len),
             bars: device.span(bars_len),
             y: device.span(roots * dim),
@@ -383,6 +419,7 @@ impl Spans {
             host: pinned.span(host),
             work: pinned.span(work),
             gate: GateSpans::new(device, pinned, f, dims, (dim, count)),
+            overlaps: qd.then(|| device.span(roots * roots)),
         })
     }
 
@@ -399,7 +436,7 @@ impl Spans {
             roots: self.roots,
             dim: self.dim,
             count: self.count,
-            overlaps: dev(self.overlaps),
+            overlaps: self.overlaps.map(dev),
             arrays: dev(self.arrays),
             bars: dev(self.bars),
             y: dev(self.y),
@@ -515,13 +552,15 @@ impl<'a> Tenants<'a> {
     /// [`BlockTenants::solve`]'s; a read's or an enqueue's failure.
     ///
     /// # Panics
-    /// If an earlier read through the tenants failed, which took a host
-    /// end with it; `qd_adjoint`'s, [`orbital_source`]'s and
+    /// If the tenants are not the QD layout ([`Spans::qd`]'s, or
+    /// [`Spans::new`]'s over several roots). If an earlier read through the
+    /// tenants failed, which took a host end with it; `qd_adjoint`'s, [`orbital_source`]'s and
     /// [`BlockTenants::solve`]'s.
     #[debug_requires(
         eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
         "the tenants are laid out for the state average's roots, an energy a root"
     )]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
@@ -667,6 +706,10 @@ impl<'a> Tenants<'a> {
         let (b_c, rest) = rest.split_at_mut(len);
         let (b_theta, rest) = rest.split_at_mut(pairs);
         let tau = &mut rest[..pairs];
+        let overlaps = self
+            .overlaps
+            .as_mut()
+            .expect("the tenants are the QD layout, Spans::qd's");
         {
             // `Pairs::new` and the sigma's layout held n_mo² and the roots'
             // block within the BLAS's i32.
@@ -684,13 +727,13 @@ impl<'a> Tenants<'a> {
                 &part(&self.y, 0, len),
                 di,
                 0.0,
-                &mut self.overlaps,
+                overlaps,
                 ni,
             )?;
         }
         let stream = held.gpu(GPU0).stream();
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let end = turn_read!(stream.download(end, &part(&self.overlaps, 0, n * n))?)?;
+        let end = turn_read!(stream.download(end, &part(overlaps, 0, n * n))?)?;
         let overlaps = &end[..n * n];
         split_pairs(overlaps, (weights, energies), (tau, zeta))?;
 
