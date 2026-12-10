@@ -1,5 +1,5 @@
-//! `fb_mcscf::nevpt2::adjoint`'s forward (tier 4): the functional
-//! E(h, B, c)'s builders and `sc_energy` over a real `EriManager`, on
+//! `fb_mcscf::nevpt2::adjoint` (tier 4): the functional E(h, B, c)'s
+//! builders, `sc_energy` and `sc_adjoint` over a real `EriManager`, on
 //! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3 core
 //! and 17 virtual orbitals, at its converged orbitals with the correlated
 //! core (orbitals 1 and 2) and the virtuals each mixed by a fixed random
@@ -11,8 +11,9 @@
 //! steps, as `nevpt2_integrals_mo_blocks_device.rs`'s: one builds the
 //! manager's B, and a probe carries B and h to the orbitals on the host
 //! (B read back whole by `EriManager::b_whole`), solves the CASCI's
-//! ground state there by `fb_ci`'s solver, and runs the builders and the
-//! energy all-electron and with the lowest core orbital frozen.
+//! ground state there by `fb_ci`'s solver, and runs the builders, the
+//! energy and its adjoint all-electron and with the lowest core orbital
+//! frozen.
 //!
 //! - **Each builder's output against the host's** from the same h_MO and
 //!   B_MO by `docs/nevpt2_gradient.md`'s formulas (F^I's four blocks, ε
@@ -30,6 +31,25 @@
 //! - **`sc_energy`'s class energies equal `sc::class_energies`** run on
 //!   the builders' own inputs, every norm and energy and the total, within
 //!   1e-12 hartree, all-electron and frozen.
+//! - **`sc_adjoint`'s h̄, Λ and y against the five-point difference of
+//!   `sc_energy`** along two random directions (`TAKEN`'s), each moving h
+//!   by a symmetric `n_mo²` direction, every B_L by a symmetric one over
+//!   every orbital, the frozen one's included, and the CI vector by a
+//!   random one, unprojected: ⟨h̄, ḣ⟩ + ⟨Λ, Ḃ⟩ + y·ċ against the committed
+//!   difference (`tests/data/nevpt2_adjoint_device_fd.json`, the generator
+//!   below), ε rebuilt from (h, B, γ) at every point, within 1e-7 of the
+//!   largest of the three terms, all-electron and frozen. The guard is the
+//!   eight class energies at the undisplaced point, within 1e-11 hartree:
+//!   the CI vector is the solver's at a 1e-12 residual in each process, and
+//!   through y, of order 0.1, and the CASCI's gap that moves the energies
+//!   by about 1e-12. The step and the bar: the bar is the difference's
+//!   truncation `h⁴ E⁽⁵⁾ / 30` and its rounding `~ ε |E| / h`, both
+//!   measured along these directions in the generator's doc, 2e-10 of the
+//!   largest term at the step.
+//!   `sc_adjoint`'s energies are `sc_energy`'s within 1e-12 hartree and its
+//!   ε the builders' within 1e-12 of the largest.
+//! - **h̄ and every Λ_L symmetric exactly**: they are symmetrized last, so a
+//!   reader of X sees no antisymmetric part the directions do not move.
 
 #![allow(
     clippy::disallowed_macros,
@@ -58,11 +78,14 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-use fb_mcscf::nevpt2::adjoint::{Functional, builders, sc_energy};
+use std::collections::BTreeMap;
+
+use fb_mcscf::nevpt2::adjoint::{Functional, builders, sc_adjoint, sc_energy};
 use fb_mcscf::nevpt2::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
 };
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, class_energies};
+use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 
 mod common;
 
@@ -83,6 +106,60 @@ const CI_TOLERANCE: f64 = 1e-12;
 const CI_ITERATIONS: usize = 200;
 /// The active electrons of each spin.
 const ELECTRONS: (usize, usize) = (2, 2);
+
+const TEST: &str = "nevpt2_adjoint_device";
+/// The step, the data's seed (none) and the directions' the reference was
+/// taken at.
+const TAKEN: fd::Taken = fd::Taken {
+    h: 3.90625e-6,
+    seed: 0,
+    directions: [34_321, 34_322],
+};
+/// ⟨adjoints, direction⟩ against the difference, relative to the largest
+/// term.
+const DIFFERENCE: f64 = 1e-7;
+/// The class energies at the undisplaced point against the stored ones,
+/// hartree.
+const GUARD: f64 = 1e-11;
+
+/// A direction of (h, B, c): h symmetric `n_mo²`, each B_L symmetric over
+/// its orbital pair in B_MO's `[p][q][Q]` layout, and the CI vector's.
+struct Direction {
+    h: Vec<f64>,
+    b: Vec<f64>,
+    c: Vec<f64>,
+}
+
+/// `seed`'s direction over `m` orbitals, `q` aux functions and `dim`
+/// determinants.
+fn direction(seed: u64, m: usize, q: usize, dim: usize) -> Direction {
+    let h = fd::direction(seed * 100, m * m);
+    let b = fd::direction(seed * 100 + 1, m * m * q);
+    let h = (0..m * m)
+        .map(|k| 0.5 * (h[k] + h[(k % m) * m + k / m]))
+        .collect();
+    let b = (0..m * m * q)
+        .map(|k| {
+            let (p, r, l) = (k / (m * q), (k / q) % m, k % q);
+            0.5 * (b[k] + b[(r * m + p) * q + l])
+        })
+        .collect();
+    Direction {
+        h,
+        b,
+        c: fd::direction(seed * 100 + 2, dim),
+    }
+}
+
+/// A reference's key: the frozen orbitals'.
+fn key(frozen: usize) -> String {
+    format!("energy/frozen{frozen}")
+}
+
+/// The eight class energies.
+fn classes(e: &ClassEnergies) -> Vec<f64> {
+    e.classes.iter().map(|c| c.energy).collect()
+}
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -208,6 +285,8 @@ struct Shared {
     alpha: StringSet,
     beta: StringSet,
     lwork: usize,
+    /// The stencil's step, when the probe takes its energies too.
+    step: Option<f64>,
 }
 
 impl Shared {
@@ -355,6 +434,24 @@ struct Got {
     energy: ClassEnergies,
 }
 
+/// What one run of `sc_adjoint` read back.
+struct Adjoint {
+    frozen: usize,
+    energies: ClassEnergies,
+    epsilon: Vec<f64>,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    y: Vec<f64>,
+}
+
+/// `sc_energy` at the undisplaced point and at `TAKEN`'s stencil, by
+/// direction, at −2h, −h, h and 2h.
+struct Stencil {
+    frozen: usize,
+    value: Vec<f64>,
+    energies: Vec<[f64; 4]>,
+}
+
 /// The probe's buffers on gpu0, and what it read back.
 struct ProbeOutput {
     c: DeviceBuf<f64>,
@@ -365,6 +462,12 @@ struct ProbeOutput {
     gamma2: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
     arrays: DeviceBuf<f64>,
+    bars: DeviceBuf<f64>,
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    y: DeviceBuf<f64>,
+    /// The displaced h_MO, B_MO and vector of the stencil.
+    moved: (DeviceBuf<f64>, DeviceBuf<f64>, DeviceBuf<f64>),
     scratch: DeviceBuf<f64>,
     blocks: MoBlocks<DeviceBuf<f64>>,
     h2e: DeviceBuf<f64>,
@@ -380,6 +483,8 @@ struct ProbeOutput {
     /// rdm12's γ and Γ of the vector.
     rdm12: (Vec<f64>, Vec<f64>),
     got: Vec<Got>,
+    adjoints: Vec<Adjoint>,
+    stencils: Vec<Stencil>,
 }
 
 #[derive(Clone, Copy)]
@@ -550,7 +655,9 @@ impl Step<Run> for Probe {
         for frozen in FROZEN {
             let f = functional(&s.dims, r, frozen);
             let (d, p) = f.sc_energy_scratch(dim, Batch::Width(0))?;
-            need = (need.0.max(d), need.1.max(p));
+            let (ad, ap) = f.adjoint_scratch(dim)?;
+            let (wd, wp) = class_energies_adjoint_scratch(&f.counts, Batch::Width(0))?;
+            need = (need.0.max(d).max(ad).max(wd), need.1.max(p).max(ap).max(wp));
             arrays = arrays.max(f.arrays_len());
         }
         let staging = [n * m, m * m * q, sizing.staging_len(), a.pow(4), need.1]
@@ -570,6 +677,11 @@ impl Step<Run> for Probe {
             gamma2: dev(a.pow(4)),
             rdm_scratch: dev(rdm::scratch_len(a, dim)),
             arrays: dev(arrays),
+            bars: dev(arrays),
+            h_bar: dev(m * m),
+            lambda: dev(m * m * q),
+            y: dev(dim),
+            moved: (dev(m * m), dev(m * m * q), dev(dim)),
             scratch: dev(need.0),
             blocks: MoBlocks {
                 aa: dev(lens.aa),
@@ -588,6 +700,8 @@ impl Step<Run> for Probe {
             host_b: Vec::new(),
             rdm12: (Vec::new(), Vec::new()),
             got: Vec::new(),
+            adjoints: Vec::new(),
+            stencils: Vec::new(),
         })
     }
 
@@ -791,6 +905,114 @@ impl Step<Run> for Probe {
                 energy,
             });
         }
+
+        // The adjoint, and under the generator the stencil's energies.
+        let (m2, bq) = (m * m, m * m * q);
+        let host_c = download(held, &out.vector, dim, &mut out.staging)?;
+        for frozen in FROZEN {
+            let f = functional(&s.dims, r, frozen);
+            let counts = f.counts;
+            let len = f.arrays_len();
+            let sets = (&t.sets.0, &t.sets.1);
+            let gpu = held.gpu(0);
+            let (energies, epsilon) = sc_adjoint(
+                gpu,
+                &f,
+                (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq)),
+                sets,
+                &part(&out.vector, 0, dim),
+                |built, bars, lambda, host, scratch| {
+                    class_energies_adjoint(
+                        gpu,
+                        &counts,
+                        &built.blocks(),
+                        &built.inputs(),
+                        Batch::Width(0),
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    )
+                },
+                (
+                    &mut part_mut(&mut out.arrays, 0, len),
+                    &mut part_mut(&mut out.bars, 0, len),
+                ),
+                (
+                    &mut part_mut(&mut out.h_bar, 0, m2),
+                    &mut part_mut(&mut out.lambda, 0, bq),
+                    &mut part_mut(&mut out.y, 0, dim),
+                ),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            out.adjoints.push(Adjoint {
+                frozen,
+                energies,
+                epsilon,
+                h_bar: download(held, &out.h_bar, m2, &mut out.staging)?,
+                lambda: download(held, &out.lambda, bq, &mut out.staging)?,
+                y: download(held, &out.y, dim, &mut out.staging)?,
+            });
+            let Some(step) = s.step else {
+                continue;
+            };
+            let mut at = |held: &mut Held<'_>, d: Option<(&Direction, f64)>| -> Result<Vec<f64>> {
+                let moved = |base: &[f64], by: Option<&[f64]>, x: f64| -> Vec<f64> {
+                    match by {
+                        None => base.to_vec(),
+                        Some(by) => base.iter().zip(by).map(|(v, w)| v + x * w).collect(),
+                    }
+                };
+                let x = d.map_or(0.0, |d| d.1);
+                let (mh, mb, mc) = &mut out.moved;
+                upload(
+                    held,
+                    &moved(&out.host_h, d.map(|d| &d.0.h[..]), x),
+                    mh,
+                    &mut out.staging,
+                )?;
+                upload(
+                    held,
+                    &moved(&out.host_b, d.map(|d| &d.0.b[..]), x),
+                    mb,
+                    &mut out.staging,
+                )?;
+                upload(
+                    held,
+                    &moved(&host_c, d.map(|d| &d.0.c[..]), x),
+                    mc,
+                    &mut out.staging,
+                )?;
+                let e = sc_energy(
+                    held.gpu(0),
+                    &f,
+                    (part(&*mh, 0, m2), part(&*mb, 0, bq)),
+                    sets,
+                    &part(&*mc, 0, dim),
+                    Batch::Width(0),
+                    &mut part_mut(&mut out.arrays, 0, len),
+                    &mut out.staging,
+                    &mut out.scratch,
+                )?;
+                Ok(classes(&e))
+            };
+            let value = at(held, None)?;
+            let mut energies = Vec::new();
+            for &seed in &TAKEN.directions {
+                let d = direction(seed, m, q, dim);
+                let mut e = [0.0; 4];
+                for (slot, x) in e.iter_mut().zip([-2.0, -1.0, 1.0, 2.0]) {
+                    *slot = at(held, Some((&d, x * step)))?.iter().sum();
+                }
+                energies.push(e);
+            }
+            out.stencils.push(Stencil {
+                frozen,
+                value,
+                energies,
+            });
+        }
         Ok(())
     }
     fn load(
@@ -813,8 +1035,9 @@ impl Step<Run> for Probe {
     }
 }
 
-/// The plan on gpu0, budgeted and run.
-fn run() -> Plan<Run> {
+/// The plan on gpu0, budgeted and run; with a `step`, the stencil's
+/// energies at it too.
+fn run(step: Option<f64>) -> Plan<Run> {
     let reference = reference();
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
@@ -857,6 +1080,7 @@ fn run() -> Plan<Run> {
             alpha,
             beta,
             lwork,
+            step,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -890,7 +1114,7 @@ fn close(what: &str, got: &[f64], want: &[f64]) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a_frozen_core() {
-    let plan = run();
+    let plan = run(None);
     let s = &plan.bus().shared;
     let r = &s.reference;
     let probe = plan.output(Probe);
@@ -1000,4 +1224,124 @@ fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a
             );
         }
     }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_adjoints_match_the_difference_of_sc_energy_with_and_without_a_frozen_core() {
+    let plan = run(None);
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let probe = plan.output(Probe);
+    let (m, q, dim) = (r.n_mo, s.dims.n_aux, s.dim());
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    assert_eq!(probe.adjoints.len(), FROZEN.len());
+    for (adj, got) in probe.adjoints.iter().zip(&probe.got) {
+        let fr = adj.frozen;
+        let reference = fd::read(TEST, &TAKEN, &key(fr));
+        let moved = fd::guard(TEST, &reference, &classes(&adj.energies), GUARD);
+        println!("frozen {fr}: the class energies moved by {moved:.1e} since the reference");
+
+        // The returned energies and ε are the forward's.
+        for (k, (e, w)) in adj
+            .energies
+            .classes
+            .iter()
+            .zip(&got.energy.classes)
+            .enumerate()
+        {
+            assert!(
+                (e.energy - w.energy).abs() <= SAME,
+                "frozen {fr}: class {k}'s energy is not sc_energy's"
+            );
+        }
+        close(
+            &format!("frozen {fr}: sc_adjoint's ε"),
+            &adj.epsilon,
+            &got.epsilon,
+        );
+
+        // h̄ and every Λ_L symmetric exactly.
+        for p in 0..m {
+            for x in 0..p {
+                assert_eq!(
+                    adj.h_bar[p * m + x].to_bits(),
+                    adj.h_bar[x * m + p].to_bits(),
+                    "frozen {fr}: h̄ at ({p}, {x})"
+                );
+                for l in 0..q {
+                    assert_eq!(
+                        adj.lambda[(p * m + x) * q + l].to_bits(),
+                        adj.lambda[(x * m + p) * q + l].to_bits(),
+                        "frozen {fr}: Λ_{l} at ({p}, {x})"
+                    );
+                }
+            }
+        }
+
+        for (u, &seed) in TAKEN.directions.iter().enumerate() {
+            let d = direction(seed, m, q, dim);
+            let terms = [
+                dot(&adj.h_bar, &d.h),
+                dot(&adj.lambda, &d.b),
+                dot(&adj.y, &d.c),
+            ];
+            let sum: f64 = terms.iter().sum();
+            let largest = terms.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+            let diff = reference.difference[u][0];
+            let off = (sum - diff).abs();
+            println!(
+                "frozen {fr} direction {u}: ⟨h̄, ḣ⟩ {:.6e}, ⟨Λ, Ḃ⟩ {:.6e}, y·ċ {:.6e}; sum \
+                 {sum:.12e}, difference {diff:.12e}, off {off:.1e} of the largest term \
+                 {largest:.1e}",
+                terms[0], terms[1], terms[2]
+            );
+            assert!(largest > 0.0, "frozen {fr}: no adjoint");
+            assert!(
+                off <= DIFFERENCE * largest,
+                "frozen {fr} along direction {u}: {off:e} off the difference, past \
+                 {DIFFERENCE:e} of {largest:e}"
+            );
+        }
+    }
+}
+
+/// The five-point differences of `sc_energy`'s total along `TAKEN`'s
+/// directions of (h, B, c), all-electron and frozen, and the class
+/// energies at the undisplaced point, their guard (`docs/testing.md`,
+/// "Finite-difference references are generated, not recomputed").
+///
+/// **The step.** Against the adjoint the difference's error along the
+/// second direction, the larger, was measured 5.8e-4 at h = 2.5e-4,
+/// 2.0e-6 at 6.25e-5 and 7.8e-9 at 1.5625e-5, falling as h⁴ (a perturber
+/// of small norm), so the truncation is about 3e-11 at 3.90625e-6, where
+/// 6.9e-11 was measured, the rounding's floor: 1.2e-10 at 9.765625e-7.
+/// Against the largest term, about 0.3, both are 2e-10, under the bar of
+/// 1e-7 by a factor of 400. All-electron and frozen agree to 1e-12.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let plan = run(Some(TAKEN.h));
+    let probe = plan.output(Probe);
+    let h = TAKEN.h;
+    let mut cases = BTreeMap::new();
+    for st in &probe.stencils {
+        let difference = st
+            .energies
+            .iter()
+            .map(|f| vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)])
+            .collect();
+        cases.insert(
+            key(st.frozen),
+            fd::Case {
+                value: st.value.clone(),
+                difference,
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }
