@@ -1,0 +1,289 @@
+//! `[nevpt2]`, the `nevpt2` step's options ([`Nevpt2Table`]), and its
+//! record, `nevpt2.json`, in a module of their own beside the step.
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_mcscf::nevpt2::sc::Class;
+use serde::{Deserialize, Serialize};
+
+use super::{Nevpt2Output, Nevpt2Step};
+use crate::bus::{Config, Dims, Shared};
+use crate::registry::{Entry, Table};
+use crate::steps::casci::CasciStep;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::eri::EriStep;
+
+/// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
+/// contracted NEVPT2 of every root of a `[casscf]`, over the SCF's fitted
+/// ERI (`docs/nevpt2.md`, "Config"), every key at its default when absent.
+/// Setup refuses, each before anything is allocated and before any SCF
+/// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key; a
+/// molecule whose N_α and N_β differ, `Unsupported` naming its line and
+/// #3285, which lifts it; both `[casscf]` and `[casci]`, or neither,
+/// naming the two tables; a `[casci]` reference, naming #3500, which
+/// builds it; `quasi_degenerate = true`, naming #3284, which builds it;
+/// a `frozen_core` other than `false`, naming #3499, which builds it; and,
+/// as parsing refuses them, an unknown `contraction` and an unknown key,
+/// each naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, Contraction, Nevpt2Step};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+///             [casscf]\nncas = 4\nnelecas = 4\n";
+/// let config = Config::parse(&format!("{base}[nevpt2]\n"), Path::new(".")).unwrap();
+/// let table = config.options::<Nevpt2Step>();
+/// assert_eq!(table.contraction, Contraction::Pc);
+/// assert_eq!((table.quasi_degenerate, table.frozen_core), (false, Some(0)));
+/// let text = format!("{base}[nevpt2]\ncontraction = \"sc\"\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<Nevpt2Step>().contraction, Contraction::Sc);
+/// let text = format!("{base}[nevpt2]\ncontraction = \"both\"\n");
+/// let error = Config::parse(&text, Path::new(".")).unwrap_err();
+/// assert!(error.message.contains("unknown variant `both`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Nevpt2Table {
+    /// The one contraction a run computes ([`Contraction`]). Default
+    /// `"pc"`.
+    pub contraction: Contraction,
+    /// The QD-NEVPT2 effective Hamiltonian of the reference's roots
+    /// together. Default false; true is refused until #3284 builds it.
+    pub quasi_degenerate: bool,
+    /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
+    /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
+    /// the default, none, `Some(0)`; an integer N, the lowest N. Anything
+    /// but `false` is refused until #3499 builds it.
+    #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
+    pub frozen_core: Option<usize>,
+    /// Whether the `nevpt2` step reads `nevpt2.json` from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `nevpt2` step writes `nevpt2.json` at its end; absent,
+    /// the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for Nevpt2Table {
+    fn default() -> Self {
+        Nevpt2Table {
+            contraction: Contraction::Pc,
+            quasi_degenerate: false,
+            frozen_core: Some(0),
+            load: false,
+            write: None,
+        }
+    }
+}
+
+/// `[nevpt2] contraction`: which NEVPT2 a run computes
+/// (`docs/nevpt2.md`, "SC and PC").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Contraction {
+    /// Partially contracted: each class's span kept, its metric solved
+    /// once; a class it refuses is the step's error.
+    #[default]
+    Pc,
+    /// Strongly contracted: one perturber an external tuple.
+    Sc,
+}
+
+impl Table for Nevpt2Table {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the config writes `[nevpt2]`, the refusals of the table's
+    /// doc, in its order.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.written::<Nevpt2Step>() {
+            return Ok(());
+        }
+        let at = config.tables.at(Nevpt2Step::TABLE).unwrap_or_default();
+        if config.conventional() {
+            return Err(Error::unsupported(format!(
+                "{}: [eri] mode = \"conventional\": [nevpt2] reads the fitted ERI of the \
+                 preceding SCF, which the mode has not",
+                config.tables.at(EriStep::TABLE).unwrap_or_default()
+            )));
+        }
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [nevpt2] is closed-shell until #3285 lifts it",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        let refused = |why: &str| Err(Error::config(format!("{at}: [nevpt2] {why}")));
+        match (
+            config.written::<CasscfStep>(),
+            config.written::<CasciStep>(),
+        ) {
+            (true, true) => {
+                return refused("beside both [casscf] and [casci]: it reads one reference");
+            }
+            (false, false) => {
+                return refused(
+                    "needs a reference, [casscf] or [casci], and the config has neither",
+                );
+            }
+            (false, true) => {
+                return refused("over a [casci] is not built yet (#3500): use a [casscf]");
+            }
+            (true, false) => (),
+        }
+        if self.quasi_degenerate {
+            return refused("quasi_degenerate = true is not built yet (#3284)");
+        }
+        if self.frozen_core != Some(0) {
+            let spelled = self
+                .frozen_core
+                .map_or_else(|| "true".to_owned(), |n| n.to_string());
+            return refused(&format!(
+                "frozen_core = {spelled}: a frozen core is not built yet (#3499); write false"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `nevpt2.json`'s name.
+pub(super) const RECORD: &str = "nevpt2.json";
+
+/// One class of one root in `nevpt2.json`: SC's norm, or PC's dropped
+/// count, beside its energy.
+#[derive(Serialize, Deserialize)]
+struct ClassRecord {
+    name: String,
+    energy: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    norm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dropped: Option<u64>,
+}
+
+/// One root in `nevpt2.json`.
+#[derive(Serialize, Deserialize)]
+struct RootRecord {
+    reference_energy: f64,
+    correlation_energy: f64,
+    energy: f64,
+    classes: Vec<ClassRecord>,
+}
+
+/// `nevpt2.json`: the contraction, the frozen core resolved, and each
+/// root's reference energy, its classes, their sum and the total; a load
+/// reads it all back, refusing a record of another contraction or root
+/// count.
+#[derive(Serialize, Deserialize)]
+struct Record {
+    contraction: Contraction,
+    frozen_core: usize,
+    roots: Vec<RootRecord>,
+}
+
+/// A class's name, PySCF's.
+pub(super) fn name(class: Class) -> String {
+    format!("{class:?}")
+}
+
+/// `nevpt2.json` built from `out`.
+pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
+    let sc = out.contraction == Contraction::Sc;
+    let roots = (0..out.references.len())
+        .map(|r| RootRecord {
+            reference_energy: out.references[r],
+            correlation_energy: out.correlation[r],
+            energy: out.references[r] + out.correlation[r],
+            classes: (Class::ALL.iter().enumerate())
+                .map(|(k, &class)| ClassRecord {
+                    name: name(class),
+                    energy: out.classes[r * 8 + k],
+                    norm: sc.then(|| out.norms[r * 8 + k]),
+                    dropped: (!sc).then(|| out.dropped[r * 8 + k]),
+                })
+                .collect(),
+        })
+        .collect();
+    let record = Record {
+        contraction: out.contraction,
+        frozen_core: 0,
+        roots,
+    };
+    serde_json::to_value(record).expect("the record is plain numbers")
+}
+
+/// `nevpt2.json` read back into `out`: refused, `InvalidConfig` naming
+/// `[nevpt2]` and the file, where its contraction or its roots are not
+/// the config's.
+pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::Value) -> Status {
+    let r: Record = crate::files::read_back::<Nevpt2Step, _>(RECORD, value)?;
+    let roots = out.references.len();
+    let shaped = r.roots.iter().all(|root| root.classes.len() == 8);
+    if r.contraction != out.contraction || r.roots.len() != roots || !shaped {
+        return Err(Error::config(format!(
+            "[nevpt2] load = true: '{RECORD}' is the {:?} record of {} roots, not the config's \
+             {:?} of {roots}",
+            r.contraction,
+            r.roots.len(),
+            out.contraction
+        )));
+    }
+    for (k, root) in r.roots.iter().enumerate() {
+        out.references[k] = root.reference_energy;
+        out.correlation[k] = root.correlation_energy;
+        for (j, class) in root.classes.iter().enumerate() {
+            out.classes[k * 8 + j] = class.energy;
+            out.norms[k * 8 + j] = class.norm.unwrap_or(0.0);
+            out.dropped[k * 8 + j] = class.dropped.unwrap_or(0);
+        }
+    }
+    Ok(())
+}
+
+/// The step's lines: per root its total and correlation energy, then its
+/// classes.
+pub(super) fn report(out: &Nevpt2Output) -> Vec<String> {
+    let sc = out.contraction == Contraction::Sc;
+    let what = if sc { "SC" } else { "PC" };
+    let mut lines = Vec::new();
+    for r in 0..out.references.len() {
+        lines.push(format!(
+            "nevpt2: {what} root {r}: E = {:.10} Eh, E_corr = {:.10} Eh over the reference's \
+             {:.10}",
+            out.references[r] + out.correlation[r],
+            out.correlation[r],
+            out.references[r]
+        ));
+        let classes: Vec<String> = (Class::ALL.iter().enumerate())
+            .map(|(k, &class)| {
+                let at = r * 8 + k;
+                match sc {
+                    true => format!(
+                        "{} {:.10} (norm {:.6})",
+                        name(class),
+                        out.classes[at],
+                        out.norms[at]
+                    ),
+                    false => format!(
+                        "{} {:.10} ({} dropped)",
+                        name(class),
+                        out.classes[at],
+                        out.dropped[at]
+                    ),
+                }
+            })
+            .collect();
+        lines.push(format!(
+            "nevpt2: root {r}'s classes: {}",
+            classes.join(", ")
+        ));
+    }
+    lines
+}

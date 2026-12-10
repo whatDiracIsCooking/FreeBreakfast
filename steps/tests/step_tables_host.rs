@@ -676,6 +676,7 @@ fn a_run_is_its_tables() {
             ),
         ),
         ("multipoles", format!("{scf} multipoles")),
+        ("nevpt2", format!("{scf} casscf nevpt2")),
         ("overlap", "overlap".to_owned()),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),

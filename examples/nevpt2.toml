@@ -1,0 +1,29 @@
+# The state-specific PC-NEVPT2 of water in cc-pVDZ over its DF-CASSCF,
+# CAS(4,4) over the two lone pairs and the two O-H antibonding orbitals of
+# the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes scf.json, orbitals.npy and
+# orbital_energies.npy, as rhf.toml does, the CASSCF's files, as
+# casscf.toml does, then nevpt2.json (the contraction, the frozen core and
+# each root's reference energy, its eight classes, their sum and the
+# total), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference; a [casci] one is #3500's
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-8   # NEVPT2 is first order in the reference's error: tighten the CASSCF
+
+[nevpt2]               # the run's method, over every root of the [casscf]
+contraction = "pc"     # default "pc"; "sc": the strongly contracted, one a run
+quasi_degenerate = false  # default false; true is #3284's
+frozen_core = false    # default false: all-electron; true or a count is #3499's
+load = false           # load: read nevpt2.json from the input; write: it, on by default
+write = true

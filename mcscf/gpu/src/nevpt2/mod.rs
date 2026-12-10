@@ -35,6 +35,9 @@
 //! - **Partially contracted NEVPT2 backwards** ([`pc_adjoint`]): a
 //!   class's solve run backwards at its eigenbasis held, its bars onto
 //!   SC's block bars and through [`sc_adjoint`]'s sweep, for the gradient.
+//! - **The state-specific result** ([`state`]): every root of a
+//!   reference canonicalized over its own Fock, its blocks, RDMs and
+//!   classes, SC's or PC's, the body of `fb-steps`' `[nevpt2]`.
 //! - **The builders' tangent** ([`tangent`]): the functional's builders
 //!   and f's inactive blocks at a point and their forward tangent along
 //!   directions of (h, B, c), each term by its product rule and the RDMs
@@ -62,5 +65,6 @@ pub mod qd_adjoint;
 pub mod sc;
 pub mod sc_adjoint;
 pub mod sc_hvp;
+pub mod state;
 pub mod tangent;
 pub mod zc;

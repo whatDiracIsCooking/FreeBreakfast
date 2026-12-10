@@ -101,6 +101,9 @@
 //! beside a `[casscf]` of more than one root `casscf_response` before
 //! them, which `casscf_df_hessian` requests, and not the DF-RHF Hessian's
 //! steps.
+//! With `[nevpt2]` over a `[casscf]`, the run's method is NEVPT2: `nevpt2`
+//! reads `eri`, `core_hamiltonian` and `casscf`, and implements no
+//! property (`docs/nevpt2.md`).
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -149,6 +152,7 @@
 //! | [`CasscfHessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | λ^x, the packed pairs and `dim` a coordinate, the response, `3 n_atom × 3 n_atom`, each column's products and unreduced residual and the probe's ρ, with dynamic weights each root's g_s·λ^x, on the host | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, then [`fb_mcscf::relaxed_hessian::Response`]'s and [`fb_mcscf::zvector::BlockSpans`]' for a batch of columns (with dynamic weights every root's g_r, z_o and z_c past them, uploaded through pinned), the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
+//! | [`Nevpt2Step`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's reference and correlation energy, its eight class energies and SC's norms or PC's dropped counts, on the host | on gpu0: the strings, the active-space integrals, γ and Γ, the Fock matrices and their scratch, F, R, C_r and the canonicalization's work, R^T F^I R, the MO blocks and their transforms', h2e, the one-electron blocks, dm2, dm3, f3ca, f3ac and `rdm3`'s tile, δ, and the class walk's scratch; pinned, the strings' staging, the half-transform's slab and the host ends of the canonicalization, the transforms and the walk |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -266,6 +270,8 @@ pub use steps::mp2::options::{Mp2ResponseTable, Mp2Table};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
+pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
+pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
