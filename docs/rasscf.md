@@ -264,13 +264,19 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   `ci/gpu/tests/data/ras_direct_spin1.json` carries each case's spec, its
   strings in class order and its determinants in block order, so a test
   checks the layout as well as the numbers.
-- **`tools/emit/rasscf_reference.py`** (#3469): DF `mcscf.CASCI` and
-  `mcscf.CASSCF` over that solver, molecule, basis JSON and aux set as
-  `tools/emit/casscf_reference.py` builds them, the CASSCF's
-  `uniq_var_indices` extended by the inter-subspace active pairs and no
-  pair within a subspace. Any PySCF optimiser may drive it: what makes
-  the fixture valid is its guard, ‖g‖ over every pair recomputed from the
-  generalized Fock at the returned orbitals and RDMs, not the route.
+- **`tools/emit/rasscf_reference.py`** (#3469): DF `mcscf.CASCI` over
+  that solver at the DF SCF's orbitals, molecule, basis JSON and aux set
+  as `tools/emit/casscf_reference.py` builds them, and the RASSCF's start
+  point there: the CASSCF's `uniq_var_indices` extended by the
+  inter-subspace active pairs and no pair within a subspace, g from the
+  generalized Fock beside `gen_g_hop`'s, and the orbital Hessian at fixed
+  CI dense (`gen_g_hop`'s `h_diag` is not its diagonal over the
+  active–active pairs). It writes no minimum.
+- **The RASSCF minima** (#3541): DF `mcscf.CASSCF` over that solver and
+  those pairs, on cases whose limits bind and whose minimum is positive
+  definite. Any PySCF optimiser may drive it: what makes the fixture
+  valid is its guard, ‖g‖ over every pair recomputed from the generalized
+  Fock at the returned orbitals and RDMs, not the route.
 - **`tools/emit/dw_rasscf_reference.py`** (#3479): that fixed-weight
   RASSCF in the outer loop of `tools/emit/dw_casscf_reference.py`.
 
@@ -330,7 +336,8 @@ filled by #3476, all on CUDA on one card.
 | `fb_mcscf::ras` and `Pairs` over active subspaces | #3466 |
 | `tools/emit/rasci_reference.py` and its fixture | #3467 |
 | The sigma, diag(H) and the 1-RDM over a space | #3468 |
-| `tools/emit/rasscf_reference.py` and its fixture | #3469 |
+| `tools/emit/rasscf_reference.py`: the RASCI references and the start point | #3469 |
+| The RASSCF minima and their guard | #3541 |
 | `rdm12` and the transition RDMs over a space | #3470 |
 | The solver and S² over a space | #3471 |
 | The gradient and the orbital Hessian with active–active pairs | #3472 |
