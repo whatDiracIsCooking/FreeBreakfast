@@ -179,7 +179,7 @@ pub(super) fn layout(
         &mut pinned,
         &f,
         (&sets.0, &sets.1),
-        &dims.eri,
+        (&dims.eri, 1),
         walk,
     )?;
     Ok(Tenants {
