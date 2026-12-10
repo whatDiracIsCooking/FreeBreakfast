@@ -374,7 +374,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
             part(&left, 0, n2),
             (&h_fit[..], part(&d_prime, 0, n2)),
         );
-        let [_, _, _, _, three_center, _, cross_j, cross_k] = split(&mut out.terms, x * x);
+        let [_, _, _, _, three_center, _, j, k] = split(&mut out.terms, x * x);
         manager.hessian(
             &dims.eri,
             (&shared.basis, aux),
@@ -386,7 +386,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
                 three_center,
                 exchange: None,
                 gradient: None,
-                cross: Some((part(&m1, 0, 3 * q * q), [plain, barred], [cross_j, cross_k])),
+                cross: Some((part(&m1, 0, 3 * q * q), &[[plain, barred]], [j, k])),
                 localized: None,
             },
         )?;

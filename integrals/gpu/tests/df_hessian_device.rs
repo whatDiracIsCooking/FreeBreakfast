@@ -170,8 +170,9 @@ enum Job {
     Hessian { split: bool, cross: Option<usize> },
     /// The explicit pass, fused, and the cross terms over a store and a
     /// partner of every orbital ([`partner_factors`]), the ERI buffer
-    /// sized for that many columns a batch.
-    Partner { columns: usize },
+    /// sized for that many columns a batch; `pairs` the pairs of sides
+    /// the pass takes ([`Crossed`]).
+    Partner { columns: usize, pairs: Crossed },
     /// The cross terms as `Hessian { split: false, cross: Some(n_occ) }`,
     /// the ERI buffer sized to hold U over the walks
     /// (`EriManager::hessian_held_least`).
@@ -180,6 +181,17 @@ enum Job {
     /// term beside it, with no Coulomb pair, or with `zero` one all-zero
     /// pair.
     NoPair { zero: bool },
+}
+
+/// The cross terms' pairs of sides a [`Job::Partner`] pass takes, of the
+/// sides `S V` against `C V` (v) and `S W` against `C W` (w): the first
+/// pair `[v, w]`, the second `[w, w]` (each over its own Coulomb pair,
+/// v's `(d, D)` and w's `(2 d, 2 D)`), or both in one pass.
+#[derive(Clone, Copy, PartialEq)]
+enum Crossed {
+    First,
+    Second,
+    Both,
 }
 
 /// What every step of a plan reads.
@@ -265,8 +277,15 @@ impl Step<Run> for EriS {
                 ..
             } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, columns),
             // A store with a partner takes twice a column's blocks.
-            Job::Partner { columns } => {
-                EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns)
+            Job::Partner { columns, pairs } => {
+                let one = EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns);
+                if pairs == Crossed::Both {
+                    let two =
+                        EriManager::hessian_two_pairs_least(&s.dims, &s.aux, s.n_occ, columns);
+                    (one.0.max(two.0), one.1.max(two.1))
+                } else {
+                    one
+                }
             }
             Job::Held => EriManager::hessian_held_least(&s.dims, &s.aux, s.n_occ, s.n_occ),
             _ => (0, 0),
@@ -507,7 +526,7 @@ impl Step<Run> for Probe {
                     },
                 )
             }
-            Job::Partner { .. } => {
+            Job::Partner { pairs: crossed, .. } => {
                 let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
                 metric_derivative_into(&s.aux, &mut h_m1);
                 out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
@@ -532,6 +551,24 @@ impl Step<Run> for Probe {
                 );
                 let pair = (&d[..], part(&out.d, 0, n * n));
                 let [cj, ck] = &mut out.cross;
+                let side_v = CrossSide {
+                    slab: &sv[..],
+                    left: c,
+                    right: part(&*cv, 0, n * n),
+                    coulomb: pair,
+                };
+                let side_w = CrossSide {
+                    slab: &sw[..],
+                    left: c,
+                    right: part(&*cw, 0, n * n),
+                    coulomb: (&d2h[..], part(&*d2, 0, n * n)),
+                };
+                let both = [[side_v, side_w], [side_w, side_w]];
+                let pairs = match crossed {
+                    Crossed::First => &both[..1],
+                    Crossed::Second => &both[1..],
+                    Crossed::Both => &both[..],
+                };
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
@@ -550,20 +587,7 @@ impl Step<Run> for Probe {
                         gradient: None,
                         cross: Some((
                             part(&out.m1, 0, 3 * q * q),
-                            [
-                                CrossSide {
-                                    slab: &sv[..],
-                                    left: c,
-                                    right: part(&*cv, 0, n * n),
-                                    coulomb: pair,
-                                },
-                                CrossSide {
-                                    slab: &sw[..],
-                                    left: c,
-                                    right: part(&*cw, 0, n * n),
-                                    coulomb: (&d2h[..], part(&*d2, 0, n * n)),
-                                },
-                            ],
+                            pairs,
                             [&mut cj[..], &mut ck[..]],
                         )),
                         localized: None,
@@ -593,6 +617,7 @@ impl Step<Run> for Probe {
                     right: factor,
                     coulomb: pair,
                 };
+                let sides = [[side, side]];
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
@@ -612,7 +637,7 @@ impl Step<Run> for Probe {
                         cross: cross.map(|_| {
                             (
                                 part(&out.m1, 0, 3 * q * q),
-                                [side, side],
+                                &sides[..],
                                 [&mut cj[..], &mut ck[..]],
                             )
                         }),
@@ -1829,7 +1854,10 @@ fn a_store_and_its_partner_of_every_orbital_match_pyscf() {
     let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
     let q = aux_of(m).nao_sphe() as usize;
     let n_ao = case.c.len() / (fit.pairs.len() / q).isqrt();
-    let job = Job::Partner { columns: n_ao };
+    let job = Job::Partner {
+        columns: n_ao,
+        pairs: Crossed::First,
+    };
     let out = run_on(&[0], m, Some(&case.c), None, job, &fit.pairs);
     for (k, what, scale, bar) in [
         (0, "coulomb", 2.0, 2.0 * PYSCF_BAR),
@@ -1846,6 +1874,58 @@ fn a_store_and_its_partner_of_every_orbital_match_pyscf() {
         );
         assert!(largest > 1e-2, "{what}: not empty");
         assert!(off <= bar, "{what}: {:?} against {want:?}", out.cross[k]);
+    }
+}
+
+/// Two pairs of sides in one pass ([`Crossed`]) against the sum of the
+/// two one-pair passes, on one GPU and over two logical GPUs of one card
+/// (the second pair's factors crossing through the host), each term
+/// within 1e-12 of its largest element: the same derivative integrals and
+/// arithmetic but for the order of the Gram matrices' sums. The pairs differ in their products, `−(r_vᵀ r_w + r_wᵀ r_v)` against
+/// `−2 r_wᵀ r_w`, and in their Coulomb pairs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_pairs_in_one_pass_are_the_sum_of_two_passes() {
+    let case = case("h2o");
+    let m = &case.molecule;
+    let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+    let q = aux_of(m).nao_sphe() as usize;
+    let n_ao = case.c.len() / (fit.pairs.len() / q).isqrt();
+    let job = |pairs| Job::Partner {
+        columns: n_ao,
+        pairs,
+    };
+    let alone = |pairs, devices: &[i32]| {
+        run_on(devices, m, Some(&case.c), None, job(pairs), &fit.pairs).cross
+    };
+    let (first, second) = (alone(Crossed::First, &[0]), alone(Crossed::Second, &[0]));
+    for devices in [&[0][..], &[0, 0][..]] {
+        let both = alone(Crossed::Both, devices);
+        for (k, what) in [(0, "coulomb"), (1, "exchange")] {
+            let sum: Vec<f64> = first[k]
+                .iter()
+                .zip(&second[k])
+                .map(|(a, b)| a + b)
+                .collect();
+            let (off, largest) = worst(&both[k], &sum);
+            let (apart, _) = worst(&first[k], &second[k]);
+            println!(
+                "{what}'s cross term, two pairs on {} GPU(s) against two passes: {off:.2e} of \
+                 {largest:.3e}, {:.2e}; the pairs apart by {apart:.2e}",
+                devices.len(),
+                off / largest
+            );
+            assert!(largest > 1e-2, "{what}: not empty");
+            assert!(
+                apart > 1e-2 * largest,
+                "{what}: the pairs are not different"
+            );
+            assert!(
+                off <= 1e-12 * largest,
+                "{what}: {:?} against {sum:?}",
+                both[k]
+            );
+        }
     }
 }
 
@@ -1885,12 +1965,18 @@ fn a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run()
         m,
         Some(&case.c),
         None,
-        Job::Partner { columns: dims.n_ao },
+        Job::Partner {
+            columns: dims.n_ao,
+            pairs: Crossed::First,
+        },
         &fit.pairs,
     );
     let one = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
     let narrow = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one);
-    let job = Job::Partner { columns: 1 };
+    let job = Job::Partner {
+        columns: 1,
+        pairs: Crossed::First,
+    };
     for (what, devices) in [("one column a batch", &[0][..]), ("two GPUs", &[0, 0][..])] {
         let got = run_on(devices, m, Some(&case.c), Some(narrow), job, &fit.pairs);
         for (k, term) in [(0, "coulomb"), (1, "exchange")] {

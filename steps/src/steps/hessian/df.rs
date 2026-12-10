@@ -314,7 +314,7 @@ impl Step<MainBus> for DfHessianStep {
                 gradient: None,
                 cross: Some((
                     part(&m1, 0, 3 * q * q),
-                    [side, side],
+                    &[[side, side]],
                     [&mut cross_j[..], &mut cross_k[..]],
                 )),
                 localized: localized.as_ref().map(|((_, u), tau)| Localized {
