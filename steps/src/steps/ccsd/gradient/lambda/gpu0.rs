@@ -3,9 +3,9 @@
 //! (`crate::steps::ccsd::buffers::sum_on_gpu0`); the update, DIIS and λ
 //! read back; and the stopping rule's measure of the update.
 
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut};
-use fb_core_gpu::flow::Held;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, split_at_mut};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
 
@@ -21,18 +21,21 @@ impl Context<'_> {
     /// through gpu0's pinned ends into `zero.star` and placed by task;
     /// g1, gathered on the host from its batches' `g1` shares, up into the
     /// Λ1 part of gpu0's result; then `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` by the
-    /// permute-add, in the host's order an element, and g1 beside it. One
-    /// host wait, for those copies.
+    /// permute-add, in the host's order an element, and g1 beside it. Over
+    /// `n > 1` GPUs one host wait, for those copies, since gpu0's pinned
+    /// ends are the update's; on one GPU none, g1's upload handed back to
+    /// be read with the update's ([`update`](Context::update)).
     ///
     /// # Errors
     /// A copy's, a permute's or a pinned end's failure.
-    pub(super) fn sum(
+    pub(super) fn sum<'g, 'l>(
         &self,
-        gpu: &GpuResources,
+        gpu: &'g GpuResources,
         gpus: &mut [OnGpu<'_>],
-        zero: &mut Gpu0<'_>,
+        zero: &mut Gpu0<'l>,
         (slices, g1): (&[f64], &[f64]),
-    ) -> Status {
+    ) -> Result<Option<Pending<'g, PinnedScratch<'l, f64>>>> {
+        let stage = scope!("sum");
         let (c, p, n) = (&self.cut, &self.p, self.n);
         let (len2, ov, column) = (c.l2(), c.o * c.v, c.column());
         let mut h = home(&mut zero.h_g1)?;
@@ -61,29 +64,34 @@ impl Context<'_> {
             p.lambda.gather_rest(gpu, n, star, &mut on.out)?;
             let ((h_g1, h_out), h_amps) = turn_read!(up.join(lands)?.join(rows)?)?;
             (zero.h_g1, on.h_out, on.h_amps) = (Some(h_g1), Some(h_out), Some(h_amps));
-        } else {
-            zero.h_g1 = Some(turn_read!(up)?);
+            p.residual.sum(gpu, &gpus[GPU0].out, &mut zero.omega)?;
+            stage.end([gpu.stream()])?;
+            return Ok(None);
         }
-        p.residual.sum(gpu, &gpus[GPU0].out, &mut zero.omega)
+        p.residual.sum(gpu, &gpus[GPU0].out, &mut zero.omega)?;
+        stage.end([gpu.stream()])?;
+        Ok(Some(up))
     }
 
     /// On gpu0, from the turn's g: the Jacobi update `λ += g / D`, DIIS
     /// over `[λ2, λ1]`, the update, λ and the ring's flag read, λ into
     /// `l1` and `l2`, the ring restarted at the update's scale where its
-    /// subspace was singular. The update's largest element and 2-norm,
-    /// from the update read on the host.
-    pub(super) fn update(
+    /// subspace was singular; `g1`, the [`sum`](Context::sum)'s upload on
+    /// one GPU, read with them, so its pinned end is back for the next
+    /// turn. The update's largest element and 2-norm, from the update read
+    /// on the host.
+    pub(super) fn update<'l>(
         &self,
-        held: &mut Held<'_>,
+        gpu: &GpuResources,
         gpus: &mut [OnGpu<'_>],
-        zero: &mut Gpu0<'_>,
+        zero: &mut Gpu0<'l>,
         diis: &mut Diis,
+        g1: Option<Pending<'_, PinnedScratch<'l, f64>>>,
         (l1, l2): (&mut [f64], &mut [f64]),
     ) -> Result<(f64, f64)> {
         let (c, p) = (&self.cut, &self.p);
         let (o, v, len2, column) = (c.o, c.v, c.l2(), c.column());
         let _update = scope!("update");
-        let gpu = held.gpu(GPU0);
         let on = &mut gpus[GPU0];
         let stage = scope!("jacobi");
         {
@@ -115,7 +123,15 @@ impl Context<'_> {
         let flag = gpu
             .stream()
             .download(home(&mut zero.h_singular)?, &zero.ring.singular)?;
-        let ((h_step, h_lam), h_flag) = turn_read!(step.join(lam)?.join(flag)?)?;
+        let read = step.join(lam)?.join(flag)?;
+        let ((h_step, h_lam), h_flag) = match g1 {
+            Some(up) => {
+                let (read, h_g1) = turn_read!(read.join(up)?)?;
+                zero.h_g1 = Some(h_g1);
+                read
+            }
+            None => turn_read!(read)?,
+        };
         stage.end([gpu.stream()])?;
         let found = measure(&h_step[..column]);
         l2.copy_from_slice(&h_lam[..len2]);

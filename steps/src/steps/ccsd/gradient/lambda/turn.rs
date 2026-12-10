@@ -16,8 +16,9 @@
 //! other GPUs' slices and rows) before their pinned ends are reused, and
 //! gpu0's update and λ down before the next turn reads them, each one read
 //! of joined copies after the GPU's last enqueue
-//! (`fb_core_gpu::turn_read!`); the phases' rings wait on their own copies
-//! inside them.
+//! (`fb_core_gpu::turn_read!`); on one GPU g1's upload is read with the
+//! update's, so a turn there waits on the host for nothing but its
+//! phases' rings, which wait on their own copies inside them.
 //!
 //! **Its scopes** (`docs/diagnostics.md`, "Scopes"): `start`; a `turn`
 //! each iteration, holding on each GPU's thread `ladder` (with λ's upload
@@ -34,7 +35,7 @@
 use fb_cc::ccsd::Vv;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{ForkStream, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, View, fan_out};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::Diis;
@@ -124,12 +125,21 @@ pub(super) fn iterate(
             iteration == 1,
             (&l1[..], &l2[..]),
         )?;
-        everywhere(stage, held, streams)?;
+        // gpu0's sum and update under one borrow of the guards, so g1's
+        // upload on one GPU is read with the update's.
+        let all = held.all_gpus();
+        let gpu = &*all[GPU0];
+        let g1 = ctx.sum(gpu, &mut gpus, &mut zero, (&work.slices[..], &work.g1[..]))?;
+        let rings = (streams.gpus().iter())
+            .flat_map(|its| its.streams())
+            .map(ForkStream::stream);
+        stage.end(all.iter().map(|gpu| gpu.stream()).chain(rings))?;
         last = ctx.update(
-            held,
+            gpu,
             &mut gpus,
             &mut zero,
             &mut diis,
+            g1,
             (&mut l1[..], &mut l2[..]),
         )?;
         log::debug!(
@@ -169,8 +179,9 @@ impl Context<'_> {
     /// another GPU than gpu0: Λ2's ladder, gpu0's share straight into
     /// g's buffer, the Λ phase's rows, kept on gpu0 and down from every
     /// other GPU, and the density phase's ladder part; then on every GPU
-    /// Λ1's shares; on the host g1; and on gpu0
-    /// `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` with g1 ([`sum`](Context::sum)).
+    /// Λ1's shares. The host's g1 and gpu0's
+    /// `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` are the turn's last stage, [`sum`](Context::sum),
+    /// which `iterate` runs after this.
     #[allow(
         clippy::too_many_arguments,
         reason = "the turn's GPUs, buffers and multipliers"
@@ -338,9 +349,6 @@ impl Context<'_> {
             (on.h_stage, on.h_land) = (Some(staging), Some(landing));
             stage.end([gpu.stream(), ring.stream()])
         })?;
-        let stage = scope!("sum");
-        let gpu = held.gpu(GPU0);
-        self.sum(gpu, gpus, zero, (slices, g1))?;
-        stage.end([gpu.stream()])
+        Ok(())
     }
 }
