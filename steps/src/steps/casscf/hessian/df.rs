@@ -17,7 +17,7 @@ use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
 use super::hessian_files::hessian_files;
 use super::tenants::{atoms, hessian_least, layout, layout_weights};
-use super::{CasscfDfHessianOutput, TERMS};
+use super::{CasscfDfHessianOutput, TERMS, fields, stack_columns};
 use super::{body, dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -72,7 +72,8 @@ impl Step<MainBus> for CasscfDfHessianStep {
         }
     }
 
-    /// On the heap the pieces, W_PQ, D and W, the stacks, the store and
+    /// On the heap the pieces, W_PQ, D and W, the stacks (of one root the
+    /// field's three columns last) and its connection, the store and
     /// its partner (none at a state average, whose explicit pass holds its
     /// own). Its scratch on gpu0 (the `tenants` module's layout), the
     /// explicit pass's resident scratch on every other GPU
@@ -150,21 +151,24 @@ impl Step<MainBus> for CasscfDfHessianStep {
             (true, false) => one.map(|len| r * len),
             (true, true) => one,
         };
+        // Of one root the field's three columns last in each stack.
+        let nx = stack_columns(dims.n_atom, r);
         let out = CasscfDfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
-            fock: budget.heap(n3 * n * n),
-            rhs_orbital: budget.heap(n3 * count),
-            rhs_ci: budget.heap(n3 * dim * r),
-            rhs_theta: budget.heap(n3 * theta),
-            hamiltonian: budget.heap(n3 * r * r),
+            fock: budget.heap(nx * n * n),
+            rhs_orbital: budget.heap(nx * count),
+            rhs_ci: budget.heap(nx * dim * r),
+            rhs_theta: budget.heap(nx * theta),
+            hamiltonian: budget.heap(nx * r * r),
             root_rhs: root_rhs.map(|len| budget.heap(len)),
             one_hot: budget.heap(r),
             roots: roots.map(|len| budget.heap(len)),
             walked,
             energy_x: budget.heap(if dynamic { r * n3 } else { 0 }),
             z_g_x: budget.heap(if dynamic { r * n3 } else { 0 }),
+            field_connection: budget.heap(fields(r) * n3),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
@@ -195,8 +199,13 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// average's weights: a run one-hot on every root into its own stacks,
     /// the average's right-hand sides their weighted sum plus the W′ term
     /// and E_s^(x), F^\[x\] and root I's own the mix v's, and the passes at
-    /// the mix's γ and Γ (the `dynamic` module's). Its scopes `integrals`,
-    /// `derivative`, `explicit` and `connection`.
+    /// the mix's γ and Γ (the `dynamic` module's). Of one root the field
+    /// (`docs/casscf_hessian.md`, "The dipole derivative") after the walk:
+    /// h^F = Cᵀ r_c C from the host's dipole integrals about the xyz frame's
+    /// origin, [`derivative::Tenants::field`] into the stacks' last three
+    /// columns, and the connection −Σ W^F S^x, W^F = C sym(F^\[F\]) Cᵀ, on
+    /// the host. Its scopes `integrals`, `derivative`, `field`, `explicit`
+    /// and `connection`.
     ///
     /// # Errors
     /// `Numerical` for a pair of equal weights under 1e-8 hartree apart

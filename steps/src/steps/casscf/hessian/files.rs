@@ -1,22 +1,13 @@
-//! The `Output`s of `casscf_hessian_response` and `casscf_hessian`, their
-//! accessors and `casscf_hessian`'s file list (its module's "Its files"),
-//! which its `Entry::files` returns, in a module of their own beside the
-//! steps, which would pass their length's cap with them;
-//! `casscf_hessian_response`'s list is `hessian_files`'.
+//! The `Output`s of `casscf_hessian_response` and `casscf_hessian` and
+//! their accessors, in a module of their own beside the steps, which would
+//! pass their length's cap with them; `casscf_hessian`'s file list is
+//! `total`'s and `casscf_hessian_response`'s `hessian_files`'.
 
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::Error;
 use fb_core_gpu::budget::HeapSlab;
-use serde::Deserialize;
-use serde_json::{Value, json};
 
 use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
-use super::sum::CasscfHessianStep;
-use crate::bus::{Dims, Shared};
-use crate::files::{File, HostArray, read_back};
-use crate::registry::Entry;
-use crate::steps::hessian::rows;
 
 /// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
 /// state-specific Hessian", "The state-averaged Hessian"),
@@ -25,7 +16,9 @@ use crate::steps::hessian::rows;
 /// A λ^x = −∂_x g        E_xλ λ^y = G^x_o · λ^y_o + G^x_c · λ^y_c
 /// ```
 ///
-/// λ^x a column a coordinate on the host, λ_o over the packed pairs, λ_c
+/// λ^x a column a coordinate on the host, of one root the field's three
+/// λ^F last (`docs/casscf_hessian.md`, "The dipole derivative"), λ_o over
+/// the packed pairs, λ_c
 /// unweighted in PySCF's `gen_g_hop` coordinates (`dim` a root, root r's
 /// from `r dim`) and at a state average Θ, a pair that rotates at its
 /// weights a column; G^x the energy's rows of `casscf_df_hessian`'s
@@ -43,6 +36,8 @@ pub struct CasscfHessianResponseOutput {
     pub(super) lambda_ci: HeapSlab<f64>,
     pub(super) lambda_theta: HeapSlab<f64>,
     pub(super) response: HeapSlab<f64>,
+    /// Of one root E_xλ λ^F at `3 x + c`; empty past one root.
+    pub(super) field: HeapSlab<f64>,
     pub(super) terms: HeapSlab<f64>,
     pub(super) products: HeapSlab<usize>,
     pub(super) residuals: HeapSlab<f64>,
@@ -61,6 +56,15 @@ impl CasscfHessianResponseOutput {
     #[must_use]
     pub fn response(&self) -> &[f64] {
         &self.response
+    }
+
+    /// Of one root the field's response, `E_xλ λ^F = G^x_o · λ^F_o + G^x_c ·
+    /// λ^F_c` (`docs/casscf_hessian.md`, "The dipole derivative"), element
+    /// `(x, c)` at `3 x + c` in e; empty past one root, which solves no
+    /// field column yet.
+    #[must_use]
+    pub fn field(&self) -> &[f64] {
+        &self.field
     }
 
     /// A state average's root's response terms by name, each laid out as
@@ -152,11 +156,6 @@ pub(super) const DW_TERMS: [&str; 7] = [
     DYNAMIC_TERMS[1],
 ];
 
-/// `hessian.json`'s name.
-const TOTAL_RECORD: &str = "hessian.json";
-/// The Hessian's file, `3 n_atom × 3 n_atom`.
-const FILE: &str = "hessian.npy";
-
 /// The CASSCF Hessian of one root on the host and what the run found of
 /// it: its parts under `[hessian] terms`, its checks, the root and the
 /// weights, with dynamic weights β and the mix v, of a state average z's
@@ -187,6 +186,8 @@ pub struct CasscfHessianOutput {
     /// The CP columns' products, all of them, largest unreduced residual
     /// and the probe's ρ.
     pub(super) cp: (usize, f64, f64),
+    /// Of one root ∂μ_c/∂x at `3 x + c`; empty past one root.
+    pub(super) dipole_derivative: HeapSlab<f64>,
 }
 
 impl CasscfHessianOutput {
@@ -259,102 +260,23 @@ impl CasscfHessianOutput {
         self.sum_rule
     }
 
+    /// Of one root the dipole moment's derivative by the nuclei
+    /// (`docs/casscf_hessian.md`, "The dipole derivative"), `∂μ_c/∂x =
+    /// Z_A δ_kc − d²E/dx dF_c` in e, element `(x, c)` at `3 x + c`, `x = 3
+    /// A + k`, about the xyz frame's origin: d²E/dx dF_c = E_xF + E_xλ λ^F,
+    /// E_xF the dipole integrals' derivative at `casscf_df_hessian`'s D^AO
+    /// plus its field connection, E_xλ λ^F `casscf_hessian_response`'s
+    /// field. Empty past one root: a state average's is #3443 at distinct
+    /// weights, #3301 at equal ones and #3117 with dynamic weights.
+    #[must_use]
+    pub fn dipole_derivative(&self) -> &[f64] {
+        &self.dipole_derivative
+    }
+
     /// The root's energy, hartree, and the CASSCF's ‖g‖, to which the
     /// Hessian is first order.
     #[must_use]
     pub fn energy(&self) -> (f64, f64) {
         (self.energy, self.gradient_norm)
     }
-}
-
-/// The fields of `hessian.json` a load reads.
-#[derive(Deserialize)]
-struct TotalRecord {
-    asymmetry: f64,
-    sum_rule: f64,
-    energy: f64,
-    gradient_norm: f64,
-    root: usize,
-    weights: Vec<f64>,
-    z: Option<ZRecord>,
-    dynamic_weights_beta: Option<f64>,
-    #[serde(default)]
-    mix: Vec<f64>,
-}
-
-/// `hessian.json`'s `z`, a state average's.
-#[derive(Deserialize)]
-struct ZRecord {
-    residual: f64,
-    products: usize,
-}
-
-/// `hessian.json` and `hessian.npy` (`casscf_hessian`'s module doc's "Its
-/// files").
-pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
-    let x = 3 * dims.n_atom;
-    let total: HostArray<CasscfHessianOutput> = (|out| &out.total, |out| &mut out.total);
-    Vec::from([
-        File::<CasscfHessianOutput>::record(TOTAL_RECORD, record, |out, _, record| {
-            let r: TotalRecord = read_back::<CasscfHessianStep, _>(TOTAL_RECORD, record)?;
-            if r.root != out.root || r.weights.len() != out.weights.len() {
-                return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' is root {} of {} roots, not [hessian] \
-                     root = {} of [casscf]'s {}",
-                    CasscfHessianStep::TABLE,
-                    r.root,
-                    r.weights.len(),
-                    out.root,
-                    out.weights.len()
-                )));
-            }
-            if r.dynamic_weights_beta != out.beta || r.mix.len() != out.mix.len() {
-                return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' is at dynamic_weights_beta = {:?}, not \
-                     [casscf]'s {:?}",
-                    CasscfHessianStep::TABLE,
-                    r.dynamic_weights_beta,
-                    out.beta
-                )));
-            }
-            out.mix.copy_from_slice(&r.mix);
-            (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
-            (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
-            out.weights.copy_from_slice(&r.weights);
-            out.z = r.z.map(|z| (z.residual, z.products));
-            Ok(())
-        }),
-        File::host(FILE, Vec::from([x, x]), false, total),
-    ])
-}
-
-/// `hessian.json` from the `Output` (the module doc's "Its files").
-fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
-    let x = 3 * shared.dims.n_atom;
-    let (products, residual, rho) = out.cp;
-    let mut record = json!({
-        "asymmetry": out.asymmetry,
-        "sum_rule": out.sum_rule,
-        "energy": out.energy,
-        "gradient_norm": out.gradient_norm,
-        "root": out.root,
-        "weights": out.weights.to_vec(),
-        "cp": { "products": products, "residual": residual, "rho": rho },
-        "frequencies": out.frequencies(),
-    });
-    if let Some((beta, mix)) = out.dynamic() {
-        record["dynamic_weights_beta"] = beta.into();
-        record["mix"] = mix.into();
-    }
-    if let Some((residual, products)) = out.z {
-        record["z"] = json!({ "products": products, "residual": residual });
-    }
-    if out.terms.is_some() {
-        record["terms"] = out
-            .terms()
-            .map(|(name, t)| (name.to_owned(), rows(t, x)))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-    }
-    record
 }

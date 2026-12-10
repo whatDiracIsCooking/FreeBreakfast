@@ -38,7 +38,7 @@ pub(super) struct Targets<'s> {
     /// The average's F^\[x\] and the other runs' H̃^x of a run, a state
     /// average's; empty for one root.
     scratch: (&'s mut [f64], &'s mut [f64]),
-    /// `3 n_atom`.
+    /// The stacks' columns, `3 n_atom` and of one root the field's three.
     n3: usize,
 }
 
@@ -66,7 +66,8 @@ fn head(slab: &mut [f64], (w, per): (usize, usize)) -> &mut [f64] {
 }
 
 impl<'s> Targets<'s> {
-    /// The targets in `out` of `3 n_atom = n3` coordinates, and a run's
+    /// The targets in `out` of `n3` columns, the coordinates' and of one
+    /// root the field's, and a run's
     /// scratch `scratch`, `(fock, hamiltonian)`, empty for one root.
     pub(super) fn new(
         out: &'s mut CasscfDfHessianOutput,
@@ -81,8 +82,9 @@ impl<'s> Targets<'s> {
         self.out
     }
 
-    /// `which` run's stacks over the coordinates `x`, `3 first` to `3
-    /// last`, F^\[x\] `m2` and H̃^x `r2` a coordinate.
+    /// `which` run's stacks over the columns `x`, of a run `3 first` to `3
+    /// last` and of the field `3 n_atom` on, F^\[x\] `m2` and H̃^x `r2` a
+    /// column.
     pub(super) fn stacks(
         &mut self,
         which: Which,

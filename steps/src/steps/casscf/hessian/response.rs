@@ -1,8 +1,10 @@
 //! `casscf_hessian_response` (`docs/casscf_hessian.md`, "The
-//! state-specific Hessian", "The state-averaged Hessian", "Steps"): the 3
-//! n_atom CP-CASSCF columns λ^x of `casscf_df_hessian`'s right-hand sides
-//! by [`fb_mcscf::zvector::BlockTenants::solve`]'s block solve on gpu0,
-//! and the response, `E_xλ λ^y` of one root, and of a state average's root
+//! state-specific Hessian", "The state-averaged Hessian", "The dipole
+//! derivative", "Steps"): the 3 n_atom CP-CASSCF columns λ^x of
+//! `casscf_df_hessian`'s right-hand sides, of one root with the field's
+//! three λ^F last, by [`fb_mcscf::zvector::BlockTenants::solve`]'s block
+//! solve on gpu0, and the response, `E_xλ λ^y` and the field's `E_xλ λ^F`
+//! of one root, and of a state average's root
 //! `L_xλ Λ + (L_xλ Λ)ᵀ + Λᵀ ∇²E_I Λ + Λᵀ T(·, Λ, z) + ΔH_I` with its four
 //! terms by name (the `sa_response` module's), ΔH_I the pairs of equal
 //! weights' ("Root rotations"); with dynamic weights those at the mix v
@@ -14,8 +16,10 @@
 //! quotient), `products` and `residuals` (each column's products of H̃ and
 //! unreduced residual), which a load reads; `casscf_response_hessian.npy`,
 //! the response, `3 n_atom × 3 n_atom` in C order;
-//! `casscf_lambda_orbital.npy`, λ_o, the packed pairs × `3 n_atom`; and
-//! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × 3 n_atom`, each Fortran;
+//! `casscf_lambda_orbital.npy`, λ_o, the packed pairs × `n_x`; and
+//! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × n_x`, each Fortran, `n_x`
+//! the stacks' columns (the parent module's `stack_columns`); of one root
+//! `casscf_response_field.npy`, E_xλ λ^F, `3 n_atom × 3` in C order;
 //! at a state average also `casscf_lambda_theta.npy`, Θ, the rotating
 //! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the four
 //! terms, `4 × 3 n_atom × 3 n_atom` in C order, six with dynamic weights;
@@ -42,6 +46,7 @@ use super::hessian_files::response_files;
 use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
 use super::tenants::{atoms, layout_weights};
+use super::{fields, stack_columns};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -153,7 +158,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
-        let n3 = 3 * dims.n_atom;
+        // Of one root the field's three columns last ("The dipole
+        // derivative").
+        let (n3, nx) = (3 * dims.n_atom, stack_columns(dims.n_atom, r));
         let count = Pairs::new(dims.n_ao, space.n_core, space.n_act)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
@@ -163,13 +170,14 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             (false, _) => 0,
         };
         Ok(CasscfHessianResponseOutput {
-            lambda_orbital: budget.heap(n3 * count),
-            lambda_ci: budget.heap(n3 * dim * r),
-            lambda_theta: budget.heap(n3 * theta),
+            lambda_orbital: budget.heap(nx * count),
+            lambda_ci: budget.heap(nx * dim * r),
+            lambda_theta: budget.heap(nx * theta),
             response: budget.heap(n3 * n3),
+            field: budget.heap(fields(r) * n3),
             terms: budget.heap(terms * n3 * n3),
-            products: budget.heap(n3),
-            residuals: budget.heap(n3),
+            products: budget.heap(nx),
+            residuals: budget.heap(nx),
             g_lambda: budget.heap(if dynamic { r * n3 } else { 0 }),
             rho: f64::NAN,
             columns,
@@ -182,8 +190,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// root's), H ([`Hessian::new`]) and H̃ over it with its response at
     /// [`response_tolerance_for`] the solve's, then the block solve of
     /// `casscf_df_hessian`'s right-hand sides at those weights, Θ's among
-    /// them, to `[casscf] response_tolerance`. One root: the response on
-    /// the host. A state average's root (`docs/casscf_hessian.md`, "The
+    /// them, to `[casscf] response_tolerance`. One root: the response and
+    /// the field's E_xλ λ^F on the host. A state average's root (`docs/casscf_hessian.md`, "The
     /// state-averaged Hessian"): H at root I's RDMs and Fock and H̃ moved
     /// to its one-hot weights ([`RelaxedHessian::at_weights`]), its coupled
     /// product over Λ; S^x, h^x and M¹ from `hessian_shell`'s store; the

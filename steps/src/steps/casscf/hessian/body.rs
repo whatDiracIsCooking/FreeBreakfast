@@ -9,8 +9,6 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
-use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
 use fb_mcscf::exy::Connection;
@@ -19,12 +17,12 @@ use fb_mcscf::hessian_explicit::Pieces;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::root_rotation;
 
-use super::CasscfDfHessianOutput;
 use super::df::{CasscfDfHessianStep, set_one_hot};
 use super::dynamic;
 use super::root::matrices as matrices_of;
-use super::tenants::{core_first, layout, layout_weights};
+use super::tenants::{core_first, first_derivatives, layout, layout_weights};
 use super::walk::{Targets, Which};
+use super::{CasscfDfHessianOutput, field, stack_columns};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
@@ -191,17 +189,10 @@ pub(super) fn compute(
     // M¹ and every coordinate's S^x: hessian_shell's store, or built
     // here past its host cap, where it holds M¹ alone.
     let store = view.read(HessianShellStep);
-    let layout = store.layout();
     let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
     let pool = shared.host_pool();
     let (mut h_m1, mut h_sx) = (scratch.pinned(GPU0, t.h_m1), scratch.pinned(GPU0, t.h_sx));
-    pool.install(|| {
-        metric_first_gather(aux, store.metric_first(), &mut h_m1);
-        match &charges {
-            Some(_) => overlap_derivative_into(basis, 0..n_atom, &mut h_sx),
-            None => layout.gather_invariant(store.overlap_first(), 0..n_atom, &mut h_sx),
-        }
-    });
+    pool.install(|| first_derivatives(shared, aux, &store, (&mut h_m1, &mut h_sx)));
     let mut m1 = scratch.device(GPU0, t.m1);
     drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
     let (mut h_hx, mut h_vx) = (scratch.pinned(GPU0, t.h_hx), scratch.pinned(GPU0, t.h_vx));
@@ -264,7 +255,7 @@ pub(super) fn compute(
     };
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let mut run = t.derivative.carve(scratch);
-    let mut targets = Targets::new(out, run_scratch, 3 * n_atom);
+    let mut targets = Targets::new(out, run_scratch, stack_columns(n_atom, r));
     for first in (0..n_atom).step_by(most) {
         let atoms = first..(first + most).min(n_atom);
         let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -296,6 +287,9 @@ pub(super) fn compute(
         }
     }
     drop(walk);
+    // Of one root the field's columns, last in each stack, and connection.
+    let (on, to) = ((&mut run, &mut sigma, sets, &point), (t.field, targets));
+    field::stacks(shared, (held, scratch), to, on, &h_sx, (&c, n, m))?;
     if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
         dynamic::combine(out, shared, (r, casscf.energies()), g)?;
@@ -352,7 +346,7 @@ pub(super) fn compute(
             (nc, a),
             rdms,
             h,
-            (&h_sx, &fock_x[..]),
+            (&h_sx, &fock_x[..3 * n_atom * m2]),
             Connection {
                 second,
                 fock: fock_term,

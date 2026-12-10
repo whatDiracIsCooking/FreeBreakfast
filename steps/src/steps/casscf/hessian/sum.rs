@@ -2,7 +2,8 @@
 //! gpu0's eigensolve: the host's one-electron, overlap, metric and
 //! nuclear terms at `casscf_df_hessian`'s D, W and W_PQ, the sum with its
 //! device pieces and `casscf_hessian_response`'s response, its asymmetry
-//! and symmetrized form, its sum rule and the harmonic analysis.
+//! and symmetrized form, its sum rule, of one root the dipole derivative,
+//! and the harmonic analysis.
 //!
 //! **Its files** (the parent module's "Its files"), on by default where
 //! planned: `hessian.npy`, the symmetrized total, symmetric, so its
@@ -12,8 +13,11 @@
 //! `root`, `weights` (with dynamic weights the converged ones), of a
 //! state average `z` (`casscf_response`'s `products`, all of them, and
 //! largest true `residual`) and with dynamic weights
-//! `dynamic_weights_beta` and `mix` (v) a load reads, refusing another
-//! root, count of roots or β, and
+//! `dynamic_weights_beta` and `mix` (v), and of one root
+//! `dipole_derivative` (`3 n_atom` rows of three, e), a load reads,
+//! refusing another root, count of roots, β or count of rows (a state
+//! average's root writes none yet, its `notice` naming the issues that
+//! add it), and
 //! whose `cp` (the CP columns' `products`, all of them, largest unreduced
 //! `residual` and the probe's `rho`), `frequencies` and `terms` are a
 //! report's: a loaded step runs the harmonic analysis again on the total
@@ -24,22 +28,26 @@ use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_hessian::metric_hessian;
+use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use super::df::CasscfDfHessianStep;
+use super::fields;
 pub use super::files::CasscfHessianOutput;
-use super::files::{DW_TERMS, SA_TERMS, TERMS, total_files};
+use super::files::{DW_TERMS, SA_TERMS, TERMS};
 use super::response::CasscfHessianResponseStep;
+use super::total::total_files;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::root;
 use crate::steps::hessian::sum::HessianStep;
-use crate::steps::hessian::{harmonic_layout, sum_rule};
+use crate::steps::hessian::{ORIGIN, harmonic_layout, sum_rule};
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
 /// The `casscf_hessian` step: a host step and gpu0's eigensolve under its
@@ -60,8 +68,10 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
 /// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does, with
-/// no intensities. No nuclear gradient is formed, so the frequencies are
-/// written whether or not the geometry is stationary.
+/// no intensities. Of one root it forms the dipole derivative
+/// ([`CasscfHessianOutput::dipole_derivative`]); a load reads it. No
+/// nuclear gradient is formed, so the frequencies are written whether or
+/// not the geometry is stationary.
 #[derive(Clone, Copy)]
 pub struct CasscfHessianStep;
 
@@ -132,6 +142,7 @@ impl Step<MainBus> for CasscfHessianStep {
             energy: f64::NAN,
             gradient_norm: f64::NAN,
             cp: (0, f64::NAN, f64::NAN),
+            dipole_derivative: budget.heap(fields(roots) * x),
         })
     }
 
@@ -148,6 +159,7 @@ impl Step<MainBus> for CasscfHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         sum_parts(out, view)?;
+        dipole_derivative(out, view);
         let casscf = view.read(CasscfStep);
         out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         out.gradient_norm = casscf.gradient_norm();
@@ -307,6 +319,36 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     }
     out.sum_rule = sum_rule(&out.total, x);
     Ok(())
+}
+
+/// Of one root the dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
+/// the dipole integrals' derivative at `casscf_df_hessian`'s D^AO on the
+/// host pool, its field connection, `casscf_hessian_response`'s field and
+/// the nuclei's charges; nothing past one root.
+fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
+    if out.dipole_derivative.is_empty() {
+        return;
+    }
+    let shared = view.shared();
+    let (df, response) = (
+        view.read(CasscfDfHessianStep),
+        view.read(CasscfHessianResponseStep),
+    );
+    let _dipole = scope!("dipole derivative");
+    let explicit = shared
+        .host_pool()
+        .install(|| moment_gradient(&shared.basis, ORIGIN, 1, df.d()));
+    let atoms = shared.molecule.atoms();
+    let (connection, field) = (df.field_connection(), response.field());
+    for (i, d) in out.dipole_derivative.iter_mut().enumerate() {
+        let (coordinate, c) = (i / DIPOLE, i % DIPOLE);
+        let nucleus = if coordinate % 3 == c {
+            f64::from(fb_basis::molecule::nuclear_charge(&atoms[coordinate / 3]))
+        } else {
+            0.0
+        };
+        *d = nucleus - (explicit[i] + connection[i] + field[i]);
+    }
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").

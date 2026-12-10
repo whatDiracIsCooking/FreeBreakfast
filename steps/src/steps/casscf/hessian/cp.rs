@@ -1,6 +1,6 @@
 //! `casscf_hessian_response`'s scratch ([`CpTenants`]), with a state
-//! average's root's own past it ([`SaSpans`]), and its batch of CP
-//! columns ([`cp_columns`]), in a module of their own beside the step,
+//! average's root's own past it ([`SaSpans`]), its batch of CP columns
+//! ([`cp_columns`]) and one root's response ([`one_root`]), in a module of their own beside the step,
 //! which would pass its length's cap with them.
 
 use fb_ci::rdm;
@@ -14,11 +14,13 @@ use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
+use super::files::CasscfHessianResponseOutput;
 use super::tenants::{atoms, layout_weights};
-use super::{mix, woodbury};
+use super::{mix, stack_columns, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::selection::{Space, StringSpans};
 
 /// `casscf_hessian_response`'s scratch on gpu0, one layout for
@@ -239,7 +241,7 @@ pub(super) fn cp_layout(
 }
 
 /// The CP columns a batch of the block solve takes: the widest, from one
-/// to `3 n_atom`, whose [`CpTenants`] are within `[eri] mem_per_gpu`
+/// to the stacks' [`stack_columns`], whose [`CpTenants`] are within `[eri] mem_per_gpu`
 /// (unset, the manager's default), device and pinned, as the
 /// derivative's runs are ([`atoms`]); 1 when none is, the least, which the
 /// device cap then accepts or refuses. None before setup's refusals of
@@ -250,7 +252,7 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
     let dims = &shared.dims;
     let most = atoms(shared);
     let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
-    let widths: Vec<usize> = (1..=3 * dims.n_atom).collect();
+    let widths: Vec<usize> = (1..=stack_columns(dims.n_atom, weights.len())).collect();
     let bytes = |k| {
         cp_layout(dims, &space, &sets, (&weights, dynamic), (k, most))
             .map_or((usize::MAX, usize::MAX), |t| {
@@ -258,4 +260,30 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
             })
     };
     Some(fb_core_gpu::budget::widest(&widths, (limit, limit), bytes).unwrap_or(1))
+}
+
+/// One root's response into `out` (`docs/casscf_hessian.md`, "The
+/// state-specific Hessian", "The dipole derivative"): `E_xλ λ^y = G^x_o ·
+/// λ^y_o + G^x_c · λ^y_c` of the right-hand sides `(G_o, G_c)`, `count`
+/// and `dim` a column, over the `n3` coordinates, and the field's E_xλ
+/// λ^F, the same at y = F_c, the stacks' last three columns.
+pub(super) fn one_root(
+    out: &mut CasscfHessianResponseOutput,
+    (rhs_orbital, rhs_ci): (&[f64], &[f64]),
+    (count, dim, n3): (usize, usize, usize),
+) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
+    let (lambda_o, lambda_c) = (&out.lambda_orbital, &out.lambda_ci);
+    let product = |x: usize, y: usize| {
+        dot(
+            &rhs_orbital[x * count..][..count],
+            &lambda_o[y * count..][..count],
+        ) + dot(&rhs_ci[x * dim..][..dim], &lambda_c[y * dim..][..dim])
+    };
+    for (at, e) in out.response.iter_mut().enumerate() {
+        *e = product(at / n3, at % n3);
+    }
+    for (at, e) in out.field.iter_mut().enumerate() {
+        *e = product(at / DIPOLE, n3 + at % DIPOLE);
+    }
 }
