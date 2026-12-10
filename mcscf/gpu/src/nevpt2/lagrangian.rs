@@ -91,6 +91,14 @@
 //! 6. **The Z-vector**, [`BlockTenants::solve`] at one column on the
 //!    caller's H̃ at the weights, its unreduced residual held to the
 //!    tolerance: (Z, z, Θ) in the solve's coordinates.
+//! 7. **The gate** (the module's "The symmetry gate") at the mix's and
+//!    ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z
+//!    (z_r += Θ_sr c_s, z_s −= Θ_sr c_r), its core ω times, A^Z at the
+//!    weighted RDMs; its residues are [`QdLagrangian::asymmetry`].
+//!
+//! **The state form** is [`state`]: QD state K's W = u_K u_Kᵀ from H_eff's
+//! eigenvectors, a state within 1e-8 hartree of another refused, and
+//! H_eff's smallest gap beside it.
 //!
 //! At one root of weight 1 and W = \[1\] it is [`Tenants::lagrangian`]'s
 //! arithmetic: `qd_adjoint` is `sc_adjoint`'s, no pair, and g^ρ the
@@ -130,8 +138,8 @@ use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
@@ -218,6 +226,9 @@ pub struct QdLagrangian<T> {
     pub products: usize,
     /// Its unreduced residual, at or under the tolerance.
     pub residual: f64,
+    /// The gate's largest |A^L_pq| a block, [`Lagrangian::asymmetry`]'s
+    /// order.
+    pub asymmetry: [f64; 6],
 }
 
 /// The Lagrangian's tenants of the caller's scratch: the one layout
@@ -418,7 +429,7 @@ impl Spans {
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
             host: pinned.span(host),
             work: pinned.span(work),
-            gate: GateSpans::new(device, pinned, f, dims, (dim, count)),
+            gate: GateSpans::new(device, pinned, f, dims, (dim, count), qd.then_some(roots)),
             overlaps: qd.then(|| device.span(roots * roots)),
         })
     }
@@ -513,13 +524,23 @@ impl<'a> Tenants<'a> {
         a: &[f64],
         (z_o, z_c): (&[f64], &[f64]),
     ) -> Result<[f64; 6]> {
+        let over = Over {
+            roots: vector,
+            dim: self.dim,
+            weights: &[1.0],
+            mix: &[1.0],
+            omega: 1.0,
+            zeta: &[],
+            theta: &[],
+        };
         let worst = self.gate.residues(
             manager,
             (dims, basis),
             held,
             &self.f,
             (c, h_ao),
-            (strings, vector),
+            strings,
+            &over,
             Source::Host(a),
             (z_o, z_c),
         )?;
@@ -767,9 +788,16 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             (c, h_ao),
-            (strings, roots, dim),
-            (&mix, omega),
-            zeta,
+            strings,
+            &Over {
+                roots,
+                dim,
+                weights,
+                mix: &mix,
+                omega,
+                zeta: &*zeta,
+                theta: &[],
+            },
             b_o,
         )?;
         let gpu = held.gpu(GPU0);
@@ -806,7 +834,30 @@ impl<'a> Tenants<'a> {
                 products[0]
             )));
         }
+
+        // 7. The gate, on the summed A, at the mix's and ζ's RDMs.
+        let worst = self.gate.residues(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            (c, h_ao),
+            strings,
+            &Over {
+                roots,
+                dim,
+                weights,
+                mix: &mix,
+                omega,
+                zeta: &*zeta,
+                theta: &*theta,
+            },
+            Source::Device(part(&self.a, 0, mm)),
+            (&*z_o, &*z_c),
+        )?;
+        let asymmetry = refuse(&worst)?;
         Ok(QdLagrangian {
+            asymmetry,
             walked: qd.walked,
             epsilon: qd.epsilon,
             mix,
@@ -1035,13 +1086,23 @@ impl<'a> Tenants<'a> {
         }
 
         // 7. The gate, on the summed A.
+        let over = Over {
+            roots: vector,
+            dim,
+            weights: &[1.0],
+            mix: &[1.0],
+            omega: 1.0,
+            zeta: &[],
+            theta: &[],
+        };
         let worst = self.gate.residues(
             manager,
             (dims, basis),
             held,
             &f,
             (c, h_ao),
-            (strings, vector),
+            strings,
+            &over,
             Source::Device(part(&self.a, 0, mm)),
             (z_o, z_c),
         )?;
@@ -1060,19 +1121,25 @@ impl<'a> Tenants<'a> {
 
 impl GateSpans {
     /// The gate's tenants at `f`'s shape over `dims`, the CI's `dim` and
-    /// `count` pairs ([`Spans::new`]'s).
+    /// `count` pairs ([`Spans::new`]'s); with `qd`'s roots z every root's
+    /// and a host end holding the roots and z, the QD layout's.
     fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
         dims: &EriDims,
         (dim, count): (usize, usize),
+        qd: Option<usize>,
     ) -> GateSpans {
+        let (z_len, end) = match qd {
+            Some(roots) => (roots * dim, 2 * roots * dim),
+            None => (dim, dim),
+        };
         let (n, m, a, q) = (dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
         let (aa, a4) = (a * a, a.pow(4));
         let lens = [
             count,
-            dim,
+            z_len,
             dim,
             m * m,
             n * m,
@@ -1091,7 +1158,7 @@ impl GateSpans {
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
             active: EriManager::active_space_scratch(device, dims, (m, a)),
             slab: pinned.span(q * a * m),
-            end: pinned.span((m * m).max(count).max(dim).max(2)),
+            end: pinned.span((m * m).max(count).max(end).max(2)),
             host: pinned.span(4 * m * m),
         }
     }
@@ -1193,14 +1260,134 @@ impl FockAt<'_> {
     }
 }
 
+/// The Lagrangian the gate checks over the roots: their vectors, side by
+/// side and `dim` long, the weights, the mix ρ at ω, ζ (a pair each, in
+/// `root_pairs`' order) and Θ (a rotating pair each). One root is
+/// weights, mix and ω all 1, no pair.
+struct Over<'s> {
+    roots: Part<'s, f64>,
+    dim: usize,
+    weights: &'s [f64],
+    mix: &'s [f64],
+    omega: f64,
+    zeta: &'s [f64],
+    theta: &'s [f64],
+}
+
+/// The gate's RDM tenants: one vector, one pair of RDMs and `rdm12`'s
+/// scratch, onto which [`add_rdms`] adds into a sum.
+type RdmTenants<'x, 'a> = (
+    &'x mut DeviceScratch<'a, f64>,
+    &'x mut DeviceScratch<'a, f64>,
+    &'x mut DeviceScratch<'a, f64>,
+    &'x mut DeviceScratch<'a, f64>,
+);
+
+/// `scale` times the RDMs of the vector `set` writes into the tenants'
+/// vector, added onto `gamma_l` and `gamma2_l`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the strings, the tenants, the sums and the vector"
+)]
+fn add_rdms(
+    gpu: &GpuResources,
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    (shifted, tmp, tmp2, rdm_scratch): RdmTenants<'_, '_>,
+    (gamma_l, gamma2_l): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    (dim, aa, a4): (usize, usize, usize),
+    set: impl FnOnce(&mut DeviceScratch<'_, f64>) -> Status,
+    scale: f64,
+) -> Status {
+    set(shifted)?;
+    rdm::rdm12(
+        gpu,
+        strings,
+        CiLayout::Full,
+        &[1.0],
+        &part(shifted, 0, dim),
+        tmp,
+        tmp2,
+        rdm_scratch,
+    )?;
+    let (two, four) = (Block::whole(&[aa]), Block::whole(&[a4]));
+    permute(gpu, scale, (&part(tmp, 0, aa), &two), 1.0, (gamma_l, &two))?;
+    permute(
+        gpu,
+        scale,
+        (&part(tmp2, 0, a4), &four),
+        1.0,
+        (gamma2_l, &four),
+    )
+}
+
+/// The mix's and ζ's RDMs, Σ ρ_r γ_r + Σ ζ_sr γ^(sr) and Γ alike, the pair's
+/// symmetrized transition RDMs ¼ (γ(c_r + c_s) − γ(c_r − c_s)), into
+/// `gamma_l` and `gamma2_l`, zeroed first.
+fn mix_rdms(
+    gpu: &GpuResources,
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    rdms: RdmTenants<'_, '_>,
+    (gamma_l, gamma2_l): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    over: &Over<'_>,
+    (aa, a4): (usize, usize),
+) -> Status {
+    let (shifted, tmp, tmp2, rdm_scratch) = rdms;
+    let (dim, n) = (over.dim, over.mix.len());
+    let stream = gpu.stream();
+    stream.zero(&mut part_mut(gamma_l, 0, aa))?;
+    stream.zero(&mut part_mut(gamma2_l, 0, a4))?;
+    let one = Block::whole(&[dim]);
+    for (r, &rho) in over.mix.iter().enumerate() {
+        if rho != 0.0 {
+            let root = part(&over.roots, r * dim, dim);
+            add_rdms(
+                gpu,
+                strings,
+                (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
+                (&mut *gamma_l, &mut *gamma2_l),
+                (dim, aa, a4),
+                |v| stream.copy_device(v, &root),
+                rho,
+            )?;
+        }
+    }
+    let root_pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
+    for ((r, s_), &z) in root_pairs.zip(over.zeta) {
+        if z == 0.0 {
+            continue;
+        }
+        let (cr, cs) = (
+            part(&over.roots, r * dim, dim),
+            part(&over.roots, s_ * dim, dim),
+        );
+        for sign in [1.0, -1.0] {
+            add_rdms(
+                gpu,
+                strings,
+                (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
+                (&mut *gamma_l, &mut *gamma2_l),
+                (dim, aa, a4),
+                |v| {
+                    stream.copy_device(v, &cr)?;
+                    permute(gpu, sign, (&cs, &one), 1.0, (v, &one))
+                },
+                0.25 * sign * z,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Gate<'_> {
     /// The six blocks' largest |A^L_pq| (the module's "The symmetry gate")
-    /// at the orbitals `c`, the core Hamiltonian `h_ao`, the root `vector`
-    /// over `strings`, A from `a` and the multipliers Z (`z_o`) and z
-    /// (`z_c`), unrefused.
+    /// at the orbitals `c`, the core Hamiltonian `h_ao`, the Lagrangian
+    /// `over` its roots over `strings`, A from `a` and the multipliers Z
+    /// (`z_o`) and z (`z_c`, every root's), unrefused: F at the mix's and
+    /// ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z,
+    /// its core ω times; F′ at the weighted RDMs.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, A and the multipliers"
+        reason = "the manager's call, the point, the Lagrangian, A and the multipliers"
     )]
     #[allow(clippy::too_many_lines, reason = "the gate, term by term")]
     fn residues(
@@ -1210,12 +1397,15 @@ impl Gate<'_> {
         held: &mut Held<'_>,
         f: &Functional,
         (c, h_ao): (Part<'_, f64>, Part<'_, f64>),
-        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        strings: (&DeviceStringSet, &DeviceStringSet),
+        over: &Over<'_>,
         a: Source<'_>,
         (z_o, z_c): (&[f64], &[f64]),
     ) -> Result<[f64; 6]> {
         let (n, m, nc, act) = (dims.n_ao, f.n_mo(), f.frozen + f.counts.core, f.counts.act);
-        let (mm, aa, a4, dim, count) = (m * m, act * act, act.pow(4), vector.len(), z_o.len());
+        let (mm, aa, a4, count) = (m * m, act * act, act.pow(4), z_o.len());
+        let (dim, roots) = (over.dim, over.weights.len());
+        let len = roots * dim;
         let Gate { device, fock, host } = self;
         let [
             dz_o,
@@ -1236,7 +1426,7 @@ impl Gate<'_> {
         let (f_k, a_host) = rest.split_at_mut(mm);
         let a_host = &mut a_host[..mm];
 
-        // A, Z and z: down and up.
+        // A down; Z up; z up, Θ folded in: z_r += Θ_sr c_s, z_s −= Θ_sr c_r.
         let gpu = held.gpu(GPU0);
         let stream = gpu.stream();
         let mut up = home(&mut fock.end, "nevpt2 gate's");
@@ -1246,58 +1436,67 @@ impl Gate<'_> {
         }
         up[..count].copy_from_slice(z_o);
         up = turn_read!(stream.upload(&mut part_mut(dz_o, 0, count), up)?)?;
-        up[..dim].copy_from_slice(z_c);
-        fock.end = Some(turn_read!(stream.upload(&mut part_mut(dz_c, 0, dim), up)?)?);
+        if over.theta.is_empty() {
+            up[..len].copy_from_slice(z_c);
+        } else {
+            up = turn_read!(stream.download(up, &over.roots)?)?;
+            let (c_host, z) = up.split_at_mut(len);
+            z[..len].copy_from_slice(z_c);
+            let rotating = (0..roots)
+                .flat_map(|r| (r + 1..roots).map(move |s| (r, s)))
+                .zip(rotating_pairs(over.weights))
+                .filter_map(|(pair, rotates)| rotates.then_some(pair));
+            for ((r, s_), &t) in rotating.zip(over.theta) {
+                for i in 0..dim {
+                    z[r * dim + i] += t * c_host[s_ * dim + i];
+                    z[s_ * dim + i] -= t * c_host[r * dim + i];
+                }
+            }
+            up.copy_within(len..2 * len, 0);
+        }
+        fock.end = Some(turn_read!(stream.upload(&mut part_mut(dz_c, 0, len), up)?)?);
         let a = match a {
             Source::Host(a) => a,
             Source::Device(_) => &*a_host,
         };
 
-        // The root's RDMs, and the Lagrangian's: γ + ½ (γ(c + z) − γ(c − z)).
+        // The weighted RDMs, A^Z's; the Lagrangian's: the mix's and ζ's,
+        // plus Σ_r w_r ½ (γ(c_r + z_r) − γ(c_r − z_r)).
         rdm::rdm12(
             gpu,
             strings,
             CiLayout::Full,
-            &[1.0],
-            &vector,
+            over.weights,
+            &over.roots,
             gamma,
             gamma2,
             rdm_scratch,
         )?;
-        stream.copy_device(gamma_l, &part(gamma, 0, aa))?;
-        stream.copy_device(gamma2_l, &part(gamma2, 0, a4))?;
-        let (one, two, four) = (
-            Block::whole(&[dim]),
-            Block::whole(&[aa]),
-            Block::whole(&[a4]),
-        );
-        for sign in [1.0, -1.0] {
-            stream.copy_device(shifted, &vector)?;
-            permute(gpu, sign, (&part(dz_c, 0, dim), &one), 1.0, (shifted, &one))?;
-            rdm::rdm12(
-                gpu,
-                strings,
-                CiLayout::Full,
-                &[1.0],
-                &part(shifted, 0, dim),
-                tmp,
-                tmp2,
-                rdm_scratch,
-            )?;
-            permute(
-                gpu,
-                0.5 * sign,
-                (&part(tmp, 0, aa), &two),
-                1.0,
-                (gamma_l, &two),
-            )?;
-            permute(
-                gpu,
-                0.5 * sign,
-                (&part(tmp2, 0, a4), &four),
-                1.0,
-                (gamma2_l, &four),
-            )?;
+        mix_rdms(
+            gpu,
+            strings,
+            (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
+            (&mut *gamma_l, &mut *gamma2_l),
+            over,
+            (aa, a4),
+        )?;
+        let one = Block::whole(&[dim]);
+        for (r, &w) in over.weights.iter().enumerate() {
+            let (cr, zr) = (part(&over.roots, r * dim, dim), part(dz_c, r * dim, dim));
+            for sign in [1.0, -1.0] {
+                add_rdms(
+                    gpu,
+                    strings,
+                    (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
+                    (&mut *gamma_l, &mut *gamma2_l),
+                    (dim, aa, a4),
+                    |v| {
+                        stream.copy_device(v, &cr)?;
+                        permute(gpu, sign, (&zr, &one), 1.0, (v, &one))
+                    },
+                    0.5 * sign * w,
+                )?;
+            }
         }
         fock.run(
             manager,
@@ -1308,8 +1507,26 @@ impl Gate<'_> {
             (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
             (f_l, None),
         )?;
+        // The core ω times: F is affine in the RDMs, F(0) the core's.
+        if over.omega != 1.0 {
+            let stream = held.gpu(GPU0).stream();
+            stream.zero(&mut part_mut(tmp, 0, aa))?;
+            stream.zero(&mut part_mut(tmp2, 0, a4))?;
+            fock.run(
+                manager,
+                (dims, basis),
+                held,
+                (h_ao, c, m),
+                (nc, act),
+                (part(tmp, 0, aa), part(tmp2, 0, a4)),
+                (f_k, None),
+            )?;
+            for (l, z) in f_l.iter_mut().zip(&*f_k) {
+                *l += (over.omega - 1.0) * z;
+            }
+        }
 
-        // F′ along C (1 + ε κ(Z)) at the root's RDMs, by the stencil.
+        // F′ along C (1 + ε κ(Z)) at the weighted RDMs, by the stencil.
         f_prime.fill(0.0);
         let largest = z_o.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         if largest > 0.0 {
@@ -1362,16 +1579,14 @@ impl Gate<'_> {
         }
         Ok(worst)
     }
-}
 
-impl Gate<'_> {
     /// b_o's Fock part, g^ρ + Σ ζ_sr g^(sr), into `into` over the packed
     /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
     /// [`FockAt::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
     /// times one at zero RDMs.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, the roots, the mix and ζ"
+        reason = "the manager's call, the point, the Lagrangian and the output"
     )]
     fn rho_gradient(
         &mut self,
@@ -1380,13 +1595,12 @@ impl Gate<'_> {
         held: &mut Held<'_>,
         f: &Functional,
         (c, h_ao): (Part<'_, f64>, Part<'_, f64>),
-        (strings, roots, dim): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, usize),
-        (mix, omega): (&[f64], f64),
-        zeta: &[f64],
+        strings: (&DeviceStringSet, &DeviceStringSet),
+        over: &Over<'_>,
         into: &mut [f64],
     ) -> Result<()> {
         let (m, nc, act) = (f.n_mo(), f.frozen + f.counts.core, f.counts.act);
-        let (mm, aa, a4, n) = (m * m, act * act, act.pow(4), mix.len());
+        let (mm, aa, a4) = (m * m, act * act, act.pow(4));
         let Gate { device, fock, host } = self;
         let [
             _,
@@ -1404,62 +1618,14 @@ impl Gate<'_> {
         ] = device;
         let (f_host, rest) = host.split_at_mut(mm);
         let g0 = &mut rest[..into.len()];
-        let (two, four, one) = (
-            Block::whole(&[aa]),
-            Block::whole(&[a4]),
-            Block::whole(&[dim]),
-        );
-        let gpu = held.gpu(GPU0);
-        let stream = gpu.stream();
-        stream.zero(&mut part_mut(gamma_l, 0, aa))?;
-        stream.zero(&mut part_mut(gamma2_l, 0, a4))?;
-        let mut add = |gpu: &GpuResources,
-                       vector: &dyn Fn(&mut DeviceScratch<'_, f64>) -> Result<()>,
-                       scale: f64|
-         -> Result<()> {
-            vector(shifted)?;
-            rdm::rdm12(
-                gpu,
-                strings,
-                CiLayout::Full,
-                &[1.0],
-                &part(shifted, 0, dim),
-                tmp,
-                tmp2,
-                rdm_scratch,
-            )?;
-            permute(gpu, scale, (&part(tmp, 0, aa), &two), 1.0, (gamma_l, &two))?;
-            permute(
-                gpu,
-                scale,
-                (&part(tmp2, 0, a4), &four),
-                1.0,
-                (gamma2_l, &four),
-            )
-        };
-        for (r, &rho) in mix.iter().enumerate() {
-            if rho != 0.0 {
-                let root = part(&roots, r * dim, dim);
-                add(gpu, &|v| stream.copy_device(v, &root), rho)?;
-            }
-        }
-        let root_pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
-        for ((r, s_), &z) in root_pairs.zip(zeta) {
-            if z == 0.0 {
-                continue;
-            }
-            let (cr, cs) = (part(&roots, r * dim, dim), part(&roots, s_ * dim, dim));
-            for sign in [1.0, -1.0] {
-                add(
-                    gpu,
-                    &|v| {
-                        stream.copy_device(v, &cr)?;
-                        permute(gpu, sign, (&cs, &one), 1.0, (v, &one))
-                    },
-                    0.25 * sign * z,
-                )?;
-            }
-        }
+        mix_rdms(
+            held.gpu(GPU0),
+            strings,
+            (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
+            (&mut *gamma_l, &mut *gamma2_l),
+            over,
+            (aa, a4),
+        )?;
         fock.run(
             manager,
             (dims, basis),
@@ -1469,7 +1635,7 @@ impl Gate<'_> {
             (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
             (f_host, Some(into)),
         )?;
-        if omega != 1.0 {
+        if over.omega != 1.0 {
             let stream = held.gpu(GPU0).stream();
             stream.zero(&mut part_mut(tmp, 0, aa))?;
             stream.zero(&mut part_mut(tmp2, 0, a4))?;
@@ -1483,11 +1649,62 @@ impl Gate<'_> {
                 (f_host, Some(g0)),
             )?;
             for (g, z) in into.iter_mut().zip(&*g0) {
-                *g -= (1.0 - omega) * z;
+                *g -= (1.0 - over.omega) * z;
             }
         }
         Ok(())
     }
+}
+
+/// Below this two QD states are one: u_K has no derivative there.
+const STATE_GAP: f64 = 1e-8;
+
+/// QD state `k`'s W = u_k u_kᵀ (`n²`, `W_MN` at `M + n N`), the state form
+/// [`Tenants::qd_lagrangian`] takes (`docs/nevpt2_gradient.md`, "The QD
+/// functional and its Lagrangian"), from H_eff's `eigenvalues` and
+/// `eigenvectors` (column k at `k n`), as `nevpt2::state`'s
+/// quasi-degenerate step leaves them; and H_eff's smallest gap, the
+/// `heff_gap` beside it. A sign of u_k drops out of W.
+///
+/// ```
+/// use fb_mcscf::nevpt2::lagrangian::state;
+///
+/// let (s, c) = (0.6_f64, 0.8_f64);
+/// let (w, gap) = state(&[-1.0, -0.5], &[c, s, -s, c], 1).unwrap();
+/// assert!((w[0] - s * s).abs() < 1e-15 && (w[1] + s * c).abs() < 1e-15);
+/// assert_eq!(gap, 0.5);
+/// ```
+///
+/// # Errors
+/// `Numerical` naming both states for a state within 1e-8 hartree of
+/// another, or an eigenvalue not finite.
+#[debug_requires(
+    le!(1, eigenvalues.len()) && lt!(k, eigenvalues.len()),
+    "a state, and k one of them"
+)]
+#[debug_requires(
+    eq!(eigenvectors.len(), eigenvalues.len() * eigenvalues.len()),
+    "an eigenvector a state"
+)]
+pub fn state(eigenvalues: &[f64], eigenvectors: &[f64], k: usize) -> Result<(Vec<f64>, f64)> {
+    let n = eigenvalues.len();
+    let mut gap = f64::INFINITY;
+    for i in 0..n {
+        for j in i + 1..n {
+            let d = (eigenvalues[j] - eigenvalues[i]).abs();
+            let near = !d.is_finite() || d < STATE_GAP;
+            if near && (i == k || j == k) {
+                return Err(Error::numerical(format!(
+                    "nevpt2 QD state: states {i} and {j} of H_eff are {d:.3e} hartree apart, \
+                     under {STATE_GAP:e}: the state's eigenvector has no derivative there"
+                )));
+            }
+            gap = gap.min(d);
+        }
+    }
+    let u = &eigenvectors[k * n..(k + 1) * n];
+    let w = (0..n * n).map(|at| u[at % n] * u[at / n]).collect();
+    Ok((w, gap))
 }
 
 /// W's and the weights' refusal before a QD Lagrangian (the module's "The
@@ -1560,6 +1777,24 @@ mod tests {
     /// functional and its Lagrangian", its rules row's check): each constructed W or weight is
     /// `InvalidConfig`, naming what is wrong; a W of trace 1 and one of
     /// trace 0 are taken at ω 1 and 0.
+    /// A QD state within 1e-8 hartree of another is refused, naming both
+    /// (`docs/nevpt2_gradient.md`, "The QD functional and its
+    /// Lagrangian"): a constructed H_eff spectrum 5e-9 apart.
+    #[test]
+    fn a_qd_state_within_the_floor_of_another_is_refused_naming_both() {
+        let u = [1.0, 0.0, 0.0, 1.0];
+        for k in [0, 1] {
+            let e = super::state(&[-1.0, -1.0 + 5e-9], &u, k).expect_err("a degenerate pair");
+            assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+            assert!(e.to_string().contains("states 0 and 1"), "{e}");
+        }
+        let (w, gap) = super::state(&[-1.0, -1.0 + 2e-8], &u, 0).unwrap();
+        assert_eq!(
+            (w.as_slice(), gap > 1e-8),
+            (&[1.0, 0.0, 0.0, 0.0][..], true)
+        );
+    }
+
     #[test]
     fn a_wrong_w_or_weight_is_refused() {
         let weights = [0.5, 0.5];
