@@ -1,10 +1,13 @@
-//! `fb_ci::strings::StringSet` on the host: the addressing a bijection
-//! onto `[0, C(n, N))` in ascending order, the lists equal to `a†_p a_q`
+//! `fb_ci::strings` on the host: the addressing a bijection onto
+//! `[0, C(n, N))` in ascending order, the lists equal to `a†_p a_q`
 //! applied operator by operator, both equal to PySCF's `cistring` on the
-//! committed table, and the shapes `new` refuses. Integers throughout, so
-//! every comparison is exact.
+//! committed table, and the shapes `new` refuses; a restricted set's
+//! classes the brute-force filter of every pattern, its lists the
+//! unrestricted set's mapped through its addresses, and a `Space`'s blocks
+//! the brute-force count of the determinants meeting both limits.
+//! Integers throughout, so every comparison is exact.
 
-use fb_ci::strings::{Replacement, StringSet};
+use fb_ci::strings::{Class, Replacement, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
 
 /// Every shape `(n, N)` with n up to `most`.
@@ -148,4 +151,275 @@ fn the_edges_hold_and_the_refused_shapes_are_config_errors() {
         let err = StringSet::new(n, e).unwrap_err();
         assert_eq!(err.kind, ErrorKind::InvalidConfig, "n {n}, N {e}");
     }
+}
+
+/// Every restricted shape `(n, N, n1, n3, max_holes, max_electrons)` with
+/// n up to `most`, the limits from 0 to one past the subspace's orbitals.
+fn restricted_shapes(
+    most: usize,
+) -> impl Iterator<Item = (usize, usize, usize, usize, usize, usize)> {
+    shapes(most).flat_map(|(n, e)| {
+        (0..=n).flat_map(move |n1| {
+            (0..=n - n1).flat_map(move |n3| {
+                (0..=n1 + 1).flat_map(move |h| (0..=n3 + 1).map(move |x| (n, e, n1, n3, h, x)))
+            })
+        })
+    })
+}
+
+/// The class `(h, e)` of the n-bit pattern `s`: RAS1 `[0, n1)`'s holes and
+/// RAS3 `[n − n3, n)`'s electrons.
+fn class_of(s: u64, n: usize, n1: usize, n3: usize) -> (usize, usize) {
+    let in1 = (s & ((1 << n1) - 1)).count_ones() as usize;
+    (n1 - in1, (s >> (n - n3)).count_ones() as usize)
+}
+
+/// For every restricted shape with n up to 8, the strings equal the
+/// ascending n-bit patterns of popcount N filtered class by class, (h, e)
+/// ascending with h major and only the classes within the limits, each
+/// class's first address and count those of its run; `address` inverts
+/// `strings` and gives `None` for every other pattern.
+#[test]
+fn a_restricted_sets_strings_are_the_filtered_patterns_by_class() {
+    for (n, e, n1, n3, h, x) in restricted_shapes(8) {
+        let set = StringSet::restricted(n, e, n1, n3, h, x).unwrap();
+        let patterns: Vec<u64> = (0..1_u64 << n)
+            .filter(|s| s.count_ones() as usize == e)
+            .collect();
+        let (mut strings, mut classes) = (Vec::new(), Vec::new());
+        for holes in 0..=n1 {
+            for electrons in 0..=n3 {
+                let run: Vec<u64> = (patterns.iter().copied())
+                    .filter(|&s| class_of(s, n, n1, n3) == (holes, electrons))
+                    .collect();
+                if holes <= h && electrons <= x && !run.is_empty() {
+                    classes.push(Class {
+                        holes,
+                        electrons,
+                        first: strings.len(),
+                        count: run.len(),
+                    });
+                    strings.extend(run);
+                }
+            }
+        }
+        let shape = format!("n {n}, N {e}, ras1 {n1}, ras3 {n3}, holes {h}, electrons {x}");
+        assert_eq!(set.strings(), strings, "{shape}");
+        assert_eq!(set.classes(), classes, "{shape}");
+        for s in 0..1_u64 << n {
+            let want = strings.iter().position(|&t| t == s);
+            assert_eq!(set.address(s), want, "{shape}, pattern {s:#b}");
+        }
+    }
+}
+
+/// For every restricted shape with n up to 8, each string's list is the
+/// unrestricted set's list of the same pattern, term for term, with each
+/// target mapped through the restricted set's `address`, and `u32::MAX`
+/// where the target's pattern is not of the set.
+#[test]
+fn a_restricted_sets_lists_are_the_unrestricted_ones_mapped() {
+    for (n, e, n1, n3, h, x) in restricted_shapes(8) {
+        let set = StringSet::restricted(n, e, n1, n3, h, x).unwrap();
+        let full = StringSet::new(n, e).unwrap();
+        assert_eq!(set.per_string(), full.per_string());
+        for (k, &s) in set.strings().iter().enumerate() {
+            let want: Vec<Replacement> = (full.replacements(full.address(s).unwrap()).iter())
+                .map(|r| Replacement {
+                    target: (set.address(full.strings()[r.target as usize]))
+                        .map_or(u32::MAX, |a| a as u32),
+                    ..*r
+                })
+                .collect();
+            assert_eq!(
+                set.replacements(k),
+                want,
+                "n {n}, N {e}, ras1 {n1}, ras3 {n3}, holes {h}, electrons {x}, string {s:#b}"
+            );
+        }
+    }
+}
+
+/// A set with no RAS1 and no RAS3 is one class, (0, 0) over every string,
+/// and equals `StringSet::new`'s field for field at any limits.
+#[test]
+fn a_one_class_set_is_news() {
+    for (n, e) in shapes(10) {
+        let full = StringSet::new(n, e).unwrap();
+        assert_eq!(
+            full.classes(),
+            [Class {
+                holes: 0,
+                electrons: 0,
+                first: 0,
+                count: full.count()
+            }]
+        );
+        for (h, x) in [(0, 0), (1, 2), (5, 0)] {
+            let set = StringSet::restricted(n, e, 0, 0, h, x).unwrap();
+            assert_eq!(
+                (set.n_orbitals(), set.n_electrons(), set.count()),
+                (full.n_orbitals(), full.n_electrons(), full.count())
+            );
+            assert_eq!(set.strings(), full.strings());
+            assert_eq!(set.classes(), full.classes());
+            assert_eq!(set.per_string(), full.per_string());
+            for k in 0..set.count() {
+                assert_eq!(set.replacements(k), full.replacements(k), "n {n}, N {e}");
+            }
+        }
+    }
+}
+
+/// For every pair of sectors with n up to 6, every RAS1 and RAS3 and every
+/// limit up to one past twice the subspace, a space and its extended space
+/// over the sets built for the extended one: the dimension is the
+/// brute-force count of the pattern pairs meeting both limits, the blocks
+/// are the allowed class pairs in α-major order and tile `[0, dimension)`
+/// in turn, `element` maps the determinants meeting the limits one to one
+/// onto `[0, dimension)` by the block formula and every other to `None`,
+/// and the space's blocks are the extended space's whose classes meet the
+/// space's limits.
+#[test]
+fn a_spaces_blocks_are_the_determinants_meeting_both_limits() {
+    for n in 0..=6 {
+        for (na, nb) in (0..=n).flat_map(|a| (0..=n).map(move |b| (a, b))) {
+            for (n1, n3) in (0..=n).flat_map(|n1| (0..=n - n1).map(move |n3| (n1, n3))) {
+                for (h, x) in (0..=2 * n1 + 1).flat_map(|h| (0..=2 * n3 + 1).map(move |x| (h, x))) {
+                    let alpha = StringSet::restricted(n, na, n1, n3, h + 1, x + 1).unwrap();
+                    let beta = StringSet::restricted(n, nb, n1, n3, h + 1, x + 1).unwrap();
+                    let space = Space::new(&alpha, &beta, h, x).unwrap();
+                    let extended = Space::new(&alpha, &beta, h + 1, x + 1).unwrap();
+                    let shape = format!(
+                        "n {n}, N {na} {nb}, ras1 {n1}, ras3 {n3}, holes {h}, electrons {x}"
+                    );
+                    check_space(&alpha, &beta, &space, (n, n1, n3, h, x), &shape);
+                    check_space(&alpha, &beta, &extended, (n, n1, n3, h + 1, x + 1), &shape);
+                    let pairs = |s: &Space| -> Vec<(usize, usize)> {
+                        s.blocks().iter().map(|b| (b.alpha, b.beta)).collect()
+                    };
+                    let within: Vec<(usize, usize)> = (pairs(&extended).into_iter())
+                        .filter(|&(a, b)| {
+                            let (ca, cb) = (alpha.classes()[a], beta.classes()[b]);
+                            ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x
+                        })
+                        .collect();
+                    assert_eq!(pairs(&space), within, "{shape}");
+                }
+            }
+        }
+    }
+}
+
+/// One space against the brute force over every pattern pair.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a test marks the elements it has seen on the plain heap: the harness allocates, not a step's body"
+)]
+fn check_space(
+    alpha: &StringSet,
+    beta: &StringSet,
+    space: &Space,
+    (n, n1, n3, h, x): (usize, usize, usize, usize, usize),
+    shape: &str,
+) {
+    let mut end = 0;
+    let mut last = None;
+    for block in space.blocks() {
+        let (ca, cb) = (alpha.classes()[block.alpha], beta.classes()[block.beta]);
+        assert!(
+            ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x,
+            "{shape}"
+        );
+        assert!(
+            last < Some((block.alpha, block.beta)),
+            "{shape}: α major, β ascending"
+        );
+        last = Some((block.alpha, block.beta));
+        assert_eq!(block.first, end, "{shape}: the blocks tile");
+        end += ca.count * cb.count;
+    }
+    assert_eq!(end, space.dimension(), "{shape}");
+    let allowed =
+        |ca: &Class, cb: &Class| ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x;
+    let blocks = (alpha.classes().iter())
+        .flat_map(|ca| beta.classes().iter().map(move |cb| (ca, cb)))
+        .filter(|(ca, cb)| allowed(ca, cb))
+        .count();
+    assert_eq!(
+        space.blocks().len(),
+        blocks,
+        "{shape}: every allowed pair a block"
+    );
+    let mut seen = vec![false; space.dimension()];
+    let patterns = |e: usize| (0..1_u64 << n).filter(move |s| s.count_ones() as usize == e);
+    for sa in patterns(alpha.n_electrons()) {
+        for sb in patterns(beta.n_electrons()) {
+            let ((ha, ea), (hb, eb)) = (class_of(sa, n, n1, n3), class_of(sb, n, n1, n3));
+            let element = (alpha.address(sa).zip(beta.address(sb)))
+                .and_then(|(ia, ib)| space.element(ia, ib));
+            if ha + hb > h || ea + eb > x {
+                assert_eq!(element, None, "{shape}: {sa:#b} {sb:#b} outside");
+                continue;
+            }
+            let (ia, ib) = (alpha.address(sa).unwrap(), beta.address(sb).unwrap());
+            let element = element.unwrap_or_else(|| panic!("{shape}: {sa:#b} {sb:#b}"));
+            let (a, b) = (
+                alpha
+                    .classes()
+                    .iter()
+                    .position(|c| (c.holes, c.electrons) == (ha, ea))
+                    .unwrap(),
+                beta.classes()
+                    .iter()
+                    .position(|c| (c.holes, c.electrons) == (hb, eb))
+                    .unwrap(),
+            );
+            let block = space
+                .blocks()
+                .iter()
+                .find(|k| (k.alpha, k.beta) == (a, b))
+                .unwrap();
+            let (ca, cb) = (alpha.classes()[a], beta.classes()[b]);
+            assert_eq!(
+                element,
+                block.first + (ia - ca.first) * cb.count + (ib - cb.first),
+                "{shape}"
+            );
+            assert!(!seen[element], "{shape}: element {element} twice");
+            seen[element] = true;
+        }
+    }
+    assert!(
+        seen.iter().all(|&s| s),
+        "{shape}: every element a determinant"
+    );
+    assert_eq!(
+        space.element(alpha.count(), 0),
+        None,
+        "{shape}: past the α set"
+    );
+    assert_eq!(
+        space.element(0, beta.count()),
+        None,
+        "{shape}: past the β set"
+    );
+}
+
+/// The shapes `restricted` and `Space::new` refuse: RAS1 and RAS3 past
+/// the orbitals, and a dimension at or past 2³¹, each set's count and
+/// links under it.
+#[test]
+fn the_refused_restrictions_and_spaces_are_config_errors() {
+    let err = StringSet::restricted(6, 3, 4, 3, 1, 1).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidConfig);
+    // C(20, 7)² = 77520², past 2³¹.
+    let set = StringSet::new(20, 7).unwrap();
+    let err = Space::new(&set, &set, 0, 0).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidConfig);
+    let small = StringSet::new(20, 1).unwrap();
+    assert_eq!(
+        Space::new(&set, &small, 0, 0).unwrap().dimension(),
+        77520 * 20
+    );
 }
