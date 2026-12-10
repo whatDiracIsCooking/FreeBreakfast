@@ -50,6 +50,9 @@
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
 //!   the gradient.
+//! - **The single-state Lagrangian** ([`lagrangian`]): E_corr's and Φ's
+//!   adjoints summed field by field, the Z-vector's right-hand sides and
+//!   its block solve on the caller's H̃, for the gradient.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -58,6 +61,7 @@
 pub mod adjoint;
 pub mod integrals;
 pub mod intermediates;
+pub mod lagrangian;
 pub mod pc;
 pub mod pc_adjoint;
 pub mod qd;
