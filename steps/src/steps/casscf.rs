@@ -143,6 +143,19 @@ impl CasscfOutput {
     pub fn macro_iterations(&self) -> usize {
         self.counts.0
     }
+
+    /// The space's split of C's columns, `(n_core, n_act)`: core, then
+    /// active, then the virtuals.
+    #[must_use]
+    pub fn split(&self) -> (usize, usize) {
+        (self.space.n_core, self.space.n_act)
+    }
+
+    /// The α and the β strings the CI vectors are over.
+    #[must_use]
+    pub fn sets(&self) -> (&StringSet, &StringSet) {
+        (&self.sets.0, &self.sets.1)
+    }
 }
 
 impl Step<MainBus> for CasscfStep {

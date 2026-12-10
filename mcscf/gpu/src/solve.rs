@@ -82,7 +82,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -91,6 +91,7 @@ use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpa
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::Preconditioner;
 
+use crate::canonical;
 use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
@@ -352,14 +353,12 @@ pub struct Spans {
     canonical: Canonical<Span<f64>, Span<i32>, Span<f64>, Span<i32>>,
 }
 
-/// [`Tenants::canonicalize`]'s tenants: the eigenvalues (`n_mo`), the two
-/// eigensolves' work and flags, and on the host F (`n_mo²`), the
-/// eigenvalues and the flags.
+/// [`Tenants::canonicalize`]'s tenants: [`canonical::canonicalize`]'s
+/// scratch and its two flags, and on the host the energies (`n_mo`) and
+/// the flags.
 struct Canonical<D, I, H, J> {
-    w: D,
-    work: D,
+    scratch: D,
     info: I,
-    h_fock: H,
     h_w: H,
     h_info: J,
 }
@@ -379,12 +378,11 @@ impl Spans {
     /// manager call's scratch ([`EriManager::active_space_scratch`]), then
     /// [`Solver::new`]'s, [`Response::new`]'s for one column and
     /// [`TrahSpans::new`]'s over P, and [`Tenants::canonicalize`]'s:
-    /// the eigenvalues (`n_mo`), `syevd`'s work at the core's and the
-    /// virtuals' orders and two flags. Pinned: the manager call's slab
+    /// [`canonical::scratch_len`]'s and two flags. Pinned: the manager call's slab
     /// (`n_aux n_act n_mo`), the integrals' host end, the sigma's staging,
     /// H's host ([`hessian::host_len`]), the energy's two sums, g, the
-    /// rotation's diagonals and flag, the solution's read, and F, the
-    /// eigenvalues and the flags of the canonicalization.
+    /// rotation's diagonals and flag, the solution's read, and the
+    /// energies and the flags of the canonicalization.
     ///
     /// # Errors
     /// `InvalidConfig` for no orbital pair to rotate, and
@@ -426,8 +424,7 @@ impl Spans {
         let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1));
         let rotation = rotation::scratch_len(m, &mut lwork)?;
         let trah = TrahSpans::new(device, pinned, count, &mut lwork)?.shifted(device, pinned);
-        let blocks = [n_core, m - n_core - a].into_iter().filter(|&k| k > 0);
-        let canonical_work = syevd_lwork(blocks, &mut lwork)?.max(1);
+        let canonical = canonical::scratch_len(n, (m, n_core, a), &mut lwork)?;
         Ok(Spans {
             shape,
             solver,
@@ -461,10 +458,8 @@ impl Spans {
             h_out: pinned.span(a2 + a4),
             h_roots: pinned.span(r * a2),
             canonical: Canonical {
-                w: device.span(m),
-                work: device.span(canonical_work),
+                scratch: device.span(canonical),
                 info: device.span(2),
-                h_fock: pinned.span(m * m),
                 h_w: pinned.span(m),
                 h_info: pinned.span(2),
             },
@@ -513,10 +508,8 @@ impl Spans {
             h_out: pin(self.h_out),
             h_roots: pin(self.h_roots),
             canonical: Canonical {
-                w: dev(self.canonical.w),
-                work: dev(self.canonical.work),
+                scratch: dev(self.canonical.scratch),
                 info: scratch.device(GPU0, self.canonical.info),
-                h_fock: pin(self.canonical.h_fock),
                 h_w: pin(self.canonical.h_w),
                 h_info: Some(scratch.pinned(GPU0, self.canonical.h_info)),
             },
@@ -1218,16 +1211,15 @@ impl<'t> Tenants<'t> {
 impl Tenants<'_> {
     /// The core and the virtual orbitals of a converged solve's `c`
     /// canonicalized in the state-averaged Fock F = F^I + F^A at it,
-    /// PySCF's default (`canonicalization = True`, `natorb = False`), the
-    /// port of `cpp-final:src/pipeline/casscf`'s: each space's columns
-    /// rotated to the eigenvectors of F's block over it, by ascending
-    /// eigenvalue, one `syevd` a space on gpu0, and C's columns of the
-    /// space times them by one gemm. The active orbitals are left as
-    /// optimized, so the CI vectors and the RDMs stay over them, and the
-    /// energy with them. `energies` takes the orbital energies: the
-    /// eigenvalues for the core and the virtuals, F's diagonal for the
-    /// active orbitals. F is the last point's, which after [`Self::solve`]
-    /// returns its solution is the solution's.
+    /// PySCF's default (`canonicalization = True`, `natorb = False`), by
+    /// [`canonical::canonicalize`] on gpu0: each space's columns rotated
+    /// to the eigenvectors of F's block over it, by ascending eigenvalue.
+    /// The active orbitals are left as optimized, so the CI vectors and
+    /// the RDMs stay over them, and the energy with them. `energies` takes
+    /// the orbital energies: the eigenvalues for the core and the
+    /// virtuals, F's diagonal for the active orbitals. F is the last
+    /// point's, which after [`Self::solve`] returns its solution is the
+    /// solution's.
     ///
     /// # Errors
     /// A launch's or a read's failure; `Numerical` for a `syevd` flag.
@@ -1245,16 +1237,14 @@ impl Tenants<'_> {
         energies: &mut [f64],
     ) -> Status {
         let s = self.shape;
-        let (n, m, n_core) = (s.n_ao, s.n_mo, s.n_core);
-        let n_occ = n_core + s.n_act;
+        let m = s.n_mo;
         let gpu = held.gpu(GPU0);
-        // In range: `Pairs::new`'s n_mo² and C's contract.
-        let (ni, mi) = (n as i32, m as i32);
+        // In range: `Pairs::new`'s n_mo².
+        let mi = m as i32;
         let Tenants {
             fock_matrices,
             kappa: fock,
-            exp: vectors,
-            c_accepted: rotated,
+            exp: rotation,
             canonical,
             ..
         } = self;
@@ -1273,59 +1263,21 @@ impl Tenants<'_> {
             fock,
             mi,
         )?;
-        let spaces = [(0, n_core), (n_occ, m - n_occ)];
-        for (k, &(begin, size)) in spaces.iter().enumerate() {
-            if size == 0 {
-                continue;
-            }
-            let si = size as i32;
-            let block = part(&*fock, begin * (m + 1), (size - 1) * m + size);
-            gpu.geam(
-                OP_N, OP_N, si, si, 1.0, &block, mi, 0.0, &block, mi, vectors, si,
-            )?;
-            gpu.syevd(
-                size,
-                vectors,
-                &mut part_mut(&mut canonical.w, begin, size),
-                &mut canonical.work,
-                &mut part_mut(&mut canonical.info, k, 1),
-            )?;
-            let columns = part(&*c, begin * n, n * size);
-            gpu.gemm(
-                OP_N, OP_N, ni, si, si, 1.0, &columns, ni, &*vectors, si, 0.0, rotated, ni,
-            )?;
-            (gpu.stream()).copy_device(
-                &mut part_mut(c, begin * n, n * size),
-                &part(&*rotated, 0, n * size),
-            )?;
-        }
-        let on = gpu.stream();
-        let read = on
-            .download(home(&mut canonical.h_fock, "Fock"), &part(&*fock, 0, m * m))?
-            .join(on.download(
-                home(&mut canonical.h_w, "eigenvalues"),
-                &part(&canonical.w, 0, m),
-            )?)?
-            .join(on.download(home(&mut canonical.h_info, "flags"), &canonical.info)?)?;
-        let ((f, w), flags) = turn_read!(read)?;
-        let failed = spaces
-            .iter()
-            .zip(flags.iter())
-            .position(|(&(_, size), &flag)| size > 0 && flag != 0);
-        if let Some(k) = failed {
-            return Err(Error::numerical(format!(
-                "mcscf: the canonical {} orbitals' eigensolve returned flag {}",
-                ["core", "virtual"][k],
-                flags[k]
-            )));
-        }
-        for (p, e) in energies.iter_mut().enumerate() {
-            *e = match p < n_core || p >= n_occ {
-                true => w[p],
-                false => f[p * (m + 1)],
-            };
-        }
-        (canonical.h_fock, canonical.h_w, canonical.h_info) = (Some(f), Some(w), Some(flags));
+        let (up, flags) = canonical::canonicalize(
+            gpu,
+            s.n_ao,
+            (m, s.n_core, s.n_act),
+            &*fock,
+            c,
+            rotation,
+            &mut canonical.scratch,
+            &mut canonical.info,
+            home(&mut canonical.h_w, "eigenvalues"),
+            home(&mut canonical.h_info, "flags"),
+            energies,
+        )?;
+        canonical.h_info = Some(flags);
+        canonical.h_w = Some(turn_read!(up)?);
         Ok(())
     }
 }

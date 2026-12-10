@@ -107,6 +107,19 @@ impl CasciOutput {
         &self.occupations[k * a..(k + 1) * a]
     }
 
+    /// The space's split of the orbitals' columns, `(n_core, n_act)`:
+    /// core, then active, then the virtuals.
+    #[must_use]
+    pub fn split(&self) -> (usize, usize) {
+        (self.space.n_core, self.space.n_act)
+    }
+
+    /// The α and the β strings the roots are over.
+    #[must_use]
+    pub fn sets(&self) -> (&StringSet, &StringSet) {
+        (&self.sets.0, &self.sets.1)
+    }
+
     /// The roots' indices.
     fn roots(&self) -> std::ops::Range<usize> {
         0..self.energies.len()

@@ -40,6 +40,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod canonical;
 pub mod casci;
 pub mod derivative;
 pub mod dynamic_hessian;
