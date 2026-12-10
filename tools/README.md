@@ -173,7 +173,9 @@ emit/casscf_dipole_derivative_reference.py
                   CAS(4,3) (state-specific and SA-2, PySCF's analytic DF
                   gradients) and of the stretched water (state-specific,
                   (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2), every root,
-                  casscf_stretched_reference.py's exact gradient), each a
+                  casscf_stretched_reference.py's exact gradient) and of
+                  the skew H2CO at dynamic weights (beta 3 and 10,
+                  casscf_hessian_prototype.py's gradient), each a
                   Richardson difference in the field of the relaxed
                   gradient, re-solved at every field point, with its error
                   estimate; and the state-specific water's IR intensities

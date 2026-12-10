@@ -50,6 +50,20 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   Lagrangian E_I + z . g_SA with its own z there. The dipole's gradient
   integrals are checked against a fourth-order difference of `int1e_r`.
 
+- **The skew H2CO at dynamic weights** (#3298), the dense analytic
+  dynamically weighted gradient of `casscf_hessian_prototype.py`
+  (`relaxed_gradient`, the mix v = e_I + u): CAS(4,3) cc-pVDZ /
+  cc-pVDZ-JKFIT, two singlets, sech^2 weights at beta = 3 and 10 Eh^-1,
+  both roots (`h2co_skew_ccpvdz_dw2_beta3`, `_beta10`). R0 is
+  `dw_casscf_hessian_reference.reference_point`'s (dw_casscf_derivatives.
+  json's fixed point, re-converged; `dw_casscf_hessian.json`'s energies
+  and weights). Each field point is the prototype's dynamic Newton from
+  R0, the weights re-set from the roots at every step, R0's Jacobian
+  A + G W' G^T, to |F| < 1e-11; the run refuses one whose |F| is over
+  1e-10 or whose weights one more Newton step moves by 1e-10. A point is
+  about 30 s of Python whatever the threads, so the 18 a case run over
+  DW_WORKERS forked processes, each on one BLAS thread.
+
 **Intensities.** For the state-specific water, the harmonic analysis of
 `casscf_hessian.json`'s analytic Hessian (`casscf_hessian_h2o_631g_root0_
 hessian.npy`, symmetrized) by `pyscf.hessian.thermo.harmonic_analysis` at
@@ -72,6 +86,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import multiprocessing
 import pathlib
 import sys
 import time
@@ -135,7 +150,9 @@ H2CO_CASES = [
     {"name": "h2co_ccpvdz", "weights": [1.0], "descend": True},
     {"name": "h2co_ccpvdz_sa2", "weights": [0.5, 0.5]},
 ]
-NAMES = [c["name"] for c in H2CO_CASES + WATER_CASES]
+NAMES = [c["name"] for c in H2CO_CASES + WATER_CASES] + [
+    f"h2co_skew_ccpvdz_dw2_beta{b:g}" for b in (3.0, 10.0)
+]
 
 
 # --- the difference -------------------------------------------------------
@@ -521,6 +538,150 @@ def h2co_case(spec: dict, timing: bool = False) -> dict | None:
     }
 
 
+# --- the skew H2CO at dynamic weights: the prototype's gradient -------------
+
+
+DW_BETAS = [3.0, 10.0]
+DW_NAMES = [f"h2co_skew_ccpvdz_dw2_beta{b:g}" for b in DW_BETAS]
+# A field point's dynamic loop: |F| (2-norm) at the end, and how far one more
+# Newton step from there moves the weights.
+DW_RESIDUAL = 1e-10
+DW_WEIGHTS = 1e-10
+
+
+@contextlib.contextmanager
+def dw_threads():
+    """As the prototype's main: PySCF's OpenMP over the CI's tiny strings is
+    all thread start-up; numpy's BLAS keeps OMP_NUM_THREADS."""
+    before = lib.num_threads()
+    lib.num_threads(1)
+    try:
+        yield
+    finally:
+        lib.num_threads(before)
+
+
+# The field points' worker processes (forked after R0, each one BLAS
+# thread: OMP_NUM_THREADS's eight threads become eight single-threaded
+# points; a point is Python-bound, as fast on one thread as on eight).
+DW_WORKERS = 8
+_DW: dict = {}
+
+
+def single_blas() -> None:
+    """One thread in numpy's and scipy's OpenBLAS (no threadpoolctl here)."""
+    import ctypes
+    import glob
+    import os
+
+    import scipy
+
+    names = ("scipy_openblas_set_num_threads64_", "scipy_openblas_set_num_threads")
+    for pkg in (np, scipy):
+        libs = os.path.join(os.path.dirname(pkg.__file__), "..", f"{pkg.__name__}.libs")
+        for path in glob.glob(os.path.join(libs, "*openblas*.so")):
+            blas = ctypes.CDLL(path)
+            for symbol in names:
+                if hasattr(blas, symbol):
+                    getattr(blas, symbol)(1)
+                    break
+
+
+def _dw_point(key):
+    """One field point of the dynamic loop: each root's gradient, |F| and
+    how far one more Newton step moves the weights."""
+    import casscf_hessian_prototype as proto
+    import dw_casscf_hessian_reference as dw
+
+    c, s = key
+    solver, ref, jac = _DW["solver"], _DW["ref"], _DW["jac"]
+    field = s * FIELD_STEP * np.eye(3)[c]
+    point = proto.relaxed(solver, ref, _DW["x0"], jac, field)
+    point.derivatives()
+    f = solver.residual(point)
+    u, v = point.rotated(-np.linalg.solve(jac, f))
+    nxt = proto.Point(solver.model, point.geom, point.c @ u, v)
+    moved = float(np.abs(solver.weights(nxt) - solver.weights(point)).max())
+    grads = [g[: _DW["n"]] for g in dw.gradients(solver, point)]
+    return grads, float(np.linalg.norm(f)), moved
+
+
+def dw_case(beta: float, timing: bool = False) -> dict | None:
+    """The skew H2CO CAS(4,3), two singlets, sech^2 weights at beta: R0 is
+    `dw_casscf_hessian_reference.reference_point`'s (dw_casscf_derivatives.
+    json's fixed point, re-converged), each field point the prototype's
+    dynamic Newton from R0 with R0's Jacobian A + G W' G^T, and each root's
+    gradient `relaxed_gradient` there."""
+    import dw_casscf_hessian_reference as dw
+
+    t0 = time.time()
+    name = f"h2co_skew_ccpvdz_dw2_beta{beta:g}"
+    print(f"{name}: beta {beta}", flush=True)
+    source = json.loads((DATA / dw.SOURCE).read_text())
+    (record,) = [c for c in source["cases"] if c["beta"] == beta]
+    x0 = np.array([r for _, r in dw.CASE["atoms"]], dtype=float)
+    solver, ref, start = dw.reference_point(source, record, x0)
+    mol = ref.geom.mol
+    n = ref.geom.n
+    jac = solver.jacobian(ref)
+    integrals = check_dipole_first(mol)
+    print(f"  R0 in {time.time() - t0:.0f} s; int1e_irp vs difference {integrals:.1e}")
+    _DW.update(solver=solver, ref=ref, jac=jac, x0=x0, n=n)
+    keys = [(c, s) for c in range(3) for s in OFFSETS]
+    if timing:
+        t1 = time.time()
+        _dw_point(keys[0])
+        one = time.time() - t1
+        print(
+            f"  {name}: one field point in {one:.1f} s; {len(keys)} a case over "
+            f"{DW_WORKERS} workers: about {len(keys) * one / DW_WORKERS:.0f} s"
+        )
+        return None
+    t1 = time.time()
+    with multiprocessing.get_context("fork").Pool(
+        DW_WORKERS, initializer=single_blas
+    ) as pool:
+        found = pool.map(_dw_point, keys)
+    print(f"  {len(keys)} field points in {time.time() - t1:.0f} s", flush=True)
+    grads = {k: g for k, (g, _, _) in zip(keys, found, strict=True)}
+    residual = max(f for _, f, _ in found)
+    moved = max(m for _, _, m in found)
+    assert residual < DW_RESIDUAL, (name, "|F|", residual)
+    assert moved < DW_WEIGHTS, (name, "weights moved", moved)
+    roots = difference(grads, mol.atom_charges(), mol.charge, name)
+    energies = np.diag(ref.hmat())
+    for r, root in enumerate(roots):
+        root["energy"] = float(energies[r])
+    print(
+        f"  {name}: field points' |F| {residual:.1e}, weights' next move "
+        f"{moved:.1e}; done in {time.time() - t0:.0f} s",
+        flush=True,
+    )
+    return {
+        "name": name,
+        "gradient": "dynamic (casscf_hessian_prototype.py relaxed_gradient)",
+        "basis": source["basis"],
+        "aux_basis": source["aux_basis"],
+        "atoms": atoms_out(mol),
+        "charge": int(mol.charge),
+        "ncore": int(source["ncore"]),
+        "ncas": int(source["ncas"]),
+        "nelecas": [2, 2],
+        "beta": beta,
+        "weights": [float(w) for w in solver.weights(ref)],
+        "eliminated_pairs": [],
+        "energies": [float(e) for e in energies],
+        "r0_from": f"dw_casscf_hessian.json:beta{beta:g}",
+        "checks": {
+            "r0_energies": start,
+            "dipole_integrals": integrals,
+            "field_residual": residual,
+            "field_weights": moved,
+        },
+        "roots": roots,
+    }
+
+
 # --- writing ---------------------------------------------------------------
 
 
@@ -538,11 +699,17 @@ def main() -> None:
     if args.time:
         h2co_case(H2CO_CASES[1], timing=True)
         water_case(WATER_CASES[2], timing=True)
+        with dw_threads():
+            dw_case(10.0, timing=True)
         print(f"timing done in {time.time() - t0:.0f} s")
         return
     chosen = set(args.only or NAMES)
     cases = [h2co_case(c) for c in H2CO_CASES if c["name"] in chosen]
     cases += [water_case(c) for c in WATER_CASES if c["name"] in chosen]
+    with dw_threads():
+        cases += [
+            dw_case(b) for b, n in zip(DW_BETAS, DW_NAMES, strict=True) if n in chosen
+        ]
     doc = {
         "description": "The fixed-weight DF-CASSCF dipole derivative, "
         "d mu_c / dx = Z_A delta_kc - d (dE_I / dx) / dF_c, each root's "
