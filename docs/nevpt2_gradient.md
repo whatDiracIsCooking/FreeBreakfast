@@ -59,7 +59,7 @@ edges"). The gradient adds:
   builders (#3323), their reverse pass (#3432), the orbital source term
   (#3433); **`qd_adjoint`** (#3328), E[W]'s.
 - **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
-- **`lagrangian`** (#3326, #3507, #3508, #3329, #3331): the Lagrangians, their
+- **`lagrangian`** (#3326, #3507, #3508, #3329, #3532, #3533, #3331): the Lagrangians, their
   Z-vectors and the symmetry gate, at fixed and dynamic weights.
 - **`nac`** (#3317, #3332, #3336): the PT2 transition density and the
   coupling's three functionals.
@@ -700,7 +700,9 @@ coupling, with the peak device memory against each footprint: filled by
 | `[nevpt2]` with `[gradient]`, one root: the derivative pass, `gradient.json`, the Richardson check | #3530 |
 | The single-state gradient's frozen core, and its reference | #3531 |
 | E[W]'s adjoint | #3328 |
-| The QD Lagrangian in the W form | #3329 |
+| The QD Lagrangian in the W form and its Z-vector | #3329 |
+| The QD Lagrangian's gate and the state form | #3532 |
+| The QD Lagrangian's stationarity | #3533 |
 | A QD state's gradient through the steps | #3330 |
 | Dynamic weights in the QD Lagrangian | #3331 |
 | The QD coupling's functionals | #3332 |
