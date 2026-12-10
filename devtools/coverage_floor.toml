@@ -16,7 +16,10 @@
 # once with the lines' exclusions left out (#2862): no floor fell. The
 # run at fcc59bff with #3012's test files (an RTX A6000, 2026-12-08)
 # set fb-orbital-opt's first measured floor and raised every floor it was
-# 0.1 % or more above (#2555, #2892).
+# 0.1 % or more above (#2555, #2892). fb-cc's first measured floor is the
+# run at 560b7e8a (an A100, 2026-12-10, #3195), tier 4 narrowed to fb-cc
+# (`--crate fb-cc`): 3380/3471, a lower bound on the whole run's, since
+# fb-steps' cases reach fb-cc too.
 #
 # Floors only go up. A PR that raises a crate's coverage raises its floor
 # here in the same PR; the nightly prints each floor a run is 0.1 % or more
@@ -37,7 +40,7 @@ floor = 98.0
 
 [crates]
 fb-basis = { floor = 97.3 }
-fb-cc = { floor = 95.0 }
+fb-cc = { floor = 97.3 }
 fb-ci = { floor = 96.1 }
 fb-core = { floor = 99.2 }
 fb-core-gpu = { floor = 96.3 }
