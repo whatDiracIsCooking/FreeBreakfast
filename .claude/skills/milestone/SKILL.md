@@ -391,6 +391,28 @@ fine. Write the cut into both bodies, and make the trimmed issue refuse the
 split-off case by name until the split-off lands. Splitting after an agent is
 hours in is the failure this rule is for.
 
+**The splitter does the cut, not you.** Writing a split means reading the
+design pages, the old body and its neighbours, and drafting bodies. That is
+context the orchestrator needs for the rest of a long run. So you only
+judge size, from the Scope and Acceptance, and you spawn one general-purpose
+subagent per split. Its brief carries:
+- the issue number;
+- the cut you want, or the worker's SPLIT report verbatim;
+- the milestone's title and the run's rules file.
+
+The splitter:
+- settles the design questions the cut exposes by the docs (where an issue
+  and a design page disagree, the page holds);
+- files the pieces in Part A's body format (B5's bound applies), with the
+  decisions and the cut written into every body it touches;
+- wires `## Depends on` and the native blocked-by links, including every
+  downstream issue the cut affects;
+- writes no code.
+
+It replies with the new issue numbers, one line per decision, and the piece
+to launch first. Record that reply in the rules file, and keep it out of your
+own reasoning beyond that.
+
 ## B3. Pre-flight, once
 
 ```bash
@@ -523,11 +545,9 @@ While any issue is ready or in flight:
      agent could hit (a flake, a broken hook), tell every in-flight agent
      who owns it — two agents once fixed the same flake in parallel.
    - **"SPLIT: <done, left, proposed cut, questions>"** → the issue is too
-     big for one PR, and nothing is blocking it. Settle the design questions
-     the cut exposes yourself, by the docs (where an issue and a design page
-     disagree, the page holds). File the cut (B5), write the decisions into
-     both bodies, and wire the blockers. Then send the agent the first piece,
-     in the same worktree.
+     big for one PR, and nothing is blocking it. Hand it to a **splitter**
+     (below) with the agent's report verbatim. When the splitter replies,
+     send the agent the first piece, in the same worktree.
 
    Agents do not ask: a design or naming question the issue left open is
    decided by the agent, by the docs and the surrounding code, and stated in
