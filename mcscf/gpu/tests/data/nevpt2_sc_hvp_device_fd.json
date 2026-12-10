@@ -1,0 +1,99 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Sij": {
+      "difference": [
+        [
+          -0.0015951529142663433
+        ],
+        [
+          -0.0002972229785392286
+        ]
+      ],
+      "value": [
+        -0.004598843084421161,
+        -0.00009862117546952205
+      ]
+    },
+    "cas44_casscf_mixed/Sijr": {
+      "difference": [
+        [
+          -0.0002281821204502867
+        ],
+        [
+          0.00008308611370801365
+        ]
+      ],
+      "value": [
+        -0.007637784405220566,
+        -0.00021844395790933762
+      ]
+    },
+    "cas44_casscf_mixed/Srs": {
+      "difference": [
+        [
+          -0.00008432494855279786
+        ],
+        [
+          0.0001246246726476774
+        ]
+      ],
+      "value": [
+        -0.018841535104370175,
+        -0.00036029413660327106
+      ]
+    },
+    "cas44_casscf_mixed/Srsi": {
+      "difference": [
+        [
+          0.00009057923128124104
+        ],
+        [
+          -7.662001140195293e-7
+        ]
+      ],
+      "value": [
+        -0.025651780260564656,
+        0.0001064006877244007
+      ]
+    },
+    "cas44_two_electrons/Srs": {
+      "difference": [
+        [
+          -0.00005484920345004881
+        ],
+        [
+          -2.5846287196965947e-6
+        ]
+      ],
+      "value": [
+        -0.03351857408294311,
+        -0.00021403625158049715
+      ]
+    },
+    "cas44_two_holes/Sij": {
+      "difference": [
+        [
+          -0.00460370973123439
+        ],
+        [
+          -0.007915081662489101
+        ]
+      ],
+      "value": [
+        -0.0761363845812437,
+        -0.0008075947279851551
+      ]
+    }
+  },
+  "directions": [
+    33451,
+    33452
+  ],
+  "h": 0.0009765625,
+  "provenance": {
+    "card": "NVIDIA RTX A6000",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_sc_hvp_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "revision": "5bf3c642fe37-dirty"
+  },
+  "seed": 3345
+}

@@ -104,6 +104,7 @@
 //! | `add_orbital_energy_bars` | [`EnergyBars::e_core`], [`EnergyBars::e_virt`] added on the host |
 //! | `sc_couplings_adjoint`, `sc_effective_hamiltonian_adjoint`, `KetTables` | [`sc_effective_hamiltonian_adjoint`]: the kets' forward walks, each ordered pair's norm walk backwards, each state's own walk backwards with the bars on its denominators |
 //! | `sc_effective_hamiltonian_adjoint_footprint` | [`sc_effective_hamiltonian_adjoint_scratch`] |
+//! | `fixed_adjoint`, `ScMultipliers` | the reverse at the private seed's fixed multipliers, for [`super::sc_hvp`], reporting each perturber's N, H and Δ |
 //!
 //! The class's Eq. 40 share, which no consumer reads, is not formed.
 
@@ -358,8 +359,67 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
+    run(
+        gpu, class, counts, blocks, inputs, batch, seed, bars, lambda, host, scratch,
+    )
+    .map(|(energy, _)| energy)
+}
+
+/// [`reverse`] of any class but Sijrs at the fixed multipliers `seed`
+/// ([`Seed::Fixed`]), and what its finish read. Its errors are
+/// [`class_energy_adjoint`]'s, and `InvalidConfig` for Sijrs or another
+/// seed.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's and the seed"
+)]
+#[track_caller]
+pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    seed: Seed<'_>,
+    bars: &mut EnergyBars<'_>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Report> {
+    if class == Class::Sijrs || !matches!(seed, Seed::Fixed { .. }) {
+        return Err(Error::config(format!(
+            "nevpt2 {class:?} reverse: fixed multipliers are any class's but Sijrs's, under a \
+             fixed seed"
+        )));
+    }
+    run(
+        gpu, class, counts, blocks, inputs, batch, seed, bars, lambda, host, scratch,
+    )
+    .map(|(_, report)| report)
+}
+
+/// [`reverse`]'s body, and what its finish read.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's and the seed"
+)]
+#[track_caller]
+fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    seed: Seed<'_>,
+    bars: &mut EnergyBars<'_>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergy, Report)> {
     if !walked(class, counts) {
-        return Ok(ClassEnergy::none());
+        return Ok((ClassEnergy::none(), Report::default()));
     }
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let width = match batch {
@@ -387,11 +447,12 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
     };
     match (class, seed) {
-        (Class::Sijrs, Seed::Own { weight, .. }) => {
-            back.sijrs(plan.step, weight, bars, lambda, scratch)
-        }
+        (Class::Sijrs, Seed::Own { weight, .. }) => back
+            .sijrs(plan.step, weight, bars, lambda, scratch)
+            .map(|e| (e, Report::default())),
         // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
-        (Class::Sijrs, Seed::Transition(_)) => Ok(ClassEnergy::none()),
+        // Its fixed multipliers are `fixed`'s refusal.
+        (Class::Sijrs, _) => Ok((ClassEnergy::none(), Report::default())),
         _ => back.class(class, plan.step, seed, bars, lambda, scratch),
     }
 }
@@ -1168,12 +1229,13 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         bars: &mut EnergyBars<'_>,
         (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
         scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<ClassEnergy> {
+    ) -> Result<(ClassEnergy, Report)> {
         let gpu = self.gpu;
         let counts = self.counts;
         let (n, nc, nv) = (counts.act, counts.core, counts.virt);
         let inputs = *self.inputs;
-        let own = matches!(seed, Seed::Own { .. });
+        // The state's own entry, at its own multipliers or fixed ones.
+        let own = !matches!(seed, Seed::Transition(_));
         let built = if own {
             builds(class)
         } else {
@@ -1231,6 +1293,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
 
         let mut out = Finish::new(counts, seed);
         out.eta = eta.map(|(e, _)| e);
+        out.report.eta = eta.map(|(e, s)| (e * s, s));
         let first = slabs(class)[0];
         let extent = extent(class, counts);
         let all = [n; 6];
@@ -1407,7 +1470,13 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
             let (Some(m), Some(d)) = (m, d) else {
                 return Err(missing(class, metric));
             };
-            let scale = out.eta_bar / s;
+            let (scale, b) = match seed {
+                Seed::Fixed { eta: (a, b), .. } => (a, b),
+                _ => {
+                    let scale = out.eta_bar / s;
+                    (scale, -2.0 * eta * scale)
+                }
+            };
             let whole4 = Block::whole(&[n; 4]);
             // Srs's Y is rm2 read `pqba`.
             let y_view = if class == Class::Srs {
@@ -1431,7 +1500,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
             )?;
             permute(
                 gpu,
-                -2.0 * eta * scale,
+                b,
                 (&get(metric), &whole4),
                 1.0,
                 (&mut part_mut(&mut made_bar, offsets[m], lens[m]), &whole4),
@@ -1454,11 +1523,14 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         for (to, v) in bars.e_virt.iter_mut().zip(&out.virt_bar) {
             *to += v;
         }
-        Ok(ClassEnergy {
-            norm: out.sums.0,
-            energy: out.sums.1,
-            amplitudes: out.amplitudes,
-        })
+        Ok((
+            ClassEnergy {
+                norm: out.sums.0,
+                energy: out.sums.1,
+                amplitudes: out.amplitudes,
+            },
+            out.report,
+        ))
     }
 
     /// A one-function class's η and ⟨Y, Y⟩, or none: the forward's test
@@ -1517,6 +1589,30 @@ pub(super) enum Seed<'s> {
     /// A transition entry: the bar on each perturber's packed norm, in
     /// the amplitudes' order.
     Transition(&'s [f64]),
+    /// The finish at multipliers the caller gives, in the amplitudes'
+    /// order (`cpp-final`'s `fixed_adjoint`): `p` on each perturber's N,
+    /// `q` on its H and `r` on its Δ, a short slice zero past its end; and
+    /// a one-function class's bars on its blocks through η, `a Y` on X and
+    /// `a X + b Y` on Y (the state's own entry's are `a = η̄ / S` and `b =
+    /// −2η a`). Nothing is recomputed from the tables, so at fixed
+    /// multipliers the bars are polynomials in the inputs.
+    Fixed {
+        p: &'s [f64],
+        q: &'s [f64],
+        r: &'s [f64],
+        eta: (f64, f64),
+    },
+}
+
+/// What a class's finish read, perturber by perturber in the amplitudes'
+/// order: its packed N, H and Δ, and a one-function class's ⟨X, Y⟩ and
+/// ⟨Y, Y⟩ (none for any other class).
+#[derive(Default)]
+pub(super) struct Report {
+    pub(super) norm: Vec<f64>,
+    pub(super) h: Vec<f64>,
+    pub(super) delta: Vec<f64>,
+    pub(super) eta: Option<(f64, f64)>,
 }
 
 /// One state's own energy, its bars at weight one: SC's reverse.
@@ -1537,6 +1633,7 @@ struct Finish<'s> {
     /// A one-function class's η, and the bar summed onto it.
     eta: Option<f64>,
     eta_bar: f64,
+    report: Report,
 }
 
 impl<'s> Finish<'s> {
@@ -1554,6 +1651,7 @@ impl<'s> Finish<'s> {
             virt_bar: vec![0.0; counts.virt],
             eta: None,
             eta_bar: 0.0,
+            report: Report::default(),
         }
     }
 
@@ -1583,8 +1681,30 @@ impl<'s> Finish<'s> {
             self.sums.0 += n_k;
             let k = self.at;
             self.at += 1;
+            self.report.norm.push(n_k);
+            self.report.h.push(s * (h[a] + h[b]));
+            self.report.delta.push(d);
             let (w, share) = match seed {
                 Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
+                Seed::Fixed {
+                    p: pk,
+                    q: qk,
+                    r: rk,
+                    ..
+                } => {
+                    let at = |m: &[f64]| m.get(k).copied().unwrap_or(0.0);
+                    for at_ in [a, b] {
+                        p[at_] += s * at(pk);
+                        q[at_] += s * at(qk);
+                    }
+                    for &v in virt {
+                        self.virt_bar[v] += at(rk);
+                    }
+                    for &i in core {
+                        self.core_bar[i] -= at(rk);
+                    }
+                    return;
+                }
                 Seed::Transition(bar) => {
                     self.amplitudes.push(n_k);
                     // A ket short of a perturber is refused by the caller.
