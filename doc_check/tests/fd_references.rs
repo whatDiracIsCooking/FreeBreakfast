@@ -158,11 +158,12 @@ const TAG: &str = "cpp-final:";
 /// repository root, each with the generator that wrote it there, cited at
 /// [`TAG`] and not ported (the data is frozen): whole-calculation
 /// differences of re-converged energies, and the energies a frozen-core
-/// gradient case reads beside them. No test case writes them, so the scan
+/// gradient case reads beside them; and the NEVPT2 Hessian's
+/// semi-numerical ladders, differences of re-converged gradients. No test case writes them, so the scan
 /// above does not see them; this list does. The data README beside them
 /// names each generator, and a pytest guard holds each file to its schema
 /// and its pinned bytes.
-const CARRIED: [(&str, &str); 11] = [
+const CARRIED: [(&str, &str); 28] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -206,6 +207,74 @@ const CARRIED: [(&str, &str); 11] = [
     (
         "mcscf/gpu/tests/data/qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json",
         "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/ch4_split_631g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/ch4_td_631g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2co_neardeg_sto3g.json",
+        "cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_ccpvdz_sa3.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_ccpvdz_sa3_w424.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_ccpvdz_sa3_weighted.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_sto3g.json",
+        "cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h4_631g_sa2.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/hcn_sto3g.json",
+        "cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/hexatriene_sto3g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/nh3_c3v_631g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/nh3_c3v_631g_sa2_degenerate.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/nh3_cs_sto3g.json",
+        "cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/nh3_near_631g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/nh3_split_631g.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/qd_nh3_c3v_631g_sa2.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/qd_nh3_near_631g_sa2.json",
+        "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
     ),
 ];
 
