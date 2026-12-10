@@ -273,7 +273,7 @@ enum Job {
     /// Φ at the random adjoint.
     Random,
     /// Φ and the curvature at the CASSCF energy's adjoint.
-    Casscf(Casscf),
+    Casscf(Box<Casscf>),
 }
 
 struct Shared {
@@ -1059,7 +1059,13 @@ fn at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature() {
         beta: StringSet::new(n_act, electrons).unwrap(),
         ci: array(&case["arrays"], "ci"),
     };
-    let plan = plan(shared(molecule.clone(), "6-31g", c, m, Job::Casscf(cas)));
+    let plan = plan(shared(
+        molecule.clone(),
+        "6-31g",
+        c,
+        m,
+        Job::Casscf(Box::new(cas)),
+    ));
     let out = plan.output(WorkS);
     let n3 = 3 * molecule.natoms() as usize;
     let nuclear = nuclear_repulsion_hessian(&molecule);
