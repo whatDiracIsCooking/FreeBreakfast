@@ -15,8 +15,13 @@
 //! `--product store|triangle|both` (both), `--tolerance T` (1e-6),
 //! `--max-iterations N` (100), `--fp32` (the recipe's fp32 early sweeps,
 //! `[eri] fp32_copy`'s), `--coordinates-only` (no dipole columns).
+//! `--product` also takes a comma list of `store`, `triangle` and `inner`,
+//! the inner-outer solve (#3190, `kept` and `outer`), with `--tau T`
+//! (1e-4) its pair threshold. Every row's U is held to the first row's.
 
+mod kept;
 mod operator;
+mod outer;
 mod pcg;
 mod run;
 
@@ -38,6 +43,7 @@ struct Args {
     fp32: bool,
     dipole: bool,
     check: bool,
+    tau: f64,
 }
 
 fn args() -> Result<Args> {
@@ -58,6 +64,7 @@ fn args() -> Result<Args> {
         fp32: false,
         dipole: true,
         check: false,
+        tau: 1e-4,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} takes a value"));
@@ -65,12 +72,21 @@ fn args() -> Result<Args> {
             "--basis" => a.basis = value()?,
             "--aux" => a.aux = value()?,
             "--product" => {
-                a.products = match value()?.as_str() {
-                    "store" => vec![Product::MoStore],
-                    "triangle" => vec![Product::Triangle],
-                    "both" => vec![Product::MoStore, Product::Triangle],
-                    other => return Err(format!("--product {other}: store, triangle or both")),
-                }
+                let list = value()?;
+                a.products = if list == "both" {
+                    vec![Product::MoStore, Product::Triangle]
+                } else {
+                    list.split(',')
+                        .map(|p| match p {
+                            "store" => Ok(Product::MoStore),
+                            "triangle" => Ok(Product::Triangle),
+                            "inner" => Ok(Product::InnerOuter),
+                            other => Err(format!(
+                                "--product {other}: store, triangle, inner (a comma list) or both"
+                            )),
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                };
             }
             "--tolerance" => a.tolerance = value()?.parse().map_err(|e| format!("{e}"))?,
             "--max-iterations" => {
@@ -79,6 +95,7 @@ fn args() -> Result<Args> {
             "--fp32" => a.fp32 = true,
             "--coordinates-only" => a.dipole = false,
             "--check" => a.check = true,
+            "--tau" => a.tau = value()?.parse().map_err(|e| format!("{e}"))?,
             other => return Err(format!("unknown {other}; {usage}")),
         }
     }
@@ -190,6 +207,20 @@ fn real_main() -> Result<()> {
         a.max_iterations,
         if a.fp32 { "allowed" } else { "off" },
     );
+    // The Pipek-Mezey turn, on the host, for the inner-outer solve.
+    let u_loc = if a.products.contains(&Product::InnerOuter) {
+        let t = std::time::Instant::now();
+        let s = fb_integrals_host::s_overlap::overlap(&basis);
+        let (u, sweeps) = kept::localize(&basis, &c, &s, o);
+        println!(
+            "localization: Pipek-Mezey (Mulliken), {sweeps} Jacobi sweeps, {:.2} s on the host",
+            t.elapsed().as_secs_f64()
+        );
+        u
+    } else {
+        Vec::new()
+    };
+    let aux_n = aux.nao_sphe() as usize;
     let products = a.products.clone();
     let measured = run::run(Input {
         basis,
@@ -206,6 +237,8 @@ fn real_main() -> Result<()> {
             None
         },
         stop: (a.tolerance, a.max_iterations, a.fp32),
+        u_loc,
+        tau: a.tau,
     })?;
 
     let card = std::process::Command::new("nvidia-smi")
@@ -229,23 +262,79 @@ fn real_main() -> Result<()> {
         Some(s) => println!("hessian_response.json: {s} sweeps"),
         None => println!("hessian_response.json: absent, no step sweeps to compare"),
     }
+    if let Some(kept) = &measured.kept {
+        println!(
+            "kept blocks (τ {:.1e}): {} of {} pairs, {} ordered; {:.2} GB fp32 of the triangle's \
+             {:.2} GB; build {:.2} s",
+            a.tau,
+            kept.pairs.len(),
+            kept.all_pairs,
+            kept.ordered,
+            kept.bytes.0 as f64 / 1e9,
+            kept.bytes.1 as f64 / 1e9,
+            kept.seconds
+        );
+        for (j, e) in measured.inner_error.iter().enumerate() {
+            println!("operator 3 against M on B's column {j}: ‖Ã b − M b‖ / ‖M b‖ = {e:.2e}");
+        }
+    }
+    // Flops, the probe's multiply-adds: a store product
+    // n_aux (n_vir² n_occ + 3 n_vir n_occ²) a column, the triangle's
+    // (n_vir n_occ)², operator 3's `KeptExchange::flops` and its blocks'
+    // build 2 n_aux n_vir² an unordered kept pair, fp64, once.
+    let q = aux_n;
+    let store = (q * (v * v * o + 3 * v * o * o)) as f64;
+    let flops = |row: &run::Row| -> (f64, f64) {
+        let c = &row.counts;
+        match row.product {
+            Product::MoStore => (c.fp64_columns as f64 * store, c.fp32_columns as f64 * store),
+            Product::Triangle => {
+                let t = (vo * vo) as f64;
+                (c.fp64_columns as f64 * t, c.fp32_columns as f64 * t)
+            }
+            Product::InnerOuter => {
+                let kept = measured.kept.as_ref().expect("built");
+                let build = (2 * q * v * v * kept.pairs.len()) as f64;
+                (
+                    c.fp64_columns as f64 * store + build,
+                    c.fp32_columns as f64 * kept::KeptExchange::flops(o, v, q, kept.ordered),
+                )
+            }
+        }
+    };
     println!();
     println!(
-        "| product | columns | sweeps | fp64 product-columns a column | fp32 product-columns a column | largest true residual | cphf (s) |"
+        "| product | columns | sweeps (outer) | exact fp64 product-columns a column | inner fp32 \
+         product-columns a column | fp64 Gflop a column | fp32 Gflop a column | largest true \
+         residual | cphf (s) | predicted at 2 (s) | predicted at 64 (s) |"
     );
-    println!("|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for row in &measured.rows {
         let c = &row.counts;
         let largest = c.residuals.iter().fold(0.0_f64, |l, &r| l.max(r));
+        let (f64_, f32_) = flops(row);
+        // Multiply-adds are two flops; the card's fp64 rate, and fp32 at
+        // the ratio's multiple of it.
+        let at = |ratio: f64| 2.0 * (f64_ + f32_ / ratio) / (r64 * 1e9);
         println!(
-            "| {} | {k} | {} | {:.2} | {:.2} | {:.2e} | {:.2} |",
+            "| {} | {k} | {} | {:.2} | {:.2} | {:.1} | {:.2} | {:.2e} | {:.2} | {:.1} | {:.1} |",
             row.product.label(),
             c.sweeps,
             c.fp64_columns as f64 / k as f64,
             c.fp32_columns as f64 / k as f64,
+            f64_ / k as f64 / 1e9,
+            f32_ / k as f64 / 1e9,
             largest,
             row.seconds,
+            at(2.0),
+            at(64.0),
         );
+        if let Some(io) = &row.inner {
+            println!(
+                "  inner-outer: {} outer sweeps, {} inner sweeps over the calls",
+                io.outer_sweeps, io.inner_sweeps
+            );
+        }
     }
     println!();
     let mut ok = true;
@@ -259,7 +348,8 @@ fn real_main() -> Result<()> {
             );
             ok = false;
         }
-        if let Some(s) = step_sweeps
+        if row.inner.is_none()
+            && let Some(s) = step_sweeps
             && s as usize != row.counts.sweeps
         {
             println!(
@@ -269,25 +359,29 @@ fn real_main() -> Result<()> {
             );
         }
     }
-    if let [first, second] = &measured.rows[..] {
-        // Each column's 2-norm of the difference, the largest.
-        let diff = (0..k)
-            .map(|j| {
-                let (p, q) = (&first.u[j * vo..][..vo], &second.u[j * vo..][..vo]);
-                p.iter()
-                    .zip(q)
-                    .map(|(x, y)| (x - y) * (x - y))
-                    .sum::<f64>()
-                    .sqrt()
-            })
-            .fold(0.0_f64, f64::max);
+    if let [first, rest @ ..] = &measured.rows[..] {
         let bound = 2.0 * a.tolerance / gap_min;
-        println!(
-            "U: the two products' largest column difference {diff:.2e}, bound 2 τ / λ_min = \
-             {bound:.2e} (λ_min = {gap_min:.4} hartree, the smallest ε_a − ε_i): {}",
-            if diff <= bound { "within" } else { "PAST" }
-        );
-        ok &= diff <= bound;
+        for second in rest {
+            // Each column's 2-norm of the difference, the largest.
+            let diff = (0..k)
+                .map(|j| {
+                    let (p, q) = (&first.u[j * vo..][..vo], &second.u[j * vo..][..vo]);
+                    p.iter()
+                        .zip(q)
+                        .map(|(x, y)| (x - y) * (x - y))
+                        .sum::<f64>()
+                        .sqrt()
+                })
+                .fold(0.0_f64, f64::max);
+            println!(
+                "U: {} against {}: largest column difference {diff:.2e}, bound 2 τ / λ_min = \
+                 {bound:.2e} (λ_min = {gap_min:.4} hartree, the smallest ε_a − ε_i): {}",
+                second.product.label(),
+                first.product.label(),
+                if diff <= bound { "within" } else { "PAST" }
+            );
+            ok &= diff <= bound;
+        }
     }
     if ok {
         Ok(())

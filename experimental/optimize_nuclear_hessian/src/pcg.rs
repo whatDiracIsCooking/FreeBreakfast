@@ -318,7 +318,7 @@ pub fn solve(
 }
 
 /// `into[i] = u_i · v_i` for `m` columns of order `n`: one batched GEMM.
-fn dots(
+pub(crate) fn dots(
     gpu: &GpuResources,
     n: usize,
     m: usize,
@@ -332,7 +332,7 @@ fn dots(
 }
 
 /// `y = alpha u + beta y`, one column, a GEMM against the device `1.0`.
-fn axpy(
+pub(crate) fn axpy(
     gpu: &GpuResources,
     n: usize,
     alpha: f64,
@@ -345,7 +345,7 @@ fn axpy(
 }
 
 /// The listed `columns` of `from` copied side by side into `into`'s head.
-fn gather(
+pub(crate) fn gather(
     gpu: &GpuResources,
     n: usize,
     columns: &[usize],

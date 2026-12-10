@@ -20,6 +20,8 @@ fb-integrals-host = { path = "../../integrals/host" }
 fb-core-gpu = { path = "../../core/gpu" }
 # The ERI manager: B's build, the MO store and today's two products.
 fb-integrals = { path = "../../integrals/gpu" }
+# The fp64-fp32 casts and the mixed axpy of the inner-outer's product.
+fb-recipes = { path = "../../recipes/gpu" }
 # The CPHF's diagonal and its floored inverse (`gaps`).
 fb-scf = { path = "../../scf/gpu" }
 # hessian_response.json, for the step's own sweeps.
