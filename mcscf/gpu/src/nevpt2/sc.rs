@@ -359,7 +359,7 @@ pub(super) fn builds(class: Class) -> &'static [Intermediate] {
 
 /// The intermediates a transition entry's norm table reads, in
 /// [`builds`]' order: the module's "A transition entry".
-fn norm_builds(class: Class) -> &'static [Intermediate] {
+pub(super) fn norm_builds(class: Class) -> &'static [Intermediate] {
     match class {
         Class::Si => &[I::Dm3H, I::Dm2H, I::Hdm1],
         Class::Sijr => &[I::Hdm1],
@@ -372,7 +372,7 @@ fn norm_builds(class: Class) -> &'static [Intermediate] {
 /// Whether a term reads the state: an RDM or an intermediate. A
 /// transition entry drops the one that does not (Sir's `ri,ri`), whose
 /// factor is ⟨I|J⟩ = 0.
-fn reads_state(srcs: &[Src]) -> bool {
+pub(super) fn reads_state(srcs: &[Src]) -> bool {
     srcs.iter().any(|s| matches!(s, Made(_) | Dm1 | Dm2 | Dm3))
 }
 
@@ -1127,7 +1127,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
 /// `InvalidConfig` for `n_act²` past the BLAS's 32-bit dispatch; a
 /// permute's or the gemm's failure.
 #[track_caller]
-fn without_overlap(
+pub(super) fn without_overlap(
     gpu: &GpuResources,
     which: Intermediate,
     n: usize,

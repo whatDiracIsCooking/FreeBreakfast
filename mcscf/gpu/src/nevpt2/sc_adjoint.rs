@@ -8,7 +8,11 @@
 //! [`class_energy_adjoint`], over [`adjoint_scratch`]'s. Each adds the
 //! class energy's raw partial derivatives onto [`EnergyBars`], a bar a
 //! field of [`EnergyInputs`], and onto Λ = ∂E/∂B through each slab's
-//! adjoint ([`slab_adjoint`]).
+//! adjoint ([`slab_adjoint`]). SC-QD-NEVPT2's couplings backwards at H̄ =
+//! W are [`sc_effective_hamiltonian_adjoint`], over
+//! [`sc_effective_hamiltonian_adjoint_scratch`]'s: the same walks, a
+//! transition entry's norm walk among them, seeded by the couplings'
+//! bars.
 //!
 //! # The einsum's adjoint
 //!
@@ -98,6 +102,8 @@
 //! | `slab_bar_onto_lambda` | [`slab_adjoint`] per slab |
 //! | `sweep_metrics`, `sweep_dyall` (`diag_a16`'s and `diag_a22*`'s gathers among them) | the intermediates' tables and slice-adds backwards |
 //! | `add_orbital_energy_bars` | [`EnergyBars::e_core`], [`EnergyBars::e_virt`] added on the host |
+//! | `sc_couplings_adjoint`, `sc_effective_hamiltonian_adjoint`, `KetTables` | [`sc_effective_hamiltonian_adjoint`]: the kets' forward walks, each ordered pair's norm walk backwards, each state's own walk backwards with the bars on its denominators |
+//! | `sc_effective_hamiltonian_adjoint_footprint` | [`sc_effective_hamiltonian_adjoint_scratch`] |
 //!
 //! The class's Eq. 40 share, which no consumer reads, is not formed.
 
@@ -118,10 +124,12 @@ use super::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
 use super::intermediates::{
     Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
 };
+use super::qd::{eight, states};
 use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, Src, builds,
-    extent, fit, h_terms, h1e_v_dims, norm_terms, one_function, slab_dims, slabs, src_dims,
-    table_count, walked, whole_count,
+    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, Src, Term,
+    builds, class_energies_scratch, class_energy, extent, fit, h_terms, h1e_v_dims, norm_builds,
+    norm_terms, one_function, reads_state, slab_dims, slabs, src_dims, table_count, walked,
+    whole_count, without_overlap,
 };
 use crate::{OP_N, OP_T};
 
@@ -249,7 +257,7 @@ fn reverse_plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
 }
 
 /// `class`'s norm, energy and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, as [`class_energy`](super::sc::class_energy)
+/// MO blocks `blocks` on gpu0, as [`class_energy`]
 /// gives them, and the class energy's raw partial derivatives added onto
 /// `bars` and onto Λ (the module's "The walk backwards"): `lambda` is Λ,
 /// `[p][q][Q]` over every orbital, and the frozen orbitals before the
@@ -324,6 +332,32 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
+    reverse(
+        gpu, class, counts, blocks, inputs, batch, OWN, bars, lambda, host, scratch,
+    )
+}
+
+/// [`class_energy_adjoint`]'s body, from `seed`: the state's own entry at
+/// a weight and with its denominators' bars, or a transition entry's
+/// norms against their bars. Its errors are [`class_energy_adjoint`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's and the seed"
+)]
+#[track_caller]
+fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    seed: Seed<'_>,
+    bars: &mut EnergyBars<'_>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergy> {
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
@@ -352,10 +386,14 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         inputs,
         host,
     };
-    if class == Class::Sijrs {
-        return back.sijrs(plan.step, bars, lambda, scratch);
+    match (class, seed) {
+        (Class::Sijrs, Seed::Own { weight, .. }) => {
+            back.sijrs(plan.step, weight, bars, lambda, scratch)
+        }
+        // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
+        (Class::Sijrs, Seed::Transition(_)) => Ok(ClassEnergy::none()),
+        _ => back.class(class, plan.step, seed, bars, lambda, scratch),
     }
-    back.class(class, plan.step, bars, lambda, scratch)
 }
 
 /// The `(device, pinned)` doubles of scratch [`class_energies_adjoint`]
@@ -419,10 +457,453 @@ pub fn class_energies_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             )
         })
         .collect::<Result<_>>()?;
-    let total = classes.iter().map(|c| c.energy).sum();
-    let classes = <[ClassEnergy; 8]>::try_from(classes)
-        .map_err(|_| Error::config("nevpt2: not eight classes"))?;
-    Ok(ClassEnergies { classes, total })
+    eight(classes)
+}
+
+/// The `(device, pinned)` doubles of scratch
+/// [`sc_effective_hamiltonian_adjoint`] takes over `counts` at `batch`:
+/// one ordered pair's transition dm1, dm2 and dm3 bars, `n_act² + n_act⁴ +
+/// n_act⁶`, beside the more of [`class_energies_adjoint_scratch`]'s and the
+/// kets' forward walks', [`class_energies_scratch`]'s.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+/// use fb_mcscf::nevpt2::sc_adjoint::{
+///     class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint_scratch,
+/// };
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let one = class_energies_adjoint_scratch(&counts, Batch::Budget).unwrap();
+/// let qd = sc_effective_hamiltonian_adjoint_scratch(&counts, Batch::Budget).unwrap();
+/// assert!(qd.0 >= one.0 + 9 + 81 + 729 && qd.1 >= one.1);
+/// ```
+///
+/// # Errors
+/// [`adjoint_scratch`]'s.
+pub fn sc_effective_hamiltonian_adjoint_scratch(
+    counts: &Counts,
+    batch: Batch,
+) -> Result<(usize, usize)> {
+    let (reverse, reverse_pinned) = class_energies_adjoint_scratch(counts, batch)?;
+    let (forward, forward_pinned) = class_energies_scratch(counts, batch)?;
+    Ok((
+        transition_len(counts.act) + reverse.max(forward),
+        reverse_pinned.max(forward_pinned),
+    ))
+}
+
+/// One ordered pair's transition dm1, dm2 and dm3 bars, laid one after
+/// another.
+fn transition_len(n: usize) -> usize {
+    n * n + n.pow(4) + n.pow(6)
+}
+
+/// SC-QD-NEVPT2's couplings backwards at H̄ = W
+/// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian"):
+/// the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the couplings
+/// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
+/// for `pairs` (n × n row-major over the MO blocks `blocks` on gpu0, every
+/// entry given), and `w_bar` W̄, any n × n row-major, symmetric or not. The
+/// port of `sc_couplings_adjoint` (`cpp-final:src/nevpt2/energy/reverse.cpp`;
+/// the energy README's "The SC-QD reverse pass"), its n = 1, W̄ = 1
+/// [`class_energies_adjoint`].
+///
+/// C_IJ = Σ_t T̄^t_IJ c^J_t, with T̄_IJ = ½ (T_IJ + T_JI) the mean of the
+/// two ordered pairs' packed norms and `c^J_t = −1 / D^J_t` ket J's
+/// amplitude, `D^J_t = Δ_t + H^J_t / N^J_t` (or Δ_t + η^J), so its bars are
+///
+/// ```text
+/// on T_IJ:   ½ (W̄_IJ c^J + W̄_JI c^I), through the pair's norm walk
+/// on D^J_t:  A^J_t = Σ_{I≠J} W̄_IJ T̄^t_IJ (c^J_t)², through J's own walk
+/// ```
+///
+/// and the diagonal's, W̄_JJ times SC's own, ride state J's walk with A^J
+/// added (−A H / N² on N, A / N on H, A on Δ). In three parts, as the
+/// C++'s: each state's own forward walk, its amplitudes the kets (none at
+/// n = 1); each ordered pair's norm walk backwards per class, its bars onto
+/// the shared `h1e_v`'s, Λ and that pair's transition dm1, dm2 and dm3
+/// bars, which are then handed to `transition(bra, ket, [dm1, dm2, dm3])`,
+/// zeroed again before the next pair, so a pair's bars live only through
+/// its call (`n_act² + n_act⁴ + n_act⁶` of `scratch`, queued on `gpu`'s
+/// stream: the callee works on that stream); then each state's own walk
+/// backwards at W̄_JJ with A^J. Sijrs reads no RDM: its bars are SC's at
+/// tr W̄, once.
+///
+/// **The bars**, each added onto: the shared fields' (h1e, h2e, the three
+/// `h1e_v`, the orbital energies) onto `bars[0]`'s, every state J's own
+/// RDMs' (dm1, dm2, dm3, f3ca, f3ac) onto `bars[J]`'s, whose shared fields
+/// are not read (empty, say); and Λ as [`class_energies_adjoint`] takes
+/// it. A transition entry's f3ca and f3ac are not read (empty, say), and
+/// neither are a transition's h1e, h2e and RDMs' bars beyond dm1–dm3: no
+/// norm term reads them. It returns the forward's n² elements, as
+/// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
+/// them. `scratch` and `host` hold
+/// [`sc_effective_hamiltonian_adjoint_scratch`]'s doubles.
+///
+/// ```no_run
+/// use fb_core::error_handling::Result;
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::GpuResources;
+/// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+/// use fb_mcscf::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint};
+///
+/// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
+/// #[allow(clippy::too_many_arguments)]
+/// fn state(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     blocks: &MoBlocks<DeviceBuf<f64>>,
+///     pairs: &[EnergyInputs<'_>],
+///     u: [f64; 2],
+///     bars: &mut [EnergyBars<'_>],
+///     lambda: &mut DeviceBuf<f64>,
+///     kept: &mut [DeviceBuf<f64>],
+///     host: &mut Option<PinnedBuf<f64>>,
+///     scratch: &mut DeviceBuf<f64>,
+/// ) -> Result<Vec<ClassEnergies>> {
+///     let w = [u[0] * u[0], u[0] * u[1], u[1] * u[0], u[1] * u[1]];
+///     sc_effective_hamiltonian_adjoint(
+///         gpu,
+///         counts,
+///         blocks,
+///         pairs,
+///         &w,
+///         Batch::Budget,
+///         bars,
+///         (lambda, 0),
+///         |bra, ket, [_dm1, _dm2, dm3]| {
+///             // The caller folds dm1's and dm2's into dm3's by the traces'
+///             // adjoint, then takes dm3's through `trans_rdm3_adjoint`.
+///             gpu.stream().copy_device(&mut kept[bra * 2 + ket], &dm3)
+///         },
+///         host,
+///         scratch,
+///     )
+/// }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n
+/// for any n ≥ 1 or an entry not sharing the first's integrals, δ and
+/// orbital energies, `w_bar` not n² long or `bars` not n, or a `scratch`
+/// under one pair's transition bars; `InvalidConfig` naming the class and
+/// the state when a ket's amplitudes are not its transitions' perturbers;
+/// [`class_energy_adjoint`]'s and [`class_energy`]'s, the first walk's to
+/// fail, and `transition`'s.
+///
+/// # Panics
+/// [`class_energy_adjoint`]'s.
+#[debug_requires(
+    pairs.iter().enumerate().all(|(at, p)| {
+        let n = counts.act;
+        let own = at % (pairs.len().isqrt() + 1) == 0;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && (!own || (p.f3ca.len() == n.pow(6) && p.f3ac.len() == n.pow(6)))
+    }),
+    "every entry's orbital energies are n_core and n_virt long, its dm1, dm2 and dm3 n_act², \
+     n_act⁴ and n_act⁶, and a state's own f3ca and f3ac n_act⁶"
+)]
+#[debug_requires(
+    bars.iter().enumerate().all(|(j, b)| {
+        let n = counts.act;
+        b.dm1.len() == n.pow(2)
+            && b.dm2.len() == n.pow(4)
+            && b.dm3.len() == n.pow(6)
+            && b.f3ca.len() == n.pow(6)
+            && b.f3ac.len() == n.pow(6)
+            && (j > 0
+                || (b.h1e.len() == n.pow(2)
+                    && b.h2e.len() == n.pow(4)
+                    && b.h1e_v_sr.len() == counts.virt * n
+                    && b.h1e_v_si.len() == n * counts.core
+                    && b.h1e_v_sir.len() == counts.virt * counts.core
+                    && b.e_core.len() == counts.core
+                    && b.e_virt.len() == counts.virt))
+    }),
+    "every state's RDM bars are its RDMs' lengths, and the first's shared bars their fields'"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energies_adjoint's, W̄ and the pairs' hand-off"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the kets, the pairs and the states' own walks, in order"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the host's kets, denominators' bars and pairs' norms, a double a perturber, as the forward's amplitudes"
+)]
+#[track_caller]
+pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[EnergyInputs<'_>],
+    w_bar: &[f64],
+    batch: Batch,
+    bars: &mut [EnergyBars<'_>],
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut transition: impl FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<ClassEnergies>> {
+    let who = "nevpt2::sc_effective_hamiltonian_adjoint";
+    let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
+    let n = states(who, &given)?;
+    if w_bar.len() != n * n || bars.len() != n {
+        return Err(Error::config(format!(
+            "{who}: {n} states take W̄ of {} and {n} bar sets, and are given {} and {}",
+            n * n,
+            w_bar.len(),
+            bars.len()
+        )));
+    }
+    let act = counts.act;
+    let (n2, n4) = (act * act, act.pow(4));
+    let pair_len = transition_len(act);
+    if scratch.len() < pair_len {
+        return Err(Error::config(format!(
+            "{who}: the scratch is {} doubles, under one pair's {pair_len} transition bars",
+            scratch.len()
+        )));
+    }
+    let (mut pair_bars, mut work) = split_at_mut(scratch, pair_len);
+    let at = |i: usize, j: usize| i * n + j;
+    let walks: Vec<(usize, Class)> = Class::ALL
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, class)| class != Class::Sijrs)
+        .collect();
+
+    // 1. Each state's own amplitudes, the kets every pair with it reads.
+    let mut kets: Vec<Vec<Vec<f64>>> = vec![vec![Vec::new(); 8]; n];
+    if n > 1 {
+        for (j, ket) in kets.iter_mut().enumerate() {
+            for &(k, class) in &walks {
+                let inputs = &pairs[at(j, j)];
+                ket[k] = class_energy(gpu, class, counts, blocks, inputs, batch, host, &mut work)?
+                    .amplitudes;
+            }
+        }
+    }
+
+    // 2. Each ordered pair's norm walk backwards against its bar, its
+    // transition bars handed over; the bars on the kets' denominators and
+    // the off-diagonal elements from the two pairs' mean.
+    let mut a: Vec<Vec<Vec<f64>>> = kets
+        .iter()
+        .map(|ket| ket.iter().map(|c| vec![0.0; c.len()]).collect())
+        .collect();
+    let mut out: Vec<Option<ClassEnergies>> = vec![None; n * n];
+    for j in 0..n {
+        for i in 0..j {
+            let mut norms: [Vec<Vec<f64>>; 2] = [vec![Vec::new(); 8], vec![Vec::new(); 8]];
+            for (o, (bra, ket)) in [(i, j), (j, i)].into_iter().enumerate() {
+                gpu.stream().zero(&mut pair_bars)?;
+                let (mut dm1, mut rest) = split_at_mut(&mut pair_bars, n2);
+                let (mut dm2, mut dm3) = split_at_mut(&mut rest, n4);
+                {
+                    let shared = &mut bars[0];
+                    // h1e, h2e, f3ca and f3ac are never written: no norm
+                    // term reads them.
+                    let mut on = EnergyBars {
+                        h1e: whole_mut(&mut shared.h1e),
+                        h2e: whole_mut(&mut shared.h2e),
+                        h1e_v_sr: whole_mut(&mut shared.h1e_v_sr),
+                        h1e_v_si: whole_mut(&mut shared.h1e_v_si),
+                        h1e_v_sir: whole_mut(&mut shared.h1e_v_sir),
+                        dm1: whole_mut(&mut dm1),
+                        dm2: whole_mut(&mut dm2),
+                        dm3: whole_mut(&mut dm3),
+                        f3ca: whole_mut(&mut shared.f3ca),
+                        f3ac: whole_mut(&mut shared.f3ac),
+                        e_core: &mut *shared.e_core,
+                        e_virt: &mut *shared.e_virt,
+                    };
+                    for &(k, class) in &walks {
+                        let (c_ket, c_bra) = (&kets[ket][k], &kets[bra][k]);
+                        let (w_in, w_out) = (w_bar[at(bra, ket)], w_bar[at(ket, bra)]);
+                        let bar: Vec<f64> = c_ket
+                            .iter()
+                            .zip(c_bra)
+                            .map(|(cj, ci)| 0.5 * (w_in * cj + w_out * ci))
+                            .collect();
+                        let got = reverse(
+                            gpu,
+                            class,
+                            counts,
+                            blocks,
+                            &pairs[at(bra, ket)],
+                            batch,
+                            Seed::Transition(&bar),
+                            &mut on,
+                            (&mut *lambda, frozen),
+                            host,
+                            &mut work,
+                        )?;
+                        for (state, c) in [(ket, c_ket), (bra, c_bra)] {
+                            if got.amplitudes.len() != c.len() {
+                                return Err(Error::config(format!(
+                                    "{who}: state {state}'s {class:?} ket has {} amplitudes, and \
+                                     the class {} perturbers",
+                                    c.len(),
+                                    got.amplitudes.len()
+                                )));
+                            }
+                        }
+                        norms[o][k] = got.amplitudes;
+                    }
+                }
+                let parts = [
+                    part(&dm1, 0, n2),
+                    part(&dm2, 0, n4),
+                    part(&dm3, 0, dm3.len()),
+                ];
+                transition(bra, ket, parts)?;
+            }
+            let mut at_ij = Vec::new();
+            let mut at_ji = Vec::new();
+            for (k, &class) in Class::ALL.iter().enumerate() {
+                let mean: Vec<f64> = norms[0][k]
+                    .iter()
+                    .zip(&norms[1][k])
+                    .map(|(x, y)| 0.5 * (x + y))
+                    .collect();
+                // C_IJ reads ket J, C_JI ket I.
+                for (bra, ket, element) in [(i, j, &mut at_ij), (j, i, &mut at_ji)] {
+                    let c = &kets[ket][k];
+                    let weight = w_bar[at(bra, ket)];
+                    for ((share, t), c) in a[ket][k].iter_mut().zip(&mean).zip(c) {
+                        *share += weight * t * c * c;
+                    }
+                    element.push(if class == Class::Sijrs {
+                        ClassEnergy::none()
+                    } else {
+                        ClassEnergy {
+                            norm: mean.iter().sum(),
+                            energy: mean.iter().zip(c).map(|(t, c)| t * c).sum(),
+                            amplitudes: Vec::new(),
+                        }
+                    });
+                }
+            }
+            out[at(i, j)] = Some(eight(at_ij)?);
+            out[at(j, i)] = Some(eight(at_ji)?);
+        }
+    }
+
+    // 3. Each state's own walk backwards at W̄_JJ, with A^J, onto its own
+    // RDMs' bars and the shared ones; Sijrs once, at tr W̄.
+    let (first, rest) = bars.split_at_mut(1);
+    let shared = &mut first[0];
+    let mut own: Vec<Vec<ClassEnergy>> = Vec::new();
+    for j in 0..n {
+        let mut on = joined(&mut *shared, j.checked_sub(1).map(|r| &mut rest[r]));
+        let mut classes = Vec::new();
+        for (k, &class) in Class::ALL.iter().enumerate() {
+            if class == Class::Sijrs {
+                classes.push(ClassEnergy::none());
+                continue;
+            }
+            let seed = Seed::Own {
+                weight: w_bar[at(j, j)],
+                a: &a[j][k],
+            };
+            classes.push(reverse(
+                gpu,
+                class,
+                counts,
+                blocks,
+                &pairs[at(j, j)],
+                batch,
+                seed,
+                &mut on,
+                (&mut *lambda, frozen),
+                host,
+                &mut work,
+            )?);
+        }
+        own.push(classes);
+    }
+    let trace: f64 = (0..n).map(|j| w_bar[at(j, j)]).sum();
+    let sijrs = Class::ALL
+        .iter()
+        .position(|&c| c == Class::Sijrs)
+        .unwrap_or(2);
+    let seed = Seed::Own {
+        weight: trace,
+        a: &[],
+    };
+    let e = reverse(
+        gpu,
+        Class::Sijrs,
+        counts,
+        blocks,
+        &pairs[0],
+        batch,
+        seed,
+        &mut joined(shared, None),
+        (&mut *lambda, frozen),
+        host,
+        &mut work,
+    )?;
+    for (j, mut classes) in own.into_iter().enumerate() {
+        classes[sijrs] = e.clone();
+        out[at(j, j)] = Some(eight(classes)?);
+    }
+    out.into_iter()
+        .map(|e| e.ok_or_else(|| Error::config(format!("{who}: an element is not formed"))))
+        .collect()
+}
+
+/// The bars a state's own walk adds onto: `shared`'s shared fields and
+/// `own`'s RDMs' bars, `shared`'s when none.
+fn joined<'s>(
+    shared: &'s mut EnergyBars<'_>,
+    own: Option<&'s mut EnergyBars<'_>>,
+) -> EnergyBars<'s> {
+    let EnergyBars {
+        h1e,
+        h2e,
+        h1e_v_sr,
+        h1e_v_si,
+        h1e_v_sir,
+        dm1,
+        dm2,
+        dm3,
+        f3ca,
+        f3ac,
+        e_core,
+        e_virt,
+    } = shared;
+    let [dm1, dm2, dm3, f3ca, f3ac] = match own {
+        Some(o) => {
+            [&mut o.dm1, &mut o.dm2, &mut o.dm3, &mut o.f3ca, &mut o.f3ac].map(|b| whole_mut(b))
+        }
+        None => [dm1, dm2, dm3, f3ca, f3ac].map(|b| whole_mut(b)),
+    };
+    EnergyBars {
+        h1e: whole_mut(h1e),
+        h2e: whole_mut(h2e),
+        h1e_v_sr: whole_mut(h1e_v_sr),
+        h1e_v_si: whole_mut(h1e_v_si),
+        h1e_v_sir: whole_mut(h1e_v_sir),
+        dm1,
+        dm2,
+        dm3,
+        f3ca,
+        f3ac,
+        e_core,
+        e_virt,
+    }
 }
 
 /// What every step of a reverse walk reads.
@@ -460,9 +941,10 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         Ok(())
     }
 
-    /// Sijrs backwards (the module's "The walk backwards"): per slab the
-    /// forward's θ / D, the slab's bar 2 θ / D onto Λ, then θ / D² and
-    /// `g ⊙ θ / D²` summed onto the orbital energies.
+    /// Sijrs backwards (the module's "The walk backwards"), its energy's
+    /// bars at `weight`: per slab the forward's θ / D, the slab's bar 2 θ /
+    /// D onto Λ, then θ / D² and `g ⊙ θ / D²` summed onto the orbital
+    /// energies.
     #[allow(
         clippy::too_many_lines,
         reason = "one slab's forward, its bar and the four orbital energies' sums, in order"
@@ -471,6 +953,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
     fn sijrs(
         &mut self,
         step: usize,
+        weight: f64,
         bars: &mut EnergyBars<'_>,
         (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
         scratch: &mut impl DeviceSliceMut<f64>,
@@ -561,7 +1044,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
             let back = laid.permuted(&[1, 2, 0, 3]);
             permute(
                 gpu,
-                2.0,
+                2.0 * weight,
                 (&g, &back),
                 0.0,
                 (&mut bar, &Block::whole(&[nb, nv, nc, nv])),
@@ -579,7 +1062,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
             // P = g ⊙ θ / D², laid [j][i][a][b].
             divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
             gpu.gemm_strided_batched(
-                OP_N, OP_N, 1, 1, 1, 1.0, &gpr, 1, 1, &g, 1, 1, 0.0, &mut bar, 1, 1, k,
+                OP_N, OP_N, 1, 1, 1, weight, &gpr, 1, 1, &g, 1, 1, 0.0, &mut bar, 1, 1, k,
             )?;
             let p = part(&bar, 0, len);
             let one = part(&ones, 0, run);
@@ -663,8 +1146,11 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         })
     }
 
-    /// Sijr, Srsi, Srs or Sij backwards: its intermediates, the walk and
-    /// its finish backwards, then the intermediates backwards.
+    /// Any class but Sijrs backwards from `seed`: its intermediates, the
+    /// walk and its finish backwards, then the intermediates backwards. A
+    /// transition entry's builds its norm intermediates alone, less their
+    /// rows that read δ alone, and walks its norm terms that read the state
+    /// (`super::sc`'s "A transition entry").
     #[allow(
         clippy::too_many_lines,
         reason = "the class's intermediates, its walk or two and the sweep, in order"
@@ -678,6 +1164,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         &mut self,
         class: Class,
         step: usize,
+        seed: Seed<'_>,
         bars: &mut EnergyBars<'_>,
         (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
         scratch: &mut impl DeviceSliceMut<f64>,
@@ -686,7 +1173,12 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         let counts = self.counts;
         let (n, nc, nv) = (counts.act, counts.core, counts.virt);
         let inputs = *self.inputs;
-        let built = builds(class);
+        let own = matches!(seed, Seed::Own { .. });
+        let built = if own {
+            builds(class)
+        } else {
+            norm_builds(class)
+        };
         let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
         let made_len: usize = lens.iter().sum();
         let whole = whole_count(class, counts);
@@ -702,6 +1194,9 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
             let earlier = earlier(&built[..k], &lens, &done);
             let mut out = part_mut(&mut tail, 0, lens[k]);
             make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
+            if !own {
+                without_overlap(gpu, which, n, inputs.delta, &mut out, &mut region)?;
+            }
             at += lens[k];
         }
         let made = part(&made, 0, made_len);
@@ -718,14 +1213,23 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         };
         let index = |which: Intermediate| built.iter().position(|&b| b == which);
         let eta = match one_function(class) {
-            Some((metric, dyall)) => self.eta(class, get(metric), get(dyall), &mut region)?,
-            None => None,
+            Some((metric, dyall)) if own => {
+                self.eta(class, get(metric), get(dyall), &mut region)?
+            }
+            _ => None,
         };
+        // A transition entry's terms: the norm's that read the state.
+        let norm_terms: Vec<Term> = norm_terms(class)
+            .iter()
+            .filter(|t| own || reads_state(t.2))
+            .copied()
+            .collect();
+        let h_terms = if own { h_terms(class) } else { &[] };
         if whole > 0 {
             gpu.stream().zero(&mut tables_whole)?;
         }
 
-        let mut out = Finish::new(counts);
+        let mut out = Finish::new(counts, seed);
         out.eta = eta.map(|(e, _)| e);
         let first = slabs(class)[0];
         let extent = extent(class, counts);
@@ -795,9 +1299,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                     };
                     let (_, mut from) = split_at_mut(&mut tab, norm_at);
                     let (mut t_norm, mut t_h) = split_at_mut(&mut from, h_at - norm_at);
-                    for (terms, table) in
-                        [(norm_terms(class), &mut t_norm), (h_terms(class), &mut t_h)]
-                    {
+                    for (terms, table) in [(&norm_terms[..], &mut t_norm), (h_terms, &mut t_h)] {
                         for &(spec, alpha, srcs) in terms {
                             let operands: Vec<(Part<'_, f64>, &[usize])> =
                                 srcs.iter().map(|&s| resolve(s)).collect();
@@ -827,7 +1329,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                     gpu.stream().zero(&mut xb)?;
                     gpu.stream().zero(&mut yb)?;
                     gpu.stream().zero(&mut h1e_bar)?;
-                    for (terms, bar) in [(norm_terms(class), p), (h_terms(class), q)] {
+                    for (terms, bar) in [(&norm_terms[..], p), (h_terms, q)] {
                         for &(spec, alpha, srcs) in terms {
                             let operands: Vec<(Part<'_, f64>, &[usize])> =
                                 srcs.iter().map(|&s| resolve(s)).collect();
@@ -1004,8 +1506,30 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
     }
 }
 
+/// What a class's finish backwards is seeded with.
+#[derive(Clone, Copy)]
+enum Seed<'s> {
+    /// The state's own entry: its energy's bars at `weight`, and `a` the
+    /// bar on each perturber's denominator D = Δ + H / N (or Δ + η), in
+    /// the amplitudes' order, that the couplings with this ket put there
+    /// (empty: none).
+    Own { weight: f64, a: &'s [f64] },
+    /// A transition entry: the bar on each perturber's packed norm, in
+    /// the amplitudes' order.
+    Transition(&'s [f64]),
+}
+
+/// One state's own energy, its bars at weight one: SC's reverse.
+const OWN: Seed<'static> = Seed::Own {
+    weight: 1.0,
+    a: &[],
+};
+
 /// The finish backwards' sums over a class's reads.
-struct Finish {
+struct Finish<'s> {
+    seed: Seed<'s>,
+    /// The perturbers finished so far, in the amplitudes' order.
+    at: usize,
     sums: (f64, f64),
     amplitudes: Vec<f64>,
     core_bar: Vec<f64>,
@@ -1015,13 +1539,15 @@ struct Finish {
     eta_bar: f64,
 }
 
-impl Finish {
+impl<'s> Finish<'s> {
     #[allow(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
     )]
-    fn new(counts: &Counts) -> Finish {
+    fn new(counts: &Counts, seed: Seed<'s>) -> Finish<'s> {
         Finish {
+            seed,
+            at: 0,
             sums: (0.0, 0.0),
             amplitudes: Vec::new(),
             core_bar: vec![0.0; counts.core],
@@ -1036,7 +1562,9 @@ impl Finish {
     /// entries each at its scale, Srs over `(r, s)` and Sij over `(i,
     /// j)`), over the batch `[b0, b1)`: their sums and amplitudes, and the
     /// multipliers `p` on the norm table and `q` on H's, and the orbital
-    /// energies' bars (the module's "The walk backwards").
+    /// energies' bars (the module's "The walk backwards"). Of a transition
+    /// entry, each packed norm in place of its amplitude and its seed's bar
+    /// onto `p`, and nothing else.
     fn walk(
         &mut self,
         class: Class,
@@ -1048,20 +1576,43 @@ impl Finish {
         let (nc, nv) = (inputs.e_core.len(), inputs.e_virt.len());
         let (ec, ev) = (inputs.e_core, inputs.e_virt);
         let half = |same: bool| if same { 0.5 } else { 1.0 };
+        let seed = self.seed;
         // (the two entries, the scale, Δ, its virtuals, its core).
         let mut each = |a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]| {
             let n_k = s * (norm[a] + norm[b]);
             self.sums.0 += n_k;
+            let k = self.at;
+            self.at += 1;
+            let (w, share) = match seed {
+                Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
+                Seed::Transition(bar) => {
+                    self.amplitudes.push(n_k);
+                    // A ket short of a perturber is refused by the caller.
+                    let bar = bar.get(k).copied().unwrap_or(0.0);
+                    for at in [a, b] {
+                        p[at] += s * bar;
+                    }
+                    return;
+                }
+            };
+            // Park Eqs. 36–38 at `w`, and the couplings' share through D:
+            // −share H / N² on N, share / N on H, share on Δ (and on η).
             let (c, dn, dh, dd) = match self.eta {
                 Some(eta) => {
                     let c = -1.0 / (d + eta);
-                    self.eta_bar += n_k * c * c;
-                    (c, c, 0.0, n_k * c * c)
+                    let dd = w * n_k * c * c + share;
+                    self.eta_bar += dd;
+                    (c, w * c, 0.0, dd)
                 }
                 None if n_k.abs() > NUMERICAL_ZERO => {
                     let h_k = s * (h[a] + h[b]);
                     let t = -1.0 / (d + h_k / n_k);
-                    (t, 2.0 * t + d * t * t, t * t, n_k * t * t)
+                    (
+                        t,
+                        w * (2.0 * t + d * t * t) - share * h_k / (n_k * n_k),
+                        w * (t * t) + share / n_k,
+                        w * (n_k * t * t) + share,
+                    )
                 }
                 None => {
                     self.amplitudes.push(0.0);
