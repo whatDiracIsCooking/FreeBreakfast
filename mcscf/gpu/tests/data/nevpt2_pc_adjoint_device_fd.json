@@ -139,6 +139,69 @@
         -0.04787659016556325,
         0.0
       ]
+    },
+    "whole/cas44": {
+      "difference": [
+        [
+          -0.0020635927466816635
+        ],
+        [
+          0.01451507720684475
+        ]
+      ],
+      "value": [
+        -0.2350788944875581,
+        44.0,
+        44.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0
+      ]
+    },
+    "whole/cas44_casscf_frozen": {
+      "difference": [
+        [
+          0.01890490591062906
+        ],
+        [
+          0.0023162081151199367
+        ]
+      ],
+      "value": [
+        -0.20504867330997664,
+        44.0,
+        44.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0
+      ]
+    },
+    "whole/cas88_floor": {
+      "difference": [
+        [
+          0.0061859243907780295
+        ],
+        [
+          -0.009114120450940769
+        ]
+      ],
+      "value": [
+        -0.21657215921881265,
+        422.0,
+        422.0,
+        0.0,
+        1.0,
+        2.0,
+        32.0,
+        34.0,
+        83.0
+      ]
     }
   },
   "directions": [
@@ -149,7 +212,7 @@
   "provenance": {
     "card": "NVIDIA RTX A6000",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_pc_adjoint_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
-    "revision": "e843a4883895-dirty"
+    "revision": "f26d49097e1c-dirty"
   },
   "seed": 0
 }
