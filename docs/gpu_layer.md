@@ -132,7 +132,7 @@ then as the nonsymmetric eigensolve and its workspace query joined,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 7, the sigma's, then as the solver's joined,
+`FB_CI_ABI_VERSION` is 8, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
 as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
@@ -141,7 +141,8 @@ a bra and a ket for the transition 3-RDM, then as one vector's adjoint
 joined, `fb_ci_rdm3_wedge_adjoint`, `fb_ci_rdm3_fdm2_adjoint`,
 `fb_ci_rdm3_eri_adjoint` and `fb_ci_rdm3_gather_adjoint`, then as
 `fb_ci_rdm3_gather_adjoint` took either bar null for the transition
-3-RDM's adjoint;
+3-RDM's adjoint, then as `fb_ci_gather_d`, `fb_ci_sigma_from_g` and
+`fb_ci_diagonal` took a restricted space's tables, an `fb_ci_space`;
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and
@@ -1276,7 +1277,7 @@ phase's general pass, any two weights, divided by Δ or by one:
 `fb_mp2_combine_tiles`),
 `libfb_ci_kernels.so` (the determinant CI's sigma, one thread a
 determinant: its gather of D over the replacement lists, its gather of σ
-from G, diag(H), the 1-RDM's unpacking and the symmetric layout's pack and
+from G, diag(H), each over a restricted space's blocks too, the 1-RDM's unpacking and the symmetric layout's pack and
 unpack; the solver's S², penalized diagonal and preconditioner; the 2-RDM's
 gather of D over every ordered pair and its assembly of Γ; the 3-RDM's
 gather of R and L2, the consume's copy of (tu|vw), fdm2 and the wedge:

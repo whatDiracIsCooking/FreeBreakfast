@@ -1,0 +1,138 @@
+//! The host references over a restricted space (`docs/rasscf.md`, "The
+//! space"): σ, diag(H) and the 1-RDM of a vector of a [`Space`] by plain
+//! loops over the determinants of its two sets, each read and written
+//! through [`Space::element`], a determinant the space does not hold read
+//! as zero and never written. Where the device gathers over the extended
+//! space's rows found from its block tables, these scatter over every pair
+//! of the sets' strings, so an agreement is two algorithms agreeing on
+//! P H P c.
+//!
+//! The integrals are the parent module's; a vector is over the space's
+//! elements.
+
+use fb_ci::strings::{Space, StringSet};
+
+/// σ = P H P c: for every pair (ka, kb) of the sets' strings, D_K =
+/// (E c)_K over K's lists, its targets read through the space; σ_K +=
+/// Σ k D_K for K in the space; G_K = ½ (tu|vw) D_K, and σ_I += ⟨I|E_tu|K⟩
+/// G_K[tu] scattered over K's lists to the I the space holds.
+pub fn host_sigma_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    e_core: f64,
+    h_eff: &[f64],
+    eri: &[f64],
+    c: &[f64],
+) -> Vec<f64> {
+    let n = alpha.n_orbitals();
+    let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
+    let mut k = vec![0.0; n * n];
+    for t in 0..n {
+        for w in 0..n {
+            let sum: f64 = (0..n).map(|u| at(t, u, u, w)).sum();
+            k[t * n + w] = h_eff[t * n + w] - 0.5 * sum;
+        }
+    }
+    let element = |a: u32, b: u32| {
+        (a != u32::MAX && b != u32::MAX)
+            .then(|| space.element(a as usize, b as usize))
+            .flatten()
+    };
+    let mut sigma: Vec<f64> = c.iter().map(|x| e_core * x).collect();
+    let mut d = vec![0.0; n * n];
+    let mut g = vec![0.0; n * n];
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            d.fill(0.0);
+            let (a, b) = (ka as u32, kb as u32);
+            for r in alpha.replacements(ka) {
+                if let Some(from) = element(r.target, b) {
+                    d[r.q as usize * n + r.p as usize] += f64::from(r.sign) * c[from];
+                }
+            }
+            for r in beta.replacements(kb) {
+                if let Some(from) = element(a, r.target) {
+                    d[r.q as usize * n + r.p as usize] += f64::from(r.sign) * c[from];
+                }
+            }
+            if d.iter().all(|x| *x == 0.0) {
+                continue;
+            }
+            if let Some(det) = element(a, b) {
+                sigma[det] += k.iter().zip(&d).map(|(x, y)| x * y).sum::<f64>();
+            }
+            g.fill(0.0);
+            for (vw, &dv) in d.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                for (tu, gt) in g.iter_mut().enumerate() {
+                    *gt += 0.5 * eri[tu * n * n + vw] * dv;
+                }
+            }
+            for r in alpha.replacements(ka) {
+                if let Some(to) = element(r.target, b) {
+                    sigma[to] += f64::from(r.sign) * g[r.p as usize * n + r.q as usize];
+                }
+            }
+            for r in beta.replacements(kb) {
+                if let Some(to) = element(a, r.target) {
+                    sigma[to] += f64::from(r.sign) * g[r.p as usize * n + r.q as usize];
+                }
+            }
+        }
+    }
+    sigma
+}
+
+/// diag(H) of the space's determinants, by element: the parent module's
+/// [`host_diagonal`](super::host_diagonal) over every pair of the sets'
+/// strings, each the space holds put at its element.
+pub fn host_diagonal_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    e_core: f64,
+    h_eff: &[f64],
+    eri: &[f64],
+) -> Vec<f64> {
+    let every = super::host_diagonal(alpha, beta, e_core, h_eff, eri);
+    let mut out = vec![f64::NAN; space.dimension()];
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            if let Some(det) = space.element(ka, kb) {
+                out[det] = every[ka * beta.count() + kb];
+            }
+        }
+    }
+    out
+}
+
+/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major: each
+/// `a†_p a_q |K⟩ = s |J⟩` of either spin, K and J both of the space, adds
+/// `s c_J c_K` to `γ_pq`.
+pub fn host_rdm1_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    c: &[f64],
+) -> Vec<f64> {
+    let n = alpha.n_orbitals();
+    let mut gamma = vec![0.0; n * n];
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            let Some(k) = space.element(ka, kb) else {
+                continue;
+            };
+            for r in alpha.replacements(ka) {
+                if r.target == u32::MAX {
+                    continue;
+                }
+                if let Some(j) = space.element(r.target as usize, kb) {
+                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * c[k];
+                }
+            }
+            for r in beta.replacements(kb) {
+                if r.target == u32::MAX {
+                    continue;
+                }
+                if let Some(j) = space.element(ka, r.target as usize) {
+                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * c[k];
+                }
+            }
+        }
+    }
+    gamma
+}

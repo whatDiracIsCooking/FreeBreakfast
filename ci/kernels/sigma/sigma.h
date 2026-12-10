@@ -20,7 +20,15 @@
  * - With symmetric, a vector is over one set for both spins (n_alpha =
  *   n_beta = m) and symmetric under the swap of the two strings, and holds
  *   only the triangle I_a >= I_b, element I_a (I_a + 1) / 2 + I_b, each
- *   off-diagonal element scaled by sqrt(2): m (m + 1) / 2 rows. */
+ *   off-diagonal element scaled by sqrt(2): m (m + 1) / 2 rows.
+ * - Over a restricted space (docs/rasscf.md, "The space"), a vector is the
+ *   concatenation of the allowed class-pair blocks, each alpha-major over its
+ *   two classes' strings, and a launch takes an fb_ci_space: the space its
+ *   rows run over and the one the vector it reads through the links is over.
+ *   A NULL space is the plain layout above, one block of every determinant.
+ *   A link whose target determinant is not in the read space is skipped, and
+ *   so is one the tables place outside it, so no table's contents send a
+ *   read or a write past the dimensions the space names. */
 #pragma once
 
 #include <stdbool.h>
@@ -34,6 +42,40 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/// The tables of a restricted space a launch walks, host memory handed to a
+/// wrapper by address; every array is device memory, a tenant of the alpha
+/// set's copy (fb_ci::strings::DeviceStringSet). A block is an allowed pair of
+/// classes, and a block table, row_pairs or read_pairs, is n_blocks x
+/// 5 int32_t, row-major: the block's first row, its alpha class's first
+/// string and count, its beta class's first string and count, the blocks by
+/// first row. A lookup is n_classes_alpha x n_classes_beta int32_t,
+/// row-major: the block of a class pair, or -1 for a pair the space does not
+/// allow.
+typedef struct fb_ci_space {
+  /// Each alpha string's class, by address; NULL for a set of one class.
+  const uint8_t *alpha_classes;
+  /// Each beta string's class, by address; NULL for a set of one class.
+  const uint8_t *beta_classes;
+  /// The classes of the alpha set, 1 to 256.
+  int32_t n_classes_alpha;
+  /// The classes of the beta set, 1 to 256.
+  int32_t n_classes_beta;
+  /// The block table of the space the launch's rows run over.
+  const int32_t *row_pairs;
+  /// Its blocks, at least one.
+  int32_t n_row_pairs;
+  /// Its dimension, the rows of a vector over it.
+  int32_t row_dimension;
+  /// The block table of the space the vector read through the links is over.
+  const int32_t *read_pairs;
+  /// Its lookup.
+  const int32_t *read_lookup;
+  /// Its blocks, at least one.
+  int32_t n_read_pairs;
+  /// Its dimension.
+  int32_t read_dimension;
+} fb_ci_space;
 
 /// The packed D of rows row_begin to row_begin + rows - 1 of the vector c,
 /// on stream, in doubles: for row K, D_K(pair(v, w)) = (E_vw c)_K + (E_wv c)_K
@@ -50,16 +92,23 @@ extern "C" {
 /// beta_links n_beta beta_per; every pointer is a device pointer, and d
 /// overlaps none of the others.
 ///
+/// With a space, the rows are the space's row_pairs run over (D over the
+/// extended space's rows for the sigma, the space's own for the 1-RDM), c
+/// is over its read space, read_dimension doubles, and symmetric is
+/// refused.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64, an n_alpha or n_beta below 1, a symmetric layout over
-/// n_alpha other than n_beta, a negative alpha_per, beta_per, row_begin or
-/// rows, rows that end past the vector's, or a null pointer; nothing for no
+/// n_alpha other than n_beta or over a space, a space whose counts are out
+/// of their ranges, a negative alpha_per, beta_per, row_begin or rows, rows
+/// that end past the vector's, or a null pointer but space; nothing for no
 /// rows; otherwise the launch's status. Launch errors only: a fault inside
 /// the kernel surfaces at the next synchronization.
 fb_launch_status fb_ci_gather_d(wwr_stream stream, bool symmetric, int32_t n, int32_t n_alpha,
                                 int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
-                                const uint64_t *beta_links, int32_t beta_per, int32_t row_begin,
-                                int32_t rows, bool scale_off_diagonal, const double *c, double *d);
+                                const uint64_t *beta_links, int32_t beta_per,
+                                const fb_ci_space *space, int32_t row_begin, int32_t rows,
+                                bool scale_off_diagonal, const double *c, double *d);
 
 /// sigma = H c from G, on stream, in doubles: for every row I of the vector,
 ///
@@ -75,15 +124,21 @@ fb_launch_status fb_ci_gather_d(wwr_stream stream, bool symmetric, int32_t n, in
 /// The tables are as fb_ci_gather_d's; every pointer is a device pointer,
 /// and sigma overlaps none of the others.
 ///
+/// With a space, the rows are the space's row_pairs run over (the space's),
+/// c and sigma are row_dimension doubles, and g is over the read space (the
+/// extended space's rows): read_dimension x (n_pairs + 1) at leading
+/// dimension read_dimension, G_I itself read at I's row there.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n, an
-/// n_alpha or n_beta, or a layout as fb_ci_gather_d refuses, a negative
-/// alpha_per or beta_per, or a null pointer; otherwise the launch's status.
-/// Launch errors only: a fault inside the kernel surfaces at the next
-/// synchronization.
+/// n_alpha or n_beta, a layout or a space as fb_ci_gather_d refuses, a
+/// negative alpha_per or beta_per, or a null pointer but space; otherwise
+/// the launch's status. Launch errors only: a fault inside the kernel
+/// surfaces at the next synchronization.
 fb_launch_status fb_ci_sigma_from_g(wwr_stream stream, bool symmetric, int32_t n, int32_t n_alpha,
                                     int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
-                                    const uint64_t *beta_links, int32_t beta_per, double e_core,
-                                    const double *c, const double *g, double *sigma);
+                                    const uint64_t *beta_links, int32_t beta_per,
+                                    const fb_ci_space *space, double e_core, const double *c,
+                                    const double *g, double *sigma);
 
 /// diag(H) of the n_alpha n_beta determinants, on stream, in doubles, by
 /// Slater-Condon's rule over each determinant's occupied spin orbitals,
@@ -97,12 +152,17 @@ fb_launch_status fb_ci_sigma_from_g(wwr_stream stream, bool symmetric, int32_t n
 /// each n x n row-major over (i, j). Every pointer is a device pointer, and
 /// diagonal, n_alpha n_beta doubles, overlaps none of the others.
 ///
+/// With a space, the determinants are the rows of its row_pairs, and
+/// diagonal is row_dimension doubles; its read tables are not read.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 64, an n_alpha or n_beta below 1, or a null pointer; otherwise
-/// the launch's status. Launch errors only.
+/// or past 64, an n_alpha or n_beta below 1, a space as fb_ci_gather_d
+/// refuses, or a null pointer but space; otherwise the launch's status.
+/// Launch errors only.
 fb_launch_status fb_ci_diagonal(wwr_stream stream, int32_t n, int32_t n_alpha, int32_t n_beta,
                                 const uint64_t *strings_alpha, const uint64_t *strings_beta,
-                                double e_core, const double *terms, double *diagonal);
+                                const fb_ci_space *space, double e_core, const double *terms,
+                                double *diagonal);
 
 /// gamma, n x n, from its packed sums, on stream, in doubles:
 /// packed(pair(t, u)) is sum_K c_K D_K(pair(t, u)), gamma_tt on the diagonal

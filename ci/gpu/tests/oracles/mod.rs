@@ -13,6 +13,8 @@
 
 use fb_ci::strings::StringSet;
 
+pub mod space;
+
 /// σ = H c, H = E_core + Σ k_tw E_tw + ½ Σ (tu|vw) E_tu E_vw,
 /// `k_tw = h_tw − ½ Σ_u (tu|uw)`: for each determinant K, D_K = (E c)_K
 /// gathered over K's lists, σ_K += Σ k D_K, G_K = ½ (tu|vw) D_K, and

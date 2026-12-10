@@ -1,8 +1,13 @@
 //! The sigma family's launches (`ci/kernels/sigma/sigma.h`): the two
 //! gathers, the diagonal, the 1-RDM's unpacking, and the symmetric layout's
 //! [`pack`] and [`unpack`]. Each kernel skips a link outside its set or the
-//! orbitals, so what a launch trusts is the lengths of the slices it is
-//! handed against the counts it is given, which its contracts check.
+//! orbitals, and over a restricted space a target or a row its tables do not
+//! place, so what a launch trusts is the lengths of the slices it is handed
+//! against the counts it is given, which its contracts check.
+//!
+//! A launch over a restricted space names which of the α copy's two spaces
+//! ([`DeviceStringSet::upload_space`]) its rows and the vector it reads are
+//! over, 0 the space and 1 the extended space; `None` is the plain layout.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -13,7 +18,8 @@ use fb_core_gpu::device::{
 
 use crate::strings::DeviceStringSet;
 use crate::{
-    fb_ci_diagonal, fb_ci_gather_d, fb_ci_pack, fb_ci_sigma_from_g, fb_ci_unpack, fb_ci_unpack_rdm1,
+    fb_ci_diagonal, fb_ci_gather_d, fb_ci_pack, fb_ci_sigma_from_g, fb_ci_space, fb_ci_unpack,
+    fb_ci_unpack_rdm1,
 };
 
 /// The most orbitals a string's `u64` spans, and so a sigma.
@@ -35,26 +41,58 @@ pub(crate) fn rows(symmetric: bool, alpha: &DeviceStringSet, beta: &DeviceString
     }
 }
 
+/// The rows of a vector over `alpha` and `beta` in a launch over space
+/// `over` of `alpha`'s tables (0 the space, 1 the extended space), or
+/// [`rows`] for `None`; `usize::MAX`, which no slice holds, when `alpha`
+/// carries no space's tables.
+pub(crate) fn rows_over(
+    symmetric: bool,
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    over: Option<usize>,
+) -> usize {
+    match over {
+        None => rows(symmetric, alpha, beta),
+        Some(k) => alpha.dimensions().map_or(usize::MAX, |d| d[k]),
+    }
+}
+
+/// The tables of a launch whose rows are over space `rows` of `alpha`'s
+/// and whose vector is over space `read`, or a null pointer's for the
+/// plain layout.
+fn tables(
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    space: Option<(usize, usize)>,
+) -> Option<fb_ci_space> {
+    space.and_then(|(rows, read)| alpha.space(beta, rows, read))
+}
+
 /// A set's links a string: its lists' words over its strings.
 pub(crate) fn per(set: &DeviceStringSet) -> i32 {
     // A list's length is at most 64 · 65, and a set holds a string.
     (set.replacements().len() / set.strings().len().max(1)) as i32
 }
 
-/// `D` of rows `[row_begin, row_begin + rows)` of `c`, packed over the
-/// orbital pairs and added into `d`, `rows × pairs(n)` at leading
-/// dimension `rows` (`fb_ci_gather_d`). Enqueue-only.
+/// `D` of rows `[row_begin, row_begin + rows)` of the rows' space, from
+/// `c` over the read space (`space`, the module's; `None` both the plain
+/// layout), packed over the orbital pairs and added into `d`,
+/// `rows × pairs(n)` at leading dimension `rows` (`fb_ci_gather_d`).
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
-/// of different counts, rows past the vector's); a fault inside the kernel
-/// surfaces at the next sync.
+/// of different counts or over a space, rows past the vector's); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(row_begin.checked_add(row_count)),
     "the rows' end fits a 32-bit index"
 )]
-#[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
+#[requires(
+    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)), c.len()),
+    "c holds the vector"
+)]
 #[requires(le!(row_count * pairs(n), d.len()), "d holds the rows' D")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
@@ -63,6 +101,7 @@ pub(crate) fn gather_d(
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     symmetric: bool,
+    space: Option<(usize, usize)>,
     (row_begin, row_count): (usize, usize),
     scale_off_diagonal: bool,
     c: &impl DeviceSlice<f64>,
@@ -71,12 +110,17 @@ pub(crate) fn gather_d(
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    // SAFETY: `c` holds the vector's rows over the two sets' counts and `d`
-    // the rows' D (the contracts); each table holds its count's lists, and
-    // the kernel skips a link outside its set or the n orbitals, so no
-    // index passes those counts. `d` has no other user until the work
-    // enqueued here finishes (DeviceSliceMut's promise), so it is apart
-    // from what it reads, on the guard's live stream.
+    let tables = tables(alpha, beta, space);
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: `c` holds the vector's rows over the two sets' counts, or
+    // over the read space's dimension, and `d` the rows' D (the
+    // contracts); each table holds its count's lists, and the kernel skips
+    // a link outside its set or the n orbitals, and a row or a target the
+    // space's tables do not place within its dimensions, so no index
+    // passes those counts. `tables` outlives the call, and its arrays are
+    // the two copies' live device memory. `d` has no other user until the
+    // work enqueued here finishes (DeviceSliceMut's promise), so it is
+    // apart from what it reads, on the guard's live stream.
     let launch = || unsafe {
         fb_ci_gather_d(
             gpu.stream().raw(),
@@ -88,6 +132,7 @@ pub(crate) fn gather_d(
             per(alpha),
             links_b.as_ptr(),
             per(beta),
+            at,
             row_begin as i32,
             row_count as i32,
             scale_off_diagonal,
@@ -99,20 +144,26 @@ pub(crate) fn gather_d(
 }
 
 /// σ of every row of `c` from `g`, `rows × (pairs(n) + 1)` at leading
-/// dimension `rows`, into `sigma` (`fb_ci_sigma_from_g`). Enqueue-only.
+/// dimension `rows`, into `sigma` (`fb_ci_sigma_from_g`); over a space
+/// (`space`, the module's) σ's rows are the rows' space's and `g`'s the
+/// read space's. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
-/// of different counts); a fault inside the kernel surfaces at the next
-/// sync.
+/// of different counts or over a space); a fault inside the kernel
+/// surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
-#[requires(fits_i32!(rows(symmetric, alpha, beta)), "the rows fit a 32-bit index")]
 #[requires(
-    le!(rows(symmetric, alpha, beta), c.len()) && le!(rows(symmetric, alpha, beta), sigma.len()),
+    fits_i32!(rows_over(symmetric, alpha, beta, space.map(|s| s.0))),
+    "the rows fit a 32-bit index"
+)]
+#[requires(
+    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.0)), c.len())
+        && le!(rows_over(symmetric, alpha, beta, space.map(|s| s.0)), sigma.len()),
     "c and sigma hold the vector"
 )]
 #[requires(
-    le!(rows(symmetric, alpha, beta) * (pairs(n) + 1), g.len()),
+    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)) * (pairs(n) + 1), g.len()),
     "g holds every row's G"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -122,6 +173,7 @@ pub(crate) fn sigma_from_g(
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     symmetric: bool,
+    space: Option<(usize, usize)>,
     e_core: f64,
     c: &impl DeviceSlice<f64>,
     g: &impl DeviceSlice<f64>,
@@ -130,10 +182,13 @@ pub(crate) fn sigma_from_g(
     let _current = ScopedDevice::new(gpu.physical());
     let sigma = write_address(sigma);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    let tables = tables(alpha, beta, space);
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: `c`, `sigma` and `g` hold the vector's rows over the two
-    // sets' counts (the contracts); the tables and the links are as in
-    // `gather_d`. `sigma` has no other user until the work enqueued here
-    // finishes, so it is apart from what it reads.
+    // sets' counts, or over the spaces' dimensions (the contracts); the
+    // tables and the links are as in `gather_d`. `sigma` has no other user
+    // until the work enqueued here finishes, so it is apart from what it
+    // reads.
     let launch = || unsafe {
         fb_ci_sigma_from_g(
             gpu.stream().raw(),
@@ -145,6 +200,7 @@ pub(crate) fn sigma_from_g(
             per(alpha),
             links_b.as_ptr(),
             per(beta),
+            at,
             e_core,
             c.as_ptr(),
             g.as_ptr(),
@@ -154,20 +210,25 @@ pub(crate) fn sigma_from_g(
     launch_status("fb_ci_sigma_from_g", launch)
 }
 
-/// diag(H) of every determinant over `alpha` and `beta` into `diagonal`,
-/// from `terms`, `n + 2 n²` doubles (`fb_ci_diagonal`). Enqueue-only.
+/// diag(H) of every determinant over `alpha` and `beta`, or of the
+/// space's (`space`, 0 alone), into `diagonal`, from `terms`, `n + 2 n²`
+/// doubles (`fb_ci_diagonal`). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
 /// sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(le!(n + 2 * n * n, terms.len()), "terms holds h_ii, (ii|jj) and (ij|ji)")]
-#[requires(le!(rows(false, alpha, beta), diagonal.len()), "diagonal holds every determinant")]
+#[requires(
+    le!(rows_over(false, alpha, beta, space), diagonal.len()),
+    "diagonal holds every determinant"
+)]
 #[track_caller]
 pub(crate) fn diagonal(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    space: Option<usize>,
     e_core: f64,
     terms: &impl DeviceSlice<f64>,
     diagonal: &mut impl DeviceSliceMut<f64>,
@@ -175,10 +236,14 @@ pub(crate) fn diagonal(
     let _current = ScopedDevice::new(gpu.physical());
     let diagonal = write_address(diagonal);
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
+    let tables = tables(alpha, beta, space.map(|k| (k, k)));
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: `terms` holds n + 2 n² doubles and `diagonal` every
-    // determinant of the two sets' counts, each set's strings its count's
-    // words (the contracts); `diagonal` has no other user until the work
-    // enqueued here finishes, so it is apart from what it reads.
+    // determinant of the two sets' counts, or of the space's dimension,
+    // each set's strings its count's words (the contracts), and the kernel
+    // skips a row the space's tables do not place among them; `diagonal`
+    // has no other user until the work enqueued here finishes, so it is
+    // apart from what it reads.
     let launch = || unsafe {
         fb_ci_diagonal(
             gpu.stream().raw(),
@@ -187,6 +252,7 @@ pub(crate) fn diagonal(
             strings_b.len() as i32,
             strings_a.as_ptr(),
             strings_b.as_ptr(),
+            at,
             e_core,
             terms.as_ptr(),
             diagonal,
