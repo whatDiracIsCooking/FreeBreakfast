@@ -84,6 +84,13 @@
 //!   element's recorded error estimate plus 1e-7 e, its sum over the
 //!   atoms per axis under 1e-7 e; its round trip with the steps'. H₂CO's
 //!   state-specific case checks the same against `h2co_ccpvdz`, slow.
+//! - **The IR intensities of one root** (`docs/casscf_hessian.md`,
+//!   "Intensities"), on the stretched water's run above: an intensity a
+//!   frequency, each within 0.1 km/mol of `casscf_dipole_derivative.json`'s
+//!   `h2o_631g` `harmonic.intensities` (`docs/hessian.md`'s intensities
+//!   bar: the dipole derivative's error and the modes' turn by the
+//!   Hessian's 1e-7), and a loaded step's, formed again from the
+//!   `dipole_derivative` it read, bitwise the writer's.
 //! - **The dipole derivative of a state average's root at distinct fixed
 //!   weights**, on the state averages' runs above: every stack and Λ
 //!   carries the field's three columns last, the coordinates' ahead of
@@ -95,9 +102,10 @@
 //!   Lagrangian's relaxed D, and the dipole derivative against
 //!   `casscf_dipole_derivative.json`'s within twice each element's
 //!   estimate plus 1e-7 e, its sum over the atoms per axis under 1e-7 e,
-//!   the field block the sum of its four terms by name. Root 2 is the
-//!   fast tier's, roots 0 and 1 slow. At equal weights no column of the
-//!   field runs and `hessian.json` writes none.
+//!   the field block the sum of its four terms by name, and an intensity
+//!   a frequency. Root 2 is the fast tier's, roots 0 and 1 slow. At equal
+//!   weights no column of the field runs and `hessian.json` writes no
+//!   dipole derivative and no intensities.
 //! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
 //!   state-specific and both roots of SA-2 (an equal pair), against the
 //!   committed difference of PySCF's gradient within twice its recorded
@@ -432,6 +440,7 @@ fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
             "dipole_derivative".to_owned(),
             hessian.dipole_derivative().to_vec(),
         ),
+        ("intensities".to_owned(), hessian.intensities().to_vec()),
         ("products".to_owned(), products),
         ("residuals".to_owned(), response.residuals().to_vec()),
         ("rho".to_owned(), Vec::from([response.rho()])),
@@ -503,6 +512,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
     let df = plan.output(CasscfDfHessianStep);
     field_matches_its_definitions(plan, &first, (&df, &response));
     dipole_derivative_matches(CASE, 0, hessian.dipole_derivative());
+    intensities_match(CASE, hessian.frequencies(), hessian.intensities());
     drop((response, hessian, df));
     let wrote = hessian_arrays(plan);
     drop(run);
@@ -672,6 +682,26 @@ const DIPOLE_SUM_BAR: f64 = 1e-7;
 /// F^\[F\] against h^F γ, of its largest element: one product, rounding
 /// alone between them.
 const FIELD_FOCK_BAR: f64 = 1e-12;
+
+/// The bar on each IR intensity against the reference's, km/mol
+/// (`docs/hessian.md`'s intensities bar: the dipole derivative's error
+/// and the modes' turn by the Hessian's 1e-7).
+const INTENSITY_BAR: f64 = 0.1;
+
+/// Case `name`'s intensities against `casscf_dipole_derivative.json`'s
+/// `harmonic.intensities`, an intensity a frequency, each within
+/// [`INTENSITY_BAR`].
+fn intensities_match(name: &str, frequencies: &[f64], got: &[f64]) {
+    let case = dipole_case("casscf_dipole_derivative.json", name).expect("the case");
+    let want: Vec<f64> = (case["harmonic"]["intensities"].as_array().unwrap().iter())
+        .map(|i| i.as_f64().unwrap())
+        .collect();
+    assert_eq!(got.len(), frequencies.len(), "an intensity a frequency");
+    assert_eq!(got.len(), want.len(), "{name}: an intensity a mode");
+    let worst = gap(got, &want);
+    println!("{name}: intensities {got:?} km/mol, {worst:.2e} off (bar {INTENSITY_BAR})");
+    assert!(worst <= INTENSITY_BAR, "{name}: intensities {worst:e} off");
+}
 
 /// `file`'s case `name`, `casscf_dipole_derivative.json` or
 /// `casscf_dipole_relaxed.json`, if it holds one.
@@ -1348,9 +1378,15 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
             relaxed_dipole_matches(plan, (name, root), &d);
             dipole_derivative_matches(name, root, hessian.dipole_derivative());
         }
+        assert_eq!(
+            hessian.intensities().len(),
+            hessian.frequencies().len(),
+            "an intensity a frequency"
+        );
     } else {
         assert!(named.is_empty() && response.field().is_empty());
         assert!(hessian.dipole_derivative().is_empty() && hessian.notice().is_some());
+        assert!(hessian.intensities().is_empty(), "no intensities");
     }
     // The control: at three equal weights the total less the eliminated
     // pairs' term misses the difference by construction.

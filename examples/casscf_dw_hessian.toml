@@ -10,7 +10,8 @@
 # casscf.toml's, then hessian.npy (3 n_atom x 3 n_atom, hartree/bohr^2,
 # symmetric, the xyz file's atom order) and hessian.json (with the root, the
 # converged weights, beta, v, its energy, the CASSCF's |g|, the Z-vectors'
-# and the CP columns' records), beside budget.txt and timing.json.
+# and the CP columns' records; no dipole derivative or IR intensities yet,
+# its notice naming #3117), beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals

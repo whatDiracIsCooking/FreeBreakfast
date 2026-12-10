@@ -7,8 +7,10 @@
 # solves its Z-vector first. Writes the SCF's files and casscf.toml's, then
 # hessian.npy (3 n_atom x 3 n_atom, hartree/bohr^2, symmetric, the xyz
 # file's atom order) and hessian.json (with the root, the weights, its
-# energy, the CASSCF's |g|, the Z-vector's and the CP columns' records),
-# beside budget.txt and timing.json.
+# energy, the CASSCF's |g|, the Z-vector's and the CP columns' records, the
+# dipole derivative, 3 n_atom rows of three in e, and each mode's IR
+# intensity in km/mol: at distinct weights; a pair of equal weights writes
+# neither yet, #3301), beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals

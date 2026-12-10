@@ -3,9 +3,10 @@
 # orbitals, over the DF-RHF's own fit in cc-pVDZ-JKFIT, and its harmonic
 # frequencies. Writes the SCF's files and casscf.toml's, then hessian.npy
 # (3 n_atom x 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom
-# order) and hessian.json (with the root's energy, the CASSCF's |g| and the
-# CP columns' record, the Hessian first order in both), beside budget.txt
-# and timing.json.
+# order) and hessian.json (with the root's energy, the CASSCF's |g|, the
+# CP columns' record, the Hessian first order in both, the dipole
+# derivative, 3 n_atom rows of three in e, and each mode's IR intensity in
+# km/mol), beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
