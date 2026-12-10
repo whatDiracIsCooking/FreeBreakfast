@@ -13,6 +13,9 @@
 //!   `casscf_response`, budgets, and so does a dynamically weighted one,
 //!   every root's stacks resident, whose one root's stacks past the host
 //!   cap are refused naming the walk a root at a time.
+//! - A state average of decapentaene's CAS(6,6) walks runs narrower than
+//!   its atoms, `sa_terms`' scratch within `[eri] mem_per_gpu`, and its
+//!   plan's device total within a 10 GB card's cap.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
 //!   state average `casscf_response` too, at distinct weights, at two
@@ -53,9 +56,20 @@ fn dry_capped(casscf: &str, mib: u64) -> Result<Plan<MainBus>> {
 
 /// [`dry`] at the host cap `mib` MiB, unset the default.
 fn dry_at(eri: &str, casscf: &str, mib: Option<u64>) -> Result<Plan<MainBus>> {
+    dry_of(("h2o.xyz", "ncas = 4\nnelecas = 4\n"), eri, casscf, mib)
+}
+
+/// [`dry_at`] of the molecule `xyz` and the active space `space`,
+/// `[casscf]`'s keys before `casscf`.
+fn dry_of(
+    (xyz, space): (&str, &str),
+    eri: &str,
+    casscf: &str,
+    mib: Option<u64>,
+) -> Result<Plan<MainBus>> {
     let text = format!(
-        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}[casscf]\nncas = 4\nnelecas = 4\n{casscf}"
+        "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}[casscf]\n{space}{casscf}"
     );
     let mut config = Config::parse(&text, &common::geometry(""))?;
     config.output = None;
@@ -149,6 +163,31 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
             && text.contains("walked a root at a time"),
         "{text}"
     );
+}
+
+/// A state average's run of atoms is the widest whose scratch, every
+/// buffer the run carves a coordinate at a time with `sa_terms`' `3 s
+/// n_aux n_mo²` among it, is within `[eri] mem_per_gpu`, not the
+/// derivative J/K's alone: all-trans decapentaene C₁₀H₁₂ (22 atoms, 200
+/// AOs, 976 aux functions), CAS(6,6) at (0.7, 0.3), whose every-atom run
+/// held 19.2 GiB of it (#3452), walks narrower runs, and the plan's
+/// device total is within the RTX 3080's default cap, 4.86 GiB.
+#[test]
+fn a_state_averages_run_of_atoms_fits_its_scratch() {
+    let space = "ncas = 6\nnelecas = 6\nactive = [33, 34, 35, 36, 37, 42]\n";
+    let plan = dry_of(
+        ("decapentaene.xyz", space),
+        "",
+        "nroots = 2\nweights = [0.7, 0.3]\n",
+        None,
+    )
+    .expect("the state average budgets");
+    let n_atom = plan.bus().shared().dims.n_atom;
+    let atoms = plan.output(CasscfDfHessianStep).atoms();
+    let device = plan.bus().ledger().device_total(0);
+    println!("runs of {atoms} of {n_atom} atoms; gpu0's device total {device} bytes");
+    assert!(atoms < n_atom, "runs of {atoms} of {n_atom} atoms");
+    assert!(device <= 4_976 << 20, "gpu0's device total {device} bytes");
 }
 
 /// Water's CAS(4,4) with `[hessian]`, `[casscf]`'s further keys `casscf`
