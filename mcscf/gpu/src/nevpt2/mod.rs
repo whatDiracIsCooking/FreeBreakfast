@@ -22,6 +22,9 @@
 //!   class walks read built from the integrals in the MO basis of the
 //!   orbitals and the CI vector, ε rebuilt from them, a frozen core split
 //!   by reader, and SC's energy over them, for the gradient.
+//! - **The QD functional E\[W\]** ([`qd_adjoint`]): every pair's inputs
+//!   over a state average's roots, ε the state-averaged Fock's diagonal,
+//!   and E\[W\]'s adjoint around either QD walk backwards, for the gradient.
 //! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every
 //!   class over n states' pair inputs, the diagonal SC's own classes and
 //!   each transition entry's norms walked as SC's.
@@ -47,6 +50,7 @@ pub mod intermediates;
 pub mod pc;
 pub mod pc_adjoint;
 pub mod qd;
+pub mod qd_adjoint;
 pub mod sc;
 pub mod sc_adjoint;
 pub mod tangent;

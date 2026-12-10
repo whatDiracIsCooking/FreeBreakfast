@@ -752,7 +752,7 @@ impl Others<'_, '_> {
 
 /// `values` up into `dst` through the host end.
 #[track_caller]
-fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     dst: &mut impl DeviceSliceMut<f64>,
@@ -1078,7 +1078,7 @@ pub fn sc_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// The run `read` of `runs` to read and the run `write` to add onto, two
 /// different runs.
-fn read_write<'r, 'a>(
+pub(super) fn read_write<'r, 'a>(
     runs: &'r mut [PartMut<'a, f64>],
     read: Field,
     write: Field,
@@ -1098,7 +1098,7 @@ fn read_write<'r, 'a>(
 }
 
 /// The whole of `run`, reborrowed.
-fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
+pub(super) fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
     let len = run.len();
     part_mut(run, 0, len)
 }
@@ -1106,7 +1106,7 @@ fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
 /// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
 /// `copy`'s head: exactly symmetric, each pair the same two products
 /// summed.
-fn symmetrize(
+pub(super) fn symmetrize(
     gpu: &GpuResources,
     x: &mut impl DeviceSliceMut<f64>,
     (n, rest): (usize, usize),
