@@ -18,7 +18,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde::Deserialize;
 
 use super::TERMS;
@@ -204,9 +204,9 @@ impl Step<MainBus> for CasscfGradientStep {
         })
     }
 
-    /// Inside the host pool `fb-integrals-host`'s kinetic and potential
-    /// gradients at D, the overlap's at W and `Σ W_PQ d(P|Q)/dR`; then
-    /// each term and their sum.
+    /// Inside the host pool `fb_integrals_host::df_gradient`'s
+    /// one-electron terms at D and W and its two-electron term at the
+    /// pass's W; then its sum of the five terms.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -221,44 +221,24 @@ impl Step<MainBus> for CasscfGradientStep {
         let aux = aux_basis::<Self>(shared)?;
         let casscf = view.read(CasscfStep);
         let pass = view.read(CasscfDfGradientStep);
-        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-        let basis = &shared.basis;
+        let (basis, molecule) = (&shared.basis, &shared.molecule);
         let stage = scope!("one-electron terms");
-        let (kinetic, potential, overlap, metric) = shared.host_pool().install(|| {
-            (
-                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, pass.d()),
-                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
-                    basis,
-                    &charges,
-                    pass.d(),
-                ),
-                fb_integrals_host::s_overlap_gradient::overlap_gradient(
-                    basis,
-                    pass.energy_weighted(),
-                ),
-                metric_gradient(aux, pass.w()),
-            )
-        });
+        let ([kinetic, potential, overlap, nuclear], two_electron) =
+            shared.host_pool().install(|| {
+                (
+                    one_electron_terms(basis, molecule, pass.d(), pass.energy_weighted()),
+                    two_electron_term(aux, None, pass.three_center(), pass.w()),
+                )
+            });
         drop(stage);
-        let nuclear = fb_basis::molecule::nuclear_repulsion_gradient(&shared.molecule);
-        let term = |t: usize, i: usize| match t {
-            0 => kinetic[i],
-            1 => potential[i],
-            2 => -overlap[i],
-            3 => pass.three_center()[i] + metric[i],
-            _ => nuclear[i],
-        };
-        let len = out.total.len();
-        for i in 0..len {
-            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
-        }
-        if let Some(terms) = out.terms.as_mut() {
-            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
-                for (i, x) in row.iter_mut().enumerate() {
-                    *x = term(t, i);
-                }
-            }
-        }
+        let terms = [
+            Some(kinetic.as_slice()),
+            Some(&potential),
+            Some(&overlap),
+            Some(&two_electron),
+            Some(&nuclear),
+        ];
+        sum(&terms, &mut out.total, out.terms.as_deref_mut());
         out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         if let Some(nevpt2) = view.read_optional(Nevpt2ResponseStep) {
             let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report();

@@ -327,7 +327,7 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
 | `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported | #3175, #3178 |
 | `ccsd_response` | `G(D^x)` by one `build_jk`; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over Dz; Γ3z, D_rel, Γ3_rel and W | z, D_rel, Γ3_rel, W; the true residual, the sweeps | #3179 |
 | `ccsd_df_gradient` | The partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180 |
-| `ccsd_gradient` | A host step: the one-electron terms at `D_rel,AO` and `W_AO`, `Σ W_PQ d(P\|Q)`, dV_nn, the sum | The gradient, its terms | #3180 |
+| `ccsd_gradient` | A host step: the one-electron terms at `D_rel,AO` and `W_AO`, `Σ W_PQ d(P\|Q)`, dV_nn, the sum, by `fb_integrals_host::df_gradient` | The gradient, its terms | #3180 |
 
 `one_electron_gradient` and `df_gradient` do not run in this chain. The
 references, generated and committed, are #3172's; the timings #3181's.
