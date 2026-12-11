@@ -61,8 +61,9 @@ edges"). The gradient adds:
 - **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
 - **`lagrangian`** (#3326, #3507, #3508, #3329, #3532, #3533, #3331): the Lagrangians, their
   Z-vectors and the symmetry gate, at fixed and dynamic weights.
-- **`nac`** (#3317, #3332, #3336): the PT2 transition density and the
-  coupling's three functionals.
+- **`nac`** (#3317, #3332, #3569, #3570, #3336): the PT2 transition
+  density and the coupling's three functionals, h_PQ (#3332), d^CAS and
+  d^PT2 (#3569).
 
 What it reads of other crates and modules: `fb_ci::rdm`'s adjoints of
 `rdm3` (#3311) and `trans_rdm3` (#3313); `fb_mcscf::zvector`'s block
@@ -706,7 +707,9 @@ coupling, with the peak device memory against each footprint: filled by
 | The QD Lagrangian's stationarity | #3533 |
 | A QD state's gradient through the steps | #3330 |
 | Dynamic weights in the QD Lagrangian | #3331 |
-| The QD coupling's functionals | #3332 |
+| The QD coupling's numerator h_PQ | #3332 |
+| The QD coupling's d^CAS and d^PT2, and the combination's solve | #3569 |
+| The coupling pieces' antisymmetry through the derivative pass | #3570 |
 | The dynamically weighted gradient through the steps | #3333 |
 | `[nevpt2]` with `[nac]` | #3334 |
 | Open shells: the gradients | #3335 |

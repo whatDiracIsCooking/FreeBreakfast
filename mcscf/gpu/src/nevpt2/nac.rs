@@ -69,23 +69,62 @@
 //! | `weighted_rdms` | the private ρ^M, a state's dm1, dm2 and dm2_h |
 //! | `sc_blocks`, `pc_blocks`, `assemble` | the private walks and the host finish |
 //! | `sc_pt2_transition_density_footprint`, `pc_pt2_transition_density_footprint` | [`sc_scratch`], [`pc_scratch`], the density's own beside the kets' walks |
+//!
+//! # The interstate coupling h_PQ
+//!
+//! The coupling's numerator between QD states P and Q, bra P and ket Q
+//! (`docs/nevpt2_gradient.md`, "The coupling"; `nevpt2.tex`, "The
+//! derivative coupling"; the C++ gradient README's "The interstate
+//! coupling h_PQ"), R H_eff's eigenvectors over the CASSCF roots:
+//!
+//! ```text
+//! h_PQ = R_Pᵀ (∇H_eff) R_Q = G(W^PQ)      W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ),  tr W^PQ = 0
+//! T^PQ = ½ (R_P R_Qᵀ − R_Q R_Pᵀ)
+//! ```
+//!
+//! [`pair`] builds W^PQ and T^PQ on the host, with the gap and the
+//! refusals; [`numerator`] is h_PQ's Lagrangian, the W form
+//! ([`Tenants::qd_lagrangian`]) at W^PQ, the core off (ω = 0), its
+//! Z-vector at `fb_mcscf::nac::tolerance` of the gap. Its multipliers, its
+//! extra adjoint (h̄, Λ, X) and ζ's pair coefficients are what the
+//! derivative pass takes for h_PQ; d^NEV = h_PQ / (E_Q − E_P). T^PQ is
+//! d^CAS's and D^PT2's (#3569). At P = Q W^PQ is the state's u_P u_Pᵀ bit
+//! for bit (½ (x + x) = x), so a state's Lagrangian and a coupling's are
+//! one code path. h_PQ carries R_P's sign times R_Q's, so a consumer
+//! pairing it with T^PQ takes both from one [`Pair`]; W^PQ is symmetric in
+//! P and Q element by element, so h_QP = h_PQ.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `qd_sc_coupling`, `qd_pc_coupling` without the fold | [`numerator`], the walk the caller's (SC's or PC's QD walk at W^PQ) |
+//! | `qd_nac`'s `pair_t`, W^PQ in the state form's step 1, the pair's gap refusal | [`pair`] |
+//! | `QdScGradient`'s `heff_gap`, `max_zeta` | [`Pair::heff_gap`], [`Numerator::max_zeta`] |
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::eq;
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le, lt};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
+use fb_core_gpu::flow::Held;
+use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
 use super::integrals::{Counts, MoBlocks, slab};
 use super::intermediates::{einsum, einsum_scratch};
+use super::lagrangian::{QdLagrangian, Tenants, state};
 use super::pc;
 use super::qd::states;
+use super::qd_adjoint::{Handoff, QdBuilt};
 use super::sc::{self, Batch, Class, EnergyInputs, Plan, fit, slab_dims};
+use super::sc_adjoint::EnergyBars;
+use crate::relaxed_hessian::RelaxedHessian;
 
 /// How far T may be from antisymmetric, of its largest element: the C++'s
 /// `kPt2AntisymmetryTol`, and `fb_mcscf::nac`'s.
@@ -921,4 +960,240 @@ fn pc_term<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )?;
     }
     Ok(())
+}
+
+/// Below this H_eff gap a coupling divided by it is refused without
+/// `mult_ediff` (`docs/nevpt2_gradient.md`, "The coupling").
+const HEFF_GAP: f64 = 1e-10;
+
+/// QD states P and Q's coupling matrices over the roots, from H_eff (the
+/// module's "The interstate coupling h_PQ"): [`pair`]'s.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pair {
+    /// (P, Q), bra and ket.
+    pub states: (usize, usize),
+    /// W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ), `n²`, `W_MN` at `M + n N`: of trace
+    /// 0 at P ≠ Q, u_P u_Pᵀ at P = Q.
+    pub w: Vec<f64>,
+    /// T^PQ = ½ (R_P R_Qᵀ − R_Q R_Pᵀ), in W's layout, exactly
+    /// antisymmetric: `fb_mcscf::nac`'s T.
+    pub t: Vec<f64>,
+    /// E_Q − E_P, H_eff's eigenvalues: d^NEV's divisor.
+    pub ediff: f64,
+    /// |E_Q − E_P|, `nac.json`'s `heff_gap`.
+    pub heff_gap: f64,
+}
+
+impl Pair {
+    /// h_PQ's Z-vector tolerance at `[casscf] response_tolerance`:
+    /// `fb_mcscf::nac::tolerance` of the gap, h_PQ divided by it after the
+    /// solve; at P = Q, a state's, `response_tolerance` itself.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::nac::pair;
+    ///
+    /// let r = [1.0, 0.0, 0.0, 1.0];
+    /// assert_eq!(pair(&[-1.0, -0.75], &r, (0, 1), false).unwrap().tolerance(1e-10), 0.25e-10);
+    /// assert_eq!(pair(&[-1.0, -0.75], &r, (1, 1), false).unwrap().tolerance(1e-10), 1e-10);
+    /// ```
+    #[must_use]
+    pub fn tolerance(&self, response_tolerance: f64) -> f64 {
+        if self.states.0 == self.states.1 {
+            response_tolerance
+        } else {
+            crate::nac::tolerance(response_tolerance, self.ediff)
+        }
+    }
+}
+
+/// QD states `p` and `q`'s [`Pair`] from H_eff's `eigenvalues` and
+/// `eigenvectors` R (column k at `k n`, as `nevpt2::state`'s
+/// quasi-degenerate step leaves them), `mult_ediff` the coupling's
+/// `[nac] mult_ediff`. W^PQ and T^PQ are each element's two products, so
+/// at P = Q W^PQ is [`state`]'s W bit for bit and T^PQ zero.
+///
+/// ```
+/// use fb_mcscf::nevpt2::lagrangian::state;
+/// use fb_mcscf::nevpt2::nac::pair;
+///
+/// let (s, c) = (0.6_f64, 0.8_f64);
+/// let (e, r) = ([-1.0, -0.5], [c, s, -s, c]);
+/// let one = pair(&e, &r, (0, 1), false).unwrap();
+/// assert_eq!(one.w[0] + one.w[3], 0.0); // tr W^PQ = R_Pᵀ R_Q = 0
+/// assert_eq!((one.t[2], one.t[1]), (0.5, -0.5));
+/// assert_eq!(one.ediff, 0.5);
+/// assert_eq!(pair(&e, &r, (1, 1), false).unwrap().w, state(&e, &r, 1).unwrap().0);
+/// assert!(pair(&[-1.0, -1.0 + 1e-11], &r, (0, 1), false).is_err());
+/// ```
+///
+/// # Errors
+/// `Unsupported` naming both states and `mult_ediff` for P ≠ Q under
+/// 1e-10 hartree apart without it; [`state`]'s for P and for Q,
+/// `Numerical` naming both states for one within 1e-8 hartree of another
+/// (R_P has no derivative there), or an eigenvalue not finite.
+#[debug_requires(
+    le!(1, eigenvalues.len()) && lt!(p, eigenvalues.len()) && lt!(q, eigenvalues.len()),
+    "a state, and P and Q among them"
+)]
+#[debug_requires(
+    eq!(eigenvectors.len(), eigenvalues.len() * eigenvalues.len()),
+    "an eigenvector a state"
+)]
+pub fn pair(
+    eigenvalues: &[f64],
+    eigenvectors: &[f64],
+    (p, q): (usize, usize),
+    mult_ediff: bool,
+) -> Result<Pair> {
+    let n = eigenvalues.len();
+    let ediff = eigenvalues[q] - eigenvalues[p];
+    let heff_gap = ediff.abs();
+    if p != q && !mult_ediff && (heff_gap.is_nan() || heff_gap < HEFF_GAP) {
+        return Err(Error::unsupported(format!(
+            "nevpt2 coupling: QD states {p} and {q} are {heff_gap:.3e} hartree apart, under \
+             {HEFF_GAP:e}: h_PQ / (E_Q − E_P) is not taken there without [nac] mult_ediff"
+        )));
+    }
+    state(eigenvalues, eigenvectors, p)?;
+    state(eigenvalues, eigenvectors, q)?;
+    let (up, uq) = (
+        &eigenvectors[p * n..(p + 1) * n],
+        &eigenvectors[q * n..(q + 1) * n],
+    );
+    // Element (r, s) at r + n s: its two products, so W^PP is u_P u_Pᵀ.
+    let products = |at: usize| {
+        let (r, s) = (at % n, at / n);
+        (up[r] * uq[s], uq[r] * up[s])
+    };
+    let w = (0..n * n)
+        .map(|at| {
+            let (pq, qp) = products(at);
+            0.5 * (pq + qp)
+        })
+        .collect();
+    let t = (0..n * n)
+        .map(|at| {
+            let (pq, qp) = products(at);
+            0.5 * (pq - qp)
+        })
+        .collect();
+    Ok(Pair {
+        states: (p, q),
+        w,
+        t,
+        ediff,
+        heff_gap,
+    })
+}
+
+/// What [`numerator`] returns beside the sums and multipliers it leaves.
+#[derive(Clone, Debug)]
+pub struct Numerator<T> {
+    /// The W form's at W^PQ.
+    pub lagrangian: QdLagrangian<T>,
+    /// max |ζ_sr|, `nac.json`'s `max_zeta`.
+    pub max_zeta: f64,
+}
+
+/// h_PQ's Lagrangian (the module's "The interstate coupling h_PQ"):
+/// [`Tenants::qd_lagrangian`] at `pair`'s W^PQ and at its
+/// [`Pair::tolerance`] of `response_tolerance`, every other argument as
+/// that takes it, the QD walk `walk` the caller's at W^PQ. Its sums,
+/// multipliers and ζ are h_PQ's as the derivative pass takes them; at
+/// P = Q a state's.
+///
+/// # Errors
+/// [`Tenants::qd_lagrangian`]'s.
+///
+/// # Panics
+/// [`Tenants::qd_lagrangian`]'s.
+#[debug_requires(eq!(pair.w.len(), weights.len() * weights.len()), "W^PQ is over the roots")]
+#[debug_requires(response_tolerance > 0.0, "a positive tolerance")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "qd_lagrangian's, the pair in W's place"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub fn numerator<'a, T>(
+    tenants: &mut Tenants<'a>,
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    roots: (
+        (
+            &fb_ci::strings::DeviceStringSet<'_>,
+            &fb_ci::strings::DeviceStringSet<'_>,
+        ),
+        Part<'_, f64>,
+    ),
+    (weights, energies, pair): (&[f64], &[f64], &Pair),
+    walk: impl FnOnce(
+        &GpuResources,
+        &QdBuilt<'_>,
+        &mut [EnergyBars<'_>],
+        (&mut PartMut<'_, f64>, usize),
+        &mut Handoff<'_>,
+        &mut Option<PinnedScratch<'a, f64>>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<T>,
+    (relaxed, diagonal, response_tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    sums: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    (inactive, z_o, z_c, theta, zeta): (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+) -> Result<Numerator<T>> {
+    let lagrangian = tenants.qd_lagrangian(
+        manager,
+        (dims, basis),
+        held,
+        point,
+        roots,
+        (weights, energies, &pair.w),
+        walk,
+        (relaxed, diagonal, pair.tolerance(response_tolerance)),
+        sums,
+        (inactive, z_o, z_c, theta, &mut *zeta),
+    )?;
+    let max_zeta = zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs()));
+    Ok(Numerator {
+        lagrangian,
+        max_zeta,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::pair;
+
+    /// The coupling's two refusals (`docs/nevpt2_gradient.md`, "The
+    /// coupling", its rules row's check): P ≠ Q under 1e-10 hartree apart is
+    /// `Unsupported` naming both and `mult_ediff` without it; with it, or
+    /// P or Q within 1e-8 of any state, `Numerical` naming the two states.
+    #[test]
+    fn a_degenerate_coupling_is_refused_unsupported_or_numerical() {
+        let r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), false).expect_err("gap 5e-11");
+        assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
+        assert!(
+            e.to_string().contains("QD states 0 and 1") && e.to_string().contains("mult_ediff"),
+            "{e}"
+        );
+        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), true).expect_err("mult_ediff");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("states 0 and 1"), "{e}");
+        // P and Q apart, but Q within 1e-8 of a third state.
+        let e = pair(&[-1.0, -0.5, -0.5 + 5e-9], &r, (0, 1), false).expect_err("Q near 2");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("states 1 and 2"), "{e}");
+        assert!(pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).is_ok());
+    }
 }
