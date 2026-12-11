@@ -290,7 +290,7 @@
   "h": 0.0625,
   "provenance": {
     "card": "NVIDIA RTX A6000",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_tangent_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_tangent_device::writes_the_difference_references --test-threads=1",
     "revision": "7c83e380dd77-dirty"
   },
   "seed": 3344

@@ -8,7 +8,7 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-mod common;
+use crate::common;
 
 use common::{device, gpu0, host, ledger, uniform};
 use fb_core_gpu::device::fast_tests;

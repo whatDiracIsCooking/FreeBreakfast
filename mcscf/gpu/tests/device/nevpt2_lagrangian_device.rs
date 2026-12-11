@@ -49,7 +49,7 @@ use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::{self, EnergyBars};
 use fb_mcscf::nevpt2::{pc, zc};
 
-mod common;
+use crate::common;
 
 use common::water::{self, Cas, EriS, Point, Run, Shared, TOLERANCE};
 

@@ -49,7 +49,7 @@ use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, Resident
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// The pieces against the fixture, relative to each one's largest element.

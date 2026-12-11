@@ -71,7 +71,7 @@ use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{self, Solved, response_tolerance_for};
 use fb_recipes::davidson::{ascending, jacobi};
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// The Z-vector's tolerance on its true residual, the default.

@@ -33,7 +33,7 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

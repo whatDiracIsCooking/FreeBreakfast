@@ -10,6 +10,11 @@
     dead_code,
     reason = "each crate's test binary reads its own part of the centres' terms"
 )]
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own probe and host arrays; it reads its results back, the harness waits"
+)]
 
 use fb_basis::BasisSet;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};

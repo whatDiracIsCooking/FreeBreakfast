@@ -8,7 +8,7 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

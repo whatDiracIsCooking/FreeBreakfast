@@ -11,6 +11,11 @@
     dead_code,
     reason = "each test binary uses its own part of the shared helpers"
 )]
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
 
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Sigma, SigmaSpans};

@@ -74,7 +74,7 @@ use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_recipes::davidson::jacobi;
 
-mod common;
+use crate::common;
 use common::{fd, pyscf_rows};
 
 /// The test file, whose references are `tests/data/adjoint_xy_device_fd.json`.
