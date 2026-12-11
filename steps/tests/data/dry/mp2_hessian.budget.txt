@@ -1,0 +1,73 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.96 MiB     1.37 MiB          0 B
+guess                      4.50 KiB            -            -
+hessian_response                  -            -   246.45 KiB
+hessian_shell                     -            -   382.48 KiB
+metric                   105.12 KiB            -            -
+mo_store                          -            -   305.86 KiB
+mp2                               -            -        256 B
+mp2_density                       -            -    75.02 KiB
+mp2_df_gradient                   -            -   679.76 KiB
+mp2_df_hessian                    -            -     5.70 KiB
+mp2_gradient                      -            -         72 B
+mp2_hessian                       -            -     7.45 KiB
+mp2_hessian_amplitudes            -            -     1.83 MiB
+mp2_hessian_response              -            -   637.45 KiB
+mp2_lagrangian                    -            -    87.44 KiB
+mp2_pairs                         -            -    68.88 KiB
+mp2_response                      -            -    18.74 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              3.09 MiB     1.37 MiB     4.30 MiB
+scratch (packed)           3.54 MiB     1.86 MiB            -
+  plain sum                7.42 MiB     3.91 MiB            -
+  lower bound              3.54 MiB     1.86 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    134.92 MiB     3.24 MiB     4.30 MiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 3.54 MiB, plain sum 7.42 MiB, lower bound 3.54 MiB (mp2_hessian_amplitudes)
+  core_hamiltonian         2.50 KiB at offset 405.25 KiB
+  eri                    405.25 KiB at offset 0 B
+  hessian_response       917.50 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                    114.50 KiB at offset 0 B
+  mp2_density            186.50 KiB at offset 0 B
+  mp2_df_gradient        363.25 KiB at offset 0 B
+  mp2_df_hessian         611.75 KiB at offset 0 B
+  mp2_hessian              3.00 KiB at offset 0 B
+  mp2_hessian_amplitudes     3.54 MiB at offset 0 B
+  mp2_hessian_response     1.12 MiB at offset 0 B
+  mp2_lagrangian          18.75 KiB at offset 0 B
+  mp2_response            37.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 53.25 KiB
+  overlap                  2.50 KiB at offset 407.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 1.86 MiB, plain sum 3.91 MiB, lower bound 1.86 MiB (mp2_gradient + mp2_hessian_amplitudes)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     22.00 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  hessian_response       577.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                     69.50 KiB at offset 0 B
+  mp2_density            141.25 KiB at offset 0 B
+  mp2_df_gradient        139.00 KiB at offset 0 B
+  mp2_df_hessian         372.00 KiB at offset 0 B
+  mp2_gradient             4.50 KiB at offset 1.86 MiB
+  mp2_hessian              2.25 KiB at offset 0 B
+  mp2_hessian_amplitudes     1.86 MiB at offset 0 B
+  mp2_hessian_response   651.75 KiB at offset 0 B
+  mp2_lagrangian          14.25 KiB at offset 0 B
+  mp2_response            31.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), mp2: Gpu(0), mp2_density: Gpu(0), mp2_df_gradient: Gpu(0), mp2_df_gradient: Manager(Eri), mp2_df_hessian: Gpu(0), mp2_df_hessian: Manager(Eri), mp2_hessian: Gpu(0), mp2_hessian_amplitudes: Gpu(0), mp2_hessian_amplitudes: Manager(Eri), mp2_hessian_response: Gpu(0), mp2_hessian_response: Manager(Eri), mp2_lagrangian: Gpu(0), mp2_lagrangian: Manager(Eri), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), mp2_response: Gpu(0), mp2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

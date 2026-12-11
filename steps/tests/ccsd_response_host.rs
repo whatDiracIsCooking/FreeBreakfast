@@ -7,7 +7,7 @@
 //!   `ccsd_gradient_host.rs`'s): gpu0's
 //!   device and pinned scratch, and on the heap Γ3_rel, `n_aux n_mo²`.
 //!   The example's budget and report lines are
-//!   `steps/tests/data/dry_budgets.txt`'s and `dry_reports.txt`'s
+//!   `steps/tests/data/dry/ccsd_gradient.budget.txt`'s and `ccsd_gradient.report.txt`'s
 //!   (`examples/ccsd_gradient.toml`).
 //! - `[ccsd_response] tolerance` at 0, below it or not a number,
 //!   `InvalidConfig` at setup naming the key.
@@ -35,7 +35,7 @@ fn dry(text: &str) -> Result<Run> {
 }
 
 /// Water's chain plans to `ccsd_response` and budgets dry: gpu0's device
-/// and pinned scratch (the locks are `dry_budgets.txt`'s line), and
+/// and pinned scratch (the locks are `dry/ccsd_gradient.budget.txt`'s line), and
 /// Γ3_rel on the heap.
 #[test]
 fn waters_gradient_plans_to_ccsd_response() {

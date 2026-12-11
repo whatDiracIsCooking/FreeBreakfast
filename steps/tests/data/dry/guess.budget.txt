@@ -1,0 +1,16 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+guess                      4.50 KiB            -     4.50 KiB
+outputs (sum)              4.50 KiB          0 B     4.50 KiB
+scratch (packed)                0 B     4.50 KiB            -
+  plain sum                     0 B     4.50 KiB            -
+  lower bound                   0 B     4.50 KiB            -
+blas workspace           128.00 MiB            -            -
+total                    128.00 MiB     4.50 KiB     4.50 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch pinned 0: packed 4.50 KiB, plain sum 4.50 KiB, lower bound 4.50 KiB (guess)
+  guess                    4.50 KiB at offset 0 B
+locks declared: none

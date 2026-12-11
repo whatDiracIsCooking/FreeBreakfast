@@ -7,8 +7,8 @@
 //!   `ccsd_gradient_host.rs`'s); its
 //!   phases and heap charged from `fb-cc`'s lengths, Γ3 `n_aux n_mo²` and
 //!   the ladder's part `n_aux n_vir²` among them. The example's budget and
-//!   report lines are `steps/tests/data/dry_budgets.txt`'s and
-//!   `dry_reports.txt`'s (`examples/ccsd_gradient.toml`).
+//!   report lines are `steps/tests/data/dry/ccsd_gradient.budget.txt`'s
+//!   and `ccsd_gradient.report.txt`'s (`examples/ccsd_gradient.toml`).
 //! - `[ccsd_density] load = true` over an input without its files,
 //!   `InvalidConfig` at setup naming the table and the record; the
 //!   round trip through them is `ccsd_density_device.rs`'.

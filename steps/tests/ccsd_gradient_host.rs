@@ -8,7 +8,7 @@
 //!   `ccsd_df_gradient` declares the manager's tenants on every GPU and
 //!   the store and its partner, `n_aux n_mo²` each, on the heap. The
 //!   example's budget and report lines are
-//!   `steps/tests/data/dry_budgets.txt`'s and `dry_reports.txt`'s
+//!   `steps/tests/data/dry/ccsd_gradient.budget.txt`'s and `ccsd_gradient.report.txt`'s
 //!   (`examples/ccsd_gradient.toml`).
 //! - `[gradient] load` or `write` beside `[ccsd]`, `InvalidConfig` at the
 //!   table's line naming `[ccsd_gradient]`, whose files they are.

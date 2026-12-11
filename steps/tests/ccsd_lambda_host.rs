@@ -6,8 +6,8 @@
 //! - The plan holds `ccsd_lambda` (the whole chain's plan is
 //!   `ccsd_gradient_host.rs`'s); its
 //!   phases and heap charged from `fb-cc`'s lengths. The examples' budget
-//!   and report lines are `steps/tests/data/dry_budgets.txt`'s and
-//!   `dry_reports.txt`'s (`examples/ccsd_gradient.toml`).
+//!   and report lines are `steps/tests/data/dry/ccsd_gradient.budget.txt`'s
+//!   and `ccsd_gradient.report.txt`'s (`examples/ccsd_gradient.toml`).
 //! - A tolerance that is not a positive finite number and a
 //!   `max_iterations` of 0, `InvalidConfig` naming the key.
 //! - An unknown key, at its line.

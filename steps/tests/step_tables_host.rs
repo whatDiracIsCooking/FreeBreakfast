@@ -452,40 +452,56 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 }
 
 /// Every example's budget table over a dry plan, line for line as before
-/// the keys moved (`steps/tests/data/dry_budgets.txt`, written from main
-/// at c5f04cd1 with each example in its spelling then): the same steps
-/// at the same lengths, the `host:` line, which reads the machine's free
-/// memory, left out. `FB_WRITE_DRY_BUDGETS=1` writes the file instead.
+/// the keys moved (`steps/tests/data/dry/<example>.budget.txt`, one file
+/// an example, written from main at c5f04cd1 with each example in its
+/// spelling then): the same steps at the same lengths, the `host:` line,
+/// which reads the machine's free memory, left out. A budget file no
+/// example writes is stale. `FB_WRITE_DRY_BUDGETS=1` writes the files
+/// instead, and removes the stale ones.
 #[test]
 fn every_examples_dry_budget_is_as_before() {
-    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
-    let mut names: Vec<PathBuf> = std::fs::read_dir(&examples)
+    let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let goldens = crate_dir.join("tests/data/dry");
+    let write = std::env::var_os("FB_WRITE_DRY_BUDGETS").is_some_and(|v| v == "1");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(crate_dir.join("../examples"))
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "toml"))
         .collect();
     names.sort();
-    let mut text = String::new();
+    let mut written = Vec::new();
+    let mut moved = String::new();
     for path in names {
         let mut config = Config::read(&path).unwrap();
         config.output = None;
         let run = fb_steps::run(config, Backing::Dry).unwrap();
-        let name = path.file_name().unwrap().to_string_lossy();
-        text.push_str(&format!("== {name}\n"));
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let golden = format!("{stem}.budget.txt");
+        let mut text = String::new();
         // The host line weighs the plan against the machine's free memory.
         for line in run.table.lines().filter(|l| !l.starts_with("host:")) {
             text.push_str(line);
             text.push('\n');
         }
+        if write {
+            std::fs::write(goldens.join(&golden), &text).unwrap();
+        } else if std::fs::read_to_string(goldens.join(&golden)).ok() != Some(text.clone()) {
+            moved.push_str(&format!("== {golden}\n{text}"));
+        }
+        written.push(golden);
     }
-    let golden =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry_budgets.txt");
-    if std::env::var_os("FB_WRITE_DRY_BUDGETS").is_some_and(|v| v == "1") {
-        std::fs::write(&golden, &text).unwrap();
-        return;
+    for entry in std::fs::read_dir(&goldens).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.ends_with(".budget.txt") && !written.contains(&name) {
+            if write {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                moved.push_str(&format!("== {name} is stale: no example writes it\n"));
+            }
+        }
     }
-    let before = std::fs::read_to_string(&golden).unwrap();
-    assert!(text == before, "the dry budgets moved:\n{text}");
+    assert!(moved.is_empty(), "the dry budgets moved:\n{moved}");
 }
 
 /// The refusal of `tables` over water, planned dry: its kind and message.

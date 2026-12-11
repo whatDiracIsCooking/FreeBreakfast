@@ -1,0 +1,12 @@
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+ccsd: 1 frozen, 4 active occupied and 19 virtual orbitals; dress batches of 116 aux rows, ladder blocks of 4 virtuals (B_vv held), residual blocks of 4 occupied (B_vv held)
+ccsd: E_corr(MP2) = 0.000000000000, E_corr = 0.000000000000 hartree after 0 iterations (|dE| = 0.0e0, |dt| = 0.0e0)
+ccsd: E = 0.000000000000 hartree, E_scf = 0.000000000000; T1 diagnostic 0.000000
+ccsd_lambda: Λ blocks of 4 occupied (B_vv resident), ladder blocks of 4 virtuals, density batches of 116 aux rows
+ccsd_lambda: |l1| = 0.000000000000, |l2| = 0.000000000000 after 0 iterations (max |dl| = 0.0e0, |dl| = 0.0e0)
+ccsd_density: dress batches of 116 aux rows, ladder rows of 4 virtuals (B_vv resident), density batches of 116 aux rows
+ccsd_density: tr D = 0.000000000000, E_el = 0.000000000000 hartree; identity 0.0e0 Eh, max |F^g - F^gT| = 0.0e0 (occupied), 0.0e0 (virtual)
+ccsd_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
+ccsd_df_gradient: aux batches of at most 0 of 116 rows, fused
+ccsd_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
