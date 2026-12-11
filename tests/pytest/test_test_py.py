@@ -858,21 +858,27 @@ def test_tier4_skips_without_cargo(
 # The commit hook's checks: each a seconds-long mirror of CI's `lint` job, or a
 # check CI does not run (whitespace and the file-shape hooks), never a build.
 # docs/testing.md "Gates" names them.
+# Each commit hook, and what CI's `lint` job runs as its one enforcing home.
 _COMMIT_HOOKS = {
-    "ruff-check": "mirror",
-    "format": "mirror",
-    "cmake-lint": "mirror",
-    "cargo-fmt": "mirror",
-    "int-types": "mirror",
-    "shared-mem": "mirror",
-    "ceil-div": "mirror",
-    "trailing-whitespace": "commit",
-    "end-of-file-fixer": "commit",
-    "check-yaml": "commit",
-    "check-toml": "commit",
-    "check-merge-conflict": "commit",
-    "check-added-large-files": "commit",
+    "ruff-check": "ruff check",
+    "format": "format.sh --check",
+    "cmake-lint": "cmake-lint",
+    "cargo-fmt": "devtools/test.py cargo-lint\n",
+    "int-types": "check-int-types",
+    "shared-mem": "check-shared-mem",
+    "ceil-div": "check-ceil-div",
 }
+# pre-commit's own file-shape hooks: their manifest names their stages, so
+# each is pinned to the commit by hand, and `lint` runs each by its id over
+# every tracked file.
+_FILE_SHAPE_HOOKS = (
+    "trailing-whitespace",
+    "end-of-file-fixer",
+    "check-yaml",
+    "check-toml",
+    "check-merge-conflict",
+    "check-added-large-files",
+)
 
 
 def _hooks() -> list[tuple[str, str]]:
@@ -888,31 +894,59 @@ def _ci_job(name: str) -> str:
 
 
 def test_the_commit_hook_holds_only_mirrors() -> None:
-    """Every commit-time hook is a mirror of a CI check or a file-shape
-    check; the one push-time hook is test.py push. Clippy and every other
-    build left the commit hook: CI's cargo-lint and tier 4 hold it."""
+    """Every commit-time hook is a mirror of a check CI's `lint` job runs
+    over the tree, the file-shape hooks among them (#3617); the one
+    push-time hook is test.py push. Clippy and every other build left the
+    commit hook: CI's cargo-lint holds it."""
     hooks = _hooks()
     # A hook without `stages:` would otherwise run at push too.
     config = (_ROOT / ".pre-commit-config.yaml").read_text()
     assert "\ndefault_stages: [pre-commit]\n" in config
     # A hook whose manifest names its own stages is pinned by hand.
     for hook, block in hooks:
-        if _COMMIT_HOOKS.get(hook) == "commit":
+        if hook in _FILE_SHAPE_HOOKS:
             assert "        stages: [pre-commit]\n" in block, hook
     stage = "\n        stages: [pre-push]"
     commit = [(h, b) for h, b in hooks if stage not in b]
     push = [h for h, b in hooks if stage in b]
-    assert sorted(h for h, _ in commit) == sorted(_COMMIT_HOOKS)
+    assert sorted(h for h, _ in commit) == sorted([*_COMMIT_HOOKS, *_FILE_SHAPE_HOOKS])
     assert push == ["test-push"]
     entries = {h: b for h, b in commit}
     assert "entry: devtools/test.py cargo-lint --fmt-only" in entries["cargo-fmt"]
     lint = _ci_job("lint")
-    for check in ("ruff check", "format.sh --check", "cmake-lint", "check-int-types"):
-        assert check in lint, check
-    assert "devtools/test.py cargo-lint\n" in lint
+    for hook, check in _COMMIT_HOOKS.items():
+        assert check in lint, hook
     # The table that names the mirrors lists the commit hook's.
     gates_md = (_ROOT / "docs" / "testing.md").read_text().split("\n## Gates\n")[1]
     assert "`cargo-lint --fmt-only`" in gates_md.split("\n## ")[0]
+
+
+def test_ci_lint_runs_the_file_shape_hooks_over_every_file() -> None:
+    """The file-shape hooks' one enforcing home is CI's `lint` (#3617):
+    each by its id over every tracked file, a failure of any failing the
+    step after all have run; the large-file hook checks every file it is
+    given, not only those git sees as added, or over a tree with nothing
+    staged it would check nothing."""
+    step = _ci_job("lint").split("name: file shape\n", 1)[1].split("\n      - ", 1)[0]
+    for hook in _FILE_SHAPE_HOOKS:
+        assert hook in step, hook
+    assert 'uv run pre-commit run "$hook" --all-files' in step
+    assert 'exit "${status:-0}"' in step
+    large = dict(_hooks())["check-added-large-files"]
+    assert "args: [--maxkb=3072, --enforce-all]" in large
+
+
+def test_ci_runs_the_slow_pytest_tier_by_hand_alone() -> None:
+    """The slow pytest tier's home is the nightly on the box (#3617): CI
+    has no schedule, and its `slow` job runs on a manual dispatch alone."""
+    text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    on = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    keys = [x.strip() for x in on.splitlines() if not x.lstrip().startswith("#")]
+    assert "schedule:" not in keys and not any("cron" in k for k in keys)
+    assert "  workflow_dispatch:" in on
+    slow = text.split("\n  slow:\n", 1)[1]
+    assert "    if: github.event_name == 'workflow_dispatch'\n" in slow
+    assert "run: uv run pytest -m slow" in slow
 
 
 def test_ci_runs_tiers_1_to_3() -> None:
@@ -1821,6 +1855,75 @@ def test_testing_md_the_nightly_names_the_cargo_half() -> None:
     assert "nightly --dry-run`" in night
     assert "`cargo=`" in night
     assert "`cargo-skipped=`" in night
+    assert "`cross-backend=`" in night
+
+
+# --- the nightly's cross-backend compile (#3617) ------------------------------
+
+
+def _cross_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rc: int, lines: list[str]
+) -> tuple[tuple[int, str, dict], list[str], str]:
+    """nightly_cross_backend on the CUDA night with the script stood in for,
+    exiting `rc` having printed `lines`: its result, the command it ran with
+    CROSS_CHECK_BACKEND, and the log."""
+    ran: list[str] = []
+
+    def run_captured(cmd, env, log):
+        ran.extend([*cmd, env["CROSS_CHECK_BACKEND"]])
+        return rc, lines
+
+    monkeypatch.setattr(gates, "run_captured", run_captured)
+    log = tmp_path / "n.log"
+    return (
+        gates.nightly_cross_backend("nightly", "cuda", "6", log),
+        ran,
+        log.read_text(),
+    )
+
+
+def test_the_nightly_compiles_the_other_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (rc, field, case), ran, log = _cross_backend(monkeypatch, tmp_path, 0, ["ok"])
+    assert ran == [str(gates.CROSS_BACKEND), "-j", "6", "HIP"]
+    assert rc == 0 and field == "  cross-backend=HIP:pass"
+    assert case["name"] == "devtools/cross-backend-check.sh::HIP"
+    assert case["binary"] == "devtools/cross-backend-check.sh"
+    assert case["status"] == "pass" and isinstance(case["seconds"], float)
+    assert "nightly: cross-backend HIP: pass" in log
+
+
+def test_a_cross_backend_compile_failure_fails_the_night(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lines = ["FAILED: kernels/x.cu.o", "error: no matching constructor"]
+    (rc, field, case), _, log = _cross_backend(monkeypatch, tmp_path, 1, lines)
+    assert rc == 1 and field == "  cross-backend=HIP:FAIL"
+    assert case["status"] == "fail"
+    assert "nightly: cross-backend HIP: FAILED (rc=1)" in log
+    assert "nightly:   error: no matching constructor" in log
+
+
+def test_a_cross_backend_check_that_cannot_run_is_a_named_skip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Exit 2 is no pass: the night carries on, and the skip says why."""
+    why = "cross-backend-check: cannot run -- no 'hipconfig' here and no docker."
+    lines = [why, "", "  This needs either the HIP toolchain here, or the image."]
+    (rc, field, case), _, log = _cross_backend(monkeypatch, tmp_path, 2, lines)
+    assert rc == 0 and field == "  cross-backend=HIP:skip"
+    assert case["status"] == "skip" and case["seconds"] is None
+    assert f"nightly: cross-backend HIP: SKIPPED, could not run: {why}" in log
+    assert "pass" not in field
+
+
+def test_nightly_dry_run_lists_the_cross_backend_compile(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert gates.main(["nightly", "--dry-run", "--preset", "default"]) == 0
+    out = capsys.readouterr().out
+    assert "3. cross-backend: devtools/cross-backend-check.sh for HIP" in out
 
 
 # --- config.sh ---------------------------------------------------------------

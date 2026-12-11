@@ -308,6 +308,11 @@ def _night(
     monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=1/0/0")
     monkeypatch.setattr(
         gates,
+        "nightly_cross_backend",
+        lambda *a: (0, "  cross-backend=HIP:pass", {"status": "pass"}),
+    )
+    monkeypatch.setattr(
+        gates,
         "Peaks",
         lambda *a: SimpleNamespace(rss=lambda: None, device=lambda: None),
     )

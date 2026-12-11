@@ -281,10 +281,13 @@ Each check has **one enforcing home** (`docs/testing.md` "Gates", whose
 table lists them): CI for everything that needs no card, the push gate for
 tier 4. The only overlap is a mirror, a seconds-long check the commit hook
 runs too to save a CI round trip (ruff, the format checks, `cargo fmt
---check`, cmake-lint, the C++ greps); CI is what enforces it.
+--check`, cmake-lint, the C++ greps, and pre-commit's whitespace, end of
+file, YAML, TOML, merge-marker and large-file hooks); CI is what enforces
+it, over the whole tree, so a `--no-verify` commit is still caught.
 
 - **CI** (`.github/workflows/ci.yml`, every PR): `lint` (ruff, the format
-  check, cmake-lint, the C++ greps, and `devtools/test.py cargo-lint`:
+  check, cmake-lint, the C++ greps, pre-commit's file-shape hooks over
+  every file, and `devtools/test.py cargo-lint`:
   `cargo fmt --check` and clippy `-D warnings` over every member),
   `link-free` (`devtools/test.py link-free`, tiers 1 to 3: `cargo test` in
   debug over the workspace members whose graph declares no `links` (no
@@ -320,8 +323,9 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
 `devtools/test.py pr` is **no gate**: the same tier 4 by hand over
 `origin/main...HEAD` and the uncommitted tree (`--all`, every crate's),
 for a check before the commit, and posts no status. Nothing requires
-it; a PR's evidence is the push gate's `tier4` status and its log. The nightly runs everything unskipped (`docs/testing.md` "The
-nightly").
+it; a PR's evidence is the push gate's `tier4` status and its log. The nightly runs everything unskipped, the slow
+pytest tier's one home (CI's `slow` job is its by-hand fallback), and
+then compiles the other backend (`docs/testing.md` "The nightly").
 
 `CMakeLists.txt` is the tree's **one CMake project**: it configures
 `deps/WarpWraps` alone and
@@ -409,8 +413,10 @@ and **clang `-x hip`** under HIP, and nvcc is the more permissive of the two —
 functor holding a `const` member of class type passes the entire CUDA tier and
 only breaks on a ROCm build. `devtools/cross-backend-check.sh` is the
 answer: it compiles the kernel libraries for the other backend
-(`CROSS_CHECK_BACKEND`); run it whenever a change touches a `.cu`. It exits
-**2**, not 0, when it cannot run, so a skip is never mistaken for a pass.
+(`CROSS_CHECK_BACKEND`). The nightly runs it every night for the backend
+its card is not; run it by hand too whenever a change touches a `.cu`. It
+exits **2**, not 0, when it cannot run, so a skip is never mistaken for a
+pass, and the nightly prints that as a skip with its reason.
 
 ### What a tier cannot tell you about one kernel: how long it took to compile
 

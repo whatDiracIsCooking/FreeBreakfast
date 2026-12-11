@@ -586,8 +586,9 @@ table:
   that breaks it. A five-minute budget with no per-case bar is spent by the
   first case that grows.
 - **A run is one backend.** A build is CUDA or HIP, as today, and a gate runs
-  on one card. The HIP cover is the cross-backend compile check on every PR,
-  and a HIP nightly when that card is up. Production numbers come from the
+  on one card. The other backend's cover is the cross-backend compile
+  check, every night ("The nightly", below), and a HIP nightly when that
+  card is up. Production numbers come from the
   CUDA run, since a bare HIP run has no stall watchdog.
 - **Format and lint are CI's `lint` job's, as for the kernel sources and
   Python.** `devtools/test.py cargo-lint` (`cargo fmt --check`, and
@@ -635,23 +636,24 @@ nothing; CI does.
 | ruff check, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
 | `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
 | clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
-| whitespace, end of file, YAML, TOML, merge markers, large files | ✓ | | |
+| whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |
 | tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
 | tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test (3.11)`, `test (3.13)` |
 | the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
-| slow pytest, the slow cargo cases, coverage | | | the nightly (`ci.yml`'s `slow`, and `test.py nightly` on this box) |
+| slow pytest, the slow cargo cases, coverage | | | the nightly (`test.py nightly` on this box); `ci.yml`'s `slow` runs the slow pytest tier by hand alone (`workflow_dispatch`), the fallback for a night the box is down |
+| the kernel libraries compile for the other backend (`devtools/cross-backend-check.sh`) | | | the nightly (`test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
 | `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
-| `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459) | none; it has the night |
+| `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
 
 **A pytest case's dependency group decides its home** (#2812). `dev` is
 every job's; a case that needs numpy alone imports it through
-`pytest.importorskip` naming the `numeric` group, which CI's `test` and
-`slow` jobs sync (`uv sync --frozen --group numeric`), so it runs on every
+`pytest.importorskip` naming the `numeric` group, which CI's `test` job
+(and its by-hand `slow`) syncs (`uv sync --frozen --group numeric`), so it runs on every
 PR. A case that needs PySCF names the `tools` group, which
 includes `numeric`: its wheels are too heavy for a per-PR job, so CI skips
 it, by its reason under `-rs`, and its home is the nightly, which runs the
@@ -695,10 +697,11 @@ read by hand.
 one card, and which one is printed in its result line. No gate runs both
 backends unless asked. The nightly is **CUDA**, because production numbers
 are CUDA and because an unattended HIP run on the gfx1200 can wedge the card
-(#477). `devtools/cross-backend-check.sh` is the by-hand cover for the other
+(#477). `devtools/cross-backend-check.sh` is the cover for the other
 backend: a compile of the kernel libraries through clang `-x hip`, which is
-the one portability hole a single-backend run cannot see. Run it whenever a
-change touches a `.cu`.
+the one portability hole a single-backend run cannot see. Its home is the
+nightly, which runs it every night ("The nightly"); run it by hand too
+whenever a change touches a `.cu`, to see it before the night does.
 
 **A workspace path fires the push gate's tier 4**, whatever it is:
 Rust, a `.cu`, the CMake project, a doc, a `.py` among them (a by-hand doc
@@ -981,22 +984,31 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    reported goes into the record (see "Metrics"), timed, with the run's
    peak RSS and each card's peak memory. Its failure fails the
    night.
-5. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
+5. **Compile the other backend**, `devtools/cross-backend-check.sh` with
+   `CROSS_CHECK_BACKEND` the backend the night's card is not (HIP on the
+   CUDA night), whatever the cargo half's result: the kernel libraries
+   through the other front end, the hole no single-backend run sees
+   ("Gates"). Its verdict is a `cross-backend=` field of the summary line
+   and a case of the record, `devtools/cross-backend-check.sh::HIP`, with
+   status `pass`, `fail` or `skip`. A failure fails the night, its tail in
+   the log; exit 2, the check could not run (no toolchain and no image),
+   is a skip, printed with the script's reason, never a pass.
+6. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
    cargo half has passed: `test.py coverage`'s run over every crate, its
    tier 4 under the same card lock, its table held to the committed
    floors (`devtools/coverage_floor.toml`) and appended to `metrics` as a
    `coverage` record. Its failure, a number under its floor, or a record
    not written, fails the night, and each number under its floor is a
    line of the night's issue.
-6. **Record the run** (see "Metrics"), pass or fail, and print the
+7. **Record the run** (see "Metrics"), pass or fail, and print the
    record's peaks and the slow-case check's list ("Slow cases") to the
    log. A case on the list fails the night, the record written first.
-7. **File the night's issue** ("Failures open an issue" below): a failure
+8. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
+`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
 `coverage=none` is a night whose coverage leg wrote no report, or did not
 run after a failed cargo half; `coverage-floor=FAIL(N)` is one with N
@@ -1005,7 +1017,9 @@ is the cargo half's passed, failed and ignored over both its `cargo test`
 runs (libtest counts a slow case as passed either way; the `slow cases run`
 lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
 which is 0 unless wwr saw no device; the `cargo tier 4 skipped:` lines
-printed just above the summary name each. `mode=nightly` names the log
+printed just above the summary name each. `cross-backend=` is the other
+backend's compile, `pass`, `FAIL` or `skip` (its reason on the
+`cross-backend … SKIPPED` line of the log). `mode=nightly` names the log
 (`nightly_stale.py` rebuilds its path from it). The exit status is the first
 failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
@@ -1211,7 +1225,7 @@ A record, schema version 3 (#3611; schema 2, #2293, has no `tier4`, a
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
 | `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it); `null` where tier 4's tests did not run |
-| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |

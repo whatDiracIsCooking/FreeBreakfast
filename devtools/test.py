@@ -62,7 +62,10 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   checkout's own test.py there: the whole pytest suite, then the cargo half,
   `link-free`'s tiers 1 to 3 and `pr --all`'s tier 4, with the slow cases (no
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
-  record appended to `metrics`; then the coverage run (below), its table
+  record appended to `metrics`; then devtools/cross-backend-check.sh for
+  the other backend (exit 2, could not run, a named skip; a failure fails
+  the night), its verdict on the summary line and in the record; then
+  the coverage run (below), its table
   held to devtools/coverage_floor.toml's floors (a number under its floor
   fails the night) and appended to `metrics` as coverage/YYYY-MM.jsonl.
   CUDA (--preset default) by design.
@@ -2418,6 +2421,50 @@ def nightly_cargo(
     return CargoNight(rc, counts, cases, skips, stats)
 
 
+CROSS_BACKEND = REPO_ROOT / "devtools" / "cross-backend-check.sh"
+
+
+def nightly_cross_backend(
+    tag: str, backend: str, jobs: str, log: Path
+) -> tuple[int, str, dict]:
+    """The night's cross-backend compile: devtools/cross-backend-check.sh
+    for the backend the night's card is not, the one portability hole a
+    single-backend run cannot see (CLAUDE.md). Its status for the night (1
+    when the other backend does not compile, 0 when it does or could not
+    run), its summary-line field (`cross-backend=HIP:pass`, `:FAIL` or
+    `:skip`) and its record case. Exit 2, the check could not run, is a
+    skip named with its reason, never a pass."""
+    other = "HIP" if backend.upper() == "CUDA" else "CUDA"
+    cmd = [str(CROSS_BACKEND), "-j", jobs]
+    say(f"{tag}: cross-backend: compiling the kernel libraries for {other}", log=log)
+    began = time.monotonic()
+    rc, lines = run_captured(cmd, dict(os.environ, CROSS_CHECK_BACKEND=other), log)
+    seconds = round(time.monotonic() - began, 1)
+    if rc == 0:
+        status, rc_night = "pass", 0
+        say(f"{tag}: cross-backend {other}: pass ({seconds} s)", log=log)
+    elif rc == 2:
+        status, rc_night = "skip", 0
+        why = next(
+            (x for x in reversed(lines) if x.startswith("cross-backend-check:")),
+            "no reason printed",
+        )
+        say(f"{tag}: cross-backend {other}: SKIPPED, could not run: {why}", log=log)
+    else:
+        status, rc_night = "fail", 1
+        say(f"{tag}: cross-backend {other}: FAILED (rc={rc}); its tail:", log=log)
+        for line in lines[-20:]:
+            say(f"{tag}:   {line}", log=log)
+    case = {
+        "name": f"devtools/cross-backend-check.sh::{other}",
+        "binary": "devtools/cross-backend-check.sh",
+        "status": status,
+        "seconds": seconds if status != "skip" else None,
+    }
+    field = f"  cross-backend={other}:{'FAIL' if status == 'fail' else status}"
+    return rc_night, field, case
+
+
 def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     """What `nightly --dry-run` prints: the night's phases, in nightly_run's
     order, and what each runs. Nothing is fetched or run."""
@@ -2434,23 +2481,28 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" crate (the tests under the {backend} card lock); slow cases"
         " included; each test binary under devtools/case_runner.py (case"
         " times, peak RSS), the cards' memory sampled while tier 4's tests run",
-        "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
+        f"3. cross-backend: devtools/cross-backend-check.sh for"
+        f" {'HIP' if backend.upper() == 'CUDA' else 'CUDA'}, the kernel libraries"
+        " compiled for the backend the card is not; exit 2 (could not run) a"
+        " named skip",
+        "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, fast cases, merged; the per-crate"
         " table held to devtools/coverage_floor.toml and appended to metrics"
         " (coverage/YYYY-MM.jsonl); the badge and the HTML report pushed to the"
         " badges branch, and docs.yml dispatched to serve it on Pages",
-        "4. the metrics record (with the case times, the peaks, and tier 4's"
+        "5. the metrics record (with the case times, the peaks, and tier 4's"
         " build and binaries), the"
         " slow-case check's list, the night's issue",
-        "5. timing: the page of this host's records rendered, pushed to the"
+        "6. timing: the page of this host's records rendered, pushed to the"
         " badges branch under timing/, and docs.yml dispatched",
     ]
 
 
 def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the nightly checkout: pytest, then the cargo half
-    (its tier 4 under the card), the coverage run (nightly_coverage), then
-    the record and the issue (#986)."""
+    (its tier 4 under the card), the other backend's compile
+    (nightly_cross_backend), the coverage run (nightly_coverage), then the
+    record and the issue (#986)."""
     tag = "nightly"
     failed: list[str] = []
     preset = args.preset or "default"
@@ -2484,6 +2536,10 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         failed.append(f"pytest (rc={prc})")
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
+    cross_rc, cross_field, cross_case = nightly_cross_backend(tag, backend, jobs, log)
+    rc = rc or cross_rc
+    if cross_rc:
+        failed.append(cross_field.strip())
     cov_rc, cov_field, under = nightly_coverage(tag, cfg, preset, jobs, log, cargo.rc)
     rc = rc or cov_rc
     if cov_rc:
@@ -2497,7 +2553,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"test.py nightly {verdict}  rev={rev}  preset={preset}  mode=nightly"
         f"  stamp={stamp}{run_fields(args)}"
     )
-    summary += cargo_summary(cargo, tag, log) + cov_field
+    summary += cargo_summary(cargo, tag, log) + cross_field + cov_field
     try:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
@@ -2510,7 +2566,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             preset=preset,
             gpu=gpu,
             toolchain=tools,
-            cases=run_cases(metrics, results) + cargo.cases,
+            cases=run_cases(metrics, results) + cargo.cases + [cross_case],
             result="pass" if rc == 0 else "fail",
             peak_rss=peaks.rss(),
             peak_device=peaks.device(),

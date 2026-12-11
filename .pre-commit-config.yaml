@@ -4,11 +4,11 @@
 #   commit: the cheap checks only, and only on the files you actually staged.
 #           pre-commit passes staged files to a hook, so a tree with
 #           pre-existing findings does not block every commit -- only files
-#           you touch are checked. Most of them are MIRRORS of CI's `lint`
-#           job, kept here because they take seconds and save a CI round
-#           trip; CI is what enforces them. Clippy is not here: CI's
-#           `cargo-lint` holds it on the link-free crates, and the push
-#           gate's tier 4 on the crates that link.
+#           you touch are checked. Every one is a MIRROR of CI's `lint`
+#           job, kept here because it takes seconds and saves a CI round
+#           trip; CI is what enforces it, over the whole tree, so a
+#           --no-verify commit is still caught. Clippy is not here: it
+#           builds, and CI's `cargo-lint` holds it on every member.
 #   push:   the one GPU gate, devtools/test.py push: tier 4 alone. It reads
 #           the pushed range itself and runs when a workspace path changed.
 #           Tiers 1 to 3 and pytest are CI's (`link-free`, `test`).
@@ -75,7 +75,10 @@ repos:
         # usually not splittable without the next regeneration re-merging it.
         # Still low enough to catch an errant blob or dataset committed by
         # accident, which is what this hook is actually for.
-        args: [--maxkb=3072]
+        # --enforce-all: every file it is given, not only the ones git sees
+        # as added, so CI's `lint`, which runs it over the tree with none
+        # staged, checks something; at commit it is given the staged files.
+        args: [--maxkb=3072, --enforce-all]
         # The 3-RDM experiment's dm3, f3ca and f3ac are n_act^6 doubles, 8 MB
         # each at CAS(10,10), and the data is the point of that directory.
         exclude: ^experimental/compress_rdm3/

@@ -355,9 +355,14 @@ they stay on the card hosts with the PR's tiers; the runner builds the pages
 and nothing else.
 
 **The workflow is `.github/workflows/docs.yml`.** A PR touching the workspace
-runs `cargo doc --workspace --no-deps` there under `RUSTDOCFLAGS=-D warnings`
-and deploys nothing, which makes it the one server-side check of the rustdoc
-of the members that link; a push to `main` builds and deploys. The API is
+builds the site there, `cargo doc --workspace --no-deps` under
+`RUSTDOCFLAGS=-D warnings` and the design pages, and deploys nothing; a push
+to `main` builds and deploys. The rustdoc check's home is CI's `link-free`
+job, which documents every member under the same switch on every PR, and
+CI's `lint` checks every member under it too (`cargo-lint`'s clippy)
+([`testing.md`](testing.md), "Gates"): the PR build's rustdoc duplicates
+it, and the build stays for the design pages, which nothing else renders
+before a merge. The API is
 at `/api/`, beside a generated list of the crates, and the site root
 redirects there until the book takes it. Until the book exists,
 [`memory.md`](memory.md) and [`programming_model.md`](programming_model.md)

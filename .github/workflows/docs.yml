@@ -16,10 +16,12 @@
 # hosts with the gates' tiers; this job runs none.
 #
 # A PR that touches the workspace builds the pages, under RUSTDOCFLAGS=-D
-# warnings, and deploys nothing: the one server-side check of the rustdoc of
-# the members that link the library, which `lint`'s cargo-lint never
-# documents. A push to main builds and deploys. Not a required check (ci.yml's
-# header names those). The paths are the workspace's that rustdoc or the
+# warnings, and deploys nothing. Its rustdoc is a duplicate of ci.yml's
+# `link-free`, which documents every member under the same switch and is
+# that check's one home (docs/testing.md "Gates"); the PR build stays for
+# the rest of the site, the one check before a merge that the design pages
+# render and the site assembles. A push to main builds and deploys. Not a
+# required check (ci.yml's header names those). The paths are the workspace's that rustdoc or the
 # design pages read (devtools/test.py's WORKSPACE_PATHS, less the CMake
 # project, the shared device headers, the examples, the tests' data and the
 # Markdown at the root); tests/pytest/test_test_py.py holds every member's
