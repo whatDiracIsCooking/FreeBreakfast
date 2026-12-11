@@ -30,6 +30,7 @@ CASES = {
     "n2_ccpvdz_cas88_df": (3, 8, 17, 140, True),
     "n2_ccpvdz_cas1010_df": (2, 10, 16, 140, False),
     "n2_ccpvtz_cas1010_df": (2, 10, 48, 158, False),
+    "h2o_stretched_ccpvdz_cas22_df": (4, 2, 18, 116, True),
 }
 # The generator's own gates.
 TOLERANCES = {

@@ -16,8 +16,9 @@
 //! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
 //! directory's README has their layout), read here by path from this
 //! crate's manifest, as `fb-steps` reads the tree's `tests/data`: N₂'s
-//! CAS(4,4) over DF-RHF and over DF-CASSCF orbitals and its CAS(8,8), the
-//! three cases up to CAS(8,8) that carry dm3 and the f3s. Their `.npy`
+//! CAS(4,4) over DF-RHF and over DF-CASSCF orbitals and its CAS(8,8), and
+//! stretched water's CAS(2,2), the four cases up to CAS(8,8) that carry
+//! dm3 and the f3s. Their `.npy`
 //! files are read by [`npy`], a reader of exactly what that generator
 //! writes, since `fb-ci` reaches no `fb-io` by any edge.
 //!
@@ -358,7 +359,7 @@ fn rdm3_matches_pyscfs_make_dm123_and_contract4pdm() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let cases = cases();
-    assert_eq!(cases.len(), 3, "the three cases up to CAS(8,8)");
+    assert_eq!(cases.len(), 4, "the four cases up to CAS(8,8)");
     for case in &cases {
         let n = case.alpha.n_orbitals();
         let n_det = case.ci.len();

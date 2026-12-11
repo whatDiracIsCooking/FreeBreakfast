@@ -3,7 +3,7 @@
 //! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`" and "`qd_nevpt2/`"):
 //!
 //! - **Each class and the total against block2's** `pc_class_energies`
-//!   and `e_pc_total` on the five `nevpt2/` cases, within 1e-7 hartree:
+//!   and `e_pc_total` on the six `nevpt2/` cases, within 1e-7 hartree:
 //!   the goldens' own agreement with the fitted reference
 //!   (`docs/nevpt2.md`, "The bars"), far above one run's rounding through
 //!   two eigensolves of order at most `n_act³`. dm3, f3ca and f3ac are the
@@ -54,8 +54,11 @@ use fb_mcscf::nevpt2::pc::{
 };
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 
-/// Every case of `nevpt2/`, the largest last.
-const CASES: [&str; 5] = [
+/// Every case of `nevpt2/`, the largest last. Stretched water's CAS(2,2) is
+/// the one whose Srs and Sij are one-function classes (two active electrons,
+/// two active holes).
+const CASES: [&str; 6] = [
+    "h2o_stretched_ccpvdz_cas22_df",
     "n2_ccpvdz_cas44_df",
     "n2_ccpvdz_cas44_casscf_df",
     "n2_ccpvdz_cas88_df",
