@@ -1248,6 +1248,9 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
 /// to the test's closure as an [`SaPoint`].
 pub struct Sa {
     weights: Vec<f64>,
+    /// The SA solve's gradient tolerance, [`SA_CONV_TOL_GRAD`] unless
+    /// [`Sa::converged_to`] sets it.
+    conv_tol_grad: f64,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -1306,7 +1309,10 @@ pub struct SaPoint<'p, 'a, 't> {
 /// the one-root orbitals is at |g| 1.5e-7 after the default 50 and stalls
 /// between 1e-9 and 3e-9 by 200, the solve's floor here, so the point is
 /// taken at 1e-8: the Lagrangian's multipliers are solved for whatever
-/// g_SA is, and its residual enters a gradient only as g_SA · Z.
+/// g_SA is, and its residual enters a gradient only as g_SA · Z. SA3 at
+/// equal weights stalls near 1e-8 itself (|g| 7.9e-9, 1.0e-8 and 1.3e-8
+/// in three runs, the last at 200), so its test takes 2e-8
+/// ([`Sa::converged_to`]).
 const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
 
@@ -1361,6 +1367,7 @@ impl Sa {
         let dev = |len: usize| budget.device(0, len.max(1));
         Ok(Sa {
             weights: weights.to_vec(),
+            conv_tol_grad: SA_CONV_TOL_GRAD,
             c: dev(n * m),
             h: dev(n * n),
             h_mo: dev(m * m),
@@ -1383,6 +1390,14 @@ impl Sa {
             slab: vec![f64::NAN; q * a * m],
             layouts: Some((tables, solve, response, spare)),
         })
+    }
+
+    /// The point taken at the SA solve's gradient tolerance `tolerance`
+    /// in place of [`SA_CONV_TOL_GRAD`].
+    #[must_use]
+    pub fn converged_to(mut self, tolerance: f64) -> Sa {
+        self.conv_tol_grad = tolerance;
+        self
     }
 
     /// The state-averaged point (the type's doc), then `then` over it.
@@ -1420,7 +1435,7 @@ impl Sa {
 
         // The state average, converged from the mixed orbitals.
         let options = fb_mcscf::solve::Options {
-            conv_tol_grad: SA_CONV_TOL_GRAD,
+            conv_tol_grad: self.conv_tol_grad,
             max_cycle: SA_MAX_CYCLE,
             ..fb_mcscf::solve::Options::default()
         };
@@ -1442,7 +1457,7 @@ impl Sa {
             solution.iterations.len()
         );
         assert!(
-            solution.gradient_norm < SA_CONV_TOL_GRAD,
+            solution.gradient_norm < self.conv_tol_grad,
             "the SA solve stopped at |g| {:.1e}",
             solution.gradient_norm
         );
