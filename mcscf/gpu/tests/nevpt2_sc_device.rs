@@ -43,8 +43,11 @@ use fb_mcscf::nevpt2::sc::{
     class_energy, scratch,
 };
 
-/// Every case of `nevpt2/`, the largest last.
-const CASES: [&str; 5] = [
+/// Every case of `nevpt2/`, the largest last. Stretched water's CAS(2,2) is
+/// the one whose Srs and Sij are one-function classes (two active electrons,
+/// two active holes).
+const CASES: [&str; 6] = [
+    "h2o_stretched_ccpvdz_cas22_df",
     "n2_ccpvdz_cas44_df",
     "n2_ccpvdz_cas44_casscf_df",
     "n2_ccpvdz_cas88_df",
@@ -390,7 +393,7 @@ fn the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies() 
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     let stream = gpu.stream();
-    let case = Case::load(&budget, &gpu, CASES[4]);
+    let case = Case::load(&budget, &gpu, CASES[CASES.len() - 1]);
     let counts = &case.counts;
     let inputs = case.inputs(&case.built);
 

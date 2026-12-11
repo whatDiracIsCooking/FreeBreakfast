@@ -434,6 +434,17 @@ measured gate misses and its provenance.
 | `n2_ccpvdz_cas88_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 3 | (8, 8) | 17 | 140 | yes |
 | `n2_ccpvdz_cas1010_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 2 | (10, 10) | 16 | 140 | no |
 | `n2_ccpvtz_cas1010_df` | cc-pVTZ / cc-pVTZ-JKFIT | DF-RHF | 2 | (10, 10) | 48 | 158 | no |
+| `h2o_stretched_ccpvdz_cas22_df` | cc-pVDZ / cc-pVDZ-JKFIT | DF-RHF | 4 | (2, 2) | 18 | 116 | yes |
+
+`h2o_stretched_ccpvdz_cas22_df` is water, not N2: `scf_reference.py`'s
+`WATER` with both O–H bonds stretched 1.5 times (bohr, C2v, recorded as
+the case's `geometry_bohr`), its active 3a1 and 4a1 at natural
+occupations 1.955 and 0.045. A closed-shell CAS(2,2) has two active
+electrons and two active holes, so its SC Srs and Sij are one-function
+classes, which no N2 case reaches. N2's own CAS(2,2) over the DF-RHF
+would take one orbital of each degenerate π pair, the HOMO's irrep a
+rounding's choice; water at its equilibrium has 2e-4 active holes, its Si
+energy (7e-8 hartree) under the tests' 1e-7 bar.
 
 **dm3, f3ca and f3ac are written only up to CAS(8,8).** Each is n_act⁶
 doubles, 8 MB at CAS(10,10), over the 3 MB per-file

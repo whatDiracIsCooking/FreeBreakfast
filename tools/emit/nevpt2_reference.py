@@ -23,7 +23,9 @@ active space its natural orbitals, `cas_natorb=True`). Per case one
 B, the CI vector, its RDMs, h1eff's and the external integrals' blocks as
 PySCF's class functions slice them, the orbital energies, PySCF's SC class
 norms and energies and block2's PC class energies
-(`pyblock2.icmr.icnevpt2_full.WickICNEVPT2`).
+(`pyblock2.icmr.icnevpt2_full.WickICNEVPT2`). One case of `CASES` is
+stretched water's instead (`WATER_CASES`, C2v): the closed-shell
+CAS(2,2) whose Srs and Sij are one-function classes.
 
 **The frozen-core document** (`nevpt2_df_frozen_core.json`):
 `casscf_df.json`'s `h2o_ccpvdz` and `h2co_ccpvdz_sa2`, from the same
@@ -124,7 +126,21 @@ CASES = {
     "n2_ccpvdz_cas88_df": ("cc-pVDZ", (8, 8), False, True),
     "n2_ccpvdz_cas1010_df": ("cc-pVDZ", (10, 10), False, False),
     "n2_ccpvtz_cas1010_df": ("cc-pVTZ", (10, 10), False, False),
+    "h2o_stretched_ccpvdz_cas22_df": ("cc-pVDZ", (2, 2), False, True),
 }
+# The closed-shell CAS(2,2), whose Srs and Sij are one-function classes, is
+# water's: N2's CAS(2,2) over the DF-RHF takes one orbital of each
+# degenerate pi pair, the HOMO's irrep (B2u or B3u) a rounding's choice.
+# scf_reference's WATER with both O-H bonds stretched 1.5 times (C2v, bohr),
+# its frontier 3a1 and 4a1 (natural occupations 1.955 and 0.045): at the
+# equilibrium the CAS(2,2) is 1b1 and 4a1 at 2e-4 holes, and its Si energy,
+# 7e-8 hartree, under the tests' 1e-7 bar.
+WATER_STRETCHED = [
+    ("O", (0.0, 0.0, 0.2216)),
+    ("H", (0.0, 2.14635, -1.44085)),
+    ("H", (0.0, -2.14635, -1.44085)),
+]
+WATER_CASES = {"h2o_stretched_ccpvdz_cas22_df"}
 # The frozen-core cases: casscf_gradient_reference's case (casscf_df.json's
 # start) -> the frozen_core values recorded, as the [nevpt2] key spells
 # them. H2O freezes its O 1s by "auto"; H2CO its C and O 1s, and by count 1
@@ -564,14 +580,20 @@ def polish_symmetric(name: str, mc, mo):
 
 
 def n2_case(name: str) -> tuple[dict, dict]:
-    """One N2 case: its arrays and its manifest record."""
+    """One case (N2's, or water's in WATER_CASES): its arrays and its
+    manifest record."""
     basis, (nelecas, ncas), polished, with_rdm3 = CASES[name]
-    symbols = {"N"}
+    atoms, unit, group = (
+        (WATER_STRETCHED, "Bohr", "C2v")
+        if name in WATER_CASES
+        else (NITROGEN, "Angstrom", "D2h")
+    )
+    symbols = {s for s, _ in atoms}
     mol = gto.M(
-        atom=[[s, c] for s, c in NITROGEN],
-        unit="Angstrom",
+        atom=[[s, c] for s, c in atoms],
+        unit=unit,
         basis=pyscf_basis(f"{basis}.json", symbols),
-        symmetry="D2h",
+        symmetry=group,
         cart=False,
         verbose=0,
     )
@@ -649,6 +671,8 @@ def n2_case(name: str) -> tuple[dict, dict]:
             "residual": residual,
         },
     }
+    if name in WATER_CASES:
+        record["geometry_bohr"] = [[s, list(c)] for s, c in atoms]
     return out, record
 
 
@@ -856,10 +880,10 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     names = [*CASES, "frozen_core"] if args.only is None else [args.only]
     manifest = {
-        "description": "N2 at 1.1 Angstrom (D2h), DF-NEVPT2 of the lowest "
-        "singlet: per case the directory of .npy arrays the data README "
-        "lists, and here its space, energies (hartree) and the generator's "
-        "measured gate misses",
+        "description": "N2 at 1.1 Angstrom (D2h), or the geometry_bohr a "
+        "case records, DF-NEVPT2 of the lowest singlet: per case the "
+        "directory of .npy arrays the data README lists, and here its "
+        "space, energies (hartree) and the generator's measured gate misses",
         "provenance": provenance(),
         "geometry_bohr": [
             [s, [float(x) for x in xyz]]

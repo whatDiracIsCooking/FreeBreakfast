@@ -1,5 +1,5 @@
 {
- "description": "N2 at 1.1 Angstrom (D2h), DF-NEVPT2 of the lowest singlet: per case the directory of .npy arrays the data README lists, and here its space, energies (hartree) and the generator's measured gate misses",
+ "description": "N2 at 1.1 Angstrom (D2h), or the geometry_bohr a case records, DF-NEVPT2 of the lowest singlet: per case the directory of .npy arrays the data README lists, and here its space, energies (hartree) and the generator's measured gate misses",
  "provenance": {
   "pyscf": "2.14.0",
   "block2": "0.5.4",
@@ -166,6 +166,59 @@
     "classes_from_arrays": 1.4988010832439613e-15,
     "residual": 4.293403149621151e-10
    }
+  },
+  "h2o_stretched_ccpvdz_cas22_df": {
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-RHF",
+   "polish": null,
+   "ncore": 4,
+   "ncas": 2,
+   "nelecas": [
+    1,
+    1
+   ],
+   "nvirt": 18,
+   "naux": 116,
+   "e_rhf": -75.81914129173833,
+   "e_casci": -75.83231791709906,
+   "e_sc": -0.2365077440012201,
+   "e_pc": -0.23684942622233157,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 1.1102230246251565e-16,
+    "pc_invariance": 2.7755575615628914e-17,
+    "block2_sc": 3.382710778154774e-17,
+    "b_blocks": 9.71445146547012e-17,
+    "classes_from_arrays": 1.1102230246251565e-16,
+    "residual": 5.971078470047828e-16
+   },
+   "geometry_bohr": [
+    [
+     "O",
+     [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    ],
+    [
+     "H",
+     [
+      0.0,
+      2.14635,
+      -1.44085
+     ]
+    ],
+    [
+     "H",
+     [
+      0.0,
+      -2.14635,
+      -1.44085
+     ]
+    ]
+   ]
   }
  }
 }
