@@ -1,0 +1,18 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+overlap                    4.50 KiB            -     4.50 KiB
+outputs (sum)              4.50 KiB          0 B     4.50 KiB
+scratch (packed)           2.50 KiB     2.50 KiB            -
+  plain sum                2.50 KiB     2.50 KiB            -
+  lower bound              2.50 KiB     2.50 KiB            -
+blas workspace           128.00 MiB            -            -
+total                    128.01 MiB     2.50 KiB     4.50 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 2.50 KiB, plain sum 2.50 KiB, lower bound 2.50 KiB (overlap)
+  overlap                  2.50 KiB at offset 0 B
+scratch pinned 0: packed 2.50 KiB, plain sum 2.50 KiB, lower bound 2.50 KiB (overlap)
+  overlap                  2.50 KiB at offset 0 B
+locks declared: none

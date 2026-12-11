@@ -753,18 +753,23 @@ mod tests {
 
     /// The report of each example over a dry budget, its `Output`s as
     /// budget mode left them, line for line what `REPORTS` gave before the
-    /// registry replaced it (`steps/tests/data/dry_reports.txt`, written
-    /// from main at f2515a9f): the same steps' lines in the DAG's order. A
-    /// step whose lines read past a dry `Output`'s empty buffers is one
-    /// line saying so. `FB_WRITE_DRY_REPORTS=1` writes the file instead.
+    /// registry replaced it (`steps/tests/data/dry/<example>.report.txt`,
+    /// one file an example, written from main at f2515a9f): the same
+    /// steps' lines in the DAG's order. A step whose lines read past a dry
+    /// `Output`'s empty buffers is one line saying so. A report file no
+    /// example writes is stale. `FB_WRITE_DRY_REPORTS=1` writes the files
+    /// instead, and removes the stale ones.
     #[test]
     fn the_report_is_line_for_line_as_before() {
-        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry_reports.txt");
-        let mut text = String::new();
+        let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry");
+        let write = std::env::var_os("FB_WRITE_DRY_REPORTS").is_some_and(|v| v == "1");
+        let mut written = Vec::new();
+        let mut moved = String::new();
         for (name, config) in example_configs() {
             let plan = planned(&config);
             plan.budget(&Executor::new(2)).expect("the dry budget");
-            text.push_str(&format!("== {name}\n"));
+            let golden = format!("{}.report.txt", name.trim_end_matches(".toml"));
+            let mut text = String::new();
             for step in reporters(&plan) {
                 let lines = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     (step.lines)(&plan, &[])
@@ -776,12 +781,28 @@ mod tests {
                     text.push('\n');
                 }
             }
+            if write {
+                std::fs::write(goldens.join(&golden), &text).expect("the golden writes");
+            } else if std::fs::read_to_string(goldens.join(&golden)).ok() != Some(text.clone()) {
+                moved.push_str(&format!("== {golden}\n{text}"));
+            }
+            written.push(golden);
         }
-        if std::env::var_os("FB_WRITE_DRY_REPORTS").is_some_and(|v| v == "1") {
-            std::fs::write(&golden, &text).expect("the golden writes");
-            return;
+        for entry in std::fs::read_dir(&goldens).expect("the goldens list") {
+            let path = entry.expect("an entry reads").path();
+            let name = path
+                .file_name()
+                .expect("a file")
+                .to_string_lossy()
+                .into_owned();
+            if name.ends_with(".report.txt") && !written.contains(&name) {
+                if write {
+                    std::fs::remove_file(&path).expect("the stale golden goes");
+                } else {
+                    moved.push_str(&format!("== {name} is stale: no example writes it\n"));
+                }
+            }
         }
-        let before = std::fs::read_to_string(&golden).expect("the golden reads");
-        assert!(text == before, "the dry reports moved:\n{text}");
+        assert!(moved.is_empty(), "the dry reports moved:\n{moved}");
     }
 }

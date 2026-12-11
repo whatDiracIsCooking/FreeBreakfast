@@ -1,0 +1,48 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+casscf                     5.06 KiB            -        496 B
+casscf_df_gradient                -            -   418.71 KiB
+casscf_gradient                   -            -        120 B
+casscf_response            1.59 KiB            -     5.30 KiB
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.36 MiB   602.25 KiB   433.80 KiB
+scratch (packed)         818.75 KiB   479.50 KiB            -
+  plain sum                2.51 MiB     1.11 MiB            -
+  lower bound            818.75 KiB   479.50 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.44 MiB     1.06 MiB   433.80 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 818.75 KiB, plain sum 2.51 MiB, lower bound 818.75 KiB (casscf_df_gradient)
+  casscf                 632.75 KiB at offset 0 B
+  casscf_df_gradient     818.75 KiB at offset 0 B
+  casscf_response        540.00 KiB at offset 0 B
+  core_hamiltonian         2.50 KiB at offset 405.25 KiB
+  eri                    405.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 53.25 KiB
+  overlap                  2.50 KiB at offset 407.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 479.50 KiB, plain sum 1.11 MiB, lower bound 479.50 KiB (casscf_df_gradient)
+  casscf                 287.50 KiB at offset 0 B
+  casscf_df_gradient     479.50 KiB at offset 0 B
+  casscf_response        275.50 KiB at offset 0 B
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     22.00 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_df_gradient: Gpu(0), casscf_df_gradient: Manager(Eri), casscf_response: Gpu(0), casscf_response: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

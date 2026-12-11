@@ -64,7 +64,7 @@ fn refused(result: Result<Run>, kind: ErrorKind, holds: &[&str]) -> Error {
 /// Water's plan at the table's defaults budgets dry: the chain to the SCF,
 /// `mo_store` and `ccsd`; oxygen's 1s frozen; every phase in one block,
 /// `B̃_vv` held on the device; each GPU's scratch, the heap's amplitudes
-/// and slabs charged. The report's lines are `steps/tests/data/dry_reports.txt`'s.
+/// and slabs charged. The report's lines are `steps/tests/data/dry/ccsd.report.txt`'s.
 #[test]
 fn waters_plan_budgets_with_the_core_frozen() {
     let run = dry("").expect("water's CCSD budgets");

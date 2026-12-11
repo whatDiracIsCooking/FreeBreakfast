@@ -1,0 +1,2 @@
+eri: the conventional ERI, G and X over 300 AO pairs on the host, built in [1] row batches of at most 90000 elements per GPU
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs

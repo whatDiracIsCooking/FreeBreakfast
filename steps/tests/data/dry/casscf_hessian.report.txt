@@ -1,0 +1,6 @@
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+casscf: CAS(4, 4) over a core of 3, 2 alpha and 2 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K passes
+casscf_df_hessian: the derivative in runs of 3 of the 3 atoms; max |E_xy device piece| = 0.000000e0 hartree/bohr²
+casscf_hessian_response: 0 CP columns in batches of 12, 0 products of H̃, the largest unreduced residual 0.0e0; the probe's ρ = NaN
+casscf_hessian: root 0: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0 at |g| = NaN; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest

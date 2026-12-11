@@ -1,0 +1,57 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+df_gradient                       -            -   233.05 KiB
+df_hessian                        -            -     2.53 KiB
+eri                        2.96 MiB     1.37 MiB          0 B
+gradient                          -            -         72 B
+guess                      4.50 KiB            -            -
+hessian                           -            -     4.15 KiB
+hessian_response                  -            -    48.54 KiB
+hessian_shell                     -            -   382.48 KiB
+metric                   105.12 KiB            -            -
+mo_store                          -            -   305.86 KiB
+one_electron_gradient             -            -        288 B
+one_electron_hessian              -            -     2.53 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              3.09 MiB     1.37 MiB   988.67 KiB
+scratch (packed)         868.00 KiB   586.25 KiB            -
+  plain sum                2.34 MiB     1.16 MiB            -
+  lower bound            868.00 KiB   586.25 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    132.23 MiB     1.95 MiB   988.67 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 868.00 KiB, plain sum 2.34 MiB, lower bound 868.00 KiB (hessian_response)
+  core_hamiltonian         2.50 KiB at offset 405.25 KiB
+  df_gradient            348.25 KiB at offset 0 B
+  df_hessian             595.00 KiB at offset 0 B
+  eri                    405.25 KiB at offset 0 B
+  hessian                  3.00 KiB at offset 0 B
+  hessian_response       868.00 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 53.25 KiB
+  overlap                  2.50 KiB at offset 407.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 586.25 KiB, plain sum 1.16 MiB, lower bound 586.25 KiB (hessian_response + one_electron_gradient + one_electron_hessian)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  df_gradient            128.25 KiB at offset 0 B
+  df_hessian             357.00 KiB at offset 0 B
+  eri                     22.00 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  hessian                 22.25 KiB at offset 0 B
+  hessian_response       577.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  one_electron_gradient     4.50 KiB at offset 577.25 KiB
+  one_electron_hessian     4.50 KiB at offset 581.75 KiB
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: df_gradient: Gpu(0), df_gradient: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
