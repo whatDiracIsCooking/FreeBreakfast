@@ -72,7 +72,6 @@ const METHOD_CRATES: [&str; 6] = [
 /// may only shrink.
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3661),
-    ("chain_device", 3639),
     ("cubic_device", 3631),
     ("df_cubic_device", 3631),
     ("eri_device", 3638),
@@ -85,7 +84,6 @@ const KEPT: &[(&str, u32)] = &[
     ("rohf_device", 3641),
     ("rohf_ediis_device", 3641),
     ("stability_device", 3641),
-    ("steps_device", 3639),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
@@ -112,6 +110,11 @@ const STAYS: &[(&str, &str)] = &[
         "scf_limits_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
+    (
+        "steps_device",
+        "its number is fb-steps' own body's (`steps/src/steps/orthogonalizer.rs`); moving the \
+         body to its crate is the fix",
+    ),
     ("leak_device", "the leak case, a wrapper facility"),
     (
         "recorded_device",
@@ -128,6 +131,10 @@ const STAYS: &[(&str, &str)] = &[
     (
         "mp2_df_hessian_device",
         "a chain test, decided in milestone 3",
+    ),
+    (
+        "chain_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
     (
         "conventional_device",
