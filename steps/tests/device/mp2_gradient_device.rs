@@ -7,9 +7,11 @@
 //!
 //! The SCF is loaded from the case's committed run directory
 //! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10:
-//! water's from `h2o_skew_ccpvdz`, the reference's skew geometry, and
-//! carbon monoxide's from `co_ccpvtz`. The skew ammonium has no run
-//! directory, so its case runs the chain at those tolerances.
+//! water's from `h2o_skew_ccpvdz`, the reference's skew geometry. Water
+//! with every electron is the target's one chain run; the gradient of
+//! water with its core frozen, the skew ammonium and carbon monoxide are
+//! `fb-mp2`'s (`mp2/gpu/tests/mp2_density_device.rs`), composed from the
+//! crate's functions at its committed orbitals and z (#3681).
 //!
 //! **The bars, by analysis, one run.**
 //!
@@ -20,8 +22,8 @@
 //! - **Its sum over the atoms, 1e-8 per axis**: translational invariance
 //!   holds only by the arithmetic (`docs/gradient.md`, "Which centre is
 //!   derived"), so it checks every term's sign and factor together.
-//! - **`[gradient] terms` on water: the six terms sum to the total within
-//!   1e-13**, the adds' rounding.
+//! - **`[gradient] terms` on water, the chain run: the six terms sum to
+//!   the total within 1e-13**, the adds' rounding.
 //! - **The narrowest batches and two logical GPUs against the plain run,
 //!   1e-11 hartree/bohr**, `√N ε` of the atomic adds: the least `[eri]
 //!   mem_per_gpu` that holds every call of the plan, every row of B
@@ -59,7 +61,7 @@ use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::Run;
 use fb_steps::{
     Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep, Mp2DfGradientStep,
-    Mp2GradientStep, Mp2Step, ScfStep, plan,
+    Mp2GradientStep, Mp2Step, plan,
 };
 use serde_json::Value;
 
@@ -94,7 +96,7 @@ fn case(name: &str) -> Value {
 
 /// `config` as `[mp2]` with `[gradient]`, `frozen` orbitals out of
 /// the correlation, `[gradient]` at its defaults.
-// FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) for every case but the skew ammonium, which has none.
+// FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`).
 fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
     if !config.written::<fb_steps::Mp2Step>() {
         config.set_table("mp2", "").unwrap();
@@ -110,26 +112,8 @@ fn loaded(fixture: &str, frozen: usize) -> Config {
     mp2_gradient(common::loaded(fixture, "[mp2]\n"), frozen)
 }
 
-/// The skew ammonium's config, its SCF run at the fixtures' tolerances,
-/// unscreened, every electron correlated.
-// FULL CHAIN: the gradient reference's skew ammonium has no run directory; its SCF runs at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
-fn ammonium() -> Config {
-    // The gradient's cases are closed shells and carry no multiplicity.
-    let mut reference = case("nh4_ccpvdz");
-    reference["multiplicity"] = 1.into();
-    let mut config = common::reference_config(&reference, "mp2_gradient_");
-    let scf = config.options_mut::<ScfStep>();
-    (
-        scf.max_iterations,
-        scf.energy_tolerance,
-        scf.commutator_tolerance,
-    ) = (200, 1e-12, 1e-10);
-    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
-    mp2_gradient(config, 0)
-}
-
 /// The calculation's plan of `config`, budgeted and run on the card.
-// FULL CHAIN: the graph of a config its caller built: loaded from a run directory (`loaded`) for every case but the skew ammonium, which has none.
+// FULL CHAIN: the graph of a config its caller built, loaded from a run directory (`loaded`).
 fn ran(config: Config) -> Plan<MainBus> {
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = plan(MainBus::setup(config, Backing::Real).expect("setup")).expect("the plan");
@@ -170,49 +154,15 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     );
 }
 
-/// Water in cc-pVDZ at the skew geometry, every electron correlated.
+/// Water in cc-pVDZ at the skew geometry, every electron correlated, the
+/// target's one chain run: the total is the reference's, and under
+/// `[gradient] terms` the six terms by name sum to it within
+/// [`TERMS_BAR`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_gradient_matches_the_reference() {
     let _card = common::hold_the_card();
-    check("h2o_ccpvdz", &ran(loaded("h2o_skew_ccpvdz", 0)));
-}
-
-/// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn waters_gradient_with_its_core_frozen_matches_the_reference() {
-    let _card = common::hold_the_card();
-    check("h2o_ccpvdz_fc", &ran(loaded("h2o_skew_ccpvdz", 1)));
-}
-
-/// The skew ammonium cation in cc-pVDZ, every electron correlated.
-// FULL CHAIN: the gradient reference's skew ammonium has no run directory; its SCF runs here at the fixtures' tolerances.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn ammoniums_gradient_matches_the_reference() {
-    let _card = common::hold_the_card();
-    let plan = ran(ammonium());
-    assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
-    check("nh4_ccpvdz", &plan);
-}
-
-/// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn carbon_monoxides_gradient_matches_the_reference() {
-    let _card = common::hold_the_card();
-    check("co_ccpvtz", &ran(loaded("co_ccpvtz", 2)));
-}
-
-/// `[gradient] terms` on water with its core frozen: the six terms by
-/// name sum to the total within [`TERMS_BAR`], and the total is the
-/// reference's.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_six_terms_sum_to_the_total() {
-    let _card = common::hold_the_card();
-    let mut config = loaded("h2o_skew_ccpvdz", 1);
+    let mut config = loaded("h2o_skew_ccpvdz", 0);
     config.options_mut::<fb_steps::GradientStep>().terms = true;
     let plan = ran(config);
     let g = plan.output(Mp2GradientStep);
@@ -235,7 +185,7 @@ fn the_six_terms_sum_to_the_total() {
     let off = common::max_abs_difference(&sum, g.total());
     println!("terms: their sum {off:.1e} off the total");
     assert!(off <= TERMS_BAR, "the terms' sum, {off:e}");
-    check("h2o_ccpvdz_fc", &plan);
+    check("h2o_ccpvdz", &plan);
 }
 
 /// The least `[eri] mem_per_gpu` that holds every call of the plan of

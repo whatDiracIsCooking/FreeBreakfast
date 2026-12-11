@@ -208,10 +208,6 @@ const STAYS: &[(&str, &str)] = &[
         "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/sum.rs`); moving the body to its crate is the fix",
     ),
     (
-        "mp2_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/mp2/gradient/sum.rs`); moving the body to its crate is the fix",
-    ),
-    (
         "casscf_gradient_device",
         "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
     ),
