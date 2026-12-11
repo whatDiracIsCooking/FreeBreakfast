@@ -1,6 +1,7 @@
 # The analytic nuclear Hessian of one root of water's dynamically weighted
-# DF-CASSCF in cc-pVDZ: CAS(4,4) about the frontier orbitals, the two
-# lowest singlets, each root's weight sech^2(beta (E_r - E_0)) normalized
+# DF-CASSCF in cc-pVDZ, one O-H bond stretched (water_cs.xyz): CAS(4,4)
+# about the frontier orbitals, the two lowest singlets, each root's weight
+# sech^2(beta (E_r - E_0)) normalized
 # and set from the roots' energies, over the DF-RHF's own fit in
 # cc-pVDZ-JKFIT, and its harmonic frequencies. The weights move with the
 # energies, so casscf_response solves one Z-vector a root and the mix
@@ -14,7 +15,8 @@
 # its notice naming #3117), beside budget.txt and timing.json.
 
 [molecule]
-xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+xyz = "water_cs.xyz"    # Angstrom, relative to this file; RHF or ROHF orbitals
+                        # not water.xyz: at C2v the run lands on either mirror image (docs/casscf.md, "The step")
 
 [basis]
 name = "cc-pvdz"

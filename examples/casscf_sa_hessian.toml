@@ -1,7 +1,8 @@
 # The analytic nuclear Hessian of one root of water's state-averaged
-# DF-CASSCF in cc-pVDZ: CAS(4,4) about the frontier orbitals, the two
-# lowest singlets at distinct weights, over the DF-RHF's own fit in
-# cc-pVDZ-JKFIT, and its harmonic frequencies, the second root's not at its
+# DF-CASSCF in cc-pVDZ, one O-H bond stretched (water_cs.xyz): CAS(4,4)
+# about the frontier orbitals, the two lowest singlets at distinct
+# weights, over the DF-RHF's own fit in cc-pVDZ-JKFIT, and its harmonic
+# frequencies, the second root's not at its
 # own minimum, so one of them is imaginary (negative). The
 # root is not stationary in the averaged orbitals, so casscf_response
 # solves its Z-vector first. Writes the SCF's files and casscf.toml's, then
@@ -13,7 +14,8 @@
 # timing.json.
 
 [molecule]
-xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+xyz = "water_cs.xyz"    # Angstrom, relative to this file; RHF or ROHF orbitals
+                        # not water.xyz: at C2v the run lands on either mirror image (docs/casscf.md, "The step")
 
 [basis]
 name = "cc-pvdz"
