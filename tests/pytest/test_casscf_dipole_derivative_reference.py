@@ -34,6 +34,7 @@ NAMES = [
     "h2o_631g",
     "h2o_631g_sa3_unequal",
     "h2o_631g_sa3_mixed",
+    "h2o_631g_sa3",
     "h2co_skew_ccpvdz_dw2_beta3",
     "h2co_skew_ccpvdz_dw2_beta10",
 ]
