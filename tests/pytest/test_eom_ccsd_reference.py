@@ -1,5 +1,6 @@
-"""steps/tests/data/eom_ccsd.json, the EOM-CCSD energies' generated
-references (`eom_ccsd_reference.py`, #3481): the file held to its inputs,
+"""cc/gpu/tests/data/eom_ccsd.json, the EOM-CCSD energies' generated
+references (`eom_ccsd_reference.py`, #3481; moved from `steps/tests/data/`
+by #3676, its recorded `generator` that path): the file held to its inputs,
 the SHA-256 of each file it read recomputed, its geometries to the run
 directories' XYZ files, its SCFs to theirs and the water's CCSD to
 `ccsd.json`'s, with the standard library alone; and, where PySCF is
@@ -18,7 +19,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "steps" / "tests" / "data"
-REFERENCE = json.loads((DATA / "eom_ccsd.json").read_text())
+CC_DATA = ROOT / "cc" / "gpu" / "tests" / "data"
+REFERENCE = json.loads((CC_DATA / "eom_ccsd.json").read_text())
 # The XYZ reader's bohr, CODATA 2018, in Angstrom.
 BOHR = 0.529177210903
 # Both SCFs stop at 1e-12 Eh and a commutator of 1e-10: ten times the
@@ -53,9 +55,7 @@ def test_the_cases_are_the_run_directories():
 
 
 def test_the_water_is_ccsd_jsons():
-    ccsd = json.loads(
-        (ROOT / "cc" / "gpu" / "tests" / "data" / "ccsd.json").read_text()
-    )
+    ccsd = json.loads((CC_DATA / "ccsd.json").read_text())
     (theirs,) = [c for c in ccsd["cases"] if c["name"] == "h2o_ccpvdz"]
     (ours,) = [c for c in REFERENCE["cases"] if c["name"] == "h2o_ccpvdz"]
     for key in ("run", "atoms", "basis", "aux_basis", "charge", "frozen", "naux"):
@@ -83,7 +83,7 @@ def test_each_case_converged_and_states_its_config():
 
 def test_the_file_is_the_generators():
     pytest.importorskip("pyscf", reason="the generator needs the tools group's PySCF")
-    sys.path.insert(0, str(DATA))
+    sys.path.insert(0, str(CC_DATA))
     import eom_ccsd_reference as generator
 
     assert REFERENCE["roots"] == generator.ROOTS

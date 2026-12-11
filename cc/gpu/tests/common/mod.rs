@@ -7,13 +7,14 @@
 //! the JSON's t1 and along a singles vector, the script's h in its
 //! orbitals, the amplitudes' turn's host blocks, and an array's misses
 //! against the JSON's summary of it. Moved from `fb-steps`'
-//! `tests/common/eom.rs` (#3607); `fb-steps`' right-sigma unit test reads
-//! it too, by a `#[path]` module. And the CCSD iteration's
+//! `tests/common/eom.rs` (#3607). And the CCSD iteration's
 //! (`tests/ccsd_device.rs`, #3645): a case of `ccsd.json` and its
 //! committed MO store, orbital energies and E_scf (`ccsd_store`, the same
 //! generator's rows), and `ccsd`, the iteration over one; the Λ
 //! iteration's (`tests/lambda_device.rs`, #3677): `ccsd_core`, a row's
-//! core Hamiltonian and orbitals, and a case of `ccsd_gradient.json`.
+//! core Hamiltonian and orbitals, and a case of `ccsd_gradient.json`;
+//! the EOM-CCSD solve's (`tests/eom_device.rs`, #3676): a case of
+//! `eom_ccsd.json`.
 
 #![allow(
     dead_code,
@@ -34,14 +35,9 @@ use serde_json::Value;
 /// CCSD and Λ iterations' cases lay out.
 pub const SPACE: usize = 8;
 
-/// `fb-cc`'s test data, found up from the manifest: this module is also
-/// `fb-steps`' right-sigma unit test's fixture (`steps/src/steps/eom/right/
-/// tests.rs`, by a `#[path]` module), whose manifest sits at another depth.
+/// `fb-cc`'s test data.
 fn data() -> PathBuf {
-    (Path::new(env!("CARGO_MANIFEST_DIR")).ancestors())
-        .map(|dir| dir.join("cc/gpu/tests/data"))
-        .find(|dir| dir.is_dir())
-        .expect("fb-cc's tests/data")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
 /// The frozen-core water's case of `eom_ccsd_terms.json`.
@@ -130,6 +126,17 @@ pub fn ccsd_case(name: &str) -> Value {
         .clone()
 }
 
+/// The case `name` of `eom_ccsd.json`, PySCF's EOM-CCSD singlet ω
+/// (`eom_ccsd_reference.py`).
+pub fn eom_ccsd_case(name: &str) -> Value {
+    let text = std::fs::read_to_string(data().join("eom_ccsd.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+        .clone()
+}
+
 /// The CCSD row `row` of `ccsd_mo_store.json`
 /// (`eom_mo_store_reference.py`): its MO store `[oo, vo, vv]`, as
 /// [`store`]'s, every orbital's energy, and its run directory's E_scf.
@@ -152,7 +159,9 @@ pub fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
 /// `ccsd.json`'s case `case`'s dimensions, stopped at `max_iterations`,
 /// on GPU 0 of card 0, at the `ccsd` step's widest default cut, its
 /// default DIIS ring of [`SPACE`] pairs and the device cases' tolerances,
-/// `energy_tolerance` 1e-11 and `amplitude_tolerance` 1e-9: its result,
+/// `energy_tolerance` 1e-11 and `amplitude_tolerance` 1e-9, or the
+/// `[ccsd] amplitude_tolerance` the case records (`eom_ccsd.json`'s
+/// `config`): its result,
 /// the row's E_scf and `(t1, t2)` (`tests/ccsd_device.rs`, and the Λ
 /// iteration's start in `tests/lambda_device.rs`).
 pub fn ccsd(
@@ -202,7 +211,9 @@ pub fn ccsd(
         (&mut t1, &mut t2),
         &iteration::Options {
             energy_tolerance: 1e-11,
-            amplitude_tolerance: 1e-9,
+            amplitude_tolerance: case["config"]["ccsd"]["amplitude_tolerance"]
+                .as_f64()
+                .unwrap_or(1e-9),
             max_iterations,
             diis_space: SPACE,
         },

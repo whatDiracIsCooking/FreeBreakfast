@@ -5,8 +5,40 @@
   "command": "CUDA_VISIBLE_DEVICES=<k> uv run --frozen python cc/gpu/tests/data/eom_mo_store_reference.py",
   "date": "2026-12-11",
   "profile": "dev",
-  "rev": "ea40078d",
+  "rev": "2be859c5",
   "rows": {
+    "ccsd_h2co_skew_ccpvdz": {
+      "run": "h2co_skew_ccpvdz",
+      "source": "steps/tests/data/runs/h2co_skew_ccpvdz, its own orbitals",
+      "config": "input = \"<scratch>/in\"\noutput = \"<scratch>/out\"\n[molecule]\nxyz = \"steps/tests/data/runs/h2co_skew_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nload = true\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n[ccsd]\n[mo_store]\nwrite = true\n[core_hamiltonian]\nwrite = true\n",
+      "scf_energy": -113.87173775314557,
+      "blocks": {
+        "oo": {
+          "file": "ccsd_h2co_skew_ccpvdz_mo_store_oo.npy",
+          "shape": [
+            36,
+            186
+          ]
+        },
+        "vo": {
+          "file": "ccsd_h2co_skew_ccpvdz_mo_store_vo.npy",
+          "shape": [
+            240,
+            186
+          ]
+        },
+        "vv": {
+          "file": "ccsd_h2co_skew_ccpvdz_mo_store_vv.npy",
+          "shape": [
+            465,
+            186
+          ]
+        }
+      },
+      "orbital_energies": "ccsd_h2co_skew_ccpvdz_orbital_energies.npy",
+      "orbitals": "ccsd_h2co_skew_ccpvdz_orbitals.npy",
+      "core_hamiltonian": "ccsd_h2co_skew_ccpvdz_core_hamiltonian.npy"
+    },
     "ccsd_h2o_ccpvdz": {
       "run": "h2o_ccpvdz",
       "source": "steps/tests/data/runs/h2o_ccpvdz, its own orbitals",

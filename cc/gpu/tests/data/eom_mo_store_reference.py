@@ -18,6 +18,10 @@ over it with no SCF or manager in the test.
   `scf.json` energy, the E_scf the `ccsd` step adds to its correlation
   energy. Carbon monoxide's cc-pVTZ store, some 1.9 MB, is not carried:
   its case stays `fb-steps`' (`docs/testing.md`, "The steps' tests").
+- `ccsd_h2co_skew_ccpvdz` (#3676): the same, over the committed run
+  directory `h2co_skew_ccpvdz`, for `tests/eom_device.rs`, the EOM-CCSD
+  solve against `eom_ccsd.json`'s formaldehyde with its cores frozen at
+  the CCSD iteration's amplitudes, some 1.1 MB.
 
 The tree's binary runs over a copy of `fb-steps`' committed run directory
 `steps/tests/data/runs/h2o_ccpvdz` (the water's DF-RHF over cc-pVDZ /
@@ -71,7 +75,11 @@ CASE = "h2o_ccpvdz_fc"
 PREFIX = "eom_h2o_ccpvdz_fc_mo_store"
 MANIFEST = HERE / "eom_mo_store.json"
 # The CCSD rows: each a committed run directory in its own orbitals.
-CCSD_ROWS = {"ccsd_h2o_ccpvdz": "h2o_ccpvdz", "ccsd_nh4_ccpvdz": "nh4_ccpvdz"}
+CCSD_ROWS = {
+    "ccsd_h2co_skew_ccpvdz": "h2co_skew_ccpvdz",
+    "ccsd_h2o_ccpvdz": "h2o_ccpvdz",
+    "ccsd_nh4_ccpvdz": "nh4_ccpvdz",
+}
 CCSD_MANIFEST = HERE / "ccsd_mo_store.json"
 CASE_ROW = "eom_h2o_ccpvdz_fc"
 COMMAND = (
