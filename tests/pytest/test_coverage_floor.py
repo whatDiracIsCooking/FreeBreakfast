@@ -303,7 +303,7 @@ def _night(
     monkeypatch.setattr(gates, "_git", lambda *a: "0" * 40)
     monkeypatch.setattr(gates, "python_half", lambda *a, **k: 0)
     monkeypatch.setattr(
-        gates, "nightly_cargo", lambda *a: SimpleNamespace(rc=0, cases=[])
+        gates, "nightly_cargo", lambda *a: SimpleNamespace(rc=0, cases=[], stats={})
     )
     monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=1/0/0")
     monkeypatch.setattr(

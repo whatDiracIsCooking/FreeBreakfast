@@ -535,6 +535,12 @@ if args[0] == "test" and "--no-run" in args:
     rc = int(os.environ.get("FAKE_CARGO_BUILD_RC", "0"))
     if rc:
         print("error[E0425]: cannot find value `x` in this scope")
+    if "--timings" in args:
+        for pkg, fresh in (("host#fb-core", True), ("wwr#fb-core-wwr", False)):
+            print(json.dumps({"reason": "compiler-artifact", "fresh": fresh,
+                              "package_id": "path+file:///ws/core/" + pkg}))
+        print("      Timing report saved to "
+              + os.environ.get("FAKE_CARGO_TIMING", "/nonexistent/t.html"))
     sys.exit(rc)
 if args[0] == "test":
     with open(os.environ["FAKE_CARGO_LOG"] + ".fast", "a") as f:
@@ -696,7 +702,7 @@ def _push(
     monkeypatch.setattr(
         gates,
         "cargo_tier4",
-        lambda tag, cfg, preset, f, jobs, log: calls.append((preset, f)) or rc,
+        lambda tag, cfg, preset, f, jobs, log, **_k: calls.append((preset, f)) or rc,
     )
     status = gates.cmd_push(
         gates.parse(["push"]),
@@ -1307,6 +1313,61 @@ def test_a_run_within_the_budget_says_nothing_of_it(
     assert "WARNING" not in capsys.readouterr().err
 
 
+def test_tier4_with_stats_records_its_build_and_run(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3611: with `stats`, tier 4 records its cargo calls, times its build
+    with --timings, and hands back a record's `build` and `tier4`; the
+    per-build timing report is read and removed."""
+    _tier4(monkeypatch, tmp_path, devices=2)  # installs the stand-ins
+    fake_cargo.write_text("")
+    report = tmp_path / "cargo-timings" / "cargo-timing-20261211T0000Z-ab.html"
+    report.parent.mkdir()
+    report.write_text(
+        "<script>\nconst UNIT_DATA = [\n"
+        '{"name": "fb-core-wwr", "duration": 2.5},'
+        ' {"name": "fb-core-wwr", "duration": 1.25},'
+        ' {"name": "wwr-sys", "duration": 0.5}\n];\nconst CONCURRENCY_DATA = [];\n'
+    )
+    monkeypatch.setenv("FAKE_CARGO_TIMING", str(report))
+    stats: dict = {}
+    files = ["README.md", "core/wwr/src/lib.rs"]
+    rc = gates.cargo_tier4(
+        "push",
+        {"GPU_HIP_PRESETS": "hip"},
+        "hip",
+        files,
+        "4",
+        tmp_path / "s.log",
+        stats=stats,
+    )
+    assert rc == 0
+    calls = fake_cargo.read_text().splitlines()
+    flag = "--target-dir target/hip --message-format=json-render-diagnostics"
+    assert f"test --locked -j 4 {flag} --timings --no-run -p fb-core-wwr" in calls
+    assert _run(calls).startswith(f"test --locked -j 4 {flag} -p fb-core-wwr --")
+    build = stats["build"]
+    assert list(build) == list(gates.load_metrics().BUILD_FIELDS)
+    assert build["mode"] == "incremental"
+    assert (build["compiled"], build["fresh"]) == (1, 1)
+    assert build["crates"] == {"fb-core-wwr": 3.75, "wwr-sys": 0.5}
+    assert not report.exists()
+    tier4 = stats["tier4"]
+    assert tier4["crates"] == ["fb-core-wwr"]
+    assert tier4["path"] == "README.md"
+    assert tier4["binaries"] == [
+        {
+            "binary": "cargo fb-core-wwr src/lib.rs",
+            "package": "fb-core-wwr",
+            "cases": 3,
+            "seconds": 3.25,
+        }
+    ]
+    assert tier4["skipped"] == []
+
+
 def test_cargo_binary_seconds_reads_libtests_finished_line() -> None:
     lines = [
         "     Running unittests src/lib.rs (/t/debug/deps/fb_scf-0123abcd)",
@@ -1550,7 +1611,7 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
         "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core",
         # Every crate's tier 4, as `pr --all`, built before the card.
         "test --locked -j 4 --target-dir target/hip"
-        " --message-format=json-render-diagnostics --no-run -p fb-core-wwr",
+        " --message-format=json-render-diagnostics --timings --no-run -p fb-core-wwr",
         "test --locked -j 4 --target-dir target/hip"
         " --message-format=json-render-diagnostics"
         " -p fb-core-wwr -- --test-threads=1 --include-ignored",
@@ -1584,6 +1645,10 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     }
     # libtest times no case: no number a timing series could misread.
     assert all(c["seconds"] is None for c in night.cases)
+    # Tier 4's build and test run, for the night's record (#3611).
+    assert night.stats["build"]["compiled"] == 1
+    assert night.stats["tier4"]["crates"] == ["fb-core-wwr"]
+    assert night.stats["tier4"]["path"] is None
     assert (
         "clippy --locked -j 4 --target-dir target/hip "
         "--all-targets -p fb-core-wwr -- -D warnings" in calls
@@ -1731,7 +1796,7 @@ def test_nightly_cargo_names_the_tier4_cases_that_did_not_run(
 def test_a_night_with_every_tier4_case_run_says_none_skipped(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    night = gates.CargoNight(0, [7, 0, 1], [], [])
+    night = gates.CargoNight(0, [7, 0, 1], [], [], {})
     assert gates.cargo_summary(night, "nightly", tmp_path / "n.log") == (
         "  cargo=7/0/1  cargo-skipped=0"
     )

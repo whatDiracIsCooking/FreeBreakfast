@@ -1072,11 +1072,13 @@ fixed on main first, and any work it paused is rebased onto the fix.
 
 ## Metrics
 
-**Today:** `devtools/metrics.py` (#982), the recorder, and
-`devtools/test.py nightly` (#985), which records every night as `nightly`.
+**Today:** `devtools/metrics.py` (#982), the recorder;
+`devtools/test.py nightly` (#985), which records every night as `nightly`;
+and `devtools/test.py push` (#3611), which records each push gate whose
+tier 4 ran and passed as `push`.
 
 Every night appends one JSON record, on one line, to the orphan branch
-`metrics`. The branch shares no history with `main`, never appears in a diff,
+`metrics`, and so does every push that ran tier 4 and passed. The branch shares no history with `main`, never appears in a diff,
 and is never merged. It is written through its own worktree by `test.py`,
 never by hand. Records go into one file per month, `runs/YYYY-MM.jsonl`
 (the month the run started), so no single file grows without bound. The
@@ -1129,21 +1131,51 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   between two samples, and the reading is the card's whole use, which
   on the held card is the tests' and the display's.
 
-A record, schema version 2 (#2293; the records before it are schema 1,
-with no `peak_rss` or `peak_device` and no cargo case's time):
+- **A push record** is the push gate's own point in the series (#3611):
+  one per push whose tier 4 ran and passed, of the pushed range's head
+  (`PRE_COMMIT_TO_REF`) on the box that pushed, written through the same
+  `METRICS_WORKTREE` from any worktree. A push that runs nothing (no
+  workspace path, or no affected crate that links), fails, or is run by
+  hand (`test.py push` outside `git push`) leaves none. It carries tier 4's
+  build and test run, `build` and `tier4`, and no `cases`: the gate does
+  not pass `--report-time`, and per-case times are the nightly's. Built by
+  one function, `push_record` in `devtools/test.py`, so anything else
+  that reports a gate's verdict reads the same fields.
+- **A record never stands in a gate's way.** One that cannot be built or
+  written is a log line (`push: metrics: not recorded: …`); the gate's
+  verdict and its exit status are what they were. Recording takes under
+  a second, and the gate's line prints how long.
+- **Only `nightly` records are read back.** The slow-case check
+  (`test.py slow-cases`, and the night's own) reads the host's latest
+  `nightly` record, and `devtools/nightly_stale.py` reads the nightly's
+  summary line, not the branch: a push record changes neither.
+- **Where the build comes from** (#3611): tier 4 builds its test binaries
+  (`cargo test --no-run`) before it takes the card, recorded
+  (`--message-format=json-render-diagnostics`) and with `--timings`. Each
+  compiler-artifact message says whether its unit was fresh; a package
+  with any unit rebuilt is `compiled`, else `fresh`. `--timings` writes an
+  HTML report whose unit data gives each compiled crate's seconds; the
+  gate reads it and removes the per-build copy, keeping
+  `cargo-timing.html`, the newest. Neither flag changes a fingerprint, so
+  the test run that follows builds nothing.
+
+A record, schema version 3 (#3611; schema 2, #2293, has no `tier4`, a
+`null` `build` and no `push` kind; schema 1 also has no `peak_rss` or
+`peak_device` and no cargo case's time):
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `1` |
-| `kind` | `nightly`. The series also holds the C++ tree's `weekly` (its clean-build night) and `manual` (`test.py pr --record`) records |
+| `schema` | `3` |
+| `kind` | `nightly` or `push`. The series also holds the C++ tree's `weekly` (its clean-build night) and `manual` (`test.py pr --record`) records |
 | `started`, `finished` | UTC, ISO 8601 |
 | `host` | the machine (`METRICS_HOST`, else its board from DMI); comparisons only ever use one host's records |
-| `commit` | the full SHA that was tested |
+| `commit` | the full SHA that was tested; a push's, the pushed range's head |
 | `backend`, `preset` | as the gate printed them |
 | `gpu` | `name`, `driver` (version), `vram_mib`; `null` where the vendor tool cannot say |
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
-| `build` | `null`. The C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
-| `cases` | per test case: `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
+| `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it); `null` where tier 4's tests did not run |
+| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |

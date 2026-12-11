@@ -15,12 +15,14 @@ The record is read from what the run already wrote:
                 configured with
 
 and make_record puts them together, with the cargo cases test.py reads from
-cargo test's own output (each timed by libtest, under case_runner.py) and
-the run's peaks (device_memory samples each card), under the documented
-field names; append writes it. over_bar reads a record back against
+cargo test's own output (each timed by libtest, under case_runner.py), the
+run's peaks (device_memory samples each card), and tier 4's build and test
+run (test.py's cargo_tier4), under the documented field names; append
+writes it. over_bar reads a record back against
 docs/testing.md's "Slow cases" list (slow_case_list), test.py slow-cases's
 check.
-The nightly (#985) is its caller. append_mutants writes a crate's kill
+The nightly (#985) and the push gate (#3611, test.py's push_record) are
+its callers. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
 on the same branch, through the same worktree and lock, and
 append_coverage a coverage run's per-crate table (test.py coverage, which
@@ -41,12 +43,27 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-# 2 (#2293): cargo cases carry their time, and the run its peaks.
-SCHEMA = 2
+# 2 (#2293): cargo cases carry their time, and the run its peaks. 3 (#3611):
+# a `push` kind, tier 4's build in `build`, and its test run in `tier4`.
+SCHEMA = 3
 BRANCH = "metrics"
-# The series also holds the C++ tree's `weekly` and `manual` records; only a
-# nightly writes one now.
-KINDS = ("nightly",)
+# The series also holds the C++ tree's `weekly` and `manual` records; a
+# nightly and a push gate write one now.
+KINDS = ("nightly", "push")
+# `build`'s fields (docs/testing.md, "Metrics"), and its modes.
+BUILD_FIELDS = (
+    "mode",
+    "wrapper",
+    "cmake_seconds",
+    "cargo_seconds",
+    "compiled",
+    "fresh",
+    "crates",
+)
+BUILD_MODES = ("clean", "incremental")
+# `tier4`'s fields, and each of its `binaries`'.
+TIER4_FIELDS = ("crates", "path", "seconds", "binaries", "skipped")
+BINARY_FIELDS = ("binary", "package", "cases", "seconds")
 STATUSES = ("pass", "fail", "skip")
 
 # The record's fields, in docs/testing.md's order. A test holds the table
@@ -63,6 +80,7 @@ FIELDS = (
     "gpu",
     "toolchain",
     "build",
+    "tier4",
     "cases",
     "peak_rss",
     "peak_device",
@@ -387,13 +405,16 @@ def make_record(
     host: str | None = None,
     peak_rss: dict | None = None,
     peak_device: list[dict] | None = None,
+    build: dict | None = None,
+    tier4: dict | None = None,
 ) -> dict:
-    """One record, schema 2, with docs/testing.md's fields in its order.
-    `build` is null: the C++ tree's records carried its build, and no run
-    now builds one. `host` defaults to host_name(). `peak_rss` is the
-    largest test process's `{mib, binary}`, `peak_device` each card's
-    `{index, name, peak_mib, total_mib}`; null where the run measured
-    none."""
+    """One record, schema 3, with docs/testing.md's fields in its order.
+    `host` defaults to host_name(). `peak_rss` is the largest test
+    process's `{mib, binary}`, `peak_device` each card's `{index, name,
+    peak_mib, total_mib}`; null where the run measured none. `build` is
+    tier 4's build (BUILD_FIELDS) and `tier4` its test run (TIER4_FIELDS,
+    each binary BINARY_FIELDS), as test.py's cargo_tier4 reads them; null
+    where tier 4 did not build or run."""
     if kind not in KINDS:
         raise MetricsError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
     if result not in ("pass", "fail"):
@@ -419,6 +440,21 @@ def make_record(
             f"peak_device {peak_device!r} is not a list of"
             " {index, name, peak_mib, total_mib}"
         )
+    if build is not None and not (
+        list(build) == list(BUILD_FIELDS) and build["mode"] in BUILD_MODES
+    ):
+        raise MetricsError(
+            f"build is not {{{', '.join(BUILD_FIELDS)}}} with mode"
+            f" {' or '.join(BUILD_MODES)}"
+        )
+    if tier4 is not None and not (
+        list(tier4) == list(TIER4_FIELDS)
+        and all(list(b) == list(BINARY_FIELDS) for b in tier4["binaries"])
+    ):
+        raise MetricsError(
+            f"tier4 is not {{{', '.join(TIER4_FIELDS)}}}, each binary"
+            f" {{{', '.join(BINARY_FIELDS)}}}"
+        )
     return {
         "schema": SCHEMA,
         "kind": kind,
@@ -430,7 +466,8 @@ def make_record(
         "preset": preset,
         "gpu": gpu,
         "toolchain": toolchain,
-        "build": None,
+        "build": build,
+        "tier4": tier4,
         "cases": cases,
         "peak_rss": peak_rss,
         "peak_device": peak_device,
