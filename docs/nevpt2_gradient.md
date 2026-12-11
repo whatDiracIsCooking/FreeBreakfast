@@ -262,8 +262,13 @@ F the generalized Fock at the root's RDMs plus z's transition RDMs, A^Z =
 2 (F′ − F′ᵀ), F′ F's derivative along C (1 + ε κ(Z)) over every pair, the
 redundant ones included, by the five-point stencil at ±s, ±2s, max |s κ| =
 0.1, exact to the quotient's rounding since F is a polynomial of degree 4
-in C. **A block past 1e-8 is refused**, `Numerical`, naming it: on the
-non-redundant pairs A^L is the Z-vector's residual, on the inactive pairs
+in C. F′ is the gradient's derivative in the moved frame, and the
+Z-vector solves the symmetric H̃: on the non-redundant pairs the two
+differ by ½ [κ(Z), G], G the orbital gradient at the weighted RDMs, first
+order in the point's own |g| and of the bar's size at a CASSCF converged
+to 1e-8 (#3622), so the gate adds it there and the bar is left the
+residues' own. **A block past 1e-8 is refused**, `Numerical`, naming it:
+on the non-redundant pairs A^L is the Z-vector's residual, on the inactive pairs
 z^c's, on the active pairs the gauge identity's, so a wrong factor names
 its block. For a QD state the CAS part is at the mix's RDMs plus ζ's, z's
 transition RDMs at the weights with Θ folded in, A^Z at the weighted RDMs.
