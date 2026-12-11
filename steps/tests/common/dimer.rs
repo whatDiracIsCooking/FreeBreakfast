@@ -25,11 +25,15 @@ pub const TIGHT_COMMUTATOR: f64 = 1e-10;
 /// 0.59; taken at 0.6.
 pub const REDUCED_EXPONENT: f64 = 0.6;
 
-/// The case `name` of `tests/data/gradient.json`'s `df_rhf`.
+/// The case `name` of fb-integrals-host's `tests/data/gradient.json`'s `df_rhf`.
 fn case(name: &str) -> Value {
-    let json: Value =
-        serde_json::from_str(&std::fs::read_to_string(super::data("gradient.json")).unwrap())
-            .unwrap();
+    let json: Value = serde_json::from_str(
+        &std::fs::read_to_string(super::data(
+            "../../../integrals/host/tests/data/gradient.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     json["df_rhf"]
         .as_array()
         .unwrap()

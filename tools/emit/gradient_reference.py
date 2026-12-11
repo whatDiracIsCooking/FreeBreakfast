@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Write the reference data the DF-RHF gradient's device cases read,
-steps/tests/data/gradient.json (`steps/tests/device/gradient_device.rs`).
+integrals/host/tests/data/gradient.json: fb-integrals-host's
+`tests/gradient.rs` (the one-electron terms), fb-integrals'
+`tests/gradient_device.rs` (Coulomb and exchange) and fb-steps'
+`steps/tests/device/gradient_device.rs` (the total).
 
 Everything runs over this tree's own basis files, `data/basis/*.json` for the
 orbitals and `data/aux_basis/*.json` for the fitting sets, handed to PySCF as
@@ -31,8 +34,8 @@ regenerates the file byte for byte.
     UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
         tools/emit/gradient_reference.py
 
-writes steps/tests/data/gradient.json. Re-run it to regenerate; the file is
-never hand-edited.
+writes integrals/host/tests/data/gradient.json. Re-run it to regenerate;
+the file is never hand-edited.
 """
 
 from __future__ import annotations
@@ -54,7 +57,7 @@ from pyscf import df, gto, lib, scf  # noqa: E402
 from scf_reference import AMMONIUM, BASES, WATER, pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "steps" / "tests" / "data" / "gradient.json"
+OUT = ROOT / "integrals" / "host" / "tests" / "data" / "gradient.json"
 
 # Each fitting set's file under data/aux_basis (pyscf_basis reads from
 # data/basis, hence the relative path), by this tree's builtin name.

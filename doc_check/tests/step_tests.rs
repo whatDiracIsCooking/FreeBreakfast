@@ -76,7 +76,6 @@ const KEPT: &[(&str, u32)] = &[
     ("df_cubic_device", 3631),
     ("eri_device", 3638),
     ("eri_host", 3608),
-    ("gradient_device", 3605),
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
     ("one_electron_hessian_device", 3632),
@@ -164,6 +163,11 @@ const STAYS: &[(&str, &str)] = &[
     (
         "explicit_orbital_hessian_device",
         "a chain test, decided in milestone 3",
+    ),
+    (
+        "gradient_device",
+        "its number is fb-steps' own body's (`steps/src/steps/gradient/sum.rs`); moving the body \
+         to its crate is the fix (#3668)",
     ),
     (
         "guess_orbitals_device",

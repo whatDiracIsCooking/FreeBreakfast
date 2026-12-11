@@ -5,7 +5,7 @@
 //! one-GPU run's gradient, as does the run on every visible device up to
 //! four (tier 5), whose shares of pass one's rows, the fit's column chunks
 //! and pass two's aux batches part with uneven remainders. Water in cc-pVDZ / cc-pVDZ-JKFIT, the `df_rhf`
-//! case `h2o_ccpvdz` of `tests/data/gradient.json`, the SCF converged to
+//! case `h2o_ccpvdz` of fb-integrals-host's `tests/data/gradient.json`, the SCF converged to
 //! 1e-12 Eh and a commutator of 1e-10, `[eri]` otherwise at its defaults.
 //!
 //! **The bar, one run each: 1e-11 hartree/bohr on every component of the
@@ -39,9 +39,13 @@ const SAME_BAR: f64 = 1e-11;
 
 /// Water in cc-pVDZ / cc-pVDZ-JKFIT, `df_rhf`'s `h2o_ccpvdz`, a singlet.
 fn water() -> Value {
-    let json: Value =
-        serde_json::from_str(&std::fs::read_to_string(common::data("gradient.json")).unwrap())
-            .unwrap();
+    let json: Value = serde_json::from_str(
+        &std::fs::read_to_string(common::data(
+            "../../../integrals/host/tests/data/gradient.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     let mut case = json["df_rhf"]
         .as_array()
         .unwrap()

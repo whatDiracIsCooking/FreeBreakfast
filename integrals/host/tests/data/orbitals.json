@@ -1,0 +1,224 @@
+{
+  "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python integrals/host/tests/data/orbitals_reference.py",
+  "bars": {
+    "orthonormal": 1e-10,
+    "roothaan": 1e-08
+  },
+  "cases": [
+    {
+      "name": "h2o_ccpvdz",
+      "source": "steps/tests/data/runs/h2o_ccpvdz/",
+      "config": "# The SCF of gradient.json's h2o_ccpvdz, written into h2o_ccpvdz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvdz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2o_ccpvdz\"\n[molecule]\nxyz = \"h2o_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2o_ccpvdz.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "charge": 0,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -76.02675151852918,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 3.006048856273065e-11
+      },
+      "nao": 24,
+      "nocc": 5,
+      "c": "h2o_ccpvdz_c.npy",
+      "epsilon": "h2o_ccpvdz_epsilon.npy",
+      "checks": {
+        "orthonormal": 1.7763568394002505e-14,
+        "roothaan": 9.343636975245317e-12
+      }
+    },
+    {
+      "name": "nh4_ccpvdz",
+      "source": "steps/tests/data/runs/nh4_ccpvdz/",
+      "config": "# The SCF of gradient.json's nh4_ccpvdz, written into nh4_ccpvdz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/nh4_ccpvdz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"nh4_ccpvdz\"\n[molecule]\nxyz = \"nh4_ccpvdz.xyz\"\ncharge = 1\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "nh4_ccpvdz.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "charge": 1,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -56.545037708561836,
+        "fp32_iterations": 0,
+        "guess_rank": 9,
+        "iterations": 12,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 6.482283731450556e-11
+      },
+      "nao": 34,
+      "nocc": 5,
+      "c": "nh4_ccpvdz_c.npy",
+      "epsilon": "nh4_ccpvdz_epsilon.npy",
+      "checks": {
+        "orthonormal": 4.196643033083092e-14,
+        "roothaan": 3.234568168863916e-11
+      }
+    },
+    {
+      "name": "h2o_distorted_ccpvdz",
+      "source": "steps/tests/data/runs/h2o_distorted_ccpvdz/",
+      "config": "# The SCF of gradient.json's h2o_distorted_ccpvdz, written into h2o_distorted_ccpvdz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_distorted_ccpvdz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2o_distorted_ccpvdz\"\n[molecule]\nxyz = \"h2o_distorted_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2o_distorted_ccpvdz.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "charge": 0,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -75.9771589893201,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 18,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 4.4843955289138307e-11
+      },
+      "nao": 24,
+      "nocc": 5,
+      "c": "h2o_distorted_ccpvdz_c.npy",
+      "epsilon": "h2o_distorted_ccpvdz_epsilon.npy",
+      "checks": {
+        "orthonormal": 6.8833827526759706e-15,
+        "roothaan": 3.218048050257494e-11
+      }
+    },
+    {
+      "name": "h2o_ccpvtz",
+      "source": "steps/tests/data/runs/h2o_ccpvtz/",
+      "config": "# The SCF of gradient.json's h2o_ccpvtz, written into h2o_ccpvtz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvtz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2o_ccpvtz\"\n[molecule]\nxyz = \"h2o_ccpvtz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvtz\"\n[eri]\naux_basis = \"cc-pvtz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2o_ccpvtz.xyz",
+      "basis": "cc-pvtz",
+      "aux_basis": "cc-pvtz-jkfit",
+      "charge": 0,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -76.05712185099874,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 18,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 5.410079347633788e-12
+      },
+      "nao": 58,
+      "nocc": 5,
+      "c": "h2o_ccpvtz_c.npy",
+      "epsilon": "h2o_ccpvtz_epsilon.npy",
+      "checks": {
+        "orthonormal": 8.415490526658687e-14,
+        "roothaan": 1.241381997196811e-12
+      }
+    },
+    {
+      "name": "h2o_ccpvdz_accd",
+      "source": "steps/tests/data/runs/h2o_ccpvdz_accd/",
+      "config": "# The SCF of gradient.json's h2o_ccpvdz_accd, written into h2o_ccpvdz_accd/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvdz_accd.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2o_ccpvdz_accd\"\n[molecule]\nxyz = \"h2o_ccpvdz_accd.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-accd-6-6\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2o_ccpvdz_accd.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-accd-6-6",
+      "charge": 0,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -76.02676202511746,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 3.007730189417202e-11
+      },
+      "nao": 24,
+      "nocc": 5,
+      "c": "h2o_ccpvdz_accd_c.npy",
+      "epsilon": "h2o_ccpvdz_accd_epsilon.npy",
+      "checks": {
+        "orthonormal": 1.84297022087776e-14,
+        "roothaan": 9.411138535142527e-12
+      }
+    },
+    {
+      "name": "znh2_ccpvtz_accd",
+      "source": "steps/tests/data/runs/znh2_ccpvtz_accd/",
+      "config": "# The SCF of gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz,\n# written into znh2_ccpvtz_accd/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/znh2_ccpvtz_accd.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"znh2_ccpvtz_accd\"\n[molecule]\nxyz = \"znh2_ccpvtz_accd.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvtz\"\n[eri]\naux_basis = \"cc-pvtz-accd-6-6\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\n# Not 1e-12, the other fixtures': at |E| = 1779 Eh two builds' energies\n# differ by rounding of about 1e-12 (the guard's seeded runs found 1.4e-12\n# and 2.3e-13), so a 1e-12 test cannot stop a seeded run at two builds.\n# The commutator, 1e-10 as every fixture's, holds the orbitals; the energy\n# is converged far past 1e-10 when it is met.\nenergy_tolerance = 1e-10\ncommutator_tolerance = 1e-10\n",
+      "xyz": "znh2_ccpvtz_accd.xyz",
+      "basis": "cc-pvtz",
+      "aux_basis": "cc-pvtz-accd-6-6",
+      "charge": 0,
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03",
+        "znh2_ccpvtz_accd": "gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz, added later by the same command on its config alone: NVIDIA GeForce RTX 3080, CUDA, release, 2026-12-05, at 74aed9f4; its energy test is 1e-10 Eh, not 1e-12, which is at the rounding of its 1779 Eh energy (its config says why), the commutator 1e-10 as every fixture's"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -1778.9699361814205,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 17,
+        "iterations": 18,
+        "jk_passes": 18,
+        "macro_iterations": 0,
+        "n_alpha": 16,
+        "n_beta": 16,
+        "residual": 4.60671332566571e-11
+      },
+      "nao": 96,
+      "nocc": 16,
+      "c": "znh2_ccpvtz_accd_c.npy",
+      "epsilon": "znh2_ccpvtz_accd_epsilon.npy",
+      "checks": {
+        "orthonormal": 8.389955397092308e-13,
+        "roothaan": 3.030561045169744e-12
+      }
+    }
+  ]
+}
