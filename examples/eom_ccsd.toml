@@ -1,0 +1,33 @@
+# The lowest singlet excitation energies of water in cc-pVDZ by closed-shell
+# DF-EOM-EE-CCSD, over the DF-RHF's own fit in cc-pVDZ-JKFIT through the MO
+# store and the DF-CCSD amplitudes, the 1s core of oxygen frozen. Writes
+# scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml does, and
+# ccsd.json, as ccsd.toml does, then eom.json (each root's omega in hartree
+# and eV, its singles weight and residual norm, roots ascending, and the
+# solve's iterations) and the vectors, eom_r1.npy and eom_r2.npy, beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: EOM-CCSD reads the SCF's fitted ERI
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # tighten the SCF for tight amplitudes
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[ccsd]                 # optional under [eom]: tunes the amplitudes, which omega is first order in
+amplitude_tolerance = 1e-9
+
+[eom]                  # the run's method, above [ccsd]: the chain to the SCF, then mo_store, ccsd and eom; a closed shell only
+roots = 4              # required: the lowest singlet roots, at least 1 and at most o v
+tolerance = 1e-6       # each root's residual 2-norm at |R| = 1
+max_iterations = 100   # Davidson iterations before a run that has not converged is an error
+space = 8              # vectors a root before the subspace collapses to the Ritz vectors; at least 2
+properties = false     # the transition properties (eom_left, eom_transition): not built yet, true is refused
+load = false           # load: read eom.json and the vectors from the input instead of solving
+write = true           # absent: eom.json alone; true: eom_r1.npy and eom_r2.npy too; false: nothing

@@ -42,8 +42,8 @@ use serde::de::DeserializeOwned;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::{
-    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess,
-    hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, nevpt2,
+    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eom, eri, gradient,
+    guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, nevpt2,
     one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
 
@@ -52,7 +52,8 @@ use crate::steps::{
 /// will read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepKind {
-    /// A method's energy: `scf`, `mp2`, `casci`, `casscf`, `ccsd`, `nevpt2`.
+    /// A method's energy: `scf`, `mp2`, `casci`, `casscf`, `ccsd`, `nevpt2`,
+    /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
     /// `mp2_gradient`, `mp2_hessian`, MP2's `multipoles` and
@@ -377,6 +378,7 @@ steps! {
     ccsd::gradient::CcsdResponseStep,
     ccsd::gradient::CcsdDfGradientStep,
     ccsd::gradient::CcsdGradientStep,
+    eom::EomStep,
     casci::CasciStep,
     casscf::CasscfStep,
     nevpt2::response::Nevpt2ResponseStep,
@@ -528,7 +530,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 52, "the steps");
+        assert_eq!(steps, 53, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -591,7 +593,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 52, "the step tables the registry parses");
+        assert_eq!(parsed, 53, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -611,7 +613,7 @@ mod tests {
     fn each_step_has_its_kind() {
         for r in STEPS {
             let kind = match r.name {
-                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" => StepKind::Energy,
+                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
                 | "casscf_hessian" => StepKind::Property,

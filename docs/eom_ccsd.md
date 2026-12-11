@@ -244,6 +244,16 @@ their inner product. Its layout is `Davidson::nonsymmetric`, its solve
   Gram matrix. The turn's one host read brings the Ritz values' real and
   imaginary parts, the norms, the corrections' and the Ritz vectors' Gram
   matrices and the kernel's flag; nothing of order `m²` comes down.
+- **σ2 exactly symmetric**: the step makes each sigma's doubles `½ σ2
+  + ½ σ2ᵀ`, `ᵀ` exchanging (i, a) with (j, b), the same sum both ways
+  round. The turn's σ2 is symmetric only to its rounding, and the
+  solve's arithmetic keeps a symmetric vector's pairs equal, so with an
+  exact σ2 no antisymmetric direction enters V. Left alone they grow
+  there, and such a direction's `vᵀ A v` is near 0, the least real
+  part: formaldehyde's four roots (`eom_ccsd.json`'s `h2co_ccpvdz_fc`)
+  stalled at a residual of 2e-8 under `tolerance` 1e-9 and, given more
+  iterations, converged a complex pair at 1e-11 Eh. Symmetric, they
+  take 46 iterations at the default `space`, water's 24.
 - **The cap**: the subspace, `space × roots`, at most the kernel's
   `FB_HESSENBERG_QR_MAX_ORDER` (512), refused by the layout naming it:
   there is no host solver and no vendor path, since neither backend has a
@@ -301,7 +311,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `eom` | Reads `ccsd` and `mo_store`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases" | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step) |
+| `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases" | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step) |
 | `eom_left` | Reads `ccsd`, `eom` and `mo_store`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root | L1 and L2 a root, the left ω, the largest `\|L_j·R_k\|`, j ≠ k | #3490 |
 | `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
 
@@ -327,7 +337,7 @@ with no refusal of `[eom]`'s own.
 | `roots` | required | The singlet roots, at least 1 and at most `o v` |
 | `tolerance` | 1e-6 | Each root's residual 2-norm at `‖R‖ = 1`, both solves' |
 | `max_iterations` | 100 | Davidson iterations before `MaxIterationsExceeded`, both solves' |
-| `space` | 8 | Vectors a root: the subspace's bound, `space × roots`, before a collapse; at least 2 |
+| `space` | 8 | Vectors a root: the subspace's bound, `space × roots` (the operator's order where that is smaller), before a collapse; at least 2 |
 | `properties` | `false` | Plans `ccsd_lambda`, `eom_left` and `eom_transition` |
 | `load`, `write` | `false`, absent | As every step's ([`step_files.md`](step_files.md), "Config"): `write` absent writes `eom.json` alone, `true` the vectors too, `false` nothing; `load` reads `eom.json` and the vectors |
 
@@ -357,7 +367,7 @@ In doubles. `w` an occupied block's width.
 
 | Step | On the host | On a GPU |
 |---|---|---|
-| `eom` | ω, R1 and R2 a root, `roots (o v + o² v²)`; a sigma's first-order slabs, `n_aux (o² + o v + v²)`, and F̃ˣ `n_mo²`; the dressed slabs as `ccsd` holds them; charged and refused past the host cap | Within `[ccsd] mem_per_gpu`, the same on every GPU: the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases") and R2, `o² v²`; B̃ˣ_vv beside B̃_vv where it fits, else streamed as B̃_vv is; the right phase's intermediates, `w o v²`, `w o³` and `n_aux w v` for their first-order pairs too. On gpu0 beside the grant: V and AV, `2 × space × roots` vectors of `o v + o² v²`, G and the Ritz vectors |
+| `eom` | ω, R1 and R2 a root, `roots (o v + o² v²)`; the preconditioner's orbital-energy differences, `o v + o² v²`; a sigma's first-order slabs, `n_aux (o² + o v + v²)`, and F̃ˣ `n_mo²`; the dressed slabs as `ccsd` holds them; charged and refused past the host cap | Within `[ccsd] mem_per_gpu`, the same on every GPU: the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases") and R2, `o² v²`; B̃ˣ_vv beside B̃_vv where it fits, else streamed as B̃_vv is; the right phase's intermediates, `w o v²`, `w o³` and `n_aux w v` for their first-order pairs too. On gpu0 beside the grant: V and AV, `2 × space × roots` vectors of `o v + o² v²`, G, the Davidson's workspace and its shifted preconditioner, the Ritz vectors, and σ2's transpose, `o² v²` |
 | `eom_left` | L1 and L2 a root; B̃_vv's exchanged copy, as `ccsd_lambda`'s | The Λ phase's, L in λ's place; the Davidson's on gpu0 as `eom`'s |
 | `eom_transition` | The dipole matrices, `3 n_mo²`; M_0k, M_k0 and f a root | On gpu0: t, λ, R_k and L_k, `o² v²` each, and the two densities, `n_mo²` |
 

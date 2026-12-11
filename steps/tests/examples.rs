@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 37] = [
+const EXAMPLES: [&str; 38] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -75,6 +75,7 @@ const EXAMPLES: [&str; 37] = [
     "mp2_hessian.toml",
     "ccsd.toml",
     "ccsd_gradient.toml",
+    "eom_ccsd.toml",
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
@@ -607,6 +608,44 @@ fn ccsd_example() {
     assert_eq!(
         (&t1.shape[..], &t2.shape[..]),
         (&[4, 19][..], &[4, 4, 19, 19][..])
+    );
+}
+
+/// The EOM-CCSD example: its SCF energy at the DF-RHF's bar, `ccsd.json`
+/// written by default, then `eom.json` holding the four roots asked for,
+/// ω ascending, each `omega_ev` its `omega` in electronvolts and each
+/// residual under the example's tolerance, and the vectors `write = true`
+/// asks for, `eom_r1.npy` and `eom_r2.npy` at the four active occupied
+/// and 19 virtual orbitals. Its ω are held to PySCF's by `eom_device.rs`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn eom_ccsd_example() {
+    let dir = ran("example_eom_ccsd", "eom_ccsd.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    assert!(dir.join("ccsd.json").exists(), "ccsd.json is on by default");
+    let text = std::fs::read_to_string(dir.join("eom.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("eom.json parses");
+    println!("eom.json: {text}");
+    let roots = json["roots"].as_array().expect("the roots");
+    assert_eq!(roots.len(), 4, "{text}");
+    let number = |root: &serde_json::Value, key: &str| root[key].as_f64().unwrap();
+    for pair in roots.windows(2) {
+        assert!(
+            number(&pair[0], "omega") <= number(&pair[1], "omega"),
+            "{text}"
+        );
+    }
+    for root in roots {
+        let omega = number(root, "omega");
+        assert!(omega > 0.0, "{text}");
+        assert!((number(root, "omega_ev") / omega - 27.211386245988).abs() <= 1e-12);
+        assert!(number(root, "residual_norm") <= 1e-6, "{text}");
+    }
+    let r1 = fb_io::npy::read_npy(&dir.join("eom_r1.npy")).unwrap();
+    let r2 = fb_io::npy::read_npy(&dir.join("eom_r2.npy")).unwrap();
+    assert_eq!(
+        (&r1.shape[..], &r2.shape[..]),
+        (&[4, 4, 19][..], &[4, 4, 4, 19, 19][..])
     );
 }
 
