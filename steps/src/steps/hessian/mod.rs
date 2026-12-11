@@ -269,14 +269,4 @@ pub(crate) fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Har
     (device, pinned, harmonic)
 }
 
-/// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
-pub(crate) fn sum_rule(h: &[f64], x: usize) -> f64 {
-    let mut largest = 0.0_f64;
-    for k in 0..3 {
-        for y in 0..x {
-            let sum: f64 = (k..x).step_by(3).map(|r| h[r * x + y]).sum();
-            largest = largest.max(sum.abs());
-        }
-    }
-    largest
-}
+pub(crate) use fb_integrals_host::df_hessian::sum_rule;

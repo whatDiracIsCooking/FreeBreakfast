@@ -35,6 +35,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_integrals_host::df_hessian::{SecondDerivatives, one_electron_terms};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
 
@@ -174,11 +175,13 @@ impl Step<MainBus> for OneElectronHessianStep {
         let mut space = scratch.pinned(GPU0, space);
         let _terms = scope!(info, "one-electron terms");
         energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
-        for term in [&mut out.kinetic, &mut out.potential, &mut out.overlap] {
-            term.fill(0.0);
-        }
-        let every = 0..shared.dims.n_atom;
-        let pool = shared.host_pool();
+        let terms = [
+            &mut out.kinetic[..],
+            &mut out.potential[..],
+            &mut out.overlap[..],
+            &mut out.nuclear_repulsion[..],
+        ];
+        let on = (&shared.basis, &shared.molecule, layout);
         if let Some(runs) = &runs {
             let widest = runs.iter().map(ExactSizeIterator::len).max().unwrap_or(0);
             log_widths::<Self>(
@@ -191,45 +194,15 @@ impl Step<MainBus> for OneElectronHessianStep {
                 ),
                 widest == 1 && 1 < shared.dims.n_atom,
             );
-            let (basis, charges) = (&shared.basis, point_charges(&shared.molecule));
             let _built = scope!("second-derivative builds and contractions");
-            for atoms in runs {
-                let (st, v) = (
-                    layout.invariant_run(atoms.clone()).len(),
-                    layout.potential_run(atoms.clone()).len(),
-                );
-                pool.install(|| {
-                    let x = &mut space[..st];
-                    layout.kinetic_into(basis, atoms.clone(), x);
-                    layout.contract_invariant(x, atoms.clone(), scf.d(), &mut out.kinetic);
-                    layout.overlap_into(basis, atoms.clone(), x);
-                    layout.contract_invariant(x, atoms.clone(), &w, &mut out.overlap);
-                    let x = &mut space[..v];
-                    layout.potential_en_into(basis, &charges, atoms.clone(), x);
-                    layout.contract_potential_en(x, atoms.clone(), scf.d(), &mut out.potential);
-                });
-            }
+            let built = SecondDerivatives::Built(runs, &mut space);
+            one_electron_terms(on, shared.host_pool(), built, (scf.d(), &w), terms);
         } else {
             let _contractions = scope!("second-derivative contractions");
-            pool.install(|| {
-                let d = scf.d();
-                layout.contract_invariant(store.kinetic(), every.clone(), d, &mut out.kinetic);
-                layout.contract_potential_en(
-                    store.potential(),
-                    every.clone(),
-                    d,
-                    &mut out.potential,
-                );
-                layout.contract_invariant(store.overlap(), every, &w, &mut out.overlap);
-            });
+            let stored =
+                SecondDerivatives::Stored([store.kinetic(), store.potential(), store.overlap()]);
+            one_electron_terms(on, shared.host_pool(), stored, (scf.d(), &w), terms);
         }
-        for o in out.overlap.iter_mut() {
-            *o = -*o;
-        }
-        out.nuclear_repulsion
-            .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_hessian(
-                &shared.molecule,
-            ));
         Ok(())
     }
 

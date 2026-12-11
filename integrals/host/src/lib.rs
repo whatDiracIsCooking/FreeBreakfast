@@ -20,6 +20,11 @@
 //!   ones at a D and a W with the nuclear repulsion and a pass's
 //!   two-electron term at its W, and their sum into a total and a table,
 //!   which every DF gradient step calls.
+//! - [`df_hessian`]: the DF Hessian's host terms, the one-electron ones
+//!   at a D and a W with the nuclear repulsion, from the second
+//!   derivatives' store or built a run at a time, their sum into a total
+//!   and a table, its symmetrized form and sum rule, and the moments'
+//!   derivatives' host part, which every DF Hessian step calls.
 //! - [`df_metric_hessian`]: the metric's second derivative contracted
 //!   into a `3 n_atom × 3 n_atom` Hessian, at one matrix or a run of
 //!   them, and its first derivative uncontracted, `M¹`, which the
@@ -86,6 +91,7 @@ compile_error!(
 
 mod boys;
 pub mod df_gradient;
+pub mod df_hessian;
 pub mod df_metric;
 pub mod df_metric_cubic;
 pub mod df_metric_gradient;
