@@ -16,7 +16,7 @@ answer live in seven documents of their own, cited rather than restated:
 | [`testing.md`](testing.md) | Contracts, tiers and levels, what runs when, selection, redundancy, regression, fuzzing, sanitizers |
 | [`diagnostics.md`](diagnostics.md) | Timing, logging, errors, panics |
 | [`documentation.md`](documentation.md) | rustdoc, the C header's comments, equations, references, the config reference, the book, diagrams, publishing |
-| [`rules.md`](rules.md) | The register: every rule these documents state, where it is stated, and what checks it, or that nothing does |
+| [`rules.md`](rules.md) | The register: every rule these documents state, where it is stated, and what checks it, or that nothing does, one file per area under `docs/rules/` |
 
 One feature's design spans a milestone of issues and has a page of its
 own, kept after it lands for what spans its pieces: [`gradient.md`](gradient.md), the DF-RHF gradient,
@@ -140,7 +140,8 @@ closes. "A step's design" below, and the step's other partial homes, cite
 it rather than restate it.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
-every crate and module with what it ports and what it exports, and
+every crate and module with what it ports and what it exports, one file
+per area under `docs/crates/`, and
 [`build.md`](build.md), how the workspace is built, linked and tested by
 hand. The root `README.md` is the front page over all of them.
 

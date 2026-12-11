@@ -187,7 +187,7 @@ devtools/             Container, worktree, gate and doctor scripts
 ## Documentation
 
 - [`crates.md`](docs/crates.md): every crate and module, what it ports from
-  the C++ tree and what it exports.
+  the C++ tree and what it exports, one file per area under `docs/crates/`.
 - [`build.md`](docs/build.md): building and linking by hand, the emitted
   kernels, and building the retired C++ tree.
 - [`testing.md`](docs/testing.md): the tiers, the gates, how to read a run,
@@ -198,7 +198,7 @@ devtools/             Container, worktree, gate and doctor scripts
   the [GPU layer](docs/gpu_layer.md), [diagnostics](docs/diagnostics.md)
   and [documentation](docs/documentation.md).
 - [`rules.md`](docs/rules.md): every rule those documents state, each with
-  the check that holds it.
+  the check that holds it, one file per area under `docs/rules/`.
 - The API reference and the rendered design pages are on the
   [Pages site](https://whatdiraciscooking.github.io/FreeBreakfast/api/).
 

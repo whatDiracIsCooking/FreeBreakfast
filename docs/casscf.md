@@ -13,7 +13,7 @@ their edges, the conventions every piece shares, the loop, the step, what
 runs where, the config, the bars and the issue that builds each piece.
 Each piece's own spec is its rustdoc page ([`design.md`](design.md),
 "Where a design lives"). Each rule it states has a row in
-[`rules.md`](rules.md), "The CASSCF energy", naming its check. The
+[`rules/mcscf.md`](rules/mcscf.md), "The CASSCF energy", naming its check. The
 CASSCF gradient and the nonadiabatic coupling are designed on a page of
 their own (#3077).
 

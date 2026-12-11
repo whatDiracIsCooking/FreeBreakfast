@@ -4,8 +4,8 @@
 
 free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
 **either CUDA or HIP** from one source tree. The repository root is the Cargo
-workspace (`README.md` is the front page, `docs/crates.md` has every crate
-and what it ports, `docs/build.md` how it is built by hand, "Working on
+workspace (`README.md` is the front page, `docs/crates.md` indexes every
+crate and what it ports, its rows in `docs/crates/`, `docs/build.md` how it is built by hand, "Working on
 the crates" below how it is worked on, `docs/` the design; `docs/design.md`
 indexes the design docs, and `docs/step.tmp.md` is the step's home: what a
 step is and how one is written); `tests/pytest/`, `tools/` and `devtools/` are a
@@ -69,7 +69,7 @@ rule below, fix the counter-example (or file an issue) rather than copy it.
   `test_*` contract is written: a `test_*` one fires only in its own
   crate's unit tests (`doc_check/tests/test_contracts.rs`).
 - A `should_panic` trip case is kept only as a rule's check, named by its
-  row in `docs/rules.md` (`docs/testing.md`, "Trip cases"). A missing
+  row in the register (`docs/testing.md`, "Trip cases"). A missing
   check is a type, else a contract, else a property test, else an example
   test.
 
@@ -101,9 +101,10 @@ through `fb-recipes`' functions over that guard (`trsm`, `cholesky`,
 `inverse_sqrt`, …), a kernel launch through its binding crate's safe API,
 and device memory through `fb_core_gpu::budget`'s buffers.
 
-**A new rule joins the register.** `docs/rules.md` lists every rule these
-docs state and what checks it; a rule added to a doc gets a row there with
-its check, or `**unenforced**` if nothing can yet. `fb-doc-check` fails a
+**A new rule joins the register.** `docs/rules.md` and its area files
+under `docs/rules/` list every rule these docs state and what checks it; a
+rule added to a doc gets a row in its area's file with its check, or
+`**unenforced**` if nothing can yet (`docs/rules.md`, "The areas"). `fb-doc-check` fails a
 row that names a check that does not exist. A PR that builds a feature whose
 row is `**unenforced** (not built: ...)` ships that row's check and flips it
 (`docs/rules.md`, "Enforced at birth").
@@ -427,8 +428,8 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
 
 ## Conventions worth not rediscovering
 
-- **`CLAUDE.md` and `docs/rules.md` are the conventions of the
-  code.** Each rule there ships with the check that holds it.
+- **`CLAUDE.md` and the register, `docs/rules.md` and `docs/rules/`, are
+  the conventions of the code.** Each rule there ships with the check that holds it.
 - **Formatting is checked, never applied, by a hook.** `devtools/format.sh
   --check` (ruff format and, for the kernel sources, clang-format, pinned by
   `uv.lock`) runs at commit and in CI's `lint` job, and `cargo fmt --check`

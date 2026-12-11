@@ -2541,7 +2541,7 @@ mod tests {
         ))
     }
 
-    /// The check of `docs/rules.md`'s row of `[scf.response] mo_store_product`
+    /// The check of `docs/rules/scf.md`'s row of `[scf.response] mo_store_product`
     /// under `[mp2]` with `[hessian]`: at the defaults, a host cap a MiB under the
     /// least that holds benzene's plan, where the unset triangle is on and
     /// the store with it, is refused at planning time, `Allocation`, the

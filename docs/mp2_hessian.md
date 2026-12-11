@@ -8,7 +8,7 @@ frequencies and IR intensities. It is written before the code, as
 first-order quantity and its normalisation, the steps and what each
 holds, and the bars, and names the issue that builds each piece. It keeps
 what spans the pieces; each piece's spec is its own rustdoc page. Each
-rule it states has a row in [`rules.md`](rules.md), "The DF-MP2 Hessian".
+rule it states has a row in [`rules/mp2.md`](rules/mp2.md), "The DF-MP2 Hessian".
 
 ## The decisions
 

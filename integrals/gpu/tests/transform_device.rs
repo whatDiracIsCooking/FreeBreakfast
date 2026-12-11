@@ -34,7 +34,7 @@
 //! - **An undeclared demand trips the manager's contract.** The probe
 //!   with no demand declared makes the manager at no least, and the
 //!   transform's debug contract fails the plan on water, where the
-//!   default buffer would hold its batch (`docs/rules.md`, "The step
+//!   default buffer would hold its batch (`docs/rules/steps.md`, "The step
 //!   contract").
 
 #![allow(
@@ -615,7 +615,7 @@ fn two_gpus_of_one_card_give_the_host_transform() {
 /// The model reader with no demand declared: the manager is made at no
 /// least of its call, and the transform's debug contract fails the plan on
 /// water, where the default buffer holds the batch. The check of
-/// `docs/rules.md`'s row of the step contract that a reader declares its
+/// `docs/rules/steps.md`'s row of the step contract that a reader declares its
 /// demand; with the demand declared, every case above runs.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

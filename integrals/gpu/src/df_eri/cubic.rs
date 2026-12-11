@@ -561,7 +561,7 @@ mod tests {
         EriDims::count(&basis, Some(&aux))
     }
 
-    /// The cubic arm of the derivative kernels' reach (`docs/rules.md`,
+    /// The cubic arm of the derivative kernels' reach (`docs/rules/scf.md`,
     /// "The cubic force constants", E3's three-centre row), within the
     /// Hessian's and since #2803 equal to it: Zn's g orbital shells in
     /// cc-pVTZ against its l = 8 acCD aux shells, the top of both ladders,

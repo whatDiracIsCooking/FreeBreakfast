@@ -83,7 +83,7 @@ fn the_fp32_copy_is_kept_beside_the_mode() {
 /// A plan with the gradient or the Hessian beside the mode is refused at
 /// planning, in budget mode, `Unsupported` naming the first step that
 /// needs the fitted derivatives, whose `mem_budget` refuses the mode
-/// (`docs/rules.md`, "The step contract", the conventional refusal's row).
+/// (`docs/rules/steps.md`, "The step contract", the conventional refusal's row).
 #[test]
 fn the_gradient_and_the_hessian_are_refused_at_planning() {
     for tables in ["[scf]\n[gradient]\n", "[scf]\n[hessian]\n"] {

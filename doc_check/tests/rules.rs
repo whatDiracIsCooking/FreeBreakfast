@@ -1,5 +1,6 @@
 //! Every check the rules register names exists (`docs/rules.md`, "Reading
-//! the register"). The register is the tables of `docs/rules.md` whose
+//! the register"). The register is the tables of `docs/rules.md` and of its
+//! area files under `docs/rules/` (`docs/rules.md`, "The areas") whose
 //! header is `| Rule | Stated | Checked by |`; each row's last cell is a
 //! list joined by `;` of: ``lint `name` ``, configured in
 //! `[workspace.lints]` of `Cargo.toml` or in `clippy.toml`;
@@ -11,9 +12,11 @@
 //! or else the repository root, with `::name` for a test or function the
 //! file must define; or `**unenforced**`, alone. An item may end in a
 //! parenthesised note. The `Stated` cell must cite a document beside the
-//! register (or the register itself), which `section_citations.rs` then
+//! register's index (or a file of the register itself), a link resolved
+//! against the citing file's directory, which `section_citations.rs` then
 //! checks heading by heading, and every document beside it must be cited by
-//! some row.
+//! some row. Each document split by area, the register and
+//! `docs/crates.md`, links every file of its directory from its index.
 //!
 //! It checks that a named check exists, not that it checks its rule. Tier 3:
 //! it reads files and nothing else.
@@ -23,10 +26,12 @@
 use std::collections::BTreeSet;
 
 use fb_doc_check::items::{self, Crates};
-use fb_doc_check::{files_under, is_ident, workspace_root};
+use fb_doc_check::{files_under, is_ident, split_doc, workspace_root};
 
-/// The register, relative to the workspace root.
+/// The register's index, relative to the workspace root.
 const REGISTER: &str = "docs/rules.md";
+/// The documents split by area, by [`split_doc`]'s name.
+const SPLIT: [&str; 2] = ["rules", "crates"];
 /// The header of a register table, cells trimmed.
 const HEADER: [&str; 3] = ["Rule", "Stated", "Checked by"];
 /// The one item that stands for no check.
@@ -50,7 +55,7 @@ struct Tree<'a> {
     has_type: &'a dyn Fn(&[&str]) -> bool,
     /// A file's text, by its path as written in the register.
     read: &'a dyn Fn(&str) -> Option<String>,
-    /// The documents beside the register, by file name.
+    /// The documents beside the register's index, by file name.
     docs: BTreeSet<String>,
 }
 
@@ -170,70 +175,98 @@ fn defines_fn(text: &str, name: &str) -> bool {
     })
 }
 
-/// The failures of the register `text` against `tree`, and the counts.
-fn check(text: &str, tree: &Tree<'_>) -> (Vec<String>, Counts) {
+/// A link `target` of the file `from` (both from the root, `from` under
+/// `docs/`) as a path from `docs/`: `../x.md` from `docs/rules/a.md` is
+/// `x.md`, and `b.md` from it `rules/b.md`.
+fn from_docs(from: &str, target: &str) -> String {
+    let mut dir: Vec<&str> = from.split('/').skip(1).collect();
+    dir.pop();
+    for seg in target.split('/') {
+        match seg {
+            ".." => {
+                dir.pop();
+            }
+            "." => {}
+            s => dir.push(s),
+        }
+    }
+    dir.join("/")
+}
+
+/// The failures of the register's `files` (each its path from the root and
+/// its text) against `tree`, and the counts.
+fn check(files: &[(String, String)], tree: &Tree<'_>) -> (Vec<String>, Counts) {
     let mut failures = Vec::new();
     let mut counts = Counts::default();
     let mut cited = BTreeSet::new();
-    for (line, cells) in rows(text) {
-        let mut fail = |why: String| failures.push(format!("{REGISTER}:{line}: {why}"));
-        let [rule, stated, checked] = cells.as_slice() else {
-            fail(format!("{} cells, not 3", cells.len()));
-            continue;
-        };
-        counts.rows += 1;
-        if rule.is_empty() {
-            fail("no rule".to_owned());
-        }
-        let docs: Vec<&str> = stated
-            .match_indices("](")
-            .filter_map(|(i, _)| {
-                let rest = &stated[i + 2..];
-                Some(&rest[..rest.find(')')?]).filter(|t| t.ends_with(".md"))
-            })
-            .collect();
-        if docs.is_empty() || !stated.contains('"') {
-            fail(format!(
-                "Stated \"{stated}\" cites no [`x.md`](x.md), \"Section\""
-            ));
-        }
-        for d in docs {
-            if tree.docs.contains(d) {
-                cited.insert(d.to_owned());
-            } else if format!("docs/{d}") != REGISTER {
-                fail(format!("Stated cites {d}, which is not beside {REGISTER}"));
+    // The register's own files, from `docs/`: a row may cite them.
+    let register: BTreeSet<String> = files
+        .iter()
+        .map(|(p, _)| p.strip_prefix("docs/").unwrap_or(p).to_owned())
+        .collect();
+    for (file, text) in files {
+        for (line, cells) in rows(text) {
+            let mut fail = |why: String| failures.push(format!("{file}:{line}: {why}"));
+            let [rule, stated, checked] = cells.as_slice() else {
+                fail(format!("{} cells, not 3", cells.len()));
+                continue;
+            };
+            counts.rows += 1;
+            if rule.is_empty() {
+                fail("no rule".to_owned());
             }
-        }
-        let parsed: Vec<Result<Check, String>> = items(checked).into_iter().map(parse).collect();
-        if parsed.len() > 1 && parsed.iter().any(|p| p == &Ok(Check::Unenforced)) {
-            fail(format!("{UNENFORCED} beside a check: \"{checked}\""));
-        }
-        for p in parsed {
-            match p {
-                Err(why) => fail(why),
-                Ok(Check::Unenforced) => counts.unenforced += 1,
-                Ok(Check::Lint(name)) => {
-                    counts.lint += 1;
-                    if !tree.lints.contains(&name) {
-                        fail(format!(
-                            "lint `{name}` is configured in neither Cargo.toml's [workspace.lints] nor clippy.toml"
-                        ));
-                    }
+            let docs: Vec<String> = stated
+                .match_indices("](")
+                .filter_map(|(i, _)| {
+                    let rest = &stated[i + 2..];
+                    Some(&rest[..rest.find(')')?]).filter(|t| t.ends_with(".md"))
+                })
+                .map(|t| from_docs(file, t))
+                .collect();
+            if docs.is_empty() || !stated.contains('"') {
+                fail(format!(
+                    "Stated \"{stated}\" cites no [`x.md`](x.md), \"Section\""
+                ));
+            }
+            for d in docs {
+                if tree.docs.contains(&d) {
+                    cited.insert(d);
+                } else if !register.contains(&d) {
+                    fail(format!("Stated cites {d}, which is not beside {REGISTER}"));
                 }
-                Ok(Check::Type(path)) => {
-                    counts.ty += 1;
-                    if !(tree.has_type)(&path.split("::").collect::<Vec<_>>()) {
-                        fail(format!("type `{path}` is defined at no such path"));
-                    }
-                }
-                Ok(Check::File { path, item }) => {
-                    counts.file += 1;
-                    match ((tree.read)(&path), item) {
-                        (None, _) => fail(format!("`{path}`: no such file")),
-                        (Some(text), Some(item)) if !defines_fn(&text, &item) => {
-                            fail(format!("`{path}` defines no `{item}`"));
+            }
+            let parsed: Vec<Result<Check, String>> =
+                items(checked).into_iter().map(parse).collect();
+            if parsed.len() > 1 && parsed.iter().any(|p| p == &Ok(Check::Unenforced)) {
+                fail(format!("{UNENFORCED} beside a check: \"{checked}\""));
+            }
+            for p in parsed {
+                match p {
+                    Err(why) => fail(why),
+                    Ok(Check::Unenforced) => counts.unenforced += 1,
+                    Ok(Check::Lint(name)) => {
+                        counts.lint += 1;
+                        if !tree.lints.contains(&name) {
+                            fail(format!(
+                                "lint `{name}` is configured in neither Cargo.toml's [workspace.lints] nor clippy.toml"
+                            ));
                         }
-                        _ => {}
+                    }
+                    Ok(Check::Type(path)) => {
+                        counts.ty += 1;
+                        if !(tree.has_type)(&path.split("::").collect::<Vec<_>>()) {
+                            fail(format!("type `{path}` is defined at no such path"));
+                        }
+                    }
+                    Ok(Check::File { path, item }) => {
+                        counts.file += 1;
+                        match ((tree.read)(&path), item) {
+                            (None, _) => fail(format!("`{path}`: no such file")),
+                            (Some(text), Some(item)) if !defines_fn(&text, &item) => {
+                                fail(format!("`{path}` defines no `{item}`"));
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -310,7 +343,8 @@ fn defines_type_at(path: &[&str], crates: &Crates) -> bool {
 )]
 fn every_check_the_register_names_exists() {
     let root = workspace_root();
-    let text = std::fs::read_to_string(root.join(REGISTER)).unwrap();
+    let register = split_doc("rules");
+    assert!(register.len() > 1, "no area file under docs/rules/");
     let read_root = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
     let crates = items::crates();
     let docs = std::fs::read_dir(root.join("docs"))
@@ -324,7 +358,7 @@ fn every_check_the_register_names_exists() {
         read: &|p| std::fs::read_to_string(root.join(p)).ok(),
         docs,
     };
-    let (failures, counts) = check(&text, &tree);
+    let (failures, counts) = check(&register, &tree);
     assert!(
         failures.is_empty(),
         "{} broken register row(s):\n{}",
@@ -369,7 +403,7 @@ fn check_fake(rows: &str) -> Vec<String> {
         "| Rule | Stated | Checked by |\n|---|---|---|\n\
          | Cover b | [`b.md`](b.md), \"B\" | **unenforced** |\n{rows}"
     );
-    check(&text, &tree).0
+    check(&[(REGISTER.to_owned(), text)], &tree).0
 }
 
 fn row(checked: &str) -> String {
@@ -454,6 +488,84 @@ fn only_register_tables_are_read() {
         row("`t/gone.rs`")
     ));
     assert!(f.is_empty(), "{f:?}");
+}
+
+/// An area file's links resolve from its own directory: `../a.md` is the
+/// document beside the index, and a sibling area file or the index is the
+/// register's own, citable but owed no row.
+#[test]
+fn an_area_files_links_resolve_from_its_directory() {
+    assert_eq!(from_docs("docs/rules/core.md", "../a.md"), "a.md");
+    assert_eq!(
+        from_docs("docs/rules/core.md", "steps.md"),
+        "rules/steps.md"
+    );
+    assert_eq!(from_docs("docs/rules.md", "a.md"), "a.md");
+    let tree_rows = |area: &str| {
+        let files = [
+            (
+                REGISTER.to_owned(),
+                "| Rule | Stated | Checked by |\n|---|---|---|\n\
+                 | Cover b | [`b.md`](b.md), \"B\" | **unenforced** |\n"
+                    .to_owned(),
+            ),
+            (
+                "docs/rules/x.md".to_owned(),
+                format!("| Rule | Stated | Checked by |\n|---|---|---|\n{area}"),
+            ),
+        ];
+        let tree = Tree {
+            lints: BTreeSet::new(),
+            has_type: &|_| false,
+            read: &|_| None,
+            docs: ["a.md", "b.md"].map(str::to_owned).into(),
+        };
+        check(&files, &tree).0
+    };
+    let ok = tree_rows(
+        "| R | [`a.md`](../a.md), \"A\", [`rules.md`](../rules.md), \"R\", [`x.md`](x.md), \"X\" | **unenforced** |\n",
+    );
+    assert!(ok.is_empty(), "{ok:?}");
+    let f = tree_rows("| R | [`a.md`](a.md), \"A\" | **unenforced** |\n");
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(
+        f[0].starts_with("docs/rules/x.md:3: Stated cites rules/a.md"),
+        "{f:?}"
+    );
+    assert!(f[1].contains("no row cites a.md"), "{f:?}");
+}
+
+/// The area files of the document `name` (its [`split_doc`] files but the
+/// index) that its index, `index`, does not link as `name/<file>`.
+fn unlisted(name: &str, index: &str, files: &[(String, String)]) -> Vec<String> {
+    files
+        .iter()
+        .skip(1)
+        .filter_map(|(path, _)| {
+            let file = path.rsplit('/').next().unwrap_or(path);
+            (!index.contains(&format!("]({name}/{file})"))).then(|| path.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn each_split_documents_index_links_its_every_area_file() {
+    for name in SPLIT {
+        let files = split_doc(name);
+        assert!(files.len() > 1, "docs/{name}/ holds no area file");
+        let missing = unlisted(name, &files[0].1, &files);
+        assert!(
+            missing.is_empty(),
+            "docs/{name}.md links no area file {missing:?}"
+        );
+    }
+    let files = [
+        ("docs/r.md".to_owned(), String::new()),
+        ("docs/r/a.md".to_owned(), String::new()),
+        ("docs/r/b.md".to_owned(), String::new()),
+    ];
+    let index = "| [`r/a.md`](r/a.md) | A |\n| `r/b.md` |\n";
+    assert_eq!(unlisted("r", index, &files), ["docs/r/b.md"]);
 }
 
 /// A type's row is satisfied at its own path alone: the two crates whose

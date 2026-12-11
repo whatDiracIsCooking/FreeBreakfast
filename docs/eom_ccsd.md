@@ -9,7 +9,7 @@ its normalisation, both sigmas in three-index dressed form, the transition
 densities, the solver's use, the steps and what each holds, and the bars,
 and names the issue that builds each piece. It keeps what spans the
 pieces; each piece's spec is its own rustdoc page. Each rule it states has
-a row in [`rules.md`](rules.md), "EOM-CCSD". No gradients, triplets, IP or
+a row in [`rules/cc.md`](rules/cc.md), "EOM-CCSD". No gradients, triplets, IP or
 EA.
 
 ## The decisions

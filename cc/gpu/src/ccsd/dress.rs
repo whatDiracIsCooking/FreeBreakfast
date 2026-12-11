@@ -974,7 +974,7 @@ mod tests {
     use super::*;
     use fb_core::error_handling::ErrorKind;
 
-    /// `docs/rules.md`, "The DF-CCSD energy": a grant one byte under the
+    /// `docs/rules/cc.md`, "The DF-CCSD energy": a grant one byte under the
     /// least is refused as `InvalidConfig` naming the bytes; the least
     /// holds a batch of one row, and every aux row fits a large grant.
     #[test]

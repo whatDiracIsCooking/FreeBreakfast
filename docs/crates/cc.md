@@ -1,0 +1,14 @@
+# The crates: cc
+
+The rows of the coupled-cluster methods. [`crates.md`](../crates.md) is the index: what the
+workspace depends on, the other areas, and the crate graph.
+
+## What is here
+
+One row for each crate or module of one, and the row names every export
+of it: `fb-doc-check`'s `doc_lists.rs` holds each row to its module's
+sources, so a public name missing from its row fails there.
+
+| Crate or module | Ports | What |
+|---|---|---|
+| `fb_cc` | nothing in the C++ tree: written beside the CCSD prototype's `experimental/ccsd`, which stays, and whose permute, denominators, `Gpu::einsum` and `Gpu::add_permuted` are `fb_recipes`' | The coupled-cluster methods, one module a method and one crate for the family, under a step, which it knows nothing of, over its own kernel library `libfb_cc_kernels.so` (`cc/kernels/`), bound in the crate with no `-sys` crate as `fb-mp2` binds its own: the generated bindings (`fb_cc_unpack`, `fb_cc_dress`, `fb_cc_abi_version`, `fb_cc_backend`, `FB_CC_ABI_VERSION`, and the shared launch vocabulary re-exported: `fb_launch_status`, `FB_LAUNCH_SUCCESS`, `FB_LAUNCH_UNSUPPORTED`, `FB_LAUNCH_INVALID_ARGUMENT`, `FB_DEVICE_ALIGNMENT`, `fb_backend`, `FB_BACKEND_CUDA`, `FB_BACKEND_HIP`, `wwr_stream`) and `check_library`; `unpack`, of `fb_cc_unpack`, packed lower triangles of symmetric matrices into both triangles of a block, a copy; `dress`, of `fb_cc_dress`, a batch of rows `B_Q` carried to `(1 − t) B_Q (1 + t)` by its blocks, each sum on one thread in ascending order so a row's dressing is the same in any batch. Its modules are a method each: `ccsd`, the DF-CCSD energy's and gradient's phases, and `eom`, EOM-CCSD's over them, `eom::right::RightPhase` the right sigma's every term but the ladder's by occupied block, the residual phase's shape (`bytes`, `new`, `in_place`, `run_share`, `gather`, `gather_rest`), Φᴿ (`phi`) and σ's sum on gpu0 by the residual phase's permute-add (`sum`); the ladder's term of it is `ccsd::ladder::LadderPhase::run_sigma_share` and `run_sigma_share_into`, each task's tile at R2 and then the mixed tile at t2 into one slice. `eom::transition::TransitionPhase` the transition densities of one root on gpu0, amplitude-sized contractions over every orbital, undressed: r0 and `D^{0k}` (`d0k`), `D^{k0}` (`dk0`). The left sigma is no phase of its own: `ccsd::lambda::LambdaPhase::homogeneous` and `ccsd::density::DensityPhase::homogeneous` turn the Λ phases' terms that do not hold λ off, so their entries over a left vector form `L A`. Its equations are written in `fb_recipes::einsum`'s `contract` and `permute` over `Block`s, and its Jacobi step divides by `fb_recipes::divide_t1` and `divide_t2`: hoisted from here (#3270), it keeps no copy. Its `bindings` and its `launch` hold `unsafe` and every other module forbids it; its boundary is its link footprint, the `links` key of its library |

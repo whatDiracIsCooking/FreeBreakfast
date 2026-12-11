@@ -24,7 +24,7 @@ the decisions, the equations with every factor fixed, the dynamic weights'
 derivation, where there is no Hessian, the steps and what each holds, the
 config, the bars and the issue that builds each piece. Each piece's own
 spec is its rustdoc page ([`design.md`](design.md), "Where a design
-lives"). Each rule it states has a row in [`rules.md`](rules.md), "The
+lives"). Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md), "The
 NEVPT2 Hessian".
 
 ## The decisions

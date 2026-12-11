@@ -443,7 +443,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
 /// AMD card no more of this process's VRAM ([`amdgpu_process_vram`]) after
 /// budget mode than before it, so no library's either. On CUDA nothing
 /// counts a process's own device memory in a container (the row "No
-/// library allocates behind the budget" of `docs/rules.md`), and the
+/// library allocates behind the budget" of `docs/rules/core.md`), and the
 /// card's free memory moves with every tenant of the card: another
 /// process's allocation in the window failed this case under the gate's
 /// card lock (#2341), and memory the driver freed raised it (#2275). So

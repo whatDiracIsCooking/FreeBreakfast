@@ -19,7 +19,7 @@ SC against PC, the state-specific and the quasi-degenerate results, the
 references, what runs where, the config, what the derivative milestones
 read, the bars and the issue that builds each piece. Each piece's own spec
 is its rustdoc page ([`design.md`](design.md), "Where a design lives").
-Each rule it states has a row in [`rules.md`](rules.md), "The NEVPT2
+Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md), "The NEVPT2
 energy", naming its check.
 
 ## The decisions

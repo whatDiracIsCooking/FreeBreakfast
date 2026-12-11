@@ -33,11 +33,12 @@ are relative to the repository root.
    answers, for each where the answer is recorded and what checks it, and
    which document owns which mechanism.
 3. Read the sections your task touches, from the table below.
-4. Open `docs/rules.md` at the tables for those documents. Every row is a
+4. Open the register's area files, `docs/rules/` (`docs/rules.md`, "The
+   areas", lists them), at the sections for those documents. Every row is a
    rule with the check that holds it. A row marked unenforced is a rule
    nothing will catch for you, so those are the ones to check by hand.
 5. Look for what already exists before you design: `docs/crates.md`, "What is
-   here", has every crate and what it offers, and `docs/design.md`, "What
+   here", has every crate and what it offers, one area file each, and `docs/design.md`, "What
    already exists", has the order to look in.
 
 | The task | Read |
@@ -46,7 +47,7 @@ are relative to the repository root.
 | What a step writes and loads, the `input`, `output`, `load` and `write` keys | `docs/step_files.md` whole; `docs/design.md`, "What it writes" |
 | The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces, and its landing section says where each piece is built |
 | A kernel, a launch wrapper, a kernel library's binding crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
-| A recipe: a kernel or an algorithm on a GPU's guard that more than one method calls | `docs/gpu_layer.md`, "The runtime" (the recipes take the guard), "The safe wrapper"; `docs/crates.md`, "What is here", the `fb_recipes` row; `docs/programming_model.md`, "Capabilities are enforced by lints" |
+| A recipe: a kernel or an algorithm on a GPU's guard that more than one method calls | `docs/gpu_layer.md`, "The runtime" (the recipes take the guard), "The safe wrapper"; `docs/crates/core.md`, "What is here", the `fb_recipes` row; `docs/programming_model.md`, "Capabilities are enforced by lints" |
 | `unsafe`, spawning, a capability a crate may hold | `docs/programming_model.md`, "Capabilities are enforced by lints", "CPU workers" |
 | A new crate, or moving code between crates | `docs/testing.md`, "Selection: the workspace graph is the selection graph"; `doc_check/tests/workspace_graph.rs`, which holds each member's reason; `docs/design.md`, "What it depends on, and what depends on it", and `doc_check/tests/core_self_contained.rs` for anything under `core/` |
 | A test, a golden, a reference, a tolerance, what a gate runs | `docs/testing.md`, "Contracts are part of the spec", "Tiers: where a check lives", "Levels: how much of the DAG a test covers", "Acceptance criteria: one run, a bar from analysis", "Running on a card: the process model", "Selecting GPU tiers in cargo", "Slow cases", "Regression" |
@@ -158,8 +159,8 @@ full, with its check, in the section cited.
 ## A rule ships with its check
 
 If your change states a new rule in a doc, or changes one, the same PR adds
-or edits its row in `docs/rules.md` with what checks it: a lint, a type, a
-test. Write the check if you can. Mark the row unenforced only when nothing
+or edits its row in its area's file under `docs/rules/` with what checks
+it: a lint, a type, a test. Write the check if you can. Mark the row unenforced only when nothing
 can check it yet, and say why in the PR. If you build a feature whose row
 waits for it, you ship that row's check (`docs/rules.md`, "Enforced at
 birth"). The `fb-doc-check` crate fails a
@@ -229,9 +230,9 @@ or delete a branch unless the person who gave you the task said to.
 ## Reviewing
 
 To review a change in the workspace against the docs: for each file changed,
-find the rows of `docs/rules.md` that govern it and check each one, the
-unenforced rows first, since no gate looked at those. Then ask the
-questions of `docs/design.md` of the change as a whole. Report each
+find the rows of the register (`docs/rules/`) that govern it and check
+each one, the unenforced rows first, since no gate looked at those. Then
+ask the questions of `docs/design.md` of the change as a whole. Report each
 departure with the file and line, the section that states the rule, and
 whether a check should have caught it. A rule that held only because
 someone remembered it is worth a row and a check; say so.

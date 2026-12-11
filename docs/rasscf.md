@@ -15,7 +15,7 @@ keeps what spans the pieces: the decisions, the space and its layout,
 the pairs, the refusals, the config, the references and bars, and the
 issue that builds each piece. Each piece's own spec is its rustdoc page
 ([`design.md`](design.md), "Where a design lives"). Each rule it states
-has a row in [`rules.md`](rules.md), "RASCI and RASSCF", naming its check.
+has a row in [`rules/mcscf.md`](rules/mcscf.md), "RASCI and RASSCF", naming its check.
 Where a milestone issue and this page disagree, the page holds.
 
 ## The decisions

@@ -30,7 +30,7 @@
 //!   none takes memory.
 //!
 //! On CUDA nothing counts a library's allocations per process in a
-//! container (`docs/rules.md`, the row "No library allocates behind the
+//! container (`docs/rules/core.md`, the row "No library allocates behind the
 //! arena"), so the readings are `None` and nothing is asserted.
 //!
 //! The case is alone in its binary, its two plans one after the other:

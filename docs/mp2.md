@@ -5,7 +5,7 @@ closed-shell DF-MP2 correlation energy at a converged DF-RHF: its
 equations and two phases, the steps, the config, what it holds and the
 bars its tests hold it to. It keeps what spans the pieces; each piece's
 spec is its own rustdoc page. Each rule it states has a row in
-[`rules.md`](rules.md), "The DF-MP2 energy", naming its check.
+[`rules/mp2.md`](rules/mp2.md), "The DF-MP2 energy", naming its check.
 Its analytic gradient, `[mp2]` with `[gradient]`, is designed in
 [`mp2_gradient.md`](mp2_gradient.md).
 

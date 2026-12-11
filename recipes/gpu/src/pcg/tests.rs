@@ -424,7 +424,7 @@ fn lockstep_columns_match_a_host_cholesky_solve_and_stop_untouched() {
 /// x), the true residuals' fp64; and each column's true residual is
 /// within the plain solve's bar, `TOL` plus `n ε κ ‖b‖`, which the
 /// perturbation's 1e-4 ‖b‖ would break without the restart. The
-/// check of `docs/rules.md`'s row for the CPHF's fp32 sweeps. Needs a
+/// check of `docs/rules/scf.md`'s row for the CPHF's fp32 sweeps. Needs a
 /// GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

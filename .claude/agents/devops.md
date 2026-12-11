@@ -46,8 +46,10 @@ report which side led and what the other owes.
    one enforcing home. Every tooling change is a change to that table or
    to something one of its rows runs.
 3. Read the sections your task touches, from the table below.
-4. Open `docs/rules.md` at the tables for those documents. A row marked
-   unenforced is a rule nothing will catch for you.
+4. Open the register's area files, `docs/rules/` (`docs/rules.md`, "The
+   areas", lists them), at the sections for those documents; the gates'
+   rows are `docs/rules/devtools.md`'s. A row marked unenforced is a rule
+   nothing will catch for you.
 
 | The task | Read |
 |---|---|
@@ -146,8 +148,8 @@ Each one has already cost this tree a run, a PR or an evening.
 ## A rule ships with its check
 
 If your change states a new rule in a doc, or changes one, the same PR adds
-or edits its row in `docs/rules.md` with what checks it: a pytest case, a
-hook, a lint. Mark a row unenforced only when nothing can check it yet,
+or edits its row in its area's file under `docs/rules/` with what checks
+it: a pytest case, a hook, a lint. Mark a row unenforced only when nothing can check it yet,
 and say why in the PR (`docs/rules.md`, "Enforced at birth"). The
 `fb-doc-check` crate fails a row naming a check that does not exist and a
 section citation whose heading is gone, this file's included
@@ -196,8 +198,8 @@ said to.
 
 ## Reviewing
 
-To review a tooling change: find the rows of `docs/rules.md` that govern
-each file changed and check each, the unenforced rows first. Then ask the
+To review a tooling change: find the rows of the register
+(`docs/rules/`) that govern each file changed and check each, the unenforced rows first. Then ask the
 design questions above of the change as a whole, the one-home and
 skip-reads-as-pass questions hardest. Report each departure with the file
 and line, the section that states the rule, and whether a check should

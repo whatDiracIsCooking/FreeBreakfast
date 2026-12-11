@@ -28,7 +28,7 @@ fn seeded(n: usize, seed: u64) -> Vec<f64> {
         .collect()
 }
 
-/// `docs/rules.md`, "The DF-CCSD energy": `m` packed triangles of `d × d`
+/// `docs/rules/cc.md`, "The DF-CCSD energy": `m` packed triangles of `d × d`
 /// unpacked into an `m × d × d` block bit for bit, whole, and as the block
 /// at `(0, s, s)` of an `m × n × n` tensor whose other elements keep the
 /// NaN they started as; a block of one row and of `d = 1` too. A copy, so

@@ -13,7 +13,7 @@ new. It keeps what spans the pieces: the equations with every factor
 fixed, the store each case hands the manager, the steps and what each
 holds, the config, the bars and the issue that builds each piece. Each
 piece's own spec is its rustdoc page ([`design.md`](design.md), "Where a
-design lives"). Each rule it states has a row in [`rules.md`](rules.md),
+design lives"). Each rule it states has a row in [`rules/mcscf.md`](rules/mcscf.md),
 "The CASSCF gradient and coupling". The CASSCF Hessian builds on this
 page (#3094), and so do the NEVPT2 gradient and coupling
 ([`nevpt2_gradient.md`](nevpt2_gradient.md)).

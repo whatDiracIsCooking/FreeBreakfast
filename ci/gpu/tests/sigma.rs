@@ -80,7 +80,7 @@ fn restricted_sizes_are_the_spaces() {
 }
 
 /// `Layout::Symmetric` over a space of more than one block is a caller's
-/// error, a debug contract: the rule's check (docs/rules.md, "RASCI and
+/// error, a debug contract: the rule's check (docs/rules/mcscf.md, "RASCI and
 /// RASSCF").
 #[cfg(debug_assertions)]
 #[test]

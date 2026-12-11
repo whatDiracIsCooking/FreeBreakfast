@@ -23,7 +23,7 @@ Z-vector's right-hand sides, the dynamic weights' derivation, the steps
 and what each holds, the config, the bars and the issue that builds each
 piece. Each piece's own spec is its rustdoc page ([`design.md`](design.md),
 "Where a design lives"). Each rule it states has a row in
-[`rules.md`](rules.md), "The NEVPT2 gradient and coupling". The NEVPT2
+[`rules/nevpt2.md`](rules/nevpt2.md), "The NEVPT2 gradient and coupling". The NEVPT2
 Hessian builds on this page (#3341).
 
 ## The decisions
