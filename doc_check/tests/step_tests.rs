@@ -70,8 +70,7 @@ const METHOD_CRATES: [&str; 6] = [
 /// (`docs/testing.md`, "The move list", its issues as split since). It
 /// may only shrink.
 const KEPT: &[(&str, u32)] = &[
-    ("casscf_dw_hessian_device", 3604),
-    ("casscf_hessian_device", 3604),
+    ("casscf_dw_hessian_device", 3661),
     ("chain_device", 3639),
     ("conventional_device", 3640),
     ("cubic_device", 3631),
@@ -188,6 +187,10 @@ const STAYS: &[(&str, &str)] = &[
     (
         "qd_nevpt2_gradient_device",
         "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "casscf_hessian_device",
+        "its number is fb-steps' own body's (`steps/src/steps/casscf/hessian/{body,cp_body,sum}.rs`); moving the body to its crate is the fix",
     ),
 ];
 
