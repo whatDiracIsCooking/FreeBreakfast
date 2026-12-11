@@ -1,8 +1,10 @@
-//! The steps on a card (tier 4, device 0): water (with the metric over
-//! cc-pVDZ-JKFIT) and benzene in cc-pVDZ set up, budgeted and run
-//! once, X = S^(-1/2) brought back and held against the host's from the
-//! same S, and the orthogonalizer's scratch apart from every step
-//! unordered with it in the real plan's table.
+//! The steps on a card (tier 4, device 0): water with the metric over
+//! cc-pVDZ-JKFIT set up, budgeted and run once, X = S^(-1/2) brought back
+//! and held against the host's from the same S, and the orthogonalizer's
+//! scratch apart from every step unordered with it in the real plan's
+//! table: the `orthogonalizer` step's one chain run. Its body is
+//! `fb_scf::Orthogonalizer`, whose numbers on benzene, κ₂(S) a hundred
+//! times water's, are fb-scf's (`scf/gpu/tests/orthogonalizer_device.rs`).
 //!
 //! The reference is cyclic Jacobi on the host's S, then `V diag(w^(-1/2))
 //! Vᵀ`. The bar is fixed by analysis, one run: X moves by about
@@ -11,10 +13,9 @@
 //! error relative to `‖S‖₂` times `κ₂(S) / 2`. A Householder eigensolve's
 //! backward error is a modest multiple of `ε ‖S‖₂` (the worst-case bound
 //! carries a factor `n` that is not seen in practice), and `κ₂(S)` is
-//! 2.5e2 for water and 2.4e4 for benzene in cc-pVDZ (printed), so the
-//! error is about `ε κ₂ / 2 ≈ 3e-12` at benzene, and 1e-10 of the largest
-//! element, the issue's bar, holds over a decade of margin, Jacobi's own
-//! error, `ε κ₂`-sized too, inside it.
+//! 2.5e2 for water in cc-pVDZ (printed), so the error is about `ε κ₂ / 2`,
+//! and 1e-10 of the largest element, the issue's bar, holds with decades
+//! of margin, Jacobi's own error, `ε κ₂`-sized too, inside it.
 
 #![allow(
     clippy::disallowed_macros,
@@ -25,9 +26,10 @@ use crate::common;
 
 use fb_core_gpu::budget::{Backing, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};
-use fb_steps::{EIGENVALUE_FLOOR, MainBus, OrthogonalizerStep, plan};
+use fb_scf::EIGENVALUE_FLOOR;
+use fb_steps::{MainBus, OrthogonalizerStep, plan};
 
-use common::{fast_tests, max_abs, max_abs_difference};
+use common::{max_abs, max_abs_difference};
 
 /// The bar: X's error relative to its largest element.
 const BAR: f64 = 1e-10;
@@ -155,17 +157,6 @@ fn waters_x_matches_the_hosts_inverse_square_root_of_s() {
     // Pinned: the guess, H and the metric are unordered with it; device:
     // H's and the metric's triangles. The ERI holds gpu0's lock with it.
     x_against_the_host("h2o.xyz", Some("cc-pvdz-jkfit"), 5);
-}
-
-/// Benzene, κ₂(S) a hundred times water's: a slow case, about 2 s on the
-/// gfx1200, most of it the solver library's load in a fresh plan.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn benzenes_x_matches_the_hosts_inverse_square_root_of_s() {
-    if fast_tests() {
-        return;
-    }
-    x_against_the_host("benzene.xyz", None, 3);
 }
 
 /// Water's metric over cc-pVDZ-JKFIT on the `devices` named, run once: the

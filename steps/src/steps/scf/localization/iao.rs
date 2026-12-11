@@ -46,8 +46,8 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part_mut};
 
 use crate::bus::Shared;
-use crate::steps::orthogonalizer::EIGENVALUE_FLOOR;
 use crate::steps::{GPU0, OP_N, OP_T, RIGHT};
+use fb_scf::EIGENVALUE_FLOOR;
 
 /// MINAO placed over the run's atoms, and the basis and MINAO side by
 /// side for their overlap: built in `mem_budget`, held in the `Output`.

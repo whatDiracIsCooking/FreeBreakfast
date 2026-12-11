@@ -287,7 +287,7 @@ pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
-pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
+pub use steps::orthogonalizer::{OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
 pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};
 pub use steps::scf::localization::{LocalizationOutput, LocalizationStep, livvo::Livvo};

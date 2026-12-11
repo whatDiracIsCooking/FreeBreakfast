@@ -120,8 +120,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "steps_device",
-        "its number is fb-steps' own body's (`steps/src/steps/orthogonalizer.rs`); moving the \
-         body to its crate is the fix",
+        "the orthogonalizer step's one chain run (its body is `fb_scf::Orthogonalizer`, its numbers \
+         fb-scf's, #3737) and the default device cap read after setup, a wrapper facility: two \
+         chain runs the scan reads as the SCF's",
     ),
     ("leak_device", "the leak case, a wrapper facility"),
     (
