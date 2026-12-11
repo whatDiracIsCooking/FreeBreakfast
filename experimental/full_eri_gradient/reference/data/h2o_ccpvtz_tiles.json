@@ -1,0 +1,71 @@
+{
+ "description": "Tile values of water in cc-pVTZ for the device tile tests, in the tree's AO order and normalization. Each file is a '<f8' C-order array [slot][direction][row][col] over the tile's packed rows and cols (pidx(m, n) = m (m + 1) / 2 + n, m >= n); slot w is dG[(mn),(ls)]/dR of the centre of the function at index w, G = (mn|ls) - 1/4 (ml|ns) - 1/4 (ms|nl). f_a is layout A's tile below the diagonal (T^m, T^n, T^l, T^s), f_b the same tile in layout B (M^m, M^n), diagonal both layouts' diagonal tile (M^m, M^n, both halves)",
+ "nao": 58,
+ "tiles": [
+  {
+   "file": "h2o_ccpvtz_tile_f_a.npy",
+   "rows": [
+    561,
+    666
+   ],
+   "cols": [
+    276,
+    465
+   ],
+   "slots": [
+    "m",
+    "n",
+    "l",
+    "s"
+   ],
+   "shape": [
+    4,
+    3,
+    105,
+    189
+   ]
+  },
+  {
+   "file": "h2o_ccpvtz_tile_f_b.npy",
+   "rows": [
+    561,
+    666
+   ],
+   "cols": [
+    276,
+    465
+   ],
+   "slots": [
+    "m",
+    "n"
+   ],
+   "shape": [
+    2,
+    3,
+    105,
+    189
+   ]
+  },
+  {
+   "file": "h2o_ccpvtz_tile_diagonal.npy",
+   "rows": [
+    276,
+    465
+   ],
+   "cols": [
+    276,
+    465
+   ],
+   "slots": [
+    "m",
+    "n"
+   ],
+   "shape": [
+    2,
+    3,
+    189,
+    189
+   ]
+  }
+ ]
+}
