@@ -16,10 +16,13 @@
 # Nothing here builds the CMake project or runs a device test: that needs
 # clang-23 with libc++'s module manifest, CMake 4.2, Ninja, the CUDA toolkit
 # or ROCm, and a card, which is what docker/Dockerfile.* and a GPU box
-# provide. `cargo-lint` and `link-free` below cover the link-free crates;
-# tier 4, the crates that link, is the push gate on the pusher's card, and
-# it is a local gate (--no-verify passes it). Know that rather than discover
-# it.
+# provide. `cargo-lint` and `link-free` below lint and document every
+# member, the crates that link included, under FB_RUST_DOC_ONLY=1, which
+# tells every build.rs that links to link nothing (capi_dir.rs): a check
+# build and rustdoc never link. `link-free` tests the link-free crates; the
+# tests of the crates that link are tier 4, the push gate on the pusher's
+# card, and it is a local gate (--no-verify passes it). Know that rather
+# than discover it.
 #
 # The C++ tree is not built or tested here, or anywhere on main: it lives on
 # at the `cpp-final` tag, whose own CI file and test.py cover it.
@@ -101,11 +104,11 @@ jobs:
         run: |
           uv run cmake-lint \
             $(git ls-files '*CMakeLists.txt' '*.cmake' ':!:deps/**')
-      # The workspace's format and lint, as the commit hook runs them: cargo fmt
-      # --check, and clippy -D warnings over the workspace members that build
-      # without the wwr library (devtools/test.py cargo-lint finds them), so
-      # it needs no CMake step (the members that link are linted by the
-      # gates' tier 4, never here). The toolchain is docker/Dockerfile.base's
+      # The workspace's format and lint: cargo fmt --check, and clippy -D
+      # warnings over every member, the ones that link included, under
+      # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
+      # no CMake step: the only gate of the workspace lints, the push gate's
+      # tier 4 running none. The toolchain is docker/Dockerfile.base's
       # RUST_VERSION: keep the two in step, or a newer clippy's lints fail
       # here on code the container passes.
       - uses: dtolnay/rust-toolchain@master
@@ -117,10 +120,12 @@ jobs:
 
   link-free:
     # Tiers 1 to 3 (docs/testing.md "What runs when"): `cargo test` in debug,
-    # so every contract is on, then `cargo doc -D warnings`, over the members
-    # that build without the wwr library (devtools/test.py link-free finds
-    # them), with FREE_BREAKFAST_FAST_TESTS set as the push gate sets it. No
-    # CMake step and no card. The toolchain is lint's, and the same
+    # so every contract is on, over the members that build without the wwr
+    # library (devtools/test.py link-free finds them), with
+    # FREE_BREAKFAST_FAST_TESTS set as the push gate sets it, then `cargo
+    # doc -D warnings` over every member under FB_RUST_DOC_ONLY=1, the one
+    # gate of the rustdoc of the crates that link. No CMake step and no
+    # card. The toolchain is lint's, and the same
     # RUST_VERSION rule holds.
     runs-on: ubuntu-latest
     steps:

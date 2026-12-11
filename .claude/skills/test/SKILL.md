@@ -51,7 +51,7 @@ devtools/test.py pr --all                  # tier 4 over every crate that links
 devtools/test.py pr -j 8                   # parallel compile jobs (BUILD_JOBS)
 devtools/test.py push --dry-run            # whether a push runs tier 4, and over which crates
 devtools/test.py link-free                 # tiers 1 to 3, as CI's link-free job runs them
-devtools/test.py cargo-lint                # cargo fmt --check + clippy on the link-free crates (CI's lint)
+devtools/test.py cargo-lint                # cargo fmt --check + clippy on every member (CI's lint)
 ```
 
 **`test.py` always makes the slow cases return at once** (it exports

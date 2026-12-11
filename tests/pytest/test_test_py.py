@@ -512,8 +512,7 @@ def test_pr_runs_tier4_alone(
 # fb-core-wwr, the member that links, is tier 4: its one device case is
 # ignored unless --include-ignored.
 # `clippy` exits FAKE_CARGO_CLIPPY_RC, printing a lint error when non-zero;
-# with FAKE_CARGO_DOC_RC, tier 4's `doc` (of fb-core-wwr) exits it, printing
-# a rustdoc error.
+# with FAKE_CARGO_DOC_RC, `doc` exits it, printing a rustdoc error.
 # A `test` recorded (--message-format=json-render-diagnostics) prints each
 # executable's compiler-artifact message first, and tier 3 then its cases.
 _FAKE_CARGO = """
@@ -587,8 +586,7 @@ elif args[0] == "clippy":
         print("error: unsafe block missing a safety comment")
         print("  --> core/wwr/src/lib.rs:1:1")
     sys.exit(rc)
-elif args[0] == "doc" and "fb-core-wwr" in args \
-        and os.environ.get("FAKE_CARGO_DOC_RC"):
+elif args[0] == "doc" and os.environ.get("FAKE_CARGO_DOC_RC"):
     print("error: unresolved link to `Missing`")
     print("  --> core/wwr/src/lib.rs:3:5")
     sys.exit(int(os.environ["FAKE_CARGO_DOC_RC"]))
@@ -779,9 +777,9 @@ def test_link_free_runs_tiers_1_to_3_and_prints_its_counts(
     # The slow cases return at once, whatever the caller's shell exported.
     assert "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)" in out
     assert Path(f"{fake_cargo}.fast").read_text() == "1\n"
-    # Documented once, over the same crates, as clippy lints them.
+    # Documented once, over every member, the ones that link included.
     docs = [c for c in calls if c.startswith("doc")]
-    assert docs == ["doc --locked --no-deps -p fb-core"]
+    assert docs == ["doc --locked --workspace --no-deps"]
     # The whole output is in the log CI prints on a failure.
     assert "test result: ok. 3 passed" in (tmp_path / "link-free.log").read_text()
 
@@ -1176,7 +1174,7 @@ def test_tier4_builds_through_the_wrapper_and_names_its_target_dir_by_flag(
         for c, e in zip(calls, envs, strict=True)
         if c.split()[0] in ("clippy", "doc", "test")
     ]
-    assert {c.split()[0] for c, _ in built} == {"clippy", "doc", "test"}
+    assert {c.split()[0] for c, _ in built} == {"test"}
     for call, env in built:
         assert target in call
         assert env.split(" ") == ["unset", expected]
@@ -1196,21 +1194,14 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
         test == "test --locked -j 4 --target-dir target/hip "
         "-p fb-core-wwr -- --test-threads=1"
     )
-    # Clippy over the same crates, before the tests.
-    clippy = (
-        "clippy --locked -j 4 --target-dir target/hip "
-        "--all-targets -p fb-core-wwr -- -D warnings"
-    )
-    assert calls.index(clippy) < calls.index(test)
-    assert "tier 4 clippy: ok" in out
-    # And rustdoc over them, after clippy and before the tests (#1593).
-    rustdoc = "doc --locked -j 4 --target-dir target/hip --no-deps -p fb-core-wwr"
-    assert calls.index(clippy) < calls.index(rustdoc) < calls.index(test)
-    assert "tier 4 rustdoc: ok" in out
-    # Then the test binaries built, before the card, so the run's seconds
-    # are the run's (#2615).
+    # No clippy and no rustdoc: they are CI's (#3616).
+    assert not [c for c in calls if c.startswith(("clippy", "doc"))]
+    assert "tier 4 clippy" not in out
+    assert "tier 4 rustdoc" not in out
+    # The test binaries built, before the card, so the run's seconds are
+    # the run's (#2615).
     build = "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
-    assert calls.index(rustdoc) < calls.index(build) < calls.index(test)
+    assert calls.index(build) < calls.index(test)
     assert "tier 4 build: ok" in out
     assert re.search(r"tier 4: ok \(\d+s run, \d+s build\)", out)
     assert "tier 4: 1 passed, 0 failed, 2 ignored" in out
@@ -1426,95 +1417,97 @@ def _tier4_untaken(
     return rc, Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()
 
 
-def test_a_lint_error_fails_tier4_before_the_card_and_the_tests(
+def test_tier4_refuses_under_the_doc_only_switch(
     fake_cargo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("FAKE_CARGO_CLIPPY_RC", "101")
-    _HeldCard.backend = None
-    bindir = Path(os.environ["PATH"].split(os.pathsep)[0])
-    cmake = bindir / "cmake"
-    cmake.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
-    cmake.chmod(0o755)
+    """FB_RUST_DOC_ONLY=1, CI's check-only switch, never reaches a gate on
+    a card: under it no build script links, so tier 4 (the push gate's,
+    pr's and the nightly's) refuses, exit 2, before it builds anything
+    (#3616)."""
+    monkeypatch.setenv("FB_RUST_DOC_ONLY", "1")
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "Card", _HeldCard)
-    log = tmp_path / "t4.log"
-    rc = gates.cargo_tier4(
-        "push",
-        {"GPU_HIP_PRESETS": "hip"},
-        "hip",
-        ["core/wwr/src/lib.rs"],
-        "4",
-        log,
-    )
-    assert rc == 101
-    captured = capsys.readouterr()
-    assert "tier 4 clippy: FAILED, cargo clippy exited 101" in captured.out
-    assert "tier 4 FAILED: cargo clippy exited 101" in captured.err
-    assert "unsafe block missing a safety comment" in captured.err
-    # No test ran, and the card was never taken.
-    assert not any(c.startswith("test") for c in fake_cargo.read_text().splitlines())
-    assert _HeldCard.backend is None
-    # The lint output and the result line are in the gate's log.
-    text = log.read_text()
-    assert (
-        "--- tier 4 clippy: cargo clippy --locked -j 4 --target-dir target/hip"
-        " --all-targets" in text
-    )
-    assert "unsafe block missing a safety comment" in text
-    assert "tier 4 clippy: FAILED" in text
-
-
-def test_a_rustdoc_error_fails_tier4_before_the_card_and_the_tests(
-    fake_cargo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A broken doc link in a crate that links fails tier 4's rustdoc, run
-    under RUSTDOCFLAGS=-D warnings, and no test runs (#1593)."""
-    monkeypatch.setenv("FAKE_CARGO_DOC_RC", "101")
     _HeldCard.backend = None
-    seen: list[str | None] = []
+    rc = gates.cargo_tier4(
+        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", None, "4", tmp_path / "t4.log"
+    )
+    assert rc == 2
+    assert not fake_cargo.exists()
+    assert _HeldCard.backend is None
+    err = capsys.readouterr().err
+    assert "tier 4 refused: FB_RUST_DOC_ONLY=1 is set" in err
+
+
+def _cargo_envs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    """Every cargo call's subcommand and environment, as subprocess.run
+    sees them."""
+    seen: list[tuple[str, dict]] = []
     real_run = subprocess.run
 
     def run(cmd, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
-        if cmd[:2] == ["cargo", "doc"]:
-            seen.append((kw.get("env") or {}).get("RUSTDOCFLAGS"))
+        if cmd[0] == "cargo":
+            seen.append((cmd[1], kw.get("env") or {}))
         return real_run(cmd, *a, **kw)
 
     monkeypatch.setattr(gates.subprocess, "run", run)
-    bindir = Path(os.environ["PATH"].split(os.pathsep)[0])
-    cmake = bindir / "cmake"
-    cmake.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
-    cmake.chmod(0o755)
-    monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
-    monkeypatch.setattr(gates, "Card", _HeldCard)
-    log = tmp_path / "t4.log"
-    rc = gates.cargo_tier4(
-        "push",
-        {"GPU_HIP_PRESETS": "hip"},
-        "hip",
-        ["core/wwr/src/lib.rs"],
-        "4",
-        log,
-    )
+    return seen
+
+
+def test_cargo_lint_lints_every_member_under_the_doc_only_switch(
+    fake_cargo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cargo-lint's clippy covers the crates that link too: under
+    FB_RUST_DOC_ONLY=1 their build scripts link nothing, and a check build
+    never links, so CI's runner lints the whole workspace (#3616)."""
+    seen = _cargo_envs(monkeypatch)
+    assert gates.cmd_cargo_lint() == 0
     calls = fake_cargo.read_text().splitlines()
-    assert rc == 101
-    assert seen == ["-D warnings"]
+    assert "clippy --locked --workspace --all-targets -- -D warnings" in calls
+    assert [(c, e.get("FB_RUST_DOC_ONLY")) for c, e in seen] == [
+        ("fmt", None),
+        ("clippy", "1"),
+    ]
+
+
+def test_a_lint_error_fails_cargo_lint(
+    fake_cargo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FAKE_CARGO_CLIPPY_RC", "101")
+    assert gates.cmd_cargo_lint() == 101
+
+
+def test_link_free_documents_every_member_under_the_doc_only_switch(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """link-free's rustdoc covers the crates that link too, under
+    FB_RUST_DOC_ONLY=1 and RUSTDOCFLAGS=-D warnings; its cargo test, which
+    links, never runs under the switch (#3616)."""
+    seen = _cargo_envs(monkeypatch)
+    assert _link_free(monkeypatch, tmp_path) == 0
+    switch = {c: (e.get("FB_RUST_DOC_ONLY"), e.get("RUSTDOCFLAGS")) for c, e in seen}
+    assert switch["doc"] == ("1", "-D warnings")
+    assert switch["test"][0] is None
+
+
+def test_a_rustdoc_error_fails_link_free(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A broken doc link fails link-free's rustdoc, which now documents the
+    crates that link (#1593, #3616)."""
+    monkeypatch.setenv("FAKE_CARGO_DOC_RC", "101")
+    assert _link_free(monkeypatch, tmp_path) == 101
     captured = capsys.readouterr()
-    assert "tier 4 clippy: ok" in captured.out
-    assert "tier 4 rustdoc: FAILED, cargo doc exited 101" in captured.out
-    assert "tier 4 FAILED: cargo doc exited 101" in captured.err
+    assert "cargo half FAILED: cargo doc exited 101" in captured.err
     assert "unresolved link to `Missing`" in captured.err
-    assert not any(c.startswith("test") for c in calls)
-    assert _HeldCard.backend is None
-    assert (
-        "--- tier 4 rustdoc: cargo doc --locked -j 4 --target-dir target/hip --no-deps"
-        in log.read_text()
-    )
 
 
 def test_tier4_runs_nothing_for_a_link_free_diff(
@@ -1649,10 +1642,7 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     assert night.stats["build"]["compiled"] == 1
     assert night.stats["tier4"]["crates"] == ["fb-core-wwr"]
     assert night.stats["tier4"]["path"] is None
-    assert (
-        "clippy --locked -j 4 --target-dir target/hip "
-        "--all-targets -p fb-core-wwr -- -D warnings" in calls
-    )
+    assert not [c for c in calls if c.startswith("clippy")]
     out = capsys.readouterr().out
     assert out.count("slow cases run (no FREE_BREAKFAST_FAST_TESTS)") == 2
     assert "FREE_BREAKFAST_FAST_TESTS=1" not in out
@@ -1677,7 +1667,7 @@ def test_the_nightlys_cargo_half_builds_debug_as_testing_md_says(
     )
     assert night.rc == 0
     calls = [c.split() for c in fake_cargo.read_text().splitlines()]
-    assert {c[0] for c in calls} >= {"test", "clippy", "doc"}
+    assert {c[0] for c in calls} >= {"test", "doc"}
     assert [c for c in calls if {"--release", "--profile"} & set(c)] == []
     text = (_ROOT / "docs" / "testing.md").read_text()
     rule = text.split("**Debug and release are two runs", 1)[1].split("\n- **", 1)[0]
@@ -1818,10 +1808,7 @@ def test_nightly_dry_run_lists_a_cargo_half_without_the_fast_switch(
     out = capsys.readouterr().out
     cargo = [line for line in out.splitlines() if "cargo half" in line]
     assert len(cargo) == 1
-    assert (
-        "tier 4 of every crate (clippy, rustdoc, then the tests under the hip card"
-        in (cargo[0])
-    )
+    assert "tier 4 of every crate (the tests under the hip card" in cargo[0]
     assert "slow cases included" in cargo[0]
     assert "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)" in out
     assert "FREE_BREAKFAST_FAST_TESTS=1" not in out
