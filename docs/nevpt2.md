@@ -438,7 +438,7 @@ over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. Until their issues land,
-its setup refuses an open shell (#3285), naming its issue. Over a
+its setup refuses an open shell (#3710), naming its issue. Over a
 `[casci]` (#3500) the step reads C, the CI vectors and the roots'
 energies from `CasciOutput`, which keeps them on gpu0 at the step's
 request (`KeepReference`); `casscf` and `casci` are each an optional
@@ -613,7 +613,8 @@ decapentaene and 1.88 GiB on gly5, whose walk is capped at `WALK_BYTES`.
 | `[nevpt2] frozen_core` | #3499 |
 | `[nevpt2]` over `[casci]`, `[casci]` keeping C and the CI vectors | #3500 |
 | `[nevpt2] quasi_degenerate` | #3284 |
-| Open shells through the step | #3285 |
+| Open shells in the layer | #3285 |
+| Open shells from orbitals and through the step | #3710 |
 | "Measured" and the crate docs | #3286 |
 | Open-shell state averages of the CASSCF | #3288 |
 | The core and virtual canonicalization over a given Fock, and the reference's accessors | #3289 |

@@ -151,10 +151,10 @@ use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::pc::{
     ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Walk, dispatch, finish,
     h1e_v_dims, matrices, n1, one_body, regroup_scratch, shares, sizes, slab_dims, t_dims, t1_dims,
-    transition_matrices, tuples, walked, without_overlap, y_dims,
+    transition_matrices, tuples, walked, y_dims,
 };
 use super::qd::states;
-use super::sc::{Batch, Class, EnergyInputs};
+use super::sc::{Batch, Class, EnergyInputs, without_overlap};
 use super::sc_adjoint::{
     self, EnergyBars, Seed, builds_adjoint, einsum_adjoint, einsum_adjoint_scratch, joined,
     offsets, rows_adjoint_scratch, transition_len, whole_mut,

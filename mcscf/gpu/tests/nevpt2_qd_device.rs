@@ -7,7 +7,8 @@
 //! - **Every element against the goldens**: each class's transition norm
 //!   against `t_norms`, its coupling against `couplings`, and the
 //!   element's total against `heff2`, within 1e-10 hartree, on every case,
-//!   the dynamically weighted one among them: the goldens are the same
+//!   the dynamically weighted one and the open-shell doublet and triplet
+//!   (spin-summed transition RDMs at N_α ≠ N_β) among them: the goldens are the same
 //!   arithmetic over the same arrays, so they differ by rounding alone
 //!   (`docs/nevpt2.md`, "The bars").
 //! - **Each diagonal element against `class_energies`** on that state's
@@ -84,8 +85,9 @@ use fb_mcscf::nevpt2::sc::{
 };
 use nevpt2_reference::{Ask, Reference, System, Variant};
 
-/// Every case of `qd_nevpt2/`.
-const CASES: [&str; 7] = [
+/// Every case of `qd_nevpt2/`, the skew water cation's SA-3 doublet and
+/// methylene's SA-3 triplet the open shells.
+const CASES: [&str; 9] = [
     "h2co_ccpvdz_sa2",
     "h2co_ccpvdz_sa2_weighted",
     "h2co_skew_ccpvdz_sa3",
@@ -93,6 +95,8 @@ const CASES: [&str; 7] = [
     "h6_631g_sa2",
     "h8_sto3g_sa3_polished",
     "h8_ring_sto3g_sa3_polished",
+    "h2o_skew_cation_sto3g_sa3",
+    "ch2_triplet_sto3g_sa3",
 ];
 
 /// Against the goldens, hartree.

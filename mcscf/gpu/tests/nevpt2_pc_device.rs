@@ -3,7 +3,9 @@
 //! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`" and "`qd_nevpt2/`"):
 //!
 //! - **Each class and the total against block2's** `pc_class_energies`
-//!   and `e_pc_total` on the six `nevpt2/` cases, within 1e-7 hartree:
+//!   and `e_pc_total` on the eight `nevpt2/` cases, the water cation's
+//!   doublet and methylene's triplet (N_α ≠ N_β) among them, within 1e-7
+//!   hartree:
 //!   the goldens' own agreement with the fitted reference
 //!   (`docs/nevpt2.md`, "The bars"), far above one run's rounding through
 //!   two eigensolves of order at most `n_act³`. dm3, f3ca and f3ac are the
@@ -19,7 +21,8 @@
 //!   denominator's conditioning.
 //! - **The generator's dropped counts**: the `nevpt2/` cases record none,
 //!   so the cut is held to `qd_nevpt2/`'s `pc_dropped`, each root's own
-//!   metrics' cut counts, on its seven cases, every root from its own
+//!   metrics' cut counts, on its nine cases, the two open-shell SA-3s
+//!   among them, every root from its own
 //!   `pair_I_I` RDMs, with the energies to block2's `pc_class_energies`
 //!   at the same 1e-7 hartree.
 //! - **An active rotation**: every input with an active index rotated by
@@ -56,18 +59,22 @@ use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 
 /// Every case of `nevpt2/`, the largest last. Stretched water's CAS(2,2) is
 /// the one whose Srs and Sij are one-function classes (two active electrons,
-/// two active holes).
-const CASES: [&str; 6] = [
+/// two active holes); the water cation's CAS(5,4) doublet and methylene's
+/// CAS(6,5) triplet are the open shells, N_α ≠ N_β.
+const CASES: [&str; 8] = [
     "h2o_stretched_ccpvdz_cas22_df",
     "n2_ccpvdz_cas44_df",
     "n2_ccpvdz_cas44_casscf_df",
     "n2_ccpvdz_cas88_df",
     "n2_ccpvdz_cas1010_df",
+    "h2o_cation_ccpvdz_cas54",
+    "ch2_triplet_ccpvdz_cas65",
     "n2_ccpvtz_cas1010_df",
 ];
 
-/// Every case of `qd_nevpt2/`.
-const QD_CASES: [&str; 7] = [
+/// Every case of `qd_nevpt2/`, the skew water cation's doublet and
+/// methylene's triplet the open shells.
+const QD_CASES: [&str; 9] = [
     "h2co_ccpvdz_sa2",
     "h2co_ccpvdz_sa2_weighted",
     "h2co_skew_ccpvdz_sa3",
@@ -75,6 +82,8 @@ const QD_CASES: [&str; 7] = [
     "h6_631g_sa2",
     "h8_sto3g_sa3_polished",
     "h8_ring_sto3g_sa3_polished",
+    "h2o_skew_cation_sto3g_sa3",
+    "ch2_triplet_sto3g_sa3",
 ];
 
 /// Against block2, hartree.
@@ -154,6 +163,22 @@ fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64
 /// The first `len` elements of `b`.
 fn whole(b: &DeviceBuf<f64>, len: usize) -> Part<'_, f64> {
     part(b, 0, len)
+}
+
+/// The case at `dir`'s `(n_α, n_β)`, from `nevpt2_cases.json` or, an open
+/// shell, `nevpt2_open_shell.json`.
+fn nelecas(dir: &Path) -> (usize, usize) {
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    ["nevpt2_cases.json", "nevpt2_open_shell.json"]
+        .iter()
+        .find_map(|file| {
+            let text = std::fs::read_to_string(dir.join("..").join(file)).unwrap();
+            let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let ne = doc["cases"][name]["nelecas"].as_array()?.clone();
+            let count = |k: usize| usize::try_from(ne[k].as_u64().unwrap()).unwrap();
+            Some((count(0), count(1)))
+        })
+        .unwrap_or_else(|| panic!("no nelecas for {name}"))
 }
 
 /// The ledger on GPU 0, the libraries checked.
@@ -399,16 +424,7 @@ impl State {
             .collect();
         let [dm3, f3ca, f3ac] = match &host.rdm3 {
             Some(r) => r.each_ref().map(up),
-            None => {
-                let doc: serde_json::Value = serde_json::from_str(
-                    &std::fs::read_to_string(dir.join("../nevpt2_cases.json")).unwrap(),
-                )
-                .unwrap();
-                let name = dir.file_name().unwrap().to_str().unwrap();
-                let ne = &doc["cases"][name]["nelecas"];
-                let count = |k: usize| usize::try_from(ne[k].as_u64().unwrap()).unwrap();
-                rdm3_of(budget, gpu, dir, n, (count(0), count(1)))
-            }
+            None => rdm3_of(budget, gpu, dir, n, nelecas(dir)),
         };
         let [h1e, h2e, sr, si, sir, dm1, dm2] = host.arrays.each_ref().map(up);
         State {

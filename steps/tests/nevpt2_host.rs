@@ -13,7 +13,7 @@
 //!   its C and CI vectors.
 //! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
 //!   refused naming both, and over one root; N_α ≠ N_β, `Unsupported`
-//!   naming #3285.
+//!   naming #3710.
 //! - `frozen_core` resolved to a count the run reports, and a count past
 //!   the `[casscf]` core refused, `true` resolving past it among them.
 
@@ -216,5 +216,5 @@ fn an_open_shell_is_refused_naming_its_issue() {
         dry("charge = 1\nmultiplicity = 2\n", FITTED, tables),
     );
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.message.contains("#3285"), "{error}");
+    assert!(error.message.contains("#3710"), "{error}");
 }

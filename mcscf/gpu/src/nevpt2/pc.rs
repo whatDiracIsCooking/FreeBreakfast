@@ -117,9 +117,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
-use super::sc::{self, Batch, Class, EnergyInputs};
-// `pc_adjoint`'s transition builds read it from here too.
-pub(super) use super::sc::without_overlap;
+use super::sc::{self, Batch, Class, EnergyInputs, without_overlap};
 use crate::{OP_N, OP_T, RIGHT};
 
 /// The cut's floor, relative to S's largest eigenvalue: the C++'s
