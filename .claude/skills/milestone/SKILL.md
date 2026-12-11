@@ -8,8 +8,9 @@ description: >-
   `run` executes an existing milestone end to end without the user: read its
   issue DAG, fan out one subagent per ready issue (each in its own
   .claude/worktrees/ worktree, building and testing on a GPU card), merge
-  their PRs one at a time, file every failure and follow-up into the
-  milestone as more issues, and keep launching until it is done. Use when
+  their PRs one at a time, file failures and the follow-ups its acceptance
+  needs into the milestone as more issues (labelled by kind, with a growth
+  line on the milestone), and keep launching until it is done. Use when
   the user asks to "make a milestone", "break this into issues", "plan out
   the work as issues", or invokes `/milestone run <N>` / asks to "complete /
   execute / ship this milestone with subagents". Requires gh + GH_TOKEN.
@@ -120,6 +121,18 @@ Settle the design questions here, in Scope, rather than leaving them for the
 implementer: `run` works without the user, so a question left open becomes
 a decision an agent makes alone (B4.2).
 
+**Count what a rule covers.** When the plan states a rule to apply rather
+than a list of changes ("every run body moves out", "every step test is
+wrapper-only"), the issues are the things the rule covers, and they are
+counted here: list the files, bodies or cases it reaches and cut them by
+B2's sizing rule. When they cannot be counted before a measurement (a
+classification script, a timing table), file the measuring issue in wave 0
+and give the rest as a **range** ("40 to 70 issues once #<m>'s table
+exists"), named in the draft and the milestone description. Pieces written
+later from that table are **enumerated** (B5), not growth. A milestone of
+12 issues that became 74 was a rule applied to code nobody had counted, not
+a run that sprawled; the draft should have said so.
+
 ## A3. Wire the DAG — maximise what can run in parallel
 
 Add an edge **A → B** only when B genuinely cannot start until A lands — B
@@ -142,6 +155,8 @@ than leaving `run` to serialise them.
 Creating issues is public and awkward to undo. Present the whole plan first:
 
 - the **milestone** title + one-line description;
+- its **expected size**: the issue count, or, for a scope counted by a
+  measurement (A2), the count now, the range and the issue that fixes it;
 - a **wave table** — for each issue: proposed title, its wave, its `depends on`
   set, its labels, and a one-line scope;
 - any **labels to be created** (new area labels, a `wave-N` beyond the ones
@@ -164,7 +179,12 @@ gh api repos/{owner}/{repo}/milestones \
 ```
 
 Put the wave map in the description (markdown renders on the milestone page) so
-the DAG is visible without opening every issue.
+the DAG is visible without opening every issue. End it with the **growth
+line**, which `run` keeps current (B5):
+
+```
+Growth: created 21 (range 40–70) · split 0 · enumerated 0 · run-failure 0 · run-follow-up 0 · outside 0
+```
 
 ## A6. Make sure the labels exist
 
@@ -409,8 +429,11 @@ The splitter:
   downstream issue the cut affects;
 - writes no code.
 
-It replies with the new issue numbers, one line per decision, and the piece
-to launch first. Record that reply in the rules file, and keep it out of your
+Every issue it files carries the `split` label (B5); its first line names
+the issue it was cut from and, where the cut applies a rule of the plan or
+a design page, that section, so a large cut reads as the plan's and not the
+agent's. It replies with the new issue numbers, one line per decision, and
+the piece to launch first. Record that reply in the rules file, and keep it out of your
 own reasoning beyond that.
 
 ## B3. Pre-flight, once
@@ -427,6 +450,16 @@ lacks it:
 
 ```bash
 gh label create needs-user --description "Parked by a milestone run: needs the user" --color d93f0b
+```
+
+and the four that say why a run made an issue (B5), each created if
+missing:
+
+```bash
+gh label create split         --description "Milestone run: a piece of an issue's own scope" --color c5def5
+gh label create enumerated    --description "Milestone run: written from a measuring issue's table" --color c5def5
+gh label create run-failure   --description "Milestone run: a failure an agent hit" --color f9d0c4
+gh label create run-follow-up --description "Milestone run: a follow-up an agent named" --color fef2c0
 ```
 
 GPU commands from Bash need `dangerouslyDisableSandbox` to see either device —
@@ -489,7 +522,12 @@ Python/tooling issues, park the rest, and put the dead card first in
 
 While any issue is ready or in flight:
 
-1. **Launch** `min(max − in_flight, |ready|)` ready issues. Each goes into
+1. **Launch** `min(max − in_flight, |ready|)` ready issues. **The
+   milestone's issues take every slot first.** An issue the run filed
+   outside the milestone (B5) launches only into a slot no milestone issue
+   can take, because none is ready, and only when its files are disjoint
+   from every milestone issue ready or in flight. An outside issue's own
+   follow-ups are filed or noted, never worked in this run. Each goes into
    an idle worktree of the **pool** B3 built, never a new one: the idle
    one whose card holds the fewest in-flight agents. **You** switch it, one
    at a time, so parallel agents never race on `git fetch` or the ref lock:
@@ -652,7 +690,7 @@ While any issue is ready or in flight:
    `TaskStop` on one that has already handed back.
 
 **Status line.** After every launch, merge, filed issue or park, print one
-line — `merged #301 → PR #310 (3/9 done, +2 filed) · launched #305 [hip] ·
+line — `merged #301 → PR #310 (3/9 done, +2 filed: split 1, run-failure 1) · launched #305 [hip] ·
 in flight: #302 [cuda] #305 [hip] · parked: none` — naming each in-flight
 agent's card, and a card B3 found dead (`· gfx1200 down: one card`), so the
 user can follow a long run without reading the transcript.
@@ -663,13 +701,22 @@ Everything the run finds is filed at once, the moment it is found — not
 batched for the end, never only mentioned in a PR body or a report. What
 goes where:
 
-| Found | Filed | Wiring |
-|---|---|---|
-| A test failure, including a pre-existing flake an agent hit on its gate | **In** the milestone, `bug` + area label | Blocks the issue whose agent hit it. Give the fixer its own worktree and slot; it may not loosen a tolerance or move a ratchet. |
-| A change outside the agent's partition that its issue needs | **In** the milestone | Blocks that issue. |
-| A follow-up an agent names ("follow-up", "Remaining", "not done here") that the original issue's acceptance, or the milestone's goal, needs | **In** the milestone | Blocks nothing (its parent is usually closed) — it holds the milestone open. |
-| A counter-example to a doc rule, an idea, or a follow-up the acceptance does not need | **Outside** the milestone | None. Listed in the final report. |
-| Something only the user can do: a host action, a dead or wedged card, a ROCm or driver problem, a token or permission, a decision the docs genuinely cannot settle | `needs-user` label on the affected issue, with a comment saying exactly what is needed | The issue and its dependents are **parked**; the rest of the DAG goes on. |
+| Found | Filed | Kind label | Wiring |
+|---|---|---|---|
+| A piece of an issue's own scope: a splitter's cut (B2), or a change outside the agent's partition that its issue needs | **In** the milestone | `split` | Blocks that issue, or replaces it. |
+| A piece written from a measuring issue's table (A2's range) | **In** the milestone | `enumerated` | As the table says. |
+| A test failure, including a pre-existing flake an agent hit on its gate | **In** the milestone, `bug` + area label | `run-failure` | Blocks the issue whose agent hit it. Give the fixer its own worktree and slot; it may not loosen a tolerance or move a ratchet. |
+| A follow-up an agent names ("follow-up", "Remaining", "not done here") whose need it quotes from an original issue's **Acceptance** line | **In** the milestone, unless the tripwire below has fired | `run-follow-up` | Blocks nothing (its parent is usually closed) — it holds the milestone open. |
+| Outside the acceptance, and one of: a wrong result or a failing check; a cost with a measured number that leads its profile; a counter-example to a doc rule | **Outside** the milestone | `run-failure` or `run-follow-up` | None. Worked only in an idle slot (B4.1), and listed in the final report. |
+| Anything else an agent names: an idea, a capability nobody asked for, a cleanup, an untested path with no failure | **Not filed** | — | One line in the final report's **noted, not filed** list, with the PR that named it. |
+| Something only the user can do: a host action, a dead or wedged card, a ROCm or driver problem, a token or permission, a decision the docs genuinely cannot settle | `needs-user` label on the affected issue, with a comment saying exactly what is needed | — | The issue and its dependents are **parked**; the rest of the DAG goes on. |
+
+"The milestone's goal needs it" is not a reason to file in: an agent can
+argue it for nearly any follow-up. Only a quoted Acceptance line is.
+
+**Search before filing.** `gh issue list --search "<two or three key terms>"
+--state all` first: a finding already filed (open or closed) gets a comment
+there, not a second issue.
 
 Check an agent's finding before filing it: a reported doc "drift" has been a
 misread more than once. A small follow-up in the same files as an issue not
@@ -683,6 +730,27 @@ issue's acceptance or to a failure the run hit, and says which in a first
 line: `Filed by the milestone run for #<n>: <why>`. A follow-up of a filed
 follow-up goes **outside** the milestone. That keeps the growth tied to "what
 the plan promised works", not to everything the work turned up.
+
+**The growth line.** Every issue the run files carries one kind label from
+the table, and after each filing you update the growth line A5 put at the
+end of the milestone description (edit the description through a file and
+`gh api -X PATCH repos/{owner}/{repo}/milestones/<N> -F description=@<file>`).
+A milestone created before this rule gets the line on the run's first
+filing, with `created` the number of issues at that point. The line is how
+anyone reads, without opening an issue, whether the milestone is converging:
+
+- `split` and `enumerated` are the plan's own scope, cut finer or counted
+  late. They converge by construction and are never capped.
+- `run-failure` and `run-follow-up` filed **in** are the only growth that
+  can go on without end.
+
+**The tripwire.** When `run-failure` plus `run-follow-up` filed in the
+milestone pass a quarter of `created`, the run stops filing follow-ups in:
+from then every follow-up goes by the outside rows of the table, and
+failures still go in, since they block an issue. Say so in the next status
+line and as the first entry of **needs you**, with the list, so the user
+can decide whether the milestone has outgrown its plan. The run does not
+stop.
 
 A filed issue uses Part A's body format and wiring (A2, A7): `## Depends on`
 in the body matching native `--blocked-by` links, a `wave-N` label one past
@@ -857,7 +925,10 @@ despite the partition. Two cases:
 
 ## B7. Finish
 
-When nothing is ready or in flight:
+When no milestone issue is ready or in flight, the run is finishing: launch
+nothing new, outside issues included. Outside agents already in flight
+finish, and their PRs merge by B6; the outside issues not started are the
+next run's queue, listed under **filed outside**.
 
 - if every issue is closed — original and filed — close the milestone
   (`gh api -X PATCH repos/{owner}/{repo}/milestones/<N> -f state=closed`) and
@@ -868,7 +939,10 @@ When nothing is ready or in flight:
   - **needs you** — every `needs-user` item, with exactly what is needed;
   - **decisions** — every design or naming call an agent or you made in the
     user's place, with its PR, so each can be reversed cheaply;
-  - **filed outside** — the issues filed outside the milestone;
+  - **growth** — the final growth line, and whether the tripwire fired;
+  - **filed outside** — the issues filed outside the milestone, worked or
+    not;
+  - **noted, not filed** — B5's last row, one line each with its PR;
   - what deviated: rebases that needed the gate, conflicts you resolved,
     card fallbacks, the backend no run covered.
 
@@ -908,7 +982,9 @@ Rules:
   down the worktree. Your job ends at an open PR with your own run reported
   in it. Then reply exactly: "PR #<M> ready" + one line naming the preset,
   card, and cargo and pytest pass/skip counts, + one line per follow-up you
-  left undone (or "follow-ups: none").
+  left undone (or "follow-ups: none"). A follow-up your issue's acceptance
+  needs quotes the Acceptance line it serves; one that is a wrong result or
+  a measured cost gives the number; name the rest plainly, as ideas.
 - Read <scratchpad>/m<N>-rules.md first and again whenever told it changed:
   it holds this run's grants and lessons.
 - Budget: about 60 minutes of your own work after the first build. If you
