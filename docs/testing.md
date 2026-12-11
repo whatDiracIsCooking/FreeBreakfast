@@ -367,6 +367,176 @@ error code: a body that keeps a handle past its guard, a recipe handed a
 step's stream, a download's `Pending` asked for a second upload, a whole
 buffer reached beside its tenant.
 
+### The move list
+
+The rule above, measured: `devtools/step_tests.py` reads every file of
+`steps/tests/`, each `#[test]` case with the file-local and `common/`
+helpers it calls, and with `--log` takes each file's seconds from a gate's
+tier-4 log (libtest's `finished in`), never rerunning one. It is a
+measurement, not a check: the check is #3603's, and the list is rerun
+over a fresh log before each of #3604 to #3608 launches.
+
+- **A chain run** is a case that runs a plan on the card (a real
+  `Backing`, a plan's `execute`, `fb_steps::run`, a replay). Its target is
+  the most specific step table it names or reads past the chain to the
+  SCF (`casscf_gradient` over `casscf`). A run whose subject is a facility
+  of the wrapper (logical GPUs, forced batches, a ring of one, the
+  executor's width, a replay, the allocation record), a round trip and a
+  refusal are not counted, nor a `*_host` file's plans, which run no card.
+- **A direct call** is a call into `fb-scf`, `fb-mp2`, `fb-cc`,
+  `fb-mcscf`, `fb-ci` or `fb-integrals` other than a budget read (a least,
+  a length, a fit, a pass's width), which is a step's budget test.
+- **A reference load** (`.npy`, `.json`, `tests/data/`, a loaded run
+  directory) is counted in the table's Loads, and is no offence.
+
+A file is over the rule where it makes a direct call or holds more than
+one chain run for a target. It then **moves as it is** (it calls the
+crate), **converts** (its numerics come out of a chain run, so a
+crate-side case reads committed arrays: each SCF's C and ε, sized from its
+run directory or its geometry in cc-pVDZ, and whether it still builds an
+ERI) or **stays**, with why. The ten files the refactor kept as chain
+tests (2026-12-08) stay unless they hold a second chain run for a target;
+`examples`, `runs_device`, `recorded_device` and `leak_device`, whose
+subject is the chain (the facilities above), stay whatever they run.
+
+Measured 2026-12-11 over main at `d7496039`, with the seconds from one
+tier-4 run of `fb-steps`' selection on the RTX 3080 (CUDA,
+`FREE_BREAKFAST_FAST_TESTS=1`, the dev profile as main had it, one test
+thread, the card's lock held; #3610's baseline), 681 cases passed. A file
+with 0.0 s holds slow cases alone. The files over the rule, slowest
+first:
+
+| File | s | Cases (slow) | Chain runs by target | Direct calls | Loads | Class |
+|---|---|---|---|---|---|---|
+| `qd_nevpt2_gradient_device` | 96.8 | 6 (0) | casscf_gradient ×5, nevpt2 ×1 | - | 3 | converts #3606 |
+| `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | converts #3605 |
+| `nevpt2_gradient_device` | 31.4 | 5 (0) | casscf_gradient ×3, nevpt2 ×1 | - | 10 | converts #3606 |
+| `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | converts #3607 |
+| `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | converts #3605 |
+| `nevpt2_device` | 23.6 | 7 (0) | casci ×3, casscf ×3 | - | 6 | converts #3606 |
+| `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | moves #3604 |
+| `nevpt2_qd_device` | 16.3 | 4 (0) | casscf ×4 | - | 3 | converts #3606 |
+| `eri_host` | 11.8 | 15 (0) | - | fb_integrals ×4 (bare) | 1 | moves #3608 |
+| `gradient_device` | 11.7 | 8 (1) | gradient ×6, hessian_response ×2 | - | 2 | converts #3605 |
+| `ccsd_lambda_device` | 11.4 | 6 (0) | ccsd_lambda ×5 | - | 3 | converts #3607 |
+| `mp2_gradient_device` | 11.0 | 9 (0) | mp2_gradient ×5 | - | 9 | converts #3605 |
+| `mp2_device` | 9.4 | 12 (0) | mp2 ×2, mp2_pairs ×5 | - | 5 | converts #3605 |
+| `ccsd_response_device` | 8.4 | 4 (0) | ccsd_density ×1, ccsd_response ×2 | - | 11 | converts #3607 |
+| `eri_device` | 6.9 | 8 (0) | scf ×3 | - | 0 | converts #3608 |
+| `chain_device` | 6.8 | 25 (6) | scf ×20, stability ×1 | - | 7 | converts #3608 |
+| `df_cubic_device` | 6.7 | 3 (0) | df_cubic ×2 | - | 5 | converts #3605 |
+| `casscf_device` | 6.7 | 4 (1) | casscf ×3 | - | 6 | converts #3604 |
+| `eom_device` | 6.2 | 3 (0) | ccsd ×3 | - | 3 | converts #3607 |
+| `hessian_response_device` | 5.3 | 5 (0) | hessian_response ×4 | - | 4 | converts #3605 |
+| `ccsd_density_device` | 4.9 | 5 (0) | ccsd_density ×3 | - | 7 | converts #3607 |
+| `runs_device` | 4.6 | 15 (1) | scf ×15 | - | 4 | stays |
+| `one_electron_cubic_device` | 4.3 | 2 (0) | one_electron_cubic ×2 | - | 1 | converts #3608 |
+| `ccsd_device` | 4.2 | 8 (0) | ccsd ×5 | - | 2 | converts #3607 |
+| `casci_device` | 4.0 | 3 (0) | casci ×2 | - | 3 | converts #3604 |
+| `casscf_gradient_device` | 3.0 | 5 (2) | casscf_gradient ×4 | - | 4 | converts #3604 |
+| `stability_device` | 2.7 | 9 (1) | scf ×1, stability ×7 | - | 4 | converts #3608 |
+| `cubic_device` | 2.3 | 3 (2) | cubic ×1, cubic_response ×2 | - | 5 | converts #3605 |
+| `conventional_device` | 2.2 | 4 (0) | scf ×3 | - | 2 | converts #3608 |
+| `open_localization_device` | 2.2 | 8 (0) | localization ×8 | - | 5 | converts #3608 |
+| `casscf_nac_device` | 1.8 | 3 (2) | casscf_nac ×3 | - | 3 | converts #3604 |
+| `guess_orbitals_device` | 1.3 | 2 (0) | scf ×2 | - | 1 | converts #3608 |
+| `rohf_device` | 1.3 | 5 (0) | scf ×3 | - | 3 | converts #3608 |
+| `scf_limits_device` | 1.1 | 4 (0) | scf ×3 | - | 1 | converts #3608 |
+| `one_electron_hessian_device` | 1.0 | 2 (0) | one_electron_hessian ×2 | - | 3 | converts #3608 |
+| `eom_right_device` | 1.0 | 1 (0) | - | fb_cc ×2 (bare) | 0 | moves #3607 |
+| `eom_left_device` | 0.8 | 1 (0) | - | fb_cc ×5 (bare) | 0 | moves #3607 |
+| `eom_first_order_device` | 0.7 | 1 (0) | - | fb_cc ×1 (bare) | 0 | moves #3607 |
+| `eom_mixed_ladder_device` | 0.6 | 1 (0) | - | fb_cc ×2 (bare) | 0 | moves #3607 |
+| `eom_transition_device` | 0.6 | 1 (0) | - | fb_cc ×2 (bare) | 0 | moves #3607 |
+| `steps_device` | 0.6 | 6 (1) | scf ×3 | - | 0 | converts #3608 |
+| `rohf_ediis_device` | 0.6 | 2 (0) | scf ×2 | - | 2 | converts #3608 |
+| `recorded_device` | 0.4 | 3 (1) | scf ×3 | - | 5 | stays |
+| `casscf_dw_gradient_device` | 0.0 | 4 (4) | casscf_gradient ×2, casscf_nac ×2 | - | 3 | converts #3604 |
+| `casscf_dw_hessian_device` | 0.0 | 3 (3) | casscf_df_hessian ×1 | fb_mcscf ×2 (bare) | 9 | moves #3604 |
+
+Within the rule, with their seconds: `examples` 86.1, `cubic_files_device` 16.8, `step_tables_host` 12.2, `casscf_gradient_files_device` 10.5, `write_host` 9.8, `scf_files_device` 7.0, `mp2_hessian_amplitudes_device` 6.8, `steps_host` 6.5, `multipoles_host` 5.9, `mp2_df_hessian_device` 5.6, `hessian_files_device` 5.2, `cubic_response_device` 5.2, `mp2_hessian_response_device` 5.0, `explicit_orbital_hessian_device` 4.7, `eri_files_device` 4.6, `gradient_files_device` 4.5, `hessian_host` 3.7, `scf_files_host` 3.6, `hessian_response_files_device` 3.4, `mp2_hessian_scopes_device` 3.4, `hessian_shell_device` 3.0, `step_files_host` 3.0, `stability_host` 2.2, `write_device` 2.0, `multipoles_device` 2.0, `orthogonalizer_metric_files_device` 2.0, `rohf_unwritten_device` 1.7, `one_electron_gradient_device` 1.7, `mp2_hessian_host` 1.7, `localization_files_device` 1.7, `casscf_gradient_host` 1.5, `nevpt2_gradient_host` 1.3, `schwarz_device` 1.3, `multipoles_mp2_device` 1.3, `step_files_device` 1.3, `df_gradient_device` 1.2, `guess_device` 1.2, `nevpt2_host` 1.1, `ccsd_host` 1.1, `mp2_host` 1.1, `ccsd_lambda_host` 1.0, `mp2_density_device` 1.0, `gradient_gpus` 0.9, `mp2_gradient_steps_host` 0.8, `orbital_signs_device` 0.8, `mp2_phase_scopes_device` 0.8, `eom_host` 0.8, `host_waits_device` 0.8, `localization_device` 0.8, `chain_host` 0.8, `mp2_df_hessian_host` 0.7, `guess_files_host` 0.6, `mp2_gradient_scopes_device` 0.6, `leak_device` 0.6, `core_hamiltonian_files_device` 0.6, `mp2_density_host` 0.6, `conventional_host` 0.5, `mp2_hessian_amplitudes_host` 0.5, `casscf_hessian_host` 0.4, `ccsd_density_host` 0.4, `chain_vram` 0.4, `ccsd_scopes_device` 0.4, `ccsd_gradient_host` 0.4, `controls_device` 0.3, `casscf_host` 0.2, `mp2_hessian_response_host` 0.2, `casci_host` 0.2, `ccsd_response_host` 0.2, `gradient_files_host` 0.1, `casscf_nac_host` 0.1, `cubic_reference_guard` 0.0, `ccsd_gradient_reference_host` 0.0, `ccsd_reference_host` 0.0, `clique_threads` 0.0, `mp2_gradient_host` 0.0, `steps_threads` -.
+
+- **#3604** (36 s; 2 move as they are, 5 convert):
+  - `casscf_hessian_device` 20.4 s, moves to fb-mcscf
+  - `casscf_device` 6.7 s, converts to fb-mcscf: C and ε of each case of casscf.json
+  - `casci_device` 4.0 s, converts to fb-mcscf: C and ε of each case of casci.json
+  - `casscf_gradient_device` 3.0 s, converts to fb-mcscf: C and ε of h2o (5 KiB)
+  - `casscf_nac_device` 1.8 s, converts to fb-mcscf: C and ε of each case of casscf_nac.json
+  - `casscf_dw_gradient_device` 0.0 s, converts to fb-mcscf: C and ε of each case of dw_casscf_derivatives.json
+  - `casscf_dw_hessian_device` 0.0 s, moves to fb-mcscf
+- **#3605** (105 s; 0 move as they are, 8 convert):
+  - `hessian_device` 35.4 s, converts to fb-scf: C and ε of each case of dipole_derivative.json, frequencies.json, hessian.json
+  - `mp2_hessian_device` 23.6 s, converts to fb-mp2: C and ε of co_ccpvtz, h2o_skew_ccpvdz (34 KiB)
+  - `gradient_device` 11.7 s, converts to fb-scf: C and ε of each case of gradient.json
+  - `mp2_gradient_device` 11.0 s, converts to fb-mp2: C and ε of co_ccpvtz, h2o_skew_ccpvdz (34 KiB)
+  - `mp2_device` 9.4 s, converts to fb-mp2: C and ε of h2o_skew_ccpvdz (5 KiB)
+  - `df_cubic_device` 6.7 s, converts to fb-scf: C and ε of h2o_skew_ccpvdz (5 KiB) (refactor 2026-12-08: decided in milestone 3, a chain test; but a second chain run per target)
+  - `hessian_response_device` 5.3 s, converts to fb-scf: C and ε of each case of hessian_response.json (refactor 2026-12-08: decided in milestone 3, a chain test; but a second chain run per target)
+  - `cubic_device` 2.3 s, converts to fb-scf: C and ε of each case of cubic_reference.json, df_cubic.json
+- **#3606** (168 s; 0 move as they are, 4 convert):
+  - `qd_nevpt2_gradient_device` 96.8 s, converts to fb-mcscf: C and ε of its SCF
+  - `nevpt2_gradient_device` 31.4 s, converts to fb-mcscf: C and ε of each case of nevpt2_gradient.json, nevpt2_gradient_frozen_core.json, nevpt2_response.json
+  - `nevpt2_device` 23.6 s, converts to fb-mcscf: C and ε of each case of nevpt2.json, nevpt2_cases.json, nevpt2_df_frozen_core.json
+  - `nevpt2_qd_device` 16.3 s, converts to fb-mcscf: C and ε of each case of qd_nevpt2.json
+- **#3607** (66 s; 5 move as they are, 6 convert):
+  - `ccsd_gradient_device` 27.1 s, converts to fb-cc: C and ε of h2o_ccpvdz (5 KiB)
+  - `ccsd_lambda_device` 11.4 s, converts to fb-cc: C and ε of h2o_ccpvdz (5 KiB)
+  - `ccsd_response_device` 8.4 s, converts to fb-cc: C and ε of h2o_ccpvdz (5 KiB)
+  - `eom_device` 6.2 s, converts to fb-cc: C and ε of each case of eom.json, eom_ccsd.json
+  - `ccsd_density_device` 4.9 s, converts to fb-cc: C and ε of each case of ccsd_density.json, ccsd_gradient.json
+  - `ccsd_device` 4.2 s, converts to fb-cc: C and ε of each case of ccsd.json
+  - `eom_right_device` 1.0 s, moves to fb-cc
+  - `eom_left_device` 0.8 s, moves to fb-cc
+  - `eom_first_order_device` 0.7 s, moves to fb-cc
+  - `eom_mixed_ladder_device` 0.6 s, moves to fb-cc
+  - `eom_transition_device` 0.6 s, moves to fb-cc
+- **#3608** (43 s; 1 move as they are, 12 convert):
+  - `eri_host` 11.8 s, moves to fb-integrals
+  - `eri_device` 6.9 s, converts to fb-integrals: C and ε of benzene, h2o (107 KiB)
+  - `chain_device` 6.8 s, converts to fb-scf: C and ε of benzene, ethylene_meci856, f2_stretched, h2o (132 KiB)
+  - `one_electron_cubic_device` 4.3 s, converts to fb-scf: C and ε of h2o_skew_ccpvdz (5 KiB), no ERI (refactor 2026-12-08: decided in milestone 3, a chain test; but a second chain run per target)
+  - `stability_device` 2.7 s, converts to fb-scf: C and ε of f2_stretched, gly10 (4221 KiB)
+  - `conventional_device` 2.2 s, converts to fb-scf: C and ε of each case of conventional_scf.json
+  - `open_localization_device` 2.2 s, converts to fb-scf: C and ε of each case of localization.json, localization_rohf.json, localization_rohf_bars.json, no ERI
+  - `guess_orbitals_device` 1.3 s, converts to fb-scf: C and ε of its SCF
+  - `rohf_device` 1.3 s, converts to fb-scf: C and ε of each case of df_rohf.json, df_rohf_no_beta.json
+  - `scf_limits_device` 1.1 s, converts to fb-scf: C and ε of h2o (5 KiB)
+  - `one_electron_hessian_device` 1.0 s, converts to fb-scf: C and ε of h2o_skew_ccpvdz (5 KiB), no ERI (refactor 2026-12-08: decided in milestone 3, a chain test; but a second chain run per target)
+  - `steps_device` 0.6 s, converts to fb-scf: C and ε of benzene, h2o (107 KiB)
+  - `rohf_ediis_device` 0.6 s, converts to fb-scf: C and ε of each case of df_rohf.json
+
+Staying in fb-steps: `examples` (86.1 s, within it), the end-to-end level: every example through the binary; `mp2_hessian_amplitudes_device` (6.8 s, within it), refactor 2026-12-08: an MP2 Hessian chain test; `mp2_df_hessian_device` (5.6 s, within it), refactor 2026-12-08: decided in milestone 3, a chain test; `cubic_response_device` (5.2 s, within it), refactor 2026-12-08: decided in milestone 3, a chain test; `mp2_hessian_response_device` (5.0 s, within it), refactor 2026-12-08: an MP2 Hessian chain test; `explicit_orbital_hessian_device` (4.7 s, within it), refactor 2026-12-08: decided in milestone 3, a chain test; `runs_device` (4.6 s, over the rule), the guards of fb-steps' own run directories (Loaded upstream); `one_electron_gradient_device` (1.7 s, within it), refactor 2026-12-08: decided in milestone 3, a chain test; `leak_device` (0.6 s, within it), the leak case, a wrapper facility; `recorded_device` (0.4 s, over the rule), the recorded references, a wrapper facility.
+
+What each common selection saves: a file moved to a crate the selection
+also tests still runs in it, so it saves only the seconds of files whose
+new crate it does not select (Crates lists `fb-steps` and the files' new
+crates among those it selects, by `devtools/test.py`'s selector).
+
+| Selection | Crates | fb-steps s today | after the moves | saved |
+|---|---|---|---|---|
+| fb-steps alone | fb-steps | 705 | 287 | 418 |
+| fb-mcscf and fb-steps | fb-mcscf fb-steps | 705 | 491 | 214 |
+| fb-cc and fb-steps | fb-cc fb-steps | 705 | 353 | 352 |
+| fb-scf and its dependents | fb-scf fb-steps | 705 | 372 | 333 |
+
+For #3613: the run took 779 s against 705 s of libtest's `finished in`
+over 123 binaries, so process start and listing are 74 s (9%), 0.6 s a
+binary. `fb-steps`' test build (`cargo test --no-run -p fb-steps`)
+took 1449 s after a touch of `steps/src/lib.rs` and 735 s after one of
+`scf/gpu/src/lib.rs`, against 348 s from clean, the same session with
+other agents compiling on the box (#3610's summary): a link of every
+binary, which no cache answers, at about 12 s each.
+
+**The last forty gates' selections** (#3535 to #3619, each PR's files
+replayed through the selector by `devtools/step_tests.py selections`):
+16 selected `fb-mcscf` and `fb-steps`, 8 `fb-steps` alone, 5 `fb-cc` and
+`fb-steps`, 2 `fb-ci`, `fb-mcscf` and `fb-steps`, and 9 nothing (7 touched
+no workspace path, 2 only `docs/`). `docs/` selected `fb-doc-check` alone
+in all 31 that touched it, as "Gates" says; the PR bodies that blamed a
+`docs/` edit for selecting every crate that links (#3538, #3542, #3578,
+#3580) selected `fb-steps` or `fb-mcscf` and `fb-steps` by their crate
+edits. Every one of the 31 that ran tier 4 selected `fb-steps`.
+
 ## What runs when
 
 | Run | Tiers | Runs |
