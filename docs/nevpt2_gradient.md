@@ -544,10 +544,18 @@ average ([`casscf_gradient.md`](casscf_gradient.md), "Config": an ROHF
 start is taken). **Nothing in the equations changes.** What the C++ path
 assumed and this one does not: its step refused N_α ≠ N_β, and every
 footprint and sigma there was over one string set. Each root is the
-M_S = S component of its multiplet, all of one spin. The open-shell
-references, a doublet's state-specific and QD gradients and two doublet
-states' coupling, are differences of this tree's own energy, the only
-check the open-shell path has (#3335, #3337).
+M_S = S component of its multiplet, all of one spin. The steps hold no
+closed-shell assumption either: `nevpt2_response`'s tenants, files and
+walks are over the reference's (N_α, N_β) string sets, as
+`casscf_df_gradient`'s and `casscf_gradient`'s are, so `[gradient]`
+beside `[nevpt2]` takes an open shell, one root and a QD state alike,
+with nothing changed but the refusal lifted (#3335). `[nac]` beside it
+at N_α ≠ N_β is refused until #3337. The open-shell references, a
+doublet's state-specific and QD gradients (#3761's skew water cation,
+STO-3G, one root and the SA3 at equal weights: the cation's two lowest
+doublets are of different Cs irreps, so a QD over them alone would not
+couple) and two doublet states' coupling, are differences of this tree's
+own energy, the only check the open-shell path has (#3335, #3337).
 
 ## Steps
 
@@ -686,8 +694,8 @@ its reference is the QD gradient); `[gradient] root` other than 0 without
 missing, equal or past the last QD state; `[nac]` over `[casscf]
 dynamic_weights_beta`, until #3336; `[nac] pieces` under `[casscf]` alone;
 and the energy's own refusals, fewer than two roots with
-`quasi_degenerate` among them, `[gradient]` or `[nac]` at N_α ≠ N_β among them
-(`Unsupported`, until #3335) ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
+`quasi_degenerate` among them, `[nac]` at N_α ≠ N_β among them
+(`Unsupported`, until #3337) ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
 gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic

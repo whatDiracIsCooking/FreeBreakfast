@@ -60,6 +60,18 @@
 //! Lagrangian is not stationary; each misses the reference past its bar,
 //! by construction: the fixed-weight formula at the converged weights.
 //!
+//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
+//! `h2o_skew_cation_sto3g_sa3` (`fb-mcscf`'s
+//! `nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`, the skew
+//! water cation, a doublet, CAS(5,4) at N_α = 3, N_β = 2 from the DF-ROHF,
+//! STO-3G / cc-pVDZ-JKFIT) from the reference's own config: its one root's
+//! SC and PC gradients (`ss`, a state-specific gradient, here beside the QD
+//! ones since it shares their reference and their check), and every QD
+//! state of its SA3 at equal weights (`qd`), each against the five-point
+//! difference of this tree's own energy as the dynamically weighted cases
+//! are (each estimate at most 4.2e-7), the same bars. Its number is the
+//! same sum of `fb-steps`' bodies, so these are chain runs too.
+//!
 //! The CASSCF of a case is converged once, by the first run, and loaded
 //! from its files by every other state and contraction; **its roots'
 //! energies are the reference's at 1e-7 hartree** first, since a state
@@ -503,8 +515,23 @@ fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
     (json, case)
 }
 
-/// The reference's atoms, bohr.
-fn dw_positions(json: &serde_json::Value) -> Vec<[f64; 3]> {
+/// The open-shell doublet's reference (#3761), `fb-mcscf`'s
+/// `nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json` (its data
+/// README's row), and its case `variant`, `ss` or `qd`.
+fn open_shell_case(variant: &str) -> (serde_json::Value, serde_json::Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"].as_str() == Some(variant))
+        .cloned()
+        .expect("the reference's case");
+    (json, case)
+}
+
+/// A differenced reference's atoms, bohr.
+fn reference_positions(json: &serde_json::Value) -> Vec<[f64; 3]> {
     (json["atoms"].as_array().unwrap().iter())
         .map(|a| {
             let r = doubles(&a[1]);
@@ -513,13 +540,13 @@ fn dw_positions(json: &serde_json::Value) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// The reference's config at `case`'s β (its SC config, which converges
-/// the CASSCF), at `contraction` and with `[gradient] root = k`, its
+/// A differenced reference's config for `case` (its SC config, which
+/// converges the CASSCF), at `contraction` and with `[gradient] root = k`, its
 /// geometry written under `dir`, `extra` after it; reading the CASSCF from
 /// `input` and writing into `output`.
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // CASSCF it reads is the reference's, which none holds.
-fn dw_config(
+fn reference_config(
     (json, case): (&serde_json::Value, &serde_json::Value),
     (contraction, k): (&str, usize),
     dir: &Path,
@@ -527,7 +554,7 @@ fn dw_config(
 ) -> Config {
     std::fs::create_dir_all(dir).unwrap();
     let lines: Vec<String> = (json["atoms"].as_array().unwrap().iter())
-        .zip(dw_positions(json))
+        .zip(reference_positions(json))
         .map(|(a, r)| {
             let r = r.map(|x| format!("{:.15}", x / BOHR_PER_ANGSTROM));
             format!("{} {}", a[0].as_str().unwrap(), r.join(" "))
@@ -549,20 +576,23 @@ fn dw_config(
     config
 }
 
-/// Every QD state of #3310's case at `beta`, SC then PC, from the config
-/// (the module's "With dynamic weights"): the run ([`state_gradient`]),
-/// the CASSCF's roots and the state's energy against the reference's at
-/// [`ENERGY_BAR`], d · ∇E_K against the reference's within
-/// max([`GRADIENT_BAR`], twice its error estimate), and the rigid sums
-/// ([`rigid`]). The output of the first run, which converges the CASSCF.
+/// Every state of a differenced reference's `case`, `name` naming it, SC
+/// then PC, from the config (the module's "With dynamic weights" and
+/// "Open shells"): the run ([`state_gradient`]), the CASSCF's roots and
+/// the state's energy against the reference's at [`ENERGY_BAR`], d · ∇E_K
+/// against the reference's within max([`GRADIENT_BAR`], twice its error
+/// estimate), and the rigid sums ([`rigid`]). The output of the first run,
+/// which converges the CASSCF.
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // CASSCF it reads is the reference's, which none holds; the first state's
 // run converges it and every other loads it.
-fn dw_states_reach_the_differences(beta: f64) -> PathBuf {
-    let (json, case) = dw_case(beta);
+fn states_reach_the_differences(
+    name: &str,
+    (json, case): (serde_json::Value, serde_json::Value),
+) -> PathBuf {
     let direction = doubles(&json["direction"]);
-    let positions = dw_positions(&json);
-    let base = common::fresh_output(&format!("qd_nevpt2_dw_gradient_{beta}"));
+    let positions = reference_positions(&json);
+    let base = common::fresh_output(name);
     let mut casscf: Option<PathBuf> = None;
     let mut worst = (0.0_f64, String::new());
     for contraction in ["sc", "pc"] {
@@ -573,9 +603,9 @@ fn dw_states_reach_the_differences(beta: f64) -> PathBuf {
             .iter()
             .enumerate()
         {
-            let label = format!("β = {beta} {contraction} state {k}");
+            let label = format!("{name} {contraction} state {k}");
             let output = base.join(format!("{contraction}_{k}"));
-            let config = dw_config(
+            let config = reference_config(
                 (&json, &case),
                 (contraction, k),
                 &base.join("geometry"),
@@ -584,11 +614,11 @@ fn dw_states_reach_the_differences(beta: f64) -> PathBuf {
             let (roots, energy, g) = state_gradient(&label, config);
             if casscf.is_none() {
                 let want = doubles(&case["casscf_energies"]);
-                println!("β = {beta}: the CASSCF's roots {roots:?} against {want:?}");
+                println!("{name}: the CASSCF's roots {roots:?} against {want:?}");
                 for (g, w) in roots.iter().zip(&want) {
                     assert!(
                         (g - w).abs() <= ENERGY_BAR,
-                        "β = {beta}: a root at {g}, not {w}"
+                        "{name}: a root at {g}, not {w}"
                     );
                 }
                 casscf = Some(output);
@@ -606,7 +636,7 @@ fn dw_states_reach_the_differences(beta: f64) -> PathBuf {
             rigid(&label, &positions, &g);
         }
     }
-    println!("β = {beta}: worst |d| {:.2e} at {}", worst.0, worst.1);
+    println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
     casscf.expect("the first run's output")
 }
 
@@ -631,7 +661,7 @@ impl Drop for CorrectionsOff {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_3_are_the_differences() {
-    dw_states_reach_the_differences(3.0);
+    states_reach_the_differences("qd_nevpt2_dw_gradient_3", dw_case(3.0));
 }
 
 /// At β = 10: every QD state, SC and PC; then the control, q and u
@@ -641,7 +671,7 @@ fn dynamically_weighted_states_at_beta_3_are_the_differences() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses() {
-    let casscf = dw_states_reach_the_differences(10.0);
+    let casscf = states_reach_the_differences("qd_nevpt2_dw_gradient_10", dw_case(10.0));
     let (json, case) = dw_case(10.0);
     let direction = doubles(&json["direction"]);
     let base = common::fresh_output("qd_nevpt2_dw_gradient_control");
@@ -655,7 +685,7 @@ fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_mi
         {
             let label = format!("the control, β = 10 {contraction} state {k}");
             let output = base.join(format!("{contraction}_{k}"));
-            let config = dw_config(
+            let config = reference_config(
                 (&json, &case),
                 (contraction, k),
                 &base.join("geometry"),
@@ -675,4 +705,21 @@ fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_mi
             );
         }
     }
+}
+
+/// #3761's open-shell doublet, the skew water cation's CAS(5,4) at N_α =
+/// 3, N_β = 2 from its ROHF: its one root's SC and PC gradients
+/// (`ss`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_one_root_sc_and_pc_are_the_differences() {
+    states_reach_the_differences("nevpt2_gradient_open_shell_ss", open_shell_case("ss"));
+}
+
+/// The same doublet's SA3 at equal weights: every QD state, SC and PC
+/// (`qd`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_sa3_states_are_the_differences() {
+    states_reach_the_differences("nevpt2_gradient_open_shell_qd", open_shell_case("qd"));
 }
