@@ -24,7 +24,8 @@
 //! - **H_resp's asymmetry within 1e-13 of its largest element**: it is
 //!   `R + Rᵀ`, symmetric by construction.
 //! - **The products are the MO store's** (`[scf.response] mo_store_product`,
-//!   on by default): the step makes no J/K pass. With the key off, on the
+//!   on by default, and `explicit_orbital_hessian = false`, whose unset
+//!   default takes the triangle): the step makes no J/K pass. With the key off, on the
 //!   skew water, each sweep's product is one J/K pass (on a run of one
 //!   batch the passes are one for G(D_S^x), one a sweep and one for the
 //!   true residuals), and H_resp is the store's within 1e-10 of max |H|:
@@ -139,16 +140,17 @@ struct Found {
 }
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
-/// `mem` (unset for `None`) and `[scf.response] mo_store_product` as given: a plan of its own, the chain to the SCF,
+/// `mem` (unset for `None`) and `[scf.response] mo_store_product` as given,
+/// `explicit_orbital_hessian = false`, so the sweeps' products are the MO
+/// store's, not the triangle the unset key takes: a plan of its own, the chain to the SCF,
 /// `hessian_shell` and the step, since `[scf]` with `[hessian]` runs the
 /// gradient and the rest of the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.options_mut::<EriStep>().mem_per_gpu = mem;
-        config
-            .options_mut::<fb_steps::HessianResponseStep>()
-            .mo_store_product = mo_store_product;
+        let keys = config.options_mut::<fb_steps::HessianResponseStep>();
+        (keys.mo_store_product, keys.explicit_orbital_hessian) = (mo_store_product, Some(false));
     });
     let scf = plan.output(ScfStep);
     let out = plan.output(HessianResponseStep);

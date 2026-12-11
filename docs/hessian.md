@@ -314,7 +314,7 @@ fp32 copy of the store is kept, the columns cast once a call, sgemms
 and an ssymm over `(ab|Q)`'s staged triangle, and each aux batch's
 `f32` sum folded into the fp64 fragment by the mixed-precision axpy,
 the diagonal's term fp64; where it is the triangle's
-(`explicit_orbital_hessian`, under `[mp2]` with `[hessian]` too), they
+(`explicit_orbital_hessian`, on by default where the host holds it), they
 are `EriManager::orbital_hessian_product` in fp32 (#3027): the triangle
 pass's `f32` form, the conventional ERI's fp32 pass's lines, its rows
 cast to `f32` as they are staged into the ring, so the stream is half as
@@ -476,10 +476,11 @@ A run on one GPU is the same arithmetic.
 
 ### The explicit orbital Hessian
 
-An option, `[scf.response] explicit_orbital_hessian`, off by default under
-`[scf]` with `[hessian]` (#2491) and on under `[mp2]` with `[hessian]` where the
-host holds it (#2744): the CPHF's product from the orbital Hessian
-written out, in place of a pass over the fitted tensor every sweep. With the diagonal left out,
+An option, `[scf.response] explicit_orbital_hessian` (#2491), on by
+default under `[scf]` with `[hessian]` (#3556) and under `[mp2]` with
+`[hessian]` (#2744) where the host holds it: the CPHF's product from the
+orbital Hessian written out, in place of a pass over the fitted tensor
+every sweep. With the diagonal left out,
 
 ```text
 A_ai,bj = 4 (ai|bj) − (ab|ij) − (aj|bi),    (M U)_ai = (ε_a − ε_i) U_ai + (A U)_ai
@@ -488,10 +489,10 @@ A_ai,bj = 4 (ai|bj) − (ab|ij) − (aj|bi),    (M U)_ai = (ε_a − ε_i) U_ai 
 eq. matvec's two-electron part, built once from the MO store's blocks
 ([`memory.md`](memory.md), "The MO store") and held as a slab of the
 conventional ERI is ([`conventional_eri.md`](conventional_eri.md), "What
-it holds", "The pass"). The MO store's products, or the fitted pass,
-stay the paths every size runs at; this one is for the sizes whose
-triangle the host holds, `(n_vir
-n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
+it holds", "The pass"). It is for the sizes whose triangle the host
+holds, `(n_vir n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at
+gly10; past them the MO store's products, or the fitted pass, are the
+paths a run takes.
 
 - **The triangle, by the conventional slabs' packing.** `A` is
   symmetric, so the store is its lower triangle in packed rows, row `r`
@@ -531,23 +532,27 @@ n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
   the triangle holds: it is the MO store's occ-occ and vir-occ products
   with `[scf.response] mo_store_product` (the default), else one fitted pass
   a batch ("The CPHF's product from the MO store").
-- **The MP2 Hessian's default.** Under `[mp2]` with `[hessian]` the
-  CPHF stops at 1e-10 ([`mp2_hessian.md`](mp2_hessian.md), "The bars"),
-  in half again the sweeps of this Hessian's 1e-6, so a sweep's cost is
-  what the response phase is: a product from the MO store contracts
-  every aux row, about `n_aux (n_vir² n_occ + 3 n_vir n_occ²)` a column,
-  where one over the triangle does `(n_vir n_occ)²`, `n_aux (1 / n_occ
-  + 3 / n_vir)` times fewer (42 at gly3's 1163 aux functions, 50
-  occupied and 187 virtual), and streams the triangle, 350 MB at gly3,
-  once a sweep for every column; its build is about `1.5 n_aux` such
-  columns, once. With the key unset
-  there, setup turns it on where the triangle and the MO store fit the
-  host cap together, the count the key's own refusal reads, and off
-  elsewhere, the products then the store's; a plan the host cap
-  refuses with it on is refused, naming the two keys that take the
-  fitted passes off, as the store's is ("The CPHF's product from the MO
-  store"). gly3's `cphf`
-  scope is in [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
+- **The default.** A product from the MO store contracts every aux
+  row, about `n_aux (n_vir² n_occ + 3 n_vir n_occ²)` a column, where one
+  over the triangle does `(n_vir n_occ)²`, `n_aux (1 / n_occ + 3 /
+  n_vir)` times fewer (41.9 at gly5's and at gly10's, 42 at gly3's 1163
+  aux functions, 50 occupied and 187 virtual), and streams the triangle,
+  350 MB at gly3 and 2.29 GB at gly5, once a sweep for every column; its
+  build is about `1.5 n_aux` such columns, once, so it pays once a run
+  makes more than `1.5 n_aux / 40.9` product columns, about 68 at gly5,
+  where one atom's three columns over 12 sweeps already make 39. Under
+  `[mp2]` with `[hessian]` the CPHF stops at 1e-10
+  ([`mp2_hessian.md`](mp2_hessian.md), "The bars"), in half again the
+  sweeps of this Hessian's 1e-6, and the triangle's lead is the wider.
+  So with the key unset under `[hessian]`, the SCF's or MP2's, setup
+  turns it on where the triangle and the MO store fit the host cap
+  together, the count the key's own refusal reads, and off elsewhere,
+  the products then the store's; under `[cubic]` alone it stays off. A
+  plan the host cap refuses with it on is refused, naming the two keys
+  that take the fitted passes off, as the store's is ("The CPHF's
+  product from the MO store"). gly5's run before and after is in "What
+  a run measured", gly3's `cphf` scope in
+  [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
 - **What the plan refuses and reports.** With the key set, the triangle
   and the MO store it is built from past the host cap, `Unsupported`
   naming the key, each one's bytes and the cap's, in budget mode; the MO store's own refusals
@@ -621,10 +626,10 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   (`Allocation`, the ledger's `over_host`) with the store for this key
   is refused at planning time: `fb_steps::run` puts on the refusal the
   key, the store's bytes with its build's chunk and the host cap, and
-  that `mo_store_product = false` takes the fitted passes (under
-  `[mp2]` with `[hessian]` with `explicit_orbital_hessian = false` beside it,
-  where its default is on, the triangle being built from the store,
-  "The explicit orbital Hessian"). Nothing is planned again: the key is
+  that `mo_store_product = false` takes the fitted passes (with
+  `explicit_orbital_hessian = false` beside it where that key is on, its
+  default under `[hessian]` where the host holds it, the triangle being
+  built from the store, "The explicit orbital Hessian"). Nothing is planned again: the key is
   a plain boolean, true by default, and a default may refuse
   ([`step.tmp.md`](step.tmp.md), "Planning is one pass"). A device
   cap's refusal is not the store's: it reaches the user as it is,
@@ -662,7 +667,7 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
-| `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `[mp2]` with `[hessian]` on where the triangle and the store fit the host cap |
+| `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
 
 The one-electron store's bytes are `hessian_shell`'s, in
@@ -1648,7 +1653,20 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | gly5, `[scf.response] mo_store_product`, the default since #2483 | 379 / 1861 / 80 | 6.53 s | 1.43 s | 0.05 s | 47.1 s | 206.6 s, `mo_store` 1.81 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 266 s |
 | gly5 at 3bf97772, the defaults (#2496) | 379 / 1861 / 80 | 6.58 s | 1.34 s | 0.05 s | 47.3 s | 207.4 s, `mo_store` 1.82 s besides | 0.17 s | 38 atoms, 117 | 16 / 0 | 267 s |
 | gly5 at 3bf97772, `[scf.response] explicit_orbital_hessian = true` (#2496) | 379 / 1861 / 80 | 6.67 s | 1.38 s | 0.06 s | 47.3 s | 39.5 s, `mo_store` 1.84 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 99 s |
+| gly5 at 34f11443 with #3556, `[scf.response] explicit_orbital_hessian = false`, the default before it | 379 / 1861 / 80 | 8.23 s | 1.16 s | 0.03 s | 39.4 s | 211.1 s, `mo_store` 2.85 s besides | 0.87 s | 38 atoms, 117 | 16 / 0 | 276 s |
+| gly5 at 34f11443 with #3556, the defaults: the triangle | 379 / 1861 / 80 | 6.39 s | 1.12 s | 0.04 s | 39.1 s | 39.4 s, `mo_store` 1.56 s besides | 0.17 s | 38 atoms, 117 | 16 / 0 | 96 s |
 | gly10 (73 atoms) at 3bf97772, `[resources] device_cap_mib = 7168` (#2496) | 734 / 3606 / 155 | 52.5 s | | 0.22 s | 866.4 s | not finished: the derivative J/K 257.0 s, then the first batch's G(D_S^x) and one sweep 12.5 s; by those, about 7,700 s | | 1 atom, 3 | stopped at 1 | about 8,900 s by the count |
+
+The two rows at 34f11443 with #3556 are one binary, the CUDA release
+build of that branch, one run each on 2026-12-11 under the card's lock
+with no other process on it, each SCF from SAD, `[resources]` as above;
+the first sets the key `false`, which is the path the unset key took
+before #3556, the second leaves it unset, and setup turns it on, the
+2.29 GB triangle and the 1.07 GB store well inside the host cap. Both
+stop in 16 sweeps at a largest true residual of 9.9e-7, and their
+Hessians agree within 2.2e-12 hartree/bohr² of 0.970. The response step
+goes from 211.1 s to 39.4 s, the run from 276 s to 96 s, as milestone
+68 measured with the key set (276.1 s and 88.8 s, #3187).
 
 The gly5 row is the binary built from 87ac17de with #2187's change,
 the same card, inputs and `[resources]`, its run capped at 1500 s. Its
@@ -2462,10 +2480,10 @@ absent by default, its measured point 3.2e-6.
 
 ## Open
 
-- **The wall time at molecule scale.** gly5 takes 267 s on the RTX
-  3080 at the defaults, 194 s of it G(D_S^x) and the CPHF from the MO
-  store, and 99 s with `[scf.response] explicit_orbital_hessian`, against
-  933 s, the CPHF 833 s, at #2187 ("What a run measured"). gly10 does
+- **The wall time at molecule scale.** gly5 takes 96 s on the RTX
+  3080 at the defaults, the CPHF over the explicit orbital Hessian's
+  triangle since #3556, against 276 s from the MO store and 933 s, the
+  CPHF 833 s, at #2187 ("What a run measured"). gly10 does
   not run there: its least plan is past the card's defaulted cap, and at
   a written cap one atom a batch makes it about 2.5 hours, six times the
   1500 s cap. What leads now, by molecule:
@@ -2479,7 +2497,7 @@ absent by default, its measured point 3.2e-6.
     every product: the fitted pass (#2765), the MO store's (#2188) and
     the explicit orbital Hessian's triangle (#3027), "fp32 early
     sweeps".
-  - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
+  - **`df_hessian`**, 39 s at gly5, two fifths of the run at the defaults,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
     occupied pairs in localized orbitals (counted by #2701, built behind
     `[hessian] cross_pair_threshold` by #2767, its rows gathered by

@@ -1695,9 +1695,13 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let [st1, v1, m1] = dims.hessian_shell_first;
     let store = 2 * st + v + 2 * st1 + v1 + m1;
     // The MO store's blocks and its build's chunk, `[scf.response]
-    // mo_store_product`'s by default.
+    // mo_store_product`'s by default, and the explicit orbital Hessian's
+    // triangle built from them, `explicit_orbital_hessian`'s unset default
+    // where the host holds both.
     let mo_store: usize = EriManager::mo_store_lens(q, (o, n - o)).map_or(0, |l| l.iter().sum());
-    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store + mo_store;
+    let triangle = vo * (vo + 1) / 2;
+    let heap =
+        4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store + mo_store + triangle;
     assert_eq!(with - without, 8 * heap as u64);
 }
 
@@ -1839,13 +1843,13 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
                 config.set_table("mp2", "").unwrap();
             }
             config.set_table("hessian", "").unwrap();
-            // The stacks alone: unset, the chain takes the explicit
-            // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
-            // "Config").
-            config
-                .options_mut::<fb_steps::HessianResponseStep>()
-                .explicit_orbital_hessian = Some(false);
         }
+        // The stacks alone: unset, either chain takes the explicit orbital
+        // Hessian's triangle too (`docs/hessian.md`, "The explicit orbital
+        // Hessian").
+        config
+            .options_mut::<fb_steps::HessianResponseStep>()
+            .explicit_orbital_hessian = Some(false);
         let mut dag = Dag::new();
         dag.add(OverlapStep)
             .add(CoreHamiltonianStep)

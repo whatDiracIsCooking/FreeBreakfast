@@ -431,9 +431,11 @@ mod tests {
     const BENZENE: &str = "benzene.xyz";
 
     /// The Hessian of `tests/data`'s `xyz` in cc-pVDZ / cc-pVDZ-JKFIT,
-    /// `[scf.response] mo_store_product` as given, at a host cap of `cap_mib`
-    /// and a device cap of `device_mib`, through [`crate::run`] dry: the
-    /// host heap of the plan it accepted, or the refusal.
+    /// `[scf.response] mo_store_product` as given and
+    /// `explicit_orbital_hessian = false`, the store's key alone, at a host
+    /// cap of `cap_mib` and a device cap of `device_mib`, through
+    /// [`crate::run`] dry: the host heap of the plan it accepted, or the
+    /// refusal.
     fn hessian_plan(
         xyz: &str,
         key: bool,
@@ -447,9 +449,8 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
-        config
-            .options_mut::<crate::HessianResponseStep>()
-            .mo_store_product = key;
+        let keys = config.options_mut::<crate::HessianResponseStep>();
+        (keys.mo_store_product, keys.explicit_orbital_hessian) = (key, Some(false));
         config.resources.host_cap_mib = cap_mib;
         config.resources.device_cap_mib = device_mib;
         let run = crate::run(config, Backing::Dry)?;
@@ -525,7 +526,8 @@ mod tests {
     /// The check of `docs/rules.md`'s optional-read row, the plan's part:
     /// water's gradient plans no `mo_store`, its `df_gradient` reading
     /// `eri` and `scf` alone, nor its Hessian with `[scf.response]
-    /// mo_store_product = false`; the Hessian at the default plans it,
+    /// mo_store_product = false` and `explicit_orbital_hessian = false`; the
+    /// Hessian at the default plans it,
     /// both readers' edge to it. A `[mo_store]` beside the key off, which no
     /// reader requested, is refused, `InvalidConfig` naming the table.
     #[test]
@@ -553,7 +555,10 @@ mod tests {
         let gradient = edges("gradient", "");
         assert!(!planned(&gradient), "a gradient alone");
         assert_eq!(reads(&gradient, "df_gradient"), ["eri", "scf"]);
-        let off = edges("hessian", "[scf.response]\nmo_store_product = false\n");
+        let off = edges(
+            "hessian",
+            "[scf.response]\nmo_store_product = false\nexplicit_orbital_hessian = false\n",
+        );
         assert!(!planned(&off), "the key off");
         assert_eq!(
             reads(&off, "hessian_response"),
@@ -565,7 +570,8 @@ mod tests {
         assert!(reads(&hessian, "hessian_response").contains(&"mo_store"));
         let text = "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n\
-                    mo_store_product = false\n[mo_store]\nwrite = true\n";
+                    mo_store_product = false\nexplicit_orbital_hessian = false\n[mo_store]\n\
+                    write = true\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let bus = MainBus::setup(Config::parse(text, &dir).unwrap(), Backing::Dry).unwrap();
         let error = crate::plan(bus).err().expect("a table no reader requested");
@@ -576,7 +582,7 @@ mod tests {
         assert!(
             error
                 .message
-                .starts_with("config:11: [mo_store] is set, but the plan does not hold step"),
+                .starts_with("config:12: [mo_store] is set, but the plan does not hold step"),
             "{}",
             error.message
         );

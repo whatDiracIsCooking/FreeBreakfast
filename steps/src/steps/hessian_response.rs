@@ -482,8 +482,8 @@ fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
 
 /// Whether the triangle and the MO store it is built from fit the host
 /// cap together: where `[scf.response] explicit_orbital_hessian` takes the
-/// sweeps' products under `[mp2]` with `[hessian]` with the key
-/// unset ([`resolve_explicit`]), and past which the key set refuses.
+/// sweeps' products under `[hessian]` with the key unset
+/// ([`resolve_explicit`]), and past which the key set refuses.
 fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
     store
         .zip(blocks)
@@ -2448,20 +2448,21 @@ mod tests {
         }
     }
 
-    /// `[scf.response] explicit_orbital_hessian` unset is on under `[mp2]`
-    /// with `[hessian]` where the triangle and the MO store fit the host
-    /// cap, to the byte, and off a byte under it; set, it is kept; under
-    /// `[scf]` with `[hessian]` it stays unset, off (`docs/mp2_hessian.md`, "Config").
+    /// `[scf.response] explicit_orbital_hessian` unset is on under `[scf]`
+    /// and `[mp2]` with `[hessian]` where the triangle and the MO store fit
+    /// the host cap, to the byte, and off a byte under it; set, it is kept;
+    /// under `[cubic]` alone it stays unset, off (`docs/hessian.md`, "The
+    /// explicit orbital Hessian").
     #[test]
-    fn the_mp2_hessian_takes_the_triangle_where_the_host_holds_it() {
+    fn the_hessian_takes_the_triangle_where_the_host_holds_it() {
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
-        let setup = |method: &str, hessian: &str| {
+        let setup = |method: &str, property: &str, keys: &str| {
             let text = format!(
-                "[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
+                "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                  name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[{method}]\n\
-                 [hessian]\n{hessian}"
+                 [{property}]\n{keys}"
             );
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
             let mut config = Config::parse(&text, &dir).unwrap();
@@ -2472,11 +2473,15 @@ mod tests {
             let hessian = bus.shared().config.options::<HessianResponseStep>();
             hessian.explicit_orbital_hessian
         };
-        let bus = setup("mp2", "");
-        assert_eq!(key(&bus), Some(true));
-        assert_eq!(key(&setup("scf", "")), None);
+        let bus = setup("scf", "hessian", "");
+        assert_eq!(key(&bus), Some(true), "[scf] with [hessian]");
+        assert_eq!(key(&setup("mp2", "hessian", "")), Some(true), "[mp2]");
+        assert_eq!(key(&setup("scf", "cubic", "")), None, "[cubic]");
         let off = "[scf.response]\nexplicit_orbital_hessian = false\n";
-        assert_eq!(key(&setup("mp2", off)), Some(false));
+        for method in ["scf", "mp2"] {
+            let held = key(&setup(method, "hessian", off));
+            assert_eq!(held, Some(false), "false kept under [{method}]");
+        }
 
         let shared = bus.shared();
         let dims = &shared.dims;
