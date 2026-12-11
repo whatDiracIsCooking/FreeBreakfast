@@ -38,6 +38,18 @@ gates pass it: a case may assume it has the card to itself
 The push gate runs it for the crates a diff affects, on the
 card it holds, and prints every case that did not run.
 
+The debug build is not wholly unoptimized: the root `Cargo.toml`'s
+`[profile.dev.package.*]` sections build `fb-stamps` at opt-level 3, for
+its atomic SCF, and the method crates (`fb-scf`, `fb-mp2`, `fb-cc`,
+`fb-mcscf`, `fb-ci`, `fb-integrals`, `fb-integrals-host`, `fb-recipes`,
+`fb-orbital-opt`) at 1, for the host-side numerics every push gate runs:
+tier 4 over `fb-steps`' selection on the RTX 3080 took 539 s at 1 against
+779 s at 0 (#3610). `fb-steps` and its test binaries stay at 0, so a
+one-crate edit's relink costs what it did. Only `opt-level` moves:
+`debug-assertions` and `overflow-checks` stay the profile's, so every
+contract is on, and since Rust neither contracts nor reassociates at any
+opt-level, no tolerance moves with it.
+
 Tier 3, everything that needs neither card nor library, builds with no
 CMake step at all. Its crates are not listed by hand: `devtools/test.py
 link-free`, from the repository root, finds them in the graph and runs
