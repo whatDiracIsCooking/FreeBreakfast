@@ -1606,11 +1606,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
   chain over the larger sets; `the_skew_water_in_cc_pvdz_matches_pyscf` is
   its family's representative.
-- `fb-steps`' `zinc_hydride_in_cc_pvtz_matches_pyscf`
-  (`tests/gradient_device.rs`), `[scf]` with `[gradient]` on a skew ZnH2
-  in cc-pVTZ / cc-pVTZ-acCD-6-6 against PySCF's `df.grad.rhf`, g orbital
-  shells and l = 7 and 8 in the fitting set; `water_in_cc_pvdz_matches_pyscf`
-  is its family's representative.
+- `fb-integrals`' `zinc_hydride_in_cc_pvtz_matches_pyscf`
+  (`tests/device/gradient_device.rs`), the DF-RHF gradient's two-electron
+  terms and total on a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6 at its
+  committed orbitals against PySCF's `df.grad.rhf`, g orbital shells and
+  l = 7 and 8 in the fitting set; `water_in_cc_pvdz_matches_pyscf` is its
+  family's representative.
 - `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_matches_pyscf`
   (`tests/hessian_device.rs`), `[scf]` with `[hessian]` on the same ZnH2
   against PySCF's `df.hessian.rhf`, the whole chain over its sets;

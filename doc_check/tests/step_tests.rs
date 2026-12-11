@@ -154,8 +154,8 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/gradient/sum.rs`); moving the body \
-         to its crate is the fix (#3668)",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\"): the default \
+         screen's and the default tolerances' cases, beside the gradient's one chain run",
     ),
     (
         "guess_orbitals_device",

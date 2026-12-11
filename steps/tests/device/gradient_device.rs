@@ -1,27 +1,20 @@
 //! `[scf]` with `[gradient]` on a card (tier 4): the whole DF-RHF
-//! gradient against PySCF's `df.grad.rhf` total over the same documents
-//! and geometry, the `df_rhf` cases of fb-integrals-host's
-//! `tests/data/gradient.json` (written by `tools/emit/gradient_reference.py`,
-//! its provenance inside; the `df_rhf` section of the C++ tree's
-//! `cpp-final:test/gtest/data/gradient/gradient.json`):
-//! H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in
-//! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT, and a skew
-//! ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and l = 7 and
-//! 8 in its fitting set, a slow case (`docs/testing.md`, "Slow cases";
-//! `water_in_cc_pvdz_matches_pyscf` is its representative). Each runs the
-//! calculation's plan, `[gradient] terms = true`, the SCF converged to
-//! 1e-12 Eh and a commutator of 1e-10, no Schwarz screen
-//! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults: loaded
-//! from the case's run directory under `tests/data/runs`, written at those
-//! tolerances (`common::loaded`), but for water in cc-pVDZ, the family's
-//! representative, which runs the whole chain. The total is the
-//! `gradient` step's own sum (`steps/src/steps/gradient/sum.rs`, whose
-//! move to its crate is #3668): its terms are held to PySCF's in the
-//! crates that compute them, the one-electron ones by fb-integrals-host's
-//! `tests/gradient.rs` and Coulomb and exchange by fb-integrals'
-//! `tests/gradient_device.rs`, at the committed orbitals of these runs.
-//! Here `[gradient] terms` is held as the wrapper's: six terms, by name,
-//! summing to the total.
+//! gradient of water in cc-pVDZ / cc-pVDZ-JKFIT through the calculation's
+//! plan, the target's one chain run, against PySCF's `df.grad.rhf` total
+//! over the same documents and geometry, the `h2o_ccpvdz` case of
+//! fb-integrals-host's `tests/data/gradient.json` (written by
+//! `tools/emit/gradient_reference.py`, its provenance inside; the `df_rhf`
+//! section of the C++ tree's `cpp-final:test/gtest/data/gradient/gradient.json`),
+//! `[gradient] terms = true`, the whole chain from the SAD guess, the SCF
+//! converged to 1e-12 Eh and a commutator of 1e-10, no Schwarz screen
+//! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults. The other
+//! `df_rhf` cases' totals, and every case's terms, are held in the crates
+//! that compute them at committed orbitals: the totals and the
+//! two-electron terms by fb-integrals' `tests/device/gradient_device.rs`,
+//! composed as the `gradient` step composes them
+//! (`fb_integrals_host::df_gradient`), the one-electron terms by
+//! fb-integrals-host's `tests/gradient.rs`. Here `[gradient] terms` is held
+//! as the wrapper's: six terms, by name, summing to the total.
 //!
 //! **The bars, one run, the C++ `df_rhf` test's.** Every component of the
 //! total within 1e-8 hartree/bohr of PySCF's, set by the SCF's tolerance:
@@ -69,7 +62,7 @@ use common::dimer::{
     REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, convergence_error,
     largest_distance,
 };
-use common::{fast_tests, max_abs_difference};
+use common::max_abs_difference;
 
 /// The bar on each component of the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -113,16 +106,11 @@ struct Found {
     de: f64,
 }
 
-/// The gradient calculation's config of `case`: its SCF loaded from the
-/// case's run directory ([`common::loaded`]), or with `full` the whole
-/// chain, the SCF converged to 1e-12 Eh and a commutator of 1e-10, as the
-/// run directory's was.
-fn config(case: &Value, full: bool) -> Config {
-    if !full {
-        return common::loaded(case["name"].as_str().unwrap(), "[gradient]\n");
-    }
-    // FULL CHAIN: the family's representative, the gradient on the chain
-    // from the SAD guess.
+/// The gradient calculation's config of `case`: the whole chain, the
+/// SCF converged to 1e-12 Eh and a commutator of 1e-10.
+// FULL CHAIN: the family's representative, the gradient on the chain
+// from the SAD guess.
+fn config(case: &Value) -> Config {
     let mut config = common::reference_config(case, "gradient_");
     config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
@@ -134,10 +122,9 @@ fn config(case: &Value, full: bool) -> Config {
     config
 }
 
-/// The gradient calculation of `case`, its terms apart when `terms`, run:
-/// the whole chain with `full`, else its SCF loaded.
-fn gradient(case: &Value, terms: bool, full: bool) -> Found {
-    let mut config = config(case, full);
+/// The gradient calculation of `case`, its terms apart when `terms`, run.
+fn gradient(case: &Value, terms: bool) -> Found {
+    let mut config = config(case);
     config.options_mut::<fb_steps::GradientStep>().terms = terms;
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     let scf = run.plan.output(ScfStep);
@@ -153,12 +140,11 @@ fn gradient(case: &Value, terms: bool, full: bool) -> Found {
 }
 
 /// `case`'s total against PySCF's within [`TERM_BAR`], its six terms
-/// summing to it within [`SUM_OF_TERMS_BAR`], and its sum over the atoms
-/// within [`SUM_BAR`]; with `fused`, the fused pass's total at the same
-/// bar too; each run the whole chain with `full`, else its SCF loaded.
-fn check(name: &str, fused: bool, full: bool) {
+/// summing to it within [`SUM_OF_TERMS_BAR`], its sum over the atoms within
+/// [`SUM_BAR`], and the fused pass's total at the same bar too.
+fn check(name: &str) {
     let case = case(name);
-    let Found { total, terms, de } = gradient(&case, true, full);
+    let Found { total, terms, de } = gradient(&case, true);
     let n_atom = case["atoms"].as_array().unwrap().len();
     assert_eq!(total.len(), 3 * n_atom, "n_atom × 3");
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
@@ -185,14 +171,14 @@ fn check(name: &str, fused: bool, full: bool) {
     let apart = max_abs_difference(&summed, &total);
     let mut report = format!("{name}: E - E_pyscf = {de:.1e}, terms' sum {apart:.1e}");
     let mut worst_all = 0.0_f64;
-    let mut held = Vec::from([("total", total.clone(), rows(&case["total"]))]);
-    if fused {
-        held.push((
+    let held = [
+        ("total", total.clone(), rows(&case["total"])),
+        (
             "total (fused)",
-            gradient(&case, false, full).total,
+            gradient(&case, false).total,
             rows(&case["total"]),
-        ));
-    }
+        ),
+    ];
     for (key, got, want) in &held {
         assert_eq!(got.len(), want.len(), "{key}: n_atom × 3");
         let worst = max_abs_difference(got, want);
@@ -214,49 +200,7 @@ fn check(name: &str, fused: bool, full: bool) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvdz_matches_pyscf() {
-    check("h2o_ccpvdz", true, true);
-}
-
-/// The ammonium cation in cc-pVDZ / cc-pVDZ-JKFIT: a charge, five atoms.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn ammonium_in_cc_pvdz_matches_pyscf() {
-    check("nh4_ccpvdz", false, false);
-}
-
-/// A distorted water in cc-pVDZ / cc-pVDZ-JKFIT: no symmetry to hide a
-/// sign.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn distorted_water_in_cc_pvdz_matches_pyscf() {
-    check("h2o_distorted_ccpvdz", false, false);
-}
-
-/// Water in cc-pVDZ over the generated cc-pVDZ-acCD-6-6 aux set, general
-/// contractions, oxygen's through g.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_over_cc_pvdz_accd_matches_pyscf() {
-    check("h2o_ccpvdz_accd", false, false);
-}
-
-/// Water in cc-pVTZ / cc-pVTZ-JKFIT: f orbital shells.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_in_cc_pvtz_matches_pyscf() {
-    check("h2o_ccpvtz", false, false);
-}
-
-/// A skew ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6: g orbital shells on the zinc,
-/// the first through the derivative integrals, and its fitting set's l = 7
-/// and 8. Slow: the whole gradient over the larger sets.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn zinc_hydride_in_cc_pvtz_matches_pyscf() {
-    if fast_tests() {
-        return;
-    }
-    check("znh2_ccpvtz_accd", false, false);
+    check("h2o_ccpvdz");
 }
 
 /// The default screen against none, each SCF at the tight commutator, the
