@@ -11,7 +11,10 @@
 //!   3-RDMs (dm3, f3ca, f3ac), which the cases carry up to CAS(8,8), and
 //!   once on every case with `fb_ci::rdm::rdm3`'s of the golden CI vector
 //!   in their place (within 1e-10 of PySCF's on each element, `fb-ci`'s
-//!   `tests/rdm3_device.rs`), in tiles of at most 2048 determinants.
+//!   `tests/rdm3_device.rs`), in tiles of at most 2048 determinants. The
+//!   water cation's doublet and methylene's triplet are among the cases:
+//!   the classes are spin-free over spin-summed RDMs, and `rdm3` there
+//!   runs at N_α ≠ N_β.
 //! - **Each class in batches of three against itself whole**, norm and
 //!   energy within 1e-13 and every amplitude within 1e-10: the same
 //!   elementwise finish over slabs whose elements differ by a gemm's
@@ -45,13 +48,16 @@ use fb_mcscf::nevpt2::sc::{
 
 /// Every case of `nevpt2/`, the largest last. Stretched water's CAS(2,2) is
 /// the one whose Srs and Sij are one-function classes (two active electrons,
-/// two active holes).
-const CASES: [&str; 6] = [
+/// two active holes); the water cation's CAS(5,4) doublet and methylene's
+/// CAS(6,5) triplet are the open shells, N_α ≠ N_β.
+const CASES: [&str; 8] = [
     "h2o_stretched_ccpvdz_cas22_df",
     "n2_ccpvdz_cas44_df",
     "n2_ccpvdz_cas44_casscf_df",
     "n2_ccpvdz_cas88_df",
     "n2_ccpvdz_cas1010_df",
+    "h2o_cation_ccpvdz_cas54",
+    "ch2_triplet_ccpvdz_cas65",
     "n2_ccpvtz_cas1010_df",
 ];
 
@@ -180,6 +186,22 @@ fn rdm3_of(
     out
 }
 
+/// The case at `dir`'s `(n_α, n_β)`, from `nevpt2_cases.json` or, an open
+/// shell, `nevpt2_open_shell.json`.
+fn nelecas(dir: &Path) -> (usize, usize) {
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    ["nevpt2_cases.json", "nevpt2_open_shell.json"]
+        .iter()
+        .find_map(|file| {
+            let text = std::fs::read_to_string(dir.join("..").join(file)).unwrap();
+            let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let ne = doc["cases"][name]["nelecas"].as_array()?.clone();
+            let count = |k: usize| usize::try_from(ne[k].as_u64().unwrap()).unwrap();
+            Some((count(0), count(1)))
+        })
+        .unwrap_or_else(|| panic!("no nelecas for {name}"))
+}
+
 /// The ledger on GPU 0, the libraries checked.
 fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
@@ -247,14 +269,8 @@ impl Case {
             upload(budget, stream, &identity),
         ];
         let golden = golden(&dir, "dm3").map(|_| ["dm3", "f3ca", "f3ac"].map(device));
-        let doc: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("../nevpt2_cases.json")).unwrap(),
-        )
-        .unwrap();
-        let ne = &doc["cases"][name]["nelecas"];
-        let count = |k: usize| usize::try_from(ne[k].as_u64().unwrap()).unwrap();
         let started = std::time::Instant::now();
-        let built = rdm3_of(budget, gpu, &dir, n, (count(0), count(1)));
+        let built = rdm3_of(budget, gpu, &dir, n, nelecas(&dir));
         eprintln!(
             "{name}: dm3, f3ca and f3ac by rdm3, {:.1?}",
             started.elapsed()
