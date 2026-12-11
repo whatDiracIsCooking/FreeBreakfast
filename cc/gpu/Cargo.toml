@@ -28,3 +28,8 @@ wwr-sys.workspace = true
 # The residual phase's start against the DF-MP2 pair phase's energy on the
 # same slab (`tests/residual_device.rs`).
 fb-mp2.workspace = true
+# The committed MO store of the EOM phases' fixture (`tests/common`,
+# `tests/data/eom_mo_store_reference.py`).
+fb-io.workspace = true
+# `tests/data/eom_ccsd_terms.json`, the dense script's arrays and sums.
+serde_json.workspace = true

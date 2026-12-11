@@ -1,34 +1,41 @@
-//! The EOM-CCSD phases' fixture (`docs/eom_ccsd.md`, "The bars"): the
-//! frozen-core water of `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`),
-//! its arrays, the script's probe vectors, the MO store of the committed
-//! run directory `runs/h2o_ccpvdz` at the JSON's orbitals, the dress
-//! phase's ends at the JSON's t1 and along a singles vector, the
-//! script's h in its orbitals, the amplitudes' turn's host blocks, and an
-//! array's misses against the JSON's summary of it.
-//!
-//! The script's B is formed from the tree's own AO B and the JSON's
-//! orbitals, `c` in the tree's AO normalisation: the run directory is
-//! copied with its orbitals and energies replaced by the JSON's, loaded,
-//! and its `mo_store` is the store the dress phase reads. The run is the
-//! SCF loaded and the `[ccsd]` chain the store belongs to; its amplitudes
-//! are not read.
+//! What fb-cc's EOM-CCSD phase tests share (`docs/eom_ccsd.md`, "The
+//! bars"): the frozen-core water of `tests/data/eom_ccsd_terms.json`
+//! (`eom_ccsd_dense.py`), its arrays, the script's probe vectors, the
+//! committed MO store at the JSON's orbitals (`eom_mo_store_reference.py`,
+//! the tree's fitted tensor over the dense script's orbitals, guarded by
+//! `fb-steps`' `tests/eom_mo_store_device.rs`), the dress phase's ends at
+//! the JSON's t1 and along a singles vector, the script's h in its
+//! orbitals, the amplitudes' turn's host blocks, and an array's misses
+//! against the JSON's summary of it. Moved from `fb-steps`'
+//! `tests/common/eom.rs` (#3607); `fb-steps`' right-sigma unit test reads
+//! it too, by a `#[path]` module.
 
 #![allow(
     dead_code,
     reason = "each test binary uses its own part of the fixture"
 )]
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
-use fb_core_gpu::budget::{Backing, Budget};
+use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{ForkStream, GpuResources};
-use fb_steps::{Config, MoStoreStep, run};
 use serde_json::Value;
+
+/// `fb-cc`'s test data, found up from the manifest: this module is also
+/// `fb-steps`' right-sigma unit test's fixture (`steps/src/steps/eom/right/
+/// tests.rs`, by a `#[path]` module), whose manifest sits at another depth.
+fn data() -> PathBuf {
+    (Path::new(env!("CARGO_MANIFEST_DIR")).ancestors())
+        .map(|dir| dir.join("cc/gpu/tests/data"))
+        .find(|dir| dir.is_dir())
+        .expect("fb-cc's tests/data")
+}
 
 /// The frozen-core water's case of `eom_ccsd_terms.json`.
 pub fn case() -> Value {
-    let text = std::fs::read_to_string(super::data("eom_ccsd_terms.json")).unwrap();
+    let text = std::fs::read_to_string(data().join("eom_ccsd_terms.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == "h2o_ccpvdz_fc")
@@ -89,33 +96,16 @@ fn pair(o: usize, v: usize, phase: f64, stride: f64) -> (Vec<f64>, Vec<f64>) {
     )
 }
 
-/// The MO store of the run directory with the JSON's orbitals and
-/// energies in place of its own: `(oo, vo, vv)`. `name` names the
-/// scratch copy of the run directory.
-pub fn store(case: &Value, name: &str) -> [Vec<f64>; 3] {
-    let n = case["arrays"]["eps"]["shape"][0].as_u64().unwrap() as usize;
-    let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let from = super::runs().join("h2o_ccpvdz");
-    for entry in std::fs::read_dir(&from).unwrap() {
-        let entry = entry.unwrap();
-        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
-    }
-    let c = flat(&case["arrays"]["c"]["values"]);
-    fb_io::npy::write_npy_c(&dir.join("orbitals.npy"), &[n, n], &c).unwrap();
-    let eps = flat(&case["arrays"]["eps"]["values"]);
-    fb_io::npy::write_npy(&dir.join("orbital_energies.npy"), &[n], &eps).unwrap();
-    let toml = std::fs::read_to_string(super::runs().join("h2o_ccpvdz.toml")).unwrap();
-    let text = format!("input = \"{}\"\n{toml}[ccsd]\n", dir.display());
-    let mut config = Config::parse(&text, &super::runs()).unwrap();
-    config.output = None;
-    config.resources.nan_fill = true;
-    config.options_mut::<fb_steps::ScfStep>().load = true;
-    let ran = run(config, Backing::Real).expect("the chain runs");
-    let out = ran.plan.output(MoStoreStep);
-    let blocks = [out.oo().to_vec(), out.vo().to_vec(), out.vv().to_vec()];
-    std::fs::remove_dir_all(&dir).unwrap();
-    blocks
+/// The committed MO store at the JSON's orbitals, `(oo, vo, vv)`, each
+/// block's slab as the MO store step holds it (`tests/data/
+/// eom_mo_store_reference.py`).
+pub fn store() -> [Vec<f64>; 3] {
+    ["oo", "vo", "vv"].map(|block| {
+        let path = data().join(format!("eom_h2o_ccpvdz_fc_mo_store_{block}.npy"));
+        fb_io::npy::read_npy(&path)
+            .unwrap_or_else(|e| panic!("{e}; write it with tests/data/eom_mo_store_reference.py"))
+            .data
+    })
 }
 
 /// The dress phase's host ends, `[oo, vo, ov, vv, shares]` in

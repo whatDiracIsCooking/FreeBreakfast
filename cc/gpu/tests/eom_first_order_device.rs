@@ -1,16 +1,16 @@
 //! `fb_cc::ccsd::dress`'s first-order dress on a card (tier 4,
 //! `docs/eom_ccsd.md`, "The bars"): the frozen-core water of
-//! `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its four first-order
+//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its four first-order
 //! blocks' summaries and F̃ˣ against the dense script's at its probe
 //! singles vector, 1e-10 relative.
 //!
-//! **The fixture** is `common::eom`'s: the script's B formed from the
-//! tree's own AO B and the JSON's orbitals, and the run directory's
-//! `mo_store` the store the dress phase reads, at the JSON's t1 and ε.
+//! **The fixture** is `common`'s: the script's B, the tree's fitted
+//! tensor in the JSON's orbitals, as the committed MO store
+//! (`tests/data/eom_mo_store_reference.py`), the store the dress phase reads, at the JSON's t1 and ε.
 //!
 //! **The bar, 1e-10 relative**, the reference's own input error: the
 //! script's B is PySCF's, which the tree's B meets to 1e-10 of B's
-//! largest element (`chain_device.rs`, `waters_b_matches_pyscf`),
+//! largest element (`fb-steps`' `chain_device.rs`, `waters_b_matches_pyscf`),
 //! and each element of a block or of F̃ˣ is a sum of at most `n_mo`
 //! products of B, whose own rounding is far under it. On a block's
 //! 2-norm, on its probe within `1e-10 ‖x‖ ‖s‖` (`s` the probe's
@@ -18,17 +18,17 @@
 //! norm), on its largest element within 1e-10 of its norm; on F̃ˣ's 2-norm
 //! of the difference. The first-order arithmetic's own bars, against the
 //! dressing's central difference and the host's commutator, are
-//! `fb-cc`'s `tests/dress_device.rs`'.
+//! this crate's `tests/dress_device.rs`'.
 
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
+    reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]
 
 mod common;
 
-use common::eom::{case, dims, dress, flat, misses, probes, store};
+use common::{case, dims, dress, flat, misses, probes, store};
 use fb_cc::ccsd::dress::DressPhase;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources};
@@ -41,11 +41,10 @@ const BAR: f64 = 1e-10;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_first_order_dress_matches_the_dense_scripts() {
-    let _card = common::hold_the_card();
     let case = case();
     let (f, o, v, q) = dims(&case);
     let n = f + o + v;
-    let store = store(&case, "eom_first_order");
+    let store = store();
     let eps = flat(&case["arrays"]["eps"]["values"]);
     let t1 = flat(&case["arrays"]["t1"]["values"]);
     let (r1, _) = probes(o, v);
