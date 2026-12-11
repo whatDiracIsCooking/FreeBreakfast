@@ -484,7 +484,7 @@ energies at 1e-8.
 
 The fixed-point iteration converges at the rate the weights' response to
 the energies sets, so a large β takes more macro iterations
-(`mcscf/gpu/tests/dw_solve_device.rs`, H₂CO CAS(4,3), two singlets,
+(`mcscf/gpu/tests/device/dw_solve_device.rs`, H₂CO CAS(4,3), two singlets,
 cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
 
 | Weights | Macro | Hx | J/K passes |
@@ -561,7 +561,7 @@ tree's is a follow-up naming it.
 | N₂ triplet CAS(6,6) | — | 12 | 62 | 142 |
 | H₂O 6-31G CAS(4,4) | — | 10 | 44 | 101 |
 
-At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/solve_device.rs`), the RTX 3080,
+At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/device/solve_device.rs`), the RTX 3080,
 CUDA. Macro counts the converged iteration; a J/K pass is the manager's,
 the integrals', F^I's, H's diagonal's (one a core orbital) and one a
 product's. Past the radius's growth the loop converges linearly, ‖g‖
