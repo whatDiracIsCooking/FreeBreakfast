@@ -89,11 +89,9 @@ const KEPT: &[(&str, u32)] = &[
     ("hessian_response_device", 3605),
     ("mp2_device", 3651),
     ("mp2_hessian_device", 3634),
-    ("nevpt2_gradient_device", 3629),
     ("one_electron_cubic_device", 3632),
     ("one_electron_hessian_device", 3632),
     ("open_localization_device", 3640),
-    ("qd_nevpt2_gradient_device", 3629),
     ("rohf_device", 3641),
     ("rohf_ediis_device", 3641),
     ("scf_limits_device", 3640),
@@ -178,6 +176,14 @@ const STAYS: &[(&str, &str)] = &[
     (
         "casscf_dw_gradient_device",
         "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/{sum,nac}.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "nevpt2_gradient_device",
+        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "qd_nevpt2_gradient_device",
+        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
     ),
 ];
 
