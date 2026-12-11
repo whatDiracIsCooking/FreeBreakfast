@@ -1370,7 +1370,6 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     // of its five terms.
     let response = plan.output(CasscfHessianResponseStep);
     field_block_is_its_terms(&response, n3, &weights);
-    assert!(hessian.notice().is_none(), "no notice at fixed weights");
     if dipole_case("casscf_dipole_relaxed.json", name).is_some() {
         let d = plan.output(CasscfDfHessianStep).d().to_vec();
         relaxed_dipole_matches(plan, (name, root), &d);

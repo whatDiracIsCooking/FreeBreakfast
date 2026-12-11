@@ -75,8 +75,9 @@ impl Columns<'_> {
 /// coordinates' blocks into [`CasscfHessianResponseOutput::terms`]'
 /// `lxlambda_lambda`, `root_hessian` and `third`, and the field's columns
 /// into [`CasscfHessianResponseOutput::field_terms`]' beside `lambda_lxf`,
-/// λ^xᵀ L_λF, and `rotation`, the eliminated pairs', already there; the
-/// field block their sum.
+/// λ^xᵀ L_λF, `rotation`, the eliminated pairs', and with dynamic weights
+/// `dynamic_first` and `dynamic_second`, already there; the field block
+/// their sum.
 pub(super) fn split(
     out: &mut CasscfHessianResponseOutput,
     squares: &[f64],
@@ -101,8 +102,8 @@ pub(super) fn split(
         }
     }
     for (at, e) in out.field.iter_mut().enumerate() {
-        *e = (0..FIELD_TERMS.len())
-            .map(|term| out.field_terms[term * f2 + at])
+        *e = (out.field_terms.chunks_exact(f2))
+            .map(|term| term[at])
             .sum();
     }
 }

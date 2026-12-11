@@ -1,15 +1,16 @@
 //! `casscf_hessian_response` (`docs/casscf_hessian.md`, "The
 //! state-specific Hessian", "The state-averaged Hessian", "The dipole
 //! derivative", "Steps"): the 3 n_atom CP-CASSCF columns λ^x of
-//! `casscf_df_hessian`'s right-hand sides, of one root with the field's
-//! three λ^F last, by [`fb_mcscf::zvector::BlockTenants::solve`]'s block
+//! `casscf_df_hessian`'s right-hand sides, with the field's three λ^F
+//! last, by [`fb_mcscf::zvector::BlockTenants::solve`]'s block
 //! solve on gpu0, and the response, `E_xλ λ^y` and the field's `E_xλ λ^F`
 //! of one root, and of a state average's root
 //! `L_xλ Λ + (L_xλ Λ)ᵀ + Λᵀ ∇²E_I Λ + Λᵀ T(·, Λ, z) + ΔH_I` with its four
 //! terms by name (the `sa_response` module's), ΔH_I the pairs of equal
-//! weights' ("Root rotations"); with dynamic weights those at the mix v
-//! and the dynamic z plus H′ and H″, two terms more (the `mix` module's,
-//! "Dynamic weights").
+//! weights' ("Root rotations"), and its field block, the same terms at
+//! y = F_c with λ^xᵀ L_λF; with dynamic weights those at the mix v and the
+//! dynamic z plus H′ and H″, two terms more, the field's block of them
+//! among its own (the `mix` module's, "Dynamic weights").
 //!
 //! **Its files** (the parent module's "Its files"), off by default:
 //! `casscf_hessian_response.json`, `rho` (the probe column's Rayleigh
@@ -18,14 +19,14 @@
 //! the response, `3 n_atom × 3 n_atom` in C order;
 //! `casscf_lambda_orbital.npy`, λ_o, the packed pairs × `n_x`; and
 //! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × n_x`, each Fortran, `n_x`
-//! the stacks' columns (the parent module's `stack_columns`); of one root
+//! the stacks' columns (the parent module's `stack_columns`);
 //! `casscf_response_field.npy`, E_xλ λ^F, `3 n_atom × 3` in C order;
 //! at a state average also `casscf_lambda_theta.npy`, Θ, the rotating
 //! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the four
 //! terms, `4 × 3 n_atom × 3 n_atom` in C order, six with dynamic weights;
 //! with dynamic weights
 //! (every pair rotating) also `casscf_g_lambda.npy`, each root's g_s·λ^x,
-//! `nroots × 3 n_atom`, Fortran. A load
+//! `nroots × n_x`, Fortran. A load
 //! needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: λ is in that run's CI phases and orbitals, which
 //! another CASSCF need not share.
@@ -46,8 +47,8 @@ use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
 use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
+use super::stack_columns;
 use super::tenants::{atoms, layout_weights};
-use super::{fields, stack_columns};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -55,6 +56,7 @@ use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::{root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -159,29 +161,30 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
-        // Of one root the field's three columns last ("The dipole
-        // derivative").
-        let (n3, nx) = (3 * dims.n_atom, stack_columns(&shared.config, dims.n_atom));
+        // The field's three columns last ("The dipole derivative").
+        let (n3, nx) = (3 * dims.n_atom, stack_columns(dims.n_atom));
         let count = Pairs::new(dims.n_ao, space.n_core, space.n_act)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
-        let terms = match (r > 1, dynamic) {
-            (true, true) => RESPONSE_TERMS.len() + DYNAMIC_TERMS.len(),
-            (true, false) => RESPONSE_TERMS.len(),
-            (false, _) => 0,
+        let (terms, field_terms) = match (r > 1, dynamic) {
+            (true, true) => (
+                RESPONSE_TERMS.len() + DYNAMIC_TERMS.len(),
+                FIELD_TERMS.len() + DYNAMIC_TERMS.len(),
+            ),
+            (true, false) => (RESPONSE_TERMS.len(), FIELD_TERMS.len()),
+            (false, _) => (0, 0),
         };
         Ok(CasscfHessianResponseOutput {
             lambda_orbital: budget.heap(nx * count),
             lambda_ci: budget.heap(nx * dim * r),
             lambda_theta: budget.heap(nx * theta),
             response: budget.heap(n3 * n3),
-            field: budget.heap(fields(&shared.config) * n3),
-            field_terms: budget
-                .heap(usize::from(r > 1) * FIELD_TERMS.len() * fields(&shared.config) * n3),
+            field: budget.heap(DIPOLE * n3),
+            field_terms: budget.heap(field_terms * DIPOLE * n3),
             terms: budget.heap(terms * n3 * n3),
             products: budget.heap(nx),
             residuals: budget.heap(nx),
-            g_lambda: budget.heap(if dynamic { r * n3 } else { 0 }),
+            g_lambda: budget.heap(if dynamic { r * nx } else { 0 }),
             rho: f64::NAN,
             columns,
             sets,
@@ -203,7 +206,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// [`lxl`](fb_mcscf::sa_terms::Tenants::lxl) over it with root I's
     /// one-hot stacks; the pairs of equal weights' term
     /// ([`root_rotation::Tenants::run`]) from `casscf_df_hessian`'s H̃^x and
-    /// λ_o, and where the field runs its own at ℋ^F from H̃^F and λ^F's
+    /// λ_o, and the field's own at ℋ^F from H̃^F and λ^F's
     /// orbital part ([`root_rotation::Tenants::coupling`],
     /// [`root_rotation::term`]); the response their sum, L_xλ Λ with its transpose. With dynamic
     /// weights the block solve's operator is `A + G W′ Gᵀ`, by Woodbury over

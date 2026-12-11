@@ -17,7 +17,7 @@ use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
 use super::hessian_files::hessian_files;
 use super::tenants::{atoms, hessian_least, layout, layout_weights};
-use super::{CasscfDfHessianOutput, TERMS, fields, stack_columns};
+use super::{CasscfDfHessianOutput, TERMS, stack_columns};
 use super::{body, dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -26,6 +26,7 @@ use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::{pass_store_len, root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
@@ -72,8 +73,8 @@ impl Step<MainBus> for CasscfDfHessianStep {
         }
     }
 
-    /// On the heap the pieces, W_PQ, D and W, the stacks (of one root the
-    /// field's three columns last) and its connection, the store and
+    /// On the heap the pieces, W_PQ, D and W, the stacks (the field's
+    /// three columns last) and its connection, the store and
     /// its partner (none at a state average, whose explicit pass holds its
     /// own). Its scratch on gpu0 (the `tenants` module's layout), the
     /// explicit pass's resident scratch on every other GPU
@@ -129,22 +130,22 @@ impl Step<MainBus> for CasscfDfHessianStep {
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
-        // The field's three columns last in each stack where it runs.
-        let nx = stack_columns(&shared.config, dims.n_atom);
+        // The field's three columns last in each stack.
+        let nx = stack_columns(dims.n_atom);
         // One-hot, root I's pair with each other root rotates (1 against
         // 0) and no other pair does; at the mix v, with dynamic weights,
         // every pair.
         let root_rhs = match (r > 1, dynamic) {
             (false, _) => [0; 3],
             (true, false) => [nx * count, nx * dim * r, nx * (r - 1)],
-            (true, true) => [n3 * count, n3 * dim * r, n3 * theta],
+            (true, true) => [nx * count, nx * dim * r, nx * theta],
         };
         // With dynamic weights every root's stacks where the cap holds
         // them, else one root's, walked (the `dynamic` module's shapes).
-        let one = [n * n, count, dim * r, r - 1].map(|len| n3 * len);
+        let one = [n * n, count, dim * r, r - 1].map(|len| nx * len);
         let walked = dynamic
             && dynamic::walks(
-                (one.iter().sum(), 2 * r * n3),
+                (one.iter().sum(), 2 * r * nx),
                 r,
                 stacks_cap(shared.host_cap),
             )?;
@@ -166,9 +167,9 @@ impl Step<MainBus> for CasscfDfHessianStep {
             one_hot: budget.heap(r),
             roots: roots.map(|len| budget.heap(len)),
             walked,
-            energy_x: budget.heap(if dynamic { r * n3 } else { 0 }),
-            z_g_x: budget.heap(if dynamic { r * n3 } else { 0 }),
-            field_connection: budget.heap(fields(&shared.config) * n3),
+            energy_x: budget.heap(if dynamic { r * nx } else { 0 }),
+            z_g_x: budget.heap(if dynamic { r * nx } else { 0 }),
+            field_connection: budget.heap(DIPOLE * n3),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
@@ -199,12 +200,15 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// average's weights: a run one-hot on every root into its own stacks,
     /// the average's right-hand sides their weighted sum plus the W′ term
     /// and E_s^(x), F^\[x\] and root I's own the mix v's, and the passes at
-    /// the mix's γ and Γ (the `dynamic` module's). Of one root the field
+    /// the mix's γ and Γ (the `dynamic` module's). The field
     /// (`docs/casscf_hessian.md`, "The dipole derivative") after the walk:
     /// h^F = Cᵀ r_c C from the host's dipole integrals about the xyz frame's
     /// origin, [`derivative::Tenants::field`] into the stacks' last three
-    /// columns, and the connection −Σ W^F S^x, W^F = C sym(F^\[F\]) Cᵀ, on
-    /// the host. Its scopes `integrals`, `derivative`, `field`, `explicit`
+    /// columns at each run's weights (with dynamic weights every root's
+    /// one-hot run, folded as the coordinates' are, E_s^(F) and the W′ term
+    /// with them), and the connection −Σ W^F S^x, W^F = C sym(F^\[F\]) Cᵀ,
+    /// on the host, of one root at the field call's F^\[F\] and of a state
+    /// average's root at the passes' relaxed D. Its scopes `integrals`, `derivative`, `field`, `explicit`
     /// and `connection`.
     ///
     /// # Errors

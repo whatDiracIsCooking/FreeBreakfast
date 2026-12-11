@@ -14,11 +14,12 @@ use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::mix::DYNAMIC_TERMS;
 use super::response::CasscfHessianResponseStep;
 use super::sa_response::RESPONSE_TERMS;
-use super::{CasscfDfHessianOutput, TERMS, fields, stack_columns};
+use super::{CasscfDfHessianOutput, TERMS, stack_columns};
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::hessian_response::DIPOLE;
 
 /// The pieces' file, `7 × 3 n_atom × 3 n_atom` in C order.
 const TERMS_FILE: &str = "casscf_explicit_hessian.npy";
@@ -34,7 +35,7 @@ const RHS_ORBITAL: &str = "casscf_rhs_orbital.npy";
 const RHS_CI: &str = "casscf_rhs_ci.npy";
 /// H̃^x's file, `nroots × nroots × n_x`.
 const HAMILTONIAN: &str = "casscf_hamiltonian_derivative.npy";
-/// One root's field connection's file, `3 n_atom × 3` in C order.
+/// The field's connection's file, `3 n_atom × 3` in C order.
 const FIELD_CONNECTION: &str = "casscf_field_connection.npy";
 /// A state average's Θ right-hand sides' file, the rotating pairs × `3
 /// n_atom`.
@@ -56,9 +57,10 @@ const ROOTS: [&str; 4] = [
     "casscf_roots_rhs_ci.npy",
     "casscf_roots_rhs_theta.npy",
 ];
-/// With dynamic weights E_s^(x) + V_nn^x's file, `nroots × 3 n_atom`.
+/// With dynamic weights E_s^(x) + V_nn^x's file, then the field's E_s^(F),
+/// `nroots × n_x`.
 const ENERGY_X: &str = "casscf_energy_derivative.npy";
-/// With dynamic weights z·G_s^x's file, `nroots × 3 n_atom`.
+/// With dynamic weights z·G_s^x's file, `nroots × n_x`.
 const Z_G_X: &str = "casscf_roots_z_rhs.npy";
 
 /// The step's files (the module doc's "Its files"), none where `[casscf]`
@@ -69,7 +71,7 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
         return Vec::new();
     };
     let (n, q, x, r) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom, casscf.nroots);
-    let nx = stack_columns(config, dims.n_atom);
+    let nx = stack_columns(dims.n_atom);
     let (na, nb) = space.electrons;
     let dim = [na, nb]
         .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
@@ -118,14 +120,12 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
             (|o| &o.hamiltonian, |o| &mut o.hamiltonian),
         ),
     ]);
-    if fields(config) > 0 {
-        files.push(array(
-            FIELD_CONNECTION,
-            &[x, fields(config)],
-            true,
-            (|o| &o.field_connection, |o| &mut o.field_connection),
-        ));
-    }
+    files.push(array(
+        FIELD_CONNECTION,
+        &[x, DIPOLE],
+        true,
+        (|o| &o.field_connection, |o| &mut o.field_connection),
+    ));
     if r > 1 {
         let dynamic = casscf.dynamic_weights_beta.is_some();
         let Ok(weights) = resolved(&casscf.weights, r, None) else {
@@ -168,7 +168,7 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
         if dynamic {
             files.push(array(
                 Z_G_X,
-                &[r, x],
+                &[r, nx],
                 false,
                 (|o| &o.z_g_x, |o| &mut o.z_g_x),
             ));
@@ -177,35 +177,35 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
             files.extend([
                 array(
                     ROOTS[0],
-                    &[n, n, x, r],
+                    &[n, n, nx, r],
                     false,
                     (|o| &o.roots[0], |o| &mut o.roots[0]),
                 )
                 .kept(resident),
                 array(
                     ROOTS[1],
-                    &[count, x, r],
+                    &[count, nx, r],
                     false,
                     (|o| &o.roots[1], |o| &mut o.roots[1]),
                 )
                 .kept(resident),
                 array(
                     ROOTS[2],
-                    &[dim, r, x, r],
+                    &[dim, r, nx, r],
                     false,
                     (|o| &o.roots[2], |o| &mut o.roots[2]),
                 )
                 .kept(resident),
                 array(
                     ROOTS[3],
-                    &[r - 1, x, r],
+                    &[r - 1, nx, r],
                     false,
                     (|o| &o.roots[3], |o| &mut o.roots[3]),
                 )
                 .kept(resident),
                 array(
                     ENERGY_X,
-                    &[r, x],
+                    &[r, nx],
                     false,
                     (|o| &o.energy_x, |o| &mut o.energy_x),
                 ),
@@ -238,7 +238,7 @@ pub(super) fn response_files(
         return Vec::new();
     };
     let r = casscf.nroots;
-    let nx = stack_columns(config, dims.n_atom);
+    let nx = stack_columns(dims.n_atom);
     let (na, nb) = space.electrons;
     let dim: usize = [na, nb]
         .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
@@ -291,15 +291,13 @@ pub(super) fn response_files(
         ),
         File::host("casscf_lambda_ci.npy", Vec::from([dim, r, nx]), false, ci),
     ]);
-    if fields(config) > 0 {
-        let field: HostArray<CasscfHessianResponseOutput> = (|o| &o.field, |o| &mut o.field);
-        files.push(File::host(
-            "casscf_response_field.npy",
-            Vec::from([n3, fields(config)]),
-            true,
-            field,
-        ));
-    }
+    let field: HostArray<CasscfHessianResponseOutput> = (|o| &o.field, |o| &mut o.field);
+    files.push(File::host(
+        "casscf_response_field.npy",
+        Vec::from([n3, DIPOLE]),
+        true,
+        field,
+    ));
     if r > 1 {
         let Ok(weights) = resolved(&casscf.weights, r, None) else {
             return files;
@@ -330,22 +328,21 @@ pub(super) fn response_files(
                 terms,
             ),
         ]);
-        if fields(config) > 0 {
-            let field_terms: HostArray<CasscfHessianResponseOutput> =
-                (|o| &o.field_terms, |o| &mut o.field_terms);
-            files.push(File::host(
-                "casscf_response_field_terms.npy",
-                Vec::from([FIELD_TERMS.len(), n3, fields(config)]),
-                true,
-                field_terms,
-            ));
-        }
+        let field_terms: HostArray<CasscfHessianResponseOutput> =
+            (|o| &o.field_terms, |o| &mut o.field_terms);
+        let field_named = FIELD_TERMS.len() + if dynamic { DYNAMIC_TERMS.len() } else { 0 };
+        files.push(File::host(
+            "casscf_response_field_terms.npy",
+            Vec::from([field_named, n3, DIPOLE]),
+            true,
+            field_terms,
+        ));
         if dynamic {
             let g_lambda: HostArray<CasscfHessianResponseOutput> =
                 (|o| &o.g_lambda, |o| &mut o.g_lambda);
             files.push(File::host(
                 "casscf_g_lambda.npy",
-                Vec::from([r, n3]),
+                Vec::from([r, nx]),
                 false,
                 g_lambda,
             ));

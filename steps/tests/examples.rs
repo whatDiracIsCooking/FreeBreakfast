@@ -1267,8 +1267,9 @@ fn casscf_dipole_and_intensities(json: &serde_json::Value, text: &str) {
 /// weight a root summing to 1 at 1e-12, its seven terms, which with
 /// `lxlambda_lambda`'s transpose sum to the total within half the
 /// asymmetry, every root's Z-vector and the CP columns' records, and three
-/// frequencies, with neither a dipole derivative nor intensities, its
-/// `notice` naming #3117; the values are `casscf_dw_hessian_device.rs`'s.
+/// frequencies, with its dipole derivative and intensities as the
+/// fixed-weight examples' (`casscf_dipole_and_intensities`); the values are
+/// `casscf_dw_hessian_device.rs`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_hessian_example() {
@@ -1336,13 +1337,7 @@ fn casscf_dw_hessian_example() {
     assert!(json["cp"]["residual"].as_f64().unwrap() < 1e-6, "{text}");
     let frequencies = json["frequencies"].as_array().expect("the frequencies");
     assert_eq!(frequencies.len(), 3, "water's three modes: {text}");
-    // No dipole derivative with dynamic weights yet, so no intensities:
-    // the notice names the issue that adds them.
-    for key in ["dipole_derivative", "intensities"] {
-        assert!(json.get(key).is_none(), "{key}: {text}");
-    }
-    let notice = json["notice"].as_str().expect("the notice");
-    assert!(notice.contains("#3117"), "{text}");
+    casscf_dipole_and_intensities(&json, &text);
 }
 
 /// The dynamically weighted CASSCF gradient's example writes
