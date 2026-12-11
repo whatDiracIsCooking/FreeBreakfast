@@ -11,7 +11,9 @@
 //! it too, by a `#[path]` module. And the CCSD iteration's
 //! (`tests/ccsd_device.rs`, #3645): a case of `ccsd.json` and its
 //! committed MO store, orbital energies and E_scf (`ccsd_store`, the same
-//! generator's rows).
+//! generator's rows), and `ccsd`, the iteration over one; the Λ
+//! iteration's (`tests/lambda_device.rs`, #3677): `ccsd_core`, a row's
+//! core Hamiltonian and orbitals, and a case of `ccsd_gradient.json`.
 
 #![allow(
     dead_code,
@@ -22,9 +24,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
-use fb_core_gpu::budget::Budget;
+use fb_cc::ccsd::iteration::{self, Context, Converged, Cut, Work, carve, carve_gpu0, tenants};
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use serde_json::Value;
+
+/// The `ccsd` step's default DIIS ring (`[ccsd] diis_space`), which the
+/// CCSD and Λ iterations' cases lay out.
+pub const SPACE: usize = 8;
 
 /// `fb-cc`'s test data, found up from the manifest: this module is also
 /// `fb-steps`' right-sigma unit test's fixture (`steps/src/steps/eom/right/
@@ -138,6 +146,94 @@ pub fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
     let store = ["oo", "vo", "vv"].map(|block| read(&entry["blocks"][block]["file"]));
     let eps = read(&entry["orbital_energies"]);
     (store, eps, entry["scf_energy"].as_f64().unwrap())
+}
+
+/// `fb_cc::ccsd::iteration::iterate` over the CCSD row `row`'s store at
+/// `ccsd.json`'s case `case`'s dimensions, stopped at `max_iterations`,
+/// on GPU 0 of card 0, at the `ccsd` step's widest default cut, its
+/// default DIIS ring of [`SPACE`] pairs and the device cases' tolerances,
+/// `energy_tolerance` 1e-11 and `amplitude_tolerance` 1e-9: its result,
+/// the row's E_scf and `(t1, t2)` (`tests/ccsd_device.rs`, and the Λ
+/// iteration's start in `tests/lambda_device.rs`).
+pub fn ccsd(
+    row: &str,
+    case: &Value,
+    max_iterations: usize,
+) -> (Result<Converged>, f64, (Vec<f64>, Vec<f64>)) {
+    fb_core_gpu::check_library().unwrap();
+    fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
+    let (store, eps, scf) = ccsd_store(row);
+    let n = |key: &str| case[key].as_u64().unwrap() as usize;
+    let (f, o, v, q) = (n("frozen"), n("nocc"), n("nvir"), n("naux"));
+    assert_eq!(eps.len(), f + o + v, "{row}: the orbitals");
+    assert_eq!(store[1].len(), q * v * (f + o), "{row}: (ai|Q)");
+    let cut = Cut::extents(q, (f, o, v)).expect("within 32 bits");
+    let phases = cut.phases(cut.wide()).unwrap();
+    let t = tenants(&cut, &phases, SPACE);
+
+    let devices = vec![0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let budget = ledger.budget("ccsd");
+    let mut work = Work::budget(Work::lens(&cut, &phases, 1), &budget);
+    budget.scratch(0, Kind::Device, t.device.bytes());
+    budget.scratch(0, Kind::Pinned, t.pinned.bytes());
+    ledger.finish(&["ccsd"], &[vec![]]).unwrap();
+    let lease = ledger.lease("ccsd");
+    let mut on = [carve(&lease, 0, tenants(&cut, &phases, SPACE))];
+    let mut zero = carve_gpu0(&lease, t);
+
+    let guard = GpuResources::new(0, 0);
+    let mut gpu = guard.lock().unwrap();
+    let ring = ForkStream::new(0);
+    let ctx = Context {
+        cut,
+        phases,
+        eps: &eps,
+        store: [&store[0], &store[1], &store[2]],
+    };
+    let (mut t1, mut t2) = (vec![0.0; cut.o * cut.v], vec![0.0; cut.l2()]);
+    let ended = iteration::iterate(
+        &ctx,
+        (&mut [&mut *gpu], &[&ring]),
+        (&mut on, &mut zero),
+        &mut work,
+        (&mut t1, &mut t2),
+        &iteration::Options {
+            energy_tolerance: 1e-11,
+            amplitude_tolerance: 1e-9,
+            max_iterations,
+            diis_space: SPACE,
+        },
+    );
+    (ended, scf, (t1, t2))
+}
+
+/// The CCSD row `row`'s core Hamiltonian and orbitals, each `n_mo ×
+/// n_mo` column-major as the steps hold them on the device
+/// (`ccsd_mo_store.json`'s `core_hamiltonian` and `orbitals`).
+pub fn ccsd_core(row: &str) -> (Vec<f64>, Vec<f64>) {
+    let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&text).unwrap();
+    let read = |key: &str| {
+        let file = manifest["rows"][row][key].as_str().expect("a file name");
+        fb_io::npy::read_npy(&data().join(file))
+            .unwrap_or_else(|e| panic!("{e}; write it with tests/data/eom_mo_store_reference.py"))
+            .data
+    };
+    (read("core_hamiltonian"), read("orbitals"))
+}
+
+/// The case `name` of `ccsd_gradient.json`, PySCF's DF-CCSD gradient,
+/// Λ and density references (`ccsd_gradient_reference.py`).
+pub fn ccsd_gradient_case(name: &str) -> Value {
+    let text = std::fs::read_to_string(data().join("ccsd_gradient.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+        .clone()
 }
 
 /// The dress phase's host ends, `[oo, vo, ov, vv, shares]` in

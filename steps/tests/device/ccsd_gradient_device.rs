@@ -1,6 +1,6 @@
 //! `[ccsd]` with `[gradient]` on a card (tier 4, `docs/ccsd_gradient.md`,
 //! "The bars"): the DF-CCSD gradient of the four cases of
-//! `data/ccsd_gradient.json`, each from its committed SCF run directory
+//! `fb-cc`'s `tests/data/ccsd_gradient.json`, each from its committed SCF run directory
 //! (`common::loaded`, converged to 1e-12 Eh and a commutator of 1e-10),
 //! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda`, `ccsd_density` and
@@ -58,9 +58,13 @@ const TERMS_BAR: f64 = 1e-13;
 /// against the plain run.
 const BAR: f64 = 1e-8;
 
-/// The case `name` of `data/ccsd_gradient.json`.
+/// The case `name` of `fb-cc`'s `tests/data/ccsd_gradient.json` (a
+/// steps test reads a method crate's data, never the reverse).
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("ccsd_gradient.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(
+        "../../../cc/gpu/tests/data/ccsd_gradient.json",
+    ))
+    .unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)

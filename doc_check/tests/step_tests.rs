@@ -193,11 +193,14 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_lambda_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/lambda/turn.rs`); moving the body to its crate is the fix",
+        "its iteration is fb-cc's (#3677) and the frozen-core water over it is fb-cc's \
+         `lambda_device`; its placement, stage and ring-wait cases are the wrapper's, which the \
+         scan reads as chain runs",
     ),
     (
         "ccsd_density_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/{lambda/turn,density/run}.rs`); moving the body to its crate is the fix",
+        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/density/run.rs`, at \
+         fb-cc's Λ iteration's λ since #3677); moving the body to its crate is the fix",
     ),
     (
         "ccsd_response_device",

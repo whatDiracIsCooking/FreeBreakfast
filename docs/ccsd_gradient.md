@@ -323,7 +323,7 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `ccsd_lambda` | `fb-cc`'s Λ phase on every GPU within `[ccsd] mem_per_gpu`, dealt as the amplitudes are: Λ2's ladder by pairs `C ≥ D` over B̃_vv's exchanged copy, the rest by occupied block, g1 from the density phase's oo, vo and vv blocks; Jacobi with `fb-recipes`' DIIS ring | λ1, λ2; the iterations and the last update | #3174, #3177 |
+| `ccsd_lambda` | `fb-cc`'s Λ phase on every GPU within `[ccsd] mem_per_gpu`, dealt as the amplitudes are: Λ2's ladder by pairs `C ≥ D` over B̃_vv's exchanged copy, the rest by occupied block, g1 from the density phase's oo, vo and vv blocks; Jacobi with `fb-recipes`' DIIS ring: the iteration is `fb_cc::ccsd::lambda::iterate` (#3677), over its `layout_of` layout, which the step declares in `mem_budget` and carves, the step's guards and rings, the converged t, the core Hamiltonian and the SCF's orbitals | λ1, λ2; the iterations and the last update | #3174, #3177 |
 | `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported | #3175, #3178 |
 | `ccsd_response` | `G(D^x)` by one `build_jk`; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over Dz; Γ3z, D_rel, Γ3_rel and W | z, D_rel, Γ3_rel, W; the true residual, the sweeps | #3179 |
 | `ccsd_df_gradient` | The partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180 |
@@ -548,8 +548,9 @@ processes' SCFs already apart.
 | Piece | Where | Issue |
 |---|---|---|
 | The dense check | `steps/tests/data/ccsd_gradient_dense.py`, `ccsd_gradient_terms.json` | #3171 |
-| The references and their generator | `steps/tests/data/`, a Richardson difference of PySCF's DF-RHF + DF-CCSD energy over the same fit and PySCF's unrelaxed density | #3172 |
+| The references and their generator | `cc/gpu/tests/data/ccsd_gradient_reference.py` and `ccsd_gradient.json` (moved from `steps/tests/data/` by #3677), a Richardson difference of PySCF's DF-RHF + DF-CCSD energy over the same fit and PySCF's unrelaxed density | #3172 |
 | The Λ phase | `fb-cc` (`cc/gpu`) | #3174 |
+| The Λ iteration, its cut and layout | `fb-cc` (`cc/gpu/src/ccsd/lambda/`), moved from `steps/src/steps/ccsd/gradient/lambda/`; `cc/gpu/tests/lambda_device.rs`'s frozen-core water over `cc/gpu/tests/data/eom_mo_store_reference.py`'s CCSD row | #3677 |
 | The density phase, F^g | `fb-cc` (`cc/gpu`) | #3175 |
 | The five steps, the config, the example | `fb-steps`, `steps/src/steps/ccsd/gradient/`, one step to a file | #3177, #3178, #3179, #3180 |
 | The relaxation's host parts, X⁰ and P⁰, D_rel and Γ3z | `fb-cc` (`cc/gpu/src/ccsd/relaxation.rs`) | #3179 |

@@ -49,7 +49,8 @@ import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
 
 OUT = HERE / "ccsd_response.json"
-GEOMETRIES = HERE / "ccsd_gradient.json"
+# fb-cc's (#3677).
+GEOMETRIES = HERE.parents[2] / "cc" / "gpu" / "tests" / "data" / "ccsd_gradient.json"
 CASES = [("h2o_ccpvdz", 0), ("h2o_ccpvdz_fc", 1)]
 STATIONARITY_BAR = 1e-9
 

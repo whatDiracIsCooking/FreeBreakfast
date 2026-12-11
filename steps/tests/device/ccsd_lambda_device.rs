@@ -1,12 +1,13 @@
 //! `ccsd_lambda` on a card (tier 4, `docs/ccsd_gradient.md`, "The
 //! bars"): the DF-CCSD multipliers of water in cc-pVDZ over cc-pVDZ-JKFIT,
-//! with every electron and with its core frozen, each from its committed
+//! with every electron (the frozen-core water's case is `fb-cc`'s
+//! `tests/lambda_device.rs`, over the iteration itself, #3677), from its committed
 //! SCF run directory (`common::loaded`), converged to 1e-12 Eh and a
 //! commutator of 1e-10, through `mo_store`, `ccsd` at `energy_tolerance`
 //! 1e-11 and `amplitude_tolerance` 1e-9, and `ccsd_lambda` at its
 //! default `tolerance`, 1e-9.
 //!
-//! **The reference** is `data/ccsd_gradient.json`, PySCF's `solve_lambda`
+//! **The reference** is `fb-cc`'s `tests/data/ccsd_gradient.json`, PySCF's `solve_lambda`
 //! over the same fitted integrals at those run directories' geometry,
 //! stopped at an update of 1e-10 (`ccsd_gradient_reference.py`), whose
 //! `l1_norm` and `l2_norm` are of PySCF's normalisation: λ is mapped to it
@@ -49,9 +50,13 @@ const BAR: f64 = 1e-8;
 /// `[ccsd_lambda] tolerance`'s default, which each run stops at.
 const TOLERANCE: f64 = 1e-9;
 
-/// The case `name` of `data/ccsd_gradient.json`.
+/// The case `name` of `fb-cc`'s `tests/data/ccsd_gradient.json` (a
+/// steps test reads a method crate's data, never the reverse).
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("ccsd_gradient.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(
+        "../../../cc/gpu/tests/data/ccsd_gradient.json",
+    ))
+    .unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
@@ -136,13 +141,6 @@ fn check(name: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_all_electrons_matches_pyscfs_lambda() {
     check("h2o_ccpvdz");
-}
-
-/// Water in cc-pVDZ, oxygen's 1s frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_with_its_core_frozen_matches_pyscfs_lambda() {
-    check("h2o_ccpvdz_fc");
 }
 
 /// The least `[ccsd] mem_per_gpu` water's chain takes, by bisection over

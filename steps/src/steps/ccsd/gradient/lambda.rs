@@ -1,9 +1,9 @@
 //! The `ccsd_lambda` step (`docs/ccsd_gradient.md`, "Λ", "Steps"): the
 //! DF-CCSD gradient's multipliers after `ccsd`, `fb-cc`'s Λ phase with
 //! the ladder phase over the exchanged `B̃_vv` and the density phase's Λ1
-//! on every GPU each turn, the Jacobi update and DIIS on gpu0
-//! (`turn.rs`), after its start (`start.rs`); its cut beside it
-//! (`cut.rs`).
+//! on every GPU each turn, the Jacobi update and DIIS on gpu0:
+//! `fb_cc::ccsd::lambda::iterate` (#3677), which `turn.rs` calls; its cut
+//! and layout are that module's.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written
 //! from its `Output` by the generic write at the step's end and read into
@@ -29,12 +29,9 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
-mod cut;
-mod gpu0;
-mod start;
 mod turn;
 
-use cut::{Phases, Work, layout_of, least, phases, wide};
+use fb_cc::ccsd::lambda::{Phases, Work, layout_of, least, phases, wide};
 
 /// `ccsd_lambda.json`'s name.
 const RECORD: &str = "ccsd_lambda.json";

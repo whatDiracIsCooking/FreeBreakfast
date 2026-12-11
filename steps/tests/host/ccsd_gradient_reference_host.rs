@@ -1,5 +1,5 @@
 //! The DF-CCSD gradient's generated references, read with no device (tier
-//! 3): `tests/data/ccsd_gradient.json`, PySCF's central differences of the
+//! 3): `fb-cc`'s `tests/data/ccsd_gradient.json`, PySCF's central differences of the
 //! DF-RHF + CCSD energy over the SCF's own fit, its Λ norms and its
 //! unrelaxed one-particle density, written by `ccsd_gradient_reference.py`
 //! beside it, whose docstring says what each number is. No test recomputes
@@ -53,7 +53,7 @@ fn rows<const N: usize>(value: &Value) -> Vec<[f64; N]> {
 #[test]
 fn the_ccsd_gradient_references_hold_their_bars() {
     let energy = cases("../../../cc/gpu/tests/data/ccsd.json");
-    let gradient = cases("ccsd_gradient.json");
+    let gradient = cases("../../../cc/gpu/tests/data/ccsd_gradient.json");
     let names: Vec<_> = gradient
         .iter()
         .map(|c| c["name"].as_str().unwrap())

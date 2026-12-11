@@ -7,7 +7,7 @@
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda` at its default `tolerance`,
 //! 1e-9, and `ccsd_density`.
 //!
-//! **The reference** is `data/ccsd_gradient.json`'s `unrelaxed`, PySCF's
+//! **The reference** is `fb-cc`'s `tests/data/ccsd_gradient.json`'s `unrelaxed`, PySCF's
 //! `make_rdm1(with_mf=False)` over the same fitted integrals at those run
 //! directories' geometry, at Λ stopped under 1e-10
 //! (`ccsd_gradient_reference.py`): the correction `D − D_HF` in the AO
@@ -56,9 +56,13 @@ const IDENTITY: f64 = 1e-9;
 /// The bar on `tr D` against the electron count.
 const TRACE: f64 = 1e-10;
 
-/// The case `name` of `data/ccsd_gradient.json`.
+/// The case `name` of `fb-cc`'s `tests/data/ccsd_gradient.json` (a
+/// steps test reads a method crate's data, never the reverse).
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("ccsd_gradient.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(
+        "../../../cc/gpu/tests/data/ccsd_gradient.json",
+    ))
+    .unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)

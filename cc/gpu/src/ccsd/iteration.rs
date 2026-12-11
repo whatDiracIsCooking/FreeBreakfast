@@ -149,7 +149,11 @@ pub fn iterate(
 
 /// `stage` ended over every GPU's stream and ring: a stage of the
 /// caller's thread whose work ran on all of them.
-fn everywhere(stage: Scope, gpus: &[&mut GpuResources], rings: &[&ForkStream]) -> Status {
+pub(crate) fn everywhere(
+    stage: Scope,
+    gpus: &[&mut GpuResources],
+    rings: &[&ForkStream],
+) -> Status {
     let streams = gpus.iter().map(|gpu| gpu.stream());
     stage.end(streams.chain(rings.iter().map(|ring| ring.stream())))
 }

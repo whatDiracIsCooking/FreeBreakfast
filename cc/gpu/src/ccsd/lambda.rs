@@ -9,8 +9,25 @@
 //! ([`LambdaPhase::exchange`]); the start `λ = t`; and the gather of the
 //! tasks' rows, on the host or onto gpu0. Written from the safe wrappers alone: the
 //! contraction and the permute-add of this crate.
+//!
+//! And the Λ iteration over them ([`iterate`], #3677), the `ccsd_lambda`
+//! step's body: the start at the converged amplitudes, then the turns, the
+//! sum on gpu0, the Jacobi update and DIIS, over the CCSD iteration's
+//! [`Cut`](crate::ccsd::iteration::Cut) and host helpers; its cut and
+//! layout beside it ([`Phases`], [`least`], [`wide`], [`phases`],
+//! [`layout_of`], [`gpu_of`], [`gpu0_of`], [`Work`]).
 
 #![forbid(unsafe_code)]
+
+mod cut;
+mod gpu0;
+mod start;
+mod turn;
+
+pub use cut::{
+    Gpu0, OnGpu, Phases, Tenants, Work, gpu_of, gpu0_of, layout_of, least, phases, wide,
+};
+pub use turn::{Context, Converged, Options, iterate};
 
 use std::ops::DerefMut;
 
