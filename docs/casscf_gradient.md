@@ -172,10 +172,11 @@ Z-vector:
   space's minimum. With dynamic weights the probe runs once before the
   roots' solves; a coupling's last solve is on the same H̃. Its cost is
   one more solve's products, from a unit s spread over every pair: on
-  the four water examples (a debug build, the RTX 3080) the response's
-  solve went from 149 to 332 ms (`casscf_sa_gradient.toml`), 281 to 472
-  (`casscf_dw_gradient.toml`), 173 to 236 (`casscf_nac.toml`) and 501 to
-  1181 (`casscf_dw_nac.toml`, the gap-scaled tolerance). In one process
+  the four Cs water examples (a debug build at f0203e30, the RTX 3080,
+  CUDA, without the probe and with it, one run each) the response's
+  solve went from 100 to 276 ms (`casscf_sa_gradient.toml`), 198 to 391
+  (`casscf_dw_gradient.toml`), 69 to 237 (`casscf_nac.toml`) and 287 to
+  474 (`casscf_dw_nac.toml`, the gap-scaled tolerance). In one process
   the Z-vectors after it are the same to the bit as without it: `pcg`
   starts from zero and H̃'s products keep no state.
 - **The rotations among the roots.** At unequal weights each pair r < s

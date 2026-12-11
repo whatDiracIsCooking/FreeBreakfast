@@ -294,37 +294,51 @@ it is the signed `1 / diag(H)`; once θ falls below the diagonal it is
 positive, as the exact one at μ, which lies below H̃'s lowest eigenvalue,
 is. The diagonal is indefinite at a state average's first macro
 iterations (9 to 11 of `casscf_sa.toml`'s 131 pairs negative, |diag(H)|
-down to 1e-4 against a largest of 95), and there the fixed signed
+down to 1e-4 against a largest of 96), and there the fixed signed
 `1 / diag(H)` stopped at `MAX_MICRO`. Against it, in one process on the
-same H̃ and g each macro iteration, the shifted one taken:
+same H̃ and g each macro iteration, the shifted one taken (an uncommitted
+harness at f0203e30, the release binary, the RTX 3080, CUDA):
 
-| Example | Products a solve, fixed → shifted | Macro iterations at `MAX_MICRO`, fixed → shifted |
+| Example | Products over the run's solves, fixed → shifted | Macro iterations at `MAX_MICRO`, fixed → shifted |
 |---|---|---|
 | `casscf.toml` | 46 → 34 | 1 (the first, 16 → 6) → 0 |
-| `casscf_sa.toml` | 81 → 55 | 2 (the second, 16 → 5; the third, 16 → 8) → 0 |
+| `casscf_sa.toml` | 81 → 56 | 2 (the second, 16 → 5; the third, 16 → 9) → 0 |
 | `casscf_dw.toml` | 81 → 65 | 1 (the third, 16 → 6) → 0 |
-| `casscf_gradient.toml` | 53 → 41 | 1 → 0 |
-| `casscf_sa_gradient.toml`, `casscf_dw_gradient.toml`, `casscf_nac.toml`, `casscf_dw_nac.toml` | 25 to 28 → one fewer | 0 → 0 |
+| `casscf_gradient.toml` | 53 → 41 | 1 (the first, 16 → 6) → 0 |
+| `casscf_sa_gradient.toml` | 89 → 76 | 1 (the first, 16 → 5) → 0 |
+| `casscf_nac.toml` | 99 → 83 | 1 (the first, 16 → 6) → 0 |
+| `casscf_dw_gradient.toml`, `casscf_dw_nac.toml` | 78 → 67 | 0 → 0 |
 
-Whole solves with either take the same macro iterations to the same
-energy, to 1e-12 (dynamic weights' to 2e-9, within their own run-to-run
-spread of 6e-9, `WEIGHTS_TOL` holding the weights to 1e-8), and each
-Z-vector converges (`casscf_sa_gradient.toml`'s in 14 products to
-4.8e-11, `casscf_nac.toml`'s in 15 to 2.5e-11). Near convergence, where
-diag(H) is positive and well above θ, the two take the same products to
-the same μ.
+Whole solves with either reach the same energy, to 1e-12 (dynamic
+weights' to 2.1e-9, within the 3e-9 that `WEIGHTS_TOL`'s 1e-8 on the
+weights leaves at their roots' 0.30 hartree gap), in the same macro
+iterations but on `casscf_sa_gradient.toml` and `casscf_nac.toml`, where
+the shifted one takes one more (12 against 11, 13 against 12) and still
+fewer products (76 against 94, 83 against 93); and each Z-vector
+converges (`casscf_sa_gradient.toml`'s in 28 products to 9.2e-11,
+`casscf_nac.toml`'s in 19 to 1.2e-11). Near convergence, where diag(H)
+is positive and well above θ, the two take the same products to the
+same μ.
 
 A Davidson from the head's unit vector can still converge on a pair
 above the lowest while θ is above part of the diagonal: `casscf_sa.toml`'s
 second macro iteration converges at μ −6.2e-3, where the fixed one's
-capped Ritz value, an upper bound on the lowest, is −5.1e-2. The trust
+capped Ritz value, an upper bound on the lowest, is −4.3e-2. The trust
 region and the energy's rejection hold the step, and the solve reaches
-the same solution. #3215 measured the fixed positive forms that did not
-keep it: `1 / max(|diag(H)|, 1e-2)` converged there too, but at its
-solution of `casscf_sa_gradient.toml` and `casscf_dw_gradient.toml` the
-Z-vector's `pcg` met `p·Ap < 0`; the signed one floored at 1e-2 took
-`casscf_sa.toml` to a higher solution, −75.952016 hartree against
-−75.955972.
+the same solution. Of the fixed forms #3215 measured, the signed one
+floored at 1e-2 takes `casscf_sa.toml` to a higher solution,
+−75.952016 hartree against −75.955972 (the same run). The positive
+`1 / max(|diag(H)|, 1e-2)` reaches the same solutions as the shifted one
+on `casscf_sa.toml` and the four Cs examples, in 62, 75, 85 and 83 TRAH
+products against the shifted one's 55, 76, 67 and 83 (`casscf_sa.toml`,
+`casscf_sa_gradient.toml`, the two with dynamic weights, which share a
+CASSCF, and `casscf_nac.toml`), and each Z-vector after it converges.
+#3215 saw that Z-vector's `pcg` meet `p·Ap < 0` on
+`casscf_sa_gradient.toml` and `casscf_dw_gradient.toml`, but those runs
+were at the saddle of `active = [2, 3, 5, 6]` (#3404), where H̃ itself
+is indefinite, so that measurement says nothing of the form and is
+dropped. The shifted one is kept as Davidson's own form; on these
+examples the positive one does not lose a solution.
 
 **The trial** is C exp(κ(x)). Its weighted energy needs the next
 iteration's integrals and CI, so the trial is the next macro iteration's
