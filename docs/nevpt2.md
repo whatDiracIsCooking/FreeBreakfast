@@ -362,9 +362,18 @@ step that reaches the other GPUs through the manager alone.
 
 **One departure from [`memory.md`](memory.md), "Batched only"**: the MO
 blocks are O(N³) and held whole on gpu0, and the walks run on gpu0 alone,
-not over every GPU. The slabs, the O(N⁴) external blocks, are never held
-whole: a class walks them a batch at a time. Holding B's blocks on the
-host and dealing the walks over the GPUs is the later milestone's.
+not over every GPU. The slabs, the O(N⁴) external blocks, are never
+required whole: a class's walk holds every slab at once only where the
+whole walk's scratch is under `WALK_BYTES` (`mcscf/gpu/src/nevpt2/state.rs`),
+1 GiB of each kind, as a small molecule's is (water's, a CAS(10,10) of
+decapentaene's), and otherwise walks them the widest batch under it,
+never under one row's. **The bound stands, a fixed constant and no
+key**: it bounds the step's scratch, not its time, since the walk's time
+is flat past it (gly5's walk is 4.89 s at 4 GiB, 4.95 s at 1 GiB and
+5.32 s at 256 MiB, "Measured"), as [`memory.md`](memory.md), "Batched
+only", has width stop mattering early; a test forces batches through
+`Batch::Width`, not a key. Holding B's blocks on the host and dealing the
+walks over the GPUs is the later milestone's.
 
 What the step holds besides the manager's own, each a function of
 (n_aux, n_core, n_act, n_virt, `nroots`) declared in `mem_budget`'s
@@ -486,17 +495,101 @@ the C++ tree's numbers.
 | PC with every input rotated by a random active U | unrotated, the same dropped counts | 1e-12 | a congruence of (K, S), through two eigensolves |
 | Each QD coupling and transition norm, from the golden transition RDMs | the QD goldens | 1e-10 hartree | the same arithmetic |
 | The diagonal-then-pairs couplings | the whole n × n call | 1e-10 of the pair's largest diagonal class energy | the division moves |
-| `[nevpt2]` from a config, each root's classes and total, frozen or not | the goldens | 1e-7 hartree | NEVPT2 linear in the CI's residual, at the `conv_tol_grad` each test states |
+| `[nevpt2]` from a config, each root's classes and total, frozen or not | the goldens | 1e-7 hartree, but N₂'s SC Srs and SC total | NEVPT2 linear in the CI's residual, at the `conv_tol_grad` each test states |
 | Sr and Srs under a frozen core | unfrozen | 1e-12 | they carry no core index |
 | QD energies; eigenvectors | the goldens | 1e-7 hartree; 1e-6 | the energies' bar over the smallest gap |
 | Open shells, per class; QD couplings | PySCF and block2; the brute force | 1e-7 hartree; 1e-10 | as closed shells |
 
+**N₂'s SC Srs is not a number at 1e-7.** N₂'s degenerate π virtuals are
+split arbitrarily by the canonicalization, a `syevd` over a Fock whose
+rounding moves from run to run, where the goldens split them by irrep.
+PC is invariant to the split (each class's pencil is congruent under
+it), and so is every SC class but Srs, which is contracted per virtual
+pair: it moves 2.6e-8 to 7.4e-8 hartree with the split, over seven runs
+on an A6000. So the step's tests hold N₂'s SC classes but Srs, and not
+its SC total, and hold SC whole, every class and the total, on water,
+which has no degenerate orbital (`mcscf/gpu/tests/nevpt2_device.rs`'s
+module page).
+
 ## Measured
 
-The step's wall time by stage (RDMs, MO blocks, class walks, PC solves,
-QD pairs), SC and PC, state-specific and QD, on three sizes, with the peak
-device memory against the declared scratch: filled by #3286, all on CUDA
-on one card.
+The step's wall time by stage, SC and PC, state-specific and QD, on three
+sizes, with the peak device memory against the declared footprint
+(#3286). Each column is one run of the release binary, `sync_stages =
+true`, on one RTX A6000 (card 1 of a 2× RTX A6000 VM, 48 GiB, CUDA 13.0,
+driver 580.196.11), the card's lock held, nothing else on it, at
+99a0b71f with #3286's share of `without_overlap` and a measurement patch
+beside it: stage scopes, each a `Scope::end` over gpu0's stream, around
+`state`'s RDMs (`rdm12` and `rdm3`; QD's `trans_rdm3` its own row), its
+Fock and canonicalization, its MO blocks and h2e, its class walks, QD's
+diagonal and pairs, and PC's solve of each class (#3697 lands them). The
+configs are `examples/nevpt2.toml`'s shape at cc-pVDZ / cc-pVDZ-JKFIT,
+`[resources]` and `[eri]` the defaults, one root state-specific and two
+at equal weights for QD, no frozen core:
+
+| Case | AOs, aux | core, active, virtual | Reference |
+|---|---|---|---|
+| Water (`examples/water.xyz`), the goldens' | 24, 116 | 3, CAS(4,4) `[2, 3, 5, 6]`, 17 | `[casscf]`, `conv_tol_grad` 1e-8 |
+| Decapentaene (`tests/data/decapentaene.xyz`), its π | 200, 976 | 31, CAS(10,10) `[31..=37, 42, 46, 47]`, 159 | `[casscf]`, `conv_tol_grad` default |
+| gly5 (`tests/data/gly5.xyz`) | 379, 1861 | 77, CAS(6,6) frontier, 296 | `[casci]` over the RHF orbitals |
+
+Each time is the stage's total over the step, in ms (`timing.json`'s
+rows; a QD run's RDMs are its two roots'):
+
+| Stage | Water SC | PC | Decapentaene SC | PC | gly5 SC | PC |
+|---|---|---|---|---|---|---|
+| Active-space integrals and F^I's J/K pass | 4.0 | 3.9 | 161.9 | 161.8 | 853.5 | 854.4 |
+| RDMs: `rdm12`, `rdm3` | 0.8 | 0.8 | 1390.9 | 1390.6 | 1.8 | 1.7 |
+| Fock and canonicalization | 0.9 | 1.0 | 8.3 | 6.6 | 13.9 | 13.9 |
+| MO blocks and h2e | 0.4 | 0.5 | 34.1 | 33.4 | 325.4 | 324.0 |
+| Class walks | 22.2 | 27.4 | 664.3 | 906.0 | 4945.8 | 5357.8 |
+| of which PC's solves | | 10.0 | | 434.6 | | 48.2 |
+| **The step's `run`** | **30.4** | **35.2** | **2262** | **2501** | **6143** | **6553** |
+| Device peak; declared | 570; 132.5 MiB | 572; 133.4 MiB | 2500; 2058 MiB | 2500; 2058 MiB | 4602; 4157 MiB | 4604; 4157 MiB |
+
+| QD stage, two roots | Water SC | PC | Decapentaene SC | PC |
+|---|---|---|---|---|
+| Active-space integrals and F^I's J/K pass | 3.6 | 3.9 | 162.2 | 162.4 |
+| RDMs: the average's and each root's `rdm12`, each root's `rdm3` | 1.5 | 1.5 | 2851.6 | 2852.2 |
+| Fock and canonicalization, once | 0.9 | 1.0 | 6.6 | 6.6 |
+| MO blocks and h2e, once | 0.5 | 0.5 | 33.8 | 33.9 |
+| The diagonal: each root's classes | 43.7 | 55.7 | 1277.5 | 1985.4 |
+| of which PC's solves | | 18.9 | | 876.4 |
+| The pair: two `trans_rdm3` | 0.2 | 0.2 | 971.0 | 971.0 |
+| The pair: its two transition walks | 13.8 | 11.6 | 250.0 | 390.2 |
+| **The step's `run`** | **66.6** | **76.3** | **5561** | **6593** |
+| Device peak; declared | 572; 133.1 MiB | 572; 134.2 MiB | 2568; 2130 MiB | 2568; 2130 MiB |
+
+The peak is `nvidia-smi`'s used memory on the card, sampled every 100 ms
+over the run; declared is the run's budget total on gpu0 (`budget.txt`:
+every step's `Output`s, the packed scratch, the BLAS workspace and the
+remainder). The peak is the declaration plus 438 to 445 MiB in every
+run, the CUDA context and the loaded kernel modules, which nothing
+budgets: nothing `[nevpt2]` allocates goes past its layout. The step's
+own scratch is 1.6 to 3.6 MiB on water, 750 MiB (820 MiB with QD) on
+decapentaene and 1.88 GiB on gly5, whose walk is capped at `WALK_BYTES`.
+
+- **`rdm3` is a CAS(10,10)'s cost**: 61 % of decapentaene's SC step, and
+  with QD its two roots' `rdm3` and the pair's `trans_rdm3` are 69 % of
+  SC-QD's (#3698).
+- **The class walks are a molecule's cost**: 80 % of gly5's SC step,
+  where the RDMs are nothing. The walk's time is flat in its cap: gly5's
+  SC walk is 4888 ms with `WALK_BYTES` at 4 GiB, 4946 ms at 1 GiB and
+  5320 ms at 256 MiB, PC's 5313, 5358 and 5703 ms, the same energies to
+  the digit, so the 1 GiB bound stands ("Where it runs and what it
+  holds").
+- **PC's solves** are the S and K eigensolves of Sr and Si, `d = n_act³`:
+  48 % of decapentaene's PC walk (1000 × 1000), 1 % of gly5's (216).
+- **The pairs' slabs are rebuilt per entry** (each transition entry walks
+  its own slabs, #3281, #3282), and at two roots that costs little: the
+  pair's two transition walks are 20 % of the SC diagonal's walks on
+  decapentaene and 32 % on water, so sharing one slab walk per pair is
+  not filed.
+- **gly5's QD case was not run.** Its two-root SA-CASSCF over the frontier
+  CAS(6,6) had not converged after nine macro iterations, its gradient
+  rising, so the reference, not the step, would have set the run's
+  length; the QD step's costs scale as the state-specific ones above
+  plus a pair's `trans_rdm3` and transition walks.
 
 ## Where each piece is built
 

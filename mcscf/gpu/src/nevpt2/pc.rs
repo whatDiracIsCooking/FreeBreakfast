@@ -118,6 +118,8 @@ use fb_recipes::einsum::{Block, permute};
 use super::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::sc::{self, Batch, Class, EnergyInputs};
+// `pc_adjoint`'s transition builds read it from here too.
+pub(super) use super::sc::without_overlap;
 use crate::{OP_N, OP_T, RIGHT};
 
 /// The cut's floor, relative to S's largest eigenvalue: the C++'s
@@ -243,38 +245,6 @@ pub(super) fn dispatch(class: Class, x: usize) -> Result<i32> {
             "nevpt2 PC {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
         ))
     })
-}
-
-/// A transition entry's `which` in place: hdm1 without its `2 δ` and
-/// hdm2 without its two `δ δ` rows, whose factor is ⟨I|J⟩ = 0
-/// (`make_hdm1` and `make_hdm2` at `overlap` 0); any other unchanged.
-/// Enqueue-only.
-///
-/// # Errors
-/// A permute's or an einsum's failure.
-#[track_caller]
-pub(super) fn without_overlap(
-    gpu: &GpuResources,
-    which: Intermediate,
-    n: usize,
-    delta: Part<'_, f64>,
-    out: &mut impl DeviceSliceMut<f64>,
-    work: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let two = [n; 2];
-    match which {
-        Intermediate::Hdm1 => {
-            let whole = Block::whole(&two);
-            permute(gpu, -2.0, (&delta, &whole), 1.0, (out, &whole))
-        }
-        Intermediate::Hdm2 => {
-            let ops = [(delta, &two[..]), (delta, &two[..])];
-            let four = [n; 4];
-            einsum(gpu, "il,jk->ijkl", &ops, None, 2.0, (out, &four), work)?;
-            einsum(gpu, "ik,jl->ijkl", &ops, None, -4.0, (out, &four), work)
-        }
-        _ => Ok(()),
-    }
 }
 
 /// One slab of a class's walk: its block, the C++'s string contracting it
