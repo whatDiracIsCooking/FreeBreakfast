@@ -658,6 +658,7 @@ fn a_run_is_its_tables() {
             "cubic",
             format!("{scf} {hessian} one_electron_cubic df_cubic cubic_response cubic"),
         ),
+        ("eom_ccsd", format!("{scf} mo_store ccsd eom")),
         (
             "gradient",
             format!("{scf} one_electron_gradient df_gradient gradient"),

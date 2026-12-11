@@ -40,7 +40,7 @@ use crate::steps::eri::EriStep;
 /// assert_eq!((eom.space, eom.properties, eom.load, eom.write), (8, false, false, None));
 /// let error = Config::parse(&format!("{base}[eom]\nroots = 4\nshift = 1\n"), Path::new("."))
 ///     .unwrap_err();
-/// assert!(error.message.starts_with("config:8: unknown field `shift`"), "{}", error.message);
+/// assert!(error.message.starts_with("config:9: unknown field `shift`"), "{}", error.message);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
