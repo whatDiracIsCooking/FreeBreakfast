@@ -202,9 +202,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_response_device",
-        "its body is fb-cc's, fb-scf's and fb-mp2's calls in sequence since #3679, cut at their \
-         seams (W1); z converts to fb-scf on committed ℓ and D_rel and W to fb-mp2 on committed \
-         z, #3679's remainder",
+        "its z is fb-scf's (#3783); its D_rel and W are measured too small to pay (~0.4 s); \
+         fixture cost: a CCSD probe in fb-mp2's mp2_density_device, generator rows for z, D, F^g \
+         and x, and X⁰ a second copy of fb-cc's without_z (#3800)",
     ),
     (
         "ccsd_gradient_device",
