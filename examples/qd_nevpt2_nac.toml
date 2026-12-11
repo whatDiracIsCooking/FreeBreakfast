@@ -1,0 +1,49 @@
+# The PC-QD-NEVPT2 derivative coupling <0|d1/dR> between water's two QD
+# states in cc-pVDZ, one O-H bond stretched (water_cs.xyz), over the two
+# lowest singlets' state-averaged DF-CASSCF at equal weights, CAS(4,4)
+# over the RHF's frontier orbitals, the DF-RHF's own fit in
+# cc-pVDZ-JKFIT, every electron correlated. nevpt2_response solves h_PQ's
+# Lagrangian and d^CAS's and d^PT2's Z-vectors, casscf_df_gradient runs a
+# derivative pass for each (pieces = true; one pass over their sum
+# without), and nevpt2_nac sums them. Writes the SCF's and the CASSCF's
+# files, as casscf_sa.toml does; nevpt2_response.json (H_eff's
+# eigenvalues, the pair's coupling record and the solves' residuals) and
+# its multipliers as .npy; and nac.npy (n_atom x 3, bohr^-1, the xyz
+# file's atom order) and nac.json (the states, H_eff's eigenvalues and R,
+# the gaps, the residuals, and the pieces h_PQ, d^CAS, d^PT2 and their
+# CSF part apart), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water_cs.xyz"    # Angstrom, relative to this file; closed shells alone (#3335)
+                        # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: a [casscf] of two roots or more; a [casci] is refused
+ncas = 4
+nelecas = 4
+nroots = 2             # fixed weights; dynamic_weights_beta is refused beside the QD coupling (#3336)
+conv_tol_grad = 1e-8   # the Lagrangians' orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [nac] no nevpt2 energy step runs
+contraction = "pc"     # the default
+quasi_degenerate = true  # required beside [nac]: [nac] states are then QD states
+frozen_core = false    # the default, and the only one beside [nac]: the coupling is all-electron
+
+[nac]                  # the QD states' coupling, beside [nevpt2] quasi_degenerate; [gradient] beside it is refused
+states = [0, 1]        # required: [P, Q], bra and ket, QD states, H_eff's eigenvalues ascending: d_PQ = <P|dQ/dR>
+mult_ediff = false     # default false: true gives the total times E_Q - E_P, no gap refused
+use_etfs = false       # default false: true drops the CSF terms (electron-translation factors)
+pieces = true          # default false: true reports h_PQ, d^CAS, d^PT2 and their CSF part apart, three derivative passes
+
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true
+
+[nevpt2_nac]           # load: read nac.npy and nac.json from the input instead; write: them, on by default
+load = false
+write = true
