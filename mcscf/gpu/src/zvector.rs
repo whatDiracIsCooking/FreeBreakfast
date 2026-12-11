@@ -91,8 +91,15 @@
 //!    `M = GᵀY`, by an LU on the host a column
 //!    (`crate::dynamic_response::woodbury`: a pivot at or under 1e-12 of
 //!    the largest is `Numerical`, naming β), and `λ = λ₀ + Z W′ β`.
+//!
+//!    [`BlockTenants::solve_transposed`] is the gradient's orientation,
+//!    `A + G W′ᵀ Gᵀ` (`docs/nevpt2_gradient.md`, "Dynamic weights": a
+//!    functional's multipliers solve the transpose of the CP-CASSCF's
+//!    system): W′ᵀ in W′'s place throughout, `(1 + M W′ᵀ) a = Gᵀ λ₀` and
+//!    `λ = λ₀ + Z W′ᵀ a`; then `Gᵀ λ_o = a` and the mix's correction is
+//!    `u = W′ᵀ a`, which a caller reads off λ_o.
 //! 5. **The unreduced equations**, one coupled product at λ a batch (plus
-//!    `G W′ Gᵀ λ_o` with dynamic weights): each column's residual over
+//!    `G W′ Gᵀ λ_o`, or `G W′ᵀ Gᵀ λ_o`, with dynamic weights): each column's residual over
 //!    every row, the solve's coordinates, back in [`Lambda`]; above 1e-6
 //!    it is a `Divergence` naming the column: an inner CI solve can stop
 //!    on a direction `H₀ − E_r` is not positive along, and the rows are
@@ -819,7 +826,6 @@ impl BlockTenants<'_> {
         clippy::too_many_arguments,
         reason = "the system, its stop, the dynamic weights' term and the results"
     )]
-    #[allow(clippy::too_many_lines, reason = "the solve, step by step")]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -828,6 +834,72 @@ impl BlockTenants<'_> {
         diagonal: &[f64],
         tolerance: f64,
         dynamic: Option<&Dynamic<'_>>,
+        into: &mut Lambda<'_>,
+    ) -> Result<f64> {
+        let oriented = dynamic.map(|d| (d, false));
+        self.oriented(held, relaxed, rhs, (diagonal, tolerance), oriented, into)
+    }
+
+    /// [`Self::solve`] with the dynamic weights' term in the gradient's
+    /// orientation, `A + G W′ᵀ Gᵀ` (the module's "The block solve", step
+    /// 4): the multipliers of a functional whose orbital rows `rhs` holds,
+    /// b̃ = b + G q with q the functional's explicit weight derivative
+    /// contracted with W′ᵀ, at a dynamically weighted average. Gᵀ λ_o is
+    /// then a of `(1 + M W′ᵀ) a = Gᵀ λ₀`, and the mix's correction u = W′ᵀ a.
+    ///
+    /// # Errors
+    /// [`Self::solve`]'s, `Numerical` naming β for a singular `1 + M W′ᵀ`.
+    ///
+    /// # Panics
+    /// [`Self::solve`]'s.
+    #[debug_requires(
+        eq!(relaxed.weights.len(), self.roots) && relaxed.weights.iter().all(|w| *w > 0.0),
+        "H̃ is over the layout's roots, each of positive weight"
+    )]
+    #[debug_requires(
+        le!(1, into.products.len())
+            && eq!(rhs.0.len(), into.products.len() * self.count)
+            && eq!(rhs.1.len(), into.products.len() * self.roots * self.full)
+            && eq!(
+                rhs.2.len(),
+                into.products.len() * rotating_pairs(relaxed.weights).filter(|&p| p).count()
+            )
+            && eq!(into.orbital.len(), rhs.0.len())
+            && eq!(into.ci.len(), rhs.1.len())
+            && eq!(into.theta.len(), rhs.2.len())
+            && eq!(into.residuals.len(), into.products.len()),
+        "a column of pairs, CI rows and rotations a column, in and out"
+    )]
+    #[debug_requires(le!(self.count, diagonal.len()), "the diagonal holds the pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, the dynamic weights' term and the results"
+    )]
+    pub fn solve_transposed(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        rhs: (&[f64], &[f64], &[f64]),
+        diagonal: &[f64],
+        tolerance: f64,
+        dynamic: &Dynamic<'_>,
+        into: &mut Lambda<'_>,
+    ) -> Result<f64> {
+        let oriented = Some((dynamic, true));
+        self.oriented(held, relaxed, rhs, (diagonal, tolerance), oriented, into)
+    }
+
+    /// [`Self::solve`]'s and [`Self::solve_transposed`]'s body, the
+    /// dynamic weights' term W′ᵀ in W′'s place when `dynamic`'s flag is set.
+    #[allow(clippy::too_many_lines, reason = "the solve, step by step")]
+    fn oriented(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        rhs: (&[f64], &[f64], &[f64]),
+        (diagonal, tolerance): (&[f64], f64),
+        dynamic: Option<(&Dynamic<'_>, bool)>,
         into: &mut Lambda<'_>,
     ) -> Result<f64> {
         let BlockTenants {
@@ -1055,10 +1127,18 @@ impl BlockTenants<'_> {
             )?;
 
             // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
-            // GᵀY, Y = −Z.
-            if let Some(d) = dynamic {
+            // GᵀY, Y = −Z; transposed, W′ᵀ in W′'s place.
+            if let Some((d, transposed)) = dynamic {
                 let (energies, (z_o, z_c, z_theta)) = (d.weights.1, d.z);
-                w_prime.copy_from_slice(&d.weights.0.jacobian(energies));
+                let jacobian = d.weights.0.jacobian(energies);
+                for (at, to) in w_prime.iter_mut().enumerate() {
+                    let (row, col) = (at % r, at / r);
+                    *to = if transposed {
+                        jacobian[col + r * row]
+                    } else {
+                        jacobian[at]
+                    };
+                }
                 let gpu = held.gpu(GPU0);
                 gpu.gemm(
                     OP_T,
@@ -1160,7 +1240,7 @@ impl BlockTenants<'_> {
                     &mut y_theta[..pb],
                 ),
             )?;
-            if let Some(d) = dynamic {
+            if let Some((d, _)) = dynamic {
                 let gpu = held.gpu(GPU0);
                 gpu.gemm(
                     OP_T,
