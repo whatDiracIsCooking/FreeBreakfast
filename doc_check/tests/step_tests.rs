@@ -89,7 +89,6 @@ const KEPT: &[(&str, u32)] = &[
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
     ("one_electron_hessian_device", 3632),
-    ("open_localization_device", 3640),
     ("rohf_device", 3641),
     ("rohf_ediis_device", 3641),
     ("scf_limits_device", 3640),
@@ -139,6 +138,11 @@ const STAYS: &[(&str, &str)] = &[
     (
         "one_electron_gradient_device",
         "a chain test, decided in milestone 3",
+    ),
+    (
+        "open_localization_device",
+        "its number is fb-steps' own body's (`steps/src/steps/scf/localization/`); moving the \
+         body to its crate is the fix",
     ),
     (
         "ccsd_device",
