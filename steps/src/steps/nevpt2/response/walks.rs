@@ -1,0 +1,219 @@
+//! `nevpt2_response`'s class walks, each the contraction's, SC's or PC's
+//! at the energy's floor, 0, its widest batch the scratch holds: one
+//! root's backwards ([`walk_back`]), and a QD state's forward
+//! ([`forward`]) and backwards at W ([`backwards`]).
+
+use std::ops::DerefMut;
+
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
+use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
+use fb_mcscf::nevpt2::adjoint::Built;
+use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::qd_adjoint::{Handoff, QdBuilt};
+use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
+use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
+use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
+
+/// The class walk backwards, SC's or PC's at the energy's floor, 0, its
+/// widest batch the scratch holds; PC's dropped counts into `dropped`, its
+/// energies handed back as SC's, the norms and amplitudes empty, which is
+/// all the Lagrangian reads of them.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as the Lagrangian hands them"
+)]
+pub(super) fn walk_back<'a>(
+    pc: bool,
+    (gpu, counts, built, bars): (
+        &fb_core_gpu::device::GpuResources,
+        &fb_mcscf::nevpt2::integrals::Counts,
+        &Built<'_>,
+        &mut EnergyBars<'_>,
+    ),
+    (lambda, host, scratch): (
+        (&mut PartMut<'_, f64>, usize),
+        &mut Option<fb_core_gpu::budget::PinnedScratch<'a, f64>>,
+        &mut PartMut<'_, f64>,
+    ),
+    (host_info, info): (
+        &mut Option<fb_core_gpu::budget::PinnedScratch<'_, i32>>,
+        &mut fb_core_gpu::budget::DeviceScratch<'_, i32>,
+    ),
+    dropped: &mut [u64; 8],
+) -> Result<ClassEnergies> {
+    let (blocks, inputs) = (built.blocks(), built.inputs());
+    if !pc {
+        return sc_adjoint::class_energies_adjoint(
+            gpu,
+            counts,
+            &blocks,
+            &inputs,
+            Batch::Budget,
+            bars,
+            lambda,
+            host,
+            scratch,
+        );
+    }
+    let e = pc_adjoint::class_energies_adjoint(
+        gpu,
+        counts,
+        &blocks,
+        &inputs,
+        Batch::Budget,
+        0.0,
+        bars,
+        lambda,
+        host,
+        host_info,
+        scratch,
+        info,
+    )?;
+    for (to, class) in dropped.iter_mut().zip(&e.classes) {
+        *to = class.dropped as u64;
+    }
+    Ok(ClassEnergies {
+        classes: e.classes.clone().map(|c| ClassEnergy {
+            norm: 0.0,
+            energy: c.energy,
+            amplitudes: Vec::new(),
+        }),
+        total: e.total,
+    })
+}
+
+/// E\[W\]'s n² elements forward, `M n + N` as the walk's pair inputs: each
+/// element's total C_MN, its eight classes' energies and PC's dropped
+/// counts (0 under SC).
+pub(super) struct Elements {
+    pub(super) totals: Vec<f64>,
+    pub(super) classes: Vec<[f64; 8]>,
+    pub(super) dropped: Vec<[u64; 8]>,
+}
+
+/// The QD walk forward over `built`, SC's or PC's (`pc`) at the floor 0,
+/// its widest batch the scratch holds.
+///
+/// # Errors
+/// The walk's: a PC refusal naming the class and the state among them.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as the Lagrangian hands them"
+)]
+pub(super) fn forward<H, I>(
+    pc: bool,
+    (gpu, counts, built): (&GpuResources, &Counts, &QdBuilt<'_>),
+    (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
+    (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
+) -> Result<Elements>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let blocks = built.blocks();
+    let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
+    let energies = |e: &[f64; 8]| *e;
+    if !pc {
+        let got = qd::sc_effective_hamiltonian(
+            gpu,
+            counts,
+            &blocks,
+            &pairs,
+            &[],
+            Batch::Budget,
+            host,
+            scratch,
+        )?;
+        let got: Vec<_> = got.into_iter().flatten().collect();
+        return Ok(Elements {
+            totals: got.iter().map(|e| e.total).collect(),
+            classes: (got.iter())
+                .map(|e| energies(&e.classes.clone().map(|c| c.energy)))
+                .collect(),
+            dropped: got.iter().map(|_| [0; 8]).collect(),
+        });
+    }
+    let got = qd::pc_effective_hamiltonian(
+        gpu,
+        counts,
+        &blocks,
+        &pairs,
+        &[],
+        Batch::Budget,
+        0.0,
+        host,
+        host_info,
+        scratch,
+        info,
+    )?;
+    let got: Vec<_> = got.into_iter().flatten().collect();
+    Ok(Elements {
+        totals: got.iter().map(|e| e.total).collect(),
+        classes: (got.iter())
+            .map(|e| energies(&e.classes.clone().map(|c| c.energy)))
+            .collect(),
+        dropped: (got.iter())
+            .map(|e| e.classes.clone().map(|c| c.dropped as u64))
+            .collect(),
+    })
+}
+
+/// The QD walk backwards at H̄ = `w`, SC's or PC's at the floor 0, onto
+/// the bars, Λ and the hand-off `qd_lagrangian` gives it.
+///
+/// # Errors
+/// The walk's.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as the Lagrangian hands them"
+)]
+pub(super) fn backwards<'a>(
+    pc: bool,
+    w: &[f64],
+    (gpu, counts, built, bars): (&GpuResources, &Counts, &QdBuilt<'_>, &mut [EnergyBars<'_>]),
+    (lambda, handoff, host, scratch): (
+        (&mut PartMut<'_, f64>, usize),
+        &mut Handoff<'_>,
+        &mut Option<PinnedScratch<'a, f64>>,
+        &mut PartMut<'_, f64>,
+    ),
+    (host_info, info): (
+        &mut Option<PinnedScratch<'_, i32>>,
+        &mut DeviceScratch<'_, i32>,
+    ),
+) -> Result<()> {
+    let (blocks, pairs) = (built.blocks(), built.pairs());
+    if pc {
+        pc_adjoint::pc_effective_hamiltonian_adjoint(
+            gpu,
+            counts,
+            &blocks,
+            &pairs,
+            w,
+            Batch::Budget,
+            0.0,
+            bars,
+            lambda,
+            &mut *handoff,
+            (host, host_info),
+            scratch,
+            info,
+        )?;
+    } else {
+        sc_adjoint::sc_effective_hamiltonian_adjoint(
+            gpu,
+            counts,
+            &blocks,
+            &pairs,
+            w,
+            Batch::Budget,
+            bars,
+            lambda,
+            &mut *handoff,
+            host,
+            scratch,
+        )?;
+    }
+    Ok(())
+}

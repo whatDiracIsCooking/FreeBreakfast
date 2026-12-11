@@ -686,6 +686,10 @@ fn a_run_is_its_tables() {
         ("overlap", "overlap".to_owned()),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),
+        (
+            "qd_nevpt2_gradient",
+            format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
+        ),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),
         ("rohf", scf.to_owned()),

@@ -1,0 +1,39 @@
+# The SC-QD-NEVPT2 nuclear gradient of water's second QD state in cc-pVDZ
+# over the three lowest singlets' state-averaged DF-CASSCF, CAS(4,4) over
+# the RHF's frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, the
+# O 1s frozen: roots 0 and 1 at equal weights (a zeta pair), root 2 at a
+# smaller one (two rotating pairs), the state mixing roots 1 and 2. Writes the SCF's and the CASSCF's
+# files, as casscf_sa.toml does; nevpt2_response.json (the state, H_eff's
+# eigenvalues, the mix, zeta and Theta, the Z-vector's residual and the
+# symmetry gate's six blocks) and the multipliers and the extra MO adjoint
+# as .npy; and gradient.json and gradient.npy (n_atom x 3, hartree/bohr),
+# the record holding the state, H_eff's eigenvalues and its gaps beside
+# the CASSCF gradient's; beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: QD needs a [casscf] of two roots or more
+ncas = 4
+nelecas = 4
+nroots = 3
+weights = [0.4, 0.4, 0.2]  # fixed weights; dynamic_weights_beta is refused beside the QD gradient (#3333)
+conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
+contraction = "sc"     # default "pc"
+quasi_degenerate = true  # [gradient] root is then a QD state
+frozen_core = true     # default false; true: the chemical core, water's 1s, frozen
+
+[gradient]             # the QD state's gradient
+root = 1               # the QD state K, H_eff's eigenvalues ascending; past the roots is refused
+
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

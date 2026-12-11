@@ -98,7 +98,10 @@
 //!
 //! **The state form** is [`state`]: QD state K's W = u_K u_Kᵀ from H_eff's
 //! eigenvectors, a state within 1e-8 hartree of another refused, and
-//! H_eff's smallest gap beside it.
+//! H_eff's smallest gap beside it. H_eff is the functional's own:
+//! [`Tenants::qd_forward`] runs E\[W\]'s builders and the caller's forward
+//! QD walk on the same tenants first (`cpp-final`'s `qd_sc_lagrangian`,
+//! its step 1).
 //!
 //! At one root of weight 1 and W = \[1\] it is [`Tenants::lagrangian`]'s
 //! arithmetic: `qd_adjoint` is `sc_adjoint`'s, no pair, and g^ρ the
@@ -545,6 +548,69 @@ impl<'a> Tenants<'a> {
             (z_o, z_c),
         )?;
         refuse(&worst)
+    }
+
+    /// E\[W\]'s elements forward (the module's "The state form"): `qd_adjoint`'s
+    /// builders over `h_mo`, `b_mo` and the state average's `roots` at
+    /// `weights`, as [`Self::qd_lagrangian`] takes them, into the tenants'
+    /// arrays, then the caller's forward QD walk `walk`
+    /// (`sc_effective_hamiltonian` or `pc_effective_hamiltonian` over
+    /// [`QdBuilt::pairs`]), handed `gpu` first, with the tenants' host end
+    /// and scratch. The
+    /// elements it returns give H_eff = E δ + ½ (C + Cᵀ), whose eigenvectors
+    /// [`state`] turns into the W [`Self::qd_lagrangian`] is then called at:
+    /// the same functional at the same orbitals, so H_eff is the one the
+    /// Lagrangian differentiates.
+    ///
+    /// # Errors
+    /// `qd_adjoint`'s builders' and the walk's.
+    ///
+    /// # Panics
+    /// `qd_adjoint`'s builders'.
+    #[debug_requires(eq!(weights.len(), self.roots), "a weight a root")]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[track_caller]
+    pub fn qd_forward<T>(
+        &mut self,
+        gpu: &GpuResources,
+        (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        weights: &[f64],
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        let qd = qd_adjoint::builders(
+            gpu,
+            &self.f,
+            weights,
+            (h_mo, b_mo),
+            strings,
+            &roots,
+            &mut self.arrays,
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+        let len = self.scratch.len();
+        walk(
+            gpu,
+            &qd,
+            &mut self.host,
+            &mut part_mut(&mut self.scratch, 0, len),
+        )
     }
 
     /// The QD Lagrangian in the W form (the module's "The QD Lagrangian in

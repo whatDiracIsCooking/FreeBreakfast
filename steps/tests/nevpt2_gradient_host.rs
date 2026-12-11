@@ -7,9 +7,14 @@
 //!   energy step nor `casscf_response`, at either contraction, every
 //!   electron and with `frozen_core = true`, and budgets dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
 //!   naming the key, where the CASSCF's own gradient fits.
+//! - A QD state's (#3330): water's SA2 with `quasi_degenerate` and
+//!   `[gradient] root = 1` plans the same steps and budgets dry, at either
+//!   contraction and with the core frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
-//!   reference, `quasi_degenerate = true` (#3330), a `[casscf]` of two
-//!   roots and `[gradient] root` other than 0.
+//!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
+//!   `[gradient] root` other than 0; with it `[casscf]
+//!   dynamic_weights_beta` (#3333), one root, and a `[gradient] root` past
+//!   the roots.
 
 mod common;
 
@@ -74,6 +79,35 @@ fn the_gradient_beside_nevpt2_plans_nevpt2_response_and_the_derivative_pass() {
     }
 }
 
+/// A QD state's gradient over water's SA2 plans `nevpt2_response`,
+/// `casscf_df_gradient` and `casscf_gradient` after `casscf`, and neither
+/// `nevpt2` nor `casscf_response`, and budgets dry, at either contraction
+/// and with the core frozen.
+#[test]
+fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
+    for (contraction, frozen) in [("sc", false), ("pc", false), ("sc", true)] {
+        let tables = format!(
+            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
+             contraction = \"{contraction}\"\nfrozen_core = {frozen}\n[gradient]\nroot = 1\n"
+        );
+        let run = dry(&tables).unwrap();
+        let steps: Vec<&str> = (run.plan.edges().into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        for step in [
+            "casscf",
+            "nevpt2_response",
+            "casscf_df_gradient",
+            "casscf_gradient",
+        ] {
+            assert!(steps.contains(&step), "{step}: {steps:?}");
+        }
+        for step in ["nevpt2", "casscf_response", "gradient"] {
+            assert!(!steps.contains(&step), "{step}: {steps:?}");
+        }
+    }
+}
+
 /// Each refusal of `[nevpt2_response]`'s check, naming its key.
 #[test]
 fn each_refusal_names_its_key() {
@@ -85,8 +119,18 @@ fn each_refusal_names_its_key() {
             ["[casci]", "[gradient]"],
         ),
         (
-            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[gradient]\n"),
-            ["quasi_degenerate", "#3330"],
+            format!(
+                "{sa2}dynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n[gradient]\n"
+            ),
+            ["dynamic_weights_beta", "#3333"],
+        ),
+        (
+            format!("{CASSCF}[nevpt2]\nquasi_degenerate = true\n[gradient]\n"),
+            ["quasi_degenerate", "nroots"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[gradient]\nroot = 2\n"),
+            ["[gradient] root", "roots"],
         ),
         (
             format!("{sa2}[nevpt2]\n[gradient]\n"),

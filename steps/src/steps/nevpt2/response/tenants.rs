@@ -8,25 +8,26 @@ use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::budget::{Layout, Span};
-use fb_core_gpu::device::PartMut;
-use fb_core_gpu::device::syevd_lwork;
+use fb_core_gpu::device::{Part, syevd_lwork};
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
 use fb_mcscf::hessian::{self, host_len};
-use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian;
-use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
-use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint};
+use fb_mcscf::nevpt2::sc::Batch;
+use fb_mcscf::nevpt2::{pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
 use crate::bus::Shared;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::{Space, StringSpans};
+use crate::steps::{GPU0, OP_N, OP_T};
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards:
 /// the whole walk's where it is under this, else the widest batch under
@@ -72,10 +73,26 @@ pub(super) fn pc_lwork(
 /// The `(device, pinned)` doubles of the class walk's scratch backwards:
 /// the whole walk's, each kind capped at [`WALK_BYTES`] but never under a
 /// batch of one row's, so [`Batch::Budget`] fits the widest batch it holds.
-fn walk(counts: &Counts, pc: bool, work: usize) -> Result<(usize, usize)> {
-    let of = |batch| match pc {
-        false => sc_adjoint::class_energies_adjoint_scratch(counts, batch),
-        true => pc_adjoint::class_energies_adjoint_scratch(counts, batch, work),
+/// Over `roots` past one, QD's: the couplings' walk backwards and the
+/// forward one before it ([`fb_mcscf::nevpt2::qd`]), the more of the two.
+fn walk(counts: &Counts, pc: bool, work: usize, roots: usize) -> Result<(usize, usize)> {
+    let qd = |batch| -> Result<(usize, usize)> {
+        let (back, forward) = match pc {
+            false => (
+                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(counts, batch)?,
+                sc::class_energies_scratch(counts, batch)?,
+            ),
+            true => (
+                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(counts, roots, batch, work)?,
+                pc::class_energies_scratch(counts, batch, work)?,
+            ),
+        };
+        Ok((back.0.max(forward.0), back.1.max(forward.1)))
+    };
+    let of = |batch| match (pc, roots > 1) {
+        (_, true) => qd(batch),
+        (false, false) => sc_adjoint::class_energies_adjoint_scratch(counts, batch),
+        (true, false) => pc_adjoint::class_energies_adjoint_scratch(counts, batch, work),
     };
     let (whole, least) = (of(Batch::Width(0))?, of(Batch::Budget)?);
     let cap = WALK_BYTES / size_of::<f64>();
@@ -129,7 +146,11 @@ pub(super) struct Tenants {
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
-/// `lwork` syevd's work at an order on gpu0.
+/// `lwork` syevd's work at an order on gpu0; over `[casscf] nroots` past
+/// one (a QD state, the table's refusals hold the rest) every root's: H̃'s
+/// response at the roots, z every root's, and the Lagrangian's QD layout
+/// with the QD walks' scratch. At one root the layout is the single
+/// state's, span for span.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
@@ -146,6 +167,7 @@ pub(super) fn layout(
     let m = n;
     let count = Pairs::new(m, nc, a)?.count();
     let dim = sets.0.count() * sets.1.count();
+    let roots = shared.options::<CasscfStep>().nroots;
     let f = functional(shared, space);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
@@ -169,13 +191,13 @@ pub(super) fn layout(
         &sigmas.0,
         (&sets.0, &sets.1),
         (m, nc, a),
-        (1, 1),
+        (roots, 1),
     );
     let t = device.span(n * m);
     let h_mo = device.span(m * m);
     let b_mo = device.span(q * m * m);
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
-    let walk = walk(&f.counts, pc, work)?;
+    let walk = walk(&f.counts, pc, work, roots)?;
     let walk_info = device.span(1);
     let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
     let lagrangian = lagrangian::Spans::new(
@@ -183,7 +205,7 @@ pub(super) fn layout(
         &mut pinned,
         &f,
         (&sets.0, &sets.1),
-        (&dims.eri, 1),
+        (&dims.eri, roots),
         walk,
     )?;
     Ok(Tenants {
@@ -216,77 +238,41 @@ pub(super) fn layout(
         h_b: pinned.span(q * m * m),
         h_walk_info: pinned.span(1),
         h_zo: pinned.span(count),
-        h_zc: pinned.span(dim),
+        h_zc: pinned.span(roots * dim),
         sigmas,
         device,
         pinned,
     })
 }
 
-/// The class walk backwards, SC's or PC's at the energy's floor, 0, its
-/// widest batch the scratch holds; PC's dropped counts into `dropped`, its
-/// energies handed back as SC's, the norms and amplitudes empty, which is
-/// all the Lagrangian reads of them.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
-pub(super) fn walk_back<'a>(
-    pc: bool,
-    (gpu, counts, built, bars): (
-        &fb_core_gpu::device::GpuResources,
-        &fb_mcscf::nevpt2::integrals::Counts,
-        &Built<'_>,
-        &mut EnergyBars<'_>,
+/// h and B over every orbital into `h_mo` (`n_mo²`) and `b_mo` (`[p][q][Q]`)
+/// on gpu0: h C into `hc`, then Cᵀ (h C), and B by one
+/// `EriManager::transform` of C by C through the host end `h_b`, which it
+/// hands back, the upload waited on. `h` is `n × n` and `c` `n × n`, every
+/// orbital an AO's.
+///
+/// # Errors
+/// A gemm's, the transform's, an upload's or a read's failure.
+#[allow(clippy::type_complexity, reason = "the four tenants it fills")]
+pub(super) fn integrals<'s>(
+    manager: &EriManager,
+    (dims, basis): (&fb_integrals::df_eri::EriDims, &fb_basis::BasisSet),
+    held: &mut fb_core_gpu::flow::Held<'_>,
+    (h, c, n): (Part<'_, f64>, Part<'_, f64>, usize),
+    (hc, h_mo, b_mo, mut h_b): (
+        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+        PinnedScratch<'s, f64>,
     ),
-    (lambda, host, scratch): (
-        (&mut PartMut<'_, f64>, usize),
-        &mut Option<fb_core_gpu::budget::PinnedScratch<'a, f64>>,
-        &mut PartMut<'_, f64>,
-    ),
-    (host_info, info): (
-        &mut Option<fb_core_gpu::budget::PinnedScratch<'_, i32>>,
-        &mut fb_core_gpu::budget::DeviceScratch<'_, i32>,
-    ),
-    dropped: &mut [u64; 8],
-) -> Result<ClassEnergies> {
-    let (blocks, inputs) = (built.blocks(), built.inputs());
-    if !pc {
-        return sc_adjoint::class_energies_adjoint(
-            gpu,
-            counts,
-            &blocks,
-            &inputs,
-            Batch::Budget,
-            bars,
-            lambda,
-            host,
-            scratch,
-        );
+) -> Result<PinnedScratch<'s, f64>> {
+    {
+        let gpu = held.gpu(GPU0);
+        // Within an i32: mem_budget refuses n_aux n_ao² past one.
+        let ni = n as i32;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &h, ni, &c, ni, 0.0, hc, ni)?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
     }
-    let e = pc_adjoint::class_energies_adjoint(
-        gpu,
-        counts,
-        &blocks,
-        &inputs,
-        Batch::Budget,
-        0.0,
-        bars,
-        lambda,
-        host,
-        host_info,
-        scratch,
-        info,
-    )?;
-    for (to, class) in dropped.iter_mut().zip(&e.classes) {
-        *to = class.dropped as u64;
-    }
-    Ok(ClassEnergies {
-        classes: e.classes.clone().map(|c| ClassEnergy {
-            norm: 0.0,
-            energy: c.energy,
-            amplitudes: Vec::new(),
-        }),
-        total: e.total,
-    })
+    manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
+    Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?)
 }

@@ -575,10 +575,24 @@ partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
 `[eri] mem_per_gpu` refused before the SCF), and `casscf_gradient` sums as
 it does, `gradient.json` holding the NEVPT2 energy and the response's
 record ("Config"). `[nevpt2]` is the response's options, held by the
-plan, and refuses with `[gradient]` the keys of "Config",
-`quasi_degenerate` naming #3330 until it lands. `frozen_core`'s count is
+plan, and refuses with `[gradient]` the keys of "Config". `frozen_core`'s count is
 the functional's frozen orbitals (`fb_mcscf::nevpt2::adjoint::Functional`),
 the walk's scratch charged at the correlated frame.
+
+**Built (#3330)**: of QD state K (`[gradient] root` with
+`quasi_degenerate`, fixed weights), `nevpt2_response` builds the point at
+the weights (H̃ at the weighted RDMs over every root) and first runs E[W]'s
+builders and the QD walk **forward** on the Lagrangian's own tenants
+(`lagrangian::Tenants::qd_forward`): H_eff = E δ + ½ (C + Cᵀ) is the
+functional's own, at the orbitals as they are, and its eigenvectors give
+W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
+1e-8. Then `lagrangian::Tenants::qd_lagrangian` at W. Its `Output` adds
+the mix ρ, ζ's pair matrix and Θ over every pair, which
+`casscf_df_gradient` passes to `with_adjoint` with z over every root, ζ's
+symmetric combination in the same pass; `gradient.json`'s `energy` is
+H_eff's K-th eigenvalue. `[casscf] dynamic_weights_beta` beside it is
+refused naming #3333. The layout's QD tenants are laid out only over two
+or more roots, so a one-root run's is the single state's, span for span.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
@@ -655,7 +669,7 @@ keeps a factor over that.
 | The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |
 | The extra adjoint's part of a gradient | the difference of its closed form | 1e-7 hartree/bohr | the difference's error at h = 5e-3 |
 | The single-state SC and PC gradients from the config, every component, every electron and with a frozen core | the carried Richardson values; `nevpt2_gradient_frozen_core.json`'s (#3531) | 1e-6 hartree/bohr | above |
-| Each QD state's, fixed weights; dynamic weights; open shells | the carried differences; #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
+| Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3337's | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |
 | d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |

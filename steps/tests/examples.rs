@@ -96,6 +96,7 @@ const EXAMPLES: [&str; 38] = [
     "nevpt2_casci.toml",
     "qd_nevpt2.toml",
     "qd_nevpt2_dw.toml",
+    "qd_nevpt2_gradient.toml",
 ];
 
 /// `examples/<file>`.
@@ -969,6 +970,55 @@ fn nevpt2_gradient_example() {
     );
     assert_eq!(number(&record["e_corr"]), number(&json["e_corr"]), "{text}");
     assert_eq!(record["asymmetry"], json["asymmetry"], "{text}");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    for axis in 0..3 {
+        let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
+        assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
+    }
+}
+
+/// The QD-NEVPT2 gradient's example: its SCF energy at the DF-RHF's bar;
+/// `nevpt2_response.json`: SC, frozen core 1, QD state 1 of three, the
+/// Z-vector's residual under `[casscf] response_tolerance`'s default
+/// 1e-10 and the gate's six blocks under 1e-8, the mix summing to 1
+/// (1e-12, ρ = diag u uᵀ); and `gradient.json`: the state, its energy
+/// H_eff's second eigenvalue and e_casscf + e_corr (1e-10, the classes'
+/// sum against the eigensolve), `gradient.npy` summing to zero over the
+/// atoms within 1e-8. The values are `qd_nevpt2_gradient_device.rs`'s to
+/// check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_gradient_example() {
+    let dir = ran("example_qd_nevpt2_gradient", "qd_nevpt2_gradient.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("nevpt2_response.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2_response.json");
+    println!("nevpt2_response.json: {text}");
+    assert_eq!(
+        (&json["contraction"], &json["frozen_core"]),
+        (&"sc".into(), &1.into())
+    );
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    assert!(number(&json["residual"]) <= 1e-10, "{text}");
+    for block in json["asymmetry"].as_array().unwrap() {
+        assert!(number(block) < 1e-8, "{text}");
+    }
+    let qd = &json["quasi_degenerate"];
+    assert_eq!(qd["state"], 1, "{text}");
+    let mix: f64 = qd["mix"].as_array().unwrap().iter().map(number).sum();
+    assert!((mix - 1.0).abs() <= 1e-12, "{text}");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).expect("gradient.json");
+    println!("gradient.json: {text}");
+    assert_eq!((&record["state"], &record["root"]), (&1.into(), &1.into()));
+    let energy = number(&record["energy"]);
+    assert!(
+        (energy - number(&record["eigenvalues"][1])).abs() <= 1e-10,
+        "{text}"
+    );
+    let sum = number(&record["e_casscf"]) + number(&record["e_corr"]);
+    assert!((energy - sum).abs() <= 1e-10, "{text}");
     let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
     assert_eq!(g.shape, [3, 3], "water's atoms by axes");
     for axis in 0..3 {
