@@ -3,8 +3,9 @@
 //! density"): [`x_without_z`], X's part that holds no z on the host, and
 //! [`relaxed_densities`], the relaxed density's correction P_AO and the
 //! energy-weighted density W on gpu0 from z's left factor and its block's
-//! J/K sum. The solve and z's block's J/K pass between them are the
-//! caller's. Written from the safe wrappers alone.
+//! J/K sum, and [`relaxed_mo`], the relaxed density in the MO basis from
+//! P⁰'s two blocks and z on the host. The solve and z's block's J/K pass
+//! between them are the caller's. Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]
 
@@ -75,6 +76,33 @@ pub fn x_without_z(
         for (scaled, value) in column.iter_mut().zip(&c[n * i..n * (i + 1)]) {
             *scaled = eps[i] * value;
         }
+    }
+}
+
+/// The relaxed density P in the MO basis into `into`, `n × n` column-major
+/// at `n` AOs and `o` occupied orbitals, frozen and active, `v = n − o`
+/// virtual: P⁰'s occupied block `p_occupied` (`o × o`), its virtual one
+/// `p_ab` (`v × v`), and `z` (`v × o`) in the two occupied-virtual blocks
+/// between them, symmetric.
+#[debug_requires(le!(o, n), "no more occupied orbitals than AOs")]
+pub fn relaxed_mo(
+    (n, o): (usize, usize),
+    (p_occupied, p_ab): (&[f64], &[f64]),
+    z: &[f64],
+    into: &mut [f64],
+) {
+    let v = n - o;
+    into.fill(0.0);
+    for p in 0..o {
+        into[n * p..n * p + o].copy_from_slice(&p_occupied[o * p..o * (p + 1)]);
+        for b in 0..v {
+            let element = z[b + v * p];
+            into[o + b + n * p] = element;
+            into[p + n * (o + b)] = element;
+        }
+    }
+    for b in 0..v {
+        into[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
     }
 }
 

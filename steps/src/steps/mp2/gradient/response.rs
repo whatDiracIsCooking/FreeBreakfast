@@ -13,7 +13,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mp2::{relaxed_densities, x_without_z};
+use fb_mp2::{relaxed_densities, relaxed_mo, x_without_z};
 use fb_scf::{Cphf, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
@@ -144,25 +144,6 @@ const W_FILE: &str = "mp2_energy_weighted_density.npy";
 struct ResponseRecord {
     residual: f64,
     sweeps: usize,
-}
-
-/// The relaxed density in the MO basis into `into`, `n × n`: P⁰'s
-/// occupied block `p_occupied`, `o × o`, the virtual one `p_ab`, and `z`,
-/// `n_vir × o`, in the two blocks between them.
-fn relaxed_mo(n: usize, o: usize, p_occupied: &[f64], p_ab: &[f64], z: &[f64], into: &mut [f64]) {
-    let v = n - o;
-    into.fill(0.0);
-    for p in 0..o {
-        into[n * p..n * p + o].copy_from_slice(&p_occupied[o * p..o * (p + 1)]);
-        for b in 0..v {
-            let element = z[b + v * p];
-            into[o + b + n * p] = element;
-            into[p + n * (o + b)] = element;
-        }
-    }
-    for b in 0..v {
-        into[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
-    }
 }
 
 /// `mp2_response`'s scratch on gpu0, one layout for `mem_budget`'s
@@ -417,13 +398,13 @@ impl Step<MainBus> for Mp2ResponseStep {
         out.z.copy_from_slice(&h_z);
         out.p_ao.copy_from_slice(&h_p_ao);
         out.w_ao.copy_from_slice(&h_w_ao);
-        relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
+        relaxed_mo((n, o), (p_occupied, p_ab), &out.z, &mut out.p_mo);
         Ok(())
     }
 
     /// The files read, then the relaxed density in the MO basis formed
-    /// from z and the blocks `mp2_lagrangian` and `mp2_density` hold, as
-    /// a run forms it; G(P_AO) is in no file.
+    /// from z and the blocks `mp2_lagrangian` and `mp2_density` hold
+    /// ([`relaxed_mo`]), as a run forms it; G(P_AO) is in no file.
     fn load(
         out: &mut Mp2ResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -435,7 +416,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         let (n, o) = (view.shared().dims.n_ao, view.shared().dims.n_beta);
         let (lagrangian, density) = (view.read(Mp2LagrangianStep), view.read(Mp2DensityStep));
         let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
-        relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
+        relaxed_mo((n, o), (p_occupied, p_ab), &out.z, &mut out.p_mo);
         Ok(())
     }
 
