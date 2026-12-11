@@ -16,7 +16,7 @@
 //!   `InvalidConfig` naming the step's table: its files hold the fused
 //!   terms alone.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};

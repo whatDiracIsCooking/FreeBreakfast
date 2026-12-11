@@ -1,7 +1,7 @@
 //! `EriManager::gradient` run by the steps (tier 4): water in cc-pVDZ /
 //! cc-pVDZ-JKFIT through `fb_steps::run`, the chain each case's subject
 //! needs. The pass's numbers, each against its reference, are
-//! `fb-integrals`' `tests/df_gradient_device.rs`; these are what the step
+//! `fb-integrals`' `tests/device/df_gradient_device.rs`; these are what the step
 //! does with it.
 //!
 //! - **From the MO store** (#2583). Water's `[scf]` with `[hessian]`,

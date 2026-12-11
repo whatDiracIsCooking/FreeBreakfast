@@ -27,7 +27,7 @@
 //! The water cases are the family's representatives; benzene and ethylene
 //! are a slow case (`docs/testing.md`, "Slow cases").
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;

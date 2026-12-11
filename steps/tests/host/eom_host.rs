@@ -17,7 +17,7 @@
 //! - A subspace past gpu0's device cap, the budget's refusal naming `[eom]
 //!   space` and the Davidson's bytes, as `--budget-only` is.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

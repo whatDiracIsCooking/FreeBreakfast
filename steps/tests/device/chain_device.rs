@@ -22,7 +22,7 @@
     reason = "a test's case lists and host reference, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, LockId};
@@ -367,7 +367,8 @@ fn sync_stages_times_the_loop_by_stage() {
     // earlier case's first line sets `fb_core`'s: so the case runs in a
     // child of this binary, which sets [`WAITS`] before anything logs.
     if std::env::var_os(CHILD).is_none() {
-        let name = "sync_stages_times_the_loop_by_stage";
+        // Its whole libtest path: the binary holds a module a former file.
+        let name = "chain_device::sync_stages_times_the_loop_by_stage";
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 name,

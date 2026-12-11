@@ -6,7 +6,7 @@
 //! with no positive eigenvalue is refused before the first turn
 //! (`fb_scf::Loop::run`'s `# Errors`).
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;

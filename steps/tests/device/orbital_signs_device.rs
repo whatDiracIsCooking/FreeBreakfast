@@ -23,7 +23,7 @@
     reason = "a test's host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_steps::ScfStep;
 

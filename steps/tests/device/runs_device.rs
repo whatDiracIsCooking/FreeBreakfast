@@ -32,7 +32,7 @@
     reason = "a test's paths and host reads, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 /// The fixture `case` holds against the tree.
 fn holds(case: &str) {

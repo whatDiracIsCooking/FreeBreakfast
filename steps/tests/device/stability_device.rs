@@ -26,7 +26,7 @@
 //! held to `−4 ‖M‖ (κ + κ_PySCF) ≤ θ − λ ≤ ‖r‖² / (λ_2 − θ) + 4 ‖M‖ (κ +
 //! κ_PySCF)`.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

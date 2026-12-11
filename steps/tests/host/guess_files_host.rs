@@ -6,7 +6,7 @@
 //! The bar is bitwise by analysis: the loaded D is the bytes the first run
 //! wrote, read back with no arithmetic between them.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind};

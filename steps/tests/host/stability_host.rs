@@ -5,7 +5,7 @@
 //! exactly, dry (`docs/programming_model.md`, "The MainBus and its
 //! steps").
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};

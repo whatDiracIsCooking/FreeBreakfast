@@ -20,7 +20,7 @@
 //! - An `[eri] mem_per_gpu` a byte under the plan's least, `Unsupported`
 //!   naming the key, on a dry budget, before the SCF runs.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

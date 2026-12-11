@@ -3,7 +3,7 @@
 //! `[casscf]` run's written orbitals (`docs/step_files.md`, "The CASSCF's
 //! start"), the step's one chain run at its bar. The roots against
 //! PySCF's DF-CASCI are `fb_mcscf::casci`'s, in `fb-mcscf`'s
-//! `casci_device.rs`; `tests/examples.rs`' `casci_example` runs the
+//! `casci_device.rs`; `tests/device/examples.rs`' `casci_example` runs the
 //! example through the binary against the same reference.
 //!
 //! Every run is NaN-filled and under the allocation record
@@ -14,7 +14,7 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

@@ -15,7 +15,7 @@
 //!   `mem_budget` naming its bytes and the cap's: gly10's 1.9 GB under a
 //!   host cap of 1 GiB, refused by a dry budget, as `--budget-only` is.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

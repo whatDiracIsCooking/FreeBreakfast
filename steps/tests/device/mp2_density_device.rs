@@ -1,7 +1,7 @@
 //! `mp2_density`, `mp2_lagrangian` and `mp2_response` as steps on a card
 //! (tier 4): what the steps add to `fb-mp2`'s code. The method's numbers
 //! against PySCF and the host's dense formulas are `fb-mp2`'s
-//! `tests/mp2_density_device.rs`, on committed orbitals and z (#2884);
+//! `tests/device/mp2_density_device.rs`, on committed orbitals and z (#2884);
 //! here are the two cases whose subject is the steps':
 //!
 //! - **The round trip** through the three steps' files
@@ -38,7 +38,7 @@
     reason = "a test's own configs and host sums, outside any step's body; the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

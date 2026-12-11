@@ -5,7 +5,7 @@
 //! against PySCF's ROHF over the same documents (`tests/data/df_rohf.json`,
 //! as `rohf_device.rs`), at [`common::ENERGY_BAR`].
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{ScfStep, run};

@@ -11,7 +11,7 @@
     reason = "a test's paths, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 
