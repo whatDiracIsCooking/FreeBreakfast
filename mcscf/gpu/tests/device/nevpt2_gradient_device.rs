@@ -1,0 +1,137 @@
+//! The NEVPT2 nuclear gradient (tier 4, #3663): `nevpt2_reference`'s
+//! [`gradient`] harness, from a DF-CASSCF converged in the test from the
+//! tree's own DF-SCF (`scf.json`'s rows, no SCF in the plan), through the
+//! single-state Lagrangian, the derivative pass and the host sum, against
+//! `nevpt2_gradient/nevpt2_gradient.json`'s Richardson values
+//! (`tools/emit/nevpt2_gradient_reference.py`): `h2o_skew_ccpvdz`, the
+//! skewed water in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`
+//! of `h2o_skew_ccpvdz`'s row, SC and PC. `fb-steps`' `nevpt2_gradient_device`
+//! keeps the chain run through the config.
+//!
+//! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
+//! bars"):
+//! - **Every component within 1e-6 hartree/bohr** of the Richardson
+//!   values, whose error bar is under 2e-7: the gradient is first order
+//!   in the CASSCF's ‖g‖ (1e-9) and the Z-vector's residual.
+//! - **The sum over atoms under 1e-8** a component: translation
+//!   invariance, up to the same residuals.
+//! - **The Z-vector's true residual at or under `[casscf]
+//!   response_tolerance`**, its default 1e-10: the solve's own stopping
+//!   rule, re-measured unreduced.
+//! - **The gate's six blocks under 1e-8**: the Z-vector's 1e-10 through
+//!   ‖∂g‖.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use crate::common::water::TOLERANCE;
+use crate::nevpt2_reference;
+
+use nevpt2_reference::{Ask, Reference, System, Variant, gradient, json};
+
+/// A gradient component's bar against the Richardson references,
+/// hartree/bohr (the module's "The bars").
+const GRADIENT_BAR: f64 = 1e-6;
+/// A gradient's sum over the atoms, translation invariance.
+const TRANSLATION_BAR: f64 = 1e-8;
+/// The gate's bar.
+const GATE: f64 = 1e-8;
+
+/// Case `name` of `nevpt2_gradient/<file>` from `scf.json`'s row of the
+/// same name, at `contraction`: the gradient against the case's
+/// Richardson value of the contraction's energy, every component at
+/// [`GRADIENT_BAR`], its sum over atoms at [`TRANSLATION_BAR`], the
+/// Z-vector's residual at [`TOLERANCE`] and the gate at [`GATE`].
+fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
+    let doc = json(&format!("nevpt2_gradient/{file}"));
+    let case = (doc["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let size = |key: &str| case[key].as_u64().expect("a size") as usize;
+    let active: Vec<usize> = (case["active"].as_array().expect("active").iter())
+        .map(|i| i.as_u64().expect("an index") as usize)
+        .collect();
+    let want: Vec<f64> = (case["gradients"][contraction]["richardson"]
+        .as_array()
+        .unwrap()
+        .iter())
+    .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+    .collect();
+    let system = System::scf(name, (size("ncas"), size("nelecas"))).active(&active);
+    let got = gradient::run(Ask {
+        system,
+        reference: Reference::Casscf {
+            roots: 1,
+            weights: vec![1.0],
+            beta: None,
+        },
+        variants: vec![Variant {
+            pc: contraction == "pc",
+            frozen: 0,
+        }],
+        qd: false,
+    });
+    println!(
+        "{name} {contraction}: E_corr {:.12}, residual {:.3e} in {} products, gate {:?}",
+        got.e_corr, got.residual, got.products, got.asymmetry
+    );
+    assert!(
+        got.residual <= TOLERANCE,
+        "{name} {contraction}: residual {:e}",
+        got.residual
+    );
+    assert!(got.products > 0, "{name} {contraction}: no product of H̃");
+    for (k, block) in got.asymmetry.iter().enumerate() {
+        assert!(
+            *block < GATE,
+            "{name} {contraction}: gate block {k} at {block:e}"
+        );
+    }
+    assert_eq!(
+        got.total.len(),
+        want.len(),
+        "{name}: an atom's three components"
+    );
+    let mut worst = (0.0_f64, 0);
+    for (k, (g, w)) in got.total.iter().zip(&want).enumerate() {
+        let miss = (g - w).abs();
+        println!(
+            "{name} {contraction} [{}][{}]: {g:.10} against {w:.10}, |d| {miss:.1e}",
+            k / 3,
+            k % 3
+        );
+        if miss > worst.0 {
+            worst = (miss, k);
+        }
+    }
+    let bar = &case["gradients"][contraction]["error_bar"];
+    println!(
+        "{name} {contraction}: worst |d| {:.2e} at {}, the reference's error bar {bar}",
+        worst.0, worst.1
+    );
+    assert!(
+        worst.0 <= GRADIENT_BAR,
+        "{name} {contraction}: |d| = {:e} at component {}",
+        worst.0,
+        worst.1
+    );
+    for axis in 0..3 {
+        let sum: f64 = got.total.iter().skip(axis).step_by(3).sum();
+        assert!(
+            sum.abs() <= TRANSLATION_BAR,
+            "{name} {contraction}: axis {axis} sums to {sum:e}"
+        );
+    }
+}
+
+/// Skewed water's SC and PC gradients.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_sc_and_pc_gradients_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values("nevpt2_gradient.json", "h2o_skew_ccpvdz", contraction);
+    }
+}

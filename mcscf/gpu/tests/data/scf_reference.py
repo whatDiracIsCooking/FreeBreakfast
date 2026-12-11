@@ -125,6 +125,15 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
+    # The NEVPT2 gradient's skewed water (#3663): `nevpt2_gradient/`'s
+    # `h2o_skew_ccpvdz`, the copy its geometry.
+    "h2o_skew_ccpvdz": {
+        "xyz": "h2o_skew.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
     # The open-shell QD-NEVPT2's systems (#3710): `qd_nevpt2/`'s skew
     # water cation and methylene triplet in STO-3G, the copy the former's
     # geometry, the latter `ch2_ccpvdz`'s.

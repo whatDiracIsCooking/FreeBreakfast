@@ -1,11 +1,13 @@
 //! `nevpt2_response` on a card (tier 4): `[gradient]` beside `[nevpt2]`
 //! from the config on `h2o_skew_ccpvdz` (`tests/data/nevpt2_gradient/`'s
 //! fragment, `fb-mcscf`'s `nevpt2_gradient.json` case: skewed water,
-//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC; the
-//! gradients against `nevpt2_gradient.json`'s Richardson values, and with
-//! the O 1s frozen against `nevpt2_gradient_frozen_core.json`'s; and the
-//! step's files' round trip (`docs/step_files.md`, "The round-trip
-//! tests").
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC;
+//! formaldehyde's gradients against `nevpt2_gradient.json`'s Richardson
+//! values, and the water's with the O 1s frozen against
+//! `nevpt2_gradient_frozen_core.json`'s; and the step's files' round trip
+//! (`docs/step_files.md`, "The round-trip tests"). The water's unfrozen
+//! gradients are `fb-mcscf`'s `nevpt2_gradient_device` (#3663); the
+//! formaldehyde and frozen-core cases follow it there (#3792).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
@@ -194,15 +196,6 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
             block > 0.0,
             "{name} {contraction}: z^c skips the frozen pairs"
         );
-    }
-}
-
-/// Skewed water's SC and PC gradients.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_sc_and_pc_gradients_are_the_richardson_values() {
-    for contraction in ["sc", "pc"] {
-        reaches_the_richardson_values("nevpt2_gradient.json", "h2o_skew_ccpvdz", contraction);
     }
 }
 
