@@ -14,15 +14,24 @@
 //! makes the guard's J/K pass and then `EriManager::gradient`, split, at
 //! `D = 2 C_o C_oᵀ` and `C_o`. Coulomb's term is the pass's Coulomb
 //! three-center term plus the host's `Σ Wᴶ d(P|Q)/dR`, exchange's its
-//! exchange three-center term plus `Σ Wᴷ d(P|Q)/dR` (`fb_integrals_host`'s
-//! `metric_gradient`). The one-electron terms are fb-integrals-host's
-//! (`tests/gradient.rs`), the total fb-steps'.
+//! exchange three-center term plus `Σ Wᴷ d(P|Q)/dR`
+//! (`fb_integrals_host::df_gradient::two_electron_term`). The total is
+//! composed as the `gradient` step composes it, from crate functions
+//! alone: `fb_integrals_host::df_gradient`'s one-electron terms at D and
+//! `W = 2 C_o ε_o C_oᵀ`, the two terms above and its sum. The one-electron
+//! terms apart are fb-integrals-host's (`tests/gradient.rs`); the total
+//! through the chain, water's in cc-pVDZ, fb-steps'.
 //!
-//! **The bar, one run, the C++ `df_rhf` test's.** Every component of each
-//! term within 1e-8 hartree/bohr of PySCF's, set by the SCF's tolerance: a
-//! term is not stationary in the orbitals, so it moves at first order in
-//! their residual, a commutator of 1e-10 through derivative integrals of a
-//! few hartree/bohr, and the two integral codes agree to about 1e-12.
+//! **The bars, one run, the C++ `df_rhf` test's.** Every component of each
+//! term and of the total within 1e-8 hartree/bohr of PySCF's, set by the
+//! SCF's tolerance: a term is not stationary in the orbitals, so it moves
+//! at first order in their residual, a commutator of 1e-10 through
+//! derivative integrals of a few hartree/bohr, and the two integral codes
+//! agree to about 1e-12. The total's sum over the atoms, per axis, within
+//! 1e-9: zero by translational invariance in exact arithmetic, the terms'
+//! residual errors cancelling but for the three-center term's, whose aux
+//! centre is derived on its own (`docs/gradient.md`, "Which centre is
+//! derived").
 //!
 //! **The staleness guard.** Before the pass, one J/K pass at the committed
 //! C builds `G = J − K/2` of D, and with the host's `H = T + V` and S,
@@ -41,6 +50,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{
@@ -51,11 +61,13 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
-use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde_json::Value;
 
 /// The bar on each component of a term, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
+/// The bar on the total's sum over the atoms, per axis, hartree/bohr.
+const SUM_BAR: f64 = 1e-9;
 /// The staleness guard's bar on `max |F C − S C ε|`.
 const ROOTHAAN_BAR: f64 = 1e-8;
 /// The command that writes the committed orbitals again.
@@ -63,6 +75,7 @@ const REGENERATE: &str = "OMP_NUM_THREADS=6 uv run --frozen --group tools python
                           integrals/host/tests/data/orbitals_reference.py";
 
 struct Shared {
+    molecule: Molecule,
     basis: BasisSet,
     aux: BasisSet,
     dims: EriDims,
@@ -415,6 +428,7 @@ fn bus(case: &Value) -> Arc<Run> {
         ledger: Ledger::new(caps, Backing::Real, vec![0], false),
         locks: Locks::new(&[0]),
         shared: Shared {
+            molecule: m,
             basis,
             aux,
             dims,
@@ -450,25 +464,59 @@ fn check(name: &str) {
     );
     let mut report = format!("{name}: F C − S C ε {:.1e}", out.roothaan);
     let mut worst_all = 0.0_f64;
-    for (t, key) in ["coulomb", "exchange"].into_iter().enumerate() {
-        let metric = metric_gradient(aux, &out.w[t]);
-        let got: Vec<f64> = out.three_center[t]
-            .iter()
-            .zip(&metric)
-            .map(|(g, m)| g + m)
-            .collect();
-        let want = rows(&case["terms"][key]);
+    let mut held = |key: &str, got: &[f64], want: &[f64]| {
         assert_eq!(got.len(), want.len(), "{name} {key}: n_atom × 3");
         let worst = got
             .iter()
-            .zip(&want)
+            .zip(want)
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f64::max);
         report += &format!(", {key} {worst:.1e}");
         worst_all = worst_all.max(worst);
-    }
+    };
+    let [coulomb, exchange] =
+        [0, 1].map(|t| two_electron_term(aux, None, &out.three_center[t], &out.w[t]));
+    held("coulomb", &coulomb, &rows(&case["terms"]["coulomb"]));
+    held("exchange", &exchange, &rows(&case["terms"]["exchange"]));
+    // The total, composed as the `gradient` step composes it: the
+    // one-electron terms at D and W, the two passes' terms, the sum.
+    let s = plan.bus().shared();
+    let n = s.dims.n_ao;
+    let weighted = |w: &dyn Fn(usize) -> f64| -> Vec<f64> {
+        (0..n * n)
+            .map(|at| {
+                let (a, b) = (at % n, at / n);
+                (0..s.nocc)
+                    .map(|i| w(i) * s.c[a + n * i] * s.c[b + n * i])
+                    .sum()
+            })
+            .collect()
+    };
+    let d = weighted(&|_| 2.0);
+    let w = weighted(&|i| 2.0 * s.eps[i]);
+    let [kinetic, potential, overlap, nuclear] = one_electron_terms(&s.basis, &s.molecule, &d, &w);
+    let mut total = vec![0.0; kinetic.len()];
+    sum(
+        &[
+            Some(kinetic.as_slice()),
+            Some(&potential),
+            Some(&overlap),
+            Some(&coulomb),
+            Some(&exchange),
+            Some(&nuclear),
+        ],
+        &mut total,
+        None,
+    );
+    held("total", &total, &rows(&case["total"]));
+    let n_atom = total.len() / 3;
+    let drift = (0..3)
+        .map(|k| (0..n_atom).map(|a| total[3 * a + k]).sum::<f64>().abs())
+        .fold(0.0, f64::max);
+    report += &format!("; sum over atoms {drift:.1e}");
     println!("{report}");
     assert!(worst_all <= TERM_BAR, "{report}");
+    assert!(drift <= SUM_BAR, "{report}");
 }
 
 /// Water in cc-pVDZ / cc-pVDZ-JKFIT.
