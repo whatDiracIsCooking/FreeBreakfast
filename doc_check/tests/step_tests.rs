@@ -72,8 +72,6 @@ const METHOD_CRATES: [&str; 6] = [
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3604),
     ("casscf_hessian_device", 3604),
-    ("ccsd_gradient_device", 3637),
-    ("ccsd_response_device", 3637),
     ("chain_device", 3639),
     ("conventional_device", 3640),
     ("cubic_device", 3631),
@@ -158,6 +156,14 @@ const STAYS: &[(&str, &str)] = &[
     (
         "ccsd_density_device",
         "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/{lambda/turn,density/run}.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "ccsd_response_device",
+        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/response/mod.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "ccsd_gradient_device",
+        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/sum.rs`); moving the body to its crate is the fix",
     ),
     (
         "mp2_gradient_device",
