@@ -1,0 +1,284 @@
+//! `fb_mcscf::zvector::BlockTenants::solve_transposed` (tier 4) at a
+//! coupling's gap-scaled tolerance past the roots' Z-vectors' (#3768):
+//! on `common::water`'s state-averaged point converged at its own dynamic
+//! weights ([`Sa::dynamic`]) at β = 3 Eh⁻¹, `casscf_fock.json`'s water,
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), all-electron, three roots, every
+//! pair rotating. G is the roots' own orbital gradients there
+//! ([`water::QdMoved::cas_gradient`] at each root's mix e_r), and the
+//! roots' Z-vectors are `fb_mcscf::dynamic_response`'s to
+//! [`ROOTS_TOLERANCE`].
+//!
+//! **The check** (`reaches_the_gap_scaled_bar_past_the_roots_z_vectors`):
+//! for the orbital right-hand sides g_0 and g_1, one column each, the
+//! solve's true unreduced residual over every row is at or under its
+//! tolerance, `fb_mcscf::nac::tolerance(1e-10, E_1 − E_0)`, the coupling
+//! ⟨0|d1⟩'s (`docs/nevpt2_gradient.md`, "Dynamic weights"), about 2.9e-11.
+//! Woodbury's λ = λ₀ + Z W′ᵀ a carries the roots' residual E_Z = A Z + G
+//! into λ's as E_Z W′ᵀ a, which no tolerance of λ₀'s reaches: with the
+//! roots at 1e-7 it was 7.0e-9 before the solve refined on the unreduced
+//! residual, 240 bars. The coupling's step holds the roots to 1e-10, and
+//! skew H₂CO's SA3 at β = 10 put that share at 3.1e-11 against its bar of
+//! 1.7e-11; the water point at β = 10 is no such case, its weights
+//! (1 − 7e-9, 6e-9, 1e-9) and W′ about 1e-8, so the check takes the floor's
+//! cause at a β the point has weight in every root.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::sync::OnceLock;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
+use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
+
+use crate::common;
+
+use common::water::{self, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE};
+
+/// The dynamic weights' β, Eh⁻¹, and the roots.
+const BETA: f64 = 3.0;
+const ROOTS: usize = 3;
+/// The roots' Z-vectors' tolerance, a thousand times the solve's
+/// [`TOLERANCE`]: their residual stands far above the bar.
+const ROOTS_TOLERANCE: f64 = 1e-7;
+/// The right-hand sides: the orbital gradients of these roots.
+const COLUMNS: [usize; 2] = [0, 1];
+
+/// Each column's unreduced residual and products, and the tolerance.
+#[derive(Default)]
+struct Got {
+    residuals: Vec<f64>,
+    products: Vec<usize>,
+    tolerance: f64,
+}
+
+/// The probe's own buffers on gpu0.
+struct Bufs {
+    gradients: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    host: Option<PinnedBuf<f64>>,
+}
+
+struct ProbeOutput {
+    sa: Sa,
+    moved: QdMoved,
+    spans: Option<(dynamic_response::Spans, BlockSpans)>,
+    bufs: Bufs,
+    got: Got,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+impl Step<Run<ProbeOutput, ()>> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<()>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<()>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let (dim, count, nr) = (s.dim(), s.count(), ROOTS);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &[1.0 / 3.0; ROOTS])?
+            .dynamic(DynamicWeights::new(BETA)?);
+        let roots = dynamic_response::Spans::new(&mut device, &mut pinned, count, nr);
+        let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            sa,
+            moved: QdMoved::new(s, budget, nr, SA_PC_FLOOR)?,
+            spans: Some((roots, block)),
+            bufs: Bufs {
+                gradients: budget.device(0, count * nr),
+                z_o: budget.device(0, count * nr),
+                z_c: budget.device(0, nr * nr * dim),
+                host: Some(budget.pinned(0, (nr * nr * dim).max(count * nr))),
+            },
+            got: Got::default(),
+        })
+    }
+
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let (dim, count) = (s.dim(), s.count());
+        let (roots_spans, block) = out.spans.take().expect("laid out once");
+        let mut solves = roots_spans.carve(lease);
+        let mut block = block.carve(lease);
+        let (bufs, got, moved) = (&mut out.bufs, &mut out.got, &mut out.moved);
+        out.sa.run(s, manager, held, lease, |held, mut p| {
+            let (b_rows, _) = manager.b_whole()?;
+            let nr = p.weights.len();
+            let weights = p.weights.to_vec();
+            let energies = p.energies.clone();
+            let c0 = p.host_c.to_vec();
+            let roots = {
+                let end = bufs.host.take().expect("the staging is home");
+                let end = (held.gpu(0).stream())
+                    .download(end, &part(&p.roots, 0, nr * dim))?
+                    .sync()?;
+                let roots = end[..nr * dim].to_vec();
+                bufs.host = Some(end);
+                roots
+            };
+            let rotating = rotating_pairs(&weights).filter(|&r| r).count();
+            println!("the point's weights {weights:?}, energies {energies:?}");
+
+            // G, each root's orbital gradient at the point, and the roots'
+            // Z-vectors.
+            let mut gradients = Vec::with_capacity(count * nr);
+            for r in 0..nr {
+                let mut e_r = vec![0.0; nr];
+                e_r[r] = 1.0;
+                gradients.extend(moved.cas_gradient(
+                    s,
+                    manager,
+                    held,
+                    &mut p,
+                    &b_rows,
+                    (&c0, &roots),
+                    (&e_r, &[]),
+                )?);
+            }
+            {
+                let mut end = bufs.host.take().expect("the staging is home");
+                end[..count * nr].copy_from_slice(&gradients);
+                end = held
+                    .gpu(0)
+                    .stream()
+                    .upload(&mut part_mut(&mut bufs.gradients, 0, count * nr), end)?
+                    .sync()?;
+                bufs.host = Some(end);
+            }
+            let mut root_theta = vec![0.0; nr * nr * (nr - 1) / 2];
+            solves.solve(
+                held,
+                &mut *p.relaxed,
+                (&part(&bufs.gradients, 0, count * nr), &p.diagonal),
+                ROOTS_TOLERANCE,
+                (
+                    &mut part_mut(&mut bufs.z_o, 0, count * nr),
+                    &mut part_mut(&mut bufs.z_c, 0, nr * nr * dim),
+                ),
+                &mut root_theta,
+            )?;
+
+            // The coupling ⟨0|d1⟩'s tolerance, and the columns.
+            let tolerance = fb_mcscf::nac::tolerance(TOLERANCE, energies[1] - energies[0]);
+            let dynamic = Dynamic {
+                weights: (DynamicWeights::new(BETA)?, &energies),
+                gradients: part(&bufs.gradients, 0, count * nr),
+                z: (
+                    part(&bufs.z_o, 0, count * nr),
+                    part(&bufs.z_c, 0, nr * nr * dim),
+                    &root_theta,
+                ),
+            };
+            let k = COLUMNS.len();
+            let b_o: Vec<f64> = COLUMNS
+                .iter()
+                .flat_map(|&r| gradients[r * count..(r + 1) * count].iter().copied())
+                .collect();
+            let (b_c, b_theta) = (vec![0.0; k * nr * dim], vec![0.0; k * rotating]);
+            let (mut l_o, mut l_c, mut l_theta) = (
+                vec![0.0; k * count],
+                vec![0.0; k * nr * dim],
+                vec![0.0; k * rotating],
+            );
+            let (mut products, mut residuals) = (vec![0; k], vec![0.0; k]);
+            block.solve_transposed(
+                held,
+                &mut *p.relaxed,
+                (&b_o, &b_c, &b_theta),
+                &p.diagonal,
+                tolerance,
+                &dynamic,
+                &mut Lambda {
+                    orbital: &mut l_o,
+                    ci: &mut l_c,
+                    theta: &mut l_theta,
+                    products: &mut products,
+                    residuals: &mut residuals,
+                },
+            )?;
+            *got = Got {
+                residuals,
+                products,
+                tolerance,
+            };
+            Ok(())
+        })
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The probe's plan, run once for the file's tests.
+fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
+    static PLAN: OnceLock<Plan<Run<ProbeOutput, ()>>> = OnceLock::new();
+    PLAN.get_or_init(|| water::run(Probe, ()))
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {
+    let got = &plan().output(Probe).got;
+    assert_eq!(got.residuals.len(), COLUMNS.len());
+    for ((root, residual), products) in COLUMNS.iter().zip(&got.residuals).zip(&got.products) {
+        println!(
+            "g_{root}: the unreduced residual {residual:.3e} after {products} products, the bar \
+             {:.3e}",
+            got.tolerance
+        );
+        assert!(
+            *residual <= got.tolerance,
+            "g_{root}: the unreduced residual {residual:e} is above the tolerance {:e}",
+            got.tolerance
+        );
+    }
+}
