@@ -30,10 +30,11 @@
 //! | Piece | Where |
 //! |---|---|
 //! | The pairs' numerators as one functional: the symmetric combination at P, P_MN = P_NM = T_MN / (E_N − E_M), so Σ_rs P_rs (γ^(rs), Γ^(rs)) = Σ_{M<N} 2 T_MN / (E_N − E_M) (γ^(MN), Γ^(MN)); T antisymmetric to 1e-12 of its largest element, a pair T couples under 1e-8 hartree apart refused | [`pair_coefficients`] |
-//! | Its Z-vector's right-hand side Σ P_rs g^(rs): `crate::gradient::Tenants::pair_rdms` at P, then [`crate::fock::build`] and [`transition_gradient`] there; one solve at the caller's tolerance, already over the gaps | the caller's |
+//! | Its Z-vector's right-hand side Σ P_rs g^(rs): the pairs' symmetrized transition RDMs folded at P on gpu0, then [`crate::fock::build`] and [`transition_gradient`] there; one solve at the caller's tolerance, already over the gaps | [`Tenants::combination`] |
 //! | D^X's orbital response: along the packed x_pq, Σ D^X_xy κ_xy moves by `D^X_pq − D^X_qp`, added to the orbital right-hand side as A is (`docs/nevpt2_gradient.md`, "The Z-vector's right-hand sides"); no CI or rotation rows | [`density_gradient`] |
 //! | The functional at P, ω = 0, plus `Σ_s u_s (γ_s, Γ_s)` at dynamic weights, at the one solve's multipliers | [`crate::gradient::Tenants::combination`] |
 //! | The basis motion, `½ G[C (Mᵀ − M) Cᵀ]` at M = D^X + γ^T in the active block, γ^T = Σ_MN T_MN γ^MN (`trans_rdm1`): the pairs' CSF term and D^X's alike | [`motion_matrix`] |
+//! | The right-hand side, its one Z-vector by `crate::zvector::BlockTenants::solve` on the caller's H̃, no CI and no rotation rows, and the basis-motion matrix, in one call over its own scratch ([`Spans`]) | [`Tenants::combination`] |
 //!
 //! D^X may have any block. Its core–core, active–active and
 //! virtual–virtual blocks are no rotation the Z-vector holds, so they carry
@@ -47,20 +48,33 @@
 //! | `transition_orbital_gradient` (`cpp-final:src/mcscf/transition`) | [`transition_gradient`], over [`crate::fock::build`]'s matrices at the transition RDMs |
 //! | `df_transition_gradient` (`cpp-final:src/mcscf/nac`) | [`crate::gradient::Tenants::coupling`] |
 //! | `df_nac`'s tolerance and CSF density | [`tolerance`], [`csf_matrix`] |
-//! | `df_nac`'s combination overload and `nac_combination_terms` | [`pair_coefficients`], [`density_gradient`], [`motion_matrix`], [`crate::gradient::Tenants::combination`] |
+//! | `df_nac`'s combination overload and `nac_combination_terms` | [`Tenants::combination`] over [`pair_coefficients`], [`density_gradient`] and [`motion_matrix`]; [`crate::gradient::Tenants::combination`] |
 
 use contracts::debug_requires;
+use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut,
 };
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_recipes::einsum::{Block, permute};
 
+use crate::fock::{self, Matrices};
+use crate::orbital_pairs::Pairs;
+use crate::relaxed_hessian::RelaxedHessian;
 use crate::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
-use crate::{OP_N, OP_T};
+use crate::zvector::{BlockSpans, BlockTenants, Lambda, rotating_pairs};
+use crate::{OP_N, OP_T, home};
+
+/// The combination's tenants live on gpu0.
+const GPU0: usize = 0;
 
 /// How far from antisymmetric a combination's T may be, of its largest
 /// element.
@@ -505,6 +519,395 @@ pub fn motion_matrix(
         gpu.stream().zero(into)?;
     }
     Ok(())
+}
+
+/// What [`Tenants::combination`] returns beside the multipliers, the
+/// basis-motion matrix and the right-hand side it leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Combination {
+    /// The pair coefficients P ([`pair_coefficients`]), T's layout:
+    /// [`crate::gradient::Tenants::combination`]'s functional at the
+    /// multipliers.
+    pub pairs: Vec<f64>,
+    /// The Z-vector's unreduced residual.
+    pub residual: f64,
+    /// The products of H̃ the solve took.
+    pub products: usize,
+}
+
+/// [`Tenants::combination`]'s tenants of the caller's scratch: the one
+/// layout `mem_budget` declares and the body carves ([`Spans::carve`]).
+pub struct Spans {
+    shape: (usize, usize, usize, usize),
+    roots: (usize, usize),
+    count: usize,
+    /// γ and Γ of the fold, one pair's γ^(MN) and Γ^(MN).
+    rdms: [Span<f64>; 4],
+    rdm_scratch: Span<f64>,
+    /// F^I, F^A, F and g at the fold.
+    matrices: [Span<f64>; 4],
+    fock_scratch: Span<f64>,
+    /// Σ P_rs g^(rs), the right-hand side and D^X's difference.
+    packed: [Span<f64>; 3],
+    motion_scratch: Span<f64>,
+    block: BlockSpans,
+    end: Span<f64>,
+    work: Span<f64>,
+}
+
+/// [`Spans`] carved from a lease for one body.
+pub struct Tenants<'a> {
+    shape: (usize, usize, usize, usize),
+    roots: (usize, usize),
+    count: usize,
+    rdms: [DeviceScratch<'a, f64>; 4],
+    rdm_scratch: DeviceScratch<'a, f64>,
+    matrices: [DeviceScratch<'a, f64>; 4],
+    fock_scratch: DeviceScratch<'a, f64>,
+    packed: [DeviceScratch<'a, f64>; 3],
+    motion_scratch: DeviceScratch<'a, f64>,
+    block: BlockTenants<'a>,
+    end: Option<PinnedScratch<'a, f64>>,
+    work: PinnedScratch<'a, f64>,
+}
+
+impl Spans {
+    /// The combination's tenants after what `device` and `pinned` already
+    /// hold, at `n_ao` AOs, `n_mo` orbitals, `n_core` core and `n_act`
+    /// active ones, and `n_roots` roots of CI vectors `dim` long in the
+    /// full layout. On gpu0: the fold's γ and Γ and one pair's (`n_act²`
+    /// and `n_act⁴` each), `fb_ci::rdm::scratch_len`'s, [`fock::build`]'s
+    /// matrices (`n_mo²` three times and the pairs) and its
+    /// [`fock::scratch_len`], three vectors over the packed pairs,
+    /// [`motion_scratch_len`]'s, and the block solve's at one column
+    /// ([`BlockSpans::new`]). Pinned: a host end of the pairs or every
+    /// root's CI rows, the larger, and the solve's right-hand side and
+    /// results (`2 (count + R L + R (R − 1) / 2)`).
+    ///
+    /// # Errors
+    /// `InvalidConfig` or `Unsupported` from [`Pairs::new`] for orbitals
+    /// with no pair.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, n_ao),
+        "an active orbital, the core and the active space within the orbitals, at most n_ao"
+    )]
+    #[debug_requires(le!(1, n_roots) && le!(1, dim), "a root and a determinant")]
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        (n_ao, n_mo, n_core, n_act): (usize, usize, usize, usize),
+        (n_roots, dim): (usize, usize),
+    ) -> Result<Spans> {
+        let count = Pairs::new(n_mo, n_core, n_act)?.count();
+        let (m, a) = (n_mo, n_act);
+        let rows = n_roots * dim;
+        let pairs = n_roots * (n_roots - 1) / 2;
+        Ok(Spans {
+            shape: (n_ao, n_mo, n_core, n_act),
+            roots: (n_roots, dim),
+            count,
+            rdms: [a * a, a.pow(4), a * a, a.pow(4)].map(|len| device.span(len)),
+            rdm_scratch: device.span(rdm::scratch_len(a, dim)),
+            matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
+            fock_scratch: device.span(fock::scratch_len(n_ao, m, a)),
+            packed: [(); 3].map(|()| device.span(count)),
+            motion_scratch: device.span(motion_scratch_len(n_ao, m, a, dim)),
+            block: BlockSpans::new(device, pinned, (count, n_roots, dim), 1),
+            end: pinned.span(count.max(rows).max(2)),
+            work: pinned.span(2 * (count + rows + pairs)),
+        })
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        Tenants {
+            shape: self.shape,
+            roots: self.roots,
+            count: self.count,
+            rdms: self.rdms.map(dev),
+            rdm_scratch: dev(self.rdm_scratch),
+            matrices: self.matrices.map(dev),
+            fock_scratch: dev(self.fock_scratch),
+            packed: self.packed.map(dev),
+            motion_scratch: dev(self.motion_scratch),
+            block: self.block.carve(scratch),
+            end: Some(scratch.pinned(GPU0, self.end)),
+            work: scratch.pinned(GPU0, self.work),
+        }
+    }
+}
+
+impl Tenants<'_> {
+    /// The right-hand side over the packed pairs, on gpu0, after
+    /// [`Self::combination`].
+    #[must_use]
+    pub fn rhs(&self) -> Part<'_, f64> {
+        part(&self.packed[1], 0, self.count)
+    }
+
+    /// A combination of couplings at T `t` and D^X `d_x` (the module's "A
+    /// combination of couplings"), up to its derivative pass: P by
+    /// [`pair_coefficients`] at the roots' `energies`; at a nonzero P the
+    /// pairs' symmetrized transition RDMs (`fb_ci::rdm::trans_rdm12`)
+    /// folded, `Σ_{M<N} 2 P_MN (γ^(MN), Γ^(MN))`, then [`fock::build`]
+    /// there and [`transition_gradient`] of its g and F^I, else zeros; with
+    /// D^X, [`density_gradient`] over that; the one Z-vector of that
+    /// orbital right-hand side, with no CI and no rotation rows, by
+    /// [`BlockTenants::solve`] on `relaxed`, H̃ at the state average's
+    /// weights, `diagonal` H's diagonal over the pairs, to `tolerance`,
+    /// the caller's and already over the gaps (P carries them); and the
+    /// basis-motion matrix by [`motion_matrix`] into `motion`.
+    ///
+    /// The point is [`fock::build`]'s: the core Hamiltonian `h` (`n_ao²`),
+    /// the orbitals `c` (`n_ao × n_mo`), the active space's `integrals` and
+    /// `e_core` at them. The `roots` are side by side in the full layout
+    /// over `sets`, T is `n_roots²` column-major as [`pair_coefficients`]
+    /// takes it, D^X `n_mo²` as [`density_gradient`] takes it. Z goes into
+    /// `z_o` (the packed pairs), z into `z_c` (every root's, the full
+    /// layout) and Θ into `theta`, every pair r < s, zero at a pair of
+    /// equal weights, as [`crate::gradient::Tenants::combination`] takes
+    /// them; the right-hand side stays in the tenants ([`Self::rhs`]).
+    ///
+    /// # Errors
+    /// [`pair_coefficients`]' `InvalidConfig` and `Numerical`, before
+    /// anything is enqueued; `Numerical` for a Z-vector whose unreduced
+    /// residual is past `tolerance`; [`fock::build`]'s,
+    /// [`BlockTenants::solve`]'s, a launch's, an enqueue's or a read's
+    /// failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it; [`fock::build`]'s and [`BlockTenants::solve`]'s.
+    #[debug_requires(
+        eq!(energies.len(), self.roots.0)
+            && eq!(relaxed.weights.len(), self.roots.0)
+            && eq!(roots.len(), self.roots.0 * self.roots.1),
+        "the tenants are laid out for the state average's roots, an energy and a vector a root"
+    )]
+    #[debug_requires(
+        eq!(n_mo, self.shape.1) && eq!((n_core, n_act), (self.shape.2, self.shape.3))
+            && eq!(c.len(), self.shape.0 * n_mo),
+        "the orbitals are the layout's, C n_ao × n_mo"
+    )]
+    #[debug_requires(
+        d_x.as_ref().is_none_or(|d| d.len() == n_mo * n_mo),
+        "D^X is n_mo × n_mo"
+    )]
+    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.roots.0 * self.roots.1)
+            && eq!(theta.len(), self.roots.0 * (self.roots.0 - 1) / 2)
+            && eq!(motion.len(), self.shape.0 * self.shape.0),
+        "Z over the pairs, z every root's, Θ a pair each and the matrix n_ao²"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "fock::build's point, the roots, T and D^X, the solve and the results"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call's steps, in order")]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the roots over their strings beside their energies, spelled out once"
+    )]
+    #[track_caller]
+    pub fn combination(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (h, c, n_mo): (Part<'_, f64>, Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (e_core, integrals): (f64, &ActiveSpaceInto<'_>),
+        ((sets, roots), energies): (
+            ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+            &[f64],
+        ),
+        (t, d_x): (&[f64], Option<Part<'_, f64>>),
+        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (z_o, z_c, theta): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+        ),
+        motion: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Combination> {
+        let (n_roots, dim) = self.roots;
+        let (n_ao, count) = (self.shape.0, self.count);
+        let (m, a, rows) = (n_mo, n_act, n_roots * dim);
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "P is n_roots² doubles, the caller's to keep for the functional"
+        )]
+        let mut pairs = vec![0.0; t.len()];
+        pair_coefficients(t, energies, &mut pairs)?;
+
+        // Σ P_rs g^(rs) into the first packed vector.
+        let [gamma, gamma2, one, one2] = &mut self.rdms;
+        let [g, rhs, diff] = &mut self.packed;
+        let gpu = held.gpu(GPU0);
+        if pairs.iter().all(|&p| p == 0.0) {
+            gpu.stream().zero(&mut part_mut(g, 0, count))?;
+        } else {
+            gpu.stream().zero(&mut part_mut(gamma, 0, a * a))?;
+            gpu.stream().zero(&mut part_mut(gamma2, 0, a.pow(4)))?;
+            let (square, quartic) = (Block::whole(&[a * a]), Block::whole(&[a.pow(4)]));
+            for low in 0..n_roots {
+                for high in low + 1..n_roots {
+                    let p = pairs[low + n_roots * high];
+                    if p == 0.0 {
+                        continue;
+                    }
+                    rdm::trans_rdm12(
+                        gpu,
+                        sets,
+                        CiLayout::Full,
+                        &part(&roots, low * dim, dim),
+                        &part(&roots, high * dim, dim),
+                        &mut part_mut(one, 0, a * a),
+                        &mut part_mut(one2, 0, a.pow(4)),
+                        &mut self.rdm_scratch,
+                    )?;
+                    // P is symmetric and so are the transition RDMs: the
+                    // pair and its transpose, 2 P_MN.
+                    permute(
+                        gpu,
+                        2.0 * p,
+                        (&part(one, 0, a * a), &square),
+                        1.0,
+                        (&mut part_mut(gamma, 0, a * a), &square),
+                    )?;
+                    permute(
+                        gpu,
+                        2.0 * p,
+                        (&part(one2, 0, a.pow(4)), &quartic),
+                        1.0,
+                        (&mut part_mut(gamma2, 0, a.pow(4)), &quartic),
+                    )?;
+                }
+            }
+            let [inactive, active, generalized, gradient] = &mut self.matrices;
+            let mut matrices = Matrices {
+                inactive: part_mut(inactive, 0, m * m),
+                active: part_mut(active, 0, m * m),
+                generalized: part_mut(generalized, 0, m * m),
+                gradient: part_mut(gradient, 0, count),
+            };
+            let end = home(&mut self.end, "nac combination's");
+            let (_, end) = fock::build(
+                manager,
+                (dims, basis),
+                held,
+                (h, c, m),
+                (n_core, a),
+                (e_core, integrals),
+                (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
+                (&mut self.fock_scratch, end),
+                &mut matrices,
+            )?;
+            self.end = Some(end);
+            transition_gradient(
+                held.gpu(GPU0),
+                (m, n_core),
+                &part(&matrices.inactive, 0, m * m),
+                &part(&matrices.gradient, 0, count),
+                &mut part_mut(g, 0, count),
+            )?;
+        }
+
+        // The right-hand side: D^X's response added, or the fold's alone.
+        let gpu = held.gpu(GPU0);
+        match &d_x {
+            Some(d) => density_gradient(
+                gpu,
+                (m, n_core, a),
+                d,
+                &part(g, 0, count),
+                diff,
+                &mut part_mut(rhs, 0, count),
+            )?,
+            None => gpu
+                .stream()
+                .copy_device(&mut part_mut(rhs, 0, count), &part(g, 0, count))?,
+        }
+
+        // The one Z-vector: the orbital rows, no CI and no rotation rows.
+        let rotations = rotating_pairs(relaxed.weights).filter(|&r| r).count();
+        let (b_o, rest) = self.work.split_at_mut(count);
+        let (b_c, rest) = rest.split_at_mut(rows);
+        let (b_theta, rest) = rest.split_at_mut(rotations);
+        let (l_o, rest) = rest.split_at_mut(count);
+        let (l_c, rest) = rest.split_at_mut(rows);
+        let l_theta = &mut rest[..rotations];
+        let end = home(&mut self.end, "nac combination's");
+        let end = turn_read!(gpu.stream().download(end, &part(rhs, 0, count))?)?;
+        b_o.copy_from_slice(&end[..count]);
+        self.end = Some(end);
+        b_c.fill(0.0);
+        b_theta.fill(0.0);
+        let (mut products, mut residuals) = ([0], [0.0]);
+        self.block.solve(
+            held,
+            relaxed,
+            (b_o, b_c, b_theta),
+            diagonal,
+            tolerance,
+            None,
+            &mut Lambda {
+                orbital: l_o,
+                ci: l_c,
+                theta: l_theta,
+                products: &mut products,
+                residuals: &mut residuals,
+            },
+        )?;
+        let residual = residuals[0];
+        if residual.is_nan() || residual > tolerance {
+            return Err(Error::numerical(format!(
+                "mcscf nac: a combination's Z-vector has an unreduced residual of {residual:.3e} \
+                 after {} products, above its tolerance {tolerance:e}",
+                products[0]
+            )));
+        }
+        let gpu = held.gpu(GPU0);
+        for (from, into) in [
+            (&*l_o, &mut part_mut(z_o, 0, count)),
+            (&*l_c, &mut part_mut(z_c, 0, rows)),
+        ] {
+            let mut end = home(&mut self.end, "nac combination's");
+            end[..from.len()].copy_from_slice(from);
+            self.end = Some(turn_read!(gpu.stream().upload(into, end)?)?);
+        }
+        let mut rotating = l_theta.iter();
+        for (to, rotates) in theta.iter_mut().zip(rotating_pairs(relaxed.weights)) {
+            *to = match rotates {
+                true => *rotating.next().unwrap_or(&0.0),
+                false => 0.0,
+            };
+        }
+
+        motion_matrix(
+            gpu,
+            sets,
+            (&roots, t),
+            d_x,
+            (&c, n_ao, (n_core, a)),
+            &mut self.motion_scratch,
+            motion,
+        )?;
+        Ok(Combination {
+            pairs,
+            residual,
+            products: products[0],
+        })
+    }
 }
 
 #[cfg(test)]

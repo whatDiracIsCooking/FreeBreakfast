@@ -88,7 +88,7 @@
 //! Z-vector at `fb_mcscf::nac::tolerance` of the gap. Its multipliers, its
 //! extra adjoint (h̄, Λ, X) and ζ's pair coefficients are what the
 //! derivative pass takes for h_PQ; d^NEV = h_PQ / (E_Q − E_P). T^PQ is
-//! d^CAS's and D^PT2's (#3569). At P = Q W^PQ is the state's u_P u_Pᵀ bit
+//! d^CAS's and D^PT2's (the next section). At P = Q W^PQ is the state's u_P u_Pᵀ bit
 //! for bit (½ (x + x) = x), so a state's Lagrangian and a coupling's are
 //! one code path. h_PQ carries R_P's sign times R_Q's, so a consumer
 //! pairing it with T^PQ takes both from one [`Pair`]; W^PQ is symmetric in
@@ -99,6 +99,31 @@
 //! | `qd_sc_coupling`, `qd_pc_coupling` without the fold | [`numerator`], the walk the caller's (SC's or PC's QD walk at W^PQ) |
 //! | `qd_nac`'s `pair_t`, W^PQ in the state form's step 1, the pair's gap refusal | [`pair`] |
 //! | `QdScGradient`'s `heff_gap`, `max_zeta` | [`Pair::heff_gap`], [`Numerator::max_zeta`] |
+//!
+//! # d^CAS and d^PT2
+//!
+//! The coupling's two other functionals (`docs/nevpt2_gradient.md`, "The
+//! coupling"), each `fb_mcscf::nac`'s combination of couplings
+//! ([`crate::nac::Tenants::combination`]) with its own Z-vector:
+//!
+//! ```text
+//! d^CAS = Σ_MN T^PQ_MN ⟨M|∇N⟩                   the combination at T^PQ
+//! d^PT2 = Σ_xy D^PT2_xy ⟨φ_x|∇φ_y⟩               the combination at T = 0, D^X = D^PT2
+//! ```
+//!
+//! [`pieces`] runs both at [`Pair::root_gap`]'s tolerance, D^PT2 the
+//! caller's, [`sc_pt2_transition_density`] or [`pc_pt2_transition_density`]
+//! at T^PQ over a diagonal QD call's kets. Each hands back its
+//! multipliers (Z, z, Θ), its residual and its basis-motion matrix; d^PT2's
+//! right-hand side is D^PT2's orbital response alone, with no CI and no
+//! rotation rows, and its pair coefficients are zero. T^PQ carries R_P's
+//! sign times R_Q's, as h_PQ does: both come from one [`Pair`].
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `qd_nac`'s d^CAS through `df_nac`'s combination overload | [`pieces`]' first, over [`crate::nac::Tenants::combination`] |
+//! | `qd_nac`'s d^PT2, `df_nac` at the PT2 density | [`pieces`]' second |
+//! | `qd_nac`'s root-gap refusal | [`Pair::root_gap`] |
 
 use std::ops::DerefMut;
 
@@ -112,7 +137,7 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
@@ -124,7 +149,12 @@ use super::qd::states;
 use super::qd_adjoint::{Handoff, QdBuilt};
 use super::sc::{self, Batch, Class, EnergyInputs, Plan, fit, slab_dims};
 use super::sc_adjoint::EnergyBars;
+use crate::nac::Combination;
 use crate::relaxed_hessian::RelaxedHessian;
+
+/// Two CASSCF roots T^PQ couples are refused under this gap, hartree:
+/// `fb_mcscf::nac`'s.
+const ROOT_GAP_FLOOR: f64 = 1e-8;
 
 /// How far T may be from antisymmetric, of its largest element: the C++'s
 /// `kPt2AntisymmetryTol`, and `fb_mcscf::nac`'s.
@@ -985,6 +1015,49 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// The smallest gap |E_N − E_M| over the CASSCF roots' pairs T^PQ
+    /// couples (T^PQ_MN ≠ 0), at the roots' `energies`: d^CAS's and
+    /// d^PT2's Z-vectors are solved at `fb_mcscf::nac::tolerance` of it
+    /// ([`pieces`]); infinite when T^PQ couples none (P = Q).
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::nac::pair;
+    ///
+    /// let (s, c) = (0.6_f64, 0.8_f64);
+    /// let r = [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0];
+    /// let one = pair(&[-1.0, -0.5, -0.2], &r, (0, 1), false).unwrap();
+    /// // T^01 couples roots 0 and 1 alone: root 2 is apart from both.
+    /// assert_eq!(one.root_gap(&[-1.0, -0.75, -0.7]).unwrap(), 0.25);
+    /// assert!(one.root_gap(&[-1.0, -1.0 + 1e-9, -0.7]).is_err());
+    /// ```
+    ///
+    /// # Errors
+    /// `Numerical` naming both roots for two that T^PQ couples under 1e-8
+    /// hartree apart, or whose gap is not finite (`docs/nevpt2_gradient.md`,
+    /// "The coupling").
+    #[debug_requires(eq!(self.t.len(), energies.len() * energies.len()), "an energy a root")]
+    pub fn root_gap(&self, energies: &[f64]) -> Result<f64> {
+        let n = energies.len();
+        let mut smallest = f64::INFINITY;
+        for m in 0..n {
+            for k in m + 1..n {
+                if self.t[m + n * k] == 0.0 && self.t[k + n * m] == 0.0 {
+                    continue;
+                }
+                let gap = (energies[k] - energies[m]).abs();
+                if !gap.is_finite() || gap < ROOT_GAP_FLOOR {
+                    return Err(Error::numerical(format!(
+                        "nevpt2 coupling: CASSCF roots {m} and {k}, which T^PQ of QD states {} \
+                         and {} couples, are {gap:.3e} hartree apart, under {ROOT_GAP_FLOOR:.0e}",
+                        self.states.0, self.states.1
+                    )));
+                }
+                smallest = smallest.min(gap);
+            }
+        }
+        Ok(smallest)
+    }
+
     /// h_PQ's Z-vector tolerance at `[casscf] response_tolerance`:
     /// `fb_mcscf::nac::tolerance` of the gap, h_PQ divided by it after the
     /// solve; at P = Q, a state's, `response_tolerance` itself.
@@ -1168,6 +1241,111 @@ pub fn numerator<'a, T>(
     })
 }
 
+/// What [`pieces`] returns beside the multipliers and matrices it leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pieces {
+    /// d^CAS's combination, at T^PQ.
+    pub cas: Combination,
+    /// d^PT2's, at T = 0 and D^X = D^PT2.
+    pub pt2: Combination,
+    /// [`Pair::root_gap`].
+    pub root_gap: f64,
+    /// Both Z-vectors' tolerance, `fb_mcscf::nac::tolerance` of the root
+    /// gap.
+    pub tolerance: f64,
+}
+
+/// The coupling's d^CAS and d^PT2 between QD states `pair.states` (the
+/// module's "d^CAS and d^PT2"): [`crate::nac::Tenants::combination`] at
+/// T^PQ, then at T = 0 with D^X = `d_pt2` (`n_mo²`, D^PT2 at T^PQ), each at
+/// `fb_mcscf::nac::tolerance` of `response_tolerance` and
+/// [`Pair::root_gap`]. The point, the roots, H̃ and its diagonal are as
+/// that call takes them; d^CAS's Z, z, Θ and basis-motion matrix go into
+/// `cas`, d^PT2's into `pt2`.
+///
+/// # Errors
+/// [`Pair::root_gap`]'s `Numerical`, before anything is enqueued; the
+/// combination's, d^CAS's first.
+///
+/// # Panics
+/// The combination's.
+#[debug_requires(
+    eq!(pair.t.len(), energies.len() * energies.len()),
+    "T^PQ is over the roots, an energy a root"
+)]
+#[debug_requires(response_tolerance > 0.0, "a positive tolerance")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the combination's point and solve, the pair and D^PT2, and both pieces' results"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each piece's four results, spelled out once"
+)]
+#[track_caller]
+pub fn pieces(
+    tenants: &mut crate::nac::Tenants<'_>,
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    point: (Part<'_, f64>, Part<'_, f64>, usize),
+    (n_core, n_act): (usize, usize),
+    integrals: (f64, &ActiveSpaceInto<'_>),
+    (roots, energies): (
+        (
+            (
+                &fb_ci::strings::DeviceStringSet<'_>,
+                &fb_ci::strings::DeviceStringSet<'_>,
+            ),
+            Part<'_, f64>,
+        ),
+        &[f64],
+    ),
+    (pair, d_pt2): (&Pair, Part<'_, f64>),
+    (relaxed, diagonal, response_tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    [cas, pt2]: [(
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut [f64],
+        &mut PartMut<'_, f64>,
+    ); 2],
+) -> Result<Pieces> {
+    let root_gap = pair.root_gap(energies)?;
+    let tolerance = crate::nac::tolerance(response_tolerance, root_gap);
+    #[allow(clippy::disallowed_macros, reason = "d^PT2's T = 0, n_roots² doubles")]
+    let zero = vec![0.0; pair.t.len()];
+    let mut solve = |held: &mut Held<'_>,
+                     (t, d_x): (&[f64], Option<Part<'_, f64>>),
+                     (z_o, z_c, theta, motion): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut [f64],
+        &mut PartMut<'_, f64>,
+    )| {
+        tenants.combination(
+            manager,
+            (dims, basis),
+            held,
+            point,
+            (n_core, n_act),
+            integrals,
+            (roots, energies),
+            (t, d_x),
+            (&mut *relaxed, diagonal, tolerance),
+            (z_o, z_c, theta),
+            motion,
+        )
+    };
+    let cas = solve(held, (&pair.t, None), cas)?;
+    let pt2 = solve(held, (&zero, Some(d_pt2)), pt2)?;
+    Ok(Pieces {
+        cas,
+        pt2,
+        root_gap,
+        tolerance,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use fb_core::error_handling::ErrorKind;
@@ -1195,5 +1373,30 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.to_string().contains("states 1 and 2"), "{e}");
         assert!(pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).is_ok());
+    }
+
+    /// d^CAS's and d^PT2's refusal (`docs/nevpt2_gradient.md`, "The
+    /// coupling", its rules row's check): two CASSCF roots T^PQ couples
+    /// within 1e-8 hartree are `Numerical` naming both, two it does not
+    /// couple are taken, and the root gap is the smallest coupled one.
+    #[test]
+    fn two_coupled_roots_within_1e_8_are_refused_naming_both() {
+        // R mixes roots 1 and 2 into QD states 1 and 2; state 0 is root 0.
+        let (s, c) = (0.6_f64, 0.8_f64);
+        let r = [1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c];
+        let mixed = pair(&[-1.0, -0.5, -0.25], &r, (1, 2), false).unwrap();
+        let e = mixed
+            .root_gap(&[-1.0, -0.5, -0.5 + 5e-9])
+            .expect_err("roots 1 and 2 coupled");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("roots 1 and 2"), "{e}");
+        // Roots 0 and 1 that close, but T^12 couples neither with the other.
+        let gap = mixed.root_gap(&[-0.5, -0.5 + 5e-9, -0.25]).unwrap();
+        assert!((gap - 0.25).abs() < 1e-8, "{gap}");
+        let apart = pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).unwrap();
+        // T^01 couples root 0 with roots 1 and 2: the smaller gap.
+        assert_eq!(apart.root_gap(&[-1.0, -0.5, -0.75]).unwrap(), 0.25);
+        let own = pair(&[-1.0, -0.5, -0.25], &r, (0, 0), false).unwrap();
+        assert_eq!(own.root_gap(&[-1.0, -1.0, -1.0]).unwrap(), f64::INFINITY);
     }
 }

@@ -677,6 +677,7 @@ keeps a factor over that.
 | The single-state SC and PC gradients from the config, every component, every electron and with a frozen core | the carried Richardson values; `nevpt2_gradient_frozen_core.json`'s (#3531) | 1e-6 hartree/bohr | above |
 | Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3337's | max(1e-6, twice the error bar), up to s_P s_Q | above |
+| D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
 | `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |
 | d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |
 | q and u | their sums | 1e-12 | W′'s rows and columns |
