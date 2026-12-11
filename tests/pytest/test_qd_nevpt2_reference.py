@@ -5,7 +5,8 @@ bars, its dynamic weights to their function of the roots and its H_eff to
 its spectrum, with the standard library alone; and (the `tools` group, so
 CI's fast tier skips it) the generator rerun on the smallest case against
 the committed arrays, every class energy, H_eff and eigenvalue, SC and PC,
-to 1e-8 hartree.
+to 1e-8 hartree. The open-shell cases (#3275) the same way, their spin
+among them, and the smaller one regenerated.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "qd_nevpt2"
 EMIT = ROOT / "tools" / "emit" / "qd_nevpt2_reference.py"
 MANIFEST = json.loads((DATA / "qd_nevpt2.json").read_text())
 CASES = {case["name"]: case for case in MANIFEST["cases"]}
+OPEN = json.loads((DATA / "qd_nevpt2_open_shell.json").read_text())
+OPEN_CASES = {case["name"]: case for case in OPEN["cases"]}
 
 NAMES = [
     "h2co_ccpvdz_sa2",
@@ -51,6 +54,12 @@ TOLERANCES = {
 # under it.
 ENERGY_BAR = 1e-8
 SMALLEST = "h8_sto3g_sa3_polished"
+# The open shells: name -> 2S, each checked by the brute force; the
+# generator's bars, <S^2> and the M_S comparison among them; the smaller,
+# which the guard regenerates.
+OPEN_NAMES = {"h2o_skew_cation_sto3g_sa3": 1, "ch2_triplet_sto3g_sa3": 2}
+OPEN_TOLERANCES = TOLERANCES | {"s2": 1e-8, "ms_rdms": 1e-10}
+OPEN_SMALLER = "h2o_skew_cation_sto3g_sa3"
 # The arrays a regeneration compares.
 ANSWERS = (
     "class_energies",
@@ -66,8 +75,9 @@ def shapes(case: dict) -> dict:
     """Each array's shape, as the data README's table gives it."""
     c, a, v, naux = case["ncore"], case["ncas"], case["nvirt"], case["naux"]
     n = case["nroots"]
-    # Singlets, every case: n_alpha = n_beta.
-    na = nb = math.comb(a, case["nelecas"] // 2)
+    # A singlet's n_alpha = n_beta; an open shell records both.
+    n_alpha, n_beta = case.get("nelecas_alpha_beta", [case["nelecas"] // 2] * 2)
+    na, nb = math.comb(a, n_alpha), math.comb(a, n_beta)
     by_class = (n, n, 8)
     return {
         "B_aa": (naux, a, a),
@@ -131,9 +141,8 @@ def test_the_manifest_records_its_generator_and_bars():
     assert list(CASES) == NAMES
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_each_case_has_the_readme_arrays(name):
-    case = CASES[name]
+def check_case_arrays(name: str, case: dict) -> None:
+    """The case's directory holds exactly the README's arrays and pairs."""
     want = shapes(case)
     found = {p.stem for p in (DATA / name).glob("*.npy")}
     assert found == set(want)
@@ -150,6 +159,11 @@ def test_each_case_has_the_readme_arrays(name):
 
 
 @pytest.mark.parametrize("name", NAMES)
+def test_each_case_has_the_readme_arrays(name):
+    check_case_arrays(name, CASES[name])
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_each_case_met_its_gates(name):
     checks = CASES[name]["checks"]
     brute = name in BRUTE_FORCE
@@ -163,11 +177,11 @@ def test_each_case_met_its_gates(name):
     assert (CASES[name]["full_space"] is not None) == brute
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", [*NAMES, *OPEN_NAMES])
 def test_each_heff_carries_its_roots_and_spectrum(name):
     """diag(H_eff) is each root's CASCI energy plus its correlation energy,
     and the eigenvalues sum to the symmetrized H_eff's trace."""
-    case = CASES[name]
+    case = (CASES | OPEN_CASES)[name]
     for method in ("sc", "pc"):
         answer = case[method]
         heff = answer["heff"]
@@ -209,6 +223,52 @@ def test_the_generator_reproduces_the_smallest_case(tmp_path):
     for key in ANSWERS:
         old = numpy.load(DATA / SMALLEST / f"{key}.npy")
         new = numpy.load(tmp_path / SMALLEST / f"{key}.npy")
+        worst = max(worst, float(numpy.abs(old - new).max()))
+    print(f"regeneration's largest energy difference: {worst:.1e}")
+    assert worst < ENERGY_BAR
+
+
+def test_the_open_shell_manifest_records_its_generator_and_bars():
+    assert "qd_nevpt2_reference.py" in OPEN["provenance"]["command"]
+    assert OPEN["tolerances"] == OPEN_TOLERANCES
+    assert list(OPEN_CASES) == list(OPEN_NAMES)
+
+
+@pytest.mark.parametrize("name", OPEN_NAMES)
+def test_each_open_shell_case_has_the_readme_arrays_and_its_spin(name):
+    case = OPEN_CASES[name]
+    check_case_arrays(name, case)
+    n_alpha, n_beta = case["nelecas_alpha_beta"]
+    assert n_alpha + n_beta == case["nelecas"]
+    assert case["spin"] == OPEN_NAMES[name] == n_alpha - n_beta
+
+
+@pytest.mark.parametrize("name", OPEN_NAMES)
+def test_each_open_shell_case_met_its_gates(name):
+    """Every bar, the brute force's among them: every open-shell case is
+    small enough for it."""
+    checks = OPEN_CASES[name]["checks"]
+    for key, bar in OPEN_TOLERANCES.items():
+        assert checks[key] is not None and checks[key] < bar, (name, key, checks[key])
+    assert OPEN_CASES[name]["full_space"] is not None
+
+
+def test_the_generator_reproduces_the_smaller_open_shell_case(tmp_path):
+    """The generator rerun on h2o_skew_cation_sto3g_sa3 (about half a minute)
+    against the committed arrays: every class energy, H_eff and
+    eigenvalue, SC and PC."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    pytest.importorskip("block2", reason="needs the `tools` dependency group")
+    numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    subprocess.run(
+        [sys.executable, str(EMIT), "--only", OPEN_SMALLER, "--out", str(tmp_path)],
+        check=True,
+        cwd=ROOT,
+    )
+    worst = 0.0
+    for key in ANSWERS:
+        old = numpy.load(DATA / OPEN_SMALLER / f"{key}.npy")
+        new = numpy.load(tmp_path / OPEN_SMALLER / f"{key}.npy")
         worst = max(worst, float(numpy.abs(old - new).max()))
     print(f"regeneration's largest energy difference: {worst:.1e}")
     assert worst < ENERGY_BAR
