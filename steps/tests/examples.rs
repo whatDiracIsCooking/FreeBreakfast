@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 38] = [
+const EXAMPLES: [&str; 39] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
