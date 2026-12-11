@@ -145,7 +145,7 @@
 //! the loop's), and a block Davidson for the lowest eigenpairs of any
 //! symmetric operator given as a function, preconditioned by a device
 //! diagonal ([`Davidson`], its vectors the caller's step scratch). The
-//! Hessian's CPHF and the stability check of `fb-steps` both apply M
+//! Hessian's CPHF and the stability check ([`stability`]) both apply M
 //! through it; the check runs the Davidson on it, preconditioned by
 //! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`](fb_orbital_opt::DENOMINATOR_FLOOR). At
 //! [`OrbitalHessian::triplet_weights`] the same product is the real
@@ -156,7 +156,8 @@
 //! At an open shell, [`OrbitalHessian::open`] is ROHF's Hessian, the
 //! check's there, preconditioned by [`open_gaps`]' estimate, and
 //! [`OrbitalHessian::external`] UHF's at the same orbitals, the ROHF → UHF
-//! check's, by [`external_gaps`]'.
+//! check's, by [`external_gaps`]'. The check itself, the `stability`
+//! step's body, is [`stability::check`], its layout beside it (#3738).
 //!
 //! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
 //! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product
@@ -267,6 +268,7 @@ mod open;
 mod orbital_hessian;
 mod orthogonalizer;
 mod roothaan;
+pub mod stability;
 mod turn;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};

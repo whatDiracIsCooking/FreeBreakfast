@@ -96,10 +96,7 @@ const COPIES: &[(&str, &[&str])] = &[
     ),
     (
         "subspace",
-        &[
-            "orbital_opt/gpu/src/follow.rs",
-            "steps/src/steps/scf/stability.rs",
-        ],
+        &["orbital_opt/gpu/src/follow.rs", "scf/gpu/src/stability.rs"],
     ),
     (
         "terms",
