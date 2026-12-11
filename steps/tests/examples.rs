@@ -978,8 +978,8 @@ fn nevpt2_gradient_example() {
     }
 }
 
-/// The QD-NEVPT2 gradient's example: its SCF energy at the DF-RHF's bar;
-/// `nevpt2_response.json`: SC, frozen core 1, QD state 1 of three, the
+/// The QD-NEVPT2 gradient's example, over the Cs water (`water_cs.xyz`,
+/// no RHF reference of its own): its SCF converged; `nevpt2_response.json`: SC, frozen core 1, QD state 1 of three, the
 /// Z-vector's residual under `[casscf] response_tolerance`'s default
 /// 1e-10 and the gate's six blocks under 1e-8, the mix summing to 1
 /// (1e-12, ρ = diag u uᵀ); and `gradient.json`: the state, its energy
@@ -991,7 +991,7 @@ fn nevpt2_gradient_example() {
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_gradient_example() {
     let dir = ran("example_qd_nevpt2_gradient", "qd_nevpt2_gradient.toml");
-    energy_at_bar(&dir, WATER_ENERGY);
+    scf_json(&dir);
     let text = std::fs::read_to_string(dir.join("nevpt2_response.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2_response.json");
     println!("nevpt2_response.json: {text}");
