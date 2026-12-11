@@ -4,7 +4,8 @@
 //! the closed-shell ones from the start orbitals
 //! `tools/emit/casscf_reference.py` commits (the exact RHF's, picked by
 //! index, as frontier orbitals or by AVAS; `casscf_start.json`), the ROHF
-//! starts from the tree's own DF-ROHF (`scf.json`'s rows,
+//! starts and the open-shell state averages of `casscf_open_shell.json`
+//! from the tree's own DF-ROHF (`scf.json`'s rows,
 //! `tests/data/scf_reference.py`, held to the tree by `casci_device.rs`'
 //! guard). The converged DF-CASSCF does not depend on the start, only on
 //! which stationary point it reaches. The plan is `relaxed_hessian_device.rs`'s: a step
@@ -32,7 +33,8 @@
 //!   are printed beside the C++ tree's, not gated (`docs/casscf.md`,
 //!   "Measured").
 //!
-//! `h2o_631g` and the ROHF starts are fast cases; the rest are slow ones,
+//! `h2o_631g`, the ROHF starts and the open-shell averages are fast cases;
+//! the rest are slow ones,
 //! which return at once under `FREE_BREAKFAST_FAST_TESTS`
 //! (`docs/testing.md`, "Slow cases").
 
@@ -126,10 +128,18 @@ struct Case {
 }
 
 fn case(name: &str) -> Case {
-    let fixture = json("casscf_df.json");
-    let entry = (fixture["cases"].as_array().expect("cases").iter())
-        .find(|c| c["name"] == name)
+    let find = |file: &str| {
+        (json(file)["cases"].as_array().expect("cases").iter())
+            .find(|c| c["name"] == name)
+            .cloned()
+    };
+    // An open-shell state average's record (`casscf_open_shell.json`)
+    // names the `scf.json` row it starts from.
+    let entry = &find("casscf_df.json")
+        .or_else(|| find("casscf_open_shell.json"))
         .expect("the case");
+    let row = (ROHF_STARTS.iter().find(|s| s.0 == name).map(|s| s.1))
+        .or_else(|| entry["scf_row"].as_str());
     assert_eq!(entry["aux_basis"]["name"], "cc-pVDZ-JKFIT");
     let atoms = (entry["atoms"].as_array().expect("atoms").iter())
         .map(|a| {
@@ -146,10 +156,10 @@ fn case(name: &str) -> Case {
         .collect();
     let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
     let multiplicity = entry["multiplicity"].as_i64().unwrap_or(1);
-    let (start, (n_mo, n_core, n_act), electrons) = match ROHF_STARTS.iter().find(|s| s.0 == name) {
+    let (start, (n_mo, n_core, n_act), electrons) = match row {
         // The tree's DF-ROHF, `scf.json`'s row: the frontier space over all
         // its orbitals, the core the lowest.
-        Some((_, row)) => {
+        Some(row) => {
             let start = json("scf.json")["rows"][row].clone();
             let n_core = size(entry, "ncore");
             let electrons = (
@@ -799,6 +809,36 @@ fn the_cc_pvdz_cases_reach_pyscfs_df_casscf() {
     ] {
         check(name);
     }
+}
+
+/// NH₂'s doublet CAS(5,5) in cc-pVDZ at two roots, equal weights, from
+/// the tree's DF-ROHF (`scf.json`'s row), against `casscf_open_shell.json`
+/// (`tools/emit/casscf_reference.py --open-shell`, #3288). Every root's
+/// ⟨S²⟩ at S(S+1) is what holds the spin penalty: no root of another spin
+/// among the lowest two (none lies below them in the sector here, nor in
+/// the two cases after it, the record's `other_spin_below`). The loop
+/// passes through the saddle PySCF's mc1step and mc2step stop at, 0.95 mEh
+/// above the minimum, and leaves it; the reference is that minimum. About
+/// 1.5 s on an RTX A6000, as each of the three: fast cases.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_nh2_doublet_average_reaches_pyscfs_df_casscf() {
+    check("nh2_ccpvdz_rohf_sa2");
+}
+
+/// NH₂'s doublet average at (0.7, 0.3), as the equal one.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_nh2_doublet_average_at_unequal_weights_reaches_pyscfs_df_casscf() {
+    check("nh2_ccpvdz_rohf_sa2_weighted");
+}
+
+/// CH₂'s triplet CAS(4,4) over two core orbitals, cc-pVDZ, two roots at
+/// equal weights, as NH₂'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ch2_triplet_average_reaches_pyscfs_df_casscf() {
+    check("ch2_ccpvdz_rohf_sa2");
 }
 
 /// The ROHF starts: NH₂'s doublet CAS(5,5) and CH₂'s triplet CAS(6,6) in
