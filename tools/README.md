@@ -98,12 +98,13 @@ emit/fci_reference.py
                   direct_spin1.json's stored CI vectors, fb-ci's
                   transition RDMs' reference. Needs PySCF.
 emit/casci_reference.py
-                  Write steps/tests/data/casci.json: PySCF's density-fitted
-                  CASCI over its own DF-RHF or DF-ROHF in this tree's basis
-                  and aux files, examples/' water and water cation, each
-                  case's lowest roots of spin S by a dense diagonalization,
-                  their <S^2> and natural occupations, the reference the
-                  [casci] step is tested against. Needs PySCF.
+                  Write mcscf/gpu/tests/data/casci.json: PySCF's
+                  density-fitted CASCI over its own DF-RHF or DF-ROHF in
+                  this tree's basis and aux files, examples/' water and
+                  water cation, each case's lowest roots of spin S by a
+                  dense diagonalization, their <S^2> and natural
+                  occupations, the reference fb_mcscf::casci and the
+                  [casci] step are tested against. Needs PySCF.
 emit/casscf_fock_reference.py
                   Write mcscf/gpu/tests/data/casscf_fock.json and its .npy
                   files: the orbitals and weighted RDMs of casscf_df.json's

@@ -1,9 +1,13 @@
 //! `fb_mcscf::solve` (tier 4): the state-averaged DF-CASSCF of each
-//! closed-shell case of `casscf_df.json` (carried from
-//! `cpp-final:test/gtest/data/casscf/`), from the start orbitals
+//! case of `casscf_df.json` (carried from
+//! `cpp-final:test/gtest/data/casscf/`), over the tree's cc-pVDZ-JKFIT:
+//! the closed-shell ones from the start orbitals
 //! `tools/emit/casscf_reference.py` commits (the exact RHF's, picked by
-//! index, as frontier orbitals or by AVAS; `casscf_start.json`), over the
-//! tree's cc-pVDZ-JKFIT. The plan is `relaxed_hessian_device.rs`'s: a step
+//! index, as frontier orbitals or by AVAS; `casscf_start.json`), the ROHF
+//! starts from the tree's own DF-ROHF (`scf.json`'s rows,
+//! `tests/data/scf_reference.py`, held to the tree by `casci_device.rs`'
+//! guard). The converged DF-CASSCF does not depend on the start, only on
+//! which stationary point it reaches. The plan is `relaxed_hessian_device.rs`'s: a step
 //! that builds the manager's B, and a step that runs the loop and then,
 //! at the solution's orbitals and with its CI, rebuilds the integrals, the
 //! weighted RDMs and the Fock from scratch.
@@ -28,9 +32,9 @@
 //!   are printed beside the C++ tree's, not gated (`docs/casscf.md`,
 //!   "Measured").
 //!
-//! `h2o_631g` is the fast case; the rest are slow ones, which return at
-//! once under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow
-//! cases").
+//! `h2o_631g` and the ROHF starts are fast cases; the rest are slow ones,
+//! which return at once under `FREE_BREAKFAST_FAST_TESTS`
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -98,6 +102,14 @@ fn floats(v: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
+/// The ROHF starts' cases, each from its row of `scf.json`
+/// (`tests/data/scf_reference.py`, the tree's own DF-ROHF) where the rest
+/// start from `casscf_start.json`.
+const ROHF_STARTS: [(&str, &str); 2] = [
+    ("nh2_ccpvdz_rohf", "nh2_ccpvdz"),
+    ("ch2_ccpvdz_rohf", "ch2_ccpvdz"),
+];
+
 /// One case: the fixture's record and the committed start.
 struct Case {
     molecule: Molecule,
@@ -118,7 +130,6 @@ fn case(name: &str) -> Case {
     let entry = (fixture["cases"].as_array().expect("cases").iter())
         .find(|c| c["name"] == name)
         .expect("the case");
-    let start = &json("casscf_start.json")["cases"][name];
     assert_eq!(entry["aux_basis"]["name"], "cc-pVDZ-JKFIT");
     let atoms = (entry["atoms"].as_array().expect("atoms").iter())
         .map(|a| {
@@ -133,22 +144,47 @@ fn case(name: &str) -> Case {
             }
         })
         .collect();
-    let size = |key: &str| start[key].as_u64().expect("a size") as usize;
-    let nelec = floats(&start["nelec"]);
+    let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
+    let multiplicity = entry["multiplicity"].as_i64().unwrap_or(1);
+    let (start, (n_mo, n_core, n_act), electrons) = match ROHF_STARTS.iter().find(|s| s.0 == name) {
+        // The tree's DF-ROHF, `scf.json`'s row: the frontier space over all
+        // its orbitals, the core the lowest.
+        Some((_, row)) => {
+            let start = json("scf.json")["rows"][row].clone();
+            let n_core = size(entry, "ncore");
+            let electrons = (
+                size(&start, "n_alpha") - n_core,
+                size(&start, "n_beta") - n_core,
+            );
+            let sizes = (size(&start, "nao"), n_core, size(entry, "ncas"));
+            (start, sizes, electrons)
+        }
+        None => {
+            let start = json("casscf_start.json")["cases"][name].clone();
+            let nelec = floats(&start["nelec"]);
+            let sizes = (
+                size(&start, "nmo"),
+                size(&start, "ncore"),
+                size(&start, "ncas"),
+            );
+            (start, sizes, (nelec[0] as usize, nelec[1] as usize))
+        }
+    };
     let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
         .expect("the orbitals")
         .data;
+    let charge = entry["charge"].as_i64().expect("a charge");
     Case {
-        molecule: Molecule::new(atoms, 0, 1),
+        molecule: Molecule::new(atoms, charge as i32, multiplicity as i32),
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         weights: floats(&entry["weights"]),
         energy: entry["casscf"]["energy"].as_f64().expect("the energy"),
         energies: floats(&entry["casscf"]["energies"]),
         c,
-        n_mo: size("nmo"),
-        n_core: size("ncore"),
-        n_act: size("ncas"),
-        electrons: (nelec[0] as usize, nelec[1] as usize),
+        n_mo,
+        n_core,
+        n_act,
+        electrons,
     }
 }
 
@@ -761,6 +797,18 @@ fn the_cc_pvdz_cases_reach_pyscfs_df_casscf() {
         "n2_ccpvdz_triplet",
         "h2o_ccpvdz_avas",
     ] {
+        check(name);
+    }
+}
+
+/// The ROHF starts: NH₂'s doublet CAS(5,5) and CH₂'s triplet CAS(6,6) in
+/// cc-pVDZ, frontier, from the tree's DF-ROHF at the molecule's
+/// multiplicity (`scf.json`'s rows), about a second together on an RTX
+/// 3080.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_rohf_starts_reach_pyscfs_df_casscf() {
+    for (name, _) in ROHF_STARTS {
         check(name);
     }
 }

@@ -695,7 +695,7 @@ fn ccsd_gradient_example() {
 }
 
 /// The CASCI example: its SCF energy at the DF-RHF's bar, `casci.json`'s
-/// roots `casci_device.rs`' reference's at its bar, and `casci_rdm1.npy`
+/// roots `fb-mcscf`'s `casci.json` reference's at its bar, and `casci_rdm1.npy`
 /// the three roots' 1-RDMs, each of trace `nelecas` within 1e-12, the sum
 /// of four diagonal elements.
 #[test]
@@ -706,8 +706,9 @@ fn casci_example() {
     let text = std::fs::read_to_string(dir.join("casci.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("casci.json parses");
     println!("casci.json: {text}");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/casci.json");
     let reference: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(data("casci.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let case = (reference["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == "h2o_ccpvdz")
         .expect("the example's water is in the reference");

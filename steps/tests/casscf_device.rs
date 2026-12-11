@@ -1,10 +1,11 @@
-//! `[casscf]` on a card (tier 4): cases of `fb-mcscf`'s `casscf_df.json`
-//! (carried from `cpp-final:test/gtest/data/casscf/`) through
-//! [`fb_steps::run`], the chain from the run's own DF-RHF or DF-ROHF over
-//! the fixture's geometry, basis and cc-pVDZ-JKFIT, against PySCF's
-//! DF-CASSCF over the same aux set and the tree's basis JSON; the start
-//! from a run's own files; and the step's files' round trip
-//! (`docs/step_files.md`, "The round-trip tests").
+//! `[casscf]` on a card (tier 4): `fb-mcscf`'s `casscf_df.json` case
+//! `h2o_631g` (carried from `cpp-final:test/gtest/data/casscf/`) through
+//! [`fb_steps::run`], the chain from the run's own DF-RHF over the
+//! fixture's geometry, basis and cc-pVDZ-JKFIT, against PySCF's DF-CASSCF
+//! over the same aux set and the tree's basis JSON; the start from a run's
+//! own files; and the step's files' round trip (`docs/step_files.md`, "The
+//! round-trip tests"). The fixture's other cases, the ROHF starts among
+//! them, are `fb_mcscf::solve`'s, in `fb-mcscf`'s `solve_device.rs`.
 //!
 //! **The bars, by analysis, one run** (`docs/casscf.md`, "The bars").
 //! - **The weighted energy at 1e-8 hartree**, over PySCF's own 1e-9
@@ -14,17 +15,14 @@
 //!   agree with PySCF's to about 1e-10. The start is the run's own SCF,
 //!   not the fixture's exact or PySCF's ROHF one: the converged DF-CASSCF
 //!   does not depend on the start, only on which stationary point it
-//!   reaches. Each ⟨S²⟩ is S(S+1) within the CI's 1e-6, and ‖g‖ is under
+//!   reaches. ⟨S²⟩ is S(S+1) within the CI's 1e-6, and ‖g‖ is under
 //!   `conv_tol_grad`.
 //! - **A start from the run's own files reaches its weighted energy at
 //!   1e-10 hartree**: it starts at the converged point, and the energy is
 //!   second order in what the `.npy` round trip (exact) and the re-solved
 //!   CI (its floor's residual, 1e-12 relative) leave.
 //!
-//! `h2o_631g` from the RHF is the fast case, its run well under a second
-//! on an RTX 3080; the ROHF starts, NH₂'s doublet CAS(5,5) and CH₂'s
-//! triplet CAS(6,6) in cc-pVDZ, are slow ones, which return at once under
-//! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
+//! Each run is well under a second on an RTX 3080.
 
 #![allow(
     clippy::disallowed_macros,
@@ -36,7 +34,6 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::device::fast_tests;
 use fb_steps::{CasscfStep, Config, Run, run};
 
 /// The weighted energy's bar, hartree.
@@ -62,8 +59,8 @@ fn case(name: &str) -> serde_json::Value {
 /// defaults) with `[casscf]` over its space, weights and `active`, and
 /// `extra` keys of `[casscf]` after them; writing into `output` when
 /// given.
-// FULL CHAIN: the fixture's geometries and its ROHF starts have no
-// committed run directory, and the SCF is the start the case names.
+// FULL CHAIN: the fixture's geometry has no committed run directory, and
+// the SCF is the start the case names.
 fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> Config {
     let mut reference = case.clone();
     reference["aux_basis"] = "cc-pvdz-jkfit".into();
@@ -92,8 +89,8 @@ fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> 
 }
 
 /// `case`'s run, its weighted energy, each ⟨S²⟩ and ‖g‖ at the bars.
-// FULL CHAIN: the fixture's geometries and its ROHF starts have no
-// committed run directory, and the SCF is the start the case names.
+// FULL CHAIN: the fixture's geometry has no committed run directory, and
+// the SCF is the start the case names.
 fn reaches_pyscf(name: &str) -> Run {
     let case = case(name);
     let ran = run(config_of(&case, "", None), Backing::Real).expect("the chain runs");
@@ -138,21 +135,6 @@ fn h2o_631g_reaches_pyscfs_df_casscf() {
             common::scope(&ran, "casscf", stage).is_some(),
             "the {stage} scope"
         );
-    }
-}
-
-/// The ROHF starts: NH₂'s doublet CAS(5,5) and CH₂'s triplet CAS(6,6) in
-/// cc-pVDZ, frontier, from the run's DF-ROHF at the molecule's
-/// multiplicity. Slow.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_rohf_starts_reach_pyscfs_df_casscf() {
-    if fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    for name in ["nh2_ccpvdz_rohf", "ch2_ccpvdz_rohf"] {
-        reaches_pyscf(name);
     }
 }
 
