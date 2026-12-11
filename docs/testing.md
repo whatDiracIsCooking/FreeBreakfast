@@ -660,8 +660,36 @@ is in the nightly's log by its reason.
 
 **`test.py pr` is no gate.** It is push's tier 4 run by hand over
 `origin/main...HEAD` and the uncommitted tree, for a check before the
-commit (`--all`, every crate's), and nothing requires it. A PR's evidence
-is the push gate's log: its tier 4 counts and its skip list.
+commit (`--all`, every crate's), and nothing requires it, and it posts
+no status: it tests an uncommitted tree. A PR's evidence is the push
+gate's `tier4` status on its head, and the log the status's description
+summarises: tier 4's counts and its skip list.
+
+**The push gate posts its verdict on the pushed head**, so the server sees
+what it cannot run. After its own result line, and never instead of it,
+`test.py push` posts a commit status with context `tier4` on the head of
+the pushed range alone, the commit a PR's checks read, through `gh api
+repos/{owner}/{repo}/statuses/<sha>`. Its state is `success` when tier 4
+ran and passed, or when the push selected no crate that links (the
+description says `tier 4 not run:` and why: `no workspace path changed`,
+or `no crate that links` with the path), and `failure` when tier 4
+failed. Its description, cut to GitHub's 140 characters, is the push
+record's fields ("Metrics"; one function, `push_record`, builds both):
+the card and preset, the crates, tier 4's passed, failed and ignored
+counts, the run's seconds and the cases that did not run. A tier 4 that
+skipped itself whole (no cargo, no cmake) posts nothing. The pre-push
+hook runs before git sends the commit, so when GitHub does not have the
+head yet, a detached child posts once it lands, for up to ten minutes,
+and writes the outcome to the gate's log. No `gh`, no token with
+`statuses=write`, no network or a refusal is one line naming what was not
+posted, and the gate's exit status is its tests'; `FB_GATE_STATUS=0`
+turns the post off (a fork, an offline box). A push that bypasses the
+hook (`--no-verify`) leaves no status. The status is honesty, not
+security: anyone with a token can post one. It catches the forgotten gate
+and the `--no-verify` slip and puts the gate's verdict where the PR shows
+it; it does not prove which tree tier 4 ran on beyond the head it names.
+It is not a required check of main yet; until it is, a missing `tier4` is
+read by hand.
 
 **The single-backend rule holds for every gate on a card.** A gate runs on
 one card, and which one is printed in its result line. No gate runs both
