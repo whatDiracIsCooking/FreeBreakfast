@@ -7,7 +7,7 @@
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::{Part, syevd_lwork};
@@ -19,7 +19,7 @@ use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian;
 use fb_mcscf::nevpt2::sc::Batch;
-use fb_mcscf::nevpt2::{pc, pc_adjoint, sc, sc_adjoint};
+use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
@@ -74,8 +74,14 @@ pub(super) fn pc_lwork(
 /// the whole walk's, each kind capped at [`WALK_BYTES`] but never under a
 /// batch of one row's, so [`Batch::Budget`] fits the widest batch it holds.
 /// Over `roots` past one, QD's: the couplings' walk backwards and the
-/// forward one before it ([`fb_mcscf::nevpt2::qd`]), the more of the two.
-fn walk(counts: &Counts, pc: bool, work: usize, roots: usize) -> Result<(usize, usize)> {
+/// forward one before it ([`fb_mcscf::nevpt2::qd`]), the more of the two,
+/// and of a `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
+fn walk(
+    counts: &Counts,
+    pc: bool,
+    work: usize,
+    (roots, coupling): (usize, bool),
+) -> Result<(usize, usize)> {
     let qd = |batch| -> Result<(usize, usize)> {
         let (back, forward) = match pc {
             false => (
@@ -87,7 +93,16 @@ fn walk(counts: &Counts, pc: bool, work: usize, roots: usize) -> Result<(usize, 
                 pc::class_energies_scratch(counts, batch, work)?,
             ),
         };
-        Ok((back.0.max(forward.0), back.1.max(forward.1)))
+        let density = match (coupling, pc) {
+            (false, _) => (0, 0),
+            (true, false) => nac::sc_scratch(counts, roots, batch)?,
+            (true, true) => nac::pc_scratch(counts)?,
+        };
+        let most = |x: [usize; 3]| x.into_iter().fold(0, usize::max);
+        Ok((
+            most([back.0, forward.0, density.0]),
+            most([back.1, forward.1, density.1]),
+        ))
     };
     let of = |batch| match (pc, roots > 1) {
         (_, true) => qd(batch),
@@ -143,6 +158,8 @@ pub(super) struct Tenants {
     /// Z and z, the Lagrangian's on the host, on their way up.
     pub(super) h_zo: Span<f64>,
     pub(super) h_zc: Span<f64>,
+    /// Of a QD coupling, d^CAS's and d^PT2's.
+    pub(super) coupling: Option<super::nac::Spans>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -153,7 +170,7 @@ pub(super) struct Tenants {
 /// state's, span for span.
 ///
 /// # Errors
-/// [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
+/// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
 /// refusals at these counts and [`lagrangian::Spans::new`]'s.
 pub(super) fn layout(
     shared: &Shared,
@@ -164,6 +181,16 @@ pub(super) fn layout(
 ) -> Result<Tenants> {
     let dims = &shared.dims;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
+    let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
+    if !(fits(q.checked_mul(n).and_then(|x| x.checked_mul(n)))
+        && fits(a.checked_pow(6))
+        && fits(n.checked_mul(n).and_then(|x| x.checked_mul(a * a))))
+    {
+        return Err(Error::unsupported(format!(
+            "nevpt2_response: {n} orbitals and {q} aux functions over {a} active orbitals \
+             pass a 32-bit extent"
+        )));
+    }
     let m = n;
     let count = Pairs::new(m, nc, a)?.count();
     let dim = sets.0.count() * sets.1.count();
@@ -197,7 +224,8 @@ pub(super) fn layout(
     let h_mo = device.span(m * m);
     let b_mo = device.span(q * m * m);
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
-    let walk = walk(&f.counts, pc, work, roots)?;
+    let coupling = super::nac::states(&shared.config).is_some();
+    let walk = walk(&f.counts, pc, work, (roots, coupling))?;
     let walk_info = device.span(1);
     let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
     let lagrangian = lagrangian::Spans::new(
@@ -239,6 +267,12 @@ pub(super) fn layout(
         h_walk_info: pinned.span(1),
         h_zo: pinned.span(count),
         h_zc: pinned.span(roots * dim),
+        coupling: (coupling)
+            .then(|| {
+                let at = (&mut device, &mut pinned);
+                super::nac::Spans::new(at, (n, nc, a), (roots, dim, count))
+            })
+            .transpose()?,
         sigmas,
         device,
         pinned,
@@ -275,4 +309,35 @@ pub(super) fn integrals<'s>(
     }
     manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
     Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?)
+}
+
+/// The Lagrangian's Z and z up into `out` from their host ends, and the
+/// sums' h̄, Λ and X down into it through `end`, each read waited on.
+///
+/// # Errors
+/// A copy's or a read's failure.
+pub(super) fn keep(
+    out: &mut super::Nevpt2ResponseOutput,
+    held: &mut fb_core_gpu::flow::Held<'_>,
+    adjoint: [&DeviceScratch<'_, f64>; 3],
+    (z_o, z_c, mut end): (
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+    ),
+) -> fb_core::error_handling::Status {
+    let on = held.gpu(crate::steps::GPU0).stream();
+    // Dropped: each host end is a tenant of the lease, and what reads
+    // the copy is on the same stream or past the step-end sync.
+    drop(on.upload(&mut out.z_o, z_o)?);
+    drop(on.upload(&mut out.z_c, z_c)?);
+    for (from, to) in adjoint
+        .into_iter()
+        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
+    {
+        let len = to.len();
+        end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
+        to.copy_from_slice(&end[..len]);
+    }
+    Ok(())
 }

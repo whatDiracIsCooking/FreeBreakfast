@@ -101,6 +101,11 @@ const STAYS: &[(&str, &str)] = &[
         "examples",
         "the end-to-end level: every example through the binary",
     ),
+    (
+        "qd_nevpt2_nac_device",
+        "its number is fb-steps' own body's (`steps/src/steps/nevpt2/nac.rs` over \
+         `casscf/gradient/nac.rs`'s terms); moving the body to its crate is the fix (#3657)",
+    ),
     ("runs_device", "the guards of fb-steps' own run directories"),
     (
         "scf_limits_device",

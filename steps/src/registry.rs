@@ -386,6 +386,7 @@ steps! {
     casscf::gradient::df::CasscfDfGradientStep,
     casscf::gradient::sum::CasscfGradientStep,
     casscf::gradient::nac::CasscfNacStep,
+    nevpt2::nac::Nevpt2NacStep,
     casscf::hessian::df::CasscfDfHessianStep,
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
@@ -530,7 +531,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 53, "the steps");
+        assert_eq!(steps, 54, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -593,7 +594,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 53, "the step tables the registry parses");
+        assert_eq!(parsed, 54, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -616,7 +617,7 @@ mod tests {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
-                | "casscf_hessian" => StepKind::Property,
+                | "nevpt2_nac" | "casscf_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
@@ -701,7 +702,8 @@ mod tests {
     }
 
     /// The registry holds exactly the step types [`plan`](crate::plan) can
-    /// add, each once: over every example and MP2's multipoles, each
+    /// add, each once: over every example, MP2's multipoles and the
+    /// QD-NEVPT2 coupling, each
     /// planned step has its row, the one of its name and reads (one a pair,
     /// [`every_step_type_is_in_the_list_once`]), and every row is planned
     /// by one of them.
@@ -709,8 +711,14 @@ mod tests {
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                               [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[mp2]\n[multipoles]\n";
+        // The QD-NEVPT2 coupling's, until #3723's example plans it.
+        let qd_nevpt2_nac = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\n\
+                             nelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
+                             [nac]\nstates = [0, 1]\n";
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
+        configs.push(("qd nevpt2 nac".to_owned(), qd_nevpt2_nac.to_owned()));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
             let plan = planned(text);

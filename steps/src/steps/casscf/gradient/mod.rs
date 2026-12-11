@@ -25,6 +25,7 @@ pub mod df;
 mod dynamic;
 mod files;
 pub mod nac;
+mod passes;
 pub mod response;
 pub mod sum;
 mod tenants;

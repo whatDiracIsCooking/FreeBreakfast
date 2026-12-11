@@ -30,7 +30,6 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
-use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -43,6 +42,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 use super::coupling::pair;
 pub use super::files::CasscfDfGradientOutput;
 use super::files::{df_files, root, roots};
+use super::passes;
 use super::response::CasscfResponseStep;
 use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
@@ -107,7 +107,10 @@ impl Step<MainBus> for CasscfDfGradientStep {
             roots(shared),
             pass_store_len(shared, aux, o, budget.gpus())?,
         );
-        let coupling = pair(&shared.config).is_some();
+        let (coupling, passes) = (
+            pair(&shared.config).is_some(),
+            passes::passes(&shared.config),
+        );
         let t = layout(dims, &space, &sets, (r, coupling, extra(shared)))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
@@ -119,9 +122,10 @@ impl Step<MainBus> for CasscfDfGradientStep {
         files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
         Ok(CasscfDfGradientOutput {
-            three_center: budget.heap(3 * dims.n_atom),
-            w_pq: budget.heap(q * q),
-            densities: budget.heap(2 * n * n),
+            three_center: budget.heap(3 * dims.n_atom * passes),
+            w_pq: budget.heap(q * q * passes),
+            densities: budget.heap(2 * n * n * passes),
+            passes,
             store: budget.heap(len),
             partner: budget.heap(len),
             mix: budget.heap(r),
@@ -256,11 +260,16 @@ impl Step<MainBus> for CasscfDfGradientStep {
         };
         drop(integrals);
         let pass = scope!(info, "pass");
+        let (atoms, q) = (out.three_center.len() / out.passes, dims.eri.n_aux);
+        let (three_center, rest_t) = out.three_center.split_at_mut(atoms);
+        let (w_pq, rest_w) = out.w_pq.split_at_mut(q * q);
+        let (densities, rest_d) = out.densities.split_at_mut(2 * n * n);
         let into_pass = GradientInto {
-            three_center: &mut out.three_center,
-            w: &mut out.w_pq,
+            three_center,
+            w: w_pq,
             exchange: None,
         };
+        let mut ends = (scratch.pinned(GPU0, t.h_d), scratch.pinned(GPU0, t.h_w));
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
         let fock = (
             part(&inactive, 0, m * m),
@@ -303,6 +312,14 @@ impl Step<MainBus> for CasscfDfGradientStep {
             }?;
         } else if let Some(nevpt2) = &nevpt2 {
             let ((z_o, z_c), mut body) = (nevpt2.multipliers(), t.body.carve(scratch)?);
+            if let Some(k) = nevpt2.coupling().filter(|k| k.pieces) {
+                ends = passes::pieces(
+                    (&mut body, manager, (&dims.eri, (&shared.basis, aux)), held),
+                    (((c, m), (nc, a)), solution, fock, k),
+                    ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
+                    (ends, (rest_t, rest_w, rest_d)),
+                )?;
+            }
             body.with_adjoint(
                 manager,
                 (&dims.eri, (&shared.basis, aux)),
@@ -333,30 +350,12 @@ impl Step<MainBus> for CasscfDfGradientStep {
                 into_pass,
             )?;
         }
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(scratch.pinned(GPU0, t.h_d), &d)?
-            .join(on.download(scratch.pinned(GPU0, t.h_w), &w)?)?;
-        let (h_d, h_w) = turn_read!(reads)?;
-        let (to_d, to_w) = out.densities.split_at_mut(n * n);
-        to_d.copy_from_slice(&h_d);
-        to_w.copy_from_slice(&h_w);
+        let (h_d, _) = passes::download(held, (&d, &w), ends, densities)?;
         drop(pass);
-        if let (Some((bra, ket)), Some(csf)) = (pair, t.csf) {
-            let gpu = held.gpu(GPU0);
-            nac::csf_matrix(
-                gpu,
-                sets,
-                (
-                    &part(casscf.vectors(), bra * dim, dim),
-                    &part(casscf.vectors(), ket * dim, dim),
-                ),
-                (&part(casscf.c(), n * nc, n * a), n, a),
-                &mut scratch.device(GPU0, csf),
-                &mut d,
-            )?;
-            let h_csf = turn_read!(gpu.stream().download(h_d, &d)?)?;
-            out.csf_matrix.copy_from_slice(&h_csf);
+        if let (Some(pair), Some(csf)) = (pair, t.csf) {
+            let at = (casscf.vectors(), casscf.c(), (n, nc, a, dim));
+            let into = (&mut scratch.device(GPU0, csf), &mut d);
+            passes::csf(held, sets, (at, pair), into, h_d, &mut out.csf_matrix)?;
         }
         Ok(())
     }

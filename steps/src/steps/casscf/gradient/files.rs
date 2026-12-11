@@ -52,31 +52,53 @@ pub struct CasscfDfGradientOutput {
     pub(super) mix: HeapSlab<f64>,
     /// Of a coupling, Dᵀ − D, `n_ao × n_ao`; empty otherwise.
     pub(super) csf_matrix: HeapSlab<f64>,
+    /// The derivative passes, each array a pass's block after another:
+    /// three of the QD-NEVPT2 coupling with `[nac] pieces` (h_PQ's, d^CAS's
+    /// and d^PT2's), one otherwise.
+    pub(super) passes: usize,
 }
 
 impl CasscfDfGradientOutput {
     /// `Σ Γ_P,mn d(mn|P)/dR`, the pass's three-center term.
     #[must_use]
     pub fn three_center(&self) -> &[f64] {
-        &self.three_center
+        self.pass(0).3
     }
 
     /// W_PQ, `n_aux × n_aux`, which the metric's derivative contracts.
     #[must_use]
     pub fn w(&self) -> &[f64] {
-        &self.w_pq
+        self.pass(0).2
     }
 
     /// D, `n_ao × n_ao`, the one-electron density `D_c + D_a`.
     #[must_use]
     pub fn d(&self) -> &[f64] {
-        &self.densities[..self.densities.len() / 2]
+        self.pass(0).0
     }
 
     /// W, `n_ao × n_ao`, the energy-weighted density `C sym(F) Cᵀ`.
     #[must_use]
     pub fn energy_weighted(&self) -> &[f64] {
-        &self.densities[self.densities.len() / 2..]
+        self.pass(0).1
+    }
+
+    /// Pass `k`'s D, W, W_PQ and three-center term, as
+    /// `casscf_nac`'s host terms take them, the first the one [`Self::d`],
+    /// [`Self::energy_weighted`], [`Self::w`] and [`Self::three_center`]
+    /// read: of the QD-NEVPT2 coupling with
+    /// `[nac] pieces`, h_PQ's, d^CAS's and d^PT2's in that order.
+    pub(crate) fn pass(&self, k: usize) -> (&[f64], &[f64], &[f64], &[f64]) {
+        let at = |x: &[f64]| x.len() / self.passes;
+        let (t, w, dw) = (at(&self.three_center), at(&self.w_pq), at(&self.densities));
+        let densities = &self.densities[k * dw..(k + 1) * dw];
+        let (d, energy_weighted) = densities.split_at(dw / 2);
+        (
+            d,
+            energy_weighted,
+            &self.w_pq[k * w..(k + 1) * w],
+            &self.three_center[k * t..(k + 1) * t],
+        )
     }
 
     /// Of a coupling, the CSF term's matrix Dᵀ − D = C_a (γᵀ − γ) C_aᵀ at
@@ -204,7 +226,8 @@ const CSF_MATRIX: &str = "casscf_csf_matrix.npy";
 
 /// `casscf_df_gradient`'s files: `casscf_three_center_gradient.npy`,
 /// `casscf_metric_weight.npy`, `casscf_densities.npy` and of a coupling
-/// `casscf_csf_matrix.npy` ([`df`](super::df)'s "Its files").
+/// `casscf_csf_matrix.npy` ([`df`](super::df)'s "Its files"); of the
+/// QD-NEVPT2 coupling with `[nac] pieces`, each pass's after another.
 pub(super) fn df_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let three_center: HostArray<CasscfDfGradientOutput> =
@@ -213,15 +236,16 @@ pub(super) fn df_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradien
     let densities: HostArray<CasscfDfGradientOutput> =
         (|out| &out.densities, |out| &mut out.densities);
     let csf: HostArray<CasscfDfGradientOutput> = (|out| &out.csf_matrix, |out| &mut out.csf_matrix);
+    let k = super::passes::passes(config);
     let mut files = Vec::from([
         File::host(
             THREE_CENTER,
-            Vec::from([dims.n_atom, 3]),
+            Vec::from([k * dims.n_atom, 3]),
             true,
             three_center,
         ),
-        File::host(METRIC_WEIGHT, Vec::from([q, q]), false, w),
-        File::host(DENSITIES, Vec::from([n, n, 2]), false, densities),
+        File::host(METRIC_WEIGHT, Vec::from([q, q * k]), false, w),
+        File::host(DENSITIES, Vec::from([n, n, 2 * k]), false, densities),
     ]);
     if pair(config).is_some() {
         files.push(File::host(CSF_MATRIX, Vec::from([n, n]), false, csf));

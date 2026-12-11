@@ -69,6 +69,7 @@ mod open_localization_device;
 mod orbital_signs_device;
 mod orthogonalizer_metric_files_device;
 mod qd_nevpt2_gradient_device;
+mod qd_nevpt2_nac_device;
 mod recorded_device;
 mod rohf_device;
 mod rohf_ediis_device;

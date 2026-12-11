@@ -12,6 +12,7 @@
 //! root's reference energy, its eight classes (SC's norms or PC's dropped
 //! counts beside their energies), their sum and the total.
 
+pub mod nac;
 pub mod options;
 pub mod response;
 mod tenants;

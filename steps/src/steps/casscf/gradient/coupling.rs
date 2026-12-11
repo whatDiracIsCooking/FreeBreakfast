@@ -14,6 +14,7 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
+use crate::steps::nevpt2::Nevpt2Step;
 
 /// `[nac]`: the coupling between two roots of a `[casscf]` state average,
 /// at fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
@@ -48,6 +49,11 @@ pub struct NacTable {
     pub mult_ediff: bool,
     /// Electron-translation factors: the CSF term dropped. Default false.
     pub use_etfs: bool,
+    /// Beside `[nevpt2] quasi_degenerate`, h_PQ, d^CAS, d^PT2 and their
+    /// CSF part reported beside the total, three derivative passes; false,
+    /// one pass over their sum (`docs/nevpt2_gradient.md`, "Config").
+    /// Under `[casscf]` alone it is refused, naming the key. Default false.
+    pub pieces: bool,
     /// Whether the `casscf_nac` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -81,6 +87,12 @@ impl Table for NacTable {
                  root or the coupling of two, not both; remove one"
             )));
         }
+        if self.pieces && !config.written::<Nevpt2Step>() {
+            return Err(Error::config(format!(
+                "{at}: [nac] pieces = true under [casscf] alone: the pieces are the QD-NEVPT2 \
+                 coupling's, beside [nevpt2] quasi_degenerate"
+            )));
+        }
         let casscf = config.options::<CasscfStep>();
         if casscf.nroots < 2 {
             return Err(Error::config(format!(
@@ -111,12 +123,15 @@ impl Table for NacTable {
     }
 }
 
-/// The pair `[nac] states` names where `[nac]` is written: the coupling's
-/// plan, whose `casscf_response` and `casscf_df_gradient` build the
-/// numerator's functional in place of a root's.
+/// The pair `[nac] states` names where `[nac]` is written under
+/// `[casscf]` alone: the coupling's plan, whose `casscf_response` and
+/// `casscf_df_gradient` build the numerator's functional in place of a
+/// root's. Beside `[nevpt2]` none: that coupling's functionals are
+/// `nevpt2_response`'s.
 pub(super) fn pair(config: &Config) -> Option<(usize, usize)> {
     let states = config.options::<CasscfNacStep>().states;
-    (states.filter(|_| config.written::<CasscfNacStep>())).map(|[bra, ket]| (bra, ket))
+    let casscf = config.written::<CasscfNacStep>() && !config.written::<Nevpt2Step>();
+    (states.filter(|_| casscf)).map(|[bra, ket]| (bra, ket))
 }
 
 /// The smallest gap, hartree, h_IJ is divided by.
