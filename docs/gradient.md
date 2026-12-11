@@ -820,7 +820,9 @@ Three steps of `fb-steps`, after the SCF:
 - **`gradient`**, a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, from
   `hessian_shell`'s M¹ where the plan holds it (below), the six terms,
-  and their sum. They are `steps/src/steps/gradient/df.rs` and `gradient/sum.rs`.
+  and their sum, by `fb_integrals_host::df_gradient`'s
+  `two_electron_term` and `sum`, which every DF gradient's sum step
+  calls. They are `steps/src/steps/gradient/df.rs` and `gradient/sum.rs`.
 
 The one-electron and metric derivatives are contracted after the SCF, at
 the converged D and W and at the pass's W, never stored: no skeleton of

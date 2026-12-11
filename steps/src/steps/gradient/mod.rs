@@ -78,15 +78,8 @@ impl fb_core_gpu::flow::Request for Terms {
 }
 
 /// The six terms by name, in the order [`GradientOutput::terms`](sum::GradientOutput::terms) holds
-/// them: `gradient.json`'s keys, and PySCF's `df.grad.rhf`'s split.
-pub(crate) const TERMS: [&str; 6] = [
-    "kinetic",
-    "potential",
-    "overlap",
-    "coulomb",
-    "exchange",
-    "nuclear_repulsion",
-];
+/// them: `fb_integrals_host::df_gradient`'s, whose sum fills them.
+pub(crate) use fb_integrals_host::df_gradient::TERMS;
 
 /// `gradient.json`'s name.
 pub(crate) const RECORD: &str = "gradient.json";
