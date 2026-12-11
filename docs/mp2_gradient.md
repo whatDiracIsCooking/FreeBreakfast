@@ -317,7 +317,7 @@ scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df
 | `mp2_lagrangian` | `fb_mp2::Lagrangian::run`: Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
 | `mp2_response` | `fb_mp2::x_without_z` on the host; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W by `fb_mp2::relaxed_densities`, P in the MO basis by `fb_mp2::relaxed_mo` | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
 | `mp2_df_gradient` | `fb_mp2::DfGradient::run`: the two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599 |
-| `mp2_gradient` | A host step: the one-electron terms at D_rel and W, `Σ W_PQ d(P\|Q)`, dV_nn, the sum | The gradient, its terms | #2599 |
+| `mp2_gradient` | A host step: the one-electron terms at D_rel and W, `Σ W_PQ d(P\|Q)`, dV_nn, the sum, by `fb_integrals_host::df_gradient` | The gradient, its terms | #2599 |
 
 `one_electron_gradient` and `df_gradient` do not run in this chain: the
 first reads the SCF's D and W, the second is the k = `n_occ` case.

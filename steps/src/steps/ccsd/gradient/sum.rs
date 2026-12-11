@@ -14,7 +14,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde::Deserialize;
 
 use super::{CcsdDfGradientStep, CcsdLambdaStep, CcsdResponseStep};
@@ -127,9 +127,9 @@ impl Step<MainBus> for CcsdGradientStep {
         })
     }
 
-    /// Inside the host pool `fb-integrals-host`'s kinetic and potential
-    /// gradients at D_rel,AO, the overlap's at W_AO, and `Σ W_PQ
-    /// d(P|Q)/dR` at each W of the pass; then each term and their sum.
+    /// Inside the host pool `fb_integrals_host::df_gradient`'s
+    /// one-electron terms at D_rel,AO and W_AO and its two-electron term
+    /// at each W of the pass; then its sum.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -146,52 +146,30 @@ impl Step<MainBus> for CcsdGradientStep {
         let lambda = view.read(CcsdLambdaStep);
         let response = view.read(CcsdResponseStep);
         let pass = view.read(CcsdDfGradientStep);
-        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-        let (basis, d_rel) = (&shared.basis, response.d_ao());
+        let (basis, molecule) = (&shared.basis, &shared.molecule);
         let stage = scope!("one-electron terms");
-        let (kinetic, potential, overlap) = shared.host_pool().install(|| {
-            (
-                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, d_rel),
-                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
-                    basis, &charges, d_rel,
-                ),
-                fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, response.w_ao()),
-            )
-        });
+        let [kinetic, potential, overlap, nuclear] = shared
+            .host_pool()
+            .install(|| one_electron_terms(basis, molecule, response.d_ao(), response.w_ao()));
         drop(stage);
         let stage = scope!("metric terms");
-        let (metric, metric_k) = shared.host_pool().install(|| {
+        let (coulomb, exchange) = shared.host_pool().install(|| {
             (
-                metric_gradient(aux, pass.w()),
-                pass.exchange().map(|(_, w)| metric_gradient(aux, w)),
+                two_electron_term(aux, None, pass.three_center(), pass.w()),
+                pass.exchange()
+                    .map(|(g, w)| two_electron_term(aux, None, g, w)),
             )
         });
         drop(stage);
-        let nuclear = fb_basis::molecule::nuclear_repulsion_gradient(&shared.molecule);
-        let exchange = |i: usize| {
-            pass.exchange()
-                .zip(metric_k.as_deref())
-                .map_or(0.0, |((g, _), m)| g[i] + m[i])
-        };
-        let term = |t: usize, i: usize| match t {
-            0 => kinetic[i],
-            1 => potential[i],
-            2 => -overlap[i],
-            3 => pass.three_center()[i] + metric[i],
-            4 => exchange(i),
-            _ => nuclear[i],
-        };
-        let len = out.total.len();
-        for i in 0..len {
-            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
-        }
-        if let Some(terms) = out.terms.as_mut() {
-            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
-                for (i, x) in row.iter_mut().enumerate() {
-                    *x = term(t, i);
-                }
-            }
-        }
+        let terms = [
+            Some(kinetic.as_slice()),
+            Some(&potential),
+            Some(&overlap),
+            Some(&coulomb),
+            exchange.as_deref(),
+            Some(&nuclear),
+        ];
+        sum(&terms, &mut out.total, out.terms.as_deref_mut());
         out.residual = scf.residual();
         out.lambda_update = lambda.convergence().0;
         out.response_residual = response.residual();
