@@ -4,7 +4,7 @@
   "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<xyz>\"\ncharge = <charge>\nmultiplicity = <multiplicity>\n[basis]\nname = \"<basis>\"\n[eri]\naux_basis = \"<aux_basis>\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
   "card": "NVIDIA GeForce RTX 3080",
   "backend": "CUDA",
-  "rev": "ad5c9cf8",
+  "rev": "30d1159f",
   "profile": "dev",
   "date": "2026-12-11",
   "bars": {
@@ -130,6 +130,96 @@
       "checks": {
         "brillouin": 2.3471016116095426e-12,
         "orthonormal": 2.0095036745715333e-14
+      }
+    },
+    "n2_ccpvdz": {
+      "xyz": "n2.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_n2_ccpvdz_c.npy",
+      "epsilon": "scf_n2_ccpvdz_epsilon.npy",
+      "nao": 28,
+      "n_alpha": 7,
+      "n_beta": 7,
+      "scf": {
+        "converged": true,
+        "energy": -108.95348837904645,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 10,
+        "iterations": 13,
+        "jk_passes": 13,
+        "macro_iterations": 0,
+        "n_alpha": 7,
+        "n_beta": 7,
+        "residual": 2.462636522893598e-11
+      },
+      "checks": {
+        "roothaan": 1.1756845497146173e-12,
+        "orthonormal": 1.787459069646502e-14
+      }
+    },
+    "h8_ring_sto3g": {
+      "xyz": "h8_ring.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "sto-3g",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_h8_ring_sto3g_c.npy",
+      "epsilon": "scf_h8_ring_sto3g_epsilon.npy",
+      "nao": 8,
+      "n_alpha": 4,
+      "n_beta": 4,
+      "scf": {
+        "converged": true,
+        "energy": -4.0553519185401505,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 8,
+        "iterations": 16,
+        "jk_passes": 16,
+        "macro_iterations": 0,
+        "n_alpha": 4,
+        "n_beta": 4,
+        "residual": 2.213849407930946e-11
+      },
+      "checks": {
+        "roothaan": 2.093610007580793e-12,
+        "orthonormal": 2.4424906541753444e-15
+      }
+    },
+    "h2co_skew_ccpvdz": {
+      "xyz": "h2co_skew.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_h2co_skew_ccpvdz_c.npy",
+      "epsilon": "scf_h2co_skew_ccpvdz_epsilon.npy",
+      "nao": 38,
+      "n_alpha": 8,
+      "n_beta": 8,
+      "scf": {
+        "converged": true,
+        "energy": -113.87311877418621,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 12,
+        "iterations": 22,
+        "jk_passes": 22,
+        "macro_iterations": 0,
+        "n_alpha": 8,
+        "n_beta": 8,
+        "residual": 2.804756785961836e-11
+      },
+      "checks": {
+        "roothaan": 7.370104526671639e-12,
+        "orthonormal": 1.865174681370263e-14
       }
     }
   }

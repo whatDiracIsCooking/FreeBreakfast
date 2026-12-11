@@ -102,6 +102,29 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
+    # The NEVPT2 energies' systems (#3606): `nevpt2/`'s N2 at 1.1 Å and
+    # `qd_nevpt2/`'s H8 ring and skew H2CO, the copies their geometries.
+    "n2_ccpvdz": {
+        "xyz": "n2.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
+    "h8_ring_sto3g": {
+        "xyz": "h8_ring.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "sto-3g",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
+    "h2co_skew_ccpvdz": {
+        "xyz": "h2co_skew.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
 }
 COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools "

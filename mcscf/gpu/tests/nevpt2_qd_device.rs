@@ -30,12 +30,45 @@
 //!   `InvalidConfig` error.
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
+//!
+//! And `nevpt2::state::Tenants::quasi_degenerate`, the `[nevpt2]
+//! quasi_degenerate` step's body, over an SA-CASSCF solved in the test
+//! from `scf.json`'s rows (`nevpt2_reference/`, no SCF in the plan):
+//! `h8_ring_sto3g_sa3_polished` from `h8_ring_sto3g`, and
+//! `h2co_skew_ccpvdz_sa3` and `_dw` from `h2co_skew_ccpvdz`, the frontier
+//! spaces at `conv_tol_grad = 1e-9`. Converted from `fb-steps`'
+//! `nevpt2_qd_device.rs` (#3606), which keeps one chain run. **The bars,
+//! by analysis, one run** (`docs/nevpt2.md`, "The bars"):
+//!
+//! - **The QD energies at 1e-7 hartree**: each is H_eff's eigenvalue, and
+//!   H_eff's elements are NEVPT2's, linear in the reference's error. At
+//!   `conv_tol_grad = 1e-9` the orbitals and the CI are off the goldens'
+//!   (polished to ‖g‖ < 1e-10) by ~1e-8 over the orbital Hessian's least
+//!   eigenvalue, which moves an element by that times an O(0.1)
+//!   derivative, ~1e-9, under the goldens' own 1e-7 agreement with the
+//!   fitted reference.
+//! - **The eigenvectors at 1e-6, component by magnitude**: first order in
+//!   H_eff's error over the smallest gap of these cases' spectra, 4.7e-3
+//!   hartree on the H₈ ring, so ~2e-7 at the elements' ~1e-9. Their
+//!   components are over the reference's roots, whose CI phases are each
+//!   the solver's: a root's phase flips its row of H_eff's off-diagonal
+//!   and so its components' signs off each vector's largest, and the
+//!   goldens' phases are PySCF's. So a component is held by its magnitude,
+//!   which no root's phase moves.
+//! - **The converged dynamic weights at 1e-8**, the CASSCF's own loop
+//!   tolerance on them.
+//! - **The diagonal's Sr and Srs under a frozen core at 1e-12**, against
+//!   the run unfrozen over the same SA-CASSCF, in the same plan: they
+//!   carry no core index, so freezing changes none of their arithmetic.
 
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
+
+mod common;
+mod nevpt2_reference;
 
 use std::path::{Path, PathBuf};
 
@@ -49,6 +82,7 @@ use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{
     Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
 };
+use nevpt2_reference::{Ask, Reference, System, Variant};
 
 /// Every case of `qd_nevpt2/`.
 const CASES: [&str; 7] = [
@@ -691,5 +725,137 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     for j in [0, 2] {
         pc_class_energies(&budget, &gpu, &case, &case.inputs(j, j))
             .unwrap_or_else(|e| panic!("state {j} alone was refused: {e}"));
+    }
+}
+
+/// A QD energy's bar, hartree.
+const ENERGY_BAR: f64 = 1e-7;
+/// An eigenvector component's bar.
+const VECTOR_BAR: f64 = 1e-6;
+/// The converged weights' bar.
+const WEIGHTS_BAR: f64 = 1e-8;
+/// Sr and Srs under a frozen core against the unfrozen run's.
+const FROZEN_BAR: f64 = 1e-12;
+
+/// `qd_nevpt2.json`'s case `name`.
+fn qd_case(name: &str) -> serde_json::Value {
+    let doc = nevpt2_reference::json("qd_nevpt2/qd_nevpt2.json");
+    (doc["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case")
+        .clone()
+}
+
+/// Case `name`'s SA-CASSCF from `scf.json`'s row `row` over its frontier
+/// space, at its weights or at its `dynamic_weights_beta`, and QD over it
+/// at `variants`.
+fn qd_run(name: &str, row: &str, variants: &[Variant]) -> nevpt2_reference::Answer {
+    let c = qd_case(name);
+    let size = |key: &str| c[key].as_u64().unwrap() as usize;
+    let beta = c["dynamic_weights_beta"].as_f64();
+    let weights = match beta {
+        Some(_) => Vec::new(),
+        None => (c["weights"].as_array().unwrap().iter())
+            .map(|w| w.as_f64().unwrap())
+            .collect(),
+    };
+    let system = System::scf(row, (size("ncas"), size("nelecas")));
+    nevpt2_reference::run(Ask {
+        system,
+        reference: Reference::Casscf {
+            roots: size("nroots"),
+            weights,
+            beta,
+        },
+        variants: variants.to_vec(),
+        qd: true,
+    })
+}
+
+/// Case `name` from `scf.json`'s row `row`, SC then PC: its QD energies
+/// against the golden's `eigenvalues` (PC's `pc_eigenvalues`) at
+/// [`ENERGY_BAR`] and its eigenvectors at [`VECTOR_BAR`]; of a
+/// dynamically weighted case, the converged weights against its `weights`
+/// at [`WEIGHTS_BAR`].
+fn qd_reaches_the_goldens(name: &str, row: &str) {
+    let variants = [false, true].map(|pc| Variant { pc, frozen: 0 });
+    let answer = qd_run(name, row, &variants);
+    let c = qd_case(name);
+    if c["dynamic_weights_beta"].is_number() {
+        for (got, want) in answer.weights.iter().zip(c["weights"].as_array().unwrap()) {
+            let miss = (got - want.as_f64().unwrap()).abs();
+            assert!(miss <= WEIGHTS_BAR, "{name}: a weight off by {miss:e}");
+        }
+    }
+    let dir = format!("qd_nevpt2/{name}");
+    for (got, (contraction, prefix)) in answer.got.iter().zip([("sc", ""), ("pc", "pc_")]) {
+        let (energies, vectors) = got.qd.as_ref().expect("QD's spectrum");
+        let want = nevpt2_reference::npy(&dir, &format!("{prefix}eigenvalues"));
+        for (k, (got, want)) in energies.iter().zip(&want).enumerate() {
+            let miss = (got - want).abs();
+            println!(
+                "{name} {contraction} state {k}: {got:.10} against {want:.10}, |d| {miss:.1e}"
+            );
+            assert!(
+                miss <= ENERGY_BAR,
+                "{name} {contraction} state {k}: |d| = {miss:e}"
+            );
+        }
+        let want = nevpt2_reference::npy(&dir, &format!("{prefix}eigenvectors"));
+        let miss = (vectors.iter().zip(&want))
+            .map(|(g, w)| (g.abs() - w.abs()).abs())
+            .fold(0.0, f64::max);
+        println!("{name} {contraction} vectors: |d| {miss:.1e}");
+        assert!(
+            miss <= VECTOR_BAR,
+            "{name} {contraction} vectors: |d| = {miss:e}"
+        );
+    }
+}
+
+/// The H₈ ring's SA3 in STO-3G, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_h8_rings_qd_energies_and_states_are_the_goldens() {
+    qd_reaches_the_goldens("h8_ring_sto3g_sa3_polished", "h8_ring_sto3g");
+}
+
+/// The skew formaldehyde's SA3 in cc-pVDZ, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_formaldehydes_qd_energies_and_states_are_the_goldens() {
+    qd_reaches_the_goldens("h2co_skew_ccpvdz_sa3", "h2co_skew_ccpvdz");
+}
+
+/// The skew formaldehyde's SA3 at `dynamic_weights_beta = 3`: its weights
+/// and its QD energies and states, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_dynamically_weighted_qd_energies_and_states_are_the_goldens() {
+    qd_reaches_the_goldens("h2co_skew_ccpvdz_sa3_dw", "h2co_skew_ccpvdz");
+}
+
+/// The skew formaldehyde's SA3 with its chemical core frozen (the two
+/// 1s): each root's diagonal Sr and Srs the unfrozen run's at 1e-12 over
+/// the same SA-CASSCF, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_frozen_core_leaves_the_diagonals_sr_and_srs() {
+    let variants =
+        [(false, 0), (false, 2), (true, 0), (true, 2)].map(|(pc, frozen)| Variant { pc, frozen });
+    let answer = qd_run("h2co_skew_ccpvdz_sa3", "h2co_skew_ccpvdz", &variants);
+    for (pair, contraction) in answer.got.chunks(2).zip(["sc", "pc"]) {
+        let (a, b) = (&pair[0], &pair[1]);
+        for r in 0..3 {
+            // Sr and Srs, Class::ALL's 0 and 5.
+            for k in [0, 5] {
+                let miss = (a.classes[8 * r + k] - b.classes[8 * r + k]).abs();
+                println!("{contraction} root {r} class {k}: |d| {miss:.1e}");
+                assert!(
+                    miss <= FROZEN_BAR,
+                    "{contraction} root {r} class {k}: |d| = {miss:e}"
+                );
+            }
+        }
     }
 }
