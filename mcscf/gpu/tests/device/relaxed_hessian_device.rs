@@ -76,7 +76,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_recipes::LinearOperator;
 
-mod common;
+use crate::common;
 use common::{corrected, fd, kappa_of, pyscf_rows, rotated};
 
 /// The roots against the fixture's, in hartree.

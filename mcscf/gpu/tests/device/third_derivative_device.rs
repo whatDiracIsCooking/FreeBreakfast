@@ -62,7 +62,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// Λᵀ T Λ against `third` and u₀ᵀ T u₁ against `third_random`,

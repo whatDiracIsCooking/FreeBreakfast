@@ -37,7 +37,7 @@ log.workspace = true
 
 [dev-dependencies]
 # The host metric's gradient and derivatives, against which the manager's
-# derivative passes are checked (tests/jk_derivative_device.rs and others).
+# derivative passes are checked (tests/device/jk_derivative_device.rs and others).
 fb-integrals-host.workspace = true
 # Water's dimensions, for the layouts' tests and the doctest; the
 # references' .npy arrays.

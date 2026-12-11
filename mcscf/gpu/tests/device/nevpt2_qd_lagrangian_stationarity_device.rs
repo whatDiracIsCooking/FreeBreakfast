@@ -76,7 +76,7 @@ use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 
 use common::water::{
     self, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa, Shared,

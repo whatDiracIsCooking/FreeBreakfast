@@ -101,7 +101,7 @@ use fb_mcscf::sa_terms::{self, Transition};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{gradient, hessian_explicit};
 
-mod common;
+use crate::common;
 use common::{pyscf_rows, rotated};
 
 /// Each rotated piece against its difference, of its largest element.
