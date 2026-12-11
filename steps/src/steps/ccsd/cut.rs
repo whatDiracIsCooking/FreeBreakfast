@@ -10,7 +10,7 @@ use fb_core_gpu::flow::Step;
 
 #[allow(
     unused_imports,
-    reason = "the Λ and density cuts' doc links name it here until #3677 moves them"
+    reason = "the density cut's doc link names it here until #3678 moves it"
 )]
 pub(crate) use fb_cc::ccsd::iteration::DENSITY_BATCH;
 pub(crate) use fb_cc::ccsd::iteration::{Cut, Phases, tenants};

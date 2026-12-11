@@ -1,21 +1,23 @@
-//! The `ccsd_lambda` step's cut (`docs/ccsd_gradient.md`, "What it
-//! holds"): the five phases a Λ turn runs, cut from `[ccsd] mem_per_gpu`
-//! beside the resident tensors ([`Phases`]); the one layout of each GPU's
-//! scratch that `mem_budget` declares and the body carves ([`Tenants`],
-//! [`OnGpu`], [`Gpu0`]); and the turn's host buffers on the heap
-//! ([`Work`]).
+//! The Λ iteration's cut (`docs/ccsd_gradient.md`, "What it holds"):
+//! the five phases a Λ turn runs, cut from one grant beside the resident
+//! tensors ([`Phases`]); the one layout of each GPU's scratch that a
+//! caller's budget declares and its lease carves ([`Tenants`], [`OnGpu`],
+//! [`Gpu0`]); and the turn's host buffers on the heap ([`Work`]). Moved
+//! from `fb-steps`' `ccsd/gradient/lambda/cut.rs` (#3677).
 
-use fb_cc::ccsd::density::DensityPhase;
-use fb_cc::ccsd::dress::DressPhase;
-use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::LambdaPhase;
-use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
 use fb_recipes::diis::DiisRing;
 
-use crate::steps::GPU0;
-use crate::steps::ccsd::cut::Cut;
+use super::LambdaPhase;
+use crate::ccsd::density::DensityPhase;
+use crate::ccsd::dress::DressPhase;
+use crate::ccsd::iteration::Cut;
+use crate::ccsd::ladder::LadderPhase;
+use crate::ccsd::residual::ResidualPhase;
+
+/// gpu0, where the sum and the update run.
+const GPU0: usize = 0;
 
 /// The phases of a Λ turn, cut from one grant, the same on every GPU: the
 /// dress phase, run once at the converged `t1`; the ladder phase over the
@@ -23,17 +25,23 @@ use crate::steps::ccsd::cut::Cut;
 /// `u`, Φ and Jacobi update; the Λ phase; and the density phase's ladder
 /// part and Λ1's residual.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Phases {
-    pub(crate) dress: DressPhase,
-    pub(crate) ladder: LadderPhase,
-    pub(crate) residual: ResidualPhase,
-    pub(crate) lambda: LambdaPhase,
-    pub(crate) density: DensityPhase,
+pub struct Phases {
+    /// The dress phase, run once at the converged `t1`.
+    pub dress: DressPhase,
+    /// The ladder phase, over the exchanged `B̃_vv`.
+    pub ladder: LadderPhase,
+    /// The residual phase: the start, `u`, Φ and the Jacobi update.
+    pub residual: ResidualPhase,
+    /// The Λ phase.
+    pub lambda: LambdaPhase,
+    /// The density phase: Γ̃3's ladder part and Λ1's residual.
+    pub density: DensityPhase,
 }
 
 impl Phases {
     /// The doubles of the one scratch the five share: the largest's.
-    pub(crate) fn scratch_len(&self) -> usize {
+    #[must_use]
+    pub fn scratch_len(&self) -> usize {
         (self.dress.device_len())
             .max(self.ladder.device_len())
             .max(self.residual.device_len())
@@ -81,9 +89,10 @@ fn resident_bytes(cut: &Cut) -> u64 {
     l.bytes().next_multiple_of(64) as u64
 }
 
-/// The fewest bytes of each GPU the step runs at: the resident tensors,
+/// The fewest bytes of each GPU the iteration runs at: the resident tensors,
 /// λ among them, beside the largest of the five phases' leasts.
-pub(crate) fn least(cut: &Cut) -> u64 {
+#[must_use]
+pub fn least(cut: &Cut) -> u64 {
     let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
     let phases = (DressPhase::least_bytes(q, (f, o, v)))
         .max(LadderPhase::least_bytes(q, o, v))
@@ -93,11 +102,12 @@ pub(crate) fn least(cut: &Cut) -> u64 {
     resident_bytes(cut).saturating_add(phases as u64)
 }
 
-/// The limit an unset `[ccsd] mem_per_gpu` gives the step past 2 GiB: its
+/// The limit an unset grant (`[ccsd] mem_per_gpu`) gives the iteration past 2 GiB: its
 /// least, or more where the density phase's batch of
-/// [`DENSITY_BATCH`](crate::steps::ccsd::cut::DENSITY_BATCH) aux rows takes
+/// [`DENSITY_BATCH`](crate::ccsd::iteration::DENSITY_BATCH) aux rows takes
 /// more, beside the resident tensors.
-pub(crate) fn wide(cut: &Cut) -> u64 {
+#[must_use]
+pub fn wide(cut: &Cut) -> u64 {
     least(cut).max(resident_bytes(cut).saturating_add(cut.density_grant()))
 }
 
@@ -106,9 +116,9 @@ pub(crate) fn wide(cut: &Cut) -> u64 {
 /// so it is given that beside the others'.
 ///
 /// # Errors
-/// A phase's refusal of a grant under its least, which `mem_budget`
-/// refuses first.
-pub(crate) fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
+/// A phase's refusal of a grant under its least, which the caller's
+/// `mem_budget` refuses first.
+pub fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
     let grant = limit.saturating_sub(resident_bytes(cut));
     let grant = usize::try_from(grant).unwrap_or(usize::MAX);
     let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
@@ -126,11 +136,15 @@ pub(crate) fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
 /// body's carving: on every GPU first, the resident tensors then the
 /// phases' one scratch, `device_common` and `pinned_common` bytes; then
 /// on gpu0 alone, beside the grant, the update's and h's.
-pub(crate) struct Tenants {
-    pub(crate) device: Layout,
-    pub(crate) pinned: Layout,
-    pub(crate) device_common: usize,
-    pub(crate) pinned_common: usize,
+pub struct Tenants {
+    /// Every device span, gpu0's beside the grant last.
+    pub device: Layout,
+    /// Every pinned span, gpu0's last.
+    pub pinned: Layout,
+    /// The device bytes every GPU holds.
+    pub device_common: usize,
+    /// The pinned bytes every GPU holds.
+    pub pinned_common: usize,
     amps: Span<f64>,
     u: Span<f64>,
     g: Span<f64>,
@@ -165,8 +179,11 @@ pub(crate) fn phi_len(cut: &Cut) -> usize {
     cut.v * cut.v + cut.o * cut.o
 }
 
-/// The layout at `cut`, the phases `p` and a ring of `space` pairs.
-pub(crate) fn layout_of(cut: &Cut, p: &Phases, space: usize) -> Tenants {
+/// The layout at `cut`, the phases `p` and a DIIS ring of `space`
+/// pairs: what a caller's `mem_budget` declares and its body carves
+/// ([`gpu_of`], [`gpu0_of`]).
+#[must_use]
+pub fn layout_of(cut: &Cut, p: &Phases, space: usize) -> Tenants {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let [amps, u, g, up, lam, out] = resident(cut, &mut device);
     let phases = device.span(p.scratch_len());
@@ -216,44 +233,64 @@ pub(crate) fn layout_of(cut: &Cut, p: &Phases, space: usize) -> Tenants {
 }
 
 /// One GPU's tenants, carved once.
-pub(crate) struct OnGpu<'l> {
+pub struct OnGpu<'l> {
     /// `[t2, t1]`, the converged amplitudes.
-    pub(crate) amps: DeviceScratch<'l, f64>,
-    pub(crate) u: DeviceScratch<'l, f64>,
+    pub amps: DeviceScratch<'l, f64>,
+    /// `u = 2 t2 − t2ᵀ`.
+    pub u: DeviceScratch<'l, f64>,
     /// The undressed `(ia|jb)`, `[i, j, a, b]`.
-    pub(crate) g: DeviceScratch<'l, f64>,
-    pub(crate) up: DeviceScratch<'l, f64>,
+    pub g: DeviceScratch<'l, f64>,
+    /// What goes up ([`up_at`](crate::ccsd::iteration::up_at)).
+    pub up: DeviceScratch<'l, f64>,
     /// `[λ2, λ1]`.
-    pub(crate) lam: DeviceScratch<'l, f64>,
+    pub lam: DeviceScratch<'l, f64>,
     /// The Λ phase's result.
-    pub(crate) out: DeviceScratch<'l, f64>,
-    pub(crate) phases: DeviceScratch<'l, f64>,
-    pub(crate) h_up: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_amps: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_out: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_dress: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_stage: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_land: Option<PinnedScratch<'l, f64>>,
+    pub out: DeviceScratch<'l, f64>,
+    /// The phases' one scratch.
+    pub phases: DeviceScratch<'l, f64>,
+    /// `up`'s host end.
+    pub h_up: Option<PinnedScratch<'l, f64>>,
+    /// The amplitudes' and λ's host end.
+    pub h_amps: Option<PinnedScratch<'l, f64>>,
+    /// The Λ phase's result's host end.
+    pub h_out: Option<PinnedScratch<'l, f64>>,
+    /// The dress phase's staging.
+    pub h_dress: Option<PinnedScratch<'l, f64>>,
+    /// The ladder, Λ and density phases' staging.
+    pub h_stage: Option<PinnedScratch<'l, f64>>,
+    /// The ladder and density phases' landing.
+    pub h_land: Option<PinnedScratch<'l, f64>>,
 }
 
 /// gpu0's tenants beside the grant, carved once: the turn's g, which the
 /// update turns into its step, the extrapolation and the ring; Φ; h C and
 /// h in the orbitals; their host ends, and g1's on its way up.
-pub(crate) struct Gpu0<'l> {
-    pub(crate) omega: DeviceScratch<'l, f64>,
-    pub(crate) star: DeviceScratch<'l, f64>,
-    pub(crate) ring: DiisRing<'l>,
-    pub(crate) phi: DeviceScratch<'l, f64>,
-    pub(crate) hc: DeviceScratch<'l, f64>,
-    pub(crate) h: DeviceScratch<'l, f64>,
-    pub(crate) h_phi: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_singular: Option<PinnedScratch<'l, i32>>,
-    pub(crate) h_h: Option<PinnedScratch<'l, f64>>,
-    pub(crate) h_g1: Option<PinnedScratch<'l, f64>>,
+pub struct Gpu0<'l> {
+    /// The turn's g, which the update turns into its step.
+    pub omega: DeviceScratch<'l, f64>,
+    /// The extrapolation.
+    pub star: DeviceScratch<'l, f64>,
+    /// The DIIS ring.
+    pub ring: DiisRing<'l>,
+    /// Φ, `Φ_vv` then `Φ_oo`.
+    pub phi: DeviceScratch<'l, f64>,
+    /// `H C`.
+    pub hc: DeviceScratch<'l, f64>,
+    /// h in the orbitals.
+    pub h: DeviceScratch<'l, f64>,
+    /// Φ's host end.
+    pub h_phi: Option<PinnedScratch<'l, f64>>,
+    /// The ring's flag's host end.
+    pub h_singular: Option<PinnedScratch<'l, i32>>,
+    /// h's host end.
+    pub h_h: Option<PinnedScratch<'l, f64>>,
+    /// g1's host end, on its way up.
+    pub h_g1: Option<PinnedScratch<'l, f64>>,
 }
 
 /// One GPU's tenants of `t`, carved from `scratch`.
-pub(crate) fn gpu_of<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'l> {
+#[must_use]
+pub fn gpu_of<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'l> {
     OnGpu {
         amps: scratch.device(k, t.amps),
         u: scratch.device(k, t.u),
@@ -272,7 +309,8 @@ pub(crate) fn gpu_of<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<
 }
 
 /// gpu0's tenants of `t`, carved from `scratch`.
-pub(crate) fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
+#[must_use]
+pub fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
     Gpu0 {
         omega: scratch.device(GPU0, t.omega),
         star: scratch.device(GPU0, t.star),
@@ -300,23 +338,35 @@ pub(crate) fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
 /// ladder's slices of every GPU but gpu0, on their way to gpu0's sum; the
 /// density phase's ladder part of Γ̃3 and its batches' g1 shares; and h
 /// in the orbitals.
-pub(crate) struct Work {
-    pub(crate) oo: HeapSlab<f64>,
-    pub(crate) vo: HeapSlab<f64>,
-    pub(crate) ov: HeapSlab<f64>,
-    pub(crate) vv: HeapSlab<f64>,
-    pub(crate) shares: HeapSlab<f64>,
-    pub(crate) fock: HeapSlab<f64>,
-    pub(crate) exchanged: HeapSlab<f64>,
-    pub(crate) slices: HeapSlab<f64>,
-    pub(crate) lad: HeapSlab<f64>,
-    pub(crate) g1: HeapSlab<f64>,
-    pub(crate) h: HeapSlab<f64>,
+pub struct Work {
+    /// `B̃_oo`'s slab.
+    pub oo: HeapSlab<f64>,
+    /// `B̃_vo`'s slab.
+    pub vo: HeapSlab<f64>,
+    /// `B_ov`'s slab, undressed.
+    pub ov: HeapSlab<f64>,
+    /// `B̃_vv`'s slab.
+    pub vv: HeapSlab<f64>,
+    /// The dress batches' shares of F̃.
+    pub shares: HeapSlab<f64>,
+    /// F̃, `n_mo × n_mo` row-major.
+    pub fock: HeapSlab<f64>,
+    /// `B̃_vv` with its virtual indices exchanged.
+    pub exchanged: HeapSlab<f64>,
+    /// The ladder's slices of every GPU but gpu0.
+    pub slices: HeapSlab<f64>,
+    /// The density phase's ladder part of Γ̃3.
+    pub lad: HeapSlab<f64>,
+    /// The density phase's batches' g1 shares.
+    pub g1: HeapSlab<f64>,
+    /// h in the orbitals, `n_mo × n_mo`.
+    pub h: HeapSlab<f64>,
 }
 
 impl Work {
     /// Its buffers' lengths at `cut` and `p`, in its fields' order.
-    pub(crate) fn lens(cut: &Cut, p: &Phases) -> [usize; 11] {
+    #[must_use]
+    pub fn lens(cut: &Cut, p: &Phases) -> [usize; 11] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
         let n = cut.f + cut.o + cut.v;
         [
@@ -335,7 +385,8 @@ impl Work {
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub(crate) fn budget(lens: [usize; 11], budget: &Budget<'_>) -> Work {
+    #[must_use]
+    pub fn budget(lens: [usize; 11], budget: &Budget<'_>) -> Work {
         let [oo, vo, ov, vv, shares, fock, exchanged, slices, lad, g1, h] =
             lens.map(|l| budget.heap(l));
         Work {

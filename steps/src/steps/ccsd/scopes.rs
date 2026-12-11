@@ -13,24 +13,9 @@
 //! time. [`timed`] is the binary's line of them, and
 //! `steps/tests/device/ccsd_scopes_device.rs` keeps the rows.
 
-use fb_core::error_handling::Status;
-use fb_core_gpu::device::ForkStream;
-use fb_core_gpu::flow::{Held, Scope, ScopeTime, StepStreams};
+use fb_core_gpu::flow::ScopeTime;
 
 use crate::bus::Shared;
-
-/// `stage` ended over every GPU's stream and ring: a stage of the step's
-/// thread whose work ran on all of them.
-///
-/// # Errors
-/// A sync's, under `sync_stages`.
-pub(super) fn everywhere(stage: Scope, held: &mut Held<'_>, streams: &StepStreams) -> Status {
-    let gpus = held.all_gpus();
-    let rings = (streams.gpus().iter())
-        .flat_map(|its| its.streams())
-        .map(ForkStream::stream);
-    stage.end(gpus.iter().map(|gpu| gpu.stream()).chain(rings))
-}
 
 /// The binary's lines of the step's scopes (the module doc's): the
 /// start, a turn's and an update's means and their host waits, and under

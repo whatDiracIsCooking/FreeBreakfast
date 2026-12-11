@@ -1,7 +1,8 @@
-//! The `ccsd_lambda` turn's end on gpu0 (`docs/ccsd_gradient.md`, "Λ"):
-//! g summed from every GPU's results, as the `ccsd` turn's Ω is
-//! (`crate::steps::ccsd::buffers::sum_on_gpu0`); the update, DIIS and λ
-//! read back; and the stopping rule's measure of the update.
+//! The Λ turn's end on gpu0 (`docs/ccsd_gradient.md`, "Λ"): g summed
+//! from every GPU's results, as the CCSD turn's Ω is
+//! (`crate::ccsd::iteration`'s `sum_on_gpu0`); the update, DIIS and λ
+//! read back; and the stopping rule's measure of the update. Moved from
+//! `fb-steps`' `ccsd/gradient/lambda/gpu0.rs` (#3677).
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
@@ -10,9 +11,8 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
 
 use super::cut::{Gpu0, OnGpu};
-use super::turn::Context;
-use crate::steps::GPU0;
-use crate::steps::ccsd::buffers::{home, up_at};
+use super::turn::{Context, GPU0};
+use crate::ccsd::iteration::{home, up_at};
 
 impl Context<'_> {
     /// On gpu0, g from the turn's results into `zero.omega`, whose head
@@ -36,7 +36,7 @@ impl Context<'_> {
         (slices, g1): (&[f64], &[f64]),
     ) -> Result<Option<Pending<'g, PinnedScratch<'l, f64>>>> {
         let stage = scope!("sum");
-        let (c, p, n) = (&self.cut, &self.p, self.n);
+        let (c, p, n) = (&self.cut, &self.phases, gpus.len());
         let (len2, ov, column) = (c.l2(), c.o * c.v, c.column());
         let mut h = home(&mut zero.h_g1)?;
         p.density.gather_lambda(g1, &mut h[..ov]);
@@ -89,7 +89,7 @@ impl Context<'_> {
         g1: Option<Pending<'_, PinnedScratch<'l, f64>>>,
         (l1, l2): (&mut [f64], &mut [f64]),
     ) -> Result<(f64, f64)> {
-        let (c, p) = (&self.cut, &self.p);
+        let (c, p) = (&self.cut, &self.phases);
         let (o, v, len2, column) = (c.o, c.v, c.l2(), c.column());
         let _update = scope!("update");
         let on = &mut gpus[GPU0];

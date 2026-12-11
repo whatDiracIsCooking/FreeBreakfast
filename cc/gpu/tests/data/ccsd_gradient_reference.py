@@ -1,7 +1,8 @@
 """PySCF's DF-CCSD gradient references, written to ccsd_gradient.json for
-`tests/host/ccsd_gradient_reference_host.rs` and the DF-CCSD gradient's device
-cases. Generated once and committed: no test recomputes a finite
-difference (`docs/testing.md`, "Reference data").
+`fb-steps`' `tests/host/ccsd_gradient_reference_host.rs` and the DF-CCSD
+gradient's device cases (moved from `steps/tests/data/` by #3677).
+Generated once and committed: no test recomputes a finite difference
+(`docs/testing.md`, "Reference data").
 
 The cases are `ccsd_reference.py`'s four, at `ccsd.json`'s geometries,
 sets, charges and frozen counts, so a case's central energies are that
@@ -64,7 +65,7 @@ is not called.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/ccsd_gradient_reference.py
+        cc/gpu/tests/data/ccsd_gradient_reference.py
 
 `--time` instead times one displaced energy of each case and prints the
 set's estimate, `2 x 2 x 3 n_atom` energies a case.
@@ -82,12 +83,11 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 sys.path.insert(0, str(HERE))
-# `ccsd_reference.py` and `ccsd.json`, fb-cc's (#3645).
-CC_DATA = ROOT / "cc" / "gpu" / "tests" / "data"
-sys.path.insert(0, str(CC_DATA))
+# `molecule.py`, fb-steps' (#3677 moved this generator to fb-cc).
+STEPS_DATA = ROOT / "steps" / "tests" / "data"
 
 import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
@@ -96,7 +96,7 @@ from pyscf import lib  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 OUT = HERE / "ccsd_gradient.json"
-ENERGIES = CC_DATA / "ccsd.json"
+ENERGIES = HERE / "ccsd.json"
 
 STEPS = (1e-3, 2e-3)  # bohr
 SCF_TOL = 1e-13
@@ -116,7 +116,7 @@ _LAMBDA_CYCLE = re.compile(r"cycle = (\d+)\s+norm\(lambda1,lambda2\) = (\S+)")
 def contraction_norms():
     """`molecule.py`'s `contraction_norms`, beside this script."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference", STEPS_DATA / "molecule.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

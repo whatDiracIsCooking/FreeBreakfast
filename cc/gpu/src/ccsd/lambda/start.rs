@@ -1,43 +1,41 @@
-//! The `ccsd_lambda` step's start (`docs/ccsd_gradient.md`, "Λ", the
+//! The Λ iteration's start (`docs/ccsd_gradient.md`, "Λ", the
 //! iteration): h in the orbitals on gpu0; the dress phase at the
 //! converged `t1` on every GPU, F̃ and `B̃_vv` exchanged on the host; and
 //! on every GPU `(ia|jb)`, the amplitudes, `u` and `λ = t`, Φ on gpu0, and
-//! F̃'s blocks with `F′ = F̃ ∓ Φ` up.
+//! F̃'s blocks with `F′ = F̃ ∓ Φ` up. Moved from `fb-steps`'
+//! `ccsd/gradient/lambda/start.rs` (#3677).
 
 use std::sync::Mutex;
 
-use fb_cc::ccsd::dress::Dressed;
 use fb_core::error_handling::Status;
-use fb_core_gpu::device::{part, part_mut, split_at_mut};
-use fb_core_gpu::flow::{Held, StepStreams, View, fan_out};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
+use wwr_sys::wwr_blas_operation;
 
-use super::CcsdLambdaStep;
 use super::cut::{Gpu0, OnGpu, Work, phi_len};
-use super::turn::Context;
-use crate::bus::MainBus;
-use crate::steps::ccsd::buffers::{fill_fock, home, up_at};
-use crate::steps::ccsd::turn::ring_of;
-use crate::steps::core_hamiltonian::CoreHamiltonianStep;
-use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, OP_N, OP_T};
+use super::turn::{Context, GPU0};
+use crate::ccsd::dress::Dressed;
+use crate::ccsd::iteration::{fill_fock, home, up_at};
+
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 impl Context<'_> {
-    /// `h = Cᵀ H C` on gpu0, read into `work.h`, `n_mo × n_mo` and
-    /// symmetric, so row-major as the density phase takes it.
+    /// `h = Cᵀ H C` on gpu0 from the core Hamiltonian `core_h` and the
+    /// orbitals `c_mo`, each `n_mo × n_mo` column-major on gpu0, read into
+    /// `work.h`, `n_mo × n_mo` and symmetric, so row-major as the density
+    /// phase takes it.
     pub(super) fn h_mo(
         &self,
-        held: &mut Held<'_>,
-        view: &View<'_, MainBus, CcsdLambdaStep>,
+        gpu: &GpuResources,
+        (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         zero: &mut Gpu0<'_>,
         work: &mut Work,
     ) -> Status {
         let c = &self.cut;
         // In range: the cut holds n_mo² to i32.
         let n = (c.f + c.o + c.v) as i32;
-        let (scf, core) = (view.read(ScfStep), view.read(CoreHamiltonianStep));
-        let gpu = held.gpu(GPU0);
-        let c_mo = scf.c_device();
         gpu.gemm(
             OP_N,
             OP_N,
@@ -45,7 +43,7 @@ impl Context<'_> {
             n,
             n,
             1.0,
-            core.h(),
+            core_h,
             n,
             c_mo,
             n,
@@ -80,13 +78,12 @@ impl Context<'_> {
     /// host slabs, then F̃ on the host and `B̃_vv` exchanged.
     pub(super) fn dress(
         &self,
-        held: &mut Held<'_>,
-        streams: &StepStreams,
-        gpus: &mut [OnGpu<'_>],
+        (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
+        on: &mut [OnGpu<'_>],
         t1: &[f64],
         work: &mut Work,
     ) -> Status {
-        let p = &self.p;
+        let (p, n) = (&self.phases, gpus.len());
         let Work {
             oo,
             vo,
@@ -104,24 +101,16 @@ impl Context<'_> {
             vv,
             shares,
         });
-        let items: Vec<_> = (held.all_gpus().into_iter())
-            .zip(streams.gpus())
-            .zip(gpus.iter_mut())
+        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
+            .zip(rings)
+            .zip(on.iter_mut())
             .collect();
-        fan_out(items, |((gpu, its), on)| {
+        fan_out(items, |((gpu, ring), on)| {
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let staging = home(&mut on.h_dress)?;
-            let share = (gpu.gpu(), self.n);
+            let share = (gpu.gpu(), n);
             let back = (p.dress).run_share(
-                share,
-                gpu,
-                ring_of(its)?,
-                staging,
-                self.store,
-                t1,
-                &mut s,
-                &dressed,
-                None,
+                share, gpu, ring, staging, self.store, t1, &mut s, &dressed, None,
             )?;
             on.h_dress = Some(back);
             Ok(())
@@ -138,16 +127,18 @@ impl Context<'_> {
     /// F̃'s blocks with `F′ = F̃ ∓ Φ` up.
     pub(super) fn start(
         &self,
-        held: &mut Held<'_>,
-        gpus: &mut [OnGpu<'_>],
+        gpus: &mut [&mut GpuResources],
+        on: &mut [OnGpu<'_>],
         zero: &mut Gpu0<'_>,
         work: &Work,
         (t1, t2): (&[f64], &[f64]),
     ) -> Status {
-        let (c, p) = (&self.cut, &self.p);
+        let (c, p) = (&self.cut, &self.phases);
         let (f, o, v, l2, ov) = (c.f, c.o, c.v, c.l2(), c.o * c.v);
         let at = up_at(c);
-        let items: Vec<_> = (held.all_gpus().into_iter()).zip(gpus.iter_mut()).collect();
+        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
+            .zip(on.iter_mut())
+            .collect();
         fan_out(items, |(gpu, on)| {
             let mut h = home(&mut on.h_up)?;
             h[..at[4].0].fill(0.0);
@@ -186,15 +177,18 @@ impl Context<'_> {
             (on.h_up, on.h_amps) = (Some(h_up), Some(h_amps));
             Ok(())
         })?;
-        let gpu = held.gpu(GPU0);
         {
-            let on = &mut gpus[GPU0];
+            let gpu = &*gpus[GPU0];
+            let on = &mut on[GPU0];
             let (mut vv, mut oo) = split_at_mut(&mut zero.phi, c.v * c.v);
             (p.residual).phi(gpu, &on.g, &on.u, &mut vv, &mut oo, &mut on.phases)?;
         }
+        let gpu = &*gpus[GPU0];
         let down = gpu.stream().download(home(&mut zero.h_phi)?, &zero.phi)?;
         let phi = turn_read!(down)?;
-        let items: Vec<_> = (held.all_gpus().into_iter()).zip(gpus.iter_mut()).collect();
+        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
+            .zip(on.iter_mut())
+            .collect();
         fan_out(items, |(gpu, on)| {
             let mut h = home(&mut on.h_up)?;
             fill_fock(c, &work.fock, &phi[..phi_len(c)], &mut h);

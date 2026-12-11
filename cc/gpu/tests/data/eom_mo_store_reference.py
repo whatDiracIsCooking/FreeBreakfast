@@ -9,8 +9,11 @@ over it with no SCF or manager in the test.
   directory's own orbitals, unreplaced, for `tests/ccsd_device.rs`, the
   iteration against `ccsd.json`'s water (both of its frozen counts: the
   store holds every occupied orbital) and ammonium. Each writes
-  `<row>_mo_store_{oo,vo,vv}.npy` and `<row>_orbital_energies.npy`, the
-  run directory's `orbital_energies.npy` copied, and records in
+  `<row>_mo_store_{oo,vo,vv}.npy`, `<row>_orbital_energies.npy` and
+  `<row>_orbitals.npy`, the run directory's `orbital_energies.npy` and
+  `orbitals.npy` copied, and `<row>_core_hamiltonian.npy`, H as the
+  binary writes it (`[core_hamiltonian] write = true`; the Λ iteration's
+  h in the orbitals is `Cᵀ H C`, #3677), and records in
   `ccsd_mo_store.json` its run, its shapes and the run directory's
   `scf.json` energy, the E_scf the `ccsd` step adds to its correlation
   energy. Carbon monoxide's cc-pVTZ store, some 1.9 MB, is not carried:
@@ -78,10 +81,13 @@ COMMAND = (
 BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "free-breakfast", "--"]
 
 
-def config(source: Path, output: Path, run: str = "h2o_ccpvdz") -> str:
+def config(
+    source: Path, output: Path, run: str = "h2o_ccpvdz", core: bool = False
+) -> str:
     """The run directory `run`'s config, reading `source` and writing
     `output`: its own `output` line dropped, the geometry absolute, the SCF
-    loaded, `[ccsd]` and the store's files."""
+    loaded, `[ccsd]` and the store's files, and with `core` the core
+    Hamiltonian's file too."""
     lines = []
     for line in (RUNS / f"{run}.toml").read_text().splitlines():
         if line.startswith("output") or line.startswith("#"):
@@ -92,7 +98,10 @@ def config(source: Path, output: Path, run: str = "h2o_ccpvdz") -> str:
         if line == "[scf]":
             lines.append("load = true")
     head = f'input = "{source}"\noutput = "{output}"\n'
-    return head + "\n".join(lines) + "\n[ccsd]\n[mo_store]\nwrite = true\n"
+    tail = "\n[ccsd]\n[mo_store]\nwrite = true\n"
+    if core:
+        tail += "[core_hamiltonian]\nwrite = true\n"
+    return head + "\n".join(lines) + tail
 
 
 def card_and_rev() -> tuple[str, str]:
@@ -127,7 +136,7 @@ def ccsd_row(row: str) -> dict:
         source, output = scratch / "in", scratch / "out"
         shutil.copytree(RUNS / run, source)
         path = scratch / "config.toml"
-        path.write_text(config(source, output, run))
+        path.write_text(config(source, output, run, core=True))
         subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
         shapes = {}
         for block in ("oo", "vo", "vv"):
@@ -141,21 +150,27 @@ def ccsd_row(row: str) -> dict:
             shutil.copyfile(
                 output / f"mo_store_{block}.npy", HERE / f"{row}_mo_store_{block}.npy"
             )
-    shutil.copyfile(
-        RUNS / run / "orbital_energies.npy", HERE / f"{row}_orbital_energies.npy"
-    )
+        core = np.load(output / "core_hamiltonian.npy")
+        assert core.shape == (n, n), core.shape
+        shutil.copyfile(
+            output / "core_hamiltonian.npy", HERE / f"{row}_core_hamiltonian.npy"
+        )
+    for name in ("orbital_energies", "orbitals"):
+        shutil.copyfile(RUNS / run / f"{name}.npy", HERE / f"{row}_{name}.npy")
     return {
         "run": run,
         "source": f"steps/tests/data/runs/{run}, its own orbitals",
-        "config": config(Path("<scratch>/in"), Path("<scratch>/out"), run).replace(
-            f"{ROOT}/", ""
-        ),
+        "config": config(
+            Path("<scratch>/in"), Path("<scratch>/out"), run, core=True
+        ).replace(f"{ROOT}/", ""),
         "scf_energy": scf["energy"],
         "blocks": {
             k: {"file": f"{row}_mo_store_{k}.npy", "shape": s}
             for k, s in shapes.items()
         },
         "orbital_energies": f"{row}_orbital_energies.npy",
+        "orbitals": f"{row}_orbitals.npy",
+        "core_hamiltonian": f"{row}_core_hamiltonian.npy",
     }
 
 

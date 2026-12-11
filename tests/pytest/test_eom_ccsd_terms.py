@@ -44,7 +44,9 @@ def test_every_case_met_its_bars():
 
 def test_the_water_is_the_loaded_runs():
     scf = json.loads((RUN / "scf.json").read_text())
-    gradient = json.loads((DATA / "ccsd_gradient.json").read_text())
+    gradient = json.loads(
+        (ROOT / "cc" / "gpu" / "tests" / "data" / "ccsd_gradient.json").read_text()
+    )
     (ccsd,) = [c for c in gradient["cases"] if c["name"] == "h2o_ccpvdz"]
     for name in ("h2o_ccpvdz", "h2o_ccpvdz_fc"):
         assert abs(case(name)["scf_energy"] - scf["energy"]) < ENERGY_BAR, name
