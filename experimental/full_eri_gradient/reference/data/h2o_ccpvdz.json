@@ -1,0 +1,76 @@
+{
+ "description": "The converged RHF of one system over this tree's data/basis file, spherical, and the two-electron term of PySCF's exact RHF gradient at its density: n_atom x 3 rows, dE/dR in hartree/bohr, atoms in order, coordinates in bohr, energy in hartree. The density is <name>_density.npy, in the tree's AO order and normalization",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "libcint": "6.1.3",
+  "numpy": "2.5.4",
+  "threads": 1,
+  "command": "uv run --frozen --group tools experimental/full_eri_gradient/reference/generate.py"
+ },
+ "name": "h2o_ccpvdz",
+ "basis": "cc-pvdz",
+ "atoms": [
+  {
+   "symbol": "O",
+   "z": 8,
+   "coord": [
+    0.0,
+    0.0,
+    0.2216
+   ]
+  },
+  {
+   "symbol": "H",
+   "z": 1,
+   "coord": [
+    0.0,
+    1.4309,
+    -0.8867
+   ]
+  },
+  {
+   "symbol": "H",
+   "z": 1,
+   "coord": [
+    0.0,
+    -1.4309,
+    -0.8867
+   ]
+  }
+ ],
+ "nao": 24,
+ "n_pp": 300,
+ "shell_rows": [
+  0,
+  1,
+  3,
+  6,
+  21,
+  45,
+  105,
+  120,
+  136,
+  190,
+  210,
+  231,
+  300
+ ],
+ "energy": -76.02677243088598,
+ "two_electron": [
+  [
+   -3.835691221467236e-15,
+   -1.04638520070921e-14,
+   -4.080670978445199
+  ],
+  [
+   -2.4884658450735963e-15,
+   -2.6868410320484726,
+   2.040335489222565
+  ],
+  [
+   6.3241570665408555e-15,
+   2.6868410320484877,
+   2.040335489222627
+  ]
+ ]
+}
