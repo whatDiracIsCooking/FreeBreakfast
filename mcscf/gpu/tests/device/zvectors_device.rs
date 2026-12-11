@@ -90,7 +90,7 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// Each column's tolerance, the default, and every unreduced residual's bar.

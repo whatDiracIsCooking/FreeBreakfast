@@ -65,7 +65,7 @@ use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// Every piece and E_xy against the fixture, hartree/bohr² absolute.

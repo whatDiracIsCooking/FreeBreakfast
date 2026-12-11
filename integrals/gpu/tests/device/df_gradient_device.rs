@@ -63,7 +63,7 @@
 //!   water: within 1e-11, the store's gemms and u's trace against pass
 //!   one's gemms and gemv, the same arithmetic but for the order of the
 //!   sums. The Hessian's plan's pass from the store, and the pass's stages,
-//!   run through the steps, are `fb-steps`' `tests/df_gradient_device.rs`.
+//!   run through the steps, are `fb-steps`' `tests/device/df_gradient_device.rs`.
 //! - **The fit over packed pairs** (#2582). The split pass's `Wᴷ`, a
 //!   syrk over the pairs `i ≤ j`, against the host's `Σ c cᵀ` over every
 //!   column of the fitted pairs it left, within `n_aux n_occ² ε` times its
@@ -127,8 +127,7 @@
 
 // The references alone, not `common`: its allocation record would watch
 // the probes' bodies, which stage on the heap as a test's may.
-#[path = "common/fd.rs"]
-mod fd;
+use crate::common::fd;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

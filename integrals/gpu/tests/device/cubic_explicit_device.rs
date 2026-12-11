@@ -131,10 +131,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-#[path = "common/centres.rs"]
-mod centres;
-#[path = "common/fd.rs"]
-mod fd;
+use crate::common::centres;
+use crate::common::fd;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

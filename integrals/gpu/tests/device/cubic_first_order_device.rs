@@ -74,8 +74,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-#[path = "common/fd.rs"]
-mod fd;
+use crate::common::fd;
 
 use std::collections::BTreeMap;
 use std::ops::Range;

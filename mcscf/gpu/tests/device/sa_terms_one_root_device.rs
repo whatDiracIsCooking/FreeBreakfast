@@ -62,7 +62,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::third_derivative::{self, ThirdDerivative};
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// Each term against its difference, hartree/bohr² absolute.

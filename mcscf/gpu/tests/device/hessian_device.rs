@@ -78,7 +78,7 @@ use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_recipes::LinearOperator;
 
-mod common;
+use crate::common;
 use common::{corrected, fd, kappa_of, rotated};
 
 /// The bars against the fixture: the diagonal's, absolute, and gᵀHg's

@@ -45,7 +45,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 
 use common::fd;
 use common::water::{self, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};

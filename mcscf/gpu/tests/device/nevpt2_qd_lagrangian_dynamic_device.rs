@@ -52,7 +52,7 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
-mod common;
+use crate::common;
 
 use common::fd;
 use common::water::{

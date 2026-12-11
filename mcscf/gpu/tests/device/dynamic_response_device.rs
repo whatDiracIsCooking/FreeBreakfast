@@ -58,7 +58,7 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::{self, Solved};
 use fb_recipes::LinearOperator;
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// The Z-vectors' tolerance on their true residuals, the default.
