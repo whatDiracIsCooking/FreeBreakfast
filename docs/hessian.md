@@ -1571,7 +1571,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | U against PySCF's CPHF solutions | 1e-8 | both solves' tolerance, 1e-10 (`TIGHT_CPHF`, not the default), over the smallest ε_a − ε_i | 5e-11 |
 | `H_resp` against PySCF's total less its explicit part | 1e-7 | the two CPHF residuals at second order over λ_min (the stationary form), and the SCF's commutator through B, a few hartree/bohr | 9.1e-12 |
 | The total and each term against PySCF | 1e-7 | the same | 1.3e-10 |
-| U and `H_resp` with `[eri] fp32_copy` on the fitted passes, on the MO store's products and on the triangle's, the skew water at `TIGHT_CPHF` (`hessian_response_device.rs`, #2765, #3027), and each true residual | 1e-8, 1e-7 and ten times the tolerance | the fp64 solve's: the fp32 sweeps' error is the recurrence's drift, which the restart from U discards ("The solver") | |
+| U and `H_resp` with `[eri] fp32_copy` on the fitted passes, on the MO store's products and on the triangle's, the skew water at `TIGHT_CPHF` (`fb-scf`'s `cphf_device.rs`, #2765, #3027, #3671), and each true residual | 1e-8, 1e-7 and ten times the tolerance | the fp64 solve's: the fp32 sweeps' error is the recurrence's drift, which the restart from U discards ("The solver") | |
 | The skew ZnH2's Coulomb term and total against PySCF (cc-pVTZ / cc-pVTZ-acCD-6-6), its other terms at 1e-7 | `κ ε √n_aux` times the Coulomb term's largest element, 1.0e-6 | the fit's solves at the acCD metric's conditioning, below; 2.7e-7 measured on the RTX 3080 | |
 | The sum's asymmetry | 1e-10 of max \|H\| | each term is symmetric to rounding | 1.4e-14 |
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
@@ -1618,7 +1618,7 @@ fit but exchange, whose term is thirty times smaller.
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
-| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its four phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its cases `steps/tests/device/hessian_response_device.rs` |
+| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its four phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its chain case `steps/tests/device/hessian_response_device.rs`, its numbers' `scf/gpu/tests/cphf_device.rs` (#3671) |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/device/hessian_device.rs` and `steps/tests/device/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/device/hessian_device.rs` (#2160) |
