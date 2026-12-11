@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 42] = [
+const EXAMPLES: [&str; 43] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -100,6 +100,7 @@ const EXAMPLES: [&str; 42] = [
     "qd_nevpt2_gradient.toml",
     "qd_nevpt2_dw_gradient.toml",
     "qd_nevpt2_nac.toml",
+    "qd_nevpt2_dw_nac.toml",
 ];
 
 /// `examples/<file>`.
@@ -1184,6 +1185,51 @@ fn qd_nevpt2_dw_gradient_example() {
         let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
         assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
     }
+}
+
+/// The dynamically weighted QD-NEVPT2 coupling's example: its SCF
+/// converged; `nac.json`: PC, states [0, 1] with `pieces`,
+/// `dynamic_weights_beta` 3, the two converged weights summing to 1 and
+/// three mixes (h_PQ's ρ^PQ + q + u, d^CAS's and d^PT2's u) each summing
+/// to 0 at 1e-12, the three solves' residuals under `[casscf]
+/// response_tolerance`'s default 1e-10, and four pieces of water's three
+/// atoms; `nac.npy` water's atoms by axes. The values are
+/// `qd_nevpt2_nac_device.rs`'s to check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_dw_nac_example() {
+    let dir = ran("example_qd_nevpt2_dw_nac", "qd_nevpt2_dw_nac.toml");
+    scf_json(&dir);
+    let text = std::fs::read_to_string(dir.join("nac.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).expect("nac.json");
+    println!("nac.json: {text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let numbers =
+        |v: &serde_json::Value| -> Vec<f64> { v.as_array().unwrap().iter().map(number).collect() };
+    assert_eq!(record["contraction"], "pc", "{text}");
+    assert_eq!(numbers(&record["states"]), [0.0, 1.0], "{text}");
+    assert_eq!(number(&record["dynamic_weights_beta"]), 3.0, "{text}");
+    let weights = numbers(&record["weights"]);
+    assert_eq!(weights.len(), 2, "{text}");
+    assert!((weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    let mixes = record["mix"].as_array().unwrap();
+    assert_eq!(mixes.len(), 3, "{text}");
+    for mix in mixes {
+        assert!(numbers(mix).iter().sum::<f64>().abs() <= 1e-12, "{text}");
+    }
+    assert!(
+        numbers(&record["residuals"]).iter().all(|r| *r <= 1e-10),
+        "{text}"
+    );
+    for piece in ["numerator", "cas", "pt2", "csf"] {
+        assert_eq!(
+            record[piece].as_array().map(Vec::len),
+            Some(3),
+            "{piece}: {text}"
+        );
+    }
+    let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
+    assert_eq!(d.shape, [3, 3], "water's atoms by axes");
 }
 
 /// The CASSCF gradient's example writes both its files: `gradient.npy`,

@@ -1,7 +1,7 @@
 //! `nevpt2_response`'s QD coupling's part of the `Output` ([`Coupling`])
 //! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
 //! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
-//! (the pair, `pieces`, R, d^CAS's and d^PT2's Θ and P, the gaps,
+//! (the pair, `pieces`, R, d^CAS's and d^PT2's Θ, P and u, the gaps,
 //! `max_zeta` and the three solves' residuals and products), and d^CAS's
 //! then d^PT2's Z (`nevpt2_nac_z_orbital.npy`, `count × 2`), z
 //! (`nevpt2_nac_z_ci.npy`) and basis-motion matrices
@@ -35,6 +35,9 @@ pub(crate) struct Coupling {
     /// P, `n²`, of `fb_mcscf::gradient::Tenants::combination`.
     pub(crate) theta: [HeapSlab<f64>; 2],
     pub(crate) pairs: [HeapSlab<f64>; 2],
+    /// d^CAS's then d^PT2's u at dynamic weights, a root each, summing to
+    /// 0 (`docs/nevpt2_gradient.md`, "The coupling"); zero at fixed.
+    pub(crate) u: [HeapSlab<f64>; 2],
     /// d^CAS's then d^PT2's basis-motion matrix, `n_ao²` each, which the
     /// host step contracts with the overlap's half derivative.
     pub(crate) motion: HeapSlab<f64>,
@@ -81,6 +84,7 @@ pub(super) struct CouplingRecord {
     eigenvectors: Vec<f64>,
     theta: [Vec<f64>; 2],
     pairs: [Vec<f64>; 2],
+    u: [Vec<f64>; 2],
     #[serde(flatten)]
     report: CouplingReport,
 }
@@ -93,6 +97,7 @@ pub(super) fn record(k: &Coupling) -> CouplingRecord {
         eigenvectors: k.eigenvectors.to_vec(),
         theta: k.theta.each_ref().map(|t| t.to_vec()),
         pairs: k.pairs.each_ref().map(|p| p.to_vec()),
+        u: k.u.each_ref().map(|u| u.to_vec()),
         report: k.report,
     }
 }
@@ -109,7 +114,11 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
     let want =
         (into.as_ref()).map(|k| shape([k.states.0, k.states.1], k.pieces, k.eigenvectors.len()));
     let lengths = got.as_ref().zip(into.as_ref()).is_none_or(|(g, k)| {
-        (0..2).all(|i| g.theta[i].len() == k.theta[i].len() && g.pairs[i].len() == k.pairs[i].len())
+        (0..2).all(|i| {
+            g.theta[i].len() == k.theta[i].len()
+                && g.pairs[i].len() == k.pairs[i].len()
+                && g.u[i].len() == k.u[i].len()
+        })
     });
     if have != want || !lengths {
         return Err(Error::config(format!(
@@ -123,6 +132,7 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
         for i in 0..2 {
             k.theta[i].copy_from_slice(&g.theta[i]);
             k.pairs[i].copy_from_slice(&g.pairs[i]);
+            k.u[i].copy_from_slice(&g.u[i]);
         }
         k.report = g.report;
     }

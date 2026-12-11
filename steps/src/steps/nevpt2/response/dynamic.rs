@@ -6,7 +6,9 @@
 //! [`fb_mcscf::zvector::Dynamic`] over them for
 //! [`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic`], whose
 //! q, transposed solve and u make the mix ρ + q + u the derivative pass
-//! takes; in a module of its own beside the step.
+//! takes; of a coupling, [`Roots::correct`]: d^CAS's and d^PT2's u at
+//! their own right-hand sides and their multipliers moved by it; in a
+//! module of its own beside the step.
 
 use fb_basis::BasisSet;
 use fb_ci::rdm;
@@ -14,7 +16,7 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::dynamic_response;
@@ -235,6 +237,35 @@ impl Roots<'_> {
                 &self.theta[..],
             ),
         }
+    }
+
+    /// A coupling's piece at dynamic weights (`docs/nevpt2_gradient.md`,
+    /// "The coupling", its dynamically weighted paragraph): its fixed-weight
+    /// multipliers `z_o`, `z_c` and Θ `theta` moved by its own u at its
+    /// orbital right-hand side `b`, the roots' at `energies`
+    /// ([`dynamic_response::Tenants::correct`] over G and the roots'
+    /// Z-vectors); u back.
+    ///
+    /// # Errors
+    /// [`dynamic_response::Tenants::correct`]'s.
+    pub(super) fn correct(
+        &mut self,
+        held: &mut Held<'_>,
+        energies: &[f64],
+        b: &Part<'_, f64>,
+        (z_o, z_c, theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
+    ) -> Result<Vec<f64>> {
+        self.tenants.correct(
+            held,
+            (self.weights, energies),
+            (&self.gradients, b),
+            (
+                part(&self.z_o, 0, self.z_o.len()),
+                part(&self.z_c, 0, self.z_c.len()),
+                &self.theta[..],
+            ),
+            (z_o, z_c, theta),
+        )
     }
 }
 

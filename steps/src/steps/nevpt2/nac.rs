@@ -13,8 +13,11 @@
 //! n`), `ediff` (E_Q − E_P), `heff_gap`, `root_gap`, `max_zeta`, and h_PQ's,
 //! d^CAS's and d^PT2's `residuals` and `products` a load reads; with
 //! `pieces`, `numerator` (h_PQ), `cas` (d^CAS), `pt2` (d^PT2) and `csf`,
-//! `n_atom` rows of 3 each. A record of another pair, contraction or
-//! options, or over another count of roots, is refused.
+//! `n_atom` rows of 3 each; with `[casscf] dynamic_weights_beta`,
+//! `dynamic_weights_beta`, the converged `weights` and `mix`, h_PQ's
+//! ρ^PQ + q + u, then d^CAS's and d^PT2's u, a root each. A record of
+//! another pair, contraction, options or β, or over another count of
+//! roots, is refused.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -63,6 +66,10 @@ pub struct Nevpt2NacOutput {
     pieces: HeapSlab<f64>,
     eigenvalues: HeapSlab<f64>,
     eigenvectors: HeapSlab<f64>,
+    /// With dynamic weights the converged weights, and h_PQ's mix then
+    /// d^CAS's and d^PT2's u, a root each; else empty.
+    weights: HeapSlab<f64>,
+    mix: HeapSlab<f64>,
     record: Scalars,
 }
 
@@ -80,6 +87,8 @@ struct Scalars {
     max_zeta: f64,
     residuals: [f64; 3],
     products: [usize; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dynamic_weights_beta: Option<f64>,
 }
 
 impl Nevpt2NacOutput {
@@ -131,6 +140,10 @@ struct Record {
     pt2: Vec<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     csf: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    weights: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mix: Vec<Vec<f64>>,
 }
 
 /// `nac.json`.
@@ -149,7 +162,8 @@ impl Step<MainBus> for Nevpt2NacStep {
     }
 
     /// The total, the numerator and the CSF terms on the heap, `3 n_atom`
-    /// each, with `pieces` three more, H_eff's eigenvalues and R. No
+    /// each, with `pieces` three more, H_eff's eigenvalues and R, with
+    /// dynamic weights the weights and the three mixes. No
     /// scratch: the passes are `casscf_df_gradient`'s.
     ///
     /// # Errors
@@ -162,6 +176,8 @@ impl Step<MainBus> for Nevpt2NacStep {
             config.options::<CasscfStep>().nroots,
         );
         let (p, q) = coupling_states(config).unwrap_or_default();
+        let beta = config.options::<CasscfStep>().dynamic_weights_beta;
+        let dynamic = beta.map_or(0, |_| r);
         Ok(Nevpt2NacOutput {
             total: budget.heap(len),
             numerator: budget.heap(len),
@@ -169,12 +185,15 @@ impl Step<MainBus> for Nevpt2NacStep {
             pieces: budget.heap(if nac.pieces { 3 * len } else { 0 }),
             eigenvalues: budget.heap(r),
             eigenvectors: budget.heap(r * r),
+            weights: budget.heap(dynamic),
+            mix: budget.heap(3 * dynamic),
             record: Scalars {
                 states: [p, q],
                 contraction: config.options::<Nevpt2Step>().contraction,
                 mult_ediff: nac.mult_ediff,
                 use_etfs: nac.use_etfs,
                 pieces: nac.pieces,
+                dynamic_weights_beta: beta,
                 ..Scalars::default()
             },
         })
@@ -197,9 +216,10 @@ impl Step<MainBus> for Nevpt2NacStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
-        let (pass, response) = (
+        let (pass, response, casscf) = (
             view.read(CasscfDfGradientStep),
             view.read(Nevpt2ResponseStep),
+            view.read(CasscfStep),
         );
         let (Some(k), Some((_, eigenvalues, _))) = (response.coupling(), response.state()) else {
             return Err(Error::config(
@@ -236,6 +256,12 @@ impl Step<MainBus> for Nevpt2NacStep {
         combine(&mut out.total, (&out.numerator, &out.csf), ediff, options);
         out.eigenvalues.copy_from_slice(eigenvalues);
         out.eigenvectors.copy_from_slice(&k.eigenvectors);
+        if !out.weights.is_empty() {
+            out.weights.copy_from_slice(casscf.weights());
+            let mixes = out.mix.chunks_mut(out.weights.len());
+            (mixes.zip([response.mix(), &k.u[0], &k.u[1]]))
+                .for_each(|(to, u)| to.copy_from_slice(u));
+        }
         let r = &k.report;
         out.record = Scalars {
             ediff,
@@ -291,27 +317,37 @@ fn record(out: &Nevpt2NacOutput, _: &Shared) -> serde_json::Value {
         } else {
             Vec::new()
         },
+        weights: out.weights.to_vec(),
+        mix: (out.mix.chunks(out.weights.len().max(1)))
+            .map(<[f64]>::to_vec)
+            .collect(),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
 
 /// `nac.json` read back into `out`: refused, `InvalidConfig` naming the
-/// table and the file, for another pair, contraction or options, over
+/// table and the file, for another pair, contraction, options or β, over
 /// another count of roots or atoms.
 fn set_record(out: &mut Nevpt2NacOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = read_back::<Nevpt2NacStep, _>(RECORD, value)?;
-    let of = |s: &Scalars| (s.states, s.contraction, s.mult_ediff, s.use_etfs, s.pieces);
+    let of = |s: &Scalars| {
+        let options = (s.mult_ediff, s.use_etfs, s.pieces, s.dynamic_weights_beta);
+        (s.states, s.contraction, options)
+    };
     let len = out.total.len();
     let atoms = if out.record.pieces { len / 3 } else { 0 };
     let shapes = [r.numerator.len(), r.cas.len(), r.pt2.len(), r.csf.len()];
     if of(&r.scalars) != of(&out.record)
         || r.eigenvalues.len() != out.eigenvalues.len()
         || r.eigenvectors.len() != out.eigenvectors.len()
+        || r.weights.len() != out.weights.len()
+        || r.mix.len() * out.weights.len() != out.mix.len()
+        || r.mix.iter().any(|m| m.len() != out.weights.len())
         || shapes.iter().any(|&n| n != atoms)
     {
         return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is {:?} (states, contraction, mult_ediff, use_etfs, \
-             pieces) over {} roots, not the run's {:?} over {}",
+            "[{}] load = true: '{RECORD}' is {:?} (states, contraction, (mult_ediff, use_etfs, \
+             pieces, dynamic_weights_beta)) over {} roots, not the run's {:?} over {}",
             Nevpt2NacStep::TABLE,
             of(&r.scalars),
             r.eigenvalues.len(),
@@ -322,6 +358,9 @@ fn set_record(out: &mut Nevpt2NacOutput, _: &Shared, value: serde_json::Value) -
     out.record = r.scalars;
     out.eigenvalues.copy_from_slice(&r.eigenvalues);
     out.eigenvectors.copy_from_slice(&r.eigenvectors);
+    out.weights.copy_from_slice(&r.weights);
+    let mixes = out.mix.chunks_mut(out.weights.len().max(1)).zip(&r.mix);
+    mixes.for_each(|(to, from)| to.copy_from_slice(from));
     if atoms > 0 {
         for (k, piece) in [&r.numerator, &r.cas, &r.pt2].into_iter().enumerate() {
             out.pieces[k * len..(k + 1) * len].copy_from_slice(piece.as_flattened());
