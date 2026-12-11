@@ -1,0 +1,44 @@
+//! `fb-steps`' host cases, one module a former file of `tests/`, in one
+//! binary: one process and one link (`docs/testing.md`, "Running on a
+//! card: the process model").
+
+#[path = "../common/mod.rs"]
+mod common;
+
+mod casci_host;
+mod casscf_gradient_host;
+mod casscf_hessian_host;
+mod casscf_host;
+mod casscf_nac_host;
+mod ccsd_density_host;
+mod ccsd_gradient_host;
+mod ccsd_gradient_reference_host;
+mod ccsd_host;
+mod ccsd_lambda_host;
+mod ccsd_reference_host;
+mod ccsd_response_host;
+mod chain_host;
+mod conventional_host;
+mod cubic_reference_guard;
+mod eom_host;
+mod eri_host;
+mod gradient_files_host;
+mod guess_files_host;
+mod hessian_host;
+mod mp2_density_host;
+mod mp2_df_hessian_host;
+mod mp2_gradient_host;
+mod mp2_gradient_steps_host;
+mod mp2_hessian_amplitudes_host;
+mod mp2_hessian_host;
+mod mp2_hessian_response_host;
+mod mp2_host;
+mod multipoles_host;
+mod nevpt2_gradient_host;
+mod nevpt2_host;
+mod scf_files_host;
+mod stability_host;
+mod step_files_host;
+mod step_tables_host;
+mod steps_host;
+mod write_host;
