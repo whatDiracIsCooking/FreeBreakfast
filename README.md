@@ -43,6 +43,7 @@ What a config can ask for today, each with a runnable example under
 | Analytic nuclear Hessian, harmonic frequencies and IR intensities of a state-specific DF-CASSCF over the SCF's own fit, its CP-CASSCF columns and the field's one block solve | `casscf_hessian.toml` |
 | Analytic nuclear Hessian, harmonic frequencies and IR intensities of one root of a state-averaged DF-CASSCF at fixed weights, its Z-vector first | `casscf_sa_hessian.toml` |
 | Analytic nuclear Hessian and harmonic frequencies of one root of a dynamically weighted DF-CASSCF, its CP columns by Woodbury and the weights' W′ and W″ corrections | `casscf_dw_hessian.toml` |
+| Closed-shell SC- and PC-NEVPT2 of every root of a DF-CASSCF or a DF-CASCI, and the SC- and PC-QD-NEVPT2 effective Hamiltonian of a state-averaged DF-CASSCF's roots, over the SCF's own fit, frozen core optional | `nevpt2.toml`, `nevpt2_casci.toml`, `qd_nevpt2.toml`, `qd_nevpt2_dw.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |

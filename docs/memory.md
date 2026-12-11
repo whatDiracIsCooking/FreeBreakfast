@@ -539,6 +539,13 @@ single GPU.
 - **Every GPU step is built batched and for every GPU, or not built.** A
   feature is not added until it runs on a single node's GPUs, one GPU
   being the case of one.
+- **`[nevpt2]` is the one exception, by its milestone's decision.** Its
+  MO blocks, O(N³), are held whole on gpu0, and its class walks run on
+  gpu0 alone; only the transforms and F^I's J/K pass, the manager's, span
+  every GPU. Its O(N⁴) slabs are walked a batch at a time, never required
+  whole ([`nevpt2.md`](nevpt2.md), "Where it runs and what it holds").
+  Holding B's blocks on the host and dealing the walks over the GPUs is a
+  later milestone's.
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20
   batches, and a width of one costs 5.6× to 11.6×. The Hessian's
