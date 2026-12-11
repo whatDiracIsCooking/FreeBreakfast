@@ -294,3 +294,15 @@ From the checkout root, `<test>` the file's test:
 FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host \
   --test <test> -- --include-ignored --exact writes_the_difference_references --test-threads=1
 ```
+
+## The DF-RHF gradient and its committed orbitals (`tests/data/` itself)
+
+The DF-RHF gradient's per-term references and the tree's own converged
+orbitals they are computed at (#3647), so no test of this crate or of
+fb-integrals runs an SCF. fb-integrals depends on this crate, so its
+tests read these files here; never the reverse.
+
+| File | Read by | Written by |
+|---|---|---|
+| `gradient.json` | `tests/gradient.rs` (the one-electron terms); fb-integrals' `tests/gradient_device.rs` (Coulomb and exchange); fb-steps' `tests/device/gradient_device.rs` (the total): PySCF's `df.grad.rhf` total and terms of its `df_rhf` cases | `tools/emit/gradient_reference.py`: `UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/emit/gradient_reference.py`, moved here from `steps/tests/data/` unedited (#3647) |
+| `orbitals.json`, `<stem>_{c,epsilon}.npy`, `<stem>.xyz` | The same tests of this crate and fb-integrals: the tree's own converged DF-RHF C and ε, one row of the generator's `CASES` a case (a later case adds a row), each `gradient.json`'s `df_rhf` case of the same name, at its run directory's geometry (the `.xyz`, a copy); held by `tests/gradient.rs`'s guard `Cᵀ S C = 1` and fb-integrals' `tests/gradient_device.rs`'s staleness guard F C = S C ε in the tree's integrals | `orbitals_reference.py`: `OMP_NUM_THREADS=6 uv run --frozen --group tools python integrals/host/tests/data/orbitals_reference.py [--case NAME ...]`; it takes fb-steps' run directory `steps/tests/data/runs/<name>/`'s `orbitals.npy` and `orbital_energies.npy` as they are (1e-12 Eh, a commutator of 1e-10, guarded by fb-steps' `runs_device`), asserting C^T S C = 1 in the tree's overlap and PySCF's DF Fock matrix over the same fit satisfies F C = S C ε within 1e-8 before writing; `orbitals.json` records each case's source, run record, provenance and the checks' values |

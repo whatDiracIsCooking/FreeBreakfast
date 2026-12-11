@@ -1,8 +1,8 @@
 //! `[scf]` with `[gradient]` on a card (tier 4): the whole DF-RHF
-//! gradient, term by term, against PySCF's `df.grad.rhf` over the same
-//! documents and geometry, the `df_rhf` cases of `tests/data/gradient.json`
-//! (written by `tools/emit/gradient_reference.py`, its provenance inside;
-//! the `df_rhf` section of the C++ tree's
+//! gradient against PySCF's `df.grad.rhf` total over the same documents
+//! and geometry, the `df_rhf` cases of fb-integrals-host's
+//! `tests/data/gradient.json` (written by `tools/emit/gradient_reference.py`,
+//! its provenance inside; the `df_rhf` section of the C++ tree's
 //! `cpp-final:test/gtest/data/gradient/gradient.json`):
 //! H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in
 //! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT, and a skew
@@ -14,19 +14,28 @@
 //! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults: loaded
 //! from the case's run directory under `tests/data/runs`, written at those
 //! tolerances (`common::loaded`), but for water in cc-pVDZ, the family's
-//! representative, which runs the whole chain.
+//! representative, which runs the whole chain. The total is the
+//! `gradient` step's own sum (`steps/src/steps/gradient/sum.rs`, whose
+//! move to its crate is #3668): its terms are held to PySCF's in the
+//! crates that compute them, the one-electron ones by fb-integrals-host's
+//! `tests/gradient.rs` and Coulomb and exchange by fb-integrals'
+//! `tests/gradient_device.rs`, at the committed orbitals of these runs.
+//! Here `[gradient] terms` is held as the wrapper's: six terms, by name,
+//! summing to the total.
 //!
-//! **The bars, one run, the C++ `df_rhf` test's.** Every component of
-//! each of the six terms and of the total within 1e-8 hartree/bohr of
-//! PySCF's, set by the SCF's tolerance: a term is not stationary in the
-//! orbitals, so it moves at first order in their residual, a commutator of
-//! 1e-10 through derivative integrals of a few hartree/bohr, and the two
-//! integral codes agree to about 1e-12. The total's sum over the atoms,
-//! per axis, within 1e-9: zero by translational invariance in exact
-//! arithmetic, the terms' residual errors cancelling but for the
-//! three-center term's, whose aux centre is derived on its own
-//! (`docs/gradient.md`, "Which centre is derived"). Water's fused pass,
-//! `terms = false`, is held to the same total at the same bar, once.
+//! **The bars, one run, the C++ `df_rhf` test's.** Every component of the
+//! total within 1e-8 hartree/bohr of PySCF's, set by the SCF's tolerance:
+//! the analytic gradient is not stationary in the orbitals, so it moves at
+//! first order in their residual, a commutator of 1e-10 through derivative
+//! integrals of a few hartree/bohr, and the two integral codes agree to
+//! about 1e-12. The total's sum over the atoms, per axis, within
+//! 1e-9: zero by translational invariance in exact arithmetic, the terms'
+//! residual errors cancelling but for the three-center term's, whose aux
+//! centre is derived on its own (`docs/gradient.md`, "Which centre is
+//! derived"). Water's fused pass, `terms = false`, is held to the same
+//! total at the same bar, once. The terms' sum against the total within
+//! 1e-14 of the largest term: the step adds them in one order, a few
+//! roundings.
 //!
 //! **The defaults.** Two cases hold the gradient where `[eri]` and `[scf]`
 //! keep their defaults, on a stretched water dimer whose default screen
@@ -62,16 +71,19 @@ use common::dimer::{
 };
 use common::{fast_tests, max_abs_difference};
 
-/// The bar on each component of a term and of the total, hartree/bohr.
+/// The bar on each component of the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
+/// The bar on the terms' sum against the total, relative to the largest
+/// term.
+const SUM_OF_TERMS_BAR: f64 = 1e-14;
 /// The bar on the total's sum over the atoms, per axis, hartree/bohr.
 const SUM_BAR: f64 = 1e-9;
 
-/// The case `name` of `tests/data/gradient.json`'s `df_rhf`, a singlet.
+/// The case `name` of fb-integrals-host's `tests/data/gradient.json`'s
+/// `df_rhf`, a singlet.
 fn case(name: &str) -> Value {
-    let json: Value =
-        serde_json::from_str(&std::fs::read_to_string(common::data("gradient.json")).unwrap())
-            .unwrap();
+    let path = common::data("../../../integrals/host/tests/data/gradient.json");
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut case = json["df_rhf"]
         .as_array()
         .unwrap()
@@ -140,23 +152,40 @@ fn gradient(case: &Value, terms: bool, full: bool) -> Found {
     }
 }
 
-/// `case`'s six terms and total against PySCF's within [`TERM_BAR`], and
-/// the total's sum over the atoms within [`SUM_BAR`]; with `fused`, the
-/// fused pass's total at the same bar too; each run the whole chain with
-/// `full`, else its SCF loaded.
+/// `case`'s total against PySCF's within [`TERM_BAR`], its six terms
+/// summing to it within [`SUM_OF_TERMS_BAR`], and its sum over the atoms
+/// within [`SUM_BAR`]; with `fused`, the fused pass's total at the same
+/// bar too; each run the whole chain with `full`, else its SCF loaded.
 fn check(name: &str, fused: bool, full: bool) {
     let case = case(name);
     let Found { total, terms, de } = gradient(&case, true, full);
     let n_atom = case["atoms"].as_array().unwrap().len();
     assert_eq!(total.len(), 3 * n_atom, "n_atom × 3");
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
-    assert_eq!(terms.len(), 6, "six terms: {:?}", terms.iter().map(|t| t.0));
-    let mut report = format!("{name}: E - E_pyscf = {de:.1e}");
+    let names: Vec<_> = terms.iter().map(|t| t.0).collect();
+    assert_eq!(
+        names,
+        [
+            "kinetic",
+            "potential",
+            "overlap",
+            "coulomb",
+            "exchange",
+            "nuclear_repulsion"
+        ],
+        "six terms, by name"
+    );
+    let largest = terms
+        .iter()
+        .flat_map(|t| t.1.iter())
+        .fold(0.0_f64, |m, x| m.max(x.abs()));
+    let summed: Vec<f64> = (0..total.len())
+        .map(|i| terms.iter().map(|t| t.1[i]).sum())
+        .collect();
+    let apart = max_abs_difference(&summed, &total);
+    let mut report = format!("{name}: E - E_pyscf = {de:.1e}, terms' sum {apart:.1e}");
     let mut worst_all = 0.0_f64;
     let mut held = Vec::from([("total", total.clone(), rows(&case["total"]))]);
-    for (key, got) in terms {
-        held.push((key, got, rows(&case["terms"][key])));
-    }
     if fused {
         held.push((
             "total (fused)",
@@ -175,6 +204,7 @@ fn check(name: &str, fused: bool, full: bool) {
         .fold(0.0, f64::max);
     report += &format!("; sum over atoms {drift:.1e}");
     println!("{report}");
+    assert!(apart <= SUM_OF_TERMS_BAR * largest, "{report}");
     assert!(worst_all <= TERM_BAR, "{report}");
     assert!(drift <= SUM_BAR, "{report}");
 }
