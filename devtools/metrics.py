@@ -939,13 +939,33 @@ def publish_badge(
 ) -> str:
     """Force-push `record`'s badge (coverage_badge) to BADGE_BRANCH on
     `remote` as a parentless commit holding BADGE_FILE and, under
-    COVERAGE_DIR, `pages` (coverage_pages), built with plumbing through a
-    throwaway index, so no worktree, index or ref of `repo` changes. The
-    commit's SHA."""
+    COVERAGE_DIR, `pages` (coverage_pages), beside the branch's TIMING_DIR
+    as it was (publish_pages). The commit's SHA."""
     files = {
         BADGE_FILE: json.dumps(coverage_badge(record), separators=(",", ":")) + "\n",
         **{f"{COVERAGE_DIR}/{p}": text for p, text in (pages or {}).items()},
     }
+    message = (
+        f"badges: coverage {coverage_badge(record)['message']}"
+        f" at {record['commit'][:12]}"
+    )
+    return publish_pages(files, (TIMING_DIR,), message, repo, remote)
+
+
+def publish_pages(
+    files: dict[str, str],
+    keep: tuple[str, ...],
+    message: str,
+    repo: Path,
+    remote: str = "origin",
+) -> str:
+    """Force-push `files` (each path to its text) to BADGE_BRANCH on
+    `remote` as one parentless commit, with the entries of the branch's
+    commit there now that lie under `keep` (a file, or a directory's
+    whole tree) carried over, so the branch stays one commit and one
+    publisher does not drop another's. Built with plumbing through a
+    throwaway index, so no worktree, index or ref of `repo` changes. The
+    commit's SHA."""
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(_git_env(), GIT_INDEX_FILE=str(Path(tmp) / "index"))
         paths = sorted(files)
@@ -967,15 +987,466 @@ def publish_badge(
                 raise MetricsError(f"git {args[0]}: {proc.stderr.strip()}")
             return proc.stdout
 
+        info = ""
+        head = git("ls-remote", remote, f"refs/heads/{BADGE_BRANCH}").split()
+        if head and keep:
+            git("fetch", "--quiet", "--no-write-fetch-head", remote, head[0])
+            for line in git("ls-tree", "-r", "--full-tree", head[0]).splitlines():
+                path = line.split("\t", 1)[1]
+                if path not in files and any(
+                    path == k or path.startswith(f"{k}/") for k in keep
+                ):
+                    info += line + "\n"
         names = "".join(f"{s}\n" for s in staged)
         blobs = git("hash-object", "-w", "--stdin-paths", stdin=names).split()
-        info = "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True))
+        info += "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True))
         git("update-index", "--add", "--index-info", stdin=info)
         tree = git("write-tree").strip()
-    message = (
-        f"badges: coverage {coverage_badge(record)['message']}"
-        f" at {record['commit'][:12]}"
-    )
     sha = _git(repo, "commit-tree", tree, "-m", message).stdout.strip()
     _git(repo, "push", "--force", "--quiet", remote, f"{sha}:refs/heads/{BADGE_BRANCH}")
     return sha
+
+
+# --- the timing page (#3612) -------------------------------------------------
+
+# Where test and build time goes, and which commits moved it
+# (docs/testing.md, "Metrics"), published under TIMING_DIR on BADGE_BRANCH
+# beside the coverage report and served by docs.yml at the site's /timing/.
+TIMING_DIR = "timing"
+# The push gate's budget (docs/testing.md, "Gates"), in seconds.
+GATE_BUDGET = 300.0
+# A binary's or a case's time moved when it changed by more than both.
+MOVED_RATIO = 0.20
+MOVED_SECONDS = 1.0
+
+
+def timing_records(worktree: Path, host: str) -> list[dict]:
+    """`host`'s `nightly` and `push` records with times (schema 2 and up) in
+    runs/ of the `metrics` worktree, oldest first: only one host's records
+    are a timing series."""
+    out = []
+    for path in sorted((Path(worktree) / "runs").glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                record.get("kind") in KINDS
+                and record.get("schema", 1) >= 2
+                and record.get("host") == host
+            ):
+                out.append(record)
+    return sorted(out, key=lambda r: r["started"])
+
+
+def timing_binaries(record: dict, slow: set[str]) -> dict[str, dict]:
+    """The record's cargo test binaries, keyed by `binary` as its `cases`
+    name it (`cargo <package> <source>`): each one's `package` (a
+    doc-test's crate, hyphenated), `count` of cases, `cases` (each case's
+    name to its seconds; a push's are none), `gate` (the seconds of its
+    gate-set cases: those `slow`, the "Slow cases" list's nightly-only
+    names, does not name) and `all` (every case's seconds; None for a
+    push, which ran the gate set alone). A case with no time counts 0 s."""
+    out: dict[str, dict] = {}
+    if record["kind"] == "push":
+        for b in (record.get("tier4") or {}).get("binaries", []):
+            out[b["binary"]] = {
+                "package": b["binary"].split()[1].replace("_", "-"),
+                "count": b["cases"],
+                "cases": {},
+                "gate": b["seconds"],
+                "all": None,
+            }
+        return out
+    for case in record.get("cases", []):
+        binary = str(case.get("binary", ""))
+        if not binary.startswith("cargo "):
+            continue
+        row = out.setdefault(
+            binary,
+            {
+                "package": binary.split()[1].replace("_", "-"),
+                "count": 0,
+                "cases": {},
+                "gate": 0.0,
+                "all": 0.0,
+            },
+        )
+        seconds = case.get("seconds") or 0.0
+        row["count"] += 1
+        row["cases"][case["name"]] = seconds
+        row["all"] += seconds
+        if case["name"].rsplit("::", 1)[-1] not in slow:
+            row["gate"] += seconds
+    return out
+
+
+def _moved(old: float, new: float) -> bool:
+    return abs(new - old) > MOVED_SECONDS and abs(new - old) > MOVED_RATIO * old
+
+
+def timing_moves(old: dict, new: dict, slow: set[str]) -> dict:
+    """What moved from record `old` to `new`, two of one series (one kind,
+    one preset): `binaries` and `cases` whose time moved (MOVED_RATIO and
+    MOVED_SECONDS), each `(key, old s, new s)`; `new` and `removed`, each
+    `(key, seconds, cases)`, a binary that came or went whole as one entry
+    and its cases not again; `total`, the common binaries' `(old s, new
+    s)`; and `load`, the total's ratio when it moved while no binary's
+    share of it did (every binary moved together: the box, not the code),
+    with `binaries` and `cases` then empty; else None. A nightly's time is
+    every case's, a push's the gate set's; between two pushes only the
+    crates both ran are compared."""
+    field = "gate" if new["kind"] == "push" else "all"
+    a, b = timing_binaries(old, slow), timing_binaries(new, slow)
+    if new["kind"] == "push":
+        both = set((old.get("tier4") or {}).get("crates", [])) & set(
+            (new.get("tier4") or {}).get("crates", [])
+        )
+        a = {k: v for k, v in a.items() if v["package"] in both}
+        b = {k: v for k, v in b.items() if v["package"] in both}
+    common = sorted(set(a) & set(b))
+    binaries = [(k, a[k][field], b[k][field]) for k in common]
+    cases = []
+    added = [(k, b[k][field], b[k]["count"]) for k in sorted(set(b) - set(a))]
+    removed = [(k, a[k][field], a[k]["count"]) for k in sorted(set(a) - set(b))]
+    for k in common:
+        ca, cb = a[k]["cases"], b[k]["cases"]
+        cases += [(n, ca[n], cb[n]) for n in sorted(set(ca) & set(cb))]
+        added += [(n, cb[n], 1) for n in sorted(set(cb) - set(ca))]
+        removed += [(n, ca[n], 1) for n in sorted(set(ca) - set(cb))]
+    total = (sum(x[1] for x in binaries), sum(x[2] for x in binaries))
+    load = None
+    if _moved(*total) and total[0] > 0 and total[1] > 0:
+        shares = [
+            (n / total[1]) / (o / total[0])
+            for _, o, n in binaries
+            if max(o, n) >= MOVED_SECONDS and o > 0
+        ]
+        if all(1 / (1 + MOVED_RATIO) <= s <= 1 + MOVED_RATIO for s in shares):
+            load = total[1] / total[0]
+    return {
+        "binaries": [] if load else [x for x in binaries if _moved(*x[1:])],
+        "cases": [] if load else [x for x in cases if _moved(*x[1:])],
+        "new": added,
+        "removed": removed,
+        "total": total,
+        "load": load,
+    }
+
+
+def _chart(title: str, points: list[tuple[str, float]]) -> str:
+    """An inline SVG line of `points` (label, seconds), oldest first, each
+    point titled with its label and value."""
+    if not points:
+        return ""
+    w, h, pad = 480, 90, 4
+    top = max(v for _, v in points) or 1.0
+    step = (w - 2 * pad) / max(len(points) - 1, 1)
+    xy = [
+        (pad + i * step, h - pad - (h - 2 * pad) * v / top)
+        for i, (_, v) in enumerate(points)
+    ]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+    dots = "".join(
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5"><title>{html.escape(label)}:'
+        f" {v:.1f} s</title></circle>"
+        for (x, y), (label, v) in zip(xy, points, strict=True)
+    )
+    return (
+        f"<figure><figcaption>{html.escape(title)}: {points[-1][1]:.1f} s now, at"
+        f" most {top:.1f} s over {len(points)} night(s)</figcaption>"
+        f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">'
+        f'<polyline fill="none" stroke="#36c" stroke-width="1.5" points="{line}"/>'
+        f"{dots}</svg></figure>"
+    )
+
+
+def _build_seconds(build: dict | None) -> float | None:
+    """A schema-3 build's seconds, the CMake project's and cargo's; None
+    for a record without one."""
+    if not build or "cargo_seconds" not in build:
+        return None
+    return (build.get("cmake_seconds") or 0.0) + (build.get("cargo_seconds") or 0.0)
+
+
+def _environment(old: dict, new: dict) -> list[str]:
+    """The driver and toolchain versions that differ between two records."""
+    a = {"driver": (old.get("gpu") or {}).get("driver"), **(old.get("toolchain") or {})}
+    b = {"driver": (new.get("gpu") or {}).get("driver"), **(new.get("toolchain") or {})}
+    return [
+        f"{k} {a.get(k)} -> {b.get(k)}"
+        for k in sorted(set(a) | set(b))
+        if a.get(k) != b.get(k)
+    ]
+
+
+def timing_pages(
+    records: list[dict],
+    testing_md: str,
+    host: str,
+    selections: dict[str, list[str]] | None = None,
+    log: Callable[[str, str], list[str] | None] | None = None,
+    url: str | None = None,
+) -> dict[str, str]:
+    """The timing page from `host`'s `records` (timing_records), each
+    page's path under TIMING_DIR to its text. `index.html` holds "Now" (the
+    newest nightly's per-crate gate-set and unskipped seconds, binaries,
+    cases and build seconds, with their totals), the totals of each tier-4
+    selection in `selections` (a crate to the crates a change to it tests)
+    against GATE_BUDGET, "Over time" (a chart a night of the gate set's
+    total, the build's and each crate's) and "What moved it" (timing_moves
+    for each consecutive pair of one kind and preset, newest first, with
+    `log(old, new)`'s `git log --oneline old..new`, None when git cannot
+    say). `crates/<crate>.html` lists a crate's binaries in the newest
+    nightly, slowest first, each opening to its cases, slowest first.
+    `url` is the repository's web address, which links each commit."""
+    slow = slow_case_list(testing_md)[0]
+    e = html.escape
+
+    def commit(sha: str) -> str:
+        code = f"<code>{e(sha[:12])}</code>"
+        return f'<a href="{e(url)}/commit/{e(sha)}">{code}</a>' if url else code
+
+    nights = [r for r in records if r["kind"] == "nightly"]
+    now = nights[-1] if nights else None
+    pages = {"style.css": COVERAGE_CSS + ".load{color:#888}\n"}
+    body = [
+        "<h1>free-breakfast: test and build time</h1>",
+        f"<p>The records of one host, <b>{e(host)}</b>, on this box's"
+        " <code>metrics</code> branch: the nightly's per-case times and each push"
+        ' gate\'s binaries and build (docs/testing.md, "Metrics"). A report, it'
+        " gates nothing: the push gate's budget warning and the slow-case check"
+        " are the enforcement.</p>",
+    ]
+    crates: dict[str, dict] = {}
+    if now is None:
+        body.append(
+            "<h2>Now</h2><p>No nightly record of this host carries case times.</p>"
+        )
+    else:
+        binaries = timing_binaries(now, slow)
+        for name, row in binaries.items():
+            c = crates.setdefault(
+                row["package"], {"gate": 0.0, "all": 0.0, "binaries": {}, "cases": 0}
+            )
+            c["gate"] += row["gate"]
+            c["all"] += row["all"]
+            c["cases"] += row["count"]
+            c["binaries"][name] = row
+        # The newest build's crates, of the nightly's preset where one has
+        # them: a build for the other card compiles other kernels.
+        built = sorted(
+            (r for r in records if (r.get("build") or {}).get("crates")),
+            key=lambda r: (r["preset"] == now["preset"], r["started"]),
+        )
+        built = built[-1] if built else None
+        build_crates = built["build"]["crates"] if built else {}
+        gpu = now.get("gpu") or {}
+        tools = ", ".join(f"{k} {v}" for k, v in (now.get("toolchain") or {}).items())
+        body.append(
+            f"<h2>Now</h2><p>The nightly of {e(now['started'])} at"
+            f" {commit(now['commit'])},"
+            f" {e(now['preset'])} on the {e(str(gpu.get('name')))} (driver"
+            f" {e(str(gpu.get('driver')))}); {e(tools)}. Gate set: the cases the"
+            " gates run, with <code>FREE_BREAKFAST_FAST_TESTS</code> set (every case"
+            ' the "Slow cases" list does not name); unskipped: every case, as the'
+            " nightly runs them. A case's seconds are libtest's for it.</p>"
+        )
+        head = (
+            "<tr><th>crate</th><th>gate set s</th><th>unskipped s</th>"
+            "<th>binaries</th><th>cases</th><th>build s</th></tr>"
+        )
+        rows = []
+        for name, c in sorted(crates.items(), key=lambda kv: -kv[1]["all"]):
+            b = build_crates.get(name)
+            rows.append(
+                f'<tr><td><a href="crates/{e(name)}.html">{e(name)}</a></td>'
+                f"<td>{c['gate']:.2f}</td><td>{c['all']:.2f}</td>"
+                f"<td>{len(c['binaries'])}</td><td>{c['cases']}</td>"
+                f"<td>{'-' if b is None else f'{b:.2f}'}</td></tr>"
+            )
+        rows.append(
+            f"<tr><th>total</th><th>{sum(c['gate'] for c in crates.values()):.2f}</th>"
+            f"<th>{sum(c['all'] for c in crates.values()):.2f}</th>"
+            f"<th>{len(binaries)}</th>"
+            f"<th>{sum(c['cases'] for c in crates.values())}</th>"
+            f"<th>{sum(build_crates.values()):.2f}</th></tr>"
+        )
+        body.append(f"<table>{head}{''.join(rows)}</table>")
+        if built:
+            b = built["build"]
+            body.append(
+                f"<p>Build: the {e(built['kind'])} of {e(built['started'])} at"
+                f" {commit(built['commit'])} ({e(built['preset'])}, {e(b['mode'])},"
+                f" wrapper {e(str(b['wrapper']))}): CMake {b['cmake_seconds']:.1f} s,"
+                f" <code>cargo test --no-run</code> {b['cargo_seconds']:.1f} s,"
+                f" {b['compiled']} package(s) compiled and {b['fresh']} fresh; a"
+                " crate's seconds are its units' in <code>--timings</code>.</p>"
+            )
+        else:
+            body.append(
+                "<p>Build: no record of this host carries a build's crates.</p>"
+            )
+        if selections:
+            rows = []
+            for name, picked in sorted(selections.items()):
+                s = sum(crates.get(c, {}).get("gate", 0.0) for c in picked)
+                rows.append(
+                    f"<tr><td>{e(name)}</td><td>{len(picked)}</td><td>{s:.2f}</td>"
+                    f"<td>{100.0 * s / GATE_BUDGET:.0f}%</td></tr>"
+                )
+            body.append(
+                f"<h3>Against the push gate's {GATE_BUDGET:.0f} s</h3><p>A change to"
+                " the crate tests it and every dependent that links (tier 4's"
+                " selection); its gate-set seconds, summed from the cases, leave out"
+                " each binary's start and the card's setup.</p>"
+                "<table><tr><th>a change to</th><th>crates tested</th>"
+                f"<th>gate set s</th><th>of {GATE_BUDGET:.0f} s</th></tr>"
+                f"{''.join(rows)}</table>"
+            )
+        for name, c in crates.items():
+            out = []
+            for binary, row in sorted(
+                c["binaries"].items(), key=lambda kv: -kv[1]["all"]
+            ):
+                cases = "".join(
+                    f"<tr><td>{e(n)}</td><td>{s:.2f}</td>"
+                    f"<td>{'nightly only' if n.rsplit('::', 1)[-1] in slow else ''}"
+                    "</td></tr>"
+                    for n, s in sorted(row["cases"].items(), key=lambda kv: -kv[1])
+                )
+                out.append(
+                    f"<details><summary><code>{e(binary)}</code>: {row['gate']:.2f} s"
+                    f" gate set, {row['all']:.2f} s unskipped, {row['count']} case(s)"
+                    f"</summary><table>{cases}</table></details>"
+                )
+            pages[f"crates/{name}.html"] = _page(
+                name,
+                1,
+                f'<p><a href="../index.html">timing</a> / {e(name)}</p>'
+                f"<h1>{e(name)}: {c['gate']:.2f} s gate set, {c['all']:.2f} s"
+                f" unskipped</h1><p>The nightly of {e(now['started'])} at"
+                f" {commit(now['commit'])}, binaries slowest first.</p>{''.join(out)}",
+            )
+
+    # Over time: one point a night, of the newest nightly's preset.
+    series = [r for r in nights if now and r["preset"] == now["preset"]]
+    charts = []
+    if series:
+        per = [timing_binaries(r, slow) for r in series]
+        label = [f"{r['started'][:10]} {r['commit'][:12]}" for r in series]
+        charts.append(
+            _chart(
+                "gate set, every crate",
+                [
+                    (lab, sum(b["gate"] for b in p.values()))
+                    for lab, p in zip(label, per, strict=True)
+                ],
+            )
+        )
+        builds = [
+            (lab, _build_seconds(r.get("build")))
+            for lab, r in zip(label, series, strict=True)
+        ]
+        charts.append(
+            _chart(
+                "build, CMake and cargo",
+                [(lab, s) for lab, s in builds if s is not None],
+            )
+        )
+        for name in sorted(crates):
+            charts.append(
+                _chart(
+                    f"{name}, gate set",
+                    [
+                        (
+                            lab,
+                            sum(b["gate"] for b in p.values() if b["package"] == name),
+                        )
+                        for lab, p in zip(label, per, strict=True)
+                    ],
+                )
+            )
+    body.append(
+        "<h2>Over time</h2>"
+        + (
+            f"<p>The {e(now['preset'])} nightlies of this host, one point a night.</p>"
+            + "".join(charts)
+            if charts
+            else "<p>No nightly yet.</p>"
+        )
+    )
+
+    # What moved it: consecutive records of one kind and one preset.
+    pairs = []
+    for kind in KINDS:
+        for preset in sorted({r["preset"] for r in records if r["kind"] == kind}):
+            run = [r for r in records if r["kind"] == kind and r["preset"] == preset]
+            pairs += list(zip(run, run[1:], strict=False))
+    out = []
+    for old, new in sorted(pairs, key=lambda p: p[1]["started"], reverse=True):
+        m = timing_moves(old, new, slow)
+        rng = f"{old['commit'][:12]}..{new['commit'][:12]}"
+        link = (
+            f'<a href="{e(url)}/compare/{e(old["commit"])}...{e(new["commit"])}">'
+            f"<code>{e(rng)}</code></a>"
+            if url
+            else f"<code>{e(rng)}</code>"
+        )
+        items = [f"<li>{e(x)}</li>" for x in _environment(old, new)]
+        if m["load"]:
+            items.append(
+                f'<li class="load">load: the total moved x{m["load"]:.2f}'
+                f" ({m['total'][0]:.1f} s to {m['total'][1]:.1f} s) and every"
+                " binary with it; not a change</li>"
+            )
+        for kind, rows in (("binary", m["binaries"]), ("case", m["cases"])):
+            items += [
+                f"<li>{kind} <code>{e(k)}</code>: {a:.2f} s to {b:.2f} s</li>"
+                for k, a, b in sorted(rows, key=lambda r: -abs(r[2] - r[1]))
+            ]
+        items += [
+            f"<li>new <code>{e(k)}</code>: {s:.2f} s"
+            + (f", {n} cases" if n > 1 else "")
+            + "</li>"
+            for k, s, n in m["new"]
+        ]
+        items += [
+            f"<li>removed <code>{e(k)}</code>: {s:.2f} s"
+            + (f", {n} cases" if n > 1 else "")
+            + "</li>"
+            for k, s, n in m["removed"]
+        ]
+        commits = log(old["commit"], new["commit"]) if log else None
+        listed = (
+            ""
+            if commits is None
+            else "<ul>"
+            + "".join(
+                f"<li>{commit(sha)} {e(subject)}</li>"
+                for sha, _, subject in (c.partition(" ") for c in commits)
+            )
+            + "</ul>"
+        )
+        out.append(
+            f"<h3>{e(new['kind'])} {e(new['preset'])}, {e(old['started'])} to"
+            f" {e(new['started'])}: {link}</h3>"
+            + (f"<ul>{''.join(items)}</ul>" if items else "<p>Nothing moved.</p>")
+            + (
+                f"<details><summary>{len(commits)} commit(s)</summary>{listed}"
+                "</details>"
+                if commits is not None
+                else ""
+            )
+        )
+    body.append(
+        "<h2>What moved it</h2><p>For each two consecutive records of one kind and"
+        f" preset: each binary and case whose time changed by more than"
+        f" {100 * MOVED_RATIO:.0f}% and {MOVED_SECONDS:.0f} s, new and removed ones (a"
+        " binary that came or went whole is one line), the driver and toolchain"
+        " where they changed, and the commits between. A push is compared over the"
+        " crates both pushes ran.</p>" + ("".join(out) or "<p>No two records yet.</p>")
+    )
+    pages["index.html"] = _page("free-breakfast timing", 0, "".join(body))
+    return pages

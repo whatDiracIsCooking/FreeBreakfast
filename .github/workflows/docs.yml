@@ -6,7 +6,8 @@
 # API index; the .md is the source and no rendered page is tracked. The
 # nightly's coverage report (docs/testing.md, "Coverage") is copied into
 # /coverage/ from the `badges` branch, built on the box and never here; the
-# nightly dispatches this workflow once it has pushed a new one.
+# nightly dispatches this workflow once it has pushed a new one. Its timing
+# page (docs/testing.md, "Metrics") goes into /timing/ the same way.
 #
 # The runner has no CUDA or HIP toolchain, so it has no
 # libwwr_capi_runtime_api.so and no kernel library: FB_RUST_DOC_ONLY=1 tells
@@ -121,18 +122,24 @@ jobs:
             figures/programming_model.figs
           uv run --no-project --with markdown-it-py python md2html.py --blob "$B" \
             memory.md memory.html programming_model.md
-      # The coverage report: the `coverage/` tree of the one-commit `badges`
-      # branch, as the nightly's publish_badge (devtools/metrics.py) left
-      # it. Copied, never built, since the runner has no card; before a
-      # night has published one the site carries none, and the index no link.
-      - name: coverage report
+      # The coverage report and the timing page: the `coverage/` and
+      # `timing/` trees of the one-commit `badges` branch, as the nightly's
+      # publish_badge and publish_pages (devtools/metrics.py) left them.
+      # Copied, never built, since the runner has no card; before a night
+      # has published one the site carries none, and the index no link.
+      - name: coverage report and timing page
         run: |
           mkdir -p site
-          if git fetch --quiet --depth 1 origin badges &&
-            git cat-file -e FETCH_HEAD:coverage 2>/dev/null; then
-            git archive FETCH_HEAD coverage | tar -x -C site
+          if git fetch --quiet --depth 1 origin badges; then
+            for d in coverage timing; do
+              if git cat-file -e "FETCH_HEAD:$d" 2>/dev/null; then
+                git archive FETCH_HEAD "$d" | tar -x -C site
+              else
+                echo "no $d on the badges branch"
+              fi
+            done
           else
-            echo "no coverage report on the badges branch"
+            echo "no badges branch"
           fi
       # rustdoc writes no workspace index on stable, so list the crates, and
       # point the root at /api/.
@@ -155,6 +162,10 @@ jobs:
             if [ -f site/coverage/index.html ]; then
               echo '<p>Coverage: <a href="../coverage/">line coverage</a>'
               echo 'from the last nightly, per crate, file and line.</p>'
+            fi
+            if [ -f site/timing/index.html ]; then
+              echo '<p>Timing: <a href="../timing/">test and build time</a>'
+              echo 'per crate, binary and case, and the commits that moved it.</p>'
             fi
             echo '<ul>'
             for d in site/api/*/index.html; do
