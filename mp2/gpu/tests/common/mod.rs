@@ -138,6 +138,20 @@ pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
         })
 }
 
+/// The `i ≥ j` elements of a pair-energy buffer, `n_occ × n_occ × 2`,
+/// the ones a phase writes.
+pub fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
+    let mut out = Vec::new();
+    for spin in [0, a * a] {
+        for j in 0..a {
+            for i in j..a {
+                out.push(pairs[spin + i + a * j]);
+            }
+        }
+    }
+    out
+}
+
 /// `a b`, both `n × n` column-major.
 pub fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
     (0..n * n)
@@ -412,12 +426,29 @@ where
     P: Send + Sync + 'static,
     S: Step<Run<X, P>, Output = P>,
 {
+    planned(shared, &vec![0; devices], probe, Backing::Real)
+}
+
+/// The plan of [`EriS`] and `probe` over `shared` on the devices
+/// `physical`, one logical GPU each, budgeted under `backing` and, on a
+/// real one, run: a dry plan reads what the budget sized and runs nothing.
+pub fn planned<X, P, S>(
+    shared: Shared<X>,
+    physical: &[i32],
+    probe: S,
+    backing: Backing,
+) -> Plan<Run<X, P>>
+where
+    X: Send + Sync + 'static,
+    P: Send + Sync + 'static,
+    S: Step<Run<X, P>, Output = P>,
+{
     fb_mp2::check_library().unwrap();
-    let physical = vec![0; devices];
-    let caps = Caps::read(&physical, &vec![None; devices], None, Backing::Real).unwrap();
+    let devices = physical.len();
+    let caps = Caps::read(physical, &vec![None; devices], None, backing).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, physical.clone(), true),
-        locks: Locks::new(&physical),
+        ledger: Ledger::new(caps, backing, physical.to_vec(), true),
+        locks: Locks::new(physical),
         shared,
         eri: Slot::new(),
         probe: Slot::new(),
@@ -427,6 +458,8 @@ where
     let plan = dag.build(bus).expect("the graph builds");
     let executor = Executor::new(2);
     plan.budget(&executor).expect("the plan budgets");
-    plan.execute(&executor).expect("the probe runs");
+    if backing == Backing::Real {
+        plan.execute(&executor).expect("the probe runs");
+    }
     plan
 }

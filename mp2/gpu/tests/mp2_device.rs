@@ -1,7 +1,8 @@
 //! The closed-shell DF-MP2 energy on a card (tier 4, `docs/mp2.md`, "The
 //! bars"): E_os, E_ss and E_corr against PySCF's `mp.dfmp2.DFMP2` over the
 //! SCF's own fit, `data/mp2.json` (written by `data/mp2_reference.py` over
-//! the tree's own basis documents).
+//! the tree's own basis documents), and water's at every placement and on
+//! two GPUs against its widest one-GPU run.
 //!
 //! **The fixture.** Each case is a plan of two steps (`tests/common`): one
 //! that builds the manager's B from the host's metric, unscreened, with
@@ -27,6 +28,28 @@
 //! cores, 1 and 2, and ammonium's 0. E_scf is the SCF's number, not this
 //! crate's, and fb-steps' `runs_device` holds the run directories it comes
 //! from; it is not compared here.
+//!
+//! **Between placements, 1e-11 Eh** on water's E_os, E_ss and E_corr, each
+//! against the widest one-GPU run (every row of B resident, one aux batch,
+//! B_ia resident, one pair block), the manager's limit and the pair
+//! phase's grant set as `[eri]` and `[mp2] mem_per_gpu` set them: the rows
+//! of B resident, half resident and streamed, the last at the least limit
+//! the plan takes, and pair blocks of two occupied orbitals with B_ia
+//! resident and streamed. A placement changes only the order sums are
+//! taken in: the transform's batches leave each B_ia element the same
+//! double sum, and the pair blocks reassociate the pair sum, whose
+//! worst-case rounding is `o² v² ε |E_corr|`, 4e-13 Eh on water. The bar
+//! sits above that; it is no bitwise check.
+//!
+//! **Between GPU counts, 1e-11 Eh** on E_os, E_ss and every pair energy,
+//! the pair phase dealt over two GPUs against the one-GPU run at the same
+//! grant: two logical GPUs of one card (tier 4) and two devices (tier 5).
+//! The deal moves a block pair to another GPU and changes nothing in it,
+//! and the host adds the gathered pair energies in one order by pair
+//! index, so the total is independent of the deal by construction; what
+//! differs is the transform's B_ia, whose rows part across the GPUs, at
+//! rounding, under the same worst case of the pair sum. It is no bitwise
+//! check.
 
 #![allow(
     clippy::disallowed_macros,
@@ -36,9 +59,12 @@
 
 mod common;
 
-use common::{EriS, GPU0, System, check_guard, guard, lock_eri_and_every_gpu, reference_case};
+use common::{
+    EriS, GPU0, System, check_guard, guard, lock_eri_and_every_gpu, lower_pairs,
+    max_abs_difference, planned, reference_case,
+};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
+use fb_core_gpu::budget::{Backing, Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
@@ -47,6 +73,10 @@ use serde_json::Value;
 
 /// The bar against PySCF, hartree.
 const BAR: f64 = 1e-9;
+/// The bar between two placements of one calculation, hartree.
+const PLACEMENT_BAR: f64 = 1e-11;
+/// The placements' case: water in cc-pVDZ, every electron correlated.
+const WATER: &str = "h2o_ccpvdz";
 
 /// This file's own input beside the system: the pair phase's grant.
 struct Own {
@@ -111,8 +141,9 @@ struct Found {
     staging: Option<PinnedBuf<f64>>,
     /// The guard's `max |F C − S C ε|`.
     roothaan: f64,
-    /// B_ia, `n_aux × n_vir × n_act`.
+    /// B_ia, `n_aux × n_vir × n_act`, and the transform's aux batch.
     b_ia: Vec<f64>,
+    width: usize,
     /// The pair energies, `2 n_act²`, gathered by pair, and E_os and E_ss.
     pairs: Vec<f64>,
     energy: [f64; 2],
@@ -152,6 +183,7 @@ impl Step<Run> for Probe {
             staging: Some(budget.pinned(GPU0, n * n)),
             roothaan: f64::NAN,
             b_ia: vec![f64::NAN; q * v * a],
+            width: 0,
             pairs: vec![f64::NAN; 2 * a * a],
             energy: [f64::NAN; 2],
         })
@@ -176,7 +208,7 @@ impl Step<Run> for Probe {
         out.staging = Some(staging);
 
         // B_ia, the active occupied block on the left, as `mp2_pairs`.
-        manager.transform(
+        out.width = manager.transform(
             &s.dims,
             &s.basis,
             held,
@@ -266,11 +298,10 @@ fn case(name: &str) -> (Value, Value) {
     (reference_case("mp2.json", name), row)
 }
 
-/// The plan of `mp2.json`'s case `name` over `devices` logical GPUs of
-/// card 0, the manager at `[eri] mem_per_gpu = eri_limit` and the pair
-/// phase at `grant` (each `None` its default), budgeted and run, its
-/// staleness guard on the committed orbitals held.
-fn ran(name: &str, devices: usize, eri_limit: Option<u64>, grant: Option<usize>) -> Plan<Run> {
+/// What the plan of `mp2.json`'s case `name` reads, the manager at
+/// `[eri] mem_per_gpu = eri_limit` and the pair phase at `grant` (each
+/// `None` its default).
+fn shared(name: &str, eri_limit: Option<u64>, grant: Option<usize>) -> Shared {
     let (case, row) = case(name);
     let system = System::new(
         &case,
@@ -281,13 +312,25 @@ fn ran(name: &str, devices: usize, eri_limit: Option<u64>, grant: Option<usize>)
     // The transform's batch of one row, as the `eri` step folds it for
     // `mp2_pairs`.
     let eri_least = EriManager::transform_least(&system.dims, (a, v));
-    let shared = Shared {
+    Shared {
         system,
         eri_limit,
         eri_least,
         own: Own { grant },
-    };
-    let plan = common::ran(shared, devices, Probe);
+    }
+}
+
+/// The plan of `mp2.json`'s case `name` on the devices `physical`, one
+/// logical GPU each, the manager at `eri_limit` and the pair phase at
+/// `grant` ([`shared`]), budgeted and run, its staleness guard on the
+/// committed orbitals held.
+fn ran(name: &str, physical: &[i32], eri_limit: Option<u64>, grant: Option<usize>) -> Plan<Run> {
+    let plan = planned(
+        shared(name, eri_limit, grant),
+        physical,
+        Probe,
+        Backing::Real,
+    );
     check_guard(name, plan.output(Probe).roothaan);
     plan
 }
@@ -296,7 +339,7 @@ fn ran(name: &str, devices: usize, eri_limit: Option<u64>, grant: Option<usize>)
 /// E_corr held to PySCF's at [`BAR`].
 fn check(name: &str) {
     let _card = fb_core_gpu::device::hold_the_card();
-    let plan = ran(name, 1, None, None);
+    let plan = ran(name, &[0], None, None);
     let (case, _) = case(name);
     let [os, ss] = plan.output(Probe).energy;
     for (what, got, key) in [
@@ -357,4 +400,203 @@ fn ammonium_with_all_electrons_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxide_with_its_cores_frozen_matches_pyscf() {
     check("co_ccpvtz");
+}
+
+/// E_os, E_ss and E_corr of a plan's run.
+fn energies(plan: &Plan<Run>) -> [f64; 3] {
+    let [os, ss] = plan.output(Probe).energy;
+    [os, ss, os + ss]
+}
+
+/// `found` against `widest`, E_os, E_ss and E_corr at [`PLACEMENT_BAR`].
+fn same(what: &str, found: &[f64; 3], widest: &[f64; 3]) {
+    for (name, i) in [("E_os", 0), ("E_ss", 1), ("E_corr", 2)] {
+        let miss = (found[i] - widest[i]).abs();
+        println!(
+            "{what} {name}: {:.14}, {miss:.1e} from the widest",
+            found[i]
+        );
+        assert!(miss <= PLACEMENT_BAR, "{what} {name}: {miss:e}");
+    }
+}
+
+/// Water's dimensions: `(n_aux, n_act, n_vir)`, every electron active.
+fn water() -> (usize, usize, usize) {
+    let (_, q, _, a, v) = shared(WATER, None, None).counts();
+    (q, a, v)
+}
+
+/// Water's widest run: every row of B resident on gpu0, B_ia resident and
+/// one pair block.
+fn widest() -> [f64; 3] {
+    let plan = ran(WATER, &[0], None, None);
+    let (q, a, _) = water();
+    let rows = plan.output(EriS).manager.resident_rows().to_vec();
+    assert_eq!(rows, [q], "every row of B resident");
+    let phase = plan.bus().shared().phase();
+    assert!(phase.resident() && phase.width() == a, "one block");
+    energies(&plan)
+}
+
+/// The least `[eri] mem_per_gpu` water's plan takes: the manager's own
+/// least at its ring and densities, or the transform's at aux batches of
+/// one row, whichever is larger.
+fn least_eri() -> u64 {
+    let s = shared(WATER, None, None);
+    let (_, _, _, a, v) = s.counts();
+    let transform = EriManager::transform_least(&s.dims, (a, v)).0 as u64;
+    EriManager::least_mem_per_gpu(&s.dims, 1, 2).max(transform)
+}
+
+/// gpu0's resident rows of B under `[eri] mem_per_gpu = limit`, from a dry
+/// budget of water's plan.
+fn resident_at(limit: u64) -> usize {
+    let dry = planned(shared(WATER, Some(limit), None), &[0], Probe, Backing::Dry);
+    dry.output(EriS).manager.resident_rows()[0]
+}
+
+/// The least `[eri] mem_per_gpu` at which gpu0 holds `rows` resident rows
+/// of B or more, by bisection over dry budgets from [`least_eri`].
+fn limit_holding(rows: usize) -> u64 {
+    let least = least_eri();
+    if resident_at(least) >= rows {
+        return least;
+    }
+    let (mut lo, mut hi) = (least, 1u64 << 36);
+    assert!(resident_at(hi) >= rows, "64 GiB holds every row");
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if resident_at(mid) >= rows {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
+/// Water with `[eri] mem_per_gpu = limit`, run: its energies, gpu0's
+/// resident rows of B and the transform's aux batch.
+fn at_eri_limit(limit: u64) -> ([f64; 3], usize, usize) {
+    let plan = ran(WATER, &[0], Some(limit), None);
+    let rows = plan.output(EriS).manager.resident_rows()[0];
+    (energies(&plan), rows, plan.output(Probe).width)
+}
+
+/// The SCF's rows of B resident (the widest run), half resident and
+/// streamed, the last at the least `[eri] mem_per_gpu` the plan takes,
+/// where the transform runs in batches of a few aux rows.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_rows_of_b_resident_half_resident_and_streamed_give_one_energy() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    let widest = widest();
+    let (q, _, _) = water();
+
+    // The least limit the plan takes: no row resident, a few rows a batch.
+    let least = limit_holding(0);
+    let (found, rows, width) = at_eri_limit(least);
+    println!("[eri] mem_per_gpu = {least}: {rows} rows resident, aux batches of {width}");
+    assert_eq!(rows, 0, "every row streamed");
+    assert!(
+        width >= 1 && width < q / 4,
+        "a few aux rows a batch: {width} of {q}"
+    );
+    same("streamed, batches of a few aux rows", &found, &widest);
+
+    let half = limit_holding(q / 2);
+    let (found, rows, width) = at_eri_limit(half);
+    println!("[eri] mem_per_gpu = {half}: {rows} rows resident, aux batches of {width}");
+    assert!(
+        rows >= q / 2 && rows < q,
+        "half the rows resident: {rows} of {q}"
+    );
+    same("half resident", &found, &widest);
+}
+
+/// Pair blocks of two occupied orbitals, with B_ia resident and streamed,
+/// each cut by the pair phase's grant, `[mp2] mem_per_gpu`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pair_blocks_of_two_resident_and_streamed_give_one_energy() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    let widest = widest();
+    let (q, a, v) = water();
+    let block = (2 * v) * (2 * v);
+    // B_ia whole beside a block pair of two; two blocks of two beside it.
+    for (resident, doubles) in [(true, q * a * v + block), (false, 4 * q * v + block)] {
+        let grant = 8 * doubles;
+        let plan = ran(WATER, &[0], None, Some(grant));
+        let phase = plan.bus().shared().phase();
+        let what = if resident { "resident" } else { "streamed" };
+        println!(
+            "[mp2] mem_per_gpu = {grant}: pair blocks of {}, B_ia {what}",
+            phase.width()
+        );
+        assert_eq!((phase.width(), phase.resident()), (2, resident));
+        same(
+            &format!("pair blocks of two, {what}"),
+            &energies(&plan),
+            &widest,
+        );
+    }
+}
+
+/// Water on the devices `physical` with the pair phase at `grant` (`None`
+/// the default): its energies, its pair energies (`i ≥ j`) and the phase's
+/// block width and regime.
+fn pair_phase_on(physical: &[i32], grant: Option<usize>) -> ([f64; 3], Vec<f64>, (usize, bool)) {
+    let plan = ran(WATER, physical, None, grant);
+    let (_, a, _) = water();
+    let phase = plan.bus().shared().phase();
+    (
+        energies(&plan),
+        lower_pairs(&plan.output(Probe).pairs, a),
+        (phase.width(), phase.resident()),
+    )
+}
+
+/// The pair phase dealt over `physical` against the one-GPU run, E_os,
+/// E_ss, E_corr and every pair energy at [`PLACEMENT_BAR`], at three
+/// grants: the default, one block pair, which leaves every GPU past gpu0
+/// no share; and pair blocks of two occupied orbitals with B_ia resident
+/// and streamed, six block pairs of water's five orbitals dealt in turn,
+/// the ragged last block's among them.
+fn against_one_gpu(physical: &[i32]) {
+    let (q, a, v) = water();
+    let block = (2 * v) * (2 * v);
+    let grants = [
+        (None, (a, true)),
+        (Some(8 * (q * a * v + block)), (2, true)),
+        (Some(8 * (4 * q * v + block)), (2, false)),
+    ];
+    for (grant, cut) in grants {
+        let (one, one_pairs, one_cut) = pair_phase_on(&[0], grant);
+        let (many, many_pairs, many_cut) = pair_phase_on(physical, grant);
+        assert_eq!(one_cut, cut, "the phase on one GPU at {grant:?}");
+        assert_eq!(many_cut, cut, "one phase for every GPU on {physical:?}");
+        let what = format!("{physical:?}, pair blocks of {}, resident {}", cut.0, cut.1);
+        same(&what, &many, &one);
+        let off = max_abs_difference(&many_pairs, &one_pairs);
+        println!("{what}: max |pair energy against one GPU| = {off:.1e}");
+        assert!(off <= PLACEMENT_BAR, "{what}: a pair energy off by {off:e}");
+    }
+}
+
+/// The pair phase on two logical GPUs of one card against one GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_logical_gpus_give_one_gpus_pair_energies() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    against_one_gpu(&[0, 0]);
+}
+
+/// Needs two GPUs. The pair phase on devices 0 and 1 against one GPU.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_give_one_gpus_pair_energies() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    let n = fb_core_gpu::device::device_count().unwrap();
+    assert!(n >= 2, "{n} devices");
+    against_one_gpu(&[0, 1]);
 }

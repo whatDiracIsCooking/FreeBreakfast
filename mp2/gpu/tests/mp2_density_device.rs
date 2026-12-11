@@ -94,8 +94,8 @@
 mod common;
 
 use common::{
-    EriS, GPU0, REGENERATE, System, check_guard, committed, guard, lock_eri_and_every_gpu, max_abs,
-    max_abs_difference, reference_case,
+    EriS, GPU0, REGENERATE, System, check_guard, committed, guard, lock_eri_and_every_gpu,
+    lower_pairs, max_abs, max_abs_difference, reference_case,
 };
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
@@ -710,19 +710,6 @@ fn check_density(name: &str, plan: &Plan<Run>) {
         "{name}: E_os {os:e}, E_ss {ss:e}"
     );
     assert!(worst <= ENERGY_BAR, "{name}: a pair energy, {worst:e}");
-}
-
-/// The `i ≥ j` elements of a pair-energy buffer, the ones a phase writes.
-fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
-    let mut out = Vec::new();
-    for spin in [0, a * a] {
-        for j in 0..a {
-            for i in j..a {
-                out.push(pairs[spin + i + a * j]);
-            }
-        }
-    }
-    out
 }
 
 /// Water in cc-pVDZ at the skew geometry, every electron correlated.

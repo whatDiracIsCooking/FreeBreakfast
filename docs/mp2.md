@@ -638,5 +638,5 @@ carried by decision ("The energy").
 |---|---|
 | The frozen-core count by element | `fb-basis`, `basis/src/molecule/atom.rs` |
 | The orbital-block transform of B | `fb-integrals`, `integrals/gpu/src/df_eri/transform.rs`; its device cases `integrals/gpu/tests/transform_device.rs` |
-| The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`); the energy against PySCF's, `mp2/gpu/tests/mp2_device.rs` |
+| The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`); the energy against PySCF's, at every placement and on two GPUs, `mp2/gpu/tests/mp2_device.rs` |
 | The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2/`: `pairs.rs`, `energy.rs`, their shared `mod.rs` and `[mp2]`'s `options.rs`; `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/device/mp2_device.rs`, the host ones `steps/tests/host/mp2_host.rs` |
