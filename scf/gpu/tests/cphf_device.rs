@@ -1,22 +1,42 @@
-//! The CPHF's system on its own (tier 4): one right-hand side on water,
-//! with no `hessian_response` and no SCF in the graph. The orbitals are
-//! the committed ones (`tests/data/cphf_h2o_{c,epsilon}.npy`, the tree's
-//! own converged DF-RHF of `tests/data/h2o.xyz` in cc-pVDZ /
-//! cc-pVDZ-JKFIT, written by `tests/data/cphf_reference.py`), the manager
-//! is built here from `fb-integrals` over the same sets and the metric of
+//! The CPHF's system on its own (tier 4), with no `hessian_response` and
+//! no SCF in the graph. The orbitals are the committed ones, the tree's
+//! own converged DF-RHF, written by `tests/data/orbitals_reference.py`
+//! (one row a case, `orbitals.json`), the manager is built here from
+//! `fb-integrals` over the case's sets and the metric of
 //! `fb-integrals-host`, and a probe step declares its scratch with
-//! [`Cphf::new`] at one column and solves a fixed right-hand side of
-//! norm 1 from zero.
+//! [`Cphf::new`] at the case's columns and solves its right-hand sides
+//! from zero.
 //!
-//! **The bar, by analysis, one run.** The true residual `‖M x − b‖` is
+//! - **One right-hand side on water** (`tests/data/h2o.xyz`, the
+//!   orbitals `cphf_h2o_{c,epsilon}.npy`, in cc-pVDZ / cc-pVDZ-JKFIT,
+//!   `[eri]` at its defaults): a fixed vector of norm 1, at one column.
+//! - **The nuclear coordinates' U^x against PySCF's**, the skew water and
+//!   the skew formaldehyde in cc-pVDZ / cc-pVDZ-JKFIT (no symmetry to
+//!   hide a sign; `tests/data/{h2o,h2co}_skew_ccpvdz.xyz`, fb-steps' run
+//!   directories' geometries and orbitals, unscreened as they ran): every
+//!   coordinate's B^x at the committed orbitals, PySCF's
+//!   (`tests/data/hessian_response_reference.py`,
+//!   `hessian_response_<m>_b.npy`), solved as one block of `3 n_atom`
+//!   columns, and U against PySCF's U at its own converged orbitals
+//!   (`hessian_response_<m>_u.npy`), element by element, each orbital's
+//!   sign aligned to PySCF's (`hessian_response_<m>_c.npy`).
+//!
+//! **The bars, by analysis, one run.** For the vector of norm 1, the
+//! true residual `‖M x − b‖` is
 //! the recurrence's stopping `‖r‖ ≤ TOL` plus its drift and the final
 //! product's rounding, at most `n_vo ε κ ‖b‖` (`fb_recipes::pcg`'s cases'
 //! bound): M's largest eigenvalue is about the largest `ε_a − ε_i`, 25
 //! hartree here (the oxygen 1s to the highest virtual), its smallest about
 //! the smallest, 0.5 or more, so `κ ≤ 100` with room, and the drift is
-//! `95 × 2.2e-16 × 100`, 2e-12 beside the 1e-10 asked for.
+//! `95 × 2.2e-16 × 100`, 2e-12 beside the 1e-10 asked for. For U^x,
+//! within 1e-8 of PySCF's (`hessian_response`'s bar, fb-steps'
+//! `hessian_response_device`): both solves stop at a residual of 1e-10
+//! (PySCF's 1e-12), and an error in U is at most its residual over M's
+//! smallest eigenvalue, about the smallest `ε_a − ε_i` (0.5 to 0.6
+//! hartree here), so 2e-10; the committed orbitals' commutator of 1e-10
+//! against PySCF's moves B, and so U, at first order by about as much.
 //!
-//! **The staleness guard.** Before the solve, one J/K pass at the
+//! **The staleness guard.** Before each case's solve, one J/K pass at the
 //! committed C builds `G = J − K/2` of `D = 2 C_o C_oᵀ`, and with the
 //! host's `H = T + V` and S, `max |F C − S C ε|`, `F = H + G`, is held
 //! under 1e-8, the generator's own check of the arrays: the SCF stopped at
@@ -53,13 +73,13 @@ const TOL: f64 = 1e-10;
 const KAPPA: f64 = 100.0;
 /// The sweeps allowed.
 const MAX_ITERATIONS: usize = 100;
-/// The doubly occupied orbitals of water.
-const NOCC: usize = 5;
 /// The staleness guard's bar on `max |F C − S C ε|`.
 const ROOTHAAN_BAR: f64 = 1e-8;
+/// U^x against PySCF's.
+const U_BAR: f64 = 1e-8;
 /// The command that writes the committed orbitals again.
 const REGENERATE: &str = "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group \
-                          tools python scf/gpu/tests/data/cphf_reference.py";
+                          tools python scf/gpu/tests/data/orbitals_reference.py";
 
 struct Shared {
     basis: BasisSet,
@@ -69,6 +89,13 @@ struct Shared {
     /// The committed C, `n × n` column-major, and ε.
     c: Vec<f64>,
     eps: Vec<f64>,
+    /// The doubly occupied orbitals.
+    nocc: usize,
+    /// The Schwarz screen the orbitals' run had.
+    schwarz: f64,
+    /// The right-hand sides, `k` columns of `n_vir n_occ`.
+    b: Vec<f64>,
+    k: usize,
     /// The host's core Hamiltonian and overlap, `n × n` column-major.
     h: Vec<f64>,
     s: Vec<f64>,
@@ -127,9 +154,17 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        // `[eri]` at its defaults, as the run that wrote the orbitals: the
-        // Schwarz screen at 1e-12, a ring of two.
-        let manager = EriManager::new(&s.dims, 1, 2, None, (1e-12, false, false), (0, 0), budget);
+        // `[eri]` as the run that wrote the orbitals had it: its Schwarz
+        // screen, a ring of two.
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            2,
+            None,
+            (s.schwarz, false, false),
+            (0, 0),
+            budget,
+        );
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
             manager,
@@ -193,7 +228,9 @@ struct Solved {
     staging: Option<PinnedBuf<f64>>,
     /// The guard's `max |F C − S C ε|`.
     roothaan: f64,
-    residual: f64,
+    /// Each column's true residual, and the solutions on the host.
+    residuals: Vec<f64>,
+    u: Vec<f64>,
     sweeps: usize,
     /// The J/K passes the solve made.
     passes: usize,
@@ -204,11 +241,11 @@ struct Solved {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The probe's layouts: the system's at one column, then b's staging.
-fn layouts(n: usize) -> (Layout, Layout, Cphf, Span<f64>) {
+/// The probe's layouts: the system's at `k` columns, then b's staging.
+fn layouts((n, o): (usize, usize), k: usize) -> (Layout, Layout, Cphf, Span<f64>) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let cphf = Cphf::new(&mut device, &mut pinned, (n, NOCC), 1);
-    let staged = pinned.span((n - NOCC) * NOCC);
+    let cphf = Cphf::new(&mut device, &mut pinned, (n, o), k);
+    let staged = pinned.span((n - o) * o * k);
     (device, pinned, cphf, staged)
 }
 
@@ -257,9 +294,9 @@ impl Step<Run> for Probe {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Solved> {
-        let n = s.dims.n_ao;
-        let vo = (n - NOCC) * NOCC;
-        let (device, pinned, _, _) = layouts(n);
+        let (n, o, k) = (s.dims.n_ao, s.nocc, s.k);
+        let vo = (n - o) * o;
+        let (device, pinned, _, _) = layouts((n, o), k);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -267,11 +304,12 @@ impl Step<Run> for Probe {
             c: budget.device(0, n * n),
             d: budget.device(0, n * n),
             g: budget.device(0, n * n),
-            b: budget.device(0, vo),
-            x: budget.device(0, vo),
-            staging: Some(budget.pinned(0, n * n)),
+            b: budget.device(0, vo * k),
+            x: budget.device(0, vo * k),
+            staging: Some(budget.pinned(0, (n * n).max(vo * k))),
             roothaan: f64::NAN,
-            residual: f64::NAN,
+            residuals: vec![f64::NAN; k],
+            u: Vec::new(),
             sweeps: 0,
             passes: 0,
             gaps: (f64::NAN, f64::NAN),
@@ -286,7 +324,7 @@ impl Step<Run> for Probe {
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let (n, o) = (s.dims.n_ao, NOCC);
+        let (n, o, k) = (s.dims.n_ao, s.nocc, s.k);
         let v = n - o;
         let manager = &view.read(EriS).manager;
         out.gaps = (s.eps[o] - s.eps[o - 1], s.eps[n - 1] - s.eps[0]);
@@ -299,44 +337,46 @@ impl Step<Run> for Probe {
             })
             .collect();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging.copy_from_slice(&s.c);
-        staging = held.gpu(0).stream().upload(&mut out.c, staging)?.sync()?;
-        staging.copy_from_slice(&density);
-        staging = held.gpu(0).stream().upload(&mut out.d, staging)?.sync()?;
-        let (j, k) = ([1.0], [-0.5]);
+        staging[..n * n].copy_from_slice(&s.c);
+        staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
+        staging[..n * n].copy_from_slice(&density);
+        staging = (held.gpu(0).stream()).upload(&mut out.d, staging)?.sync()?;
+        let (j_weight, k_weight) = ([1.0], [-0.5]);
         let mut sums = [JkSum {
-            j: &j,
-            k: &k,
+            j: &j_weight,
+            k: &k_weight,
             into: part_mut(&mut out.g, 0, n * n),
         }];
         let d = [Density::Dense(part(&out.d, 0, n * n))];
         manager.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums)?;
         staging = held.gpu(0).stream().download(staging, &out.g)?.sync()?;
-        out.roothaan = roothaan(s, &staging);
-        out.staging = Some(staging);
+        out.roothaan = roothaan(s, &staging[..n * n]);
 
         // The solve.
         let c_o = part(&out.c, 0, n * o);
         let c_v = part(&out.c, n * o, n * v);
-        let (_, _, cphf, staged) = layouts(n);
+        let (_, _, cphf, staged) = layouts((n, o), k);
         let mut staged = scratch.pinned(0, staged);
-        staged.copy_from_slice(&right_hand_side(v * o));
+        staged.copy_from_slice(&s.b);
         let gpu = held.gpu(0);
         drop(gpu.stream().upload(&mut out.b, staged)?);
         let mut system = cphf.carve(scratch, gpu, &s.eps)?;
-        let mut weights = [0.0; 2];
-        OrbitalHessian::weights(&mut weights, 1);
+        let mut weights = vec![0.0; 2 * k * k];
+        OrbitalHessian::weights(&mut weights, k);
         let passes = manager.passes();
         (out.sweeps, _) = system.solve(
             held,
             Self::NAME,
             (manager, &s.dims, &s.basis),
             (c_o, c_v, &weights),
-            (&out.b, &mut part_mut(&mut out.x, 0, v * o)),
+            (&out.b, &mut part_mut(&mut out.x, 0, v * o * k)),
             (TOL, MAX_ITERATIONS, false),
-            std::slice::from_mut(&mut out.residual),
+            &mut out.residuals,
         )?;
         out.passes = manager.passes() - passes;
+        staging = (held.gpu(0).stream()).download(staging, &out.x)?.sync()?;
+        out.u = staging[..v * o * k].to_vec();
+        out.staging = Some(staging);
         Ok(())
     }
     fn load(
@@ -377,10 +417,32 @@ fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
     full
 }
 
-/// The bus over water in cc-pVDZ / cc-pVDZ-JKFIT on GPU 0, with the
+/// `name` under this crate's `tests/data`, of `shape`, or a panic naming
+/// `regenerate`, the command that writes it again.
+fn read(name: &str, shape: &[usize], regenerate: &str) -> Vec<f64> {
+    let path = data(&format!("tests/data/{name}"));
+    let mut out = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_into(&path, shape, &mut out)
+        .unwrap_or_else(|e| panic!("{e}; write it again with {regenerate}"));
+    out
+}
+
+/// A case: the geometry (under this crate's directory), the committed
+/// orbitals' stem, the closed shell's occupied orbitals, the Schwarz
+/// screen their run had, and the right-hand sides, `k` columns, from the
+/// orbitals' count.
+struct Case {
+    xyz: String,
+    stem: String,
+    nocc: usize,
+    schwarz: f64,
+    b: Box<dyn Fn(usize, usize) -> (Vec<f64>, usize)>,
+}
+
+/// The bus over the case in cc-pVDZ / cc-pVDZ-JKFIT on GPU 0, with the
 /// committed orbitals.
-fn bus() -> Arc<Run> {
-    let m = fb_io::xyz::read_xyz(&data("../../tests/data/h2o.xyz"), 0, 1).unwrap();
+fn bus(case: &Case) -> Arc<Run> {
+    let m = fb_io::xyz::read_xyz(&data(&case.xyz), 0, 1).unwrap();
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -399,15 +461,9 @@ fn bus() -> Arc<Run> {
     let v = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
     let h = unpack(n, &t.iter().zip(&v).map(|(t, v)| t + v).collect::<Vec<_>>());
     let s = unpack(n, &fb_integrals_host::s_overlap::overlap(&basis));
-    let read = |name: &str, shape: &[usize]| {
-        let path = data(&format!("tests/data/{name}"));
-        let mut out = vec![0.0; shape.iter().product()];
-        fb_io::npy::read_npy_into(&path, shape, &mut out)
-            .unwrap_or_else(|e| panic!("{e}; write it again with {REGENERATE}"));
-        out
-    };
-    let c = read("cphf_h2o_c.npy", &[n, n]);
-    let eps = read("cphf_h2o_epsilon.npy", &[n]);
+    let c = read(&format!("{}_c.npy", case.stem), &[n, n], REGENERATE);
+    let eps = read(&format!("{}_epsilon.npy", case.stem), &[n], REGENERATE);
+    let (b, k) = (case.b)(n, m.atoms().len());
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, vec![0], false),
@@ -419,6 +475,10 @@ fn bus() -> Arc<Run> {
             metric,
             c,
             eps,
+            nocc: case.nocc,
+            schwarz: case.schwarz,
+            b,
+            k,
             h,
             s,
         },
@@ -440,39 +500,128 @@ fn bus() -> Arc<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
-    fb_recipes::check_library().unwrap();
-    let _card = fb_core_gpu::device::hold_the_card();
-    let mut dag = Dag::new();
-    dag.add(EriS).add(Probe);
-    let plan = dag.build(bus()).unwrap();
-    let executor = Executor::new(2);
-    plan.budget(&executor).unwrap();
-    plan.execute(&executor).expect("the probe's solve runs");
+    let case = Case {
+        xyz: "../../tests/data/h2o.xyz".into(),
+        stem: "cphf_h2o".into(),
+        nocc: 5,
+        // `[eri]` at its defaults.
+        schwarz: 1e-12,
+        b: Box::new(|n, _| (right_hand_side((n - 5) * 5), 1)),
+    };
+    let plan = solved(&case, "water");
     let out = plan.output(Probe);
-    println!(
-        "water: max |F C - S C eps| {:.3e} at the committed orbitals against {ROOTHAAN_BAR:.0e}",
-        out.roothaan
-    );
-    assert!(
-        out.roothaan <= ROOTHAAN_BAR,
-        "the committed orbitals are stale against the tree: max |F C - S C eps| {:e}; write \
-         them again with {REGENERATE}",
-        out.roothaan
-    );
     let n = plan.bus().shared().dims.n_ao;
-    let vo = (n - NOCC) * NOCC;
+    let vo = (n - case.nocc) * case.nocc;
     let bar = TOL + vo as f64 * f64::EPSILON * KAPPA;
     println!(
         "water: {vo} unknowns, gaps {:.3} to {:.3} hartree, {} sweeps, {} J/K passes, true \
          |M x - b| {:.3e} against {bar:.3e}",
-        out.gaps.0, out.gaps.1, out.sweeps, out.passes, out.residual
+        out.gaps.0, out.gaps.1, out.sweeps, out.passes, out.residuals[0]
     );
     assert!(out.gaps.1 / out.gaps.0 <= KAPPA, "the bar's κ holds");
     assert!(out.sweeps >= 1, "a right-hand side of norm 1 takes a sweep");
-    assert!(out.residual <= bar, "true |M x - b| {:e}", out.residual);
+    let residual = out.residuals[0];
+    assert!(residual <= bar, "true |M x - b| {residual:e}");
     assert_eq!(
         out.passes,
         out.sweeps + 1,
         "one J/K pass a sweep, and one for the true residual"
     );
+}
+
+/// The case's plan, built, budgeted and run, its committed orbitals held
+/// to the tree first (the module's guard), `what` naming it.
+fn solved(case: &Case, what: &str) -> fb_core_gpu::flow::Plan<Run> {
+    fb_recipes::check_library().unwrap();
+    let _card = fb_core_gpu::device::hold_the_card();
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus(case)).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).expect("the probe's solve runs");
+    let roothaan = plan.output(Probe).roothaan;
+    println!(
+        "{what}: max |F C - S C eps| {roothaan:.3e} at the committed orbitals against \
+         {ROOTHAAN_BAR:.0e}"
+    );
+    assert!(
+        roothaan <= ROOTHAAN_BAR,
+        "the committed orbitals are stale against the tree: max |F C - S C eps| {roothaan:e}; \
+         write them again with {REGENERATE}"
+    );
+    plan
+}
+
+/// The command that writes the CPHF's references again.
+const RESPONSE: &str = "OMP_NUM_THREADS=6 uv run --frozen --group tools python \
+     scf/gpu/tests/data/hessian_response_reference.py";
+
+/// The skew molecule `m` (`h2o`, `h2co`) of `nocc` occupied orbitals:
+/// every nuclear coordinate's B^x at the committed orbitals solved as one
+/// block, U against PySCF's within [`U_BAR`], each orbital's sign aligned
+/// to PySCF's (the module's second case).
+fn against_pyscf(m: &'static str, nocc: usize) {
+    let case = Case {
+        xyz: format!("tests/data/{m}_skew_ccpvdz.xyz"),
+        stem: format!("{m}_skew_ccpvdz"),
+        nocc,
+        // Unscreened, as the run directory's SCF.
+        schwarz: 0.0,
+        b: Box::new(move |n, n_atom| {
+            let shape = [(n - nocc) * nocc, 3 * n_atom];
+            let b = read(&format!("hessian_response_{m}_b.npy"), &shape, RESPONSE);
+            (b, 3 * n_atom)
+        }),
+    };
+    let plan = solved(&case, m);
+    let out = plan.output(Probe);
+    let s = plan.bus().shared();
+    let (n, o, x) = (s.dims.n_ao, nocc, s.k);
+    let v = n - o;
+    let u_ref = read(
+        &format!("hessian_response_{m}_u.npy"),
+        &[v * o, x],
+        RESPONSE,
+    );
+    let c_ref = read(&format!("hessian_response_{m}_c.npy"), &[n, n], RESPONSE);
+    // Each orbital's sign, against PySCF's.
+    let sign: Vec<f64> = (0..n)
+        .map(|p| {
+            let dot: f64 = (0..n).map(|r| s.c[r + n * p] * c_ref[r + n * p]).sum();
+            dot.signum()
+        })
+        .collect();
+    let mut u_err = 0.0_f64;
+    for col in 0..x {
+        for i in 0..o {
+            for a in 0..v {
+                let at = a + v * i + v * o * col;
+                let aligned = sign[o + a] * sign[i] * out.u[at];
+                u_err = u_err.max((aligned - u_ref[at]).abs());
+            }
+        }
+    }
+    let worst = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
+    println!(
+        "{m}: {x} columns, {} sweeps, {} J/K passes, largest true |M x - b| {worst:.1e}; \
+         |U - U_pyscf| {u_err:.1e}",
+        out.sweeps, out.passes
+    );
+    assert!(u_err <= U_BAR, "{m}: U off by {u_err:e}");
+}
+
+/// The skew water's U^x against PySCF's: nine coordinates, one block.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_cphf_solutions_match_pyscf() {
+    against_pyscf("h2o", 5);
+}
+
+/// The skew formaldehyde's U^x against PySCF's: two heavy atoms, twelve
+/// coordinates, one block.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehydes_cphf_solutions_match_pyscf() {
+    against_pyscf("h2co", 8);
 }

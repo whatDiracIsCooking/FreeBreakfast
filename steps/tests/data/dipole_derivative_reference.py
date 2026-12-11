@@ -135,9 +135,9 @@ KM_PER_MOL = (
 )
 
 
-def load(name: str):
-    """The script `name`.py beside this one, as a module."""
-    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+def load(name: str, directory: Path = HERE):
+    """The script `name`.py in `directory`, beside this one by default, as a module."""
+    spec = importlib.util.spec_from_file_location(name, directory / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -434,7 +434,9 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
 def main() -> None:
     lib.num_threads(1)
     ref = load("molecule")
-    response = load("hessian_response_reference")
+    response = load(
+        "hessian_response_reference", HERE.parents[2] / "scf" / "gpu" / "tests" / "data"
+    )
     lib.krylov = functools.partial(lib.krylov, lindep=response.KRYLOV_LINDEP)
     frequencies = json.loads((HERE / "frequencies.json").read_text())
     entry = next(c for c in frequencies["cases"] if c["name"] == "h2o")

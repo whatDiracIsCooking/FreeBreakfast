@@ -1,9 +1,12 @@
-//! `hessian_response` on a card (tier 4): the CPHF's solutions U^x and the
-//! response part of the DF-RHF Hessian against PySCF's
-//! (`data/hessian_response_reference.py`: `df.hessian.rhf`'s total less
-//! `partial_hess_elec` and `hess_nuc`, its CPHF column by column to 1e-12),
-//! on a skew water and a skew formaldehyde (no symmetry to hide a sign) in
-//! cc-pVDZ / cc-pVDZ-JKFIT. Each runs the chain to the SCF and the step,
+//! `hessian_response` on a card (tier 4): the response part of the DF-RHF
+//! Hessian against PySCF's (`fb-scf`'s
+//! `tests/data/hessian_response_reference.py`: `df.hessian.rhf`'s total
+//! less `partial_hess_elec` and `hess_nuc`, its CPHF column by column to
+//! 1e-12), on a skew water and a skew formaldehyde (no symmetry to hide a
+//! sign) in cc-pVDZ / cc-pVDZ-JKFIT. The CPHF's solutions U^x against
+//! PySCF's are `fb-scf`'s (`scf/gpu/tests/cphf_device.rs`), at the committed
+//! orbitals with no chain; here U is held to them under fp32 early sweeps
+//! alone, the step's own products. Each runs the chain to the SCF and the step,
 //! the SCF loaded from the case's run directory under `tests/data/runs`,
 //! converged to 1e-12 Eh and a commutator of 1e-10 (`common::loaded`), no
 //! Schwarz screen, NaN-filled, under the allocation record
@@ -11,8 +14,8 @@
 //!
 //! **The bars, one run, by analysis.**
 //!
-//! - **U within 1e-8** of PySCF's, element by element, each orbital's sign
-//!   aligned to the reference's: both solves stop at a residual of 1e-10
+//! - **U within 1e-8** of PySCF's under fp32 early sweeps, element by
+//!   element, each orbital's sign aligned to the reference's: both solves stop at a residual of 1e-10
 //!   (`[scf.response] tolerance`, PySCF's 1e-12), and an error in U is at most
 //!   its residual over M's smallest eigenvalue, about the smallest
 //!   `ε_a − ε_i` (0.5 to 0.6 hartree here), so 2e-10; the SCF's commutator
@@ -70,13 +73,14 @@
 //!   first-order response", evaluated here from the stacks, within `n_ao ε`
 //!   of its largest element.
 //!
-//! Not gated (implied by U and H_resp): each column's residual under the
+//! Not gated (implied by H_resp): each column's residual under the
 //! tolerance.
 //!
 //! The CPHF's system is `fb-scf`'s `Cphf` (`scf/gpu/src/cphf.rs`),
-//! which these cases drive through `hessian_response`; its case with no
-//! `hessian_response` in the graph, one right-hand side on water, is
-//! `fb-scf`'s (`scf/gpu/tests/cphf_device.rs`).
+//! which these cases drive through `hessian_response`; its cases with no
+//! `hessian_response` in the graph, one right-hand side on water and these
+//! two molecules' U^x against PySCF's, are `fb-scf`'s
+//! (`scf/gpu/tests/cphf_device.rs`).
 
 #![allow(
     clippy::disallowed_macros,
@@ -93,6 +97,7 @@ use fb_steps::{
     ScfStep,
 };
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// U against PySCF's.
 const U_BAR: f64 = 1e-8;
@@ -106,12 +111,18 @@ const BATCH_BAR: f64 = 1e-10;
 /// `common::TIGHT_CPHF`, the tolerance the case's CPHF stops at.
 const BRILLOUIN_BAR: f64 = 1e-9;
 
-/// The case `name` of `data/hessian_response.json`.
+/// `<file>` of `fb-scf`'s `tests/data`, where the reference lives.
+fn data(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../scf/gpu/tests/data")
+        .join(file)
+}
+
+/// The case `name` of `fb-scf`'s `hessian_response.json`.
 fn case(name: &str) -> Value {
-    let json: Value = serde_json::from_str(
-        &std::fs::read_to_string(common::data("hessian_response.json")).unwrap(),
-    )
-    .unwrap();
+    let json: Value =
+        serde_json::from_str(&std::fs::read_to_string(data("hessian_response.json")).unwrap())
+            .unwrap();
     json["cases"]
         .as_array()
         .unwrap()
@@ -123,7 +134,7 @@ fn case(name: &str) -> Value {
 
 /// The `.npy` the case's `key` names.
 fn array(case: &Value, key: &str) -> Vec<f64> {
-    fb_io::npy::read_npy(&common::data(case[key].as_str().unwrap()))
+    fb_io::npy::read_npy(&data(case[key].as_str().unwrap()))
         .unwrap()
         .data
 }
@@ -207,12 +218,12 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
     plan
 }
 
-/// `case`'s U and H_resp against PySCF's, H_resp's symmetry, and the
-/// passes a one-batch run made; the run.
+/// `case`'s H_resp against PySCF's, its symmetry, and the passes a
+/// one-batch run made; the run.
 fn check(name: &str) -> Found {
     let case = case(name);
     let found = response(&case, None, true);
-    against_pyscf(name, &case, &found);
+    h_against_pyscf(name, &case, &found);
     let n_atom = case["atoms"].as_array().unwrap().len();
     assert_eq!(
         found.atoms, n_atom,
@@ -222,9 +233,8 @@ fn check(name: &str) -> Found {
     found
 }
 
-/// `found`'s U and H_resp against `case`'s, PySCF's, and H_resp's
-/// symmetry.
-fn against_pyscf(name: &str, case: &Value, found: &Found) {
+/// `found`'s U against `case`'s, PySCF's, each orbital's sign aligned.
+fn u_against_pyscf(name: &str, case: &Value, found: &Found) {
     let (n, o) = (
         case["nao"].as_u64().unwrap() as usize,
         case["nocc"].as_u64().unwrap() as usize,
@@ -251,6 +261,13 @@ fn against_pyscf(name: &str, case: &Value, found: &Found) {
             }
         }
     }
+    println!("{name}: |U - U_pyscf| {u_err:.1e}");
+    assert!(u_err <= U_BAR, "{name}: U off by {u_err:e}");
+}
+
+/// `found`'s H_resp against `case`'s, PySCF's, and its symmetry.
+fn h_against_pyscf(name: &str, case: &Value, found: &Found) {
+    let x = 3 * case["atoms"].as_array().unwrap().len();
     let h_ref = array(case, "response");
     let h_err = common::max_abs_difference(&found.h, &h_ref);
     let largest = found.h.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
@@ -259,11 +276,10 @@ fn against_pyscf(name: &str, case: &Value, found: &Found) {
         .map(|(r, c)| (found.h[r * x + c] - found.h[c * x + r]).abs())
         .fold(0.0, f64::max);
     println!(
-        "{name}: {} atoms a batch, {} sweeps, {} J/K passes; |U - U_pyscf| {u_err:.1e}, \
-         |H - H_pyscf| {h_err:.1e} of max {largest:.3}, asymmetry {asymmetry:.1e}",
+        "{name}: {} atoms a batch, {} sweeps, {} J/K passes; |H - H_pyscf| {h_err:.1e} of \
+         max {largest:.3}, asymmetry {asymmetry:.1e}",
         found.atoms, found.sweeps, found.passes
     );
-    assert!(u_err <= U_BAR, "{name}: U off by {u_err:e}");
     assert!(h_err <= H_BAR, "{name}: H_resp off by {h_err:e}");
     assert!(
         asymmetry <= SYMMETRY_BAR * largest,
@@ -518,5 +534,6 @@ fn fp32_early_sweeps(case: &Value, mo_store_product: bool, explicit: bool) {
     );
     assert!(out.fp32_sweeps() >= 1, "the first sweeps are fp32");
     assert!(largest <= BRILLOUIN_BAR, "a true residual of {largest:e}");
-    against_pyscf("h2o with fp32 early sweeps", case, &found);
+    u_against_pyscf("h2o with fp32 early sweeps", case, &found);
+    h_against_pyscf("h2o with fp32 early sweeps", case, &found);
 }
