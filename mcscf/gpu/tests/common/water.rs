@@ -1306,13 +1306,23 @@ pub struct SaPoint<'p, 'a, 't> {
 }
 
 /// The SA solve's gradient tolerance, and its macro iterations. SA3 from
-/// the one-root orbitals is at |g| 1.5e-7 after the default 50 and stalls
-/// between 1e-9 and 3e-9 by 200, the solve's floor here, so the point is
-/// taken at 1e-8: the Lagrangian's multipliers are solved for whatever
-/// g_SA is, and its residual enters a gradient only as g_SA · Z. SA3 at
-/// equal weights stalls near 1e-8 itself (|g| 7.9e-9, 1.0e-8 and 1.3e-8
-/// in three runs, the last at 200), so its test takes 2e-8
-/// ([`Sa::converged_to`]).
+/// the one-root orbitals is at |g| 1.5e-7 after the default 50; the point
+/// is taken at 1e-8: the Lagrangian's multipliers are solved for whatever
+/// g_SA is, and its residual enters a gradient only as g_SA · Z.
+///
+/// The bar against the solve's floor (#3744): the SA solve converges
+/// linearly here, every step at TRAH's micro-iteration cap, |g| falling
+/// by about 0.885 a macro iteration (the equal-weight SA3's, 1.8e-7 at 86
+/// to 1.3e-11 at 164). Its stall near 1e-8 (7.9e-9 to 2.0e-8 at 200,
+/// varying run to run) was no floor: below |g| ~1e-7 the step's model
+/// change is under 1e-13, the energy's change is its noise (ulps of 1.4e-14
+/// at E −76), and the trust radius set from their ratio collapsed from 1
+/// to 3e-6, after which each step was the radius's. `fb_mcscf::solve` now
+/// leaves the radius at a trial the model changes by under 1e-11, and the
+/// equal-weight SA3 went on to 1.0e-11 in 166 macro iterations in a
+/// diagnosis run at a 1e-11 tolerance, so no floor sits above 1e-11. 1e-8
+/// is reached near 115, and 200 leaves 85 iterations, a factor of 3e4 in
+/// |g| at that rate, for a run-to-run spread of where a run stands.
 const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
 
