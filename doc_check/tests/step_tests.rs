@@ -72,7 +72,6 @@ const METHOD_CRATES: [&str; 6] = [
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3661),
     ("chain_device", 3639),
-    ("conventional_device", 3640),
     ("cubic_device", 3631),
     ("df_cubic_device", 3631),
     ("eom_first_order_device", 3607),
@@ -83,7 +82,6 @@ const KEPT: &[(&str, u32)] = &[
     ("eri_device", 3638),
     ("eri_host", 3608),
     ("gradient_device", 3605),
-    ("guess_orbitals_device", 3640),
     ("hessian_device", 3630),
     ("mp2_device", 3651),
     ("mp2_hessian_device", 3634),
@@ -91,7 +89,6 @@ const KEPT: &[(&str, u32)] = &[
     ("one_electron_hessian_device", 3632),
     ("rohf_device", 3641),
     ("rohf_ediis_device", 3641),
-    ("scf_limits_device", 3640),
     ("stability_device", 3641),
     ("steps_device", 3639),
 ];
@@ -110,6 +107,10 @@ const STAYS: &[(&str, &str)] = &[
         "the end-to-end level: every example through the binary",
     ),
     ("runs_device", "the guards of fb-steps' own run directories"),
+    (
+        "scf_limits_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
+    ),
     ("leak_device", "the leak case, a wrapper facility"),
     (
         "recorded_device",
@@ -128,12 +129,20 @@ const STAYS: &[(&str, &str)] = &[
         "a chain test, decided in milestone 3",
     ),
     (
+        "conventional_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
+    ),
+    (
         "cubic_response_device",
         "a chain test, decided in milestone 3",
     ),
     (
         "explicit_orbital_hessian_device",
         "a chain test, decided in milestone 3",
+    ),
+    (
+        "guess_orbitals_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
     (
         "one_electron_gradient_device",
