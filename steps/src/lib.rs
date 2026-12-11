@@ -159,6 +159,7 @@
 //! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
 //! | [`Nevpt2Step`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's reference and correlation energy, its eight class energies and SC's norms or PC's dropped counts, on the host | on gpu0: the strings, the active-space integrals, γ and Γ, the Fock matrices and their scratch, F, R, C_r and the canonicalization's work, R^T F^I R, the MO blocks and their transforms', h2e, the one-electron blocks, dm2, dm3, f3ca, f3ac and `rdm3`'s tile, δ, and the class walk's scratch; pinned, the strings' staging, the half-transform's slab and the host ends of the canonicalization, the transforms and the walk |
+//! | [`Nevpt2NacStep`] | host | none | the QD-NEVPT2 coupling, its pass's numerator and its CSF terms, `n_atom × 3` each, with `[nac] pieces` h_PQ, d^CAS and d^PT2; H_eff's spectrum, the gaps and the three Z-vectors' residuals and products | none |
 //! | [`Nevpt2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | Z, z and z^c, the class energies and the diagnostics on the host; on gpu0 the extra MO adjoint h̄, Λ and X | on gpu0: the strings, two sigmas' tables, the active-space integrals, γ and Γ, the Fock matrices, H's store and H̃'s response, h and B over every orbital, and `fb_mcscf::nevpt2::lagrangian::Spans`' (the builders' arrays and bars, the walk's, the block solve's and the gate's); pinned, their host ends and B's transform slab |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
@@ -279,6 +280,7 @@ pub use steps::mp2::options::{Mp2ResponseTable, Mp2Table};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
+pub use steps::nevpt2::nac::{Nevpt2NacOutput, Nevpt2NacStep};
 pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
 pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
@@ -381,7 +383,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// and each flat property table's target, the run's method's:
 /// `[gradient]` to `gradient` under the SCF, `mp2_gradient` under
 /// MP2, `ccsd_gradient` under CCSD and `casscf_gradient` under the CASSCF, `[nac]` to `casscf_nac` under
-/// the CASSCF alone, `[hessian]` to `hessian`, `mp2_hessian` or `casscf_hessian`, `[multipoles]` to
+/// the CASSCF alone and to `nevpt2_nac` beside `[nevpt2] quasi_degenerate`, `[hessian]` to `hessian`, `mp2_hessian` or `casscf_hessian`, `[multipoles]` to
 /// [`MultipolesStep`] or [`Mp2MultipolesStep`], which reads the MP2
 /// relaxed density, and `[cubic]` to `cubic` under the SCF, by one
 /// `match` until the third milestone's property traits. Every other
@@ -416,11 +418,12 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         }
         return Ok((out, Vec::new()));
     };
-    // NEVPT2's gradient plans no `nevpt2` energy step: its response's
+    // NEVPT2's gradient and QD coupling plan no `nevpt2` energy step: its response's
     // forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
     // `[nevpt2]` is held, the response's options.
-    let nevpt2_gradient =
-        method.name == Nevpt2Step::NAME && config.tables.at(GradientStep::TABLE).is_some();
+    let nevpt2_gradient = method.name == Nevpt2Step::NAME
+        && (config.tables.at(GradientStep::TABLE).is_some()
+            || steps::nevpt2::response::coupling_states(config).is_some());
     let mut out = Vec::new();
     let mut held = Vec::new();
     match nevpt2_gradient {
@@ -472,7 +475,11 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             CcsdStep::NAME => (table == GradientStep::TABLE).then(of::<CcsdGradientStep>),
             CasscfStep::NAME => of_casscf,
             CasciStep::NAME | EomStep::NAME => None,
-            Nevpt2Step::NAME => (table == GradientStep::TABLE).then(of::<CasscfGradientStep>),
+            Nevpt2Step::NAME if table == GradientStep::TABLE => Some(of::<CasscfGradientStep>()),
+            Nevpt2Step::NAME if steps::nevpt2::response::coupling_states(config).is_some() => {
+                (table == CasscfNacStep::TABLE).then(of::<Nevpt2NacStep>)
+            }
+            Nevpt2Step::NAME => None,
             _ => scf,
         };
         let target = target.ok_or_else(|| {

@@ -217,3 +217,79 @@ pub(super) fn backwards<'a>(
     }
     Ok(())
 }
+
+/// D^PT2 at T `t` into `d_pt2`, `n_mo²` (`docs/nevpt2_gradient.md`, "The
+/// coupling"): the QD walk forward over the diagonal pairs alone, whose
+/// first-order kets [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`]
+/// or [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] then take over
+/// every pair, SC's or PC's (`pc`) at the floor 0.
+///
+/// # Errors
+/// The walks'.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as the Lagrangian hands them"
+)]
+pub(super) fn density<H, I>(
+    pc: bool,
+    (gpu, counts, built, t): (&GpuResources, &Counts, &QdBuilt<'_>, &[f64]),
+    (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
+    (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
+    d_pt2: &mut DeviceScratch<'_, f64>,
+) -> fb_core::error_handling::Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    use fb_mcscf::nevpt2::nac::{pc_pt2_transition_density, sc_pt2_transition_density};
+    let (blocks, all) = (built.blocks(), built.pairs());
+    let n = t.len().isqrt();
+    let every: Vec<_> = all.iter().copied().map(Some).collect();
+    let diagonal: Vec<_> = (0..n * n)
+        .map(|at| (at / n == at % n).then_some(all[at]))
+        .collect();
+    if !pc {
+        let kets: Vec<_> = qd::sc_effective_hamiltonian(
+            gpu,
+            counts,
+            &blocks,
+            &diagonal,
+            &[],
+            Batch::Budget,
+            host,
+            scratch,
+        )?
+        .into_iter()
+        .flatten()
+        .collect();
+        return sc_pt2_transition_density(
+            gpu,
+            counts,
+            &blocks,
+            &every,
+            &kets,
+            t,
+            Batch::Budget,
+            host,
+            scratch,
+            d_pt2,
+        );
+    }
+    let kets: Vec<_> = qd::pc_effective_hamiltonian(
+        gpu,
+        counts,
+        &blocks,
+        &diagonal,
+        &[],
+        Batch::Budget,
+        0.0,
+        host,
+        host_info,
+        scratch,
+        info,
+    )?
+    .into_iter()
+    .flatten()
+    .collect();
+    pc_pt2_transition_density(gpu, counts, &every, &kets, t, host, scratch, d_pt2)
+}

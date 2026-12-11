@@ -8,6 +8,7 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::gradient::sum::GradientStep;
 use crate::steps::nevpt2::Nevpt2Step;
 
@@ -22,7 +23,10 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// dynamically weighted gradient. With `quasi_degenerate`, `[gradient]
 /// root` is the QD state K, H_eff's eigenvalues ascending; fewer than two
 /// roots are `[nevpt2]`'s refusal and a K past them `[gradient]`'s.
-/// `frozen_core` is taken.
+/// `frozen_core` is taken. Where it asks for `[nac]` beside `[nevpt2]
+/// quasi_degenerate`: a `frozen_core` other than none, naming the key, since
+/// the coupling is all-electron, and `[casscf] dynamic_weights_beta`, naming
+/// #3336, which builds the dynamically weighted coupling.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {
@@ -44,7 +48,10 @@ impl Table for Nevpt2ResponseTable {
     }
 
     /// The refusals of the table's doc, in its order.
-    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if super::nac::states(config).is_some() {
+            return coupling(config, dims);
+        }
         if !(config.written::<GradientStep>() && config.written::<Nevpt2Step>()) {
             return Ok(());
         }
@@ -85,4 +92,24 @@ impl Table for Nevpt2ResponseTable {
         }
         Ok(())
     }
+}
+
+/// The QD-NEVPT2 coupling's refusals (the table's doc).
+fn coupling(config: &Config, dims: &Dims) -> Result<()> {
+    let at = config.tables.at(CasscfNacStep::TABLE).unwrap_or_default();
+    let frozen = config.options::<Nevpt2Step>().frozen(dims);
+    if frozen > 0 {
+        return Err(Error::config(format!(
+            "{at}: [nac] beside [nevpt2] frozen_core, which freezes {frozen} orbitals: the \
+             QD-NEVPT2 coupling is all-electron; set [nevpt2] frozen_core = false"
+        )));
+    }
+    if let Some(beta) = config.options::<CasscfStep>().dynamic_weights_beta {
+        return Err(Error::config(format!(
+            "{at}: [nac] beside [nevpt2] quasi_degenerate = true over [casscf] \
+             dynamic_weights_beta = {beta}: the dynamically weighted QD-NEVPT2 coupling is not \
+             built yet (#3336)"
+        )));
+    }
+    Ok(())
 }

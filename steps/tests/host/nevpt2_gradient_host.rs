@@ -16,6 +16,12 @@
 //!   dynamic_weights_beta` (#3333), one root, and a `[gradient] root` past
 //!   the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
 //!   `[nevpt2]`, `Unsupported` naming `[molecule] multiplicity` and #3335.
+//! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
+//!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
+//!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
+//!   budgets dry, either contraction and `pieces`; refused, `InvalidConfig`
+//!   naming the key, with `frozen_core` and with `dynamic_weights_beta`
+//!   (#3336), and `[nac] pieces` under `[casscf]` alone.
 
 use crate::common;
 
@@ -110,6 +116,66 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
         }
         for step in ["nevpt2", "casscf_response", "gradient"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
+        }
+    }
+}
+
+/// The QD-NEVPT2 coupling (#3334): `[nac]` beside `[nevpt2]
+/// quasi_degenerate` over water's SA2 plans `nevpt2_response`,
+/// `casscf_df_gradient` and `nevpt2_nac` after `casscf`, and neither
+/// `nevpt2`, `casscf_response` nor `casscf_nac`, and budgets dry, at either
+/// contraction and either `[nac] pieces`.
+#[test]
+fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
+    for (contraction, pieces) in [("sc", false), ("pc", false), ("sc", true), ("pc", true)] {
+        let tables = format!(
+            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
+             contraction = \"{contraction}\"\n[nac]\nstates = [0, 1]\npieces = {pieces}\n"
+        );
+        let run = dry(&tables).unwrap();
+        let steps: Vec<&str> = (run.plan.edges().into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        for step in [
+            "casscf",
+            "nevpt2_response",
+            "casscf_df_gradient",
+            "nevpt2_nac",
+        ] {
+            assert!(steps.contains(&step), "{step}: {steps:?}");
+        }
+        for step in ["nevpt2", "casscf_response", "casscf_nac", "gradient"] {
+            assert!(!steps.contains(&step), "{step}: {steps:?}");
+        }
+    }
+}
+
+/// The coupling's two refusals of #3334, each `InvalidConfig` at setup:
+/// `[nac]` with `[nevpt2] frozen_core`, naming the key (the coupling is
+/// all-electron), and with `[casscf] dynamic_weights_beta`, naming #3336;
+/// and `[nac] pieces` under `[casscf]` alone, naming the key.
+#[test]
+fn a_qd_couplings_refusals_name_their_keys() {
+    let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+    let nac = "[nac]\nstates = [0, 1]\n";
+    for (tables, names) in [
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\nfrozen_core = true\n{nac}"),
+            ["[nac]", "frozen_core"],
+        ),
+        (
+            format!("{sa2}dynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n{nac}"),
+            ["dynamic_weights_beta", "#3336"],
+        ),
+        (
+            format!("{sa2}{nac}pieces = true\n"),
+            ["[nac] pieces", "[nevpt2]"],
+        ),
+    ] {
+        let error = refused(&tables, dry(&tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
         }
     }
 }

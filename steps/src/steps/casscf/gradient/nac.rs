@@ -94,10 +94,53 @@ impl CasscfNacOutput {
     }
 }
 
+/// A derivative pass's numerator into `numerator` (`n_atom × 3`): inside
+/// the host pool `fb-integrals-host`'s kinetic and potential gradients at
+/// the pass's D, the overlap's at its W and `Σ W_PQ d(P|Q)/dR` at its
+/// W_PQ, with its three-center term, `(d, energy_weighted, w_pq,
+/// three_center)` as `casscf_df_gradient` leaves them; the QD-NEVPT2
+/// coupling's `nevpt2_nac` sums each of its passes so.
+pub(crate) fn terms(
+    shared: &Shared,
+    aux: &fb_basis::BasisSet,
+    (d, energy_weighted, w_pq, three_center): (&[f64], &[f64], &[f64], &[f64]),
+    numerator: &mut [f64],
+) {
+    let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
+    let basis = &shared.basis;
+    let (kinetic, potential, overlap, metric) = shared.host_pool().install(|| {
+        (
+            fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, d),
+            fb_integrals_host::v_potential_en_gradient::potential_en_gradient(basis, &charges, d),
+            overlap_gradient(basis, energy_weighted),
+            metric_gradient(aux, w_pq),
+        )
+    });
+    for (i, h) in numerator.iter_mut().enumerate() {
+        *h = kinetic[i] + potential[i] - overlap[i] + three_center[i] + metric[i];
+    }
+}
+
+/// The CSF term ½ G[M] into `csf` (`n_atom × 3`) of a basis-motion matrix
+/// M, `n_ao²`, by the overlap's half derivative inside the host pool: the
+/// CASSCF coupling's at `casscf_df_gradient`'s Dᵀ − D, and the QD-NEVPT2
+/// coupling's at each piece's.
+pub(crate) fn csf_term(shared: &Shared, matrix: &[f64], csf: &mut [f64]) {
+    let half = (shared.host_pool()).install(|| overlap_half_gradient(&shared.basis, matrix));
+    for (csf, g) in csf.iter_mut().zip(&half) {
+        *csf = 0.5 * g;
+    }
+}
+
 /// d_IJ from the numerator `h`, the CSF term `csf` and the gap E_J − E_I
 /// by `(mult_ediff, use_etfs)`, into `total` (`docs/casscf_gradient.md`,
 /// "The coupling", the options' table).
-fn combine(total: &mut [f64], (h, csf): (&[f64], &[f64]), gap: f64, options: (bool, bool)) {
+pub(crate) fn combine(
+    total: &mut [f64],
+    (h, csf): (&[f64], &[f64]),
+    gap: f64,
+    options: (bool, bool),
+) {
     for ((d, h), csf) in total.iter_mut().zip(h).zip(csf) {
         *d = match options {
             (false, false) => h / gap + csf,
@@ -170,10 +213,8 @@ impl Step<MainBus> for CasscfNacStep {
         })
     }
 
-    /// Inside the host pool `fb-integrals-host`'s kinetic and potential
-    /// gradients at D, the overlap's at W, `Σ W_PQ d(P|Q)/dR` and the
-    /// overlap's half derivative at the CSF matrix; then h_IJ, d^CSF and
-    /// the total by the options.
+    /// `terms` at the pass, h_IJ, and `csf_term` at its CSF matrix,
+    /// d^CSF; then the total by the options.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the gap's refusal, `Unsupported`
@@ -191,29 +232,16 @@ impl Step<MainBus> for CasscfNacStep {
         let pass = view.read(CasscfDfGradientStep);
         let response = view.read(CasscfResponseStep);
         let gap = gap(&shared.config, casscf.energies(), out.states)?;
-        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-        let basis = &shared.basis;
         let stage = scope!("one-electron terms");
-        let (kinetic, potential, overlap, metric, half) = shared.host_pool().install(|| {
-            (
-                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, pass.d()),
-                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
-                    basis,
-                    &charges,
-                    pass.d(),
-                ),
-                overlap_gradient(basis, pass.energy_weighted()),
-                metric_gradient(aux, pass.w()),
-                overlap_half_gradient(basis, pass.csf_matrix()),
-            )
-        });
+        let of = (
+            pass.d(),
+            pass.energy_weighted(),
+            pass.w(),
+            pass.three_center(),
+        );
+        terms(shared, aux, of, &mut out.numerator);
+        csf_term(shared, pass.csf_matrix(), &mut out.csf);
         drop(stage);
-        for (i, h) in out.numerator.iter_mut().enumerate() {
-            *h = kinetic[i] + potential[i] - overlap[i] + pass.three_center()[i] + metric[i];
-        }
-        for (csf, g) in out.csf.iter_mut().zip(&half) {
-            *csf = 0.5 * g;
-        }
         combine(&mut out.total, (&out.numerator, &out.csf), gap, out.options);
         let (bra, ket) = out.states;
         out.energies = (casscf.energies()[bra], casscf.energies()[ket]);

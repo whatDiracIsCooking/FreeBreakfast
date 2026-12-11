@@ -6,13 +6,15 @@
 //! response half. This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Nevpt2ResponseStep`]'s page.
 
+mod coupling;
 mod files;
+mod nac;
 pub mod options;
 mod qd;
 mod tenants;
 mod walks;
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -32,11 +34,14 @@ use super::tenants::space;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
+pub(crate) use coupling::Coupling;
 pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
+pub(crate) use nac::states as coupling_states;
 pub use options::Nevpt2ResponseTable;
 use tenants::{functional, layout};
 use walks::walk_back as walk;
@@ -121,22 +126,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
-        let (n, q, a, nc) = (
-            shared.dims.n_ao,
-            shared.dims.eri.n_aux,
-            space.n_act,
-            space.n_core,
-        );
-        let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-        if !(fits(q.checked_mul(n).and_then(|x| x.checked_mul(n)))
-            && fits(a.checked_pow(6))
-            && fits(n.checked_mul(n).and_then(|x| x.checked_mul(a * a))))
-        {
-            return Err(Error::unsupported(format!(
-                "nevpt2_response: {n} orbitals and {q} aux functions over {a} active orbitals \
-                 pass a 32-bit extent"
-            )));
-        }
+        let (d, a, nc) = (&shared.dims, space.n_act, space.n_core);
+        let (n, q) = (d.n_ao, d.eri.n_aux);
         let contraction = shared.options::<Nevpt2Step>().contraction;
         let t = layout(shared, &space, &sets, contraction == Contraction::Pc, |k| {
             shared.syevd_lwork(budget, k)
@@ -148,6 +139,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
         let (r, qd) = qd::budget(shared, budget);
+        let coupling = nac::budget(shared, budget, (r, dim, count));
         Ok(Nevpt2ResponseOutput {
             contraction,
             frozen: functional(shared, &space).frozen,
@@ -161,6 +153,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             dropped: budget.heap(8),
             report: Report::default(),
             qd,
+            coupling,
         })
     }
 
@@ -189,12 +182,13 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let pc = out.contraction == Contraction::Pc;
         let t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
         let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
-        let m = n;
-        let dim = sets.0.count() * sets.1.count();
-        let count = Pairs::new(m, nc, a)?.count();
-        let f = functional(shared, &space);
-        let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-        let eri = view.read(EriStep);
+        let (m, dim) = (n, sets.0.count() * sets.1.count());
+        let (count, f) = (Pairs::new(m, nc, a)?.count(), functional(shared, &space));
+        let (casscf, h, eri) = (
+            view.read(CasscfStep),
+            view.read(CoreHamiltonianStep),
+            view.read(EriStep),
+        );
         let manager = eri.fitted()?;
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
         let (weights, energies) = (casscf.weights(), casscf.energies());
@@ -316,13 +310,16 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (mut h_zo, mut h_zc) = (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
         let integrals = (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m));
         if let Some(k) = out.qd.as_ref().map(|q| q.state) {
+            let mult_ediff = shared.options::<CasscfNacStep>().mult_ediff;
+            let coupling =
+                (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, &into)), mult_ediff));
             qd::solve(
                 out,
                 &mut lagrange,
                 (manager, (&dims.eri, &shared.basis)),
                 held,
                 ((c, h), integrals, (strings, vectors), (weights, energies)),
-                (pc, &counts, k),
+                (pc, &counts, k, coupling),
                 (&mut relaxed, &diagonal[..count], tolerance),
                 (&mut h_bar, &mut lambda, &mut x),
                 (&mut h_zo[..], &mut h_zc[..]),
@@ -355,7 +352,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             )?;
             files::set(out, &got, energies[0], dropped);
         }
-        files::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
+        tenants::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
         drop(solve);
         for line in report(out) {
             log::info!("{line}");

@@ -1,0 +1,171 @@
+//! `nevpt2_response`'s QD coupling's part of the `Output` ([`Coupling`])
+//! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
+//! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
+//! (the pair, `pieces`, R, d^CAS's and d^PT2's Θ and P, the gaps,
+//! `max_zeta` and the three solves' residuals and products), and d^CAS's
+//! then d^PT2's Z (`nevpt2_nac_z_orbital.npy`, `count × 2`), z
+//! (`nevpt2_nac_z_ci.npy`) and basis-motion matrices
+//! (`nevpt2_nac_motion.npy`, `n_ao × n_ao × 2`).
+
+use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
+use serde::{Deserialize, Serialize};
+
+use super::Nevpt2ResponseStep;
+use super::files::{Nevpt2ResponseOutput, RECORD};
+use crate::files::File;
+use crate::registry::Entry;
+
+/// A coupling's part of the answer beside the QD state's [`super::qd::Qd`],
+/// which holds h_PQ's: the mix ρ^PQ, ζ's pair matrix and Θ; with `[nac]
+/// pieces = false` its multipliers, ζ and Θ are the summed functional's,
+/// h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's.
+pub(crate) struct Coupling {
+    /// (P, Q), bra and ket.
+    pub(crate) states: (usize, usize),
+    /// `[nac] pieces`: three derivative passes, else one.
+    pub(crate) pieces: bool,
+    /// R, H_eff's eigenvectors, column k at `k n`.
+    pub(crate) eigenvectors: HeapSlab<f64>,
+    /// d^CAS's then d^PT2's Z over the packed pairs and z every root's,
+    /// on gpu0.
+    pub(crate) z_o: [DeviceBuf<f64>; 2],
+    pub(crate) z_c: [DeviceBuf<f64>; 2],
+    /// d^CAS's then d^PT2's Θ every pair r < s, and the pair coefficients
+    /// P, `n²`, of `fb_mcscf::gradient::Tenants::combination`.
+    pub(crate) theta: [HeapSlab<f64>; 2],
+    pub(crate) pairs: [HeapSlab<f64>; 2],
+    /// d^CAS's then d^PT2's basis-motion matrix, `n_ao²` each, which the
+    /// host step contracts with the overlap's half derivative.
+    pub(crate) motion: HeapSlab<f64>,
+    pub(crate) report: CouplingReport,
+}
+
+/// A coupling's scalars.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct CouplingReport {
+    /// E_Q − E_P, H_eff's eigenvalues.
+    pub(crate) ediff: f64,
+    /// |E_Q − E_P|.
+    pub(crate) heff_gap: f64,
+    /// The smallest gap of two CASSCF roots T^PQ couples.
+    pub(crate) root_gap: f64,
+    /// h_PQ's largest |ζ_sr|.
+    pub(crate) max_zeta: f64,
+    /// h_PQ's, d^CAS's and d^PT2's unreduced residuals and products.
+    pub(crate) residuals: [f64; 3],
+    pub(crate) products: [usize; 3],
+}
+
+/// The coupling's part of `out`, which its files are declared beside.
+///
+/// # Panics
+/// With none: a file list declares them only where the config has one.
+pub(super) fn of(out: &Nevpt2ResponseOutput) -> &Coupling {
+    out.coupling.as_ref().expect("a coupling's files")
+}
+
+/// [`of`], to load into.
+///
+/// # Panics
+/// As [`of`]'s.
+pub(super) fn of_mut(out: &mut Nevpt2ResponseOutput) -> &mut Coupling {
+    out.coupling.as_mut().expect("a coupling's files")
+}
+
+/// A coupling's part of the record.
+#[derive(Serialize, Deserialize)]
+pub(super) struct CouplingRecord {
+    states: [usize; 2],
+    pieces: bool,
+    eigenvectors: Vec<f64>,
+    theta: [Vec<f64>; 2],
+    pairs: [Vec<f64>; 2],
+    #[serde(flatten)]
+    report: CouplingReport,
+}
+
+/// `k`'s part of `nevpt2_response.json`.
+pub(super) fn record(k: &Coupling) -> CouplingRecord {
+    CouplingRecord {
+        states: [k.states.0, k.states.1],
+        pieces: k.pieces,
+        eigenvectors: k.eigenvectors.to_vec(),
+        theta: k.theta.each_ref().map(|t| t.to_vec()),
+        pairs: k.pairs.each_ref().map(|p| p.to_vec()),
+        report: k.report,
+    }
+}
+
+/// The record's coupling part `got` read back into `into`, the config's.
+///
+/// # Errors
+/// `InvalidConfig` naming the step's table and the file where it is
+/// another pair, at another `pieces`, over another count of roots, or
+/// none where the config has one, or the other way round.
+pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>) -> Status {
+    let shape = |states: [usize; 2], pieces: bool, n: usize| (states, pieces, n);
+    let have = (got.as_ref()).map(|g| shape(g.states, g.pieces, g.eigenvectors.len()));
+    let want =
+        (into.as_ref()).map(|k| shape([k.states.0, k.states.1], k.pieces, k.eigenvectors.len()));
+    let lengths = got.as_ref().zip(into.as_ref()).is_none_or(|(g, k)| {
+        (0..2).all(|i| g.theta[i].len() == k.theta[i].len() && g.pairs[i].len() == k.pairs[i].len())
+    });
+    if have != want || !lengths {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}' is the coupling {have:?} (states, pieces, R's length), \
+             not the config's {want:?}",
+            Nevpt2ResponseStep::TABLE
+        )));
+    }
+    if let (Some(g), Some(k)) = (got, into) {
+        k.eigenvectors.copy_from_slice(&g.eigenvectors);
+        for i in 0..2 {
+            k.theta[i].copy_from_slice(&g.theta[i]);
+            k.pairs[i].copy_from_slice(&g.pairs[i]);
+        }
+        k.report = g.report;
+    }
+    Ok(())
+}
+
+/// The coupling's line of the step's report.
+pub(super) fn line(k: &Coupling) -> String {
+    let r = &k.report;
+    format!(
+        "nevpt2_response: the coupling <{}|d{}>, E_Q − E_P {:.6e}, root gap {:.3e}; h_PQ's, \
+         d^CAS's and d^PT2's Z-vectors at {:.3e} in {} products{}",
+        k.states.0,
+        k.states.1,
+        r.ediff,
+        r.root_gap,
+        r.residuals.iter().fold(0.0_f64, |m, x| m.max(*x)),
+        r.products.iter().sum::<usize>(),
+        if k.pieces { ", apart" } else { ", summed" }
+    )
+}
+
+/// The coupling's arrays at `count` packed pairs, CI vectors `dim` long
+/// over the roots and `n` orbitals (`files`' module doc).
+pub(super) fn files((count, dim, n): (usize, usize, usize)) -> [File<Nevpt2ResponseOutput>; 3] {
+    [
+        File::device(
+            "nevpt2_nac_z_orbital.npy",
+            Vec::from([count, 2]),
+            |out| &of(out).z_o[..],
+            |out| &mut of_mut(out).z_o[..],
+        ),
+        File::device(
+            "nevpt2_nac_z_ci.npy",
+            Vec::from([dim, 2]),
+            |out| &of(out).z_c[..],
+            |out| &mut of_mut(out).z_c[..],
+        ),
+        File::host(
+            "nevpt2_nac_motion.npy",
+            Vec::from([n, n, 2]),
+            false,
+            (|out| &of(out).motion, |out| &mut of_mut(out).motion),
+        ),
+    ]
+}

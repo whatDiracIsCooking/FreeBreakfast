@@ -600,6 +600,27 @@ H_eff's K-th eigenvalue. `[casscf] dynamic_weights_beta` beside it is
 refused naming #3333. The layout's QD tenants are laid out only over two
 or more roots, so a one-root run's is the single state's, span for span.
 
+**Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
+`quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
+runs E[W]'s elements forward, H_eff's eigenpairs and the pair
+(`fb_mcscf::nevpt2::nac::pair`), h_PQ's Lagrangian at W^PQ
+(`nac::numerator`), D^PT2 at T^PQ over a second forward walk of the
+diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); its
+`Output` holds h_PQ's (Z, z), extra adjoint, ρ^PQ, ζ and Θ where a state's
+are, and beside them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P
+and basis-motion matrices. With `pieces = false` it adds d^CAS's and
+d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P, so
+`casscf_df_gradient` runs the QD state's one pass unchanged, over h_PQ +
+(E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
+it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
+at each piece's. `nevpt2_nac` sums each pass by `casscf_nac`'s host terms,
+the CSF terms by its half derivative at the basis-motion matrices, and
+the total by its combine, the pass's sum divided by E_Q − E_P (times it
+under `mult_ediff`), so both settings share one formula. Its table is
+`[nevpt2_nac]` (`load`, `write`); the coupling's keys are `[nac]`'s.
+`frozen_core` beside it is refused, as is `[casscf] dynamic_weights_beta`
+naming #3336.
+
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
@@ -733,7 +754,9 @@ coupling, with the peak device memory against each footprint: filled by
 | The QD coupling's d^CAS and d^PT2, and the combination's solve | #3569 |
 | The coupling pieces' antisymmetry through the derivative pass | #3570 |
 | The dynamically weighted gradient through the steps | #3333 |
-| `[nevpt2]` with `[nac]` | #3334 |
+| `[nevpt2]` with `[nac]`: the three solves, the passes, `nevpt2_nac` and `nac.json`, on the H₈ ring | #3334 |
+| `[nevpt2]` with `[nac]`: the config's other refusals, the example and its dry goldens | #3723 |
+| `[nevpt2]` with `[nac]`: H₆ and the weighted skew H₂CO, `mult_ediff` and `use_etfs` | #3724 |
 | Open shells: the gradients | #3335 |
 | The dynamically weighted coupling | #3336 |
 | Open shells: the coupling | #3337 |

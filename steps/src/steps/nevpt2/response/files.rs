@@ -10,18 +10,18 @@
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
+//! Of a coupling, the `coupling` module's.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapSlab, PinnedScratch};
-use fb_core_gpu::device::part;
-use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
+use super::coupling::{self, Coupling, CouplingRecord};
+use super::nac;
 use super::qd::{self, Qd, QdRecord};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::File;
@@ -61,6 +61,8 @@ pub struct Nevpt2ResponseOutput {
     /// Of a QD state, what the pass takes beside the one root's; none at
     /// one root.
     pub(super) qd: Option<Qd>,
+    /// Of a QD coupling, d^CAS's and d^PT2's beside h_PQ's in `qd`.
+    pub(super) coupling: Option<Coupling>,
 }
 
 /// The run's scalars.
@@ -140,6 +142,11 @@ impl Nevpt2ResponseOutput {
         self.qd.as_ref().map(|q| &q.pairs[..])
     }
 
+    /// Of a QD coupling, d^CAS's and d^PT2's part; none otherwise.
+    pub(crate) fn coupling(&self) -> Option<&Coupling> {
+        self.coupling.as_ref()
+    }
+
     /// Of a QD state, Θ every pair r < s; empty at one root.
     pub(crate) fn theta(&self) -> &[f64] {
         self.qd.as_ref().map_or(&[], |q| &q.theta)
@@ -209,6 +216,8 @@ struct Record {
     classes: Vec<ClassRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quasi_degenerate: Option<QdRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coupling: Option<CouplingRecord>,
 }
 
 /// `nevpt2_response.json` from `out`.
@@ -227,6 +236,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         report: out.report,
         classes,
         quasi_degenerate: out.qd.as_ref().map(qd::record),
+        coupling: out.coupling.as_ref().map(coupling::record),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -251,6 +261,7 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
         )));
     }
     qd::read_back(r.quasi_degenerate, out.qd.as_mut())?;
+    coupling::read_back(r.coupling, out.coupling.as_mut())?;
     out.report = r.report;
     for (k, class) in r.classes.iter().enumerate() {
         out.classes[k] = class.energy;
@@ -272,7 +283,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
         let set = |k: usize| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
         set(s.electrons.0) * set(s.electrons.1) * roots
     });
-    Vec::from([
+    let mut files = Vec::from([
         File::record(RECORD, record, set_record),
         File::device(
             "nevpt2_z_orbital.npy",
@@ -310,38 +321,11 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
             false,
             (|out| &out.x, |out| &mut out.x),
         ),
-    ])
-}
-
-/// The Lagrangian's Z and z up into `out` from their host ends, and the
-/// sums' h̄, Λ and X down into it through `end`, each read waited on.
-///
-/// # Errors
-/// A copy's or a read's failure.
-pub(super) fn keep(
-    out: &mut Nevpt2ResponseOutput,
-    held: &mut Held<'_>,
-    adjoint: [&DeviceScratch<'_, f64>; 3],
-    (z_o, z_c, mut end): (
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-    ),
-) -> Status {
-    let on = held.gpu(crate::steps::GPU0).stream();
-    // Dropped: each host end is a tenant of the lease, and what reads
-    // the copy is on the same stream or past the step-end sync.
-    drop(on.upload(&mut out.z_o, z_o)?);
-    drop(on.upload(&mut out.z_c, z_c)?);
-    for (from, to) in adjoint
-        .into_iter()
-        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
-    {
-        let len = to.len();
-        end = turn_read!(on.download(end, &part(from, 0, len))?)?;
-        to.copy_from_slice(&end[..len]);
+    ]);
+    if nac::states(config).is_some() {
+        files.extend(coupling::files((count, dim, m)));
     }
-    Ok(())
+    files
 }
 
 /// `got`, the Lagrangian's answer, into `out`'s class energies and
@@ -371,7 +355,8 @@ pub(super) fn set(
 /// The step's lines.
 pub(super) fn report(out: &Nevpt2ResponseOutput) -> Vec<String> {
     let r = &out.report;
-    let qd = out.qd.as_ref().map(qd::line);
+    let qd = (out.qd.as_ref().map(qd::line)).into_iter();
+    let qd = qd.chain(out.coupling.as_ref().map(coupling::line));
     let lines = [
         format!(
             "nevpt2_response: {:?} E_corr = {:.10} Eh over the CASSCF's {:.10}; the Z-vector at \

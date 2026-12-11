@@ -7,10 +7,11 @@
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
+use fb_core_gpu::budget::Lease;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
@@ -30,7 +31,17 @@ use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
 
-/// QD state `k`'s Lagrangian into `out` (`docs/nevpt2_gradient.md`,
+/// A QD coupling's scratch and lease, its point's space and active-space
+/// integrals, and `[nac] mult_ediff`, which [`solve`] hands to
+/// `nac::solve`.
+pub(super) type Coupling<'s, 'i> = (
+    (super::nac::Spans, &'s Lease<'s>),
+    ((usize, usize), (f64, &'i ActiveSpaceInto<'i>)),
+    bool,
+);
+
+/// QD state `k`'s Lagrangian into `out`; of a QD coupling, `nac::solve`'s
+/// three Z-vectors in its place (`docs/nevpt2_gradient.md`,
 /// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
 /// H_eff's eigenpairs ([`heff`]) and W = u_k u_kᵀ ([`state`]), then
 /// [`Tenants::qd_lagrangian`] at W over the walk [`backwards`], its
@@ -39,7 +50,7 @@ use crate::steps::gradient::sum::GradientStep;
 ///
 /// # Errors
 /// The walks', [`state`]'s (`Numerical` for a state within 1e-8 of
-/// another) and [`Tenants::qd_lagrangian`]'s.
+/// another) and [`Tenants::qd_lagrangian`]'s; of a coupling `nac::solve`'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
@@ -59,7 +70,7 @@ pub(super) fn solve<'a>(
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),
-    (pc, counts, k): (bool, &Counts, usize),
+    (pc, counts, k, coupling): (bool, &Counts, usize, Option<Coupling<'_, '_>>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (
         &mut DeviceScratch<'_, f64>,
@@ -72,6 +83,21 @@ pub(super) fn solve<'a>(
         &mut DeviceScratch<'_, i32>,
     ),
 ) -> Result<()> {
+    if let Some((spans, space, mult_ediff)) = coupling {
+        return super::nac::solve(
+            out,
+            (lagrange, spans),
+            (manager, at),
+            held,
+            ((c, h), integrals, (strings, vectors), (weights, energies)),
+            space,
+            (pc, counts, mult_ediff),
+            (relaxed, diagonal, tolerance),
+            adjoint,
+            (z_o, z_c),
+            (host_info, info),
+        );
+    }
     let elements = lagrange.qd_forward(
         held.gpu(GPU0),
         integrals,
@@ -277,7 +303,8 @@ pub(super) struct QdRecord {
 pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> (usize, Option<Qd>) {
     let r = shared.options::<CasscfStep>().nroots;
     let qd = (r > 1).then(|| Qd {
-        state: shared.options::<GradientStep>().root.unwrap_or(0),
+        state: super::nac::states(&shared.config)
+            .map_or(shared.options::<GradientStep>().root.unwrap_or(0), |s| s.0),
         eigenvalues: budget.heap(r),
         mix: budget.heap(r),
         pairs: budget.heap(r * r),
