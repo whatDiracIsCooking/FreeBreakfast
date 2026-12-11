@@ -333,7 +333,7 @@ impl Step<Run> for ProbeS {
             &s.dims,
             (m, nc, a),
             (dim, &WEIGHTS),
-            1,
+            (1, 1),
         )?;
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());

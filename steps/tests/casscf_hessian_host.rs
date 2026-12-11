@@ -15,8 +15,8 @@
 //!   every root's stacks resident, whose one root's stacks past the host
 //!   cap are refused naming the walk a root at a time.
 //! - A state average of decapentaene's CAS(6,6) walks runs narrower than
-//!   its atoms, `sa_terms`' scratch within `[eri] mem_per_gpu`, and its
-//!   plan's device total within a 10 GB card's cap.
+//!   its atoms, `sa_terms`' scratch in `casscf_hessian_response` alone,
+//!   and its plan's device total within a 10 GB card's cap.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
 //!   state average `casscf_response` too, at distinct weights, at two
@@ -91,7 +91,7 @@ fn dry_of(
         .add(HessianShellStep)
         .add(CasscfDfHessianStep);
     if config.options::<CasscfStep>().nroots > 1 {
-        dag.add(CasscfResponseStep);
+        dag.add(CasscfResponseStep).add(CasscfHessianResponseStep);
     }
     let bus: Arc<MainBus> = MainBus::setup(config, Backing::Dry)?;
     let plan = dag.build(bus)?;
@@ -181,8 +181,10 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
 /// n_aux n_mo²` among it, is within `[eri] mem_per_gpu`, not the
 /// derivative J/K's alone: all-trans decapentaene C₁₀H₁₂ (22 atoms, 200
 /// AOs, 976 aux functions), CAS(6,6) at (0.7, 0.3), whose every-atom run
-/// held 19.2 GiB of it (#3452), walks narrower runs, and the plan's
-/// device total is within the RTX 3080's default cap, 4.86 GiB.
+/// held 19.2 GiB of it (#3452), walks narrower runs. `sa_terms`' w is
+/// laid out in `casscf_hessian_response` alone, which reads it, so the
+/// plan's device total, 5.04e9 bytes with it in `casscf_df_hessian` too
+/// (#3478), is within 4,200 MiB, under the RTX 3080's default cap.
 #[test]
 fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let space = "ncas = 6\nnelecas = 6\nactive = [33, 34, 35, 36, 37, 42]\n";
@@ -198,7 +200,7 @@ fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let device = plan.bus().ledger().device_total(0);
     println!("runs of {atoms} of {n_atom} atoms; gpu0's device total {device} bytes");
     assert!(atoms < n_atom, "runs of {atoms} of {n_atom} atoms");
-    assert!(device <= 4_976 << 20, "gpu0's device total {device} bytes");
+    assert!(device <= 4_200 << 20, "gpu0's device total {device} bytes");
 }
 
 /// Water's CAS(4,4) with `[hessian]`, `[casscf]`'s further keys `casscf`
