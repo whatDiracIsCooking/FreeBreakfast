@@ -46,12 +46,12 @@
 //!
 //! **The combinations of couplings** (`*_combination_is_the_pairs_couplings`,
 //! the same plan with them; [`nac`]'s "A combination of couplings"), each
-//! its pair coefficients ([`nac::pair_coefficients`]), its right-hand side
-//! (the fold [`gradient::Tenants::pair_rdms`], [`fock::build`] and
+//! through [`nac::Tenants::combination`]: its pair coefficients, its
+//! right-hand side (the pairs' transition RDMs folded, [`fock::build`] and
 //! [`nac::transition_gradient`] there, or [`nac::density_gradient`] of a
-//! D^X at T = 0), one Z-vector at 1e-10, the functional
-//! [`gradient::Tenants::combination`] and the basis motion
-//! [`nac::motion_matrix`], against this tree's pairs above:
+//! D^X at T = 0), one Z-vector at 1e-10 by the block solve and the basis
+//! motion; then the functional [`gradient::Tenants::combination`] at its
+//! multipliers, against this tree's pairs above:
 //!
 //! - every ordered pair as T = ½ (e_I e_Jᵀ − e_J e_Iᵀ): the right-hand side
 //!   times E_J − E_I against g^(IJ) to 1e-12 of its largest, the basis
@@ -90,7 +90,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -532,9 +532,8 @@ struct ProbeOutput {
     tables: Option<common::Tables>,
     fock_scratch: DeviceBuf<f64>,
     csf_scratch: DeviceBuf<f64>,
-    /// A caller's D^X, `n_mo²`, and [`nac::density_gradient`]'s scratch.
+    /// A caller's D^X, `n_mo²`.
     d_x: DeviceBuf<f64>,
-    dx_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     roots: DeviceBuf<f64>,
     start: DeviceBuf<f64>,
@@ -557,6 +556,7 @@ struct Layouts {
     ci: CiSolver,
     response: Response,
     zvector: zvector::Spans,
+    nac: nac::Spans,
 }
 
 #[derive(Clone, Copy)]
@@ -873,6 +873,7 @@ impl Step<Run> for Probe {
             (nroots, 1),
         );
         let zvector = zvector::Spans::new(&mut device, &mut pinned, count, nroots);
+        let nac = nac::Spans::new(&mut device, &mut pinned, (n, m, r.n_core, a), (nroots, dim))?;
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -895,9 +896,8 @@ impl Step<Run> for Probe {
             z_o: budget.device(0, count * slots),
             z_c: budget.device(0, dim * nroots * slots),
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
-            csf_scratch: budget.device(0, nac::motion_scratch_len(n, m, a, dim)),
+            csf_scratch: budget.device(0, nac::scratch_len(n, a, dim)),
             d_x: budget.device(0, m * m),
-            dx_scratch: budget.device(0, count),
             store: budget.device(0, store_len(n, m, r.n_core, a)),
             roots: budget.device(0, dim * nroots),
             start: budget.device(0, dim * nroots),
@@ -926,6 +926,7 @@ impl Step<Run> for Probe {
                 ci,
                 response: response_layout,
                 zvector,
+                nac,
             }),
             strings_staging: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
@@ -1066,21 +1067,17 @@ impl Step<Run> for Probe {
             });
         }
 
-        // The combinations' right-hand sides and basis-motion matrices.
-        let mut combinations = Vec::new();
+        // The combinations: T, and D^X on the host, n_mo × n_mo
+        // column-major (the first pair's γ^IJ in the active block, or its
+        // g^(IJ) over its gap in the lower blocks).
+        let mut list: Vec<(Combined, Vec<f64>, Option<Vec<f64>>)> = Vec::new();
         if s.combination {
-            let zero_slot = r.couplings.len();
-            let gpu = held.gpu(0);
-            gpu.stream()
-                .zero(&mut part_mut(&mut out.gradients, zero_slot * count, count))?;
-            let mut list: Vec<(Combined, Vec<f64>)> = (r.couplings.iter().enumerate())
-                .map(|(k, coupling)| {
-                    let mut tm = vec![0.0; nroots * nroots];
-                    tm[coupling.bra + nroots * coupling.ket] = 0.5;
-                    tm[coupling.ket + nroots * coupling.bra] = -0.5;
-                    (Combined::Pair(k), tm)
-                })
-                .collect();
+            for (k, coupling) in r.couplings.iter().enumerate() {
+                let mut tm = vec![0.0; nroots * nroots];
+                tm[coupling.bra + nroots * coupling.ket] = 0.5;
+                tm[coupling.ket + nroots * coupling.bra] = -0.5;
+                list.push((Combined::Pair(k), tm, None));
+            }
             let draws = arbitrary(nroots * nroots, 4);
             let random: Vec<f64> = (0..nroots * nroots)
                 .map(|at| {
@@ -1088,110 +1085,34 @@ impl Step<Run> for Probe {
                     draws[at] - draws[col + nroots * row]
                 })
                 .collect();
-            list.push((Combined::Random, random));
-            list.push((Combined::Active, vec![0.0; nroots * nroots]));
-            list.push((Combined::Lower, vec![0.0; nroots * nroots]));
-            for (which, tm) in list {
-                let slot = combination_slot(r, which);
-                let mut p = vec![0.0; nroots * nroots];
-                nac::pair_coefficients(&tm, &got.energies, &mut p)?;
-                // D^X on the host, n_mo × n_mo column-major: the first
-                // pair's γ^IJ in the active block, or its g^(IJ) over its gap
-                // in the lower blocks.
-                let first = &got.pairs[0];
-                let d_x: Option<Vec<f64>> = match which {
-                    Combined::Pair(_) | Combined::Random => None,
-                    Combined::Active => Some(
-                        (0..m * m)
-                            .map(|at| {
-                                let (x, y) = (at % m, at / m);
-                                let active = |o: usize| (nc..nc + a).contains(&o);
-                                match active(x) && active(y) {
-                                    true => first.trans_1[(x - nc) * a + (y - nc)],
-                                    false => 0.0,
-                                }
-                            })
-                            .collect(),
-                    ),
-                    Combined::Lower => Some(
-                        (0..m * m)
-                            .map(|at| match pairs.position(at % m, at / m) {
-                                Some(k) => first.g[k] / first.gap,
-                                None => 0.0,
-                            })
-                            .collect(),
-                    ),
-                };
-                match &d_x {
-                    // Σ P_rs g^(rs): the fold, the Fock there and g^(IJ)'s
-                    // form.
-                    None => {
-                        lagrange.pair_rdms(
-                            held,
-                            ((&t.sets.0, &t.sets.1), part(&out.roots, 0, block)),
-                            &p,
-                            (
-                                &mut part_mut(&mut out.gamma, 0, a * a),
-                                &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
-                            ),
-                        )?;
-                        staging = out.fock(s, manager, held, true, e_core, staging)?;
-                        nac::transition_gradient(
-                            held.gpu(0),
-                            (m, nc),
-                            &part(&out.pair_matrices[0], 0, m * m),
-                            &part(&out.pair_matrices[3], 0, count),
-                            &mut part_mut(&mut out.gradients, slot * count, count),
-                        )?;
+            list.push((Combined::Random, random, None));
+            let first = &got.pairs[0];
+            let active = (0..m * m)
+                .map(|at| {
+                    let (x, y) = (at % m, at / m);
+                    let active = |o: usize| (nc..nc + a).contains(&o);
+                    match active(x) && active(y) {
+                        true => first.trans_1[(x - nc) * a + (y - nc)],
+                        false => 0.0,
                     }
-                    // T = 0: D^X's alone, beside the zero slot's zeros.
-                    Some(d_x) => {
-                        staging = upload_at(held, d_x, &mut out.d_x, 0, staging)?;
-                        let (zeros, mut rest) = split_at_mut(&mut out.gradients, slot * count);
-                        nac::density_gradient(
-                            held.gpu(0),
-                            (m, nc, a),
-                            &part(&out.d_x, 0, m * m),
-                            &part(&zeros, zero_slot * count, count),
-                            &mut out.dx_scratch,
-                            &mut part_mut(&mut rest, 0, count),
-                        )?;
-                    }
-                }
-                nac::motion_matrix(
-                    held.gpu(0),
-                    (&t.sets.0, &t.sets.1),
-                    (&part(&out.roots, 0, block), &tm),
-                    d_x.as_ref().map(|_| part(&out.d_x, 0, m * m)),
-                    (&part(&out.c, 0, n * m), n, (nc, a)),
-                    &mut out.csf_scratch,
-                    &mut part_mut(&mut out.d, 0, n * n),
-                )?;
-                let (rhs, motion);
-                (rhs, staging) = download_at(held, &out.gradients, (slot * count, count), staging)?;
-                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
-                combinations.push(GotCombination {
-                    which,
-                    t: tm,
-                    p,
-                    rhs,
-                    // D^X in the active block has no rotation rows: zero z.
-                    slot: match which {
-                        Combined::Active => zero_slot,
-                        _ => slot,
-                    },
-                    theta: vec![0.0; nroots * (nroots - 1) / 2],
-                    residual: 0.0,
-                    evaluated: Evaluated::empty(),
-                    motion,
-                });
-            }
+                })
+                .collect();
+            list.push((Combined::Active, vec![0.0; nroots * nroots], Some(active)));
+            let lower = (0..m * m)
+                .map(|at| match pairs.position(at % m, at / m) {
+                    Some(k) => first.g[k] / first.gap,
+                    None => 0.0,
+                })
+                .collect();
+            list.push((Combined::Lower, vec![0.0; nroots * nroots], Some(lower)));
         }
+        let mut combinations = Vec::new();
 
         // H̃ at the averaged RDMs, the weighted RDMs again first; each
         // pair's Z-vector at g^(IJ).
         let mut responding = layouts.response.carve(lease);
         let mut tenants = layouts.zvector.carve(lease);
+        let mut combining = layouts.nac.carve(lease);
         rdm::rdm12(
             held.gpu(0),
             (&t.sets.0, &t.sets.1),
@@ -1261,21 +1182,49 @@ impl Step<Run> for Probe {
                 pair.residual = solved.residual;
                 thetas.push(theta);
             }
-            // Each combination's one Z-vector, at the caller's tolerance.
-            for combined in (combinations.iter_mut()).filter(|c| c.which != Combined::Active) {
-                let slot = combined.slot;
-                let solved = tenants.solve(
+            // Each combination through `nac::Tenants::combination`: its
+            // right-hand side, its one Z-vector at the caller's tolerance
+            // and its basis-motion matrix.
+            for (which, tm, d_x) in list {
+                let slot = combination_slot(r, which);
+                if let Some(d_x) = &d_x {
+                    staging = upload_at(held, d_x, &mut out.d_x, 0, staging)?;
+                }
+                let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
+                let combined = combining.combination(
+                    manager,
+                    (&s.dims, &s.basis),
                     held,
-                    &mut relaxed,
-                    (&part(&out.gradients, slot * count, count), &diagonal),
-                    TOLERANCE,
+                    (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                    (nc, a),
+                    (e_core, &integrals),
+                    (
+                        ((&t.sets.0, &t.sets.1), part(&out.roots, 0, block)),
+                        &got.energies,
+                    ),
+                    (&tm, d_x.as_ref().map(|_| part(&out.d_x, 0, m * m))),
+                    (&mut relaxed, &diagonal, TOLERANCE),
                     (
                         &mut part_mut(&mut out.z_o, slot * count, count),
                         &mut part_mut(&mut out.z_c, slot * block, block),
+                        &mut theta,
                     ),
-                    &mut combined.theta,
+                    &mut part_mut(&mut out.d, 0, n * n),
                 )?;
-                combined.residual = solved.residual;
+                let (rhs, motion);
+                (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
+                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                combinations.push(GotCombination {
+                    which,
+                    t: tm,
+                    p: combined.pairs,
+                    rhs,
+                    slot,
+                    theta,
+                    residual: combined.residual,
+                    evaluated: Evaluated::empty(),
+                    motion,
+                });
             }
         }
         // The zero z, and an arbitrary one.
