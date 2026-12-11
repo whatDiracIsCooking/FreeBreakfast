@@ -277,7 +277,7 @@ accumulators and Wᴷ are summed on the host in GPU order, while the SCF's
 J/K fragments reduce onto gpu0 through NCCL ("The manager's call"). The
 step's three phases are its scopes ("What the landed pass measures",
 below). The three gradients agree within
-6.6e-12 hartree/bohr. `steps/tests/gradient_gpus.rs` holds water's on two
+6.6e-12 hartree/bohr. `steps/tests/device/gradient_gpus.rs` holds water's on two
 devices and on every visible device up to four against one GPU at 1e-11.
 
 ### What the landed pass measures
@@ -293,7 +293,7 @@ host's write of one kernel launch's cells, so its count is the pass's
 kernel launches. Without `sync_stages` a stage's row is its enqueueing
 and the host waits the pass makes anyway; with it each stage runs to the
 device's end, which ends the overlap of a batch's copies with the
-compute before it. `steps/tests/df_gradient_device.rs` holds the rows on
+compute before it. `steps/tests/device/df_gradient_device.rs` holds the rows on
 water. The Hessian's explicit pass runs the same second pass, so
 `df_hessian` has pass two's three rows too.
 
@@ -733,7 +733,7 @@ the occupied pairs by which Γᴷ falls between a pair and a distant aux
 shell. A screen nearer the exact estimate would need Γ's block maxima
 from the device each batch, which this count does not price.
 
-Two cases of `steps/tests/gradient_device.rs` hold the gradient where
+Two cases of `steps/tests/device/gradient_device.rs` hold the gradient where
 `[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
 cc-pVDZ / cc-pVDZ-JKFIT (the PySCF water beside the distorted one, 9.3
 bohr apart) whose default screen, 1e-12, drops 8 shell pairs. Each bar is
@@ -788,10 +788,10 @@ aux shell is refused when `df_gradient` is budgeted, `Unsupported` naming
 the key and its value, so `--budget-only` says so before the SCF runs
 (`EriManager::gradient_fits`). Each refusal, a multiplicity above
 1, an unknown `[gradient]` key and that buffer, has a host case
-(`steps/tests/steps_host.rs`). `examples/gradient.toml` runs
+(`steps/tests/host/steps_host.rs`). `examples/gradient.toml` runs
 it on water, `[scf]` and `[eri]` at their defaults: its test checks the
 files and their sums, not values held to the references, so it needs no
-tighter SCF. The PySCF cases of `steps/tests/gradient_device.rs` set the
+tighter SCF. The PySCF cases of `steps/tests/device/gradient_device.rs` set the
 tight tolerances themselves.
 
 ### Steps
@@ -938,7 +938,7 @@ pass one's, which stream: on water three rows there and ten in pass
 two, many batches of its 116 rows in both; a J/K width of one row leaves
 a buffer that holds no batch of the widest aux shell. The whole gradient is held to the prototype's PySCF references
 at its bars, 1e-8 a term and 1e-9 the sum over atoms
-(`steps/tests/gradient_device.rs`).
+(`steps/tests/device/gradient_device.rs`).
 
 ### What a run writes
 
@@ -949,7 +949,7 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 `rms`), the SCF's final commutator (`residual`), and each term under
 `terms = true` (`terms`, by PySCF's names: `kinetic`, `potential`,
 `overlap`, `coulomb`, `exchange`, `nuclear_repulsion`).
-`steps/tests/examples.rs` runs `examples/gradient.toml` and finds both.
+`steps/tests/device/examples.rs` runs `examples/gradient.toml` and finds both.
 `one_electron_gradient`'s and `df_gradient`'s files are off by default
 ([`step_files.md`](step_files.md), "Files").
 
@@ -960,8 +960,8 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 | `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) |
 | The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP |
 | One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) |
-| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `integrals/gpu/tests/df_gradient_device.rs`, and its two runs through the steps `steps/tests/df_gradient_device.rs` |
-| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient/`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` |
+| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `integrals/gpu/tests/df_gradient_device.rs`, and its two runs through the steps `steps/tests/device/df_gradient_device.rs` |
+| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient/`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/device/one_electron_gradient_device.rs` and `gradient_device.rs` |
 
 The multipole gradient of `experimental/one_electron_gradients`,
 `moments_gradient`, is ported to `fb-integrals-host` as

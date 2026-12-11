@@ -1,4 +1,4 @@
-"""The core-valence DF-RHF energy of `tests/chain_device.rs`: PySCF's
+"""The core-valence DF-RHF energy of `tests/device/chain_device.rs`: PySCF's
 DF-RHF of water (the workspace's `tests/data/h2o.xyz`, the chain's) in
 cc-pCVDZ over cc-pCVDZ-acCD-6-6, both the BSE JSON documents the binary
 compiles in (`data/basis/cc-pCVDZ.json`, whose H is cc-pVDZ's, and

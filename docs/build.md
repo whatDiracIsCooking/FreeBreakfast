@@ -131,8 +131,8 @@ written into the config's `output`, a fresh directory (default
 setup). A step writes its files at its own end, and a later run whose
 `input` is that directory loads them in place of the step's work with
 `load = true` in the step's table (`docs/step_files.md`).
-`steps/tests/write_device.rs` reads the record back and loads the SCF
-through a chain of runs, and `steps/tests/examples.rs` runs every
+`steps/tests/device/write_device.rs` reads the record back and loads the SCF
+through a chain of runs, and `steps/tests/device/examples.rs` runs every
 `examples/` config through the binary, in a copy of `examples/`:
 
 ```bash
@@ -151,11 +151,11 @@ on device 0 with 512 MiB each for the ERI buffer and resident rows of B are `[re
 `scf: the loop by stage` and makes the stage rows of `timing.json` the
 device's time.
 
-`steps/tests/chain_device.rs` holds the chain to the v0.0.2 prototype's recorded DF-RHF
+`steps/tests/device/chain_device.rs` holds the chain to the v0.0.2 prototype's recorded DF-RHF
 energies (water, benzene, ethylene), at forced batches and rings of one, on
 two logical GPUs, on one worker and on eight, through a replay, and water's
 B to PySCF's (`steps/tests/data/b_reference.py`).
-`steps/tests/recorded_device.rs` holds the steps to the old Rust path's
+`steps/tests/device/recorded_device.rs` holds the steps to the old Rust path's
 results, recorded once on an RTX 3080 and committed with their provenance
 (`steps/tests/data/old_path.json`, water's S, H and metric as
 `old_path_h2o_*.npy`), so `fb-steps` names no old-layer crate. Their writer,

@@ -10,7 +10,8 @@
 //!   chain tests by decision are [`STAYS`], each with its reason.
 //!
 //! The reading is `devtools/step_tests.py`'s (`docs/testing.md`, "The move
-//! list"), ported: each `#[test]` case of a top-level file is read with
+//! list"), ported: each `#[test]` case of a file (a top-level one, or a
+//! module of a binary's directory, by its own stem) is read with
 //! every file-local and `common/` helper it calls, by name, and every
 //! `fn` of a probe step of the file's (an `impl … Step<…> for` it holds)
 //! whose type the case names, since the executor calls those.
@@ -783,7 +784,7 @@ fn failures(
     for (stem, how) in &over {
         if !kept.iter().any(|(k, _)| k == stem) {
             out.push(format!(
-                "{TESTS}/{stem}.rs {how}: a step's tests cover the wrapper, one chain run a \
+                "{TESTS}: {stem}.rs {how}: a step's tests cover the wrapper, one chain run a \
                  target, and the numbers are the crate's (docs/testing.md, \"The steps' tests\")"
             ));
         }
@@ -807,24 +808,32 @@ fn failures(
     out
 }
 
-/// The `.rs` files under `dir`, by stem, `common/`'s as `common::<stem>`.
+/// The `.rs` files under `dir`, by stem: a top-level file's, and a
+/// module's of a binary that is a directory (one holding `main.rs`, which
+/// is no file of the rule's), by its own stem, the former file's;
+/// `common/`'s as `common::<stem>`.
 fn read(dir: &Path) -> BTreeMap<String, String> {
     let mut paths = BTreeSet::new();
     files_under(dir, &["rs"], &mut paths);
     paths
         .into_iter()
-        .map(|p| {
+        .filter_map(|p| {
             let stem = p
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_owned();
-            let key = if p.parent() == Some(dir) {
+            let parent = p.parent()?;
+            let binary = parent != dir && parent.join("main.rs").is_file();
+            if binary && stem == "main" {
+                return None;
+            }
+            let key = if parent == dir || binary {
                 stem
             } else {
                 format!("common::{stem}")
             };
-            (key, std::fs::read_to_string(&p).unwrap())
+            Some((key, std::fs::read_to_string(&p).unwrap()))
         })
         .collect()
 }

@@ -358,18 +358,24 @@ def _symbols() -> dict[str, int]:
 
 
 def read_tree(tests: Path) -> dict[str, tuple[str, str, list[Fn]]]:
-    """Every .rs under `tests` (common/ included), keyed by stem."""
+    """Every .rs under `tests` (common/ included), keyed by stem: a
+    module of a binary that is a directory (one holding main.rs, itself
+    no file of the rule's) by its own stem, the former file's."""
     out = {}
     for p in sorted(tests.rglob("*.rs")):
+        binary = p.parent != tests and (p.parent / "main.rs").is_file()
+        if binary and p.stem == "main":
+            continue
         src = p.read_text()
         masked = mask(src)
-        key = p.stem if p.parent == tests else f"common::{p.stem}"
+        key = p.stem if p.parent == tests or binary else f"common::{p.stem}"
         out[key] = (src, masked, functions(src, masked))
     return out
 
 
 def classify(tests: Path) -> list[File]:
-    """Every top-level file of `tests` read against the rule."""
+    """Every file of `tests` (a top-level one, or a module of a binary's
+    directory) read against the rule."""
     tree = read_tree(tests)
     common: dict[str, tuple[str, str, Fn]] = {}
     for key, (src, masked, fns) in tree.items():
@@ -619,7 +625,8 @@ def selected() -> dict[str, set[str]] | None:
 
 
 def gate_seconds(log: Path) -> tuple[dict[str, float], dict[str, float]]:
-    """Each fb-steps test binary's seconds in the gate's log, and the
+    """Each fb-steps test file's seconds in the gate's log (its binary's,
+    or its cases' summed where its binary is a directory), and the
     run's figures: its wall clock (`run`), its build (`build`), the sum of
     every binary's `finished in` (`binaries`) and their count (`count`)."""
     t = _test_py()
@@ -640,6 +647,15 @@ def gate_seconds(log: Path) -> tuple[dict[str, float], dict[str, float]]:
         if inside:
             steps.append(line)
     per = {name.split()[0]: s for name, s in t.cargo_binary_seconds(steps)}
+    # A binary that is a directory holds a module per former file: each
+    # file's seconds are its cases' (`test <file>::<case> ... ok <s>`),
+    # where the log carries case times (--report-time, the nightly's
+    # runner); a push gate's log carries none, and the file has no seconds.
+    for line in steps:
+        m = t.TEST_OUTCOME.match(line)
+        if m and m.group(3) and "::" in m.group(1):
+            stem = m.group(1).split("::", 1)[0]
+            per[stem] = per.get(stem, 0.0) + float(m.group(3))
     figures = {
         "binaries": sum(s for _, s in every),
         "count": float(len(every)),

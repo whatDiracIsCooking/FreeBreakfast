@@ -1132,6 +1132,26 @@ def test_cargo_skips_lists_each_ignored_case_with_its_reason() -> None:
     ]
 
 
+def test_a_folded_binary_names_each_case_by_its_former_file() -> None:
+    # fb-steps' cases, a module per former file in one binary
+    # (docs/testing.md, "Running on a card: the process model"): the
+    # binary is the directory, and each case keeps its file as its module.
+    lines = [
+        "     Running tests/device/main.rs (/t/debug/deps/device-4567abcd)",
+        "test hessian_device::pyscf ... ok <3.500s>",
+        "test hessian_device::fd ... ignored, tier 4: needs a GPU",
+        "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured;"
+        " 0 filtered out; finished in 3.60s",
+    ]
+    assert gates.cargo_skips(lines) == [
+        "device tests/device/main.rs: hessian_device::fd -- tier 4: needs a GPU"
+    ]
+    assert gates.cargo_binary_seconds(lines) == [("device tests/device/main.rs", 3.6)]
+    case = gates.cargo_cases(lines)[0]
+    assert case["name"].endswith("tests/device/main.rs::hessian_device::pyscf")
+    assert case["seconds"] == 3.5
+
+
 def _run(calls: list[str]) -> str:
     """The test run's cargo call: the first `test` call that is no build."""
     return next(c for c in calls if c.startswith("test") and "--no-run" not in c)
