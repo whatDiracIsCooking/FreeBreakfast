@@ -1,0 +1,924 @@
+//! The QD-NEVPT2 PT2 transition density, SC and PC: the port of
+//! `cpp-final:src/nevpt2/nac/pt2_density.cpp`'s
+//! `sc_pt2_transition_density` and `pc_pt2_transition_density`, the C++
+//! nac README's "The PT2 transition density" the spec,
+//! `docs/nevpt2_gradient.md`'s "The coupling" the design and
+//! `docs/nevpt2/nevpt2.tex`'s "The PT2 transition density" the derivation.
+//!
+//! ```text
+//! D^PT2_xy = Σ_MN T_MN ⟨Ψ_M⁽¹⁾|E_xy|N⟩
+//! ```
+//!
+//! E_xy spin summed, Ψ_M⁽¹⁾ state M's first-order wave function, SC's or
+//! PC's, and |N⟩ state N's reference, over all `n_mo` orbitals (core,
+//! active, virtual) and every electron: there is no frozen core. It is the
+//! one quantity d^PT2 adds to the CASSCF coupling, taken by
+//! `fb_mcscf::nac`'s combination as its caller's density D^X.
+//!
+//! **Only antisymmetric T.** T is checked antisymmetric to 1e-12 of its
+//! largest element and taken as `a = ½ (T − Tᵀ)`, so only transitions
+//! M ≠ N enter, and every term that reads no RDM, whose factor is
+//! ⟨M|N⟩ = 0, is dropped, as in the effective Hamiltonians' transition
+//! entries.
+//!
+//! **Three blocks.** E_xy|N⟩ is in the first-order interacting space only
+//! at (x, y) = (t, i), (a, t) and (a, i) (i core, t active, a virtual);
+//! every other element of D is exactly zero. Each block is one class's,
+//! Si's, Sr's and Sir's, where E_xy|N⟩ is the class's one-body function
+//! χ_y^N and Ψ_M⁽¹⁾ a combination of its internal functions φ^M_μ and, for
+//! SC, of χ^M. With the **T-weighted transition RDMs** `ρ^M = Σ_N a_MN
+//! γ^(MN)` (dm1 and dm2, bra M) each block reads only
+//! `⟨φ^M_μ|E_xy|ρ^M⟩ = S₁(ρ^M)[μ, y]`, the class's PC S₁ over ρ^M, and
+//! `⟨χ^M_a|E_xy|ρ^M⟩ = S₁₁(ρ^M)[a, y]`: no dm3, no f3, no 4-RDM.
+//!
+//! | class | block | S₁(ρ) | S₁₁(ρ) |
+//! |---|---|---|---|
+//! | Sr, over r | D[r, u] | `ρ2[r′,p,q,u]` at μ = (p, q, r′) | `ρ1[a, u]` |
+//! | Si, over i | D[u, i] | `dm2_h(ρ)[r,p,q,u]`, `dm2_h[a,b,c,d] = 2 ρ1[a,b] δ_cd − ρ2[a,b,d,c]` | `−ρ1[u, a]` |
+//! | Sir, over (r, i) | D[r, i] | `[2 ρ1[q,p]; −ρ1[q,p]]` at μ = (x, p, q) | 0 |
+//!
+//! **SC.** Ψ_M⁽¹⁾ holds `c_t P_t V|M⟩` per perturber t, `P_t V|M⟩ =
+//! Σ_μ x_tμ φ_μ + Σ_a h1_ta χ_a`, x_t the slab row, h1_t `h1e_v`'s and
+//! `c_t` the ket's [`sc::ClassEnergy::amplitudes`]. So
+//!
+//! ```text
+//! Sr:   D[r, u] = Σ_M c^M_r (Σ_pqs x[r,p,q,s] ρ2^M[s,p,q,u] + Σ_a h1e_v_sr[r,a] ρ1^M[a,u])
+//! Si:   D[u, i] = Σ_M c^M_i (Σ_pqr x[q,p,i,r] dm2_h(ρ^M)[r,p,q,u] − Σ_a h1e_v_si[a,i] ρ1^M[u,a])
+//! Sir:  D[r, i] = Σ_M c^M_ri Σ_pq (2 x1[r,p,i,q] − x2[r,p,q,i]) ρ1^M[q,p]
+//! ```
+//!
+//! On gpu0 every state's bracket `W^M`, one walk of each class's slabs (Sr;
+//! Si; Sir1 and Sir2) a [`Batch`] at a time, the energy's own subscripts
+//! with ρ^M in place of the metric; on the host, as the energy's finish,
+//! `Σ_M c^M ⊙ W^M` (`c` a row's for Sr and Si, an element's for Sir).
+//!
+//! **PC.** Ψ_M⁽¹⁾ holds `−Σ_k g_tk Σ_μ U_M[μ, k] φ_μ` per tuple t, U_M and
+//! g_M the ket's [`pc::ClassEnergy::u`] and [`pc::ClassEnergy::g`], so with
+//! `W^M = S₁(ρ^M)ᵀ U_M`, one einsum on gpu0 a state and class and no slab,
+//! the block's row t is `−Σ_M Σ_k g^M_tk W^M[·, k]`, finished on the host.
+//!
+//! D is assembled on the host from the three blocks and put up whole,
+//! `n_mo × n_mo` column-major, D_xy at `x + n_mo y`: the layout
+//! `fb_mcscf::nac` takes D^X in.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `sc_pt2_transition_density` | [`sc_pt2_transition_density`], over the kets a diagonal [`super::qd::sc_effective_hamiltonian`] call handed back: no effective Hamiltonian is run again |
+//! | `pc_pt2_transition_density` | [`pc_pt2_transition_density`], likewise over [`super::qd::pc_effective_hamiltonian`]'s |
+//! | `pt2_states`, `kPt2AntisymmetryTol` | the private T check, its `InvalidConfig` |
+//! | `weighted_rdms` | the private ρ^M, a state's dm1, dm2 and dm2_h |
+//! | `sc_blocks`, `pc_blocks`, `assemble` | the private walks and the host finish |
+//! | `sc_pt2_transition_density_footprint`, `pc_pt2_transition_density_footprint` | [`sc_scratch`], [`pc_scratch`], the density's own beside the kets' walks |
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+};
+use fb_recipes::einsum::{Block, permute};
+
+use super::adjoint::{put, read};
+use super::integrals::{Counts, MoBlocks, slab};
+use super::intermediates::{einsum, einsum_scratch};
+use super::pc;
+use super::qd::states;
+use super::sc::{self, Batch, Class, EnergyInputs, Plan, fit, slab_dims};
+
+/// How far T may be from antisymmetric, of its largest element: the C++'s
+/// `kPt2AntisymmetryTol`, and `fb_mcscf::nac`'s.
+const ANTISYMMETRY: f64 = 1e-12;
+
+/// The three classes with a block of D, in the module's table's order.
+const CLASSES: [Class; 3] = [Class::Sr, Class::Si, Class::Sir];
+
+/// Sr's and Si's S₁ over their two-index RDM, `S₁[(p, q, r), a]`.
+const S1: &str = "rpqa->pqra";
+
+/// A class's block of D: its rows, the batch axis, and its columns.
+fn block(class: Class, c: &Counts) -> (usize, usize) {
+    match class {
+        Class::Sr => (c.virt, c.act),
+        Class::Si => (c.core, c.act),
+        _ => (c.virt, c.core),
+    }
+}
+
+/// A class's place in [`Class::ALL`], where a ket's classes are.
+fn slot(class: Class) -> usize {
+    Class::ALL.iter().position(|&k| k == class).unwrap_or(0)
+}
+
+/// `a = ½ (T − Tᵀ)`, row-major (`a[M n + N]` the weight of γ^(MN)), from
+/// `t`, T column-major `n × n` (T_MN at `M + n N`) as `fb_mcscf::nac`
+/// takes it; `InvalidConfig` naming `who` for a T not `n × n`, not finite
+/// or not antisymmetric to [`ANTISYMMETRY`] of its largest element.
+fn weights(who: &str, t: &[f64], n: usize) -> Result<Vec<f64>> {
+    if t.len() != n * n || t.iter().any(|x| !x.is_finite()) {
+        return Err(Error::config(format!(
+            "{who}: T is {} finite numbers, a matrix over the {n} states",
+            t.len()
+        )));
+    }
+    let largest = t.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+    for m in 0..n {
+        for k in m..n {
+            let (upper, lower) = (t[m + n * k], t[k + n * m]);
+            if (upper + lower).abs() > ANTISYMMETRY * largest {
+                return Err(Error::config(format!(
+                    "{who}: T is not antisymmetric: T_{m}{k} = {upper:e} and T_{k}{m} = \
+                     {lower:e}, beyond {ANTISYMMETRY:.0e} of its largest {largest:e}"
+                )));
+            }
+        }
+    }
+    Ok((0..n * n)
+        .map(|at| {
+            let (m, k) = (at / n, at % n);
+            if m == k {
+                0.0
+            } else {
+                0.5 * (t[m + n * k] - t[k + n * m])
+            }
+        })
+        .collect())
+}
+
+/// What both densities check before anything is enqueued: n, the
+/// weights, which states are live (some `a_MN ≠ 0`), and the first given
+/// entry, whose `h1e_v_*` and δ every entry shares. `InvalidConfig` naming
+/// `who` for [`states`]' refusals, T's, `kets` not n, or a pair a
+/// weight reads omitted.
+fn check<'p, 'a>(
+    who: &str,
+    pairs: &'p [Option<EnergyInputs<'a>>],
+    kets: usize,
+    t: &[f64],
+) -> Result<(usize, Vec<f64>, Vec<bool>, &'p EnergyInputs<'a>)> {
+    let n = states(who, pairs)?;
+    let a = weights(who, t, n)?;
+    if kets != n {
+        return Err(Error::config(format!(
+            "{who}: {kets} kets are given for {n} states"
+        )));
+    }
+    for (at, &w) in a.iter().enumerate() {
+        if w != 0.0 && pairs[at].is_none() {
+            return Err(Error::config(format!(
+                "{who}: T weighs pair ({}, {}), which is omitted",
+                at / n,
+                at % n
+            )));
+        }
+    }
+    let live = (0..n)
+        .map(|m| a[m * n..(m + 1) * n].iter().any(|&w| w != 0.0))
+        .collect();
+    let first = pairs
+        .iter()
+        .flatten()
+        .next()
+        .ok_or_else(|| Error::config(format!("{who}: every entry is omitted")))?;
+    Ok((n, a, live, first))
+}
+
+/// The doubles of one state's ρ: dm1, dm2 and dm2_h.
+fn rho_len(n: usize) -> usize {
+    n * n + 2 * n.pow(4)
+}
+
+/// The scratch ρ's build takes beside it: dm2_h's two rows.
+fn rho_work(n: usize) -> Result<usize> {
+    let (two, four) = ([n; 2], [n; 4]);
+    Ok(
+        einsum_scratch("ab,cd->abcd", &[&two, &two], &four)?.max(einsum_scratch(
+            "abcd->abdc",
+            &[&four],
+            &four,
+        )?),
+    )
+}
+
+/// State `m`'s ρ into `rho`, [`rho_len`] doubles: `ρ1 = Σ_N a_MN dm1^(MN)`,
+/// `ρ2` likewise of dm2, then `dm2_h(ρ)` over δ `delta`. `work` holds
+/// [`rho_work`]'s. Enqueue-only.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the state, its weights, its pairs, δ and the two regions"
+)]
+#[track_caller]
+fn rho(
+    gpu: &GpuResources,
+    n: usize,
+    m: usize,
+    a: &[f64],
+    pairs: &[Option<EnergyInputs<'_>>],
+    delta: Part<'_, f64>,
+    rho: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let ns = a.len().isqrt();
+    let (two, four) = ([n; 2], [n; 4]);
+    let (mut r1, mut rest) = split_at_mut(rho, n * n);
+    let (mut r2, mut h) = split_at_mut(&mut rest, n.pow(4));
+    gpu.stream().zero(&mut r1)?;
+    gpu.stream().zero(&mut r2)?;
+    gpu.stream().zero(&mut h)?;
+    let (b2, b4) = (Block::whole(&two), Block::whole(&four));
+    for k in 0..ns {
+        let w = a[m * ns + k];
+        let Some(pair) = pairs[m * ns + k].as_ref().filter(|_| w != 0.0) else {
+            continue;
+        };
+        permute(gpu, w, (&pair.dm1, &b2), 1.0, (&mut r1, &b2))?;
+        permute(gpu, w, (&pair.dm2, &b4), 1.0, (&mut r2, &b4))?;
+    }
+    let (r1, r2) = (part(&r1, 0, n * n), part(&r2, 0, n.pow(4)));
+    let ops = [(r1, &two[..]), (delta, &two[..])];
+    einsum(gpu, "ab,cd->abcd", &ops, None, 2.0, (&mut h, &four), work)?;
+    einsum(
+        gpu,
+        "abcd->abdc",
+        &[(r2, &four[..])],
+        None,
+        -1.0,
+        (&mut h, &four),
+        work,
+    )
+}
+
+/// ρ's three parts in `rho` from `at` on.
+fn parts<'r>(rho: &'r impl DeviceSlice<f64>, at: usize, n: usize) -> [Part<'r, f64>; 3] {
+    let n4 = n.pow(4);
+    [
+        part(rho, at, n * n),
+        part(rho, at + n * n, n4),
+        part(rho, at + n * n + n4, n4),
+    ]
+}
+
+/// The three blocks of D, each row-major as [`block`] gives it, on the
+/// host.
+struct Blocks([Vec<f64>; 3]);
+
+impl Blocks {
+    fn new(c: &Counts) -> Blocks {
+        Blocks(CLASSES.map(|class| {
+            let (rows, cols) = block(class, c);
+            std::iter::repeat_n(0.0, rows * cols).collect()
+        }))
+    }
+
+    /// D, `n_mo × n_mo` column-major, put up into `out` through the host
+    /// end.
+    #[track_caller]
+    fn assemble<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        c: &Counts,
+        host: &mut Option<H>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (nc, n, nv) = (c.core, c.act, c.virt);
+        let nmo = nc + n + nv;
+        let [sr, si, sir] = &self.0;
+        let at = |x: usize, y: usize| -> f64 {
+            // (a, t), (t, i), (a, i); zero elsewhere.
+            if x >= nc + n && (nc..nc + n).contains(&y) {
+                sr[(x - nc - n) * n + (y - nc)]
+            } else if (nc..nc + n).contains(&x) && y < nc {
+                si[y * n + (x - nc)]
+            } else if x >= nc + n && y < nc {
+                sir[(x - nc - n) * nc + y]
+            } else {
+                0.0
+            }
+        };
+        let values = (0..nmo * nmo).map(|k| at(k % nmo, k / nmo));
+        put(gpu, host, out, values)
+    }
+}
+
+/// An SC class's walk at a batch of `width` over `ns` states: every
+/// state's W, then its slabs and the larger of their build's scratch and
+/// the contractions'; pinned, every state's W.
+fn sc_plan(class: Class, counts: &Counts, ns: usize, width: usize) -> Result<Plan> {
+    let (rows, cols) = block(class, counts);
+    let n = counts.act;
+    let step = (if width == 0 { rows } else { width.min(rows) }).max(1);
+    let w = ns * rows * cols;
+    let mut work = 0;
+    let mut slabs = 0;
+    for (k, &b) in sc::slabs(class).iter().enumerate() {
+        let dims = slab_dims(b, counts, step);
+        slabs += dims.iter().product::<usize>();
+        work = work.max(b.scratch(counts, step));
+        let (spec, rdm) = sc_term(class, k);
+        let rdm_dims = [n; 4];
+        work = work.max(einsum_scratch(
+            spec,
+            &[&dims, &rdm_dims[..rdm]],
+            &[step, cols],
+        )?);
+    }
+    if let Some((spec, h1e_dims, rdm_dims)) = sc_one_body(class, counts) {
+        work = work.max(einsum_scratch(
+            spec,
+            &[&h1e_dims, &rdm_dims],
+            &[rows, cols],
+        )?);
+    }
+    Ok(Plan {
+        step,
+        device: w + slabs + work,
+        pinned: w,
+    })
+}
+
+/// The string contracting an SC class's slab `k` with ρ into W, and the
+/// rank of the RDM it reads (ρ2 or dm2_h, else ρ1).
+fn sc_term(class: Class, k: usize) -> (&'static str, usize) {
+    match (class, k) {
+        (Class::Sr, _) => ("ipqr,rpqa->ia", 4),
+        (Class::Si, _) => ("qpir,rpqa->ia", 4),
+        (_, 0) => ("rpiq,qp->ri", 2),
+        _ => ("rpqi,qp->ri", 2),
+    }
+}
+
+/// An SC class's one-body term over its whole `h1e_v`: the string, its
+/// extents and ρ1's; Sir has none.
+fn sc_one_body(class: Class, c: &Counts) -> Option<(&'static str, [usize; 2], [usize; 2])> {
+    let n = c.act;
+    match class {
+        Class::Sr => Some(("ip,pa->ia", [c.virt, n], [n, n])),
+        Class::Si => Some(("ai,ua->iu", [n, c.core], [n, n])),
+        _ => None,
+    }
+}
+
+/// Whether a class has a block over these counts.
+fn has(class: Class, c: &Counts) -> bool {
+    let (rows, cols) = block(class, c);
+    rows * cols > 0 && c.act > 0
+}
+
+/// The `(device, pinned)` doubles of scratch [`sc_pt2_transition_density`]
+/// takes over `counts` for `states` states at `batch` ([`Batch::Budget`]'s
+/// least, a batch of one): every state's ρ (dm1, dm2 and dm2_h, `n_act² +
+/// 2 n_act⁴`), then the larger of their build's scratch and the largest
+/// class's walk (every state's W of its block, its slabs at the batch and
+/// their contractions'); pinned, the larger of every state's W of a block
+/// and D, `n_mo²`. Beside it the kets' own walks, the effective
+/// Hamiltonian's, are the caller's.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::nac::sc_scratch;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (whole, pinned) = sc_scratch(&counts, 2, Batch::Width(0)).unwrap();
+/// let (one, _) = sc_scratch(&counts, 2, Batch::Width(1)).unwrap();
+/// assert!(one <= whole);
+/// assert_eq!(sc_scratch(&counts, 2, Batch::Budget).unwrap().0, one);
+/// assert!(pinned >= 9 * 9);
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
+pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize, usize)> {
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => 1,
+    };
+    let n = counts.act;
+    let nmo = counts.core + n + counts.virt;
+    let mut device = rho_work(n)?;
+    let mut pinned = nmo * nmo;
+    for class in CLASSES.into_iter().filter(|&k| has(k, counts)) {
+        let plan = sc_plan(class, counts, states, width)?;
+        device = device.max(plan.device);
+        pinned = pinned.max(plan.pinned);
+    }
+    Ok((states * rho_len(n) + device, pinned))
+}
+
+/// D^PT2 at T `t` over SC's first-order wave functions (the module's
+/// "SC"), into `out`, `n_mo × n_mo` column-major on gpu0 (D_xy at
+/// `x + n_mo y`, core, active, virtual). `pairs` are n × n entries
+/// row-major as [`super::qd::sc_effective_hamiltonian`] takes them,
+/// `pairs[M n + N]` bra M and ket N, every entry sharing the first given
+/// one's `h1e_v_*` and δ; of each pair only dm1 and dm2 are read, and only
+/// where `½ (T_MN − T_NM) ≠ 0`. `kets` are the n states' own
+/// [`sc::ClassEnergies`], a diagonal call's elements, whose Sr, Si and Sir
+/// amplitudes are Ψ_M⁽¹⁾'s. `t` is T, `n × n` column-major (T_MN at
+/// `M + n N`), antisymmetric. Each class walks its slabs `batch` at a
+/// time over the MO blocks `blocks`; `scratch` and `host` hold
+/// [`sc_scratch`]'s doubles. It synchronizes once a read.
+///
+/// ```no_run
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::GpuResources;
+/// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mcscf::nevpt2::nac::sc_pt2_transition_density;
+/// use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+///
+/// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
+/// fn two_states(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     blocks: &MoBlocks<DeviceBuf<f64>>,
+///     pairs: [Option<EnergyInputs<'_>>; 4],
+///     kets: [ClassEnergies; 2],
+///     host: &mut Option<PinnedBuf<f64>>,
+///     scratch: &mut DeviceBuf<f64>,
+///     d: &mut DeviceBuf<f64>,
+/// ) -> fb_core::error_handling::Status {
+///     let t = [0.0, -0.5, 0.5, 0.0];
+///     sc_pt2_transition_density(
+///         gpu, counts, blocks, &pairs, &kets, &t, Batch::Budget, host, scratch, d,
+///     )
+/// }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for pairs not n × n for
+/// any n ≥ 1 or not sharing the first given entry's integrals, `kets` not
+/// the n states', T not `n × n`, not finite or not antisymmetric within
+/// 1e-12 of its largest element, a pair T weighs omitted, a ket's Sr, Si
+/// or Sir amplitudes not its class's perturbers, or `scratch` or `host`
+/// under [`sc_scratch`]'s; a slab's, a contraction's or a copy's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(out.len(), (counts.core + counts.act + counts.virt).pow(2)),
+    "D is n_mo × n_mo"
+)]
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.dm1.len() == n * n
+            && p.dm2.len() == n.pow(4)
+            && p.delta.len() == n * n
+            && p.h1e_v_sr.len() == counts.virt * n
+            && p.h1e_v_si.len() == n * counts.core
+    }),
+    "every given entry's dm1 and δ are n_act², its dm2 n_act⁴ and its h1e_v_sr and h1e_v_si \
+     n_virt n_act and n_act n_core"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the blocks, the pairs and kets, T, the batch, the two tenants and the result"
+)]
+#[track_caller]
+pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[sc::ClassEnergies],
+    t: &[f64],
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let who = "nevpt2::sc_pt2_transition_density";
+    let (ns, a, live, first) = check(who, pairs, kets.len(), t)?;
+    let n = counts.act;
+    for class in CLASSES.into_iter().filter(|&k| has(k, counts)) {
+        let (rows, cols) = block(class, counts);
+        let want = if class == Class::Sir {
+            rows * cols
+        } else {
+            rows
+        };
+        for (m, ket) in kets.iter().enumerate() {
+            let got = ket.classes[slot(class)].amplitudes.len();
+            if live[m] && got != want {
+                return Err(Error::config(format!(
+                    "{who}: state {m}'s {class:?} ket has {got} amplitudes, and the class \
+                     {want} perturbers"
+                )));
+            }
+        }
+    }
+    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let rhos = ns * rho_len(n);
+    let (need, pinned) = sc_scratch(counts, ns, batch)?;
+    if scratch.len() < rhos + rho_work(n)? || host_len < pinned {
+        return Err(Error::config(format!(
+            "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
+             {pinned} it takes",
+            scratch.len()
+        )));
+    }
+    let (mut held, mut region) = split_at_mut(scratch, rhos);
+    for m in (0..ns).filter(|&m| live[m]) {
+        let mut one = part_mut(&mut held, m * rho_len(n), rho_len(n));
+        rho(gpu, n, m, &a, pairs, first.delta, &mut one, &mut region)?;
+    }
+    let held = part(&held, 0, rhos);
+    let mut d = Blocks::new(counts);
+    for (b, class) in CLASSES.into_iter().enumerate() {
+        if !has(class, counts) {
+            continue;
+        }
+        let room = (region.len(), host_len);
+        let width = match batch {
+            Batch::Width(w) => w,
+            Batch::Budget => fit(class, counts, room, |w| sc_plan(class, counts, ns, w))?,
+        };
+        let plan = sc_plan(class, counts, ns, width)?;
+        if room.0 < plan.device {
+            return Err(Error::config(format!(
+                "{who}: {class:?}'s walk takes {} doubles of scratch beside ρ, and {} are left",
+                plan.device, room.0
+            )));
+        }
+        let rho_of = |m: usize| parts(&held, m * rho_len(n), n);
+        sc_walk(
+            gpu,
+            class,
+            counts,
+            blocks,
+            first,
+            (ns, &live),
+            &rho_of,
+            plan.step,
+            &mut region,
+        )?;
+        let (rows, cols) = block(class, counts);
+        let len = rows * cols;
+        let acc = &mut d.0[b];
+        let w = read(gpu, host, &part(&region, 0, ns * len))?;
+        // Σ_M c^M ⊙ W^M: c a row's for Sr and Si, an element's for Sir.
+        for m in (0..ns).filter(|&m| live[m]) {
+            let c = &kets[m].classes[slot(class)].amplitudes;
+            let wm = &w[m * len..(m + 1) * len];
+            for (k, (to, &x)) in acc.iter_mut().zip(wm).enumerate() {
+                let at = if class == Class::Sir { k } else { k / cols };
+                *to += c[at] * x;
+            }
+        }
+    }
+    d.assemble(gpu, counts, host, out)
+}
+
+/// `n_mo`.
+fn n_mo(c: &Counts) -> usize {
+    c.core + c.act + c.virt
+}
+
+/// An SC class's every live state's W into the head of `region`, `ns`
+/// blocks: the one-body term over the whole `h1e_v`, then the class's
+/// slabs `step` rows at a time against ρ. Enqueue-only.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, its blocks, the shared entry, the states and the region"
+)]
+#[track_caller]
+fn sc_walk<'s>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    first: &EnergyInputs<'_>,
+    (ns, live): (usize, &[bool]),
+    rho_of: &impl Fn(usize) -> [Part<'s, f64>; 3],
+    step: usize,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let n = counts.act;
+    let (rows, cols) = block(class, counts);
+    let len = rows * cols;
+    let (mut w, mut rest) = split_at_mut(region, ns * len);
+    gpu.stream().zero(&mut w)?;
+    let lens: Vec<usize> = sc::slabs(class)
+        .iter()
+        .map(|&b| slab_dims(b, counts, step).iter().product())
+        .collect();
+    let (mut x, mut rest) = split_at_mut(&mut rest, lens[0]);
+    let (mut y, mut work) = split_at_mut(&mut rest, lens.get(1).copied().unwrap_or(0));
+    if let Some((spec, h1e_dims, rdm_dims)) = sc_one_body(class, counts) {
+        let (h1e, alpha) = if class == Class::Sr {
+            (first.h1e_v_sr, 1.0)
+        } else {
+            (first.h1e_v_si, -1.0)
+        };
+        for m in (0..ns).filter(|&m| live[m]) {
+            let ops = [(h1e, &h1e_dims[..]), (rho_of(m)[0], &rdm_dims[..])];
+            let mut to = part_mut(&mut w, m * len, len);
+            einsum(
+                gpu,
+                spec,
+                &ops,
+                None,
+                alpha,
+                (&mut to, &[rows, cols]),
+                &mut work,
+            )?;
+        }
+    }
+    let four = [n; 4];
+    let mut b0 = 0;
+    while b0 < rows {
+        let b1 = (b0 + step).min(rows);
+        let nb = b1 - b0;
+        let dims: Vec<[usize; 4]> = sc::slabs(class)
+            .iter()
+            .map(|&b| slab_dims(b, counts, nb))
+            .collect();
+        for (k, (&b, buf)) in sc::slabs(class).iter().zip([&mut x, &mut y]).enumerate() {
+            let mut to = part_mut(buf, 0, dims[k].iter().product());
+            slab(gpu, counts, blocks, b, b0..b1, &mut to, &mut work)?;
+        }
+        let built = [
+            part(&x, 0, dims[0].iter().product()),
+            part(&y, 0, dims.get(1).map_or(0, |d| d.iter().product())),
+        ];
+        for m in (0..ns).filter(|&m| live[m]) {
+            let [r1, r2, h] = rho_of(m);
+            let mut to = part_mut(&mut w, m * len + b0 * cols, nb * cols);
+            for (k, slab_dims) in dims.iter().enumerate() {
+                let (spec, rank) = sc_term(class, k);
+                let rdm = match (class, rank) {
+                    (Class::Si, _) => (h, &four[..]),
+                    (_, 4) => (r2, &four[..]),
+                    _ => (r1, &four[..2]),
+                };
+                let alpha = match (class, k) {
+                    (Class::Sir, 0) => 2.0,
+                    (Class::Sir, _) => -1.0,
+                    _ => 1.0,
+                };
+                let ops = [(built[k], &slab_dims[..]), rdm];
+                einsum(
+                    gpu,
+                    spec,
+                    &ops,
+                    None,
+                    alpha,
+                    (&mut to, &[nb, cols]),
+                    &mut work,
+                )?;
+            }
+        }
+        b0 = b1;
+    }
+    Ok(())
+}
+
+/// A PC class's basis size `d`, its S₁'s columns and its tuples, from
+/// `pc`'s tables.
+fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
+    let (d, extent) = pc::sizes(class, c);
+    let (rows, cols) = block(class, c);
+    let tuples = if class == Class::Sir {
+        rows * cols
+    } else {
+        extent
+    };
+    (d, pc::n1(class, c.act), tuples)
+}
+
+/// The scratch one PC class's term takes beside ρ at `m` kept modes:
+/// S₁, U, W and their einsums'.
+fn pc_class_len(class: Class, c: &Counts, m: usize) -> Result<usize> {
+    let n = c.act;
+    let (d, n1, _) = pc_shape(class, c);
+    let four = [n; 4];
+    let work = if class == Class::Sir {
+        einsum_scratch("kd,d->k", &[&[m, d], &[d]], &[m])?
+    } else {
+        einsum_scratch(S1, &[&four], &four)?.max(einsum_scratch(
+            "pqra,kpqr->ak",
+            &[&four, &[m, n, n, n]],
+            &[n, m],
+        )?)
+    };
+    Ok(d * n1 + d * m + n1 * m + work)
+}
+
+/// The `(device, pinned)` doubles of scratch [`pc_pt2_transition_density`]
+/// takes over `counts`: one state's ρ (dm1, dm2 and dm2_h, `n_act² +
+/// 2 n_act⁴`), then the larger of its build's scratch and the largest
+/// class's term at every mode kept (S₁, U `d × d`, W and their einsums');
+/// pinned, the larger of U and D, `n_mo²`. The states are taken one at a
+/// time. Beside it the kets' own walks, the effective Hamiltonian's, are
+/// the caller's.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::nac::pc_scratch;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (device, pinned) = pc_scratch(&counts).unwrap();
+/// // Sr's U is (n_act³)² at every mode kept.
+/// assert!(device >= 27 * 27 && pinned >= 27 * 27);
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
+pub fn pc_scratch(counts: &Counts) -> Result<(usize, usize)> {
+    let n = counts.act;
+    let mut device = rho_work(n)?;
+    let mut pinned = n_mo(counts).pow(2);
+    for class in CLASSES.into_iter().filter(|&k| has(k, counts)) {
+        let (d, n1, _) = pc_shape(class, counts);
+        device = device.max(pc_class_len(class, counts, d)?);
+        pinned = pinned.max(d * d).max(n1 * d);
+    }
+    Ok((rho_len(n) + device, pinned))
+}
+
+/// D^PT2 at T `t` over PC's first-order wave functions (the module's
+/// "PC"), into `out`, as [`sc_pt2_transition_density`] writes it. `pairs`
+/// and `t` are as it takes them; `kets` are the n states' own
+/// [`pc::ClassEnergies`], a diagonal
+/// [`super::qd::pc_effective_hamiltonian`] call's elements, whose Sr, Si
+/// and Sir U and amplitudes are Ψ_M⁽¹⁾'s. No slab is built. `scratch` and
+/// `host` hold [`pc_scratch`]'s doubles. It synchronizes once a read.
+///
+/// ```no_run
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::GpuResources;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::nac::pc_pt2_transition_density;
+/// use fb_mcscf::nevpt2::pc::ClassEnergies;
+/// use fb_mcscf::nevpt2::sc::EnergyInputs;
+///
+/// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
+/// fn two_states(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     pairs: [Option<EnergyInputs<'_>>; 4],
+///     kets: [ClassEnergies; 2],
+///     host: &mut Option<PinnedBuf<f64>>,
+///     scratch: &mut DeviceBuf<f64>,
+///     d: &mut DeviceBuf<f64>,
+/// ) -> fb_core::error_handling::Status {
+///     let t = [0.0, -0.5, 0.5, 0.0];
+///     pc_pt2_transition_density(gpu, counts, &pairs, &kets, &t, host, scratch, d)
+/// }
+/// ```
+///
+/// # Errors
+/// [`sc_pt2_transition_density`]'s `InvalidConfig` for the pairs, the
+/// kets and T, before anything is enqueued; `InvalidConfig` for a ket's
+/// Sr, Si or Sir U not its class's basis by some kept modes or its
+/// amplitudes not its tuples by them, or `scratch` or `host` under what
+/// the kets' kept modes take; a contraction's or a copy's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(out.len(), (counts.core + counts.act + counts.virt).pow(2)),
+    "D is n_mo × n_mo"
+)]
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.dm1.len() == n * n && p.dm2.len() == n.pow(4) && p.delta.len() == n * n
+    }),
+    "every given entry's dm1 and δ are n_act² and its dm2 n_act⁴"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the pairs and kets, T, the two tenants and the result"
+)]
+#[track_caller]
+pub fn pc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
+    t: &[f64],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let who = "nevpt2::pc_pt2_transition_density";
+    let (ns, a, live, first) = check(who, pairs, kets.len(), t)?;
+    let n = counts.act;
+    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let mut device = rho_work(n)?;
+    let mut pinned = n_mo(counts).pow(2);
+    // Each live state's kept modes a class, checked against its tuples.
+    let mut modes = Vec::new();
+    for class in CLASSES.into_iter().filter(|&k| has(k, counts)) {
+        let (d, n1, tuples) = pc_shape(class, counts);
+        for (m, ket) in kets.iter().enumerate().filter(|&(m, _)| live[m]) {
+            let c = &ket.classes[slot(class)];
+            let k = c.u.len() / d.max(1);
+            if c.u.len() != d * k || c.g.len() != tuples * k || k > d {
+                return Err(Error::config(format!(
+                    "{who}: state {m}'s {class:?} ket's U holds {} doubles and its amplitudes {}, \
+                     not a basis of {d} by some kept modes and {tuples} tuples by them",
+                    c.u.len(),
+                    c.g.len()
+                )));
+            }
+            device = device.max(pc_class_len(class, counts, k)?);
+            pinned = pinned.max(d * k).max(n1 * k);
+            modes.push((class, m, k));
+        }
+    }
+    if scratch.len() < rho_len(n) + device || host_len < pinned {
+        return Err(Error::config(format!(
+            "{who}: its scratch is {} doubles and its host end {host_len}, under the {} and \
+             {pinned} its kets take",
+            scratch.len(),
+            rho_len(n) + device
+        )));
+    }
+    let (mut one, mut region) = split_at_mut(scratch, rho_len(n));
+    let mut d = Blocks::new(counts);
+    for m in (0..ns).filter(|&m| live[m]) {
+        rho(gpu, n, m, &a, pairs, first.delta, &mut one, &mut region)?;
+        let rho_m = parts(&one, 0, n);
+        for &(class, _, k) in modes.iter().filter(|&&(_, s, k)| s == m && k > 0) {
+            let b = CLASSES.iter().position(|&c| c == class).unwrap_or(0);
+            let ket = &kets[m].classes[slot(class)];
+            pc_term(gpu, class, counts, rho_m, ket, k, host, &mut region)?;
+            let (_, n1, _) = pc_shape(class, counts);
+            let acc = &mut d.0[b];
+            let w = read(gpu, host, &part(&region, 0, n1 * k))?;
+            // block[t, y] −= Σ_k g[t, k] W[y, k]; Sir's y is its one column.
+            for (at, to) in acc.iter_mut().enumerate() {
+                let (t, y) = (at / n1, at % n1);
+                let g = &ket.g[t * k..(t + 1) * k];
+                let wy = &w[y * k..(y + 1) * k];
+                *to -= g.iter().zip(wy).map(|(g, w)| g * w).sum::<f64>();
+            }
+        }
+    }
+    d.assemble(gpu, counts, host, out)
+}
+
+/// One state's W = S₁(ρ)ᵀ U of a PC class at `m` kept modes into the head
+/// of `region`, `n1 × m` row-major: S₁ from ρ's parts, the ket's U put up
+/// through the host end.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, ρ, the ket and its modes, the host end and the region"
+)]
+#[track_caller]
+fn pc_term<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    [r1, r2, h]: [Part<'_, f64>; 3],
+    ket: &pc::ClassEnergy,
+    m: usize,
+    host: &mut Option<H>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let n = counts.act;
+    let (d, n1, _) = pc_shape(class, counts);
+    let four = [n; 4];
+    let (mut w, mut rest) = split_at_mut(region, n1 * m);
+    let (mut s1, mut rest) = split_at_mut(&mut rest, d * n1);
+    let (mut u, mut work) = split_at_mut(&mut rest, d * m);
+    gpu.stream().zero(&mut w)?;
+    // U, d × m column-major: row-major [m, d].
+    put(gpu, host, &mut u, ket.u.iter().copied())?;
+    let u = part(&u, 0, d * m);
+    if class == Class::Sir {
+        // S₁ = [2 ρ1[q,p]; −ρ1[q,p]], d × 1, as pc's Sir regroups it.
+        let dm1_t = Block::whole(&[n, n]).permuted(&[1, 0]);
+        for (x, alpha) in [(0, 2.0), (1, -1.0)] {
+            let to = Block::of(&[2 * n, n], &[x * n, 0], &[n, n]);
+            permute(gpu, alpha, (&r1, &dm1_t), 0.0, (&mut s1, &to))?;
+        }
+        let ops = [(u, &[m, d][..]), (part(&s1, 0, d), &[d][..])];
+        einsum(gpu, "kd,d->k", &ops, None, 1.0, (&mut w, &[m]), &mut work)?;
+    } else {
+        gpu.stream().zero(&mut s1)?;
+        let from = if class == Class::Sr { r2 } else { h };
+        einsum(
+            gpu,
+            S1,
+            &[(from, &four[..])],
+            None,
+            1.0,
+            (&mut s1, &four),
+            &mut work,
+        )?;
+        let ops = [(part(&s1, 0, d * n1), &four[..]), (u, &[m, n, n, n][..])];
+        einsum(
+            gpu,
+            "pqra,kpqr->ak",
+            &ops,
+            None,
+            1.0,
+            (&mut w, &[n, m]),
+            &mut work,
+        )?;
+    }
+    Ok(())
+}

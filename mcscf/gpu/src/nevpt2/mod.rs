@@ -50,6 +50,10 @@
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
 //!   the gradient.
+//! - **The PT2 transition density** ([`nac`]): D^PT2 = Σ T_MN
+//!   ⟨Ψ⁽¹⁾_M|E_xy|N⟩ over an antisymmetric T, SC's and PC's, from the QD
+//!   walk's kets and the T-weighted transition dm1 and dm2, for the
+//!   coupling.
 //! - **The single-state Lagrangian** ([`lagrangian`]): E_corr's and Φ's
 //!   adjoints summed field by field, the Z-vector's right-hand sides and
 //!   its block solve on the caller's H̃, for the gradient.
@@ -62,6 +66,7 @@ pub mod adjoint;
 pub mod integrals;
 pub mod intermediates;
 pub mod lagrangian;
+pub mod nac;
 pub mod pc;
 pub mod pc_adjoint;
 pub mod qd;
