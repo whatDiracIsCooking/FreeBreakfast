@@ -1,6 +1,8 @@
 //! EOM-CCSD's phases over the converged amplitudes' (`docs/eom_ccsd.md`,
-//! "The phases"), each a walk of tasks dealt over every GPU as the
-//! amplitudes' phases are, over the contraction of `fb_recipes::einsum`.
+//! "The phases"), over the contraction of `fb_recipes::einsum`: the right
+//! phase ([`right`]) a walk of tasks dealt over every GPU as the
+//! amplitudes' phases are, and the transition densities ([`transition`])
+//! amplitude-sized contractions on gpu0 alone.
 
 #![forbid(unsafe_code)]
 
