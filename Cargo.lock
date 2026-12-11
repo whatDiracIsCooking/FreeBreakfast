@@ -258,6 +258,7 @@ name = "fb-cc"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-basis",
  "fb-core",
  "fb-core-gpu",
  "fb-io",

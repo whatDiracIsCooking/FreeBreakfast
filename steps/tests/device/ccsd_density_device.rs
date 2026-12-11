@@ -1,7 +1,9 @@
 //! `ccsd_density` on a card (tier 4, `docs/ccsd_gradient.md`, "The
 //! bars"): the DF-CCSD gradient's unrelaxed densities of water in cc-pVDZ
-//! over cc-pVDZ-JKFIT, with every electron and with its core frozen, and
-//! of the ammonium cation, each from its committed SCF run directory
+//! over cc-pVDZ-JKFIT with every electron, the chain's one run (the
+//! frozen-core water's and the ammonium cation's cases are `fb-cc`'s
+//! `tests/density_device.rs`, over the densities themselves, #3678), and
+//! the two-GPU and round-trip cases, each from its committed SCF run directory
 //! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10,
 //! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda` at its default `tolerance`,
@@ -160,20 +162,6 @@ fn check(name: &str, dir: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_all_electrons_matches_pyscfs_density() {
     check("h2o_ccpvdz", "h2o_ccpvdz");
-}
-
-/// Water in cc-pVDZ, oxygen's 1s frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_with_its_core_frozen_matches_pyscfs_density() {
-    check("h2o_ccpvdz_fc", "h2o_ccpvdz");
-}
-
-/// The ammonium cation in cc-pVDZ, every electron correlated.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_ammonium_cation_matches_pyscfs_density() {
-    check("nh4_ccpvdz", "nh4_ccpvdz");
 }
 
 /// Two logical GPUs of one card against the plain run, water with its core

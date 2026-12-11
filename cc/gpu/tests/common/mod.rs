@@ -13,7 +13,9 @@
 //! committed MO store, orbital energies and E_scf (`ccsd_store`, the same
 //! generator's rows), and `ccsd`, the iteration over one; the Λ
 //! iteration's (`tests/lambda_device.rs`, #3677): `ccsd_core`, a row's
-//! core Hamiltonian and orbitals, and a case of `ccsd_gradient.json`.
+//! core Hamiltonian and orbitals, `lambda`, the iteration over them, and a
+//! case of `ccsd_gradient.json`; and the densities' (#3678): a row's
+//! nuclear repulsion.
 
 #![allow(
     dead_code,
@@ -25,9 +27,10 @@ use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
 use fb_cc::ccsd::iteration::{self, Context, Converged, Cut, Work, carve, carve_gpu0, tenants};
+use fb_cc::ccsd::lambda;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger};
+use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
 use serde_json::Value;
 
 /// The `ccsd` step's default DIIS ring (`[ccsd] diis_space`), which the
@@ -223,6 +226,123 @@ pub fn ccsd_core(row: &str) -> (Vec<f64>, Vec<f64>) {
             .data
     };
     (read("core_hamiltonian"), read("orbitals"))
+}
+
+/// The CCSD row `row`'s nuclear repulsion, of its committed geometry
+/// (`ccsd_mo_store.json`'s `xyz` and `charge`), as the tree's reader and
+/// `fb_basis` form it.
+pub fn ccsd_nuclear_repulsion(row: &str) -> f64 {
+    let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&text).unwrap();
+    let entry = &manifest["rows"][row];
+    let path = data().join(entry["xyz"].as_str().expect("a file name"));
+    let charge = i32::try_from(entry["charge"].as_i64().unwrap()).unwrap();
+    let molecule = fb_io::xyz::read_xyz(&path, charge, 1).unwrap();
+    fb_basis::molecule::nuclear_repulsion_energy(&molecule)
+}
+
+/// `values` on logical GPU `k` through `stream`, synced.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test's upload, read back before it returns: the harness waits, not a step's body"
+)]
+pub fn upload(budget: &Budget<'_>, k: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+    let mut buf = budget.device::<f64>(k, values.len());
+    let mut staged = budget.pinned::<f64>(k, values.len());
+    staged.copy_from_slice(values);
+    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
+    buf
+}
+
+/// What the CCSD and Λ iterations converge to: the multipliers, the
+/// amplitudes and the CCSD correlation energy.
+pub struct Multipliers {
+    /// λ1, `n_act × n_vir`.
+    pub l1: Vec<f64>,
+    /// λ2, `n_act × n_act × n_vir × n_vir`.
+    pub l2: Vec<f64>,
+    /// t1.
+    pub t1: Vec<f64>,
+    /// t2.
+    pub t2: Vec<f64>,
+    /// The CCSD correlation energy.
+    pub correlation: f64,
+}
+
+/// What the CCSD and Λ iterations converge to over the CCSD row `row` at
+/// `ccsd.json`'s case `case`'s dimensions: [`ccsd`] for t, then
+/// `fb_cc::ccsd::lambda::iterate` on GPU 0 of card 0 at the
+/// `ccsd_lambda` step's widest default cut, its default `tolerance`,
+/// 1e-9, and [`SPACE`] pairs, from the row's core Hamiltonian and orbitals
+/// ([`ccsd_core`]) (`tests/lambda_device.rs`, and the densities' inputs in
+/// `tests/density_device.rs`).
+pub fn lambda(row: &str, case: &Value) -> Multipliers {
+    let (ended, _, (t1, t2)) = ccsd(row, case, 100);
+    let correlation = ended.expect("the CCSD iteration converges").correlation;
+    let (store, eps, _) = ccsd_store(row);
+    let (core_h, c_mo) = ccsd_core(row);
+    let n = |key: &str| case[key].as_u64().unwrap() as usize;
+    let (f, o, v, q) = (n("frozen"), n("nocc"), n("nvir"), n("naux"));
+    let cut = Cut::extents(q, (f, o, v)).expect("within 32 bits");
+    let phases = lambda::phases(&cut, lambda::wide(&cut)).unwrap();
+    let t = lambda::layout_of(&cut, &phases, SPACE);
+
+    let devices = vec![0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let budget = ledger.budget("ccsd_lambda");
+    let guard = GpuResources::new(0, 0);
+    let mut gpu = guard.lock().unwrap();
+    let (core_h, c_mo) = (
+        upload(&budget, 0, gpu.stream(), &core_h),
+        upload(&budget, 0, gpu.stream(), &c_mo),
+    );
+    let mut work = lambda::Work::budget(lambda::Work::lens(&cut, &phases), &budget);
+    budget.scratch(0, Kind::Device, t.device.bytes());
+    budget.scratch(0, Kind::Pinned, t.pinned.bytes());
+    ledger.finish(&["ccsd_lambda"], &[vec![]]).unwrap();
+    let lease = ledger.lease("ccsd_lambda");
+    let mut on = [lambda::gpu_of(
+        &lease,
+        0,
+        lambda::layout_of(&cut, &phases, SPACE),
+    )];
+    let mut zero = lambda::gpu0_of(&lease, t);
+    let ring = ForkStream::new(0);
+    let ctx = lambda::Context {
+        cut,
+        phases,
+        eps: &eps,
+        store: [&store[0], &store[1], &store[2]],
+    };
+    let (mut l1, mut l2) = (vec![0.0; o * v], vec![0.0; cut.l2()]);
+    let ended = lambda::iterate(
+        &ctx,
+        (&mut [&mut *gpu], &[&ring]),
+        (&mut on, &mut zero),
+        &mut work,
+        (&t1, &t2),
+        (&core_h, &c_mo),
+        (&mut l1, &mut l2),
+        &lambda::Options {
+            tolerance: 1e-9,
+            max_iterations: 100,
+            diis_space: SPACE,
+        },
+    )
+    .expect("the Λ iteration converges");
+    println!(
+        "{row}: {} Λ iterations; {:?}",
+        ended.iterations,
+        (ended.update, ended.update_norm)
+    );
+    Multipliers {
+        l1,
+        l2,
+        t1,
+        t2,
+        correlation,
+    }
 }
 
 /// The case `name` of `ccsd_gradient.json`, PySCF's DF-CCSD gradient,

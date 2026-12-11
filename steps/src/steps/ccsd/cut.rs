@@ -8,11 +8,6 @@
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::flow::Step;
 
-#[allow(
-    unused_imports,
-    reason = "the density cut's doc link names it here until #3678 moves it"
-)]
-pub(crate) use fb_cc::ccsd::iteration::DENSITY_BATCH;
 pub(crate) use fb_cc::ccsd::iteration::{Cut, Phases, tenants};
 
 use super::CcsdStep;

@@ -35,3 +35,6 @@ fb-mp2.workspace = true
 fb-io.workspace = true
 # `tests/data/eom_ccsd_terms.json`, the dense script's arrays and sums.
 serde_json.workspace = true
+# The nuclear repulsion of a committed geometry, the densities' energy
+# identity (`tests/common`, `tests/density_device.rs`).
+fb-basis.workspace = true

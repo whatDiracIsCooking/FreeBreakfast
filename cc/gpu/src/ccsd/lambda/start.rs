@@ -11,22 +11,18 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
-use wwr_sys::wwr_blas_operation;
 
 use super::cut::{Gpu0, OnGpu, Work, phi_len};
 use super::turn::{Context, GPU0};
 use crate::ccsd::dress::Dressed;
-use crate::ccsd::iteration::{fill_fock, home, up_at};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+use crate::ccsd::iteration::{fill_fock, h_mo, home, up_at};
 
 impl Context<'_> {
     /// `h = Cᵀ H C` on gpu0 from the core Hamiltonian `core_h` and the
     /// orbitals `c_mo`, each `n_mo × n_mo` column-major on gpu0, read into
     /// `work.h`, `n_mo × n_mo` and symmetric, so row-major as the density
     /// phase takes it.
-    pub(super) fn h_mo(
+    pub(super) fn h_mo_into(
         &self,
         gpu: &GpuResources,
         (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
@@ -34,43 +30,15 @@ impl Context<'_> {
         work: &mut Work,
     ) -> Status {
         let c = &self.cut;
-        // In range: the cut holds n_mo² to i32.
-        let n = (c.f + c.o + c.v) as i32;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            n,
-            n,
-            n,
-            1.0,
-            core_h,
-            n,
-            c_mo,
-            n,
-            0.0,
-            &mut zero.hc,
-            n,
+        let staging = home(&mut zero.h_h)?;
+        let back = h_mo(
+            gpu,
+            (core_h, c_mo),
+            (&mut zero.hc, &mut zero.h),
+            staging,
+            (c.f + c.o + c.v, &mut work.h),
         )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            n,
-            n,
-            n,
-            1.0,
-            c_mo,
-            n,
-            &zero.hc,
-            n,
-            0.0,
-            &mut zero.h,
-            n,
-        )?;
-        let down = gpu.stream().download(home(&mut zero.h_h)?, &zero.h)?;
-        let h = turn_read!(down)?;
-        let len = work.h.len();
-        work.h.copy_from_slice(&h[..len]);
-        zero.h_h = Some(h);
+        zero.h_h = Some(back);
         Ok(())
     }
 

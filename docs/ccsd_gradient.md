@@ -324,7 +324,7 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `ccsd_lambda` | `fb-cc`'s Λ phase on every GPU within `[ccsd] mem_per_gpu`, dealt as the amplitudes are: Λ2's ladder by pairs `C ≥ D` over B̃_vv's exchanged copy, the rest by occupied block, g1 from the density phase's oo, vo and vv blocks; Jacobi with `fb-recipes`' DIIS ring: the iteration is `fb_cc::ccsd::lambda::iterate` (#3677), over its `layout_of` layout, which the step declares in `mem_budget` and carves, the step's guards and rings, the converged t, the core Hamiltonian and the SCF's orbitals | λ1, λ2; the iterations and the last update | #3174, #3177 |
-| `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported | #3175, #3178 |
+| `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported | #3175, #3178; the body is `fb_cc::ccsd::density::densities` and its host `finish` (#3678), over that module's `layout_of`, which the step declares in `mem_budget` and carves, its guards and rings, the MO store, the core Hamiltonian, the orbitals, t and λ; the step adds the energy identity |
 | `ccsd_response` | `G(D^x)` by one `build_jk`; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over Dz; Γ3z, D_rel, Γ3_rel and W | z, D_rel, Γ3_rel, W; the true residual, the sweeps | #3179 |
 | `ccsd_df_gradient` | The partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180 |
 | `ccsd_gradient` | A host step: the one-electron terms at `D_rel,AO` and `W_AO`, `Σ W_PQ d(P\|Q)`, dV_nn, the sum, by `fb_integrals_host::df_gradient` | The gradient, its terms | #3180 |
@@ -552,6 +552,7 @@ processes' SCFs already apart.
 | The Λ phase | `fb-cc` (`cc/gpu`) | #3174 |
 | The Λ iteration, its cut and layout | `fb-cc` (`cc/gpu/src/ccsd/lambda/`), moved from `steps/src/steps/ccsd/gradient/lambda/`; `cc/gpu/tests/lambda_device.rs`'s frozen-core water over `cc/gpu/tests/data/eom_mo_store_reference.py`'s CCSD row | #3677 |
 | The density phase, F^g | `fb-cc` (`cc/gpu`) | #3175 |
+| The densities' body, its cut and layout | `fb-cc` (`cc/gpu/src/ccsd/density/`), moved from `steps/src/steps/ccsd/gradient/density/`; `cc/gpu/tests/density_device.rs`'s frozen-core water and ammonium over `cc/gpu/tests/data/eom_mo_store_reference.py`'s CCSD rows | #3678 |
 | The five steps, the config, the example | `fb-steps`, `steps/src/steps/ccsd/gradient/`, one step to a file | #3177, #3178, #3179, #3180 |
 | The relaxation's host parts, X⁰ and P⁰, D_rel and Γ3z | `fb-cc` (`cc/gpu/src/ccsd/relaxation.rs`) | #3179 |
 | The response's reference | `steps/tests/data/ccsd_response_reference.py`, `ccsd_response.json`: the dense script's equations at the run directory's water, in the AO basis | #3179 |

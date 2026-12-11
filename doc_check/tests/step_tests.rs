@@ -198,11 +198,6 @@ const STAYS: &[(&str, &str)] = &[
          scan reads as chain runs",
     ),
     (
-        "ccsd_density_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/density/run.rs`, at \
-         fb-cc's Λ iteration's λ since #3677); moving the body to its crate is the fix",
-    ),
-    (
         "ccsd_response_device",
         "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/response/mod.rs`); moving the body to its crate is the fix",
     ),
