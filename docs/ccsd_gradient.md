@@ -555,5 +555,5 @@ processes' SCFs already apart.
 | The densities' body, its cut and layout | `fb-cc` (`cc/gpu/src/ccsd/density/`), moved from `steps/src/steps/ccsd/gradient/density/`; `cc/gpu/tests/density_device.rs`'s frozen-core water and ammonium over `cc/gpu/tests/data/eom_mo_store_reference.py`'s CCSD rows | #3678 |
 | The five steps, the config, the example | `fb-steps`, `steps/src/steps/ccsd/gradient/`, one step to a file | #3177, #3178, #3179, #3180 |
 | The relaxation's host parts, X⁰ and P⁰, D_rel and Γ3z | `fb-cc` (`cc/gpu/src/ccsd/relaxation.rs`) | #3179 |
-| The response's reference | `steps/tests/data/ccsd_response_reference.py`, `ccsd_response.json`: the dense script's equations at the run directory's water, in the AO basis | #3179 |
+| The response's reference | `scf/gpu/tests/data/ccsd_response_reference.py`, `ccsd_response.json` (moved from `steps/tests/data/` by #3783): the dense script's equations at the run directory's water, in the AO basis | #3179 |
 | The timings | this page, "What a run measured" | #3181 |

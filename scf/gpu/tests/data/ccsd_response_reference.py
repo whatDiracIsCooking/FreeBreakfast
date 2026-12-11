@@ -1,7 +1,11 @@
 """The DF-CCSD gradient's relaxation, written to ccsd_response.json for
-`tests/device/ccsd_response_device.rs` (`docs/ccsd_gradient.md`, "The Z-vector",
-"The relaxed densities and W"). Generated once and committed: no test
-recomputes it (`docs/testing.md`, "Reference data").
+fb-scf's `tests/cphf_device.rs` (z) and fb-steps'
+`tests/device/ccsd_response_device.rs` (`docs/ccsd_gradient.md`, "The
+Z-vector", "The relaxed densities and W"). Generated once and committed:
+no test recomputes it (`docs/testing.md`, "Reference data"). Moved from
+`steps/tests/data/` with its first converting reader (#3783); the
+committed file's `generator` still names that path, which this script
+writes as this one.
 
 `ccsd_gradient_terms.json`, the dense check's, sits on the skewed water,
 whose SCF has no committed run directory, and keeps z in the MO basis
@@ -29,7 +33,7 @@ orbitals' signs:
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/ccsd_response_reference.py
+        scf/gpu/tests/data/ccsd_response_reference.py
 """
 
 from __future__ import annotations
@@ -41,8 +45,12 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parents[2] / "tools" / "emit"))
+ROOT = HERE.parents[3]
+# `ccsd_gradient_dense.py` and `molecule.py`, fb-steps' (#3783 moved this
+# generator to fb-scf).
+STEPS_DATA = ROOT / "steps" / "tests" / "data"
+sys.path.insert(0, str(STEPS_DATA))
+sys.path.insert(0, str(ROOT / "tools" / "emit"))
 
 import ccsd_gradient_dense as dense  # noqa: E402
 import numpy as np  # noqa: E402
@@ -50,7 +58,7 @@ import pyscf  # noqa: E402
 
 OUT = HERE / "ccsd_response.json"
 # fb-cc's (#3677).
-GEOMETRIES = HERE.parents[2] / "cc" / "gpu" / "tests" / "data" / "ccsd_gradient.json"
+GEOMETRIES = ROOT / "cc" / "gpu" / "tests" / "data" / "ccsd_gradient.json"
 CASES = [("h2o_ccpvdz", 0), ("h2o_ccpvdz_fc", 1)]
 STATIONARITY_BAR = 1e-9
 
@@ -58,7 +66,7 @@ STATIONARITY_BAR = 1e-9
 def contraction_norms():
     """`molecule.py`'s `contraction_norms`, beside this script."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference", STEPS_DATA / "molecule.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -118,7 +126,7 @@ def main() -> None:
     }
     cases = [case(name, frozen, geometries[name]) for name, frozen in CASES]
     document = {
-        "generator": "steps/tests/data/ccsd_response_reference.py",
+        "generator": "scf/gpu/tests/data/ccsd_response_reference.py",
         "pyscf": pyscf.__version__,
         "geometry": "ccsd_gradient.json's, bohr",
         "conv_tol": dense.CONV_TOL,

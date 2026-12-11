@@ -7,7 +7,7 @@
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda` and `ccsd_density` at their
 //! defaults, and `ccsd_response` at its, 1e-10.
 //!
-//! **The reference** is `data/ccsd_response.json`
+//! **The reference** is `fb-scf`'s `tests/data/ccsd_response.json`
 //! (`ccsd_response_reference.py`): `ccsd_gradient_dense.py`'s equations
 //! at the run directory's geometry, z by a dense solve, every array in the
 //! AO basis so free of the orbitals' signs: z's block `C_vir z C_occᵀ +
@@ -52,9 +52,13 @@ const RESIDUAL: f64 = 1e-9;
 /// The bar on W at the SCF's densities.
 const ROUNDING: f64 = 1e-10;
 
-/// The case `name` of `data/ccsd_response.json`.
+/// The case `name` of `fb-scf`'s `tests/data/ccsd_response.json` (a
+/// steps test reads a method crate's data, never the reverse).
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("ccsd_response.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(
+        "../../../scf/gpu/tests/data/ccsd_response.json",
+    ))
+    .unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
