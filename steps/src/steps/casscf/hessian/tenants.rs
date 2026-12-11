@@ -17,13 +17,12 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::PointCharge;
+use fb_mcscf::df_hessian::RootSpans;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
-use fb_mcscf::zvector::rotating_pairs;
-use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms};
+use fb_mcscf::{derivative, exy, fock, hessian_explicit};
 
 use super::cp::cp_layout;
-use super::root::{PointSpans, RootSpans};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
@@ -98,8 +97,9 @@ pub(super) struct FieldSpans {
 /// connection's `R Γ` in runs of at most `most` atoms, at the average's
 /// `weights` ([`layout_weights`]'): one root's, or past one a state
 /// average's root's, the explicit pass's, the connection's and the
-/// derivative's rotations laid out with [`RootSpans`], one set of
-/// [`PointSpans`] at fixed weights and with `dynamic` weights one a root.
+/// derivative's rotations laid out with [`RootSpans`], one set of RDMs
+/// and Fock matrices at fixed weights and with `dynamic` weights one a
+/// root.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -158,40 +158,15 @@ pub(super) fn layout(
     // The run's h^x and V^x, or every coordinate's at a state average.
     let hx = 3 * if averaged { n_atom } else { most } * n * n;
     let root = if averaged {
-        // L_xλ is casscf_hessian_response's: no B^x here.
-        let terms = sa_terms::Spans::new(
+        Some(RootSpans::new(
             (&mut device, &mut pinned),
             &dims.eri,
-            orbitals,
+            (n, orbitals),
             (dim, weights),
-            (most, 0),
-        )?
-        .with_z((&mut device, &mut pinned), n_atom);
-        let theta = rotating_pairs(weights).filter(|&p| p).count();
-        let (n3, x2) = (3 * n_atom, 9 * n_atom * n_atom);
-        let sets = if dynamic { roots } else { 1 };
-        let point = |device: &mut Layout| PointSpans {
-            gamma: device.span(a * a),
-            gamma2: device.span(a4),
-            matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
-        };
-        let gradients = if dynamic { roots * count } else { 0 };
-        Some(RootSpans {
-            points: (0..sets).map(|_| point(&mut device)).collect(),
-            terms,
-            gradients: device.span(gradients),
-            h_weights: pinned.span(sets * roots),
-            h_gradients: pinned.span(gradients),
-            h_rdms: [a * a, a4].map(|len| pinned.span(if dynamic { len } else { 0 })),
-            h_fock: pinned.span(3 * most * m * m),
-            h_hamiltonian: pinned.span(3 * most * roots * roots),
-            h_z_o: pinned.span(count),
-            h_z_c: pinned.span(dim * roots),
-            h_z: pinned.span(count + dim * roots + theta),
-            h_transition: [a * a, a4, n3 * m * m].map(|len| pinned.span(len)),
-            h_base: [a * a, a4].map(|len| pinned.span(len)),
-            h_pieces: [x2, x2, x2, n * n, n * n].map(|len| pinned.span(len)),
-        })
+            (most, n_atom),
+            count,
+            dynamic,
+        )?)
     } else {
         None
     };

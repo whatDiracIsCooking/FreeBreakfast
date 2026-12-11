@@ -23,12 +23,12 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+use fb_mcscf::df_hessian::PointRdms;
 use fb_mcscf::dynamic_hessian::right_hand_side;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::CasscfDfHessianOutput;
 use super::df::CasscfDfHessianStep;
-use super::root::PointRdms;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
