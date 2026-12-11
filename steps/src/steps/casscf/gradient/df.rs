@@ -5,7 +5,8 @@
 //! average's root, [`fb_mcscf::gradient::Tenants::lagrangian`]'s at
 //! `casscf_response`'s multipliers and the root's one-hot mix in their
 //! place (v = e_I + u with dynamic weights, "Dynamic weights"), the store
-//! `n_occ × n_mo`; of a coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
+//! `n_occ × n_mo`; beside `[nevpt2]` `nevpt2_response`'s, of a QD state at
+//! its ρ, ζ and Θ; of a coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
 //! at the pair and u (zero at fixed weights), then the CSF term's matrix
 //! ([`fb_mcscf::nac::csf_matrix`]).
 //!
@@ -138,7 +139,8 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// weights `casscf_response`'s v) and `casscf_response`'s multipliers in
     /// [`gradient::build`]'s place; beside `[nevpt2]`,
     /// [`gradient::Tenants::with_adjoint`] at `nevpt2_response`'s
-    /// multipliers and extra MO adjoint. Its scopes `integrals` and `pass`.
+    /// multipliers and extra MO adjoint (of a QD state its ρ, ζ and Θ). Its
+    /// scopes `integrals` and `pass`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
@@ -235,9 +237,10 @@ impl Step<MainBus> for CasscfDfGradientStep {
             )?;
         }
         let response = view.read_optional(CasscfResponseStep);
-        // Root I's one-hot mix, a coupling's u (zero at fixed weights), or v.
+        // Root I's one-hot mix, a coupling's u (zero at fixed weights), v, or ρ.
         out.mix.fill(0.0);
-        match response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty()) {
+        let rho = nevpt2.as_ref().map(|o| o.mix());
+        match (response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty())).or(rho) {
             Some(v) => out.mix.copy_from_slice(v),
             None if pair.is_none() => out.mix[root] = 1.0,
             None => (),
@@ -307,8 +310,8 @@ impl Step<MainBus> for CasscfDfGradientStep {
                 (c, m),
                 (nc, a),
                 solution,
-                (&out.mix, None),
-                (part(z_o, 0, count), part(z_c, 0, dim), &[]),
+                (&out.mix, nevpt2.pairs()),
+                (part(z_o, 0, count), part(z_c, 0, r * dim), nevpt2.theta()),
                 fock,
                 &nevpt2.adjoint(),
                 (&mut out.store[..], &mut out.partner[..]),

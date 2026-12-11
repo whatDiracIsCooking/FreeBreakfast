@@ -8,7 +8,9 @@
 
 mod files;
 pub mod options;
+mod qd;
 mod tenants;
+mod walks;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
@@ -32,11 +34,12 @@ use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
 pub use options::Nevpt2ResponseTable;
-use tenants::{functional, layout, walk_back as walk};
+use tenants::{functional, layout};
+use walks::walk_back as walk;
 
 /// The `nevpt2_response` step, `[gradient]`'s target beside `[nevpt2]`
 /// over a one-root `[casscf]` (`docs/nevpt2_gradient.md`, "Steps"): on
@@ -144,11 +147,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         lock_eri_and_every_gpu(budget);
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
+        let (r, qd) = qd::budget(shared, budget);
         Ok(Nevpt2ResponseOutput {
             contraction,
             frozen: functional(shared, &space).frozen,
             z_o: budget.device(GPU0, count),
-            z_c: budget.device(GPU0, dim),
+            z_c: budget.device(GPU0, r * dim),
             zc: budget.heap(n * n),
             h_bar: budget.heap(n * n),
             lambda: budget.heap(q * n * n),
@@ -156,6 +160,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             classes: budget.heap(8),
             dropped: budget.heap(8),
             report: Report::default(),
+            qd,
         })
     }
 
@@ -192,27 +197,15 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let eri = view.read(EriStep);
         let manager = eri.fitted()?;
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
-        let vector = part(casscf.vectors(), 0, dim);
+        let (weights, energies) = (casscf.weights(), casscf.energies());
+        let vectors = part(casscf.vectors(), 0, weights.len() * dim);
         let tolerance = shared.options::<CasscfStep>().response_tolerance;
         let dev = |span| scratch.device(GPU0, span);
 
         let point = scope!(info, "point");
-        // h and B over every orbital: h C, then Cᵀ (h C); C by C.
-        let (mut hc, mut h_mo, mut b_mo) = (dev(t.t), dev(t.h_mo), dev(t.b_mo));
-        {
-            let gpu = held.gpu(GPU0);
-            // Within an i32: mem_budget refuses n_aux n_ao² past one.
-            let (ni, mi) = (n as i32, m as i32);
-            gpu.gemm(
-                OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut hc, ni,
-            )?;
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &hc, ni, 0.0, &mut h_mo, mi,
-            )?;
-        }
-        let mut h_b = scratch.pinned(GPU0, t.h_b);
-        manager.transform(&dims.eri, &shared.basis, held, (c, m), (c, m), &mut h_b[..])?;
-        let h_b = turn_read!(held.gpu(GPU0).stream().upload(&mut b_mo, h_b)?)?;
+        let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), dev(t.b_mo), scratch.pinned(GPU0, t.h_b));
+        let into = (&mut dev(t.t), &mut h_mo, &mut b_mo, h_b);
+        let h_b = tenants::integrals(manager, (&dims.eri, &shared.basis), held, (h, c, n), into)?;
 
         let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
@@ -254,8 +247,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             held.gpu(GPU0),
             strings,
             fb_ci::sigma::Layout::Full,
-            &[1.0],
-            &vector,
+            weights,
+            &vectors,
             &mut gamma,
             &mut gamma2,
             &mut dev(t.rdm),
@@ -302,7 +295,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             held,
             (&sigma, &mut response),
             strings,
-            (casscf.energies(), casscf.weights(), vector),
+            (energies, weights, vectors),
             (
                 part(&matrices.inactive, 0, m * m),
                 part(&into.ppaa, 0, m * m * a * a),
@@ -321,33 +314,49 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let counts = f.counts;
         let [mut h_bar, mut lambda, mut x] = t.adjoint.map(dev);
         let (mut h_zo, mut h_zc) = (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
-        let got = lagrange.lagrangian(
-            manager,
-            (&dims.eri, &shared.basis),
-            held,
-            (c, h, part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m)),
-            (strings, vector),
-            |gpu, built: &Built<'_>, bars: &mut EnergyBars<'_>, lambda, host, scratch| {
-                walk(
-                    pc,
-                    (gpu, &counts, built, bars),
-                    (lambda, host, scratch),
-                    (&mut host_info, &mut info),
-                    &mut dropped,
-                )
-            },
-            (
-                &mut relaxed,
-                &gradient[..count],
-                &diagonal[..count],
-                tolerance,
-            ),
-            (&mut h_bar, &mut lambda, &mut x),
-            (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
-        )?;
+        let integrals = (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m));
+        if let Some(k) = out.qd.as_ref().map(|q| q.state) {
+            qd::solve(
+                out,
+                &mut lagrange,
+                (manager, (&dims.eri, &shared.basis)),
+                held,
+                ((c, h), integrals, (strings, vectors), (weights, energies)),
+                (pc, &counts, k),
+                (&mut relaxed, &diagonal[..count], tolerance),
+                (&mut h_bar, &mut lambda, &mut x),
+                (&mut h_zo[..], &mut h_zc[..]),
+                (&mut host_info, &mut info),
+            )?;
+        } else {
+            let got = lagrange.lagrangian(
+                manager,
+                (&dims.eri, &shared.basis),
+                held,
+                (c, h, integrals.0, integrals.1),
+                (strings, part(&vectors, 0, dim)),
+                |gpu, built: &Built<'_>, bars: &mut EnergyBars<'_>, lambda, host, scratch| {
+                    walk(
+                        pc,
+                        (gpu, &counts, built, bars),
+                        (lambda, host, scratch),
+                        (&mut host_info, &mut info),
+                        &mut dropped,
+                    )
+                },
+                (
+                    &mut relaxed,
+                    &gradient[..count],
+                    &diagonal[..count],
+                    tolerance,
+                ),
+                (&mut h_bar, &mut lambda, &mut x),
+                (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
+            )?;
+            files::set(out, &got, energies[0], dropped);
+        }
         files::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
         drop(solve);
-        files::set(out, &got, casscf.energies()[0], dropped);
         for line in report(out) {
             log::info!("{line}");
         }

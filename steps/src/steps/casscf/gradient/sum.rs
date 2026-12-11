@@ -73,7 +73,9 @@ pub struct CasscfGradientOutput {
 /// (`docs/nevpt2_gradient.md`, "Config"): its `contraction`, the CASSCF's
 /// root energy `e_casscf` and `e_corr` (their sum is the record's
 /// `energy`), z^c's `max_zc` and `min_inactive_gap`, the gate's six
-/// `asymmetry` blocks and PC's `dropped` counts.
+/// `asymmetry` blocks and PC's `dropped` counts; of a QD state its
+/// `state`, H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`,
+/// `e_casscf` then Σ_M ρ_M E_M and `energy` the state's eigenvalue.
 #[derive(Clone, Debug, Default, serde::Serialize, Deserialize)]
 struct Nevpt2Record {
     contraction: String,
@@ -84,6 +86,16 @@ struct Nevpt2Record {
     asymmetry: [f64; 6],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dropped: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    eigenvalues: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_zeta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_gap: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heff_gap: Option<f64>,
 }
 
 impl CasscfGradientOutput {
@@ -251,6 +263,8 @@ impl Step<MainBus> for CasscfGradientStep {
         if let Some(nevpt2) = view.read_optional(Nevpt2ResponseStep) {
             let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report();
             out.energy = e_casscf + e_corr;
+            let qd = nevpt2.state();
+            let gaps = qd.map(|(_, _, gaps)| gaps);
             out.nevpt2 = Some(Nevpt2Record {
                 contraction: format!("{:?}", nevpt2.contraction()).to_lowercase(),
                 e_casscf,
@@ -259,6 +273,11 @@ impl Step<MainBus> for CasscfGradientStep {
                 min_inactive_gap,
                 asymmetry,
                 dropped,
+                state: qd.map(|(k, _, _)| k),
+                eigenvalues: qd.map(|(_, e, _)| e.to_vec()).unwrap_or_default(),
+                max_zeta: gaps.map(|g| g[0]),
+                root_gap: gaps.map(|g| g[1]),
+                heff_gap: gaps.map(|g| g[2]),
             });
         }
         out.gradient_norm = casscf.gradient_norm();

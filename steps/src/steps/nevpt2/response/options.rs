@@ -15,10 +15,14 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
 /// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
 /// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
-/// reference; `quasi_degenerate = true`, naming #3330, which builds the QD
-/// gradient; a `[casscf]` of two or more roots (the state-specific
-/// gradient of a state average's root: its reference is the QD gradient);
-/// and `[gradient] root` other than 0. `frozen_core` is taken.
+/// reference; without `quasi_degenerate`, a `[casscf]` of two or more
+/// roots (the state-specific gradient of a state average's root: its
+/// reference is the QD gradient) and `[gradient] root` other than 0; with
+/// it, `[casscf] dynamic_weights_beta`, naming #3333, which builds the
+/// dynamically weighted gradient. With `quasi_degenerate`, `[gradient]
+/// root` is the QD state K, H_eff's eigenvalues ascending; fewer than two
+/// roots are `[nevpt2]`'s refusal and a K past them `[gradient]`'s.
+/// `frozen_core` is taken.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {
@@ -59,10 +63,13 @@ impl Table for Nevpt2ResponseTable {
             );
         }
         if nevpt2.quasi_degenerate {
-            return refused(
-                "with [nevpt2] quasi_degenerate = true: the QD gradient is not built yet (#3330)"
-                    .to_owned(),
-            );
+            if let Some(beta) = config.options::<CasscfStep>().dynamic_weights_beta {
+                return refused(format!(
+                    "with [nevpt2] quasi_degenerate = true over [casscf] dynamic_weights_beta = \
+                     {beta}: the dynamically weighted QD gradient is not built yet (#3333)"
+                ));
+            }
+            return Ok(());
         }
         let roots = config.options::<CasscfStep>().nroots;
         if roots > 1 {

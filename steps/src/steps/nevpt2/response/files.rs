@@ -1,8 +1,11 @@
 //! `nevpt2_response`'s `Output` ([`Nevpt2ResponseOutput`]) and its files
 //! (`docs/step_files.md`, "Files"): `nevpt2_response.json`, the
-//! diagnostics and the class energies, which a load reads; the multipliers
-//! Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
-//! (`nevpt2_z_ci.npy`, the root's full layout) and z^c
+//! diagnostics and the class energies, which a load reads, and of a QD
+//! state its `quasi_degenerate` record (the state, H_eff's eigenvalues, the
+//! mix ρ, ζ's pair matrix, Θ, `max_zeta`, `root_gap` and `heff_gap`); the
+//! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
+//! (`nevpt2_z_ci.npy`, every root's full layout, root r's from `r dim`)
+//! and z^c
 //! (`nevpt2_inactive.npy`, `n_mo × n_mo`); and the extra MO adjoint #3530's
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
@@ -19,6 +22,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
+use super::qd::{self, Qd, QdRecord};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::File;
 use crate::registry::Entry;
@@ -28,9 +32,10 @@ use crate::steps::nevpt2::options::{Contraction, name};
 /// `nevpt2_response.json`'s name.
 pub(super) const RECORD: &str = "nevpt2_response.json";
 
-/// The single-state NEVPT2 Lagrangian's answer over a one-root CASSCF:
-/// the multipliers and z^c on the host, the extra MO adjoint (h̄, Λ, X) on
-/// gpu0 for the derivative pass, and the diagnostics.
+/// The NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of one
+/// QD state of a state average: the multipliers and z^c, the extra MO
+/// adjoint (h̄, Λ, X) for the derivative pass, the diagnostics, and of a
+/// QD state the mix, ζ's pairs and Θ the pass takes beside them.
 pub struct Nevpt2ResponseOutput {
     pub(super) contraction: Contraction,
     /// The frozen core orbitals, `[nevpt2] frozen_core`'s count.
@@ -38,7 +43,7 @@ pub struct Nevpt2ResponseOutput {
     /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates,
     /// on gpu0, as the derivative pass reads it.
     pub(super) z_o: DeviceBuf<f64>,
-    /// z in the root's full layout, on gpu0.
+    /// z in every root's full layout, side by side, on gpu0.
     pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo × n_mo` column-major, symmetric.
     pub(super) zc: HeapSlab<f64>,
@@ -53,6 +58,9 @@ pub struct Nevpt2ResponseOutput {
     /// PC's dropped counts, 0 under SC.
     pub(super) dropped: HeapSlab<u64>,
     pub(super) report: Report,
+    /// Of a QD state, what the pass takes beside the one root's; none at
+    /// one root.
+    pub(super) qd: Option<Qd>,
 }
 
 /// The run's scalars.
@@ -114,10 +122,40 @@ impl Nevpt2ResponseOutput {
         (self.report.max_zc, self.report.min_inactive_gap)
     }
 
-    /// Z over the packed pairs, and z in the root's full layout, on gpu0.
+    /// Z over the packed pairs, and z in every root's full layout, side
+    /// by side, on gpu0.
     #[must_use]
     pub fn multipliers(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
         (&self.z_o, &self.z_c)
+    }
+
+    /// The mix the derivative pass takes, ρ = diag W over the roots of a
+    /// QD state, `[1]` at one root.
+    pub(crate) fn mix(&self) -> &[f64] {
+        self.qd.as_ref().map_or(&[1.0], |q| &q.mix)
+    }
+
+    /// Of a QD state, ζ's pair matrix ([`Qd`]'s layout); none at one root.
+    pub(crate) fn pairs(&self) -> Option<&[f64]> {
+        self.qd.as_ref().map(|q| &q.pairs[..])
+    }
+
+    /// Of a QD state, Θ every pair r < s; empty at one root.
+    pub(crate) fn theta(&self) -> &[f64] {
+        self.qd.as_ref().map_or(&[], |q| &q.theta)
+    }
+
+    /// Of a QD state, what `gradient.json` records of it: the state,
+    /// H_eff's eigenvalues, `max_zeta`, `root_gap` and `heff_gap`.
+    pub(crate) fn state(&self) -> Option<(usize, &[f64], [f64; 3])> {
+        self.qd.as_ref().map(|q| {
+            let r = q.report;
+            (
+                q.state,
+                &q.eigenvalues[..],
+                [r.max_zeta, r.root_gap, r.heff_gap],
+            )
+        })
     }
 
     /// The extra MO adjoint (h̄, Λ, X) the derivative pass reads
@@ -169,6 +207,8 @@ struct Record {
     #[serde(flatten)]
     report: Report,
     classes: Vec<ClassRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quasi_degenerate: Option<QdRecord>,
 }
 
 /// `nevpt2_response.json` from `out`.
@@ -186,13 +226,15 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         frozen_core: out.frozen,
         report: out.report,
         classes,
+        quasi_degenerate: out.qd.as_ref().map(qd::record),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
 
 /// `nevpt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its contraction or its
-/// frozen count is not the config's or its classes are not eight.
+/// frozen count is not the config's or its classes are not eight, or its
+/// QD state is not the config's over as many roots.
 fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, value)?;
     let config = (out.contraction, out.frozen);
@@ -208,6 +250,7 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
             config.1
         )));
     }
+    qd::read_back(r.quasi_degenerate, out.qd.as_mut())?;
     out.report = r.report;
     for (k, class) in r.classes.iter().enumerate() {
         out.classes[k] = class.energy;
@@ -224,9 +267,10 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
         .as_ref()
         .and_then(|s| Pairs::new(m, s.n_core, s.n_act).ok())
         .map_or(0, |p| p.count());
+    let roots = config.options::<CasscfStep>().nroots;
     let dim = space.as_ref().map_or(0, |s| {
         let set = |k: usize| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
-        set(s.electrons.0) * set(s.electrons.1)
+        set(s.electrons.0) * set(s.electrons.1) * roots
     });
     Vec::from([
         File::record(RECORD, record, set_record),
@@ -327,7 +371,8 @@ pub(super) fn set(
 /// The step's lines.
 pub(super) fn report(out: &Nevpt2ResponseOutput) -> Vec<String> {
     let r = &out.report;
-    Vec::from([
+    let qd = out.qd.as_ref().map(qd::line);
+    let lines = [
         format!(
             "nevpt2_response: {:?} E_corr = {:.10} Eh over the CASSCF's {:.10}; the Z-vector at \
              {:.3e} in {} products",
@@ -338,5 +383,6 @@ pub(super) fn report(out: &Nevpt2ResponseOutput) -> Vec<String> {
              blocks {:?}",
             r.max_zc, r.min_inactive_gap, r.phi, r.asymmetry
         ),
-    ])
+    ];
+    lines.into_iter().chain(qd).collect()
 }
