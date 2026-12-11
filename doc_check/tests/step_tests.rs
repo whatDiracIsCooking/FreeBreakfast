@@ -96,8 +96,7 @@ const KEPT: &[(&str, u32)] = &[
     ("guess_orbitals_device", 3640),
     ("hessian_device", 3630),
     ("hessian_response_device", 3605),
-    ("mp2_device", 3633),
-    ("mp2_gradient_device", 3633),
+    ("mp2_device", 3651),
     ("mp2_hessian_device", 3634),
     ("nevpt2_device", 3606),
     ("nevpt2_gradient_device", 3629),
@@ -158,6 +157,10 @@ const STAYS: &[(&str, &str)] = &[
     (
         "eom_device",
         "its number is fb-steps' own body's (`steps/src/steps/eom/solve.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "mp2_gradient_device",
+        "its number is fb-steps' own body's (`steps/src/steps/mp2/gradient/sum.rs`); moving the body to its crate is the fix",
     ),
 ];
 
