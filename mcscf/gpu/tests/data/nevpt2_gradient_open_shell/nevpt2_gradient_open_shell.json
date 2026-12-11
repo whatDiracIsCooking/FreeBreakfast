@@ -1,0 +1,672 @@
+{
+  "molecule": "h2o_skew_cation_sto3g_sa3",
+  "atoms": [
+    [
+      "O",
+      [
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      "H",
+      [
+        1.43,
+        0.21,
+        -1.07
+      ]
+    ],
+    [
+      "H",
+      [
+        -1.38,
+        0.35,
+        -1.12
+      ]
+    ]
+  ],
+  "charge": 1,
+  "multiplicity": 2,
+  "basis": "sto-3g",
+  "aux_basis": "cc-pvdz-jkfit",
+  "ncas": 4,
+  "nelecas": [
+    3,
+    2
+  ],
+  "seed": 3310,
+  "direction": [
+    [
+      0.6202820231644061,
+      -0.13602622570674738,
+      0.4204867039652142
+    ],
+    [
+      -0.34572413132875546,
+      0.006768278204198069,
+      0.03457580352516056
+    ],
+    [
+      -0.2745578918356506,
+      0.12925794750254999,
+      -0.45506250749037486
+    ]
+  ],
+  "step": 0.00025,
+  "points": [
+    -4,
+    -2,
+    -1,
+    1,
+    2,
+    4
+  ],
+  "noise": 1e-10,
+  "error_bar": 1e-06,
+  "brute_force_pt2": null,
+  "cases": [
+    {
+      "variant": "ss",
+      "nroots": 1,
+      "configs": {
+        "sc": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\ncharge = 1\nmultiplicity = 2\n\n[basis]\nname = \"sto-3g\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n[casscf]\nncas = 4\nnelecas = 5\nnroots = 1\nconv_tol = 1e-12\nconv_tol_grad = 1e-10\nmax_cycle = 200\n\n[nevpt2]\nquasi_degenerate = false\ncontraction = \"sc\"\n",
+        "pc": "input = \"../sc/fbf_output\"\noutput = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\ncharge = 1\nmultiplicity = 2\n\n[basis]\nname = \"sto-3g\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\nload = true\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n[casscf]\nload = true\nncas = 4\nnelecas = 5\nnroots = 1\nconv_tol = 1e-12\nconv_tol_grad = 1e-10\nmax_cycle = 200\n\n[nevpt2]\nquasi_degenerate = false\ncontraction = \"pc\"\n"
+      },
+      "casscf_energies": [
+        -74.6697002257611
+      ],
+      "weights": [
+        1.0
+      ],
+      "gradient_norm": 2.1507594472130763e-11,
+      "ncore": 2,
+      "displaced": [
+        {
+          "k": -4,
+          "casscf_energies": [
+            -74.66962787047929
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 8.276494350401623e-11,
+          "root_match": 0.9999869640689412
+        },
+        {
+          "k": -2,
+          "casscf_energies": [
+            -74.66966424229531
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 5.559521266172646e-11,
+          "root_match": 0.9999967409817434
+        },
+        {
+          "k": -1,
+          "casscf_energies": [
+            -74.66968228253076
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 7.791071618419149e-12,
+          "root_match": 0.9999991852424125
+        },
+        {
+          "k": 1,
+          "casscf_energies": [
+            -74.66971807206689
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 2.8124684024717632e-11,
+          "root_match": 0.9999991852392368
+        },
+        {
+          "k": 2,
+          "casscf_energies": [
+            -74.6697358215307
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 3.13183813203446e-11,
+          "root_match": 0.9999967409562782
+        },
+        {
+          "k": 4,
+          "casscf_energies": [
+            -74.66977103025563
+          ],
+          "weights": [
+            1.0
+          ],
+          "gradient_norm": 5.081724115592185e-12,
+          "root_match": 0.9999869638651896
+        }
+      ],
+      "checks": {
+        "self_overlap": 3.552713678800501e-15,
+        "error_estimate": 4.008029132914089e-07
+      },
+      "sc": {
+        "energies": [
+          -74.68698189185885
+        ],
+        "dropped": null,
+        "gradient": [
+          {
+            "state": 0,
+            "directional": -0.07078613719594766,
+            "three_point": -0.07078619159983646,
+            "five_point_2h": -0.07078613649487882,
+            "error_estimate": 4.0070106884186847e-07
+          }
+        ]
+      },
+      "pc": {
+        "energies": [
+          -74.68732607234413
+        ],
+        "dropped": [
+          [
+            29,
+            48,
+            0,
+            0,
+            0,
+            1,
+            8,
+            3
+          ]
+        ],
+        "gradient": [
+          {
+            "state": 0,
+            "directional": -0.07038146190533705,
+            "three_point": -0.07038151628080414,
+            "five_point_2h": -0.07038146110242376,
+            "error_estimate": 4.008029132914089e-07
+          }
+        ]
+      }
+    },
+    {
+      "variant": "qd",
+      "nroots": 3,
+      "configs": {
+        "sc": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\ncharge = 1\nmultiplicity = 2\n\n[basis]\nname = \"sto-3g\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n[casscf]\nncas = 4\nnelecas = 5\nnroots = 3\nconv_tol = 1e-12\nconv_tol_grad = 1e-10\nmax_cycle = 200\n\n[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n",
+        "pc": "input = \"../sc/fbf_output\"\noutput = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\ncharge = 1\nmultiplicity = 2\n\n[basis]\nname = \"sto-3g\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\nload = true\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n[casscf]\nload = true\nncas = 4\nnelecas = 5\nnroots = 3\nconv_tol = 1e-12\nconv_tol_grad = 1e-10\nmax_cycle = 200\n\n[nevpt2]\nquasi_degenerate = true\ncontraction = \"pc\"\n"
+      },
+      "casscf_energies": [
+        -74.66507497097287,
+        -74.57687809523874,
+        -74.37375770429371
+      ],
+      "weights": [
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "gradient_norm": 1.0183599899080454e-11,
+      "ncore": 2,
+      "displaced": [
+        {
+          "k": -4,
+          "casscf_energies": [
+            -74.66500652830184,
+            -74.57690138287452,
+            -74.37353991281783
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 5.669905590934886e-13,
+          "root_match": 0.9999853275180695,
+          "state_match": {
+            "sc": 0.9999999841156721,
+            "pc": 0.9999999856001448
+          }
+        },
+        {
+          "k": -2,
+          "casscf_energies": [
+            -74.66504091490538,
+            -74.57688982567699,
+            -74.37364899819401
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 1.6092495267500034e-11,
+          "root_match": 0.9999963416354106,
+          "state_match": {
+            "sc": 0.9999999962209691,
+            "pc": 0.9999999965542354
+          }
+        },
+        {
+          "k": -1,
+          "casscf_energies": [
+            -74.66505798431515,
+            -74.57688398289987,
+            -74.37370339820563
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 1.1865494111147219e-11,
+          "root_match": 0.9999990865629113,
+          "state_match": {
+            "sc": 0.9999999990777294,
+            "pc": 0.9999999991566666
+          }
+        },
+        {
+          "k": 1,
+          "casscf_energies": [
+            -74.66509187476561,
+            -74.57687216124252,
+            -74.37381191727796
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 6.235439598395791e-12,
+          "root_match": 0.9999990887529893,
+          "state_match": {
+            "sc": 0.9999999991199724,
+            "pc": 0.9999999991907796
+          }
+        },
+        {
+          "k": 2,
+          "casscf_energies": [
+            -74.66510869558685,
+            -74.5768661795486,
+            -74.37386603792531
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 7.21388870100748e-12,
+          "root_match": 0.9999963591738856,
+          "state_match": {
+            "sc": 0.9999999965593472,
+            "pc": 0.999999996827468
+          }
+        },
+        {
+          "k": 4,
+          "casscf_energies": [
+            -74.66514208790721,
+            -74.57685406801522,
+            -74.37397400503937
+          ],
+          "weights": [
+            0.3333333333333333,
+            0.3333333333333333,
+            0.3333333333333333
+          ],
+          "gradient_norm": 9.074208064385501e-12,
+          "root_match": 0.9999854684040129,
+          "state_match": {
+            "sc": 0.9999999868366557,
+            "pc": 0.9999999877965217
+          }
+        }
+      ],
+      "checks": {
+        "self_overlap": 3.68594044175552e-14,
+        "sc_hellmann_feynman": 8.052816746761948e-11,
+        "sc_antisymmetry": 1.1756447667229017e-08,
+        "pc_hellmann_feynman": 1.4210854715202004e-11,
+        "pc_antisymmetry": 1.1725583467144437e-08,
+        "error_estimate": 7.419841025364967e-07,
+        "golden": {
+          "weights": 0.0,
+          "sc_energies": 2.2509993868879974e-11,
+          "pc_energies": 2.1600499167107046e-11
+        }
+      },
+      "sc": {
+        "heff": [
+          [
+            -74.6857144666405,
+            2.2696753076854146e-17,
+            2.5493681332866318e-17
+          ],
+          [
+            2.2696753076854146e-17,
+            -74.59433779736914,
+            0.0019083991195932492
+          ],
+          [
+            2.5493681332866318e-17,
+            0.0019083991195932492,
+            -74.39196647892979
+          ]
+        ],
+        "energies": [
+          -74.6857144666405,
+          -74.59435579232712,
+          -74.39194848397175
+        ],
+        "vectors": [
+          [
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            -0.0,
+            0.9999555466693617,
+            -0.009428928103341344
+          ],
+          [
+            -0.0,
+            0.009428928103341394,
+            0.9999555466693618
+          ]
+        ],
+        "dropped": null,
+        "gradient": [
+          {
+            "state": 0,
+            "hellmann_feynman": -0.057459938095879196,
+            "directional": -0.057459938095879196,
+            "three_point": -0.05745911462895492,
+            "five_point_2h": -0.05745995226173287,
+            "error_estimate": 4.141658536775835e-07
+          },
+          {
+            "state": 1,
+            "hellmann_feynman": 0.020943491965870937,
+            "directional": 0.020943491923238373,
+            "three_point": 0.020944532934663584,
+            "five_point_2h": 0.02094347391808545,
+            "error_estimate": 4.180051529241609e-07
+          },
+          {
+            "state": 2,
+            "hellmann_feynman": -0.20146228429496205,
+            "directional": -0.20146228421443388,
+            "three_point": -0.2014612759069223,
+            "five_point_2h": -0.2014623000595369,
+            "error_estimate": 4.158451030074502e-07
+          }
+        ],
+        "heff_coupling": [
+          {
+            "bra": 0,
+            "ket": 1,
+            "directional": -2.6312531051977833e-14,
+            "three_point": -9.089309354630543e-15,
+            "five_point_2h": 6.076214294550973e-14,
+            "error_estimate": 4.00000087074674e-07
+          },
+          {
+            "bra": 0,
+            "ket": 2,
+            "directional": -8.241990664857238e-14,
+            "three_point": -6.421795392589629e-14,
+            "five_point_2h": -6.721387269067396e-15,
+            "error_estimate": 4.0000007569851937e-07
+          },
+          {
+            "bra": 1,
+            "ket": 2,
+            "directional": 0.034363254696755545,
+            "three_point": 0.034369332772825306,
+            "five_point_2h": 0.03436313661682597,
+            "error_estimate": 5.180799295771861e-07
+          }
+        ],
+        "overlap_coupling": [
+          {
+            "bra": 0,
+            "ket": 1,
+            "directional": 1.0748503561473228e-11,
+            "three_point": 5.747597282251146e-12,
+            "five_point_2h": -1.3179852166302644e-11,
+            "error_estimate": 4.0002392835572775e-07
+          },
+          {
+            "bra": 0,
+            "ket": 2,
+            "directional": 1.8890053936346637e-11,
+            "three_point": 1.493155028375149e-11,
+            "five_point_2h": 2.8550638082668834e-12,
+            "error_estimate": 4.0001603499012806e-07
+          },
+          {
+            "bra": 1,
+            "ket": 0,
+            "directional": -1.1547278431771712e-11,
+            "three_point": -6.36472753822134e-12,
+            "five_point_2h": 1.3315922438776843e-11,
+            "error_estimate": 4.0002486320087054e-07
+          },
+          {
+            "bra": 1,
+            "ket": 2,
+            "directional": 0.32823811756917487,
+            "three_point": 0.32822485720971556,
+            "five_point_2h": 0.32823835890327796,
+            "error_estimate": 6.413341030904625e-07
+          },
+          {
+            "bra": 2,
+            "ket": 0,
+            "directional": -2.4385074705836447e-11,
+            "three_point": -1.9380765287529895e-11,
+            "five_point_2h": -4.210308846379928e-12,
+            "error_estimate": 4.0002017476585945e-07
+          },
+          {
+            "bra": 2,
+            "ket": 1,
+            "directional": -0.3282381173980085,
+            "three_point": -0.32822504068265246,
+            "five_point_2h": -0.3282383561469283,
+            "error_estimate": 6.387489198008019e-07
+          }
+        ]
+      },
+      "pc": {
+        "heff": [
+          [
+            -74.68607320052212,
+            -3.3562229351895354e-16,
+            -8.189684512344736e-18
+          ],
+          [
+            -3.3562229351895354e-16,
+            -74.59454184108692,
+            0.001597274920007584
+          ],
+          [
+            -8.189684512344736e-18,
+            0.001597274920007584,
+            -74.39253259125337
+          ]
+        ],
+        "energies": [
+          -74.68607320052212,
+          -74.59455446985356,
+          -74.39251996248669
+        ],
+        "vectors": [
+          [
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            -0.0,
+            0.9999687455271743,
+            -0.007906198126112596
+          ],
+          [
+            0.0,
+            0.007906198126112596,
+            0.9999687455271744
+          ]
+        ],
+        "dropped": [
+          [
+            29,
+            48,
+            0,
+            0,
+            0,
+            1,
+            8,
+            3
+          ],
+          [
+            29,
+            48,
+            0,
+            0,
+            0,
+            0,
+            8,
+            1
+          ],
+          [
+            29,
+            48,
+            0,
+            0,
+            0,
+            0,
+            8,
+            1
+          ]
+        ],
+        "gradient": [
+          {
+            "state": 0,
+            "hellmann_feynman": -0.0565711936152032,
+            "directional": -0.0565711936152032,
+            "three_point": -0.056570350039919504,
+            "five_point_2h": -0.056571208174223855,
+            "error_estimate": 4.1455902065572443e-07
+          },
+          {
+            "state": 1,
+            "hellmann_feynman": 0.020238986157513256,
+            "directional": 0.0202389861433024,
+            "three_point": 0.020239925902387768,
+            "five_point_2h": 0.020238970089773527,
+            "error_estimate": 4.1605352887429355e-07
+          },
+          {
+            "state": 2,
+            "hellmann_feynman": -0.20259774319223803,
+            "directional": -0.2025977431875011,
+            "three_point": -0.20259694386481897,
+            "five_point_2h": -0.20259775568121086,
+            "error_estimate": 4.1249370976119655e-07
+          }
+        ],
+        "heff_coupling": [
+          {
+            "bra": 0,
+            "ket": 1,
+            "directional": -3.1422616119310347e-13,
+            "three_point": -2.164209682135939e-13,
+            "five_point_2h": 1.4233933475947745e-13,
+            "error_estimate": 4.000004565654959e-07
+          },
+          {
+            "bra": 0,
+            "ket": 2,
+            "directional": 4.3707143576234405e-14,
+            "three_point": 2.233903949831607e-14,
+            "five_point_2h": -5.3865952332794413e-14,
+            "error_estimate": 4.000000975730959e-07
+          },
+          {
+            "bra": 1,
+            "ket": 2,
+            "directional": 0.0328454227722294,
+            "three_point": 0.03285045620953534,
+            "five_point_2h": 0.03284532558783818,
+            "error_estimate": 4.971843912150882e-07
+          }
+        ],
+        "overlap_coupling": [
+          {
+            "bra": 0,
+            "ket": 1,
+            "directional": 1.0777265247445195e-11,
+            "three_point": 5.77034084321353e-12,
+            "five_point_2h": -1.3175465405701555e-11,
+            "error_estimate": 4.000239527306531e-07
+          },
+          {
+            "bra": 0,
+            "ket": 2,
+            "directional": 1.8873654091133514e-11,
+            "three_point": 1.492274780787465e-11,
+            "five_point_2h": 2.875014952555986e-12,
+            "error_estimate": 4.0001599863913855e-07
+          },
+          {
+            "bra": 1,
+            "ket": 0,
+            "directional": -1.1584398311755154e-11,
+            "three_point": -6.394232931049146e-12,
+            "five_point_2h": 1.3309495597284757e-11,
+            "error_estimate": 4.0002489389390904e-07
+          },
+          {
+            "bra": 1,
+            "ket": 2,
+            "directional": 0.3210386520289123,
+            "three_point": 0.3210203677399201,
+            "five_point_2h": 0.32103899401301483,
+            "error_estimate": 7.419841025364967e-07
+          },
+          {
+            "bra": 2,
+            "ket": 0,
+            "directional": -2.4367462390341113e-11,
+            "three_point": -1.937105069400221e-11,
+            "five_point_2h": -4.230581274870323e-12,
+            "error_estimate": 4.0002013688111546e-07
+          },
+          {
+            "bra": 2,
+            "ket": 1,
+            "directional": -0.32103865186466435,
+            "three_point": -0.3210205446189997,
+            "five_point_2h": -0.3210389913685154,
+            "error_estimate": 7.395038510323189e-07
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/dw_qd_nevpt2_derivative_reference.py --case open_shell",
+    "card": "NVIDIA RTX A6000",
+    "revision": "a69a915fa6cb"
+  }
+}
