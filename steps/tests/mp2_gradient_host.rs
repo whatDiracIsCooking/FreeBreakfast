@@ -27,6 +27,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+/// fb-mp2's `mp2.json`, the DF-MP2 energy's PySCF references, from this
+/// test's data (a steps test reads a method crate's data, never the
+/// reverse).
+const MP2: &str = "../../../mp2/gpu/tests/data/mp2.json";
+
 /// `mp2.json`'s bar on an energy, Eh.
 const ENERGY_BAR: f64 = 1e-9;
 /// The plain differences' agreement, hartree/bohr. Central differences at
@@ -67,7 +72,7 @@ fn energy_gap(ours: &Value, theirs: &Value) -> f64 {
 
 #[test]
 fn the_gradient_references_hold_their_bars() {
-    let energy = cases("mp2.json");
+    let energy = cases(MP2);
     let gradient = cases("mp2_gradient.json");
     let names: Vec<_> = gradient
         .iter()

@@ -119,6 +119,97 @@
   "bars": {
     "orthonormal": 1e-10,
     "roothaan": 1e-08,
-    "residual": 1e-09
+    "residual": 1e-09,
+    "geometry": 1e-10
+  },
+  "energy_reference": "mp2.json",
+  "energy_cases": [
+    {
+      "name": "h2o_ccpvdz",
+      "run": "h2o_ccpvdz",
+      "c": "mp2_h2o_ccpvdz_c.npy",
+      "epsilon": "mp2_h2o_ccpvdz_epsilon.npy"
+    },
+    {
+      "name": "h2o_ccpvdz_fc",
+      "run": "h2o_ccpvdz",
+      "c": "mp2_h2o_ccpvdz_c.npy",
+      "epsilon": "mp2_h2o_ccpvdz_epsilon.npy"
+    },
+    {
+      "name": "nh4_ccpvdz",
+      "run": "nh4_ccpvdz",
+      "c": "mp2_nh4_ccpvdz_c.npy",
+      "epsilon": "mp2_nh4_ccpvdz_epsilon.npy"
+    },
+    {
+      "name": "co_ccpvtz",
+      "system": "co",
+      "c": "mp2_density_co_c.npy",
+      "epsilon": "mp2_density_co_epsilon.npy"
+    },
+    {
+      "name": "h2o_ccpcvdz_ae",
+      "run": "h2o_ccpcvdz_accd",
+      "c": "mp2_h2o_ccpcvdz_accd_c.npy",
+      "epsilon": "mp2_h2o_ccpcvdz_accd_epsilon.npy"
+    }
+  ],
+  "runs": {
+    "h2o_ccpvdz": {
+      "run": "steps/tests/data/runs/h2o_ccpvdz",
+      "scf": {
+        "converged": true,
+        "energy": -76.02675151852918,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 3.006048856273065e-11
+      },
+      "checks": {
+        "orthonormal": 1.7763568394002505e-14,
+        "roothaan": 9.343636975245317e-12
+      }
+    },
+    "nh4_ccpvdz": {
+      "run": "steps/tests/data/runs/nh4_ccpvdz",
+      "scf": {
+        "converged": true,
+        "energy": -56.545037708561836,
+        "fp32_iterations": 0,
+        "guess_rank": 9,
+        "iterations": 12,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 6.482283731450556e-11
+      },
+      "checks": {
+        "orthonormal": 4.196643033083092e-14,
+        "roothaan": 3.234745804547856e-11
+      }
+    },
+    "h2o_ccpcvdz_accd": {
+      "run": "steps/tests/data/runs/h2o_ccpcvdz_accd",
+      "scf": {
+        "converged": true,
+        "energy": -76.02717212335217,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 16,
+        "jk_passes": 16,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 8.529124187197546e-11
+      },
+      "checks": {
+        "orthonormal": 1.3100631690576847e-14,
+        "roothaan": 4.7979398232200765e-11
+      }
+    }
   }
 }

@@ -1,4 +1,5 @@
-"""PySCF's DF-MP2 references of `tests/mp2_device.rs`, written to mp2.json.
+"""PySCF's DF-MP2 references of fb-mp2's `tests/mp2_device.rs`, written to
+mp2.json.
 
 Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
 to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as
@@ -12,7 +13,7 @@ contractions. Geometries are bohr. Usage (from the checkout root; PySCF is
 in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/mp2_reference.py
+        mp2/gpu/tests/data/mp2_reference.py
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import json
 import pathlib
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = pathlib.Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 
 import pyscf  # noqa: E402

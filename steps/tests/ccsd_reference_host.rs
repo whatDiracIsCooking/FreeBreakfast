@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+/// fb-mp2's `mp2.json`, the DF-MP2 energy's PySCF references, from this
+/// test's data (a steps test reads a method crate's data, never the
+/// reverse).
+const MP2: &str = "../../../mp2/gpu/tests/data/mp2.json";
+
 /// `mp2.json`'s bar on an energy, Eh.
 const ENERGY_BAR: f64 = 1e-9;
 
@@ -45,7 +50,7 @@ fn energy(value: &Value, key: &str) -> f64 {
 
 #[test]
 fn the_ccsd_references_start_from_the_committed_scf_and_mp2() {
-    let mp2 = cases("mp2.json");
+    let mp2 = cases(MP2);
     let ccsd = cases("ccsd.json");
     let names: Vec<_> = ccsd.iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert_eq!(

@@ -6,7 +6,7 @@
 //! documents), and the Lagrangian and the energy-weighted density against
 //! the host's dense formulas.
 //!
-//! **The fixture.** Each case is a plan of two steps of its own: one that
+//! **The fixture.** Each case is a plan of two steps (`tests/common`): one that
 //! builds the manager's B from the host's metric, unscreened, with the
 //! least of the transform and the Lagrangian's two passes handed to it,
 //! and a probe that runs, at the committed orbitals, what the method's
@@ -91,24 +91,17 @@
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+mod common;
 
-use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
-use fb_basis::molecule::atom::{Atom, Element};
+use common::{
+    EriS, GPU0, REGENERATE, System, check_guard, committed, guard, lock_eri_and_every_gpu, max_abs,
+    max_abs_difference, reference_case,
+};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::lower_index;
-use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
-use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View, fan_out,
-};
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, JkSum};
+use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_mp2::{DensityPhase, Lagrangian, PairPhase, relaxed_densities, sum, x_without_z};
 use serde_json::Value;
 
@@ -122,84 +115,30 @@ const DENSITY_BAR: f64 = 1e-8;
 const RESIDUAL_BAR: f64 = 1e-9;
 /// The bar on `tr P_ij + tr P_ab`.
 const TRACE_BAR: f64 = 1e-10;
-/// The staleness guard's bar on `max |F C − S C ε|`.
-const ROOTHAAN_BAR: f64 = 1e-8;
-/// The command that writes the committed orbitals and z again.
-const REGENERATE: &str = "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group \
-                          tools python mp2/gpu/tests/data/mp2_density_reference.py";
-/// The probe's work is on gpu0 but the density phase's, dealt.
-const GPU0: usize = 0;
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
-/// This crate's test data.
-fn data(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(name)
-}
-
-/// The case `name` of `data/mp2_gradient.json`.
-fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(data("mp2_gradient.json")).unwrap();
-    let all: Value = serde_json::from_str(&text).unwrap();
-    all["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
-
-/// `shape`'s doubles of the committed `name`, failing with the generator's
-/// command.
-fn committed(name: &str, shape: &[usize]) -> Vec<f64> {
-    let mut out = vec![0.0; shape.iter().product()];
-    fb_io::npy::read_npy_into(&data(name), shape, &mut out)
-        .unwrap_or_else(|e| panic!("{e}; write it again with {REGENERATE}"));
-    out
-}
-
-/// What every step of a plan reads.
-struct Shared {
-    basis: BasisSet,
-    aux: BasisSet,
-    dims: EriDims,
-    /// The metric (P|Q), square, column-major.
-    metric: Vec<f64>,
-    /// The committed C, `n × n` column-major, ε, and z, `v × o`.
-    c: Vec<f64>,
-    eps: Vec<f64>,
+/// This file's own inputs beside the system: the committed z and the
+/// density phase's grant.
+struct Own {
+    /// z, `v × o`.
     z: Vec<f64>,
-    /// The host's core Hamiltonian and overlap, `n × n` column-major.
-    h: Vec<f64>,
-    s: Vec<f64>,
-    /// The frozen and the occupied orbitals.
-    frozen: usize,
-    o: usize,
     /// The density phase's grant, unset the larger of the default and its
     /// least, as `[mp2] mem_per_gpu`.
     grant: Option<usize>,
 }
 
-impl Shared {
-    /// `(n_ao, n_aux, frozen, n_act, n_vir)`.
-    fn counts(&self) -> (usize, usize, usize, usize, usize) {
-        let n = self.dims.n_ao;
-        (
-            n,
-            self.dims.n_aux,
-            self.frozen,
-            self.o - self.frozen,
-            n - self.o,
-        )
-    }
+/// What every step of a plan reads.
+type Shared = common::Shared<Own>;
+/// The plan's bus.
+type Run = common::Run<Own, Found>;
 
+impl Shared {
     /// The density phase cut from the grant.
     fn phase(&self) -> DensityPhase {
         let (_, q, _, a, v) = self.counts();
         let least = DensityPhase::least_bytes(q, a, v);
         let grant = self
+            .own
             .grant
             .unwrap_or((DEFAULT_MEM_PER_GPU as usize).max(least));
         DensityPhase::new(q, a, v, grant).expect("the grant holds a block")
@@ -210,125 +149,6 @@ impl Shared {
         let (_, q, _, a, v) = self.counts();
         let grant = (DEFAULT_MEM_PER_GPU as usize).max(PairPhase::least_bytes(q, a, v));
         PairPhase::new(q, a, v, grant).expect("the grant holds a block")
-    }
-}
-
-struct Run {
-    ledger: Ledger,
-    locks: Locks,
-    shared: Shared,
-    eri: Slot<Eri>,
-    probe: Slot<Found>,
-}
-
-impl Bus for Run {
-    type Shared = Shared;
-    fn shared(&self) -> &Shared {
-        &self.shared
-    }
-    fn ledger(&self) -> &Ledger {
-        &self.ledger
-    }
-    fn locks(&self) -> &Locks {
-        &self.locks
-    }
-}
-
-/// The manager and the metric it is built from.
-struct Eri {
-    manager: EriManager,
-    metric: Vec<DeviceBuf<f64>>,
-    staging: Option<PinnedBuf<f64>>,
-}
-
-/// The manager's lock and every GPU's.
-fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
-    budget.locks(
-        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
-    );
-}
-
-#[derive(Clone, Copy)]
-struct EriS;
-
-impl Step<Run> for EriS {
-    const NAME: &'static str = "eri";
-    const STREAMS: usize = 2;
-    type Output = Eri;
-    type Reads = ();
-    type Request = ();
-
-    fn slot(bus: &Run) -> &Slot<Eri> {
-        &bus.eri
-    }
-
-    fn placement(_: &Shared) -> Placement {
-        Placement::AllGpus
-    }
-
-    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
-        let (_, q, _, a, v) = s.counts();
-        // The transform's batch of one row and either Lagrangian pass's,
-        // as the `eri` step folds them for the gradient.
-        let least = [
-            EriManager::transform_least(&s.dims, (a, v)),
-            EriManager::lambda_least(&s.dims, (v, a)),
-            EriManager::lambda_least(&s.dims, (a, v)),
-        ]
-        .into_iter()
-        .fold((0, 0), |l, x| (l.0.max(x.0), l.1.max(x.1)));
-        // Unscreened, as the run that wrote the orbitals.
-        let manager = EriManager::new(&s.dims, 1, 2, None, (0.0, false, false), least, budget);
-        lock_eri_and_every_gpu(budget);
-        Ok(Eri {
-            manager,
-            metric: (0..budget.gpus())
-                .map(|g| budget.device(g, q * q))
-                .collect(),
-            staging: Some(budget.pinned(0, q * q)),
-        })
-    }
-
-    fn compute(
-        out: &mut Eri,
-        view: &View<'_, Run, Self>,
-        held: &mut Held<'_>,
-        streams: &StepStreams,
-        scratch: &Lease<'_>,
-    ) -> Status {
-        let s = view.shared();
-        let mut staging = out.staging.take().expect("the staging is home");
-        staging.copy_from_slice(&s.metric);
-        for (g, metric) in out.metric.iter_mut().enumerate() {
-            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
-        }
-        out.staging = Some(staging);
-        out.manager.build(
-            &s.dims,
-            (&s.basis, &s.aux),
-            &out.metric,
-            held,
-            streams,
-            scratch,
-        )
-    }
-    fn load(
-        _: &mut Self::Output,
-        _: &View<'_, Run, Self>,
-        _: &mut Held<'_>,
-        _: &StepStreams,
-        _: &Lease<'_>,
-    ) -> Status {
-        unreachable!("the bus never loads {}", Self::NAME)
-    }
-    fn write(
-        _: &Self::Output,
-        _: &View<'_, Run, Self>,
-        _: &mut Held<'_>,
-        _: &StepStreams,
-        _: &Lease<'_>,
-    ) -> Status {
-        Ok(())
     }
 }
 
@@ -446,27 +266,6 @@ impl Found {
     }
 }
 
-/// `a b`, both `n × n` column-major.
-fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
-    (0..n * n)
-        .map(|at| {
-            let (i, j) = (at % n, at / n);
-            (0..n).map(|k| a[i + n * k] * b[k + n * j]).sum()
-        })
-        .collect()
-}
-
-/// `max |F C − S C ε|`, `F = H + G`, all `n × n` column-major.
-fn roothaan(s: &Shared, g: &[f64]) -> f64 {
-    let n = s.dims.n_ao;
-    let f: Vec<f64> = s.h.iter().zip(g).map(|(h, g)| h + g).collect();
-    let fc = product(n, &f, &s.c);
-    let sc = product(n, &s.s, &s.c);
-    (0..n * n)
-        .map(|at| (fc[at] - sc[at] * s.eps[at / n]).abs())
-        .fold(0.0, f64::max)
-}
-
 #[derive(Clone, Copy)]
 struct Probe;
 
@@ -479,7 +278,7 @@ impl Step<Run> for Probe {
     type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Found> {
-        &bus.probe
+        bus.probe()
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -563,26 +362,9 @@ impl Step<Run> for Probe {
         let manager = &view.read(EriS).manager;
 
         // C up, and the guard: G of the committed orbitals' density.
-        let mut staging = out.staging.take().expect("the staging is home");
-        staging.copy_from_slice(&s.c);
-        staging = held
-            .gpu(GPU0)
-            .stream()
-            .upload(&mut out.c, staging)?
-            .sync()?;
-        manager.build_jk(
-            &s.dims,
-            &s.basis,
-            held,
-            (&[Density::Occupied(part(&out.c, 0, n * o), o)], false),
-            &mut [JkSum {
-                j: &[1.0],
-                k: &[-0.5],
-                into: part_mut(&mut out.g, 0, n * n),
-            }],
-        )?;
-        staging = held.gpu(GPU0).stream().download(staging, &out.g)?.sync()?;
-        out.roothaan = roothaan(s, &staging);
+        let staging = out.staging.take().expect("the staging is home");
+        let (roothaan, mut staging) = guard(manager, s, held, (&mut out.c, &mut out.g), staging)?;
+        out.roothaan = roothaan;
 
         // B_ia, the active occupied block on the left, as `mp2_pairs`.
         manager.transform(
@@ -688,7 +470,7 @@ impl Step<Run> for Probe {
             &mut out.c_eps,
         );
         for (from, to) in [
-            (&s.z[..], &mut out.z),
+            (&s.own.z[..], &mut out.z),
             (&out.lagrangian[2][..], &mut out.p_ao_device),
             (&out.lagrangian[3][..], &mut out.g_ao_device),
             (&out.x_mo[..], &mut out.x_mo_device),
@@ -765,7 +547,7 @@ impl Step<Run> for Probe {
                 .collect();
             for b in 0..v {
                 let two_electron: f64 = (0..n).map(|m| c[m + n * (o + b)] * g_c[m]).sum();
-                let z = s.z[b + v * i];
+                let z = s.own.z[b + v * i];
                 let r = (s.eps[o + b] - s.eps[i]) * z + 2.0 * two_electron - out.l()[b + v * i];
                 squares += r * r;
             }
@@ -793,45 +575,6 @@ impl Step<Run> for Probe {
     }
 }
 
-/// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
-fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
-    let mut full = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[lower_index(p, r)];
-            full[p + n * r] = v;
-            full[r + n * p] = v;
-        }
-    }
-    full
-}
-
-/// The molecule of `case`, bohr.
-fn molecule(case: &Value) -> Molecule {
-    let atoms = case["atoms"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| {
-            let at: Vec<f64> = a["coord"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_f64().unwrap())
-                .collect();
-            Atom {
-                position: Double3 {
-                    x: at[0],
-                    y: at[1],
-                    z: at[2],
-                },
-                element: Element::from_symbol(a["symbol"].as_str().unwrap()),
-            }
-        })
-        .collect();
-    Molecule::new(atoms, case["charge"].as_i64().unwrap() as i32, 1)
-}
-
 /// The reference case `name`'s committed system: its orbitals' file
 /// prefix.
 fn system(name: &str) -> &'static str {
@@ -843,85 +586,46 @@ fn system(name: &str) -> &'static str {
     }
 }
 
+/// The case `name` of `data/mp2_gradient.json`.
+fn case(name: &str) -> Value {
+    reference_case("mp2_gradient.json", name)
+}
+
 /// The plan of the reference case `name` over `devices` logical GPUs of
 /// card 0, the density phase at `grant`, budgeted and run, its staleness
 /// guard on the committed orbitals held.
 fn ran(name: &str, devices: usize, grant: Option<usize>) -> Plan<Run> {
-    fb_mp2::check_library().unwrap();
     let case = case(name);
-    let m = molecule(&case);
-    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
-    let basis = place(fb_io::basis::resolve_basis(case["basis"].as_str().unwrap()).unwrap());
-    let aux = place(fb_io::basis::resolve_aux_basis(case["aux_basis"].as_str().unwrap()).unwrap());
-    let dims = EriDims::count(&basis, Some(&aux));
-    let (n, q) = (dims.n_ao, dims.n_aux);
-    assert_eq!(q as u64, case["naux"].as_u64().unwrap(), "{name}: naux");
-    let o = case["nocc"].as_u64().unwrap() as usize;
-    let frozen = case["frozen"].as_u64().unwrap() as usize;
-    let metric = unpack(q, &fb_integrals_host::df_metric::metric(&aux));
-    let charges = fb_integrals_host::v_potential_en::point_charges(&m);
-    let t = fb_integrals_host::t_kinetic::kinetic(&basis);
-    let v = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let h = unpack(n, &t.iter().zip(&v).map(|(t, v)| t + v).collect::<Vec<_>>());
-    let s = unpack(n, &fb_integrals_host::s_overlap::overlap(&basis));
     let sys = system(name);
-    let shared = Shared {
-        c: committed(&format!("mp2_density_{sys}_c.npy"), &[n, n]),
-        eps: committed(&format!("mp2_density_{sys}_epsilon.npy"), &[n]),
-        z: committed(&format!("mp2_density_{name}_z.npy"), &[n - o, o]),
-        basis,
-        aux,
-        dims,
-        metric,
-        h,
-        s,
-        frozen,
-        o,
-        grant,
-    };
-    let physical = vec![0; devices];
-    let caps = Caps::read(&physical, &vec![None; devices], None, Backing::Real).unwrap();
-    let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, physical.clone(), true),
-        locks: Locks::new(&physical),
-        shared,
-        eri: Slot::new(),
-        probe: Slot::new(),
-    });
-    let mut dag = Dag::new();
-    dag.add(EriS).add(Probe);
-    let plan = dag.build(bus).expect("the graph builds");
-    let executor = Executor::new(2);
-    plan.budget(&executor).expect("the plan budgets");
-    plan.execute(&executor).expect("the probe runs");
-    let roothaan = plan.output(Probe).roothaan;
-    println!("{name}: max |F C - S C eps| {roothaan:.3e} at the committed orbitals");
-    assert!(
-        roothaan <= ROOTHAAN_BAR,
-        "{name}: the committed orbitals are stale against the tree: max |F C - S C eps| \
-         {roothaan:e}; write them again with {REGENERATE}"
+    let system = System::new(
+        &case,
+        &format!("mp2_density_{sys}_c.npy"),
+        &format!("mp2_density_{sys}_epsilon.npy"),
     );
+    let (n, _, _, a, v) = system.counts();
+    let o = system.o;
+    assert_eq!(o as u64, case["nocc"].as_u64().unwrap(), "{name}: nocc");
+    // The transform's batch of one row and either Lagrangian pass's, as
+    // the `eri` step folds them for the gradient.
+    let eri_least = [
+        EriManager::transform_least(&system.dims, (a, v)),
+        EriManager::lambda_least(&system.dims, (v, a)),
+        EriManager::lambda_least(&system.dims, (a, v)),
+    ]
+    .into_iter()
+    .fold((0, 0), |l, x| (l.0.max(x.0), l.1.max(x.1)));
+    let shared = Shared {
+        system,
+        eri_limit: None,
+        eri_least,
+        own: Own {
+            z: committed(&format!("mp2_density_{name}_z.npy"), &[n - o, o]),
+            grant,
+        },
+    };
+    let plan = common::ran(shared, devices, Probe);
+    check_guard(name, plan.output(Probe).roothaan);
     plan
-}
-
-/// The largest magnitude of `of`.
-fn max_abs(of: &[f64]) -> f64 {
-    of.iter().fold(0.0, |m, x| m.max(x.abs()))
-}
-
-/// The largest elementwise difference of `a` and `b`; a NaN gives NaN.
-fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, |m, d| {
-            if d.is_nan() || m.is_nan() {
-                f64::NAN
-            } else {
-                m.max(d)
-            }
-        })
 }
 
 /// `c[.., first..first + k] p c[.., first..first + k]ᵀ` added into `into`,
@@ -1332,7 +1036,7 @@ fn check_relaxed(name: &str, plan: &Plan<Run>) {
 
     println!(
         "{name}: max |z| {:.3e}, true residual {:.2e} at the committed z",
-        max_abs(&s.z),
+        max_abs(&s.own.z),
         out.residual
     );
     assert!(
@@ -1356,7 +1060,7 @@ fn check_relaxed(name: &str, plan: &Plan<Run>) {
     for p in 0..o {
         p_mo[n * p..n * p + o].copy_from_slice(&out.p_occupied()[o * p..o * (p + 1)]);
         for b in 0..v {
-            let z = s.z[b + v * p];
+            let z = s.own.z[b + v * p];
             p_mo[o + b + n * p] = z;
             p_mo[p + n * (o + b)] = z;
         }
@@ -1384,7 +1088,7 @@ fn check_energy_weighted(what: &str, plan: &Plan<Run>) {
     let (c, eps) = (&s.c[..], &s.eps[..]);
     let out = plan.output(Probe);
     let (y_oo, y_ov, y_vv) = (out.y_oo(), out.y_ov(), out.y_vv());
-    let (p_oo, p_ab, z) = (out.p_occupied(), &out.p_ab, &s.z);
+    let (p_oo, p_ab, z) = (out.p_occupied(), &out.p_ab, &s.own.z);
 
     // [C_occᵀ G(P_AO) C_occ], at the relaxed density.
     let g = fock_like(n, &ao_squares(plan), &out.p_ao);

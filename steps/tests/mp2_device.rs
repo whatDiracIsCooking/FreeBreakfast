@@ -1,22 +1,13 @@
-//! `[mp2]` on a card (tier 4, `docs/mp2.md`, "The bars"):
-//! the closed-shell DF-MP2 energy against PySCF's `mp.dfmp2.DFMP2` over
-//! the SCF's own fit, `data/mp2.json` (written by `data/mp2_reference.py`
-//! over the tree's own basis documents), and water's energy at every
-//! placement against the widest run. Each case loads its SCF from the
-//! case's committed run directory (`common::loaded`), converged to 1e-12
-//! Eh and a commutator of 1e-10, and builds B, transforms it and runs the
-//! pair phase.
+//! `[mp2]` on a card (tier 4, `docs/mp2.md`, "The bars"): the
+//! closed-shell DF-MP2 energy's chain through the steps, water's energy at
+//! every placement against the widest run. Each case loads its SCF from
+//! the case's committed run directory (`common::loaded`), converged to
+//! 1e-12 Eh and a commutator of 1e-10, and builds B, transforms it and
+//! runs the pair phase. The energy against PySCF's is fb-mp2's
+//! (`mp2/gpu/tests/mp2_device.rs`), at the committed orbitals.
 //!
 //! **The bars, by analysis, one run.**
 //!
-//! - **Against PySCF, 1e-9 Eh** on E_scf, E_os, E_ss and E_corr. The MP2
-//!   energy is not stationary in the orbitals, so its error is first order
-//!   in theirs: a commutator of 1e-10 puts it near 1e-10 Eh, and the bar is
-//!   ten times that. The frozen counts are PySCF's `frozen`, reached here
-//!   as `frozen_core = false` (water, all electrons, in cc-pVDZ and in the
-//!   core-valence cc-pCVDZ over cc-pCVDZ-acCD-6-6), `true` (water's and
-//!   carbon monoxide's chemical cores, 1 and 2) and an integer (ammonium's
-//!   0).
 //! - **Between placements, 1e-11 Eh** on E_os, E_ss and E_corr, each
 //!   against the widest one-GPU run (every row of B resident, one aux
 //!   batch, B_ia resident, one pair block). A placement changes only the
@@ -62,23 +53,8 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
 use serde_json::Value;
 
-/// The bar against PySCF, hartree.
-const BAR: f64 = 1e-9;
 /// The bar between two placements of one calculation, hartree.
 const PLACEMENT_BAR: f64 = 1e-11;
-
-/// The case `name` of `data/mp2.json`.
-fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("mp2.json")).unwrap();
-    let all: Value = serde_json::from_str(&text).unwrap();
-    all["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
 
 /// The MP2 calculation over the run directory `fixture`, its SCF loaded,
 /// `frozen_core` as given (`None` is `true`).
@@ -104,89 +80,6 @@ fn ran(config: Config) -> Run {
     run(config, Backing::Real).expect("the MP2 calculation runs")
 }
 
-/// The reference case `name` over `fixture` at `frozen_core`, held to
-/// PySCF's four energies at [`BAR`], its frozen count and aux functions
-/// the reference's.
-fn check(name: &str, fixture: &str, frozen_core: Option<usize>) {
-    let _card = common::hold_the_card();
-    let case = case(name);
-    let run = ran(mp2(fixture, frozen_core));
-    let shared = run.plan.bus().shared();
-    assert_eq!(
-        shared.dims.eri.n_aux as u64,
-        case["naux"].as_u64().unwrap(),
-        "{name}: the aux functions"
-    );
-    let out = run.plan.output(Mp2Step);
-    assert_eq!(
-        out.frozen() as u64,
-        case["frozen"].as_u64().unwrap(),
-        "{name}: the frozen orbitals"
-    );
-    let found = energies(&run);
-    for (what, got, key) in [
-        ("E_scf", found[0], "scf_energy"),
-        ("E_os", found[1], "e_os"),
-        ("E_ss", found[2], "e_ss"),
-        ("E_corr", found[3], "e_corr"),
-    ] {
-        let want = case[key].as_f64().unwrap();
-        let miss = (got - want).abs();
-        println!("{name} {what}: {got:.12} against {want:.12}, {miss:.1e}");
-        assert!(miss <= BAR, "{name} {what}: {got} against {want}");
-    }
-    println!(
-        "{name}: SCS E_corr = {:.12}, {} frozen; aux batches of {}, pair blocks of {} ({})",
-        out.scs_correlation(),
-        out.frozen(),
-        run.plan.output(Mp2PairsStep).aux_batch_width(),
-        out.block_width(),
-        if out.resident() {
-            "resident"
-        } else {
-            "streamed"
-        }
-    );
-}
-
-/// Water in cc-pVDZ, every electron correlated: `frozen_core = false`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_with_all_electrons_matches_pyscf() {
-    check("h2o_ccpvdz", "h2o_ccpvdz", Some(0));
-}
-
-/// Water in cc-pVDZ, oxygen's 1s frozen by `frozen_core = true`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_with_its_core_frozen_matches_pyscf() {
-    check("h2o_ccpvdz_fc", "h2o_ccpvdz", None);
-}
-
-/// Water in cc-pCVDZ over cc-pCVDZ-acCD-6-6, the core-valence set with
-/// every electron correlated: `frozen_core = false`, the oxygen 1s pairs
-/// the tight functions are there for.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_in_the_core_valence_set_with_all_electrons_matches_pyscf() {
-    check("h2o_ccpcvdz_ae", "h2o_ccpcvdz_accd", Some(0));
-}
-
-/// The ammonium cation in cc-pVDZ, `frozen_core = 0`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn ammonium_with_all_electrons_matches_pyscf() {
-    check("nh4_ccpvdz", "nh4_ccpvdz", Some(0));
-}
-
-/// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen by
-/// `frozen_core = true`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn carbon_monoxide_with_its_cores_frozen_matches_pyscf() {
-    check("co_ccpvtz", "co_ccpvtz", None);
-}
-
 /// `found` against `widest`, E_os, E_ss and E_corr at [`PLACEMENT_BAR`].
 fn same(what: &str, found: &[f64; 4], widest: &[f64; 4]) {
     for (name, i) in [("E_os", 1), ("E_ss", 2), ("E_corr", 3)] {
@@ -201,11 +94,18 @@ fn same(what: &str, found: &[f64; 4], widest: &[f64; 4]) {
 
 /// Water under `frozen_core = true` (the table's `None`) and under its
 /// count, 1: one plan, the energies of two runs of it at the placement
-/// bar. `false` parses to the count 0 itself (`mp2_host.rs`).
+/// bar. `false` parses to the count 0 itself (`mp2_host.rs`). Carbon
+/// monoxide's two cores under `true`, from a dry setup of its run
+/// directory's config: the count fb-mp2's `mp2_device.rs` takes from
+/// `mp2.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_chemical_core_is_its_count() {
     let _card = common::hold_the_card();
+    let co = fb_steps::MainBus::setup(mp2("co_ccpvtz", None), Backing::Dry).unwrap();
+    let shared = co.shared();
+    let cores = shared.config.options::<Mp2Step>().frozen(&shared.dims);
+    assert_eq!(cores, 2, "carbon's and oxygen's 1s");
     let keyed = ran(mp2("h2o_ccpvdz", None));
     let counted = ran(mp2("h2o_ccpvdz", Some(1)));
     assert_eq!(keyed.plan.output(Mp2Step).frozen(), 1, "oxygen's 1s");
