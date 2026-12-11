@@ -26,8 +26,8 @@
 //! | `2 κ[core, rot] (V^c + V^a)[rot, :]` | core, all | three gemms |
 //! | `γ κ[act, :] V^c` | active, all | three gemms |
 //! | `H_act vec(κ[:, act])` | all, active | one gemv |
-//! | `γ C_actᵀ (2 J − K)[D₃] C` | active, all | the pass, then three gemms |
-//! | `C_coreᵀ (2 J − K)[2 D₃ + D₄] C_rot` | core, active and virtual | the pass, then two gemms |
+//! | `γ C_actᵀ (2 J − K)[D₃] C` | active, all | the first pass, then three gemms |
+//! | `C_coreᵀ (2 J − K)[2 D₃ + D₄] C_rot` | core, active and virtual | both passes, then three gemms |
 //!
 //! rot is `[n_core, n_mo)`. `H_act[(p, u), (r, v)] = Σ_wx (pr|wx) Γ_wxuv +
 //! (pw|rx) (Γ_uwxv + Γ_wuxv)` is `gen_g_hop`'s `hdm2`, an `(n_mo n_act)²`
@@ -37,27 +37,32 @@
 //! κ[core, rot] C_rotᵀ` and `D₄ = C_act γ κ[act, :] Cᵀ`, each plus its
 //! transpose, are `update_jk_in_ah`'s transition densities.
 //!
-//! **One J/K pass a column, of two factored densities.** The core–virtual
-//! block of H holds `(ai|bj)`-type integrals over two core and two
-//! non-active indices, which no ppaa or papa carries, so a product with a
-//! core takes the J and K of D₃ and of `D′ = 2 D₃ + D₄`. Both are
-//! [`Density::Shared`] against the occupied orbitals `C_occ = C[:, :n_occ]`:
-//! `D₃ = L₃ C_occᵀ + C_occ L₃ᵀ` with `L₃ = [C_rot κ[core, rot]ᵀ, 0]`, and
-//! `D′ = L′ C_occᵀ + C_occ L′ᵀ` with `L′ = [2 C_rot κ[core, rot]ᵀ,
-//! C (γ κ[act, :])ᵀ]`, so the pass half-transforms B by `C_occ` once for
-//! both, and each sum is `2 J − K` of its density. `n_core = 0` makes no
-//! pass.
+//! **Two J/K passes a column, each density at its own rank.** The
+//! core–virtual block of H holds `(ai|bj)`-type integrals over two core
+//! and two non-active indices, which no ppaa or papa carries, so a product
+//! with a core takes the J and K of D₃ and of D₄. Each is
+//! [`Density::Shared`] against the orbitals its rows are on: `D₃ = L₃
+//! C_coreᵀ + C_core L₃ᵀ` with `L₃ = C_rot κ[core, rot]ᵀ` (`n_core`
+//! columns), and `D₄ = L₄ C_actᵀ + C_act L₄ᵀ` with `L₄ = C (γ κ[act,
+//! :])ᵀ` (`n_act` columns). A pass's left factors share one right factor,
+//! so D₃ is the first pass, against C_core, into `G₃ = (2 J − K)[D₃]`, and
+//! D₄ the second, against C_act, into G₄; the core rows take `G′ = 2 G₃ +
+//! G₄` as two gemms against C_rot. Each density's half-transform and
+//! exchange cost its own rank, `n_core` or `n_act` columns: one pass of D₃
+//! and `D′ = 2 D₃ + D₄` both against `C_occ` cost `n_occ` columns each and
+//! redid D₃'s inside D′'s (`docs/casscf_hessian.md`, "Steps").
+//! `n_core = 0` makes no pass.
 //!
-//! **A block of columns, one pass** ([`Hessian::block`]): the CP-CASSCF
-//! solve applies H to many columns at once, and over k columns the 2k
-//! densities go into one [`EriManager::build_jk`], each with its own sum,
-//! so B is read once for the block. Each column keeps its X₂, L₃, L′, G₃
-//! and G′ across the pass in the caller's scratch ([`Block`],
-//! [`block_least`] a column); κ, W, T and the gemms' scratch are the
-//! store's, a column at a time. A column's sums are the single product's,
-//! the pass's batch order aside. A product of one column is the single
-//! path whether or not a block is lent, so the solve loop's and the
-//! Z-vector's products are what they were.
+//! **A block of columns, two passes** ([`Hessian::block`]): the CP-CASSCF
+//! solve applies H to many columns at once, and over k columns the k D₃
+//! go into one [`EriManager::build_jk`] and the k D₄ into a second, each
+//! with its own sum, so B is read twice for the block. Each column keeps
+//! its X₂, L₃, L₄, G₃ and G₄ across the passes in the caller's scratch
+//! ([`Block`], [`block_least`] a column); κ, W, T and the gemms' scratch
+//! are the store's, a column at a time. A column's sums are the single
+//! product's, the passes' batch order aside. A product of one column is
+//! the single path whether or not a block is lent, so the solve loop's
+//! and the Z-vector's products are what they were.
 //!
 //! **The diagonal** is `gen_g_hop`'s `h_diag`, assembled on the host in
 //! O(pairs) from what the one read brings down: the diagonals of h, F^I,
@@ -93,6 +98,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
 use fb_recipes::LinearOperator;
 use std::ops::DerefMut;
+use std::slice;
 
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
@@ -113,8 +119,9 @@ pub fn store_len(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize
 
 /// The device scratch one column of [`Hessian::block`]'s block holds, in
 /// doubles, at `n_ao` AOs, `n_mo` orbitals, `n_core` core and `n_act`
-/// active ones: its X₂ (`n_mo²`), the pass's two left factors (`n_ao
-/// n_occ` each) and its two sums (`n_ao²` each). A caller's block is k of
+/// active ones: its X₂ (`n_mo²`), the passes' two left factors (`n_ao
+/// n_occ` each, of which L₃ takes the first `n_core` columns and L₄ the
+/// last `n_act`) and its two sums (`n_ao²` each). A caller's block is k of
 /// these, k whatever its lease holds past its other tenants, one at the
 /// least.
 #[must_use]
@@ -194,8 +201,9 @@ fn pieces_len(m: usize, n_core: usize, a: usize) -> usize {
 
 /// The orbital Hessian at fixed CI at one point (the module's doc), and
 /// its product as a [`LinearOperator`] of order [`Pairs::count`]: each
-/// column a [`EriManager::build_jk`] pass of two densities when there is
-/// a core, with the GPU guards and the manager's in the `held` the solver
+/// column two [`EriManager::build_jk`] passes of a density each when
+/// there is a core, with the GPU guards and the manager's in the `held`
+/// the solver
 /// hands it, and everything else on gpu0's stream.
 pub struct Hessian<'a> {
     manager: &'a EriManager,
@@ -211,7 +219,7 @@ pub struct Hessian<'a> {
     /// `Cᵀ h C`, then `H_act`.
     own: PartMut<'a, f64>,
     scratch: PartMut<'a, f64>,
-    /// [`Hessian::block`]'s columns, each's X₂, L₃, L′, G₃ and G′; none
+    /// [`Hessian::block`]'s columns, each's X₂, L₃, L₄, G₃ and G₄; none
     /// without it.
     block: Vec<[PartMut<'a, f64>; 5]>,
 }
@@ -230,7 +238,9 @@ impl<'a> Hessian<'a> {
     /// `least` holding
     /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2, ring))`, a pass of
     /// two left factors of `n_occ = n_core + n_act` columns, each with its
-    /// own sum. Everything else is enqueued on gpu0's stream; `store` is
+    /// own sum, which holds each of a product's two passes (one left
+    /// factor of `n_core` columns, then one of `n_act`). Everything else
+    /// is enqueued on gpu0's stream; `store` is
     /// [`store_len`] long and the operator keeps it, and the one read is
     /// the diagonal's, into `host`, [`host_len`] long.
     ///
@@ -517,12 +527,13 @@ impl<'a> Hessian<'a> {
     }
 
     /// The same H with its products over a block of columns: each run of
-    /// at most k columns of a product one [`EriManager::build_jk`] pass of
-    /// their 2k densities, k the columns `block` holds ([`Block::new`]),
-    /// in place of a pass a column. The manager is then the one made at a
-    /// `least` holding `EriManager::jk_least(dims, (Some(n_occ), 1), (2 k,
-    /// ring))`. A product of one column stays the column's own pass, as
-    /// without the block, to the bit.
+    /// at most k columns of a product two [`EriManager::build_jk`] passes
+    /// of their k densities each, k the columns `block` holds
+    /// ([`Block::new`]), in place of two passes a column. The manager is
+    /// then the one made at a `least` holding
+    /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2 k, ring))`, which
+    /// holds each of the two. A product of one column stays the column's
+    /// own passes, as without the block, to the bit.
     #[debug_requires(
         eq!(block.sizes, (self.dims.n_ao, self.n_mo, self.n_core, self.n_act)),
         "the block is laid out at this H's sizes"
@@ -578,31 +589,18 @@ impl<'a> Hessian<'a> {
             [reborrow(&mut x2), reborrow(&mut l3), reborrow(&mut lp)],
         )?;
         if nc > 0 {
-            // 2 J − K of D₃ and of D′, against C_occ.
-            let c_occ = part(c, 0, n * no);
-            manager.build_jk(
-                dims,
-                basis,
+            let mut column = [
+                reborrow(&mut x2),
+                reborrow(&mut l3),
+                reborrow(&mut lp),
+                reborrow(&mut g3),
+                reborrow(&mut gp),
+            ];
+            core_passes(
+                (manager, dims, basis),
                 held,
-                (
-                    &[
-                        Density::Shared(part(&l3, 0, n * no), c_occ, no),
-                        Density::Shared(part(&lp, 0, n * no), c_occ, no),
-                    ],
-                    false,
-                ),
-                &mut [
-                    JkSum {
-                        j: &[2.0, 0.0],
-                        k: &[-1.0, 0.0],
-                        into: part_mut(&mut g3, 0, n * n),
-                    },
-                    JkSum {
-                        j: &[0.0, 2.0],
-                        k: &[0.0, -1.0],
-                        into: part_mut(&mut gp, 0, n * n),
-                    },
-                ],
+                (c, nc, a),
+                slice::from_mut(&mut column),
             )?;
         }
         point.after(
@@ -655,31 +653,7 @@ impl<'a> Hessian<'a> {
             )?;
         }
         if nc > 0 {
-            // 2 J − K of each column's D₃ and D′, against C_occ: densities
-            // 2 j and 2 j + 1 into the sums at the same places, each sum's
-            // weights the window of the unit row that puts its one weight
-            // at its own density.
-            let c_occ = part(c, 0, n * no);
-            let d = 2 * k;
-            let (j_unit, k_unit): (Vec<f64>, Vec<f64>) = (0..2 * d - 1)
-                .map(|i| match i == d - 1 {
-                    true => (2.0, -1.0),
-                    false => (0.0, 0.0),
-                })
-                .unzip();
-            let (mut densities, mut sums) = (Vec::new(), Vec::new());
-            for (s, [_, l3, lp, g3, gp]) in columns.iter_mut().enumerate() {
-                let (l3, lp): (&PartMut<'_, f64>, &PartMut<'_, f64>) = (l3, lp);
-                for (at, left, into) in [(2 * s, l3, g3), (2 * s + 1, lp, gp)] {
-                    densities.push(Density::Shared(part(left, 0, n * no), c_occ, no));
-                    sums.push(JkSum {
-                        j: &j_unit[d - 1 - at..][..d],
-                        k: &k_unit[d - 1 - at..][..d],
-                        into: part_mut(into, 0, n * n),
-                    });
-                }
-            }
-            manager.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
+            core_passes((manager, dims, basis), held, (c, nc, a), columns)?;
         }
         for (j, [x2, _, _, g3, gp]) in columns.iter_mut().enumerate() {
             point.after(
@@ -733,6 +707,42 @@ impl LinearOperator for Hessian<'_> {
 fn reborrow<'p>(of: &'p mut PartMut<'_, f64>) -> PartMut<'p, f64> {
     let len = of.len();
     part_mut(of, 0, len)
+}
+
+/// Each column's `G₃ = (2 J − K)[D₃]` and `G₄ = (2 J − K)[D₄]` (the
+/// module's doc), a column `[x2, l3, lp, g3, g4]` (a [`Block`]'s) with
+/// L₃ on l3's first `n_core` columns and L₄ on lp's last `n_act`: one pass of every D₃
+/// against C_core, then one of every D₄ against C_act, density s into
+/// sum s, each sum's weights the window of the unit row that puts its
+/// one weight at its own density.
+fn core_passes(
+    (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    (c, nc, a): (&Part<'_, f64>, usize, usize),
+    columns: &mut [[PartMut<'_, f64>; 5]],
+) -> Status {
+    let (n, k) = (dims.n_ao, columns.len());
+    let (j_unit, k_unit): (Vec<f64>, Vec<f64>) = (0..2 * k - 1)
+        .map(|i| match i == k - 1 {
+            true => (2.0, -1.0),
+            false => (0.0, 0.0),
+        })
+        .unzip();
+    for (at, rank) in [(0, nc), (nc, a)] {
+        let right = part(c, n * at, n * rank);
+        let (mut densities, mut sums) = (Vec::new(), Vec::new());
+        for (s, [_, l3, lp, g3, g4]) in columns.iter_mut().enumerate() {
+            let (left, into) = if at == 0 { (&*l3, g3) } else { (&*lp, g4) };
+            densities.push(Density::Shared(part(left, n * at, n * rank), right, rank));
+            sums.push(JkSum {
+                j: &j_unit[k - 1 - s..][..k],
+                k: &k_unit[k - 1 - s..][..k],
+                into: part_mut(into, 0, n * n),
+            });
+        }
+        manager.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
+    }
+    Ok(())
 }
 
 /// What every column's product reads at the point: the sizes, the pairs,
@@ -880,8 +890,8 @@ impl<'p> Point<'p> {
         )?;
 
         if nc > 0 {
-            // L₃ = [C_rot κ[core, rot]ᵀ, 0] and L′ = [2 L₃'s first, C Tᵀ].
-            gpu.stream().zero(&mut l3)?;
+            // L₃ = C_rot κ[core, rot]ᵀ on l3's first n_core columns, and
+            // L₄ = C Tᵀ on lp's last n_act.
             gpu.gemm(
                 OP_N,
                 OP_T,
@@ -897,7 +907,6 @@ impl<'p> Point<'p> {
                 &mut l3,
                 ni,
             )?;
-            gpu.geam(OP_N, OP_N, ni, ci, 2.0, &l3, ni, 0.0, &l3, ni, &mut lp, ni)?;
             gpu.gemm(
                 OP_N,
                 OP_T,
@@ -917,14 +926,14 @@ impl<'p> Point<'p> {
         Ok(())
     }
 
-    /// A column's product past its J/K pass: with a core, the pass's
-    /// terms of G₃ and G′ added to `x2`, `t` and `y` the gemms' scratch;
+    /// A column's product past its J/K passes: with a core, the passes'
+    /// terms of G₃ and G₄ added to `x2`, `t` and `y` the gemms' scratch;
     /// then `H x = 2 (X₂ − X₂ᵀ)` packed into `out` through `kappa`'s place.
     #[allow(clippy::too_many_lines, reason = "the product, term by term")]
     fn after(
         &self,
         gpu: &GpuResources,
-        [mut x2, g3, gp]: [PartMut<'_, f64>; 3],
+        [mut x2, g3, g4]: [PartMut<'_, f64>; 3],
         (mut t, mut y, mut kappa): (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
         out: &mut PartMut<'_, f64>,
     ) -> Status {
@@ -968,22 +977,14 @@ impl<'p> Point<'p> {
                 &mut part_mut(&mut x2, nc, m2 - nc),
                 mi,
             )?;
-            // C_coreᵀ G′ C_rot on the core rows of the rot columns.
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ri,
-                ni,
-                1.0,
-                &gp,
-                ni,
-                &part(&c, n * nc, n * nr),
-                ni,
-                0.0,
-                &mut y,
-                ni,
-            )?;
+            // C_coreᵀ G′ C_rot on the core rows of the rot columns, G′ =
+            // 2 G₃ + G₄.
+            let c_rot = part(&c, n * nc, n * nr);
+            for (g, alpha, beta) in [(&g4, 1.0, 0.0), (&g3, 2.0, 1.0)] {
+                gpu.gemm(
+                    OP_N, OP_N, ni, ri, ni, alpha, g, ni, &c_rot, ni, beta, &mut y, ni,
+                )?;
+            }
             gpu.gemm(
                 OP_T,
                 OP_N,
