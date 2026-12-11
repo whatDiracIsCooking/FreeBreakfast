@@ -1,14 +1,13 @@
 # The nonadiabatic coupling <0|d1/dR> between the two lowest singlets of
-# water's state-averaged DF-CASSCF in cc-pVDZ: CAS(4,4) over the two lone
-# pairs and the two O-H antibonding orbitals, at equal weights, over the
-# DF-RHF's own fit in cc-pVDZ-JKFIT. casscf_response solves the coupling's
-# Z-vector at the transition orbital gradient, casscf_df_gradient builds
-# its numerator's densities and the CSF term's matrix, and casscf_nac sums
-# them. Writes the SCF's files and casscf.toml's, then nac.npy (n_atom x 3,
-# bohr^-1, the xyz file's atom order) and nac.json (the pair, its energies
-# and gap, the options, the numerator h_IJ and the CSF term apart, and the
-# Z-vector's true residual and products), beside budget.txt and
-# timing.json.
+# water's state-averaged DF-CASSCF in cc-pVDZ: CAS(4,4) about the frontier
+# orbitals, at equal weights, over the DF-RHF's own fit in cc-pVDZ-JKFIT.
+# casscf_response solves the coupling's Z-vector at the transition orbital
+# gradient, casscf_df_gradient builds its numerator's densities and the
+# CSF term's matrix, and casscf_nac sums them. Writes the SCF's files and
+# casscf.toml's, then nac.npy (n_atom x 3, bohr^-1, the xyz file's atom
+# order) and nac.json (the pair, its energies and gap, the options, the
+# numerator h_IJ and the CSF term apart, and the Z-vector's true residual
+# and products), beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
@@ -20,9 +19,8 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [casscf]               # the run's method: two roots or more, at any fixed weights or dynamic ones (casscf_dw_nac.toml)
-ncas = 4
+ncas = 4               # the default active orbitals: [2, 3, 5, 6] reach a saddle of the averaged energy, which casscf_response refuses
 nelecas = 4
-active = [2, 3, 5, 6]
 nroots = 2
 conv_tol_grad = 1e-8   # the coupling is first order in |g|: tighten it past the default 1e-6
 response_tolerance = 1e-10  # the Z-vector's bound before the gap scaling, the default

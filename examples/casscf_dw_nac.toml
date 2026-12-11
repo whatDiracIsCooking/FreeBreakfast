@@ -1,15 +1,15 @@
 # The nonadiabatic coupling <0|d1/dR> between the two lowest singlets of
-# water's dynamically weighted DF-CASSCF in cc-pVDZ: CAS(4,4) over the two
-# lone pairs and the two O-H antibonding orbitals, each root's weight
-# sech^2(beta (E_r - E_0)) normalized and set from the roots' energies, over
-# the DF-RHF's own fit in cc-pVDZ-JKFIT. The weights move with the
-# energies, so casscf_response solves one Z-vector a root, the correction u
-# for the transition orbital gradient and one more Z-vector at that
-# gradient plus u's roots', and the numerator is the transition
-# functional's plus sum_s u_s E_s at the converged weights. Writes the SCF's
-# files and casscf.toml's, then nac.npy (n_atom x 3, bohr^-1, the xyz
-# file's atom order) and nac.json (as casscf_nac.toml's, with the converged
-# weights, beta and u), beside budget.txt and timing.json.
+# water's dynamically weighted DF-CASSCF in cc-pVDZ: CAS(4,4) about the
+# frontier orbitals, each root's weight sech^2(beta (E_r - E_0))
+# normalized and set from the roots' energies, over the DF-RHF's own fit
+# in cc-pVDZ-JKFIT. The weights move with the energies, so casscf_response
+# solves one Z-vector a root, the correction u for the transition orbital
+# gradient and one more Z-vector at that gradient plus u's roots', and the
+# numerator is the transition functional's plus sum_s u_s E_s at the
+# converged weights. Writes the SCF's files and casscf.toml's, then
+# nac.npy (n_atom x 3, bohr^-1, the xyz file's atom order) and nac.json
+# (as casscf_nac.toml's, with the converged weights, beta and u), beside
+# budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -21,9 +21,8 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [casscf]               # the run's method: two roots or more
-ncas = 4
+ncas = 4               # the default active orbitals: [2, 3, 5, 6] reach a saddle of the averaged energy, which casscf_response refuses
 nelecas = 4
-active = [2, 3, 5, 6]
 nroots = 2
 dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
 conv_tol_grad = 1e-8   # the coupling is first order in |g| and in the weights' 1e-8
