@@ -1,0 +1,100 @@
+# The full-ERI RHF gradient, a tile at a time
+
+Milestone 69's prototype: the two-electron term of the closed-shell RHF
+nuclear gradient under the conventional (four-index) ERI, built a tile at
+a time on one GPU and contracted by BLAS, with nothing stored. `reference/`
+holds the references and the dense model that settles the conventions
+(its README's "Conventions"). This crate is the host half so far (#3204):
+the pair tables, the cuts and each tile's tasks. The kernels, the device
+loop and the gradient come in the milestone's later issues.
+
+## What is here
+
+- `src/records.rs`: the shell-pair classes and their tables, as
+  `fb_integrals_sys::pass_tasks` and `conventional_eri_pass` take them.
+  `for_each_pair`, `class_of`, the class count and the host half of
+  `BraRecords` (`pair_tables`) are copies of `fb-integrals`' private
+  pieces, so the workspace's surface stays as it is. The records' device
+  half (`mmd_records`, the screen) is the device loop's.
+- `src/cuts.rs`: `shell_rows`' row blocks, and each layout's tiles at a
+  byte budget, 12 values an element in layout A and 6 in B. The row ranges
+  are the reference's `partition`, so a diagonal tile is the reference's.
+  A row range's columns are cut only when the full-width rectangle does
+  not fit, and then each piece takes whole blocks while the next still
+  fits. A lone block is kept whatever its size. Layout A's tiles are each
+  row range's diagonal square and the rectangle left of it. Layout B's are
+  each row range across the full width.
+- `src/tasks.rs`: a tile's tasks for each class pair and pass, in the
+  layout `conventional_eri_pass` takes, and `Task::targets`, the host's
+  model of where each task's elements go.
+
+## Tasks and where their elements go
+
+A task of `pass_tasks` is a canonical quartet and one target block of a
+pass. The block is an unordered pair of oriented shell pairs `P = (M, N)`
+and `Q = (L, S)`. Its row block is the larger of `M` and `L`'s, and its
+column block the smaller's.
+
+- **Layout A** keeps the task unchanged when its row block is in the
+  tile's rows and its column block in the tile's columns. Its element goes
+  where the triangle puts it: `(max, min)` of `pidx(m, n)` and
+  `pidx(l, s)`, skipping `pidx(m, n) < pidx(l, s)` on a `diag` task, as
+  the pass kernel does. On a diagonal tile the `l, s` slots are the
+  transposed element's `m, n`, so the task owns both.
+- **Layout B** places an element at `(pidx(m, n), pidx(l, s))`, with the
+  row pair named by the roles' `m, n`. There is no `(max, min)` and no
+  `diag` skip, so every B task carries `diag` 0. The **direct** target
+  names the larger pair (`P >= Q` by first AOs) as its row pair and covers
+  `P × Q`, the whole square of `P` when `P = Q`. It is kept when the larger
+  pair's block is in the tile's rows and the smaller's in its columns. The
+  **mirror** target, for `P != Q` only, names the smaller pair as its row
+  pair and covers `Q × P`. It is kept when the smaller pair's block is in
+  the tile's rows and the larger's in its columns.
+
+## Checks
+
+`tests/staging.rs` runs on the host, with no device. It covers water in
+cc-pVDZ and cc-pVTZ at the reference's two budgets (256 KiB and 4 MiB),
+each layout and each of `G_PASSES`. It checks that:
+
+- `shell_rows` equals the reference's `shell_rows`;
+- the pair tables hold every shell pair once, with its class and record
+  count;
+- the tiles cover each layout's region once. For layout A that is the
+  lower triangle, plus the upper half of each diagonal tile and nothing
+  else above the diagonal. For layout B it is the whole square. Each tile
+  is within the budget unless its columns are one block;
+- every element the tiles cover has exactly one owner among the tasks,
+  counted from their roles and offsets (`Task::targets`), and no task
+  writes outside its tile.
+
+| System | Budget | Layout | Tiles (diagonal) | Elements owned once, each pass | Tasks a pass (mirror) |
+|--------|--------|--------|------------------|------------------------------|-----------------------|
+| water cc-pVDZ | 256 KiB | A | 23 (6) | 52,972 | 3,081 |
+| water cc-pVDZ | 256 KiB | B | 21 | 90,000 | 6,084 (3,003) |
+| water cc-pVDZ | 4 MiB | A | 3 (2) | 69,100 | 3,081 |
+| water cc-pVDZ | 4 MiB | B | 2 | 90,000 | 6,084 (3,003) |
+| water cc-pVTZ | 256 KiB | A | 172 (18) | 1,592,683 | 32,131 |
+| water cc-pVTZ | 256 KiB | B | 254 | 2,927,521 | 64,009 (31,878) |
+| water cc-pVTZ | 4 MiB | A | 49 (10) | 1,622,197 | 32,131 |
+| water cc-pVTZ | 4 MiB | B | 43 | 2,927,521 | 64,009 (31,878) |
+
+A pass's tasks are one per target block: `n_sp (n_sp + 1) / 2` in layout
+A over `n_sp` shell pairs (78 and 253), and in layout B twice that less
+the `n_sp` diagonal blocks.
+
+## Build and run
+
+The crate links `fb-integrals-sys`, so it needs the CMake build first,
+CUDA (from the repository root):
+
+```bash
+cmake --preset cuda && cmake --build build-cuda
+cd experimental/full_eri_gradient
+cargo test --locked
+```
+
+`build.rs` gives the tests an rpath to WarpWraps' C ABI directory and to
+each `<build>/<module>/kernels`. `FB_RUST_BUILD_DIR` points it at a
+CMake build other than `build-cuda`. The tests need no device and take
+about 30 s unoptimized.

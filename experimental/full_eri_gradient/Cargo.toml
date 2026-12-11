@@ -1,0 +1,22 @@
+[package]
+name = "fb-full-eri-gradient"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The full-ERI RHF gradient's two-electron term built a tile at a time on one GPU: the pair tables, the tiles and their tasks on the host"
+
+[dependencies]
+# The placed basis the pair tables and the row blocks are read from.
+fb-basis = { path = "../../basis" }
+# pass_tasks, G_PASSES and the records tables' layout.
+fb-integrals-sys = { path = "../../integrals/sys" }
+
+[dev-dependencies]
+# The carried bases and the shared water.
+fb-io = { path = "../../io" }
+# The reference's JSON (its shell row cuts).
+serde_json = "1"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
