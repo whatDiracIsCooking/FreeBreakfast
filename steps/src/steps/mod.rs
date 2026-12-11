@@ -25,7 +25,7 @@ pub mod cubes;
 pub mod cubic;
 pub mod cubic_response;
 pub mod df_cubic;
-pub(crate) mod eom;
+pub mod eom;
 pub mod eri;
 pub mod gradient;
 pub mod guess;

@@ -99,6 +99,13 @@ gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
 hessian_response: 9 coordinates in batches of 3 atoms, CPHF at most 0 sweeps a batch (0 fp32), largest residual 0.00e0, 0 J/K passes
 hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
 cubic: max |E| = 0.000000e0 hartree/bohr³, asymmetry 0.00e0, sum rule 0.00e0; 0 modes, max |Φ| = 0.000000e0 hartree/(bohr³ Da^(3/2))
+== eom_ccsd.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+ccsd: 1 frozen, 4 active occupied and 19 virtual orbitals; dress batches of 116 aux rows, ladder blocks of 4 virtuals (B_vv held), residual blocks of 4 occupied (B_vv held)
+ccsd: E_corr(MP2) = 0.000000000000, E_corr = 0.000000000000 hartree after 0 iterations (|dE| = 0.0e0, |dt| = 0.0e0)
+ccsd: E = 0.000000000000 hartree, E_scf = 0.000000000000; T1 diagnostic 0.000000
+eom: 0 roots over 4 active occupied and 19 virtual orbitals (1 frozen) after 0 iterations, a subspace of at most 32 vectors
 == gradient.toml
 eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
 scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
