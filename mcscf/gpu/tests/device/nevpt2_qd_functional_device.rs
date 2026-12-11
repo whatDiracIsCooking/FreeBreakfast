@@ -94,7 +94,7 @@ use fb_mcscf::nevpt2::sc_adjoint::{
     sc_effective_hamiltonian_adjoint_scratch,
 };
 
-mod common;
+use crate::common;
 
 use common::fd;
 

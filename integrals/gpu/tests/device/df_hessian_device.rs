@@ -102,8 +102,7 @@
 
 // The references alone, not `common`: its allocation record would watch
 // the probes' bodies, which stage on the heap as a test's may.
-#[path = "common/fd.rs"]
-mod fd;
+use crate::common::fd;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -238,7 +238,7 @@
   "h": 0.000244140625,
   "provenance": {
     "card": "NVIDIA RTX A6000",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_qd_lagrangian_stationarity_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_qd_lagrangian_stationarity_device::writes_the_difference_references --test-threads=1",
     "revision": "475172bde4c9-dirty"
   },
   "seed": 35330

@@ -1,6 +1,6 @@
 {
   "name": "h-shell-test",
-  "description": "Hydrogen with an s shell and one h shell (l = 5): a basis past the conventional ERI's kernels, read from its path by tests/conventional_refusal.rs",
+  "description": "Hydrogen with an s shell and one h shell (l = 5): a basis past the conventional ERI's kernels, read from its path by tests/host/conventional_refusal.rs",
   "role": "orbital",
   "function_types": ["gto", "gto_spherical"],
   "elements": {
