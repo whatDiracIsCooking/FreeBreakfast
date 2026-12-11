@@ -311,7 +311,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases" | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step) |
+| `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases": its body `fb_cc::eom::solve::solve`, over the right sigma's turn `fb_cc::eom::solve::Sigma`, the step its layout, carve and files | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step), #3676 (the solve into `fb-cc`) |
 | `eom_left` | Reads `ccsd`, `eom` and `mo_store`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root | L1 and L2 a root, the left ω, the largest `\|L_j·R_k\|`, j ≠ k | #3490 |
 | `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
 
@@ -469,7 +469,7 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 | Piece | Where | Issue |
 |---|---|---|
 | The equations' dense check | `cc/gpu/tests/data/eom_ccsd_dense.py`, `eom_ccsd_terms.json` | #3480 |
-| The energies' references | `steps/tests/data/eom_ccsd_reference.py`, `eom_ccsd.json` | #3481 |
+| The energies' references | `cc/gpu/tests/data/eom_ccsd_reference.py`, `eom_ccsd.json` (moved by #3676) | #3481 |
 | The strengths' references | `steps/tests/data/eom_ccsd_transition_reference.py`, `eom_ccsd_transition.json` | #3482 |
 | The nonsymmetric Davidson | `fb-recipes`, `recipes/gpu/src/davidson.rs` and a submodule, its projected problem on the device by `fb_recipes::hessenberg_qr` | #3504, over #3483's kernel |
 | The first-order dress | `cc/gpu/src/ccsd/dress.rs` | #3484 |
@@ -477,7 +477,7 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 | The right phase | `cc/gpu/src/eom/right.rs` | #3486 |
 | The left sigma | `cc/gpu/src/ccsd/lambda.rs`, `cc/gpu/src/ccsd/density.rs` | #3487 |
 | The transition densities | `cc/gpu/src/eom/transition.rs` | #3488 |
-| The right sigma's turn over every GPU | `fb-steps`, `steps/src/steps/eom/right.rs` | #3489 |
+| The right sigma's turn over every GPU, and the solve | `cc/gpu/src/eom/solve.rs` and its `cut` and `sigma` (moved from `fb-steps`' `steps/src/steps/eom/{solve,right}.rs` by #3676) | #3489, #3546 |
 | `[eom]`, the `eom` step, its files and the example | `fb-steps`, `steps/src/steps/eom/`, `examples/eom_ccsd.toml` | #3546 |
 | `eom_left` | `steps/src/steps/eom/left.rs` | #3490 |
 | `eom_transition`, `[eom] properties` | `steps/src/steps/eom/transition.rs`, `examples/eom_ccsd_properties.toml` | #3491 |

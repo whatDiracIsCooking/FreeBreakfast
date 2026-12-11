@@ -2366,8 +2366,8 @@ weights' closed form at a few energies in microseconds (#3086, #3102),
 and the rotated F^[x], connection terms and explicit two-electron pieces
 in `fb-mcscf` (`rotation_device.rs`), a parameter difference at
 C exp(±ε K) at one geometry, seconds on the water fixture (#3106, #3266),
-and the EOM-CCSD right sigma against the `ccsd` step's residual turn at
-`t ± h R` in `fb-steps` (`steps/src/steps/eom/right/tests.rs`), two turns
+and the EOM-CCSD right sigma against the CCSD iteration's residual turn
+at `t ± h R` in `fb-cc` (`cc/gpu/tests/eom_sigma_device.rs`), two turns
 on the water fixture in milliseconds, the tree against itself at one point
 (#3489).
 `doc_check/tests/fd_references.rs` fails a committed reference without

@@ -190,7 +190,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "eom_device",
-        "its number is fb-steps' own body's (`steps/src/steps/eom/solve.rs`); moving the body to its crate is the fix",
+        "its solve is fb-cc's (#3676) and formaldehyde over it is fb-cc's `eom_device`; the \
+         water's chain run stays, and the vectors' round trip, hand-rolled as `ccsd_device`'s, \
+         the scan reads as a second chain run",
     ),
     (
         "ccsd_lambda_device",

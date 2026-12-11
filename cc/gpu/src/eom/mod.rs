@@ -2,9 +2,11 @@
 //! "The phases"), over the contraction of `fb_recipes::einsum`: the right
 //! phase ([`right`]) a walk of tasks dealt over every GPU as the
 //! amplitudes' phases are, and the transition densities ([`transition`])
-//! amplitude-sized contractions on gpu0 alone.
+//! amplitude-sized contractions on gpu0 alone; and the solve over the
+//! right sigma's turn ([`solve`]), the `eom` step's body.
 
 #![forbid(unsafe_code)]
 
 pub mod right;
+pub mod solve;
 pub mod transition;
