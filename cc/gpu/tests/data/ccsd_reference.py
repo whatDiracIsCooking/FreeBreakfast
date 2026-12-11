@@ -1,13 +1,16 @@
 """PySCF's DF-CCSD energy references of the `ccsd` step's cases, written to
-ccsd.json. Generated once and committed; `tests/host/ccsd_reference_host.rs`
-guards it.
+ccsd.json. Generated once and committed; `fb-steps`'
+`tests/host/ccsd_reference_host.rs` guards it. Moved from
+`steps/tests/data/` with its first converting reader, `fb-cc`'s
+`tests/ccsd_device.rs` (#3645); `fb-steps`' generators that import it
+(`ccsd_gradient_reference.py`, `eom_ccsd_reference.py`) find it here.
 
 The cases are `mp2_reference.py`'s first four (`docs/mp2.md`, "The bars"):
 water in cc-pVDZ with every electron and with its core frozen, the
 ammonium cation, and carbon monoxide in cc-pVTZ with both cores frozen,
 at `mp2.json`'s geometries, charges, sets and frozen counts. Each loads
 its SCF, in the step's cases, from the MP2 case's committed run directory
-(`runs/<run>`), which the file names.
+(`fb-steps`' `steps/tests/data/runs/<run>`), which the file names.
 
 Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
 to `conv_tol` 1e-12 Eh and `conv_tol_grad` 1e-10) followed by PySCF's
@@ -44,7 +47,7 @@ generator (#3172) calls them at displaced points. Usage (from the checkout
 root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/ccsd_reference.py [--case NAME]
+        cc/gpu/tests/data/ccsd_reference.py [--case NAME]
 
 `--case` runs one case and writes nothing, to time it.
 """
@@ -60,7 +63,7 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 # `mp2_reference.py`, fb-mp2's.
 sys.path.insert(0, str(ROOT / "mp2" / "gpu" / "tests" / "data"))

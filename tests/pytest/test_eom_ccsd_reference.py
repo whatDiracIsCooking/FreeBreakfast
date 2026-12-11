@@ -53,7 +53,9 @@ def test_the_cases_are_the_run_directories():
 
 
 def test_the_water_is_ccsd_jsons():
-    ccsd = json.loads((DATA / "ccsd.json").read_text())
+    ccsd = json.loads(
+        (ROOT / "cc" / "gpu" / "tests" / "data" / "ccsd.json").read_text()
+    )
     (theirs,) = [c for c in ccsd["cases"] if c["name"] == "h2o_ccpvdz"]
     (ours,) = [c for c in REFERENCE["cases"] if c["name"] == "h2o_ccpvdz"]
     for key in ("run", "atoms", "basis", "aux_basis", "charge", "frozen", "naux"):

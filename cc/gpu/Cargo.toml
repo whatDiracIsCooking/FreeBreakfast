@@ -23,6 +23,8 @@ fb-recipes.workspace = true
 fb-kernel-abi.workspace = true
 # The stream type the bindings take, and the gemm's operation.
 wwr-sys.workspace = true
+# The iteration's turn lines and its DIIS restart (`ccsd::iteration`).
+log.workspace = true
 
 [dev-dependencies]
 # The residual phase's start against the DF-MP2 pair phase's energy on the

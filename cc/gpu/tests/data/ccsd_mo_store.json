@@ -1,0 +1,71 @@
+{
+  "backend": "CUDA",
+  "binary": "cargo run --locked -p fb-steps --bin free-breakfast -- <config>",
+  "card": "NVIDIA GeForce RTX 3080",
+  "command": "CUDA_VISIBLE_DEVICES=<k> uv run --frozen python cc/gpu/tests/data/eom_mo_store_reference.py",
+  "date": "2026-12-11",
+  "profile": "dev",
+  "rev": "0ed7dac0",
+  "rows": {
+    "ccsd_h2o_ccpvdz": {
+      "run": "h2o_ccpvdz",
+      "source": "steps/tests/data/runs/h2o_ccpvdz, its own orbitals",
+      "config": "input = \"<scratch>/in\"\noutput = \"<scratch>/out\"\n[molecule]\nxyz = \"steps/tests/data/runs/h2o_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nload = true\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n[ccsd]\n[mo_store]\nwrite = true\n",
+      "scf_energy": -76.02675151852918,
+      "blocks": {
+        "oo": {
+          "file": "ccsd_h2o_ccpvdz_mo_store_oo.npy",
+          "shape": [
+            15,
+            116
+          ]
+        },
+        "vo": {
+          "file": "ccsd_h2o_ccpvdz_mo_store_vo.npy",
+          "shape": [
+            95,
+            116
+          ]
+        },
+        "vv": {
+          "file": "ccsd_h2o_ccpvdz_mo_store_vv.npy",
+          "shape": [
+            190,
+            116
+          ]
+        }
+      },
+      "orbital_energies": "ccsd_h2o_ccpvdz_orbital_energies.npy"
+    },
+    "ccsd_nh4_ccpvdz": {
+      "run": "nh4_ccpvdz",
+      "source": "steps/tests/data/runs/nh4_ccpvdz, its own orbitals",
+      "config": "input = \"<scratch>/in\"\noutput = \"<scratch>/out\"\n[molecule]\nxyz = \"steps/tests/data/runs/nh4_ccpvdz.xyz\"\ncharge = 1\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nload = true\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n[ccsd]\n[mo_store]\nwrite = true\n",
+      "scf_energy": -56.545037708561836,
+      "blocks": {
+        "oo": {
+          "file": "ccsd_nh4_ccpvdz_mo_store_oo.npy",
+          "shape": [
+            15,
+            162
+          ]
+        },
+        "vo": {
+          "file": "ccsd_nh4_ccpvdz_mo_store_vo.npy",
+          "shape": [
+            145,
+            162
+          ]
+        },
+        "vv": {
+          "file": "ccsd_nh4_ccpvdz_mo_store_vv.npy",
+          "shape": [
+            435,
+            162
+          ]
+        }
+      },
+      "orbital_energies": "ccsd_nh4_ccpvdz_orbital_energies.npy"
+    }
+  }
+}

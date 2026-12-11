@@ -70,6 +70,8 @@ sys.path.insert(0, str(ROOT / "tools" / "emit"))
 # `mp2_reference.py`, fb-mp2's.
 sys.path.insert(0, str(ROOT / "mp2" / "gpu" / "tests" / "data"))
 sys.path.insert(0, str(HERE))
+# `ccsd_reference.py`, fb-cc's (#3645).
+sys.path.insert(0, str(ROOT / "cc" / "gpu" / "tests" / "data"))
 
 import numpy as np  # noqa: E402
 import pyscf  # noqa: E402

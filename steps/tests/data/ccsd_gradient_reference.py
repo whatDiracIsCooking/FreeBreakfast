@@ -85,6 +85,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 sys.path.insert(0, str(HERE))
+# `ccsd_reference.py` and `ccsd.json`, fb-cc's (#3645).
+CC_DATA = ROOT / "cc" / "gpu" / "tests" / "data"
+sys.path.insert(0, str(CC_DATA))
 
 import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
@@ -93,7 +96,7 @@ from pyscf import lib  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 OUT = HERE / "ccsd_gradient.json"
-ENERGIES = HERE / "ccsd.json"
+ENERGIES = CC_DATA / "ccsd.json"
 
 STEPS = (1e-3, 2e-3)  # bohr
 SCF_TOL = 1e-13

@@ -1,9 +1,13 @@
 //! `[ccsd]` on a card (tier 4, `docs/ccsd.md`, "The bars"): the
 //! closed-shell DF-CCSD energy against PySCF's `cc.rccsd.RCCSD` over the
-//! SCF's own fit, `data/ccsd.json` (written by `data/ccsd_reference.py`
-//! over the tree's own basis documents); water's energy at the least
+//! SCF's own fit, `fb-cc`'s `tests/data/ccsd.json` (written by its
+//! `ccsd_reference.py` over the tree's own basis documents), by the chain
+//! for the all-electron water and for carbon monoxide, whose cc-pVTZ MO
+//! store `fb-cc` does not carry; water's energy at the least
 //! `[ccsd] mem_per_gpu` and on two logical GPUs against the widest
-//! one-GPU run; and the amplitudes' round trip. Each case loads its SCF
+//! one-GPU run; and the amplitudes' round trip. The frozen-core water's
+//! and the ammonium's cases and the refusal at `max_iterations` are
+//! `fb-cc`'s `tests/ccsd_device.rs`, over the iteration itself (#3645). Each case loads its SCF
 //! from the case's committed run directory (`common::loaded`), converged
 //! to 1e-12 Eh and a commutator of 1e-10, and runs the chain to
 //! `mo_store` and `ccsd` with `energy_tolerance` 1e-11 and
@@ -47,9 +51,13 @@ const BAR: f64 = 1e-9;
 /// hartree.
 const PLACEMENT_BAR: f64 = 1e-10;
 
-/// The case `name` of `data/ccsd.json`.
+/// `fb-cc`'s `ccsd.json`, from this test's data (a steps test reads a
+/// method crate's data, never the reverse).
+const CCSD: &str = "../../../cc/gpu/tests/data/ccsd.json";
+
+/// The case `name` of `ccsd.json`.
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("ccsd.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(CCSD)).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
@@ -118,20 +126,6 @@ fn check(name: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_all_electrons_matches_pyscf() {
     check("h2o_ccpvdz");
-}
-
-/// Water in cc-pVDZ, oxygen's 1s frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_with_its_core_frozen_matches_pyscf() {
-    check("h2o_ccpvdz_fc");
-}
-
-/// The ammonium cation in cc-pVDZ, every electron correlated.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn ammonium_with_all_electrons_matches_pyscf() {
-    check("nh4_ccpvdz");
 }
 
 /// Carbon monoxide in cc-pVTZ, both 1s cores frozen.
@@ -239,31 +233,5 @@ fn the_amplitudes_round_trip_with_no_iteration() {
         (a.mp2_correlation(), b.mp2_correlation()),
     ] {
         assert_eq!(x.to_bits(), y.to_bits());
-    }
-}
-
-/// Water stopped at `[ccsd] max_iterations = 3`, short of its tolerances:
-/// a `Numerical` error naming the key and the last `|dE|` and `|dt|`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn a_run_at_max_iterations_is_an_error_naming_the_last_two() {
-    let _card = common::hold_the_card();
-    let mut config = ccsd("h2o_ccpvdz", 1);
-    config.options_mut::<CcsdStep>().max_iterations = 3;
-    let Err(error) = run(config, Backing::Real) else {
-        panic!("three turns do not converge water");
-    };
-    println!("{error}");
-    assert_eq!(
-        error.kind,
-        fb_core::error_handling::ErrorKind::Numerical,
-        "{error}"
-    );
-    for part in [
-        "[ccsd] max_iterations = 3",
-        "the last |dE| = ",
-        "and |dt| = ",
-    ] {
-        assert!(error.message.contains(part), "{part}: {error}");
     }
 }

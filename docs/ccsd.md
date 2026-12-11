@@ -240,14 +240,18 @@ One step of `fb-steps` after the SCF, `steps/src/steps/ccsd/` (#3173):
 
 - **`ccsd`**: reads `scf` and `mo_store`, which `[ccsd]` requests (#3173
   adds `[ccsd]` to the requests [`memory.md`](memory.md), "The MO store",
-  lists). The iteration above on every GPU under every GPU's lock. Its
-  `Output` holds `t1`, `t2`, the MP2 and CCSD correlation energies, the
-  SCF's energy and the total, and the iteration's record; its report
-  prints them with the frozen count and the T1 diagnostic.
+  lists). The iteration above on every GPU under every GPU's lock,
+  `fb_cc::ccsd::iteration::iterate` (#3645): the step declares that
+  module's layout (`tenants`) and host buffers (`Work`) in its
+  `mem_budget`, carves its lease (`carve`, `carve_gpu0`) and calls it
+  over its guards, ring streams and the SCF's and the MO store's
+  outputs. Its `Output` holds `t1`, `t2`, the MP2 and CCSD correlation
+  energies, the SCF's energy and the total, and the iteration's record;
+  its report prints them with the frozen count and the T1 diagnostic.
 
-The step makes the host waits of the turn: each other GPU's slices and
-rows down before they go up to gpu0, and gpu0's amplitudes down before
-the other GPUs' copies.
+The iteration makes the host waits of the turn: each other GPU's slices
+and rows down before they go up to gpu0, and gpu0's amplitudes down
+before the other GPUs' copies.
 
 ## Config
 
@@ -626,7 +630,8 @@ coming down, not the dressing.
 | The dress phase | `cc/gpu/src/ccsd/dress.rs`, #3168 |
 | The ladder phase | `cc/gpu/src/ccsd/ladder.rs`, #3169 |
 | The residual phase, the update's division, the energy and the start | `cc/gpu/src/ccsd/residual.rs`, #3170 |
-| The references over the same fit | `steps/tests/data/ccsd_reference.py` and `ccsd.json`, #3166 |
+| The references over the same fit | `cc/gpu/tests/data/ccsd_reference.py` and `ccsd.json`, #3166 (moved from `steps/tests/data/` by #3645) |
+| The iteration, its cut and its buffers | `cc/gpu/src/ccsd/iteration.rs`, moved from `steps/src/steps/ccsd/` by #3645; `cc/gpu/tests/ccsd_device.rs` over the committed MO stores of `cc/gpu/tests/data/eom_mo_store_reference.py`'s CCSD rows |
 | The equations' dense check | `steps/tests/data/ccsd_dense.py` and `ccsd_terms.json`, #3165 |
 | `[ccsd]`, the step, its files and the example | `fb-steps` (`steps/src/steps/ccsd/`), `examples/ccsd.toml`; `steps/tests/device/ccsd_device.rs`, `steps/tests/host/ccsd_host.rs`, #3173 |
 | What it measured | "Measured" on this page, #3176 |

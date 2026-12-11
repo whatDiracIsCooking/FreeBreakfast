@@ -1,8 +1,8 @@
 //! The DF-CCSD energy's generated references, read with no device (tier
-//! 3): `tests/data/ccsd.json`, PySCF's `RCCSD` over the SCF's own fit,
-//! written by `ccsd_reference.py` beside it, whose docstring says what
-//! each number is. The CCSD energies themselves are the step's cases' to
-//! meet; this test ties the file's inputs to what those cases load, per
+//! 3): `fb-cc`'s `tests/data/ccsd.json`, PySCF's `RCCSD` over the SCF's
+//! own fit, written by `ccsd_reference.py` beside it, whose docstring says
+//! what each number is. The CCSD energies themselves are the iteration's
+//! cases' to meet (`fb-cc`'s `tests/ccsd_device.rs` and the step's); this test ties the file's inputs to what those cases load, per
 //! case of `mp2.json`'s first four:
 //!
 //! - its E_scf within 1e-9 Eh of the committed run directory's
@@ -23,6 +23,10 @@ use serde_json::Value;
 /// test's data (a steps test reads a method crate's data, never the
 /// reverse).
 const MP2: &str = "../../../mp2/gpu/tests/data/mp2.json";
+
+/// fb-cc's `ccsd.json`, the DF-CCSD energy's PySCF references, the same
+/// way.
+const CCSD: &str = "../../../cc/gpu/tests/data/ccsd.json";
 
 /// `mp2.json`'s bar on an energy, Eh.
 const ENERGY_BAR: f64 = 1e-9;
@@ -51,7 +55,7 @@ fn energy(value: &Value, key: &str) -> f64 {
 #[test]
 fn the_ccsd_references_start_from_the_committed_scf_and_mp2() {
     let mp2 = cases(MP2);
-    let ccsd = cases("ccsd.json");
+    let ccsd = cases(CCSD);
     let names: Vec<_> = ccsd.iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,

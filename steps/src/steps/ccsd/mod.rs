@@ -1,8 +1,9 @@
 //! The `ccsd` step (`docs/ccsd.md`, "Steps"): the closed-shell DF-CCSD
 //! correlation energy after the SCF and the MO store, `fb-cc`'s three
 //! phases (dress, ladder, residual) on every GPU each turn, the Jacobi
-//! update, DIIS and the energy on gpu0 (`turn.rs`); its table
-//! (`options.rs`) and its cut (`cut.rs`) beside it.
+//! update, DIIS and the energy on gpu0, `fb_cc::ccsd::iteration::iterate`
+//! (`turn.rs` calls it); its table (`options.rs`) and its cut (`cut.rs`)
+//! beside it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), written from its
 //! `Output` by the generic write at the step's end and read into it by
@@ -30,11 +31,11 @@ pub(crate) mod cut;
 pub mod gradient;
 pub mod options;
 mod scopes;
-mod start;
 pub(crate) mod turn;
 
 pub(crate) use cut::beside_the_grant;
 use cut::{Cut, Phases, cut_of, tenants};
+use fb_cc::ccsd::iteration::Work;
 
 /// `ccsd.json`'s name.
 const RECORD: &str = "ccsd.json";
@@ -74,7 +75,7 @@ pub struct CcsdOutput {
     /// The turn's host buffers, charged here: the dress phase's slabs and
     /// shares, F̃ and the ladder's slices (`docs/ccsd.md`, "What it
     /// holds").
-    work: buffers::Work,
+    work: Work,
 }
 
 impl CcsdOutput {
@@ -244,7 +245,7 @@ impl Step<MainBus> for CcsdStep {
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
         budget.locks((0..budget.gpus()).map(LockId::Gpu));
-        let lens = buffers::Work::lens(&cut, &phases, budget.gpus());
+        let lens = Work::lens(&cut, &phases, budget.gpus());
         let words = lens
             .iter()
             .fold(cut.column(), |sum, len| sum.saturating_add(*len));
@@ -268,7 +269,7 @@ impl Step<MainBus> for CcsdStep {
             cut,
             phases,
             amplitudes: options.amplitudes(),
-            work: buffers::Work::budget(lens, budget),
+            work: Work::budget(lens, budget),
         };
         files::check_kept::<Self>(&out, shared)?;
         Ok(out)
