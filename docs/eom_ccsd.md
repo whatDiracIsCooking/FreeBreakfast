@@ -415,7 +415,7 @@ independence of the GPU count.
 ## What the equations were checked against
 
 Before any code, every equation above was evaluated literally by
-`steps/tests/data/eom_ccsd_dense.py`, a dense NumPy script over the fitted
+`cc/gpu/tests/data/eom_ccsd_dense.py`, a dense NumPy script over the fitted
 integrals of PySCF's DF-RHF, `ccsd_dense`'s and `ccsd_gradient_dense`'s
 functions called as they are, on the run directory `h2o_ccpvdz`'s water in
 cc-pVDZ over cc-pVDZ-JKFIT with every electron (5 occupied, 19 virtual,
@@ -423,7 +423,7 @@ cc-pVDZ over cc-pVDZ-JKFIT with every electron (5 occupied, 19 virtual,
 same sets (1 occupied, 9 virtual); A dense, column by column over the
 symmetric doubles' coordinates, its right and left eigenvectors by
 LAPACK's `dgeev`, and the ground state's λ by a dense solve of `λ A = −η`.
-Its output is `steps/tests/data/eom_ccsd_terms.json`. PySCF 2.14.0, one
+Its output is `cc/gpu/tests/data/eom_ccsd_terms.json`. PySCF 2.14.0, one
 run each:
 
 | Checked | Water, every electron | Water, core frozen | H2 |
@@ -468,7 +468,7 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 
 | Piece | Where | Issue |
 |---|---|---|
-| The equations' dense check | `steps/tests/data/eom_ccsd_dense.py`, `eom_ccsd_terms.json` | #3480 |
+| The equations' dense check | `cc/gpu/tests/data/eom_ccsd_dense.py`, `eom_ccsd_terms.json` | #3480 |
 | The energies' references | `steps/tests/data/eom_ccsd_reference.py`, `eom_ccsd.json` | #3481 |
 | The strengths' references | `steps/tests/data/eom_ccsd_transition_reference.py`, `eom_ccsd_transition.json` | #3482 |
 | The nonsymmetric Davidson | `fb-recipes`, `recipes/gpu/src/davidson.rs` and a submodule, its projected problem on the device by `fb_recipes::hessenberg_qr` | #3504, over #3483's kernel |

@@ -260,9 +260,11 @@ dependencies = [
  "contracts",
  "fb-core",
  "fb-core-gpu",
+ "fb-io",
  "fb-kernel-abi",
  "fb-mp2",
  "fb-recipes",
+ "serde_json",
  "wwr-sys",
 ]
 

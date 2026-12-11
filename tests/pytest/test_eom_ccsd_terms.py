@@ -1,4 +1,4 @@
-"""steps/tests/data/eom_ccsd_terms.json, the dense check of
+"""cc/gpu/tests/data/eom_ccsd_terms.json, the dense check of
 `docs/eom_ccsd.md` (`eom_ccsd_dense.py`, #3480): each case's found values
 under the bars the record states, its tie to the committed run whose SCF
 the device cases load and to `ccsd_gradient.json`'s CCSD energy, and the
@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-DATA = Path(__file__).resolve().parents[2] / "steps" / "tests" / "data"
-TERMS = json.loads((DATA / "eom_ccsd_terms.json").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+CC_DATA = ROOT / "cc" / "gpu" / "tests" / "data"
+TERMS = json.loads((CC_DATA / "eom_ccsd_terms.json").read_text())
+DATA = ROOT / "steps" / "tests" / "data"
 RUN = DATA / "runs" / "h2o_ccpvdz"
 # Both SCFs and both CCSDs stop at 1e-12 and 1e-11 Eh: ten times that.
 ENERGY_BAR = 1e-9

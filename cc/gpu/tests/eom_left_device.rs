@@ -1,13 +1,13 @@
 //! The left sigma on a card (tier 4, `docs/eom_ccsd.md`, "The left
 //! sigma", "The bars"): the frozen-core water of
-//! `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), `σ = L A` at the
+//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), `σ = L A` at the
 //! script's left probe pair (L1, L2) by the Λ phases' entries on their
 //! homogeneous switch, σ1 and σ2 against the dense script's, 1e-10
 //! relative.
 //!
-//! **The fixture** is `common::eom`'s: the script's B formed from the
-//! tree's own AO B and the JSON's orbitals, and the run directory's
-//! `mo_store` the store the dress phase reads. The dressed blocks and F̃
+//! **The fixture** is `common`'s: the script's B, the tree's fitted
+//! tensor in the JSON's orbitals, as the committed MO store
+//! (`tests/data/eom_mo_store_reference.py`), the store the dress phase reads. The dressed blocks and F̃
 //! are the dress at the JSON's t1 and ε, t2 the JSON's; `(ia|jb)`, u, Φ
 //! and the Fock blocks are formed on the host as the `ccsd` step forms
 //! them, and h is the script's, `diag(ε) − G`. σ2 is the `ccsd_lambda`
@@ -18,24 +18,24 @@
 //!
 //! **The bar, 1e-10 relative**, the reference's own input error: the
 //! script's B is PySCF's, which the tree's B meets to 1e-10 of B's
-//! largest element (`chain_device.rs`, `waters_b_matches_pyscf`), and
+//! largest element (`fb-steps`' `chain_device.rs`, `waters_b_matches_pyscf`), and
 //! every term of `L A` is linear in L and a sum of products at most
 //! bilinear in B̃, each linear in B, so it carries that error at first
 //! order; its own rounding, sums of `n_aux`, `o v` and `v²` products, is
 //! far under it. σ1 in full, on the 2-norm of the difference; σ2 on its
-//! summary, as `common::eom::misses` reads it. The switch's own bars,
-//! `g(L) − g(0)` and zero at `L = 0`, are `fb-cc`'s `tests/lambda_device.rs`'
+//! summary, as `common::misses` reads it. The switch's own bars,
+//! `g(L) − g(0)` and zero at `L = 0`, are this crate's `tests/lambda_device.rs`'
 //! and `tests/density_device.rs`'.
 
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
+    reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]
 
 mod common;
 
-use common::eom::{case, dims, dress, flat, h_mo, left_probes, misses, store, turn_blocks};
+use common::{case, dims, dress, flat, h_mo, left_probes, misses, store, turn_blocks};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::dress::DressPhase;
@@ -69,11 +69,10 @@ fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f
 #[ignore = "tier 4: needs a GPU"]
 #[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
 fn the_left_sigma_matches_the_dense_scripts() {
-    let _card = common::hold_the_card();
     let case = case();
     let (f, o, v, q) = dims(&case);
     let (n, len2) = (f + o + v, o * o * v * v);
-    let store = store(&case, "eom_left");
+    let store = store();
     let eps = flat(&case["arrays"]["eps"]["values"]);
     let t1 = flat(&case["arrays"]["t1"]["values"]);
     let t2 = flat(&case["arrays"]["t2"]);

@@ -1,36 +1,36 @@
 //! `fb_cc::ccsd::ladder`'s mixed walk on a card (tier 4,
 //! `docs/eom_ccsd.md`, "The bars"): the frozen-core water of
-//! `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), the ladder's R1 term
+//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), the ladder's R1 term
 //! of the right sigma, `Σ_cd t_ij^cd (ac|bd)ˣ` over the mixed tile of
 //! B̃ˣ_vv and B̃_vv, against the dense script's `ladder mixed` at its probe
 //! singles vector, 1e-10 relative.
 //!
-//! **The fixture** is `common::eom`'s: the script's B formed from the
-//! tree's own AO B and the JSON's orbitals, and the run directory's
-//! `mo_store` the store the dress phase reads; B̃_vv the dress at the
+//! **The fixture** is `common`'s: the script's B, the tree's fitted
+//! tensor in the JSON's orbitals, as the committed MO store
+//! (`tests/data/eom_mo_store_reference.py`), the store the dress phase reads; B̃_vv the dress at the
 //! JSON's t1, B̃ˣ_vv the first-order dress along the probe, and t2 the
 //! JSON's.
 //!
 //! **The bar, 1e-10 relative**, the reference's own input error: the
 //! script's B is PySCF's, which the tree's B meets to 1e-10 of B's
-//! largest element (`chain_device.rs`, `waters_b_matches_pyscf`), and the
+//! largest element (`fb-steps`' `chain_device.rs`, `waters_b_matches_pyscf`), and the
 //! mixed term is bilinear in B̃ and B̃ˣ, each linear in B, so it carries
 //! that error at first order; its own rounding, sums of `n_aux` and `v²`
 //! products, is far under it. On the term's 2-norm, on its probe within
 //! `1e-10 ‖σ‖ ‖s‖` (`s` the probe's `sin(k + 1)`, Cauchy–Schwarz), and on
 //! its largest element within 1e-10 of its norm. The walk's own bars,
-//! against the host's dense sum and twice the unmixed walk, are `fb-cc`'s
+//! against the host's dense sum and twice the unmixed walk, are this crate's
 //! `tests/ladder_device.rs`'.
 
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
+    reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]
 
 mod common;
 
-use common::eom::{case, dims, dress, flat, misses, probes, store};
+use common::{case, dims, dress, flat, misses, probes, store};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::ladder::LadderPhase;
@@ -45,10 +45,9 @@ const BAR: f64 = 1e-10;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_mixed_ladder_matches_the_dense_scripts() {
-    let _card = common::hold_the_card();
     let case = case();
     let (f, o, v, q) = dims(&case);
-    let store = store(&case, "eom_mixed_ladder");
+    let store = store();
     let t1 = flat(&case["arrays"]["t1"]["values"]);
     let t2 = flat(&case["arrays"]["t2"]);
     assert_eq!(t2.len(), o * o * v * v);

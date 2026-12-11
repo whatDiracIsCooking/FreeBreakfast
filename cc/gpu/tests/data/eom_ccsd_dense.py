@@ -68,7 +68,7 @@ with (j, b); each pair then scaled to a unit 2-norm over [R1, R2].
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/eom_ccsd_dense.py
+        cc/gpu/tests/data/eom_ccsd_dense.py
 """
 
 from __future__ import annotations
@@ -80,8 +80,11 @@ import time
 from types import SimpleNamespace
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-sys.path.insert(0, str(HERE))
+ROOT = HERE.parents[3]
+# The CCSD dense scripts, the tree's molecule and the run directory are
+# fb-steps' test data.
+STEPS = ROOT / "steps" / "tests" / "data"
+sys.path.insert(0, str(STEPS))
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 
 import ccsd_dense as cd  # noqa: E402
@@ -94,7 +97,7 @@ from pyscf.cc import eom_rccsd, rccsd  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 OUT = HERE / "eom_ccsd_terms.json"
-XYZ = HERE / "runs" / "h2o_ccpvdz" / "h2o_ccpvdz.xyz"
+XYZ = STEPS / "runs" / "h2o_ccpvdz" / "h2o_ccpvdz.xyz"
 ANGSTROM_PER_BOHR = 0.529177210903  # CODATA 2018, `molecule.py`'s
 H2 = [("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 1.4 * ANGSTROM_PER_BOHR))]
 ROOTS = 4
@@ -576,7 +579,7 @@ def tree_orbitals(cs: Case, atoms) -> np.ndarray:
     divided by its contraction's norm (`molecule.py`)."""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("molecule_ref", HERE / "molecule.py")
+    spec = importlib.util.spec_from_file_location("molecule_ref", STEPS / "molecule.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     basis = pyscf_basis(cd.ORBITAL, {s for s, _ in atoms})
@@ -743,9 +746,11 @@ def main():
         ("h2_ccpvdz", H2, 0, False),
     ]
     record = {
-        "generator": "steps/tests/data/eom_ccsd_dense.py",
+        "generator": "cc/gpu/tests/data/eom_ccsd_dense.py",
         "pyscf": pyscf.__version__,
-        "geometry": "runs/h2o_ccpvdz/h2o_ccpvdz.xyz, Angstrom; H2 at 1.4 bohr",
+        "geometry": (
+            "steps/tests/data/runs/h2o_ccpvdz/h2o_ccpvdz.xyz, Angstrom; H2 at 1.4 bohr"
+        ),
         "basis": "cc-pVDZ / cc-pVDZ-JKFIT, this tree's documents",
         "step": STEP,
         "bars": {

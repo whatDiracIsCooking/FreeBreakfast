@@ -1,0 +1,34 @@
+{
+  "command": "CUDA_VISIBLE_DEVICES=<k> uv run --frozen python cc/gpu/tests/data/eom_mo_store_reference.py",
+  "binary": "cargo run --locked -p fb-steps --bin free-breakfast -- <config>",
+  "config": "input = \"<scratch>/in\"\noutput = \"<scratch>/out\"\n[molecule]\nxyz = \"steps/tests/data/runs/h2o_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nload = true\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n[ccsd]\n[mo_store]\nwrite = true\n",
+  "source": "steps/tests/data/runs/h2o_ccpvdz at eom_ccsd_terms.json's h2o_ccpvdz_fc orbitals",
+  "card": "NVIDIA GeForce RTX 3080",
+  "backend": "CUDA",
+  "rev": "df32d8cb",
+  "profile": "dev",
+  "date": "2026-12-11",
+  "blocks": {
+    "oo": {
+      "file": "eom_h2o_ccpvdz_fc_mo_store_oo.npy",
+      "shape": [
+        15,
+        116
+      ]
+    },
+    "vo": {
+      "file": "eom_h2o_ccpvdz_fc_mo_store_vo.npy",
+      "shape": [
+        95,
+        116
+      ]
+    },
+    "vv": {
+      "file": "eom_h2o_ccpvdz_fc_mo_store_vv.npy",
+      "shape": [
+        190,
+        116
+      ]
+    }
+  }
+}

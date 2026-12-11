@@ -2,8 +2,7 @@
 //! against the tree's own residual phase over seeded dressed blocks, t2,
 //! u and Fock blocks: the check that each term has both of its
 //! linearisations, and every placement against the widest run. The phase
-//! against the dense script's right sigma is `fb-steps`'
-//! `tests/eom_right_device.rs`, which has the tree's AO B.
+//! against the dense script's right sigma is below.
 //!
 //! **Both linearisations.** Scale t2, u, the dressed blocks `B̃_oo`,
 //! `B̃_vo`, `B̃_vv` and the Fock blocks by s, `B_ov` and `(ia|jb)` held:
@@ -25,18 +24,50 @@
 //! result's norm: 1e-11. Placements against the widest run, the same
 //! sums in other gemm shapes: 1e-12. Φᴿ against Φ, the same two sums in
 //! another split: 1e-13.
+//!
+//! **Against the dense script** (moved from `fb-steps`, #3607):
+//! `fb_cc::eom::right`'s right phase on a card (tier 4,
+//! `docs/eom_ccsd.md`, "The bars"): the frozen-core water of
+//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), the right sigma's
+//! every term but the ladder's at the script's probe pair (R1, R2), σ1
+//! and the non-ladder σ2, `P Ŝˣ`, against the dense script's, 1e-10
+//! relative.
+//!
+//! **The fixture** is `common`'s: the script's B, the tree's fitted
+//! tensor in the JSON's orbitals, as the committed MO store
+//! (`tests/data/eom_mo_store_reference.py`), the store the dress phase reads. The dressed blocks and F̃
+//! are the dress at the JSON's t1 and ε, the first-order blocks and F̃ˣ
+//! the first-order dress along the probe's R1, t2 the JSON's; `(ia|jb)`,
+//! u, Φ and the Fock blocks are formed on the host as the `ccsd` step
+//! forms them (`common::turn_blocks`, `fock_blocks`), Φᴿ by the
+//! phase on the card, and σ summed on the card by
+//! [`RightPhase::sum`] over a zero ladder.
+//!
+//! **The bar, 1e-10 relative**, the reference's own input error: the
+//! script's B is PySCF's, which the tree's B meets to 1e-10 of B's
+//! largest element (`fb-steps`' `chain_device.rs`, `waters_b_matches_pyscf`), and
+//! every term is a sum of products at most bilinear in B̃ and B̃ˣ, each
+//! linear in B, through F̃ and F̃ˣ too, so it carries that error at first
+//! order; its own rounding, sums of `n_aux`, `o v` and `v²` products, is
+//! far under it. σ1 in full, on the 2-norm of the difference; `P Ŝˣ` on
+//! its summary, as `common::misses` reads it. The phase's own bars,
+//! against the residual phase at scaled amplitudes and slabs and across
+//! placements, are the `tests/eom_right_device.rs`'.
 
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
+mod common;
 
+use common::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks};
 use fb_cc::ccsd::Vv;
+use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::right::RightPhase;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part, part_mut};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals, so a virtual block of two
@@ -416,4 +447,122 @@ fn every_placement_matches_the_widest_run() {
             "width {w}, {nv} virtual rows, {n} GPU(s): {miss:e}"
         );
     }
+}
+
+/// The bar, relative.
+const BAR: f64 = 1e-10;
+
+/// The dense script's frozen-core water: σ1 and `P Ŝˣ` against the
+/// JSON's `sigma1` and `rest` at [`BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
+fn the_right_phase_matches_the_dense_scripts() {
+    let case = case();
+    let (f, o, v, q) = dims(&case);
+    let n = f + o + v;
+    let store = store();
+    let eps = flat(&case["arrays"]["eps"]["values"]);
+    let t1 = flat(&case["arrays"]["t1"]["values"]);
+    let t2 = flat(&case["arrays"]["t2"]);
+    assert_eq!(t2.len(), o * o * v * v);
+    let (r1, r2) = probes(o, v);
+
+    let devices = vec![0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let held = gpu.lock().unwrap();
+    let ring = ForkStream::new(0);
+    let stream = held.stream();
+
+    // The dress at t1 and the first-order dress along R1; F̃ and F̃ˣ.
+    let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let store = [&store[0][..], &store[1][..], &store[2][..]];
+    let on = (&budget, &*held, &ring);
+    let at_t = dress(&dress_phase, on, store, &t1, None);
+    let along = dress(&dress_phase, on, store, &t1, Some(&r1));
+    let mut fock = vec![f64::NAN; n * n];
+    dress_phase.fock(&eps, &t1, &at_t[4], &mut fock);
+    let mut fock_x = vec![f64::NAN; n * n];
+    dress_phase.first_order_fock(&fock, &r1, &along[4], &mut fock_x);
+
+    // u, (ia|jb), Φ and the Fock blocks on the host, as the `ccsd` step's
+    // turn has them.
+    let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((f, o, v, q), &t2, &at_t[2], &fock);
+
+    let up = |x: &[f64]| upload(&budget, 0, stream, x);
+    let (d_t2, d_u, d_r2, d_g) = (up(&t2), up(&u), up(&r2), up(&g));
+    let (d_oo, d_ov, d_vo) = (up(&at_t[0]), up(&at_t[2]), up(&at_t[1]));
+    let (d_oox, d_vox) = (up(&along[0]), up(&along[1]));
+    let (d_f_ov, d_fp_oo, d_fp_vv) = (up(&f_ov), up(&fp_oo), up(&fp_vv));
+
+    // Φᴿ on the card, then F′ˣ = F̃ˣ ∓ Φᴿ.
+    let phase = RightPhase::new(q, o, v, usize::MAX).unwrap();
+    assert!(phase.width() == o && phase.vir_width() == v);
+    let mut scratch = budget.device::<f64>(0, phase.device_len());
+    let (mut d_phi_vv, mut d_phi_oo) = (
+        budget.device::<f64>(0, v * v),
+        budget.device::<f64>(0, o * o),
+    );
+    (phase.phi(
+        &held,
+        &d_g,
+        &d_r2,
+        &mut d_phi_vv,
+        &mut d_phi_oo,
+        &mut scratch,
+    ))
+    .unwrap();
+    let (phi_r_vv, phi_r_oo) = (
+        download(&budget, 0, stream, &d_phi_vv),
+        download(&budget, 0, stream, &d_phi_oo),
+    );
+    let [fx_ov, fx_vo, fpx_oo, fpx_vv] = fock_blocks((f, o, v), &fock_x, &phi_r_oo, &phi_r_vv);
+    let (d_fx_ov, d_fx_vo, d_fpx_oo, d_fpx_vv) = (up(&fx_ov), up(&fx_vo), up(&fpx_oo), up(&fpx_vv));
+
+    // The phase in one share, then σ on the card over a zero ladder.
+    let mut out = budget.device::<f64>(0, phase.out_len());
+    stream.fill(&mut out, 0xFF).unwrap();
+    stream.fill(&mut scratch, 0xFF).unwrap();
+    let staging = budget.pinned::<f64>(0, phase.staging_len());
+    let staging = (phase.run_share(
+        (0, 1),
+        &held,
+        &ring,
+        staging,
+        [Vv::Host(&at_t[3]), Vv::Host(&along[3])],
+        (&d_t2, &d_u, &d_r2),
+        (&d_g, &d_oo, &d_ov, &d_vo),
+        (&d_oox, &d_vox),
+        (&d_f_ov, &d_fp_oo, &d_fp_vv),
+        (&d_fx_ov, &d_fx_vo, &d_fpx_oo, &d_fpx_vv),
+        &mut scratch,
+        &mut out,
+    ))
+    .unwrap();
+    drop(staging);
+    let mut sigma = budget.device::<f64>(0, phase.out_len());
+    stream.fill(&mut sigma, 0xFF).unwrap();
+    stream.zero(&mut part_mut(&mut sigma, 0, t2.len())).unwrap();
+    phase.sum(&held, &out, &mut sigma).unwrap();
+    let sigma = download(&budget, 0, stream, &sigma);
+    let (rest, sigma1) = sigma.split_at(t2.len());
+
+    let right = &case["arrays"]["at_probes"]["right"];
+    let want = flat(&right["sigma1"]["values"]);
+    let diff: f64 = (sigma1.iter().zip(&want))
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum();
+    let norm: f64 = want.iter().map(|b| b * b).sum();
+    let miss1 = (diff / norm).sqrt();
+    let misses2 = misses(rest, &right["rest"]);
+    println!(
+        "σ1: {miss1:.1e} relative; P Ŝˣ: norm, largest, probe off by {:.1e} {:.1e} {:.1e} relative",
+        misses2[0], misses2[1], misses2[2]
+    );
+    assert!(miss1 <= BAR, "σ1: {miss1:e}");
+    let worst = misses2.iter().fold(0.0, |m: f64, x| m.max(*x));
+    assert!(worst <= BAR, "P Ŝˣ: {worst:e}");
 }

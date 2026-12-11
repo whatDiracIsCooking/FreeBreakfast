@@ -1,8 +1,8 @@
 //! The right sigma's turn on a card (tier 4), on the frozen-core water of
-//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its B formed
-//! from the tree's own AO B and the JSON's orbitals as `common::eom`
-//! builds it (the integration tests' fixture, shared by a `#[path]`
-//! module, its chain run by the dev-dependency's copy of this crate), at
+//! `fb-cc`'s `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its
+//! B the tree's fitted tensor in the JSON's orbitals, `fb-cc`'s committed
+//! MO store (its EOM tests' fixture, `cc/gpu/tests/common/mod.rs`, shared
+//! by a `#[path]` module; `tests/eom_mo_store_device.rs` its guard), at
 //! the JSON's t1 and t2 and the script's probe pair: on one logical GPU
 //! at an unbounded grant, and on two of one card at a sigma's least, every
 //! phase streamed and dealt by task. Each run is a bus of its own, two
@@ -20,7 +20,7 @@
 //! B's largest element (`steps/tests/chain_device.rs`,
 //! `waters_b_matches_pyscf`), and every term is at most bilinear in B̃ and
 //! B̃ˣ, each linear in B. σ1 in full, on the 2-norm of the difference; σ2
-//! on its summary, as `common::eom::misses` reads it.
+//! on its summary, as `eom::misses` reads it.
 //!
 //! Not gated, implied by sums by task index and never by GPU: σ's
 //! equality across GPU counts beyond these two placements.
@@ -32,7 +32,6 @@
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fb_core::error_handling::ErrorKind;
@@ -52,24 +51,12 @@ use crate::steps::ccsd::buffers::{self, carve, carve_gpu0, energy_and_phi};
 use crate::steps::ccsd::cut;
 use crate::steps::ccsd::turn::Context;
 
-/// The integration tests' EOM-CCSD fixture. Its `cfg` repeats the file's
-/// own, which the steps' executor scan (`steps/tests/chain_host.rs`) reads
-/// in this outer form alone.
+/// `fb-cc`'s EOM-CCSD fixture. Its `cfg` repeats the file's own, which
+/// the steps' executor scan (`steps/tests/chain_host.rs`) reads in this
+/// outer form alone.
 #[cfg(test)]
-#[path = "../../../../tests/common/eom.rs"]
+#[path = "../../../../../cc/gpu/tests/common/mod.rs"]
 mod eom;
-
-/// What the fixture reads of its parent: a file of `tests/data`.
-fn data(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file)
-}
-
-/// The committed run directories.
-fn runs() -> PathBuf {
-    data("runs")
-}
 
 /// The central difference's step.
 const H: f64 = 1e-4;
@@ -369,7 +356,7 @@ fn water(limit: Option<u64>) -> (Value, Case) {
     let (f, o, v, q) = eom::dims(&case);
     let cut = Cut::extents(q, (f, o, v)).expect("the water's cut");
     let (r1, r2) = eom::probes(o, v);
-    let store = eom::store(&case, "eom_right_turn");
+    let store = eom::store();
     let limit = limit.unwrap_or_else(|| Phases::least(&cut));
     let p = Phases::new(&cut, limit).unwrap();
     let widths = (p.dress.width(), p.ladder.width(), p.right.width());
