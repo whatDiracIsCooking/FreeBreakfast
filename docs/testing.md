@@ -790,7 +790,42 @@ names the directory that holds it.
 force-push tests the rebased combination: the three-dot range runs from the
 old head's merge base with the new one, so the commits main brought in are
 in it beside the branch's own, and tier 4 selects the crates either
-changed.
+changed. The store, below, answers for those of them whose inputs already
+passed on this box.
+
+**The push gate skips a crate whose inputs already passed on this box**
+(#3615). Each selected crate has a key: a hash over every tracked file
+whose change would select it by the rules above (its own directory's,
+those of every crate it depends on through any edge, the kernel sources of
+the libraries they link, and every workspace path in no crate:
+`Cargo.lock`, the workspace `Cargo.toml`, `.cargo/`, `clippy.toml`,
+`data/`, `tests/data/`, the CMake project; `examples/` only for
+`fb-steps`, `docs/` for none that links), read as git object ids from the
+pushed commit's tree (`git ls-tree`, no file read), each submodule's
+checked-out commit, the backend, the card's name and driver, the
+toolchain the push record reads, `rustc -vV`, and
+`FREE_BREAKFAST_FAST_TESTS`. A crate whose key holds a pass younger than
+14 days is answered from the store, `tier 4: <crate> answered from the
+store: its inputs passed at <sha> on <date> (N passed, M ignored)`, and
+tier 4 builds and tests the rest; when the store answers every
+crate, nothing is built and the gate says `every crate answered from the
+store -- no test run`. The result line names them, `cached=<crate>@<sha>`,
+and the `tier4` status says `cached from <sha>` with the stored counts. A
+crate the store answered writes no push record yet; a partial run's record
+is of the crates that ran. **Only a
+pass is stored**: after a tier 4 that passed with a device seen, one file
+per crate under its key as the run left the build (a first build
+configures the toolchain the key reads), with the commit, the date and
+its passed and ignored counts, in
+`fb-gate-passes/` in the common git directory, which every worktree of the
+box shares; a failure stores nothing, and neither does a run where wwr saw
+no device. The store is read only when the checkout is the pushed head with
+no workspace path uncommitted (tier 4 tests the checkout), by `test.py
+push` alone: `pr`, the nightly and the weekly never read it. A store that
+cannot be read (the card unnamed, git or cargo failing) answers nothing,
+and the tests run. `--no-cache`, or `FB_GATE_CACHE=0` under `git push`,
+reads none. The store is this box's: a pass on another machine answers
+nothing here.
 
 CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo fmt --check`,
 and `cargo clippy --workspace --all-targets -D warnings` over every member
