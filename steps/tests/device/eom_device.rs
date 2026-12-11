@@ -1,10 +1,12 @@
 //! `[eom]` on a card (tier 4, `docs/eom_ccsd.md`, "The bars"): the lowest
 //! four singlet ω against PySCF's `EOMEESinglet` over the SCF's own fit,
-//! `data/eom_ccsd.json` (written by `data/eom_ccsd_reference.py` over the
-//! tree's own basis documents), on its two cases, water with every
-//! electron (`h2o_ccpvdz`) and formaldehyde with its cores frozen
-//! (`h2co_ccpvdz_fc`), cc-pVDZ over cc-pVDZ-JKFIT; and the vectors' round
-//! trip. Each case loads its SCF from its committed run directory
+//! `fb-cc`'s `tests/data/eom_ccsd.json` (written by its
+//! `eom_ccsd_reference.py` over the tree's own basis documents), on its
+//! water with every electron (`h2o_ccpvdz`), cc-pVDZ over cc-pVDZ-JKFIT,
+//! the chain run; and the vectors' round trip. Its formaldehyde with the
+//! cores frozen is `fb-cc`'s `tests/eom_device.rs`, the solve over a
+//! committed MO store (#3676). Each case loads its SCF from its committed
+//! run directory
 //! (`common::loaded`) and runs the chain to `mo_store`, `ccsd` and `eom`
 //! at the `[ccsd]` and `[eom]` keys the case records:
 //! `amplitude_tolerance` 1e-10, `tolerance` 1e-9, 4 roots.
@@ -37,9 +39,13 @@ use serde_json::Value;
 /// The bar on ω against PySCF, hartree.
 const BAR: f64 = 1e-8;
 
-/// The case `name` of `data/eom_ccsd.json`.
+/// `fb-cc`'s `eom_ccsd.json`, from this test's data (a steps test reads a
+/// method crate's data, never the reverse).
+const EOM_CCSD: &str = "../../../cc/gpu/tests/data/eom_ccsd.json";
+
+/// The case `name` of `eom_ccsd.json`.
 fn case(name: &str) -> Value {
-    let text = std::fs::read_to_string(common::data("eom_ccsd.json")).unwrap();
+    let text = std::fs::read_to_string(common::data(EOM_CCSD)).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
@@ -125,13 +131,6 @@ fn check(name: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_all_electrons_matches_pyscf() {
     check("h2o_ccpvdz");
-}
-
-/// Formaldehyde in cc-pVDZ, both 1s cores frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn formaldehyde_with_its_cores_frozen_matches_pyscf() {
-    check("h2co_ccpvdz_fc");
 }
 
 /// The vectors written, then loaded by a second run, `input` the first's
