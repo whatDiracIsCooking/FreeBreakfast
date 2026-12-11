@@ -78,6 +78,9 @@
 //!   copies, a list that only shrinks.
 //! - `tests/copied_data.rs`: every copy of reference data a data README
 //!   declares is its source's bytes.
+//! - `tests/step_tests.rs`: no file of `steps/tests/` calls a method
+//!   crate's API or runs the chain twice for one target, but today's
+//!   listed offenders, a list that only shrinks.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
