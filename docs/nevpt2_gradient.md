@@ -549,8 +549,10 @@ closed-shell assumption either: `nevpt2_response`'s tenants, files and
 walks are over the reference's (N_α, N_β) string sets, as
 `casscf_df_gradient`'s and `casscf_gradient`'s are, so `[gradient]`
 beside `[nevpt2]` takes an open shell, one root and a QD state alike,
-with nothing changed but the refusal lifted (#3335). `[nac]` beside it
-at N_α ≠ N_β is refused until #3337. The open-shell references, a
+with nothing changed but the refusal lifted (#3335), and `[nac]`
+beside it the same (#3337): `nevpt2_response`'s coupling solves and
+`nevpt2_nac`'s sum read the transition densities over those string sets
+too. The open-shell references, a
 doublet's state-specific and QD gradients (#3761's skew water cation,
 STO-3G, one root and the SA3 at equal weights: the cation's two lowest
 doublets are of different Cs irreps, so a QD over them alone would not
@@ -729,8 +731,7 @@ its reference is the QD gradient); `[gradient] root` other than 0 without
 missing, equal or past the last QD state; `[nac] pieces` under `[casscf]`
 alone;
 and the energy's own refusals, fewer than two roots with
-`quasi_degenerate` among them, `[nac]` at N_α ≠ N_β among them
-(`Unsupported`, until #3337) ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
+`quasi_degenerate` among them ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
 gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic
@@ -766,7 +767,7 @@ generated and committed, never recomputed in a test: at fixed weights the
 `nevpt2_gradient/` and `qd_nevpt2_gradient/`, #3308; `qd_nevpt2_nac/`,
 #3309), Richardson differences of re-converged energies and the brute-force
 first-order wave functions; at dynamic weights and open shells, differences
-of this tree's own `[nevpt2]` energy (#3310, #3335, #3337). **A gradient is
+of this tree's own `[nevpt2]` energy (#3310, #3761). **A gradient is
 held to 1e-6 hartree/bohr**, not to the references' error bars, at most
 1e-7: the oracle is a difference of energies each converged to about
 1e-10, which over the finest step, 2.5e-4 bohr, is up to 2e-7, and 1e-6
@@ -783,7 +784,7 @@ keeps a factor over that.
 | The extra adjoint's part of a gradient | the difference of its closed form | 1e-7 hartree/bohr | the difference's error at h = 5e-3 |
 | The single-state SC and PC gradients from the config, every component, every electron and with a frozen core | the carried Richardson values; `nevpt2_gradient_frozen_core.json`'s (#3531) | 1e-6 hartree/bohr | above |
 | Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
-| The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3337's | max(1e-6, twice the error bar), up to s_P s_Q | above |
+| The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3761's (#3337) | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
 | `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |
 | d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |

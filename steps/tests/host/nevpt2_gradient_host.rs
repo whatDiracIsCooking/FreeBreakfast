@@ -13,8 +13,7 @@
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
 //!   `[gradient] root` other than 0; with it one root, and a `[gradient]
-//!   root` past the roots; and at N_α ≠ N_β `[nac]` beside `[nevpt2]`,
-//!   `Unsupported` naming `[molecule] multiplicity` and #3337.
+//!   root` past the roots.
 //! - A doublet's (#3335): the water cation's CAS(3,4), one root and a QD
 //!   state of its SA2, plans the same steps and budgets dry, either
 //!   contraction.
@@ -22,7 +21,8 @@
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
 //!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
 //!   budgets dry, either contraction and `pieces`, at fixed and dynamic
-//!   weights (#3336); refused, `InvalidConfig` naming the key, with
+//!   weights (#3336), and a doublet's, the water cation's CAS(3,4), the
+//!   same (#3337); refused, `InvalidConfig` naming the key, with
 //!   `frozen_core`, `[nac] pieces` under `[casscf]` alone, and (#3723) over a
 //!   `[casci]`, without `quasi_degenerate`, over one root, `[nac] states`
 //!   missing, equal or past the QD states, and beside `[gradient]`.
@@ -129,21 +129,23 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
 /// `casscf_df_gradient` and `nevpt2_nac` after `casscf`, and neither
 /// `nevpt2`, `casscf_response` nor `casscf_nac`, and budgets dry, at either
 /// contraction and either `[nac] pieces`, and with `[casscf]
-/// dynamic_weights_beta` (#3336).
+/// dynamic_weights_beta` (#3336); and so does a doublet's (#3337), the
+/// water cation's CAS(3,4) from its ROHF.
 #[test]
 fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
     let cases = [("sc", false), ("pc", false), ("sc", true), ("pc", true)];
-    for ((contraction, pieces), beta) in (cases.into_iter().map(|c| (c, ""))).chain(
-        cases
-            .into_iter()
-            .map(|c| (c, "dynamic_weights_beta = 3.0\n")),
-    ) {
+    let shells = [("", 4), ("charge = 1\nmultiplicity = 2\n", 3)];
+    for (((contraction, pieces), beta), (molecule, nelecas)) in (cases.into_iter())
+        .map(|c| (c, ""))
+        .chain(cases.map(|c| (c, "dynamic_weights_beta = 3.0\n")))
+        .flat_map(|c| shells.map(|shell| (c, shell)))
+    {
         let tables = format!(
-            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n{beta}[nevpt2]\n\
+            "[casscf]\nncas = 4\nnelecas = {nelecas}\nnroots = 2\n{beta}[nevpt2]\n\
              quasi_degenerate = true\ncontraction = \"{contraction}\"\n[nac]\nstates = [0, 1]\n\
              pieces = {pieces}\n"
         );
-        let run = dry(&tables).unwrap();
+        let run = dry_molecule(molecule, "", &tables).unwrap();
         let steps: Vec<&str> = (run.plan.edges().into_iter())
             .map(|(name, _)| name)
             .collect();
@@ -253,17 +255,6 @@ fn each_refusal_names_its_key() {
         for name in names {
             assert!(error.message.contains(name), "{name}: {error}");
         }
-    }
-    // An open shell: the energy and its gradient take it (#3335), its
-    // coupling not until #3337, `Unsupported` naming `[molecule]`'s spin
-    // line.
-    let doublet = "charge = 1\nmultiplicity = 2\n";
-    let tables = "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n[nevpt2]\n\
-                  quasi_degenerate = true\n[nac]\nstates = [0, 1]\n";
-    let error = refused(tables, dry_molecule(doublet, "", tables));
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    for name in ["[nac]", "[molecule] multiplicity", "#3337"] {
-        assert!(error.message.contains(name), "{name}: {error}");
     }
 }
 

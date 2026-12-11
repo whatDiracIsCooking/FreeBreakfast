@@ -353,7 +353,7 @@ two gemvs, the core and virtuals are canonicalized over F^I + F^A(γ_r)
 (QD's over F^I + F^A(Σ w_r γ_r)) whatever the SCF's start, and the RDMs
 come from the CI vectors over the (N_α, N_β) string sets the reference
 solved in. `[nevpt2]` takes an open shell over `[casscf]` and `[casci]`
-alike; `[gradient]` beside it does (#3335); `[nac]` does not yet (#3337, "What a run writes").
+alike, and so do `[gradient]` (#3335) and `[nac]` (#3337) beside it.
 The references, by case (`mcscf/gpu/tests/data/README.md`):
 
 | Case | Reference | Held by |
@@ -430,8 +430,7 @@ Setup refuses, before anything is allocated: `[eri] mode =
 and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
 unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
 keys, or over fewer than two roots; a `frozen_core` past the reference's
-core; `[nac]` beside it at N_α ≠ N_β (#3337,
-`Unsupported`); and an unknown key.
+core; and an unknown key.
 
 ## What a run writes
 
@@ -457,10 +456,8 @@ over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. It takes an open shell
-("Open shells"), its string sets the reference's (N_α, N_β); `[nac]`
-beside it at N_α ≠ N_β is refused when the config is read,
-`Unsupported` naming `[molecule] multiplicity`'s line and #3337, which
-builds the open-shell coupling. Over a
+("Open shells"), its string sets the reference's (N_α, N_β), and so
+do `[gradient]` and `[nac]` beside it. Over a
 `[casci]` (#3500) the step reads C, the CI vectors and the roots'
 energies from `CasciOutput`, which keeps them on gpu0 at the step's
 request (`KeepReference`); `casscf` and `casci` are each an optional
