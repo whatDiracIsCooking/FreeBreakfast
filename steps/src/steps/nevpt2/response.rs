@@ -7,6 +7,7 @@
 //! for this header; the spec is on [`Nevpt2ResponseStep`]'s page.
 
 mod coupling;
+mod dynamic;
 mod files;
 mod nac;
 pub mod options;
@@ -152,6 +153,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             classes: budget.heap(8),
             dropped: budget.heap(8),
             report: Report::default(),
+            residuals: budget.heap(if t.dynamic.is_some() { r } else { 0 }),
             qd,
             coupling,
         })
@@ -313,13 +315,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             let mult_ediff = shared.options::<CasscfNacStep>().mult_ediff;
             let coupling =
                 (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, &into)), mult_ediff));
+            let dynamic = (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, &into))));
             qd::solve(
                 out,
                 &mut lagrange,
                 (manager, (&dims.eri, &shared.basis)),
                 held,
                 ((c, h), integrals, (strings, vectors), (weights, energies)),
-                (pc, &counts, k, coupling),
+                (pc, &counts, k, coupling, dynamic),
                 (&mut relaxed, &diagonal[..count], tolerance),
                 (&mut h_bar, &mut lambda, &mut x),
                 (&mut h_zo[..], &mut h_zc[..]),

@@ -1,6 +1,6 @@
 //! `nevpt2_response`'s QD state (`docs/nevpt2_gradient.md`, "The QD
 //! functional and its Lagrangian"): [`solve`], the QD walks forward
-//! ([`forward`]) and backwards at W ([`backwards`]), SC's or PC's at the
+//! ([`forward`]) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
 //! energy's floor, 0, H_eff's eigenpairs from the forward's elements
 //! ([`heff`]), the state's part of the `Output` ([`set`]) and of its record.
 
@@ -23,8 +23,9 @@ use fb_core_gpu::budget::{Budget, HeapSlab};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
+use super::dynamic::Weighted;
 use super::files::{Nevpt2ResponseOutput, RECORD, Report};
-use super::walks::{Elements, backwards, forward};
+use super::walks::{Elements, forward};
 use crate::bus::Shared;
 use crate::registry::Entry;
 use crate::steps::GPU0;
@@ -44,13 +45,17 @@ pub(super) type Coupling<'s, 'i> = (
 /// three Z-vectors in its place (`docs/nevpt2_gradient.md`,
 /// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
 /// H_eff's eigenpairs ([`heff`]) and W = u_k u_kᵀ ([`state`]), then
-/// [`Tenants::qd_lagrangian`] at W over the walk [`backwards`], its
+/// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
+/// dynamic weights the `dynamic` roots' G and Z-vectors first,
+/// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
+/// [`Tenants::qd_lagrangian_dynamic`] over them), its
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
 /// h̄, Λ and X into `adjoint`, and the rest by [`set`].
 ///
 /// # Errors
 /// The walks', [`state`]'s (`Numerical` for a state within 1e-8 of
-/// another) and [`Tenants::qd_lagrangian`]'s; of a coupling `nac::solve`'s.
+/// another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
+/// [`Tenants::qd_lagrangian_dynamic`]'s; of a coupling `nac::solve`'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
@@ -70,7 +75,13 @@ pub(super) fn solve<'a>(
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),
-    (pc, counts, k, coupling): (bool, &Counts, usize, Option<Coupling<'_, '_>>),
+    (pc, counts, k, coupling, dynamic): (
+        bool,
+        &Counts,
+        usize,
+        Option<Coupling<'_, '_>>,
+        Option<Weighted<'_, '_>>,
+    ),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (
         &mut DeviceScratch<'_, f64>,
@@ -98,6 +109,18 @@ pub(super) fn solve<'a>(
             (host_info, info),
         );
     }
+    let mut dynamic = dynamic;
+    if let Some((roots, space)) = dynamic.as_mut() {
+        roots.solve(
+            (manager, at),
+            held,
+            ((c, h), (strings, &vectors), *space),
+            relaxed,
+            (diagonal, tolerance),
+            &mut out.residuals,
+        )?;
+    }
+    let dynamic = dynamic.as_ref().map(|(roots, _)| roots.dynamic(energies));
     let elements = lagrange.qd_forward(
         held.gpu(GPU0),
         integrals,
@@ -118,25 +141,18 @@ pub(super) fn solve<'a>(
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
-    let got = lagrange.qd_lagrangian(
-        manager,
-        at,
+    let got = super::dynamic::lagrangian(
+        lagrange,
+        (manager, at),
         held,
         (c, h, integrals.0, integrals.1),
         (strings, vectors),
         (weights, energies, &w),
-        |gpu, built, bars, lambda, handoff, host, scratch| {
-            backwards(
-                pc,
-                &w,
-                (gpu, counts, built, bars),
-                (lambda, handoff, host, scratch),
-                (&mut *host_info, &mut *info),
-            )
-        },
+        (pc, counts, host_info, info),
         (relaxed, diagonal, tolerance),
         adjoint,
-        (&mut out.zc[..], z_o, z_c, &mut theta, &mut zeta),
+        (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
+        dynamic.as_ref(),
     )?;
     let spectrum = (&eigenvalues[..], heff_gap);
     set(
@@ -211,7 +227,9 @@ pub(super) fn set<T>(
     }
     out.classes.copy_from_slice(&classes);
     out.dropped.copy_from_slice(&dropped);
-    let e_casscf = (got.mix.iter().zip(energies)).map(|(r, e)| r * e).sum();
+    // ρ = diag W, not the mix: with dynamic weights q and u join the mix
+    // and leave the energy.
+    let e_casscf = (0..n).map(|r| w[r + n * r] * energies[r]).sum();
     let mut root_gap = f64::INFINITY;
     for r in 0..n {
         for s in r + 1..n {

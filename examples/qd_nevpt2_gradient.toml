@@ -25,7 +25,7 @@ aux_basis = "cc-pvdz-jkfit"
 ncas = 4
 nelecas = 4
 nroots = 3
-weights = [0.4, 0.4, 0.2]  # fixed weights; dynamic_weights_beta is refused beside the QD gradient (#3333)
+weights = [0.4, 0.4, 0.2]  # fixed weights; qd_nevpt2_dw_gradient.toml takes dynamic_weights_beta
 conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tighten it
 
 [nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
