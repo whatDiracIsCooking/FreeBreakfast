@@ -391,6 +391,8 @@ fn sync_stages_times_the_loop_by_stage() {
             "the case in its child process: {}\n{out}\n{err}",
             child.status
         );
+        // A filter that matched nothing would exit 0 having run nothing.
+        assert!(out.contains("running 1 test"), "{out}");
         return;
     }
     log::set_logger(&WAITS).expect("the child's first logger is the case's");
