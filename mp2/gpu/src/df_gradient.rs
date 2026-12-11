@@ -1,0 +1,295 @@
+//! The DF-MP2 gradient's three-center term (`docs/mp2_gradient.md`, "The
+//! store"): [`DfGradient`], its tenants of the caller's step scratch, its
+//! least of the ERI buffer and the one function that forms the fitted
+//! store, the metric weight W_PQ and the three-center term from the
+//! relaxed density and Γ, by the manager's two transforms, its fit, two
+//! Coulomb vectors and pass two. Written from the safe wrappers alone.
+
+#![forbid(unsafe_code)]
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::Result;
+use fb_core::le;
+use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::device::{DeviceSlice, part, wwr_blas_operation};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
+use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+
+use crate::lagrangian::dim;
+
+const GPU0: usize = 0;
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+
+/// The three-center term's tenants of the caller's step scratch at `n`
+/// AOs, the one layout `mem_budget` declares and [`DfGradient::run`]
+/// carves: at the start of each kind on every GPU the fit's and pass
+/// two's scratch ([`EriManager::three_center_scratch`] past
+/// [`EriManager::fit_scratch`]), then on gpu0 alone D̄ in the MO basis,
+/// `C D̄` and D_rel on the device and D̄'s and D_rel's host ends pinned.
+pub struct DfGradient {
+    n: usize,
+    device: usize,
+    pinned: usize,
+    manager: (usize, usize),
+    d_bar: Span<f64>,
+    left: Span<f64>,
+    d_rel: Span<f64>,
+    h_d_bar: Span<f64>,
+    h_d_rel: Span<f64>,
+}
+
+/// `scale` times Γ, laid out as B_ia (`n_aux × n_vir × n_act`), added
+/// into the active-virtual block of `store`, `n_aux × n_occ × n_mo`, at
+/// `(n_aux, frozen, n_act, n_vir)`.
+fn av_add(
+    store: &mut [f64],
+    gamma: &[f64],
+    (q, frozen, a, v): (usize, usize, usize, usize),
+    scale: f64,
+) {
+    let o = frozen + a;
+    for i in 0..a {
+        for b in 0..v {
+            let column = &mut store[q * (frozen + i + o * (o + b))..][..q];
+            let of = &gamma[q * (b + v * i)..][..q];
+            column.iter_mut().zip(of).for_each(|(s, g)| *s += scale * g);
+        }
+    }
+}
+
+impl DfGradient {
+    /// The tenants at the ERI's dimensions `dims`, `n_atom` atoms and `n`
+    /// AOs.
+    #[must_use]
+    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize)) -> DfGradient {
+        let n2 = n * n;
+        let manager = EriManager::three_center_scratch(
+            dims,
+            n_atom,
+            2,
+            EriManager::fit_scratch(dims, (0, 0)),
+        );
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let _: Span<u8> = device.span(manager.0);
+        let _: Span<u8> = pinned.span(manager.1);
+        let (d_bar, left, d_rel) = (device.span(n2), device.span(n2), device.span(n2));
+        let (h_d_bar, h_d_rel) = (pinned.span(n2), pinned.span(n2));
+        DfGradient {
+            n,
+            device: device.bytes(),
+            pinned: pinned.bytes(),
+            manager,
+            d_bar,
+            left,
+            d_rel,
+            h_d_bar,
+            h_d_rel,
+        }
+    }
+
+    /// The `(device, pinned)` bytes of step scratch on GPU `gpu`: gpu0's
+    /// whole layout, and on any other the fit's and pass two's alone.
+    #[must_use]
+    pub fn bytes(&self, gpu: usize) -> (usize, usize) {
+        if gpu == GPU0 {
+            (self.device, self.pinned)
+        } else {
+            self.manager
+        }
+    }
+
+    /// The `(device, pinned)` bytes of the ERI buffer [`Self::run`]'s calls
+    /// take at their least batches, at `(n, o)` AOs and occupied orbitals
+    /// on `gpus` GPUs: the largest of a transform's, the Coulomb vector's,
+    /// the fit's, a column of the store and of its partner, and pass
+    /// two's, which a basis past the derivative kernels does not reach.
+    #[must_use]
+    pub fn least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        (n, o): (usize, usize),
+        gpus: usize,
+    ) -> (usize, usize) {
+        let fit = 2 * dims.n_aux * size_of::<f64>();
+        let pass_two = if EriManager::derivatives_reach(dims).is_ok() {
+            EriManager::three_center_least(dims, aux, (o, n), 2, gpus)
+        } else {
+            (0, 0)
+        };
+        [
+            EriManager::transform_least(dims, (n, o)),
+            EriManager::coulomb_vector_least(dims),
+            (fit, fit),
+            pass_two,
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
+    }
+
+    /// The three-center term, its tenants carved from `scratch`, and the
+    /// aux batches of the two transforms and of pass two, in rows. On gpu0
+    /// D̄, the unit matrix on the occupied block plus the relaxed density
+    /// P in the MO basis, D_rel = D + P_AO, and `C D̄`; S⁰'s first term
+    /// `T D̄` and T, two calls of [`EriManager::transform`], each against
+    /// C_occ on the right and on the host when it returns; −2 Γ into S⁰'s
+    /// active-virtual block on the host; the fit ([`EriManager::fit`]), S⁰
+    /// fitted in place and `Wᴷ = W[S⁰, T]`, and for the Hessian's sides T
+    /// and Γ in the same call against zeros, then `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ`
+    /// into the partner; d and d_rel ([`EriManager::coulomb_vector`]) and
+    /// Wᴶ; then pass two once ([`EriManager::three_center`]) over the store
+    /// against C_occ and C at the scale −1 and the pairs `(d, D_rel)` and
+    /// `(d_rel − d, D)`. The caller holds the manager's lock and every
+    /// GPU's, as any reader of the manager.
+    ///
+    /// `manager` at the ERI's dimensions `dims` over the orbital basis
+    /// `basis` and the aux basis `aux`; `o` occupied orbitals, the first
+    /// `frozen` frozen, `a = o − frozen` active and `v = n − o` virtual.
+    /// `scf` is the SCF's C (`n × n_mo`) and D (`n × n`) on gpu0 and D on
+    /// the host; the next Γ_ia laid out as B_ia (`n_aux × v × a`), P in
+    /// the MO basis (`n × n`) and P_AO (`n × n`). `stores` is the store and
+    /// its partner, each `len = n_aux o n` long, or `2 len + n_aux a v` to
+    /// keep the Hessian's sides (S⁰ then `[S | c | L⁻ᵀ Γ]`, T then `[L⁻ᵀ T
+    /// D̄ | …]`), then d and d_rel, `n_aux` each, `d_rel − d` on return.
+    /// The next is the three-center term (`n_atom × 3`) and W_PQ (`n_aux ×
+    /// n_aux`), fused, or with `exchange`'s term and Wᴷ apart. Each array
+    /// is column-major.
+    ///
+    /// # Errors
+    /// `Unsupported`, naming `step`, for a dimension past a gemm's; the
+    /// manager's, a gemm's or a copy's failure.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[debug_requires(le!(frozen, o), "no more frozen orbitals than occupied ones")]
+    #[debug_requires(le!(o, self.n), "no more occupied orbitals than AOs")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores and the terms"
+    )]
+    pub fn run<C: DeviceSlice<f64>, D: DeviceSlice<f64>>(
+        self,
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        step: &str,
+        (manager, dims, basis, aux): (&EriManager, &EriDims, &BasisSet, &BasisSet),
+        (frozen, o): (usize, usize),
+        scf: (&C, &D, &[f64]),
+        (gamma, p_mo, p_ao): (&[f64], &[f64], &[f64]),
+        stores: [&mut [f64]; 4],
+        [three_center, w]: [&mut [f64]; 2],
+        exchange: Option<[&mut [f64]; 2]>,
+    ) -> Result<[usize; 3]> {
+        let (n, q) = (self.n, dims.n_aux);
+        let (n2, a, v) = (n * n, o - frozen, n - o);
+        let (c, d, d_host) = scf;
+        let [store, partner, d_vec, d_rel_vec] = stores;
+        let (c_full, c_occ, d_scf) = (part(c, 0, n2), part(c, 0, n * o), part(d, 0, n2));
+
+        // D̄, the unit matrix on the occupied block plus P, and D_rel.
+        let stage = scope!("densities");
+        let mut h_d_bar = scratch.pinned(GPU0, self.h_d_bar);
+        h_d_bar.copy_from_slice(p_mo);
+        for i in 0..o {
+            h_d_bar[i + n * i] += 1.0;
+        }
+        let mut h_d_rel = scratch.pinned(GPU0, self.h_d_rel);
+        for ((x, d), p) in h_d_rel.iter_mut().zip(d_host).zip(p_ao) {
+            *x = d + p;
+        }
+        let mut d_bar = scratch.device(GPU0, self.d_bar);
+        let mut left = scratch.device(GPU0, self.left);
+        let mut d_rel = scratch.device(GPU0, self.d_rel);
+        {
+            let gpu = held.gpu(GPU0);
+            let dn = dim(step, n)?;
+            // Nothing rewrites these host ends: the `Pending`s are
+            // dropped, the bytes carved to the step's end.
+            drop(gpu.stream().upload(&mut d_bar, h_d_bar)?);
+            drop(gpu.stream().upload(&mut d_rel, h_d_rel)?);
+            gpu.gemm(
+                OP_N, OP_N, dn, dn, dn, 1.0, c, dn, &d_bar, dn, 0.0, &mut left, dn,
+            )?;
+        }
+        stage.end([held.gpu(GPU0).stream()])?;
+        // S⁰'s first term, Σ_q T_iq D̄_qp, and T: the k columns on the left.
+        let len = q * o * n;
+        let stage = scope!("transforms");
+        let transform = manager.transform(
+            dims,
+            basis,
+            held,
+            (part(&left, 0, n2), n),
+            (c_occ, o),
+            &mut store[..len],
+        )?;
+        let partner_width = manager.transform(
+            dims,
+            basis,
+            held,
+            (c_full, n),
+            (c_occ, o),
+            &mut partner[..len],
+        )?;
+        drop(stage);
+        // −2 Γ_Q,ia into the active-virtual block; for the Hessian, T and
+        // Γ beside S⁰ against zeros, which add nothing to the weight.
+        let stage = scope!("gamma");
+        let hessian = store.len() > len;
+        if hessian {
+            store[len..2 * len].copy_from_slice(&partner[..len]);
+            store[2 * len..].copy_from_slice(gamma);
+            partner[len..].fill(0.0);
+        }
+        av_add(&mut store[..len], gamma, (q, frozen, a, v), -2.0);
+        drop(stage);
+        // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T].
+        let (three_center_k, w_k) = match exchange {
+            Some([g, w_k]) => (Some(g), w_k),
+            None => (None, &mut *w),
+        };
+        let fused = three_center_k.is_none();
+        let mut resident = ResidentScratch::new(scratch, (0, 0));
+        manager.fit(dims, held, &mut resident, usize::MAX, store, &*partner, w_k)?;
+        // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.
+        if hessian {
+            partner[..len].copy_from_slice(&store[..len]);
+            av_add(
+                &mut partner[..len],
+                &store[2 * len..],
+                (q, frozen, a, v),
+                2.0,
+            );
+        }
+        // d and d_rel, then Wᴶ, then d_rel − d.
+        let stage = scope!("coulomb");
+        manager.coulomb_vector(dims, basis, held, d_scf, d_vec)?;
+        manager.coulomb_vector(dims, basis, held, part(&d_rel, 0, n2), d_rel_vec)?;
+        for (col, w) in w.chunks_mut(q).enumerate() {
+            for (row, x) in w.iter_mut().enumerate() {
+                let (d, d_r) = (&*d_vec, &*d_rel_vec);
+                let w_j = 0.5 * d[row] * d[col] - 0.5 * (d_r[row] * d[col] + d[row] * d_r[col]);
+                *x = if fused { *x + w_j } else { w_j };
+            }
+        }
+        for (x, d) in d_rel_vec.iter_mut().zip(d_vec.iter()) {
+            *x -= d;
+        }
+        drop(stage);
+        // Pass two.
+        let pairs: [CoulombPair<'_>; 2] = [(&*d_vec, part(&d_rel, 0, n2)), (&*d_rel_vec, d_scf)];
+        manager.three_center(
+            dims,
+            (basis, aux),
+            held,
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, (0, 0))),
+            &pairs,
+            Store::new(&store[..len], c_occ, c_full, -1.0),
+            three_center,
+            three_center_k,
+        )?;
+        Ok([transform, partner_width, manager.gradient_width()])
+    }
+}

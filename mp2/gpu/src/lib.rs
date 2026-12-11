@@ -79,8 +79,16 @@
 //! density"), in two functions over the caller's buffers: X's part that
 //! holds no z on the host ([`x_without_z`]), and, after the caller's
 //! solve and z's block's J/K pass, P_AO and W on gpu0
-//! ([`relaxed_densities`]). The solve, which is the CPHF's, is the
+//! ([`relaxed_densities`]), and the relaxed density in the MO basis from
+//! z on the host ([`relaxed_mo`]). The solve, which is the CPHF's, is the
 //! caller's: the crate names neither it nor its operator.
+//!
+//! **The three-center term** is the gradient's two-electron part after
+//! the relaxation ([`DfGradient`]; `docs/mp2_gradient.md`, "The store"):
+//! the store `L⁻ᵀ (T D̄ − 2 Γ)` from the manager's two transforms and its
+//! fit, the metric weight W_PQ, the two fitted Coulomb vectors and pass
+//! two once over the total three-index density, in tenants of its
+//! caller's step scratch.
 //!
 //! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
 //! declares the library's `links` key, so a change under `mp2/kernels/`
@@ -100,6 +108,7 @@
 #[rustfmt::skip]
 mod bindings;
 mod density_phase;
+mod df_gradient;
 mod lagrangian;
 mod launch;
 mod pair_phase;
@@ -108,10 +117,11 @@ mod response_phase;
 
 pub use bindings::*;
 pub use density_phase::DensityPhase;
+pub use df_gradient::DfGradient;
 pub use lagrangian::Lagrangian;
 pub use launch::{amplitudes, combine_tiles, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
-pub use relaxation::{relaxed_densities, x_without_z};
+pub use relaxation::{relaxed_densities, relaxed_mo, x_without_z};
 pub use response_phase::ResponsePhase;
 
 use fb_kernel_abi::Backend;

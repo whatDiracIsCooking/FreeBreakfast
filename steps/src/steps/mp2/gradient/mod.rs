@@ -20,9 +20,6 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::Step;
 
-use fb_core_gpu::budget::{Layout, Span};
-use fb_integrals::df_eri::EriManager;
-
 use super::orbitals_of;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::registry::{Entry, Table};
@@ -104,45 +101,4 @@ pub(crate) fn refuse_beside_terms<S: Entry>(config: &Config, writes: bool) -> St
         )));
     }
     Ok(())
-}
-
-/// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
-/// declaration and the body's carving: the fit's and pass two's scratch at
-/// the start of each kind ([`EriManager::three_center_scratch`] past
-/// [`EriManager::fit_scratch`]), then D̄ in the MO basis, `C D̄` and D_rel
-/// on the device; pinned, D̄'s and D_rel's host ends.
-pub(super) struct DfGradientTenants {
-    pub(super) device: Layout,
-    pub(super) pinned: Layout,
-    /// The bytes every GPU declares: the fit's and pass two's.
-    pub(super) manager: (usize, usize),
-    pub(super) d_bar: Span<f64>,
-    pub(super) left: Span<f64>,
-    pub(super) d_rel: Span<f64>,
-    pub(super) h_d_bar: Span<f64>,
-    pub(super) h_d_rel: Span<f64>,
-}
-
-/// The layout at `dims`.
-pub(super) fn df_gradient_tenants(dims: &Dims) -> DfGradientTenants {
-    let n2 = dims.n_ao * dims.n_ao;
-    let manager = EriManager::three_center_scratch(
-        &dims.eri,
-        dims.n_atom,
-        2,
-        EriManager::fit_scratch(&dims.eri, (0, 0)),
-    );
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(manager.0);
-    let _: Span<u8> = pinned.span(manager.1);
-    DfGradientTenants {
-        manager,
-        d_bar: device.span(n2),
-        left: device.span(n2),
-        d_rel: device.span(n2),
-        h_d_bar: pinned.span(n2),
-        h_d_rel: pinned.span(n2),
-        device,
-        pinned,
-    }
 }

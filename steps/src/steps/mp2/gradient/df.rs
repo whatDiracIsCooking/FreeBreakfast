@@ -12,23 +12,19 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
-use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
+use fb_integrals::df_eri::EriManager;
+use fb_mp2::DfGradient;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{
-    Mp2DensityStep, Mp2ResponseStep, df_gradient_tenants, dim, fit_least, orbitals_of,
-    refuse_beside_terms, terms,
-};
+use super::{Mp2DensityStep, Mp2ResponseStep, fit_least, orbitals_of, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::{hessian, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths};
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The `mp2_df_gradient` step: all-GPU under the manager's lock, reading
 /// the manager, the SCF, the density phase's Γ and the response's
@@ -144,25 +140,6 @@ struct DfRecord {
     aux_batch_width: usize,
 }
 
-/// `scale` times Γ, laid out as B_ia (`n_aux × n_vir × n_act`), added
-/// into the active-virtual block of `store`, `n_aux × n_occ × n_mo`, at
-/// `(n_aux, frozen, n_act, n_vir)`.
-fn av_add(
-    store: &mut [f64],
-    gamma: &[f64],
-    (q, frozen, a, v): (usize, usize, usize, usize),
-    scale: f64,
-) {
-    let o = frozen + a;
-    for i in 0..a {
-        for b in 0..v {
-            let column = &mut store[q * (frozen + i + o * (o + b))..][..q];
-            let of = &gamma[q * (b + v * i)..][..q];
-            column.iter_mut().zip(of).for_each(|(s, g)| *s += scale * g);
-        }
-    }
-}
-
 impl Step<MainBus> for Mp2DfGradientStep {
     const NAME: &'static str = "mp2_df_gradient";
     type Output = Mp2DfGradientOutput;
@@ -177,36 +154,20 @@ impl Step<MainBus> for Mp2DfGradientStep {
         Placement::AllGpus
     }
 
-    /// Its calls' least of the ERI buffer: the store's transforms, the
-    /// fitted Coulomb vector, the fit and pass two (`docs/mp2_gradient.md`,
-    /// "What it holds").
+    /// Its calls' least of the ERI buffer, [`DfGradient::least`]
+    /// (`docs/mp2_gradient.md`, "What it holds").
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
-        let (Some(_), Some(aux)) = (orbitals(&shared.config, d), &shared.aux) else {
-            return;
-        };
-        let (n, o) = (d.n_ao, d.n_beta);
-        let fit = fit_least(d);
-        let pass_two = if EriManager::derivatives_reach(&d.eri).is_ok() {
-            EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus)
-        } else {
-            (0, 0)
-        };
-        let (device, pinned) = [
-            EriManager::transform_least(&d.eri, (n, o)),
-            EriManager::coulomb_vector_least(&d.eri),
-            (fit, fit),
-            pass_two,
-        ]
-        .into_iter()
-        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
-        on.bytes(EriStep, device, pinned);
+        if let (Some(_), Some(aux)) = (orbitals(&shared.config, d), &shared.aux) {
+            let (device, pinned) = DfGradient::least(&d.eri, aux, (d.n_ao, d.n_beta), gpus);
+            on.bytes(EriStep, device, pinned);
+        }
     }
 
     /// On the heap S⁰ (then the store) and T, charged whole, the terms,
     /// W_PQ and the two Coulomb vectors. On every GPU the fit's and pass
     /// two's scratch, and on gpu0 beside them D̄, `C D̄` and D_rel
-    /// (`DfGradientTenants`). The manager's lock and every GPU's; the
+    /// ([`DfGradient::new`]). The manager's lock and every GPU's; the
     /// transforms', the fit's and pass two's batches are tenants of the
     /// ERI buffer, which the `eri` step makes at the least this step
     /// demands of it.
@@ -274,12 +235,11 @@ impl Step<MainBus> for Mp2DfGradientStep {
                 )));
             }
         };
-        let t = df_gradient_tenants(dims);
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
-        for gpu in 1..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, t.manager.0);
-            budget.scratch(gpu, Kind::Pinned, t.manager.1);
+        let t = DfGradient::new(&dims.eri, (dims.n_atom, n));
+        for gpu in 0..budget.gpus() {
+            let (device, pinned) = t.bytes(gpu);
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
         }
         lock_eri_and_every_gpu(budget);
         let atoms = 3 * dims.n_atom;
@@ -296,16 +256,8 @@ impl Step<MainBus> for Mp2DfGradientStep {
         })
     }
 
-    /// On gpu0, D̄ from the response's P and D_rel = D + P_AO up and
-    /// `C D̄`; S⁰'s first term and T, two calls of
-    /// [`EriManager::transform`], each against C_occ on the right; −2 Γ
-    /// into S⁰'s active-virtual block on the host; the fit
-    /// ([`EriManager::fit`]), S⁰ fitted in place and `Wᴷ = W[S⁰, T]`, and
-    /// for `mp2_df_hessian` T and Γ in the same call against zeros, then
-    /// `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ` into the partner; d and
-    /// d_rel ([`EriManager::coulomb_vector`]) and Wᴶ; then pass two once
-    /// ([`EriManager::three_center`]) over the store against C_occ and C at
-    /// the scale −1 and the pairs `(d, D_rel)` and `(d_rel − d, D)`.
+    /// [`DfGradient::run`] over the response's densities and the density
+    /// phase's Γ, then the widths' line.
     ///
     /// # Errors
     /// The manager's, a gemm's or a copy's failure; the wrapper names the
@@ -319,145 +271,34 @@ impl Step<MainBus> for Mp2DfGradientStep {
     ) -> Status {
         let shared = view.shared();
         let dims = &shared.dims;
-        let (frozen, a, v) = orbitals_of::<Self>(shared)?;
+        let (frozen, ..) = orbitals_of::<Self>(shared)?;
         let aux = aux_basis::<Self>(shared)?;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
-        let n2 = n * n;
-        let scf = view.read(ScfStep);
-        let density = view.read(Mp2DensityStep);
-        let response = view.read(Mp2ResponseStep);
+        let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
         let manager = view.read(EriStep);
-        let manager = manager.fitted()?;
-        let c_device = scf.c_device();
-        let (c, c_occ) = (part(c_device, 0, n2), part(c_device, 0, n * o));
-        let d_device = part(scf.d_device(), 0, n2);
-
-        let t = df_gradient_tenants(dims);
-        // D̄, the unit matrix on the occupied block plus P, and D_rel.
-        let stage = scope!("densities");
-        let mut h_d_bar = scratch.pinned(GPU0, t.h_d_bar);
-        h_d_bar.copy_from_slice(response.p_mo());
-        for i in 0..o {
-            h_d_bar[i + n * i] += 1.0;
-        }
-        let mut h_d_rel = scratch.pinned(GPU0, t.h_d_rel);
-        for ((x, d), p) in h_d_rel.iter_mut().zip(scf.d()).zip(response.p_ao()) {
-            *x = d + p;
-        }
-        let mut d_bar = scratch.device(GPU0, t.d_bar);
-        let mut left = scratch.device(GPU0, t.left);
-        let mut d_rel = scratch.device(GPU0, t.d_rel);
-        {
-            let gpu = held.gpu(GPU0);
-            let dn = dim::<Self>(n)?;
-            // Nothing rewrites these host ends: the `Pending`s are
-            // dropped, the bytes carved to the step's end.
-            drop(gpu.stream().upload(&mut d_bar, h_d_bar)?);
-            drop(gpu.stream().upload(&mut d_rel, h_d_rel)?);
-            gpu.gemm(
-                OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &d_bar, dn, 0.0, &mut left, dn,
-            )?;
-        }
-        stage.end([held.gpu(GPU0).stream()])?;
-        // S⁰'s first term, Σ_q T_iq D̄_qp, and T: the k columns on the left.
-        // Each call's slab is on the host when it returns.
-        let len = out.len;
-        let stage = scope!("transforms");
-        let transform = manager.transform(
-            &dims.eri,
-            &shared.basis,
+        let exchange = out.exchange.as_mut().map(|(g, w)| [&mut g[..], &mut w[..]]);
+        let [transform, partner, w] = DfGradient::new(&dims.eri, (dims.n_atom, n)).run(
             held,
-            (part(&left, 0, n2), n),
-            (c_occ, o),
-            &mut out.store[..len],
+            scratch,
+            Self::NAME,
+            (manager.fitted()?, &dims.eri, &shared.basis, aux),
+            (frozen, o),
+            (scf.c_device(), scf.d_device(), scf.d()),
+            (
+                view.read(Mp2DensityStep).gamma(),
+                response.p_mo(),
+                response.p_ao(),
+            ),
+            [
+                &mut out.store[..],
+                &mut out.partner[..],
+                &mut out.d[..],
+                &mut out.d_rel[..],
+            ],
+            [&mut out.three_center[..], &mut out.w[..]],
+            exchange,
         )?;
-        let partner = manager.transform(
-            &dims.eri,
-            &shared.basis,
-            held,
-            (c, n),
-            (c_occ, o),
-            &mut out.partner[..len],
-        )?;
-        drop(stage);
-        // −2 Γ_Q,ia into the active-virtual block, Γ laid out as B_ia; for
-        // the Hessian, T and Γ beside S⁰ against zeros, which add nothing
-        // to the weight.
-        let stage = scope!("gamma");
-        let gamma = density.gamma();
-        let hessian = out.store.len() > len;
-        if hessian {
-            let (store, partner) = (&mut out.store[len..], &mut out.partner[..]);
-            store[..len].copy_from_slice(&partner[..len]);
-            store[len..].copy_from_slice(gamma);
-            partner[len..].fill(0.0);
-        }
-        av_add(&mut out.store[..len], gamma, (q, frozen, a, v), -2.0);
-        drop(stage);
-        // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T], the manager's `fit`.
-        let w_k = match out.exchange.as_mut() {
-            Some((_, w_k)) => &mut w_k[..],
-            None => &mut out.w[..],
-        };
-        manager.fit(
-            &dims.eri,
-            held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
-            usize::MAX,
-            &mut out.store[..],
-            &out.partner[..],
-            w_k,
-        )?;
-        // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.
-        if hessian {
-            let (fitted, fitted_gamma) = (&out.store[..len], &out.store[2 * len..]);
-            out.partner[..len].copy_from_slice(fitted);
-            av_add(
-                &mut out.partner[..len],
-                fitted_gamma,
-                (q, frozen, a, v),
-                2.0,
-            );
-        }
-        // d and d_rel, then Wᴶ, then d_rel − d.
-        let stage = scope!("coulomb");
-        manager.coulomb_vector(&dims.eri, &shared.basis, held, d_device, &mut out.d[..])?;
-        manager.coulomb_vector(
-            &dims.eri,
-            &shared.basis,
-            held,
-            part(&d_rel, 0, n2),
-            &mut out.d_rel[..],
-        )?;
-        let fused = out.exchange.is_none();
-        let (d, d_r) = (&out.d, &out.d_rel);
-        for (col, w) in out.w.chunks_mut(q).enumerate() {
-            for (row, x) in w.iter_mut().enumerate() {
-                let w_j = 0.5 * d[row] * d[col] - 0.5 * (d_r[row] * d[col] + d[row] * d_r[col]);
-                *x = if fused { *x + w_j } else { w_j };
-            }
-        }
-        for (x, d) in out.d_rel.iter_mut().zip(out.d.iter()) {
-            *x -= d;
-        }
-        drop(stage);
-        // Pass two, the manager's `pass two`.
-        let pairs: [CoulombPair<'_>; 2] = [
-            (&out.d[..], part(&d_rel, 0, n2)),
-            (&out.d_rel[..], d_device),
-        ];
-        manager.three_center(
-            &dims.eri,
-            (&shared.basis, aux),
-            held,
-            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&dims.eri, (0, 0))),
-            &pairs,
-            fb_integrals::df_eri::Store::new(&out.store[..len], c_occ, c, -1.0),
-            &mut out.three_center[..],
-            out.exchange.as_mut().map(|(g, _)| &mut g[..]),
-        )?;
-        out.width = manager.gradient_width();
-        let w = out.width;
+        out.width = w;
         log_widths::<Self>(
             format_args!(
                 "two transforms, their aux batches of at most {transform} and {partner}, and \
