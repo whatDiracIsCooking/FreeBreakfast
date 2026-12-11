@@ -231,6 +231,26 @@ nightly toolchain, `$FB_RUST_NIGHTLY`, for the two things stable cannot do:
 the default, and no gate uses it ([`docker/README.md`](../docker/README.md),
 "Rust").
 
+Tier 4 can run rustc through sccache: `RUSTC_WRAPPER` in
+`devtools/config.sh`, empty by default, so
+`RUSTC_WRAPPER=sccache devtools/test.py push` turns it on for one run, over
+the image's `SCCACHE_DIR`, the shared `.sccache` the CMake project's
+objects are cached in. What it can buy is a fresh worktree's crates.io
+dependencies, whose compiles name no worktree path and hit what another
+worktree wrote. The workspace's own crates do not hit across worktrees:
+cargo hands each its `CARGO_MANIFEST_DIR`, a path inside the worktree, and
+sccache keys a compile on every `CARGO_*` variable; for the same reason
+tier 4 names its target directory with `--target-dir`, never
+`CARGO_TARGET_DIR`, and a build by hand that wants the hits does too. The
+dev profile builds the workspace's crates incrementally, which sccache
+passes through uncached, and a link is never cached; the tier's build is
+mostly links (the linking crates' test executables), which is why it is
+off until it measures a win. A wrapper not on PATH builds uncached and says so. `link-free` and
+`cargo-lint` read no `config.sh`, so they use a wrapper only from the
+environment, and CI's has none. It is wired there and not in
+`.cargo/config.toml`, which every cargo call reads: cargo fails outright
+when a configured wrapper is missing, as it is on CI and a bare host.
+
 ## Building the C++ tree
 
 The C++ tree under `src/` is retired in favour of the workspace. Its

@@ -521,6 +521,9 @@ import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_CARGO_LOG"], "a") as f:
     f.write(" ".join(args) + "\\n")
+with open(os.environ["FAKE_CARGO_LOG"] + ".env", "a") as f:
+    f.write(" ".join(os.environ.get(k, "unset")
+                     for k in ("CARGO_TARGET_DIR", "RUSTC_WRAPPER")) + "\\n")
 if os.environ.get("FAKE_CARGO_STALE_LOCK") and "--locked" in args:
     print("    Updating crates.io index", file=sys.stderr)
     print("error: cannot update the lock file /ws/Cargo.lock because"
@@ -1108,7 +1111,10 @@ class _HeldCard:
 
 
 def _tier4(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, devices: int
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    devices: int,
+    cfg: dict[str, str] | None = None,
 ) -> tuple[int, list[str]]:
     """cargo_tier4 over the fake workspace, with a stand-in cmake, card and
     probe; (status, the cargo calls)."""
@@ -1120,12 +1126,54 @@ def _tier4(
     monkeypatch.setattr(gates, "Card", _HeldCard)
     seen = f"{devices} device(s) visible" if devices else "no device visible: why"
     monkeypatch.setattr(gates, "device_probe", lambda _build: (devices, seen))
-    cfg = {"GPU_HIP_PRESETS": "hip"}
+    cfg = {"GPU_HIP_PRESETS": "hip", **(cfg or {})}
     rc = gates.cargo_tier4(
         "push", cfg, "hip", ["core/wwr/src/lib.rs"], "4", tmp_path / "t4.log"
     )
     assert _HeldCard.backend == "hip"
     return rc, [c for c in Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()]
+
+
+@pytest.mark.parametrize(
+    "wrapper, stub, expected",
+    [
+        ("fake-wrapper", True, "fake-wrapper"),
+        ("no-such-wrapper", False, ""),
+        ("", False, ""),
+    ],
+)
+def test_tier4_builds_through_the_wrapper_and_names_its_target_dir_by_flag(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wrapper: str,
+    stub: bool,
+    expected: str,
+) -> None:
+    """config.sh's RUSTC_WRAPPER reaches every cargo call of tier 4 when
+    it is on PATH, and cargo's no-wrapper "" when it is not or is empty;
+    the target directory is --target-dir, and a CARGO_TARGET_DIR in the
+    caller's environment is dropped: sccache keys a compile on every
+    CARGO_* variable, so a worktree's path there misses every other
+    worktree's entries (docs/build.md, "Build and test")."""
+    if stub:
+        exe = fake_cargo.parent / "bin" / wrapper
+        exe.write_text('#!/bin/sh\nexec "$@"\n')
+        exe.chmod(0o755)
+    monkeypatch.setenv("CARGO_TARGET_DIR", "/elsewhere")
+    rc, calls = _tier4(monkeypatch, tmp_path, 0, {"RUSTC_WRAPPER": wrapper})
+    assert rc == 0
+    envs = Path(f"{fake_cargo}.env").read_text().splitlines()
+    target = "--target-dir target/hip"
+    built = [
+        (c, e)
+        for c, e in zip(calls, envs, strict=True)
+        if c.split()[0] in ("clippy", "doc", "test")
+    ]
+    assert {c.split()[0] for c, _ in built} == {"clippy", "doc", "test"}
+    for call, env in built:
+        assert target in call
+        assert env.split(" ") == ["unset", expected]
 
 
 def test_tier4_without_a_device_lists_every_device_case_as_skipped(
@@ -1138,18 +1186,24 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     assert rc == 0
     out = capsys.readouterr().out
     test = _run(calls)
-    assert test == "test --locked -j 4 -p fb-core-wwr -- --test-threads=1"
+    assert (
+        test == "test --locked -j 4 --target-dir target/hip "
+        "-p fb-core-wwr -- --test-threads=1"
+    )
     # Clippy over the same crates, before the tests.
-    clippy = "clippy --locked -j 4 --all-targets -p fb-core-wwr -- -D warnings"
+    clippy = (
+        "clippy --locked -j 4 --target-dir target/hip "
+        "--all-targets -p fb-core-wwr -- -D warnings"
+    )
     assert calls.index(clippy) < calls.index(test)
     assert "tier 4 clippy: ok" in out
     # And rustdoc over them, after clippy and before the tests (#1593).
-    rustdoc = "doc --locked -j 4 --no-deps -p fb-core-wwr"
+    rustdoc = "doc --locked -j 4 --target-dir target/hip --no-deps -p fb-core-wwr"
     assert calls.index(clippy) < calls.index(rustdoc) < calls.index(test)
     assert "tier 4 rustdoc: ok" in out
     # Then the test binaries built, before the card, so the run's seconds
     # are the run's (#2615).
-    build = "test --locked -j 4 --no-run -p fb-core-wwr"
+    build = "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
     assert calls.index(rustdoc) < calls.index(build) < calls.index(test)
     assert "tier 4 build: ok" in out
     assert re.search(r"tier 4: ok \(\d+s run, \d+s build\)", out)
@@ -1177,7 +1231,10 @@ def test_tier4_with_one_device_skips_the_tier5_cases_and_names_them(
     assert next(
         c for c in calls if c.startswith("test") and "--no-run" not in c
     ).endswith("-- --test-threads=1 --include-ignored --skip tier5_")
-    assert "test --locked -j 4 -p fb-core-wwr -- --list --ignored tier5_" in calls
+    assert (
+        "test --locked -j 4 --target-dir target/hip "
+        "-p fb-core-wwr -- --list --ignored tier5_" in calls
+    )
     assert "tier 4: 2 passed, 0 failed, 0 ignored" in out
     assert "tier 4 skipped 1 case(s) (1 device(s) visible):" in out
     assert (
@@ -1281,7 +1338,7 @@ def test_a_build_error_fails_tier4_before_the_card_and_the_tests(
     assert "tier 4 build: FAILED, cargo test --no-run exited 101" in captured.out
     assert "cannot find value `x`" in captured.err
     assert [c for c in calls if c.startswith("test")] == [
-        "test --locked -j 4 --no-run -p fb-core-wwr"
+        "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
     ]
     assert _HeldCard.backend is None
 
@@ -1341,7 +1398,10 @@ def test_a_lint_error_fails_tier4_before_the_card_and_the_tests(
     assert _HeldCard.backend is None
     # The lint output and the result line are in the gate's log.
     text = log.read_text()
-    assert "--- tier 4 clippy: cargo clippy --locked -j 4 --all-targets" in text
+    assert (
+        "--- tier 4 clippy: cargo clippy --locked -j 4 --target-dir target/hip"
+        " --all-targets" in text
+    )
     assert "unsafe block missing a safety comment" in text
     assert "tier 4 clippy: FAILED" in text
 
@@ -1390,7 +1450,10 @@ def test_a_rustdoc_error_fails_tier4_before_the_card_and_the_tests(
     assert "unresolved link to `Missing`" in captured.err
     assert not any(c.startswith("test") for c in calls)
     assert _HeldCard.backend is None
-    assert "--- tier 4 rustdoc: cargo doc --locked -j 4 --no-deps" in log.read_text()
+    assert (
+        "--- tier 4 rustdoc: cargo doc --locked -j 4 --target-dir target/hip --no-deps"
+        in log.read_text()
+    )
 
 
 def test_tier4_runs_nothing_for_a_link_free_diff(
@@ -1486,9 +1549,10 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     assert tests == [
         "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core",
         # Every crate's tier 4, as `pr --all`, built before the card.
-        "test --locked -j 4 --message-format=json-render-diagnostics --no-run"
-        " -p fb-core-wwr",
-        "test --locked -j 4 --message-format=json-render-diagnostics"
+        "test --locked -j 4 --target-dir target/hip"
+        " --message-format=json-render-diagnostics --no-run -p fb-core-wwr",
+        "test --locked -j 4 --target-dir target/hip"
+        " --message-format=json-render-diagnostics"
         " -p fb-core-wwr -- --test-threads=1 --include-ignored",
     ]
     by_name = {c["name"]: (c["binary"], c["status"]) for c in night.cases}
@@ -1520,7 +1584,10 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     }
     # libtest times no case: no number a timing series could misread.
     assert all(c["seconds"] is None for c in night.cases)
-    assert "clippy --locked -j 4 --all-targets -p fb-core-wwr -- -D warnings" in calls
+    assert (
+        "clippy --locked -j 4 --target-dir target/hip "
+        "--all-targets -p fb-core-wwr -- -D warnings" in calls
+    )
     out = capsys.readouterr().out
     assert out.count("slow cases run (no FREE_BREAKFAST_FAST_TESTS)") == 2
     assert "FREE_BREAKFAST_FAST_TESTS=1" not in out

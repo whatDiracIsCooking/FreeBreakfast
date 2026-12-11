@@ -104,6 +104,17 @@ GPU_HIP_PRESETS=${GPU_HIP_PRESETS:-"hip hip-asan ci-hip"}
 # 2), which is what OOM-kills a 16-core box on a module-heavy tree.
 BUILD_JOBS=${BUILD_JOBS:-12}
 
+# The wrapper the push gate's tier 4 runs rustc through (devtools/test.py,
+# every cargo call of cargo_tier4), sccache when set, over the same
+# SCCACHE_DIR as the CMake project's object cache, so a fresh worktree takes
+# its crates.io dependencies from what another worktree compiled
+# (docs/build.md, "Build and test"). Off until it measures a win: the build
+# is link-bound and a link is never cached (#3601). Only tier 4 reads it,
+# and a wrapper not on PATH builds without one. For one run:
+#
+#   RUSTC_WRAPPER=sccache devtools/test.py push
+RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
+
 # --- cross-backend check --------------------------------------------------
 
 # devtools/cross-backend-check.sh compiles the kernel libraries for the
