@@ -104,6 +104,19 @@
 //!    it is a `Divergence` naming the column: an inner CI solve can stop
 //!    on a direction `H₀ − E_r` is not positive along, and the rows are
 //!    what nothing else checks.
+//! 6. **Refinement**, the gradient's orientation alone: Woodbury's λ is
+//!    exact only for exact z_r, and the roots' residual E_Z = A Z + G,
+//!    held to the caller's tolerance for them, reaches λ's as E_Z W′ᵀ a,
+//!    past any tolerance of λ₀'s (#3768: skew H₂CO's SA3 at β = 10,
+//!    3.1e-11 against a coupling's gap-scaled 1.7e-11). A batch with a
+//!    column above `tolerance` is solved again, steps 3 to 5, for its
+//!    unreduced residual r as the right-hand side (r_o, r_c and r_Θ in the
+//!    solve's coordinates), and `λ += Δ`: Δ's own residual is its λ₀'s,
+//!    under `tolerance` by step 3, plus E_Z W′ᵀ a_Δ, a_Δ of r's order, so
+//!    each refinement shrinks the roots' share by about ‖E_Z‖ times W′'s
+//!    and G's order. At most three, the products counted with the first
+//!    pass's; the residual left is the caller's to judge.
+//!    [`BlockTenants::solve`]'s orientation takes none.
 //!
 //! The CI rows' solve takes the coupled product at x_o = 0, whose orbital
 //! rows are H's product of zero, one J/K pass a sweep that the CI rows do
@@ -492,6 +505,14 @@ const INNER_SHARE: f64 = 0.366_025_403_784_438_6;
 /// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
 /// singular H̃").
 const PROBE_BAR: f64 = 1e-8;
+/// The refinements of the gradient's orientation past its first pass
+/// (the module's "The block solve", 6.): each is the solve again for the
+/// unreduced residual r, `λ += Δ`, and shrinks the roots' Z-vectors' share
+/// of λ's residual by `‖E_Z W′ᵀ (1 + M W′ᵀ)⁻¹ Gᵀ A⁻¹‖`, about ‖E_Z‖ times
+/// W′'s and G's order (7.0e-9 to 8.6e-12 in one, #3768's water with the
+/// roots at 1e-7); the rest are for a residual the first leaves above the
+/// tolerance.
+const REFINEMENTS: usize = 3;
 /// The probe's seed: s is the same on every run (#978's number).
 const PROBE_SEED: u64 = 978;
 
@@ -619,6 +640,46 @@ fn rotations(weights: &[f64]) -> impl Iterator<Item = (usize, usize, usize)> + '
         .zip(rotating_pairs(weights))
         .enumerate()
         .filter_map(|(at, ((low, high), rotates))| rotates.then_some((at, low, high)))
+}
+
+/// The caller's right-hand side for the columns `start..start + kb` in
+/// the solve's coordinates (the module's "The block solve"): `b` over the
+/// `n` pairs and −y = −b_c,r / (2 w_r) over the CI rows, roots `full`
+/// long, up through `h_io`, and t_sr = b_Θ,sr / (2 (w_r − w_s)) into `t`.
+///
+/// # Errors
+/// An upload's failure.
+///
+/// # Panics
+/// If an earlier read through `h_io` failed, which took the host end
+/// with it.
+fn rows(
+    held: &mut Held<'_>,
+    h_io: &mut Option<PinnedScratch<'_, f64>>,
+    (b, minus_y): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    rhs: (&[f64], &[f64], &[f64]),
+    (start, kb, n, full): (usize, usize, usize, usize),
+    weights: &[f64],
+    t: &mut [f64],
+) -> Status {
+    let (l, p) = (weights.len() * full, rotations(weights).count());
+    let (nk, lk) = (n * kb, l * kb);
+    let gpu = held.gpu(GPU0);
+    let mut host = home(h_io, "block solve's reads");
+    host[..nk].copy_from_slice(&rhs.0[start * n..][..nk]);
+    host = turn_read!(gpu.stream().upload(&mut part_mut(b, 0, nk), host)?)?;
+    for (at, (to, v)) in host[..lk].iter_mut().zip(&rhs.1[start * l..]).enumerate() {
+        *to = -v / (2.0 * weights[(at % l) / full]);
+    }
+    host = turn_read!(gpu.stream().upload(&mut part_mut(minus_y, 0, lk), host)?)?;
+    *h_io = Some(host);
+    for j in 0..kb {
+        for (place, (_, low, high)) in rotations(weights).enumerate() {
+            let at = j * p + place;
+            t[at] = rhs.2[start * p + at] / (2.0 * (weights[low] - weights[high]));
+        }
+    }
+    Ok(())
 }
 
 /// The block solve's host work: Θ's inputs, products and results (five
@@ -846,6 +907,9 @@ impl BlockTenants<'_> {
     /// b̃ = b + G q with q the functional's explicit weight derivative
     /// contracted with W′ᵀ, at a dynamically weighted average. Gᵀ λ_o is
     /// then a of `(1 + M W′ᵀ) a = Gᵀ λ₀`, and the mix's correction u = W′ᵀ a.
+    /// A column whose unreduced residual is above `tolerance` is refined
+    /// on it, at most three times (the module's "The block solve", 6.), so
+    /// the roots' Z-vectors may stand above `tolerance`.
     ///
     /// # Errors
     /// [`Self::solve`]'s, `Numerical` naming β for a singular `1 + M W′ᵀ`.
@@ -986,382 +1050,471 @@ impl BlockTenants<'_> {
             (s, h_io),
         )?;
 
+        let refining = matches!(dynamic, Some((_, true)));
         for start in (0..columns).step_by(k) {
             let kb = k.min(columns - start);
             let (nk, lk, pb) = (n * kb, l * kb, p * kb);
             let kbi = kb as i32;
-
-            // b and −y up; t and Θ^w = −t / (E_s − E_r) on the host.
-            let gpu = held.gpu(GPU0);
-            let mut host = home(h_io, "block solve's reads");
-            host[..nk].copy_from_slice(&rhs.0[start * n..][..nk]);
-            host = turn_read!(gpu.stream().upload(&mut part_mut(b, 0, nk), host)?)?;
-            for (at, (to, v)) in host[..lk].iter_mut().zip(&rhs.1[start * l..]).enumerate() {
-                *to = -v / (2.0 * weights[(at % l) / *full]);
-            }
-            host = turn_read!(gpu.stream().upload(&mut part_mut(minus_y, 0, lk), host)?)?;
-            *h_io = Some(host);
-            for j in 0..kb {
-                for (place, (_, low, high)) in rotations(weights).enumerate() {
-                    let at = j * p + place;
-                    t[at] = rhs.2[start * p + at] / (2.0 * (weights[low] - weights[high]));
-                    theta_w[at] = -t[at] / gaps[place];
+            into.products[start..start + kb].fill(0);
+            for pass in 0..=REFINEMENTS {
+                // b and −y up, t on the host: the caller's rows on the first
+                // pass, the unreduced residual's after it (b = r_o, −y = −r_c,
+                // t = r_Θ, the solve's coordinates); Θ^w = −t / (E_s − E_r).
+                if pass == 0 {
+                    rows(
+                        held,
+                        h_io,
+                        (b, minus_y),
+                        rhs,
+                        (start, kb, n, *full),
+                        weights,
+                        t,
+                    )?;
+                } else {
+                    let stream = held.gpu(GPU0).stream();
+                    stream.copy_device(&mut part_mut(b, 0, nk), &part(minus, 0, nk))?;
+                    held.gpu(GPU0).geam(
+                        OP_N,
+                        OP_N,
+                        li,
+                        kbi,
+                        -1.0,
+                        &part(w, 0, lk),
+                        li,
+                        0.0,
+                        &part(w, 0, lk),
+                        li,
+                        &mut part_mut(minus_y, 0, lk),
+                        li,
+                    )?;
+                    for (to, rotated) in t[..pb].iter_mut().zip(&y_theta[..pb]) {
+                        *to += rotated;
+                    }
                 }
-            }
+                for j in 0..kb {
+                    for place in 0..p {
+                        theta_w[j * p + place] = -t[j * p + place] / gaps[place];
+                    }
+                }
 
-            // w = −(H₀ − E_r)⁻¹ P y_r: the CI rows' own solve, its operator
-            // the coupled product's CI rows at x_o = 0.
-            let any_ci = rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
-            if any_ci {
-                let mut ci_rows = |held: &mut Held<'_>,
+                // w = −(H₀ − E_r)⁻¹ P y_r: the CI rows' own solve, its operator
+                // the coupled product's CI rows at x_o = 0.
+                let any_ci = pass > 0 || rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
+                if any_ci {
+                    let mut ci_rows = |held: &mut Held<'_>,
+                                       block: &[usize],
+                                       input: &Part<'_, f64>,
+                                       output: &mut PartMut<'_, f64>,
+                                       _: bool|
+                     -> Status {
+                        let kc = block.len();
+                        relaxed.apply_coupled(
+                            held,
+                            kc,
+                            (&part(&*zeros, 0, n * kc), input, &zero_theta[..p * kc]),
+                            (
+                                &mut part_mut(y_o, 0, n * kc),
+                                output,
+                                &mut y_theta[..p * kc],
+                            ),
+                        )
+                    };
+                    ci_solver.solve(
+                        held,
+                        "the CP-CASSCF's CI rows",
+                        (&part(minus_y, 0, lk), &*ones),
+                        &mut part_mut(w, 0, lk),
+                        (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
+                        &mut ci_residuals[..kb],
+                        &mut ci_rows,
+                    )?;
+                } else {
+                    held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
+                }
+
+                // −b̃ = −(b + H_oc (w + Θ^w)).
+                if any_ci || theta_w[..pb].iter().any(|v| *v != 0.0) {
+                    relaxed.apply_coupled(
+                        held,
+                        kb,
+                        (&part(zeros, 0, nk), &part(w, 0, lk), &theta_w[..pb]),
+                        (
+                            &mut part_mut(y_o, 0, nk),
+                            &mut part_mut(y_c, 0, lk),
+                            &mut y_theta[..pb],
+                        ),
+                    )?;
+                } else {
+                    held.gpu(GPU0).stream().zero(&mut part_mut(y_o, 0, nk))?;
+                }
+                held.gpu(GPU0).geam(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    kbi,
+                    -1.0,
+                    &part(b, 0, nk),
+                    ni,
+                    -1.0,
+                    &part(y_o, 0, nk),
+                    ni,
+                    &mut part_mut(minus, 0, nk),
+                    ni,
+                )?;
+
+                // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
+                // products bounding e_δ meanwhile (the last one's δ is λ_c's).
+                relaxed.bound = INNER_SHARE * tolerance;
+                let products = &mut into.products[start..start + kb];
+                let mut counted = |held: &mut Held<'_>,
                                    block: &[usize],
                                    input: &Part<'_, f64>,
                                    output: &mut PartMut<'_, f64>,
-                                   _: bool|
+                                   fp32: bool|
                  -> Status {
-                    let kc = block.len();
-                    relaxed.apply_coupled(
-                        held,
-                        kc,
-                        (&part(&*zeros, 0, n * kc), input, &zero_theta[..p * kc]),
-                        (
-                            &mut part_mut(y_o, 0, n * kc),
-                            output,
-                            &mut y_theta[..p * kc],
-                        ),
-                    )
+                    for &j in block {
+                        products[j] += 1;
+                    }
+                    relaxed.apply(held, block, input, output, fp32)
                 };
-                ci_solver.solve(
+                let solved = solver.solve(
                     held,
-                    "the CP-CASSCF's CI rows",
-                    (&part(minus_y, 0, lk), &*ones),
-                    &mut part_mut(w, 0, lk),
+                    "the CP-CASSCF's columns",
+                    (&part(minus, 0, nk), &*inverse),
+                    &mut part_mut(lambda_o, 0, nk),
                     (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
-                    &mut ci_residuals[..kb],
-                    &mut ci_rows,
-                )?;
-            } else {
-                held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
-            }
+                    &mut residuals[..kb],
+                    &mut counted,
+                );
+                relaxed.bound = f64::INFINITY;
+                solved?;
 
-            // −b̃ = −(b + H_oc (w + Θ^w)).
-            if any_ci || theta_w[..pb].iter().any(|v| *v != 0.0) {
+                // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
+                // the last product was at λ_o, every column.
+                for j in 0..kb {
+                    relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), along)?;
+                    for (place, (_, low, high)) in rotations(weights).enumerate() {
+                        let at = j * p + place;
+                        theta[at] =
+                            0.5 * (along[high + r * low] - along[low + r * high]) + theta_w[at];
+                    }
+                }
+                held.gpu(GPU0).geam(
+                    OP_N,
+                    OP_N,
+                    li,
+                    kbi,
+                    1.0,
+                    &part(y_c, 0, lk),
+                    li,
+                    1.0,
+                    &part(w, 0, lk),
+                    li,
+                    &mut part_mut(lambda_c, 0, lk),
+                    li,
+                )?;
+
+                // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
+                // GᵀY, Y = −Z; transposed, W′ᵀ in W′'s place.
+                if let Some((d, transposed)) = dynamic {
+                    let (energies, (z_o, z_c, z_theta)) = (d.weights.1, d.z);
+                    let jacobian = d.weights.0.jacobian(energies);
+                    for (at, to) in w_prime.iter_mut().enumerate() {
+                        let (row, col) = (at % r, at / r);
+                        *to = if transposed {
+                            jacobian[col + r * row]
+                        } else {
+                            jacobian[at]
+                        };
+                    }
+                    let gpu = held.gpu(GPU0);
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        ri,
+                        kbi,
+                        ni,
+                        1.0,
+                        &d.gradients,
+                        ni,
+                        &part(lambda_o, 0, nk),
+                        ni,
+                        0.0,
+                        &mut part_mut(dots, 0, r * kb),
+                        ri,
+                    )?;
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        ri,
+                        ri,
+                        ni,
+                        -1.0,
+                        &d.gradients,
+                        ni,
+                        &z_o,
+                        ni,
+                        0.0,
+                        &mut part_mut(dots, r * k, r * r),
+                        ri,
+                    )?;
+                    let host = home(h_io, "block solve's reads");
+                    let host =
+                        turn_read!(gpu.stream().download(host, &part(dots, 0, r * k + r * r))?)?;
+                    gl[..r * kb].copy_from_slice(&host[..r * kb]);
+                    m.copy_from_slice(&host[r * k..][..r * r]);
+                    *h_io = Some(host);
+                    woodbury(
+                        (&*m, &*w_prime),
+                        d.weights.0.beta(),
+                        &gl[..r * kb],
+                        (&mut *lu, &mut *x),
+                        &mut c[..r * kb],
+                    )?;
+                    for j in 0..kb {
+                        let all = r * (r - 1) / 2;
+                        for (place, (pair, _, _)) in rotations(weights).enumerate() {
+                            theta[j * p + place] += (0..r)
+                                .map(|q| z_theta[q * all + pair] * c[j * r + q])
+                                .sum::<f64>();
+                        }
+                    }
+                    let gpu = held.gpu(GPU0);
+                    let mut host = home(h_io, "block solve's reads");
+                    host[..r * kb].copy_from_slice(&c[..r * kb]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
+                    *h_io = Some(host);
+                    let correction = part(dots, 0, r * kb);
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        kbi,
+                        ri,
+                        1.0,
+                        &z_o,
+                        ni,
+                        &correction,
+                        ri,
+                        1.0,
+                        &mut part_mut(lambda_o, 0, nk),
+                        ni,
+                    )?;
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        li,
+                        kbi,
+                        ri,
+                        1.0,
+                        &z_c,
+                        li,
+                        &correction,
+                        ri,
+                        1.0,
+                        &mut part_mut(lambda_c, 0, lk),
+                        li,
+                    )?;
+                }
+
+                // A refinement's λ is its correction's plus the passes' before,
+                // in the caller's stacks; the unreduced equations are the
+                // caller's rows again.
+                if pass > 0 {
+                    let gpu = held.gpu(GPU0);
+                    let mut host = home(h_io, "block solve's reads");
+                    host[..nk].copy_from_slice(&into.orbital[start * n..][..nk]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(y_o, 0, nk), host)?)?;
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        kbi,
+                        1.0,
+                        &part(lambda_o, 0, nk),
+                        ni,
+                        1.0,
+                        &part(y_o, 0, nk),
+                        ni,
+                        &mut part_mut(minus, 0, nk),
+                        ni,
+                    )?;
+                    gpu.stream()
+                        .copy_device(&mut part_mut(lambda_o, 0, nk), &part(minus, 0, nk))?;
+                    host[..lk].copy_from_slice(&into.ci[start * l..][..lk]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(y_c, 0, lk), host)?)?;
+                    *h_io = Some(host);
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        li,
+                        kbi,
+                        1.0,
+                        &part(lambda_c, 0, lk),
+                        li,
+                        1.0,
+                        &part(y_c, 0, lk),
+                        li,
+                        &mut part_mut(w, 0, lk),
+                        li,
+                    )?;
+                    gpu.stream()
+                        .copy_device(&mut part_mut(lambda_c, 0, lk), &part(w, 0, lk))?;
+                    for (to, before) in theta[..pb].iter_mut().zip(&into.theta[start * p..]) {
+                        *to += before;
+                    }
+                    rows(
+                        held,
+                        h_io,
+                        (b, minus_y),
+                        rhs,
+                        (start, kb, n, *full),
+                        weights,
+                        t,
+                    )?;
+                }
+
+                // The unreduced equations at λ: A λ + b (with G W′ Gᵀ λ_o),
+                // each column's norm.
                 relaxed.apply_coupled(
                     held,
                     kb,
-                    (&part(zeros, 0, nk), &part(w, 0, lk), &theta_w[..pb]),
+                    (&part(lambda_o, 0, nk), &part(lambda_c, 0, lk), &theta[..pb]),
                     (
                         &mut part_mut(y_o, 0, nk),
                         &mut part_mut(y_c, 0, lk),
                         &mut y_theta[..pb],
                     ),
                 )?;
-            } else {
-                held.gpu(GPU0).stream().zero(&mut part_mut(y_o, 0, nk))?;
-            }
-            held.gpu(GPU0).geam(
-                OP_N,
-                OP_N,
-                ni,
-                kbi,
-                -1.0,
-                &part(b, 0, nk),
-                ni,
-                -1.0,
-                &part(y_o, 0, nk),
-                ni,
-                &mut part_mut(minus, 0, nk),
-                ni,
-            )?;
-
-            // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
-            // products bounding e_δ meanwhile (the last one's δ is λ_c's).
-            relaxed.bound = INNER_SHARE * tolerance;
-            let products = &mut into.products[start..start + kb];
-            products.fill(0);
-            let mut counted = |held: &mut Held<'_>,
-                               block: &[usize],
-                               input: &Part<'_, f64>,
-                               output: &mut PartMut<'_, f64>,
-                               fp32: bool|
-             -> Status {
-                for &j in block {
-                    products[j] += 1;
-                }
-                relaxed.apply(held, block, input, output, fp32)
-            };
-            let solved = solver.solve(
-                held,
-                "the CP-CASSCF's columns",
-                (&part(minus, 0, nk), &*inverse),
-                &mut part_mut(lambda_o, 0, nk),
-                (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
-                &mut residuals[..kb],
-                &mut counted,
-            );
-            relaxed.bound = f64::INFINITY;
-            solved?;
-
-            // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
-            // the last product was at λ_o, every column.
-            for j in 0..kb {
-                relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), along)?;
-                for (place, (_, low, high)) in rotations(weights).enumerate() {
-                    let at = j * p + place;
-                    theta[at] = 0.5 * (along[high + r * low] - along[low + r * high]) + theta_w[at];
-                }
-            }
-            held.gpu(GPU0).geam(
-                OP_N,
-                OP_N,
-                li,
-                kbi,
-                1.0,
-                &part(y_c, 0, lk),
-                li,
-                1.0,
-                &part(w, 0, lk),
-                li,
-                &mut part_mut(lambda_c, 0, lk),
-                li,
-            )?;
-
-            // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
-            // GᵀY, Y = −Z; transposed, W′ᵀ in W′'s place.
-            if let Some((d, transposed)) = dynamic {
-                let (energies, (z_o, z_c, z_theta)) = (d.weights.1, d.z);
-                let jacobian = d.weights.0.jacobian(energies);
-                for (at, to) in w_prime.iter_mut().enumerate() {
-                    let (row, col) = (at % r, at / r);
-                    *to = if transposed {
-                        jacobian[col + r * row]
-                    } else {
-                        jacobian[at]
-                    };
-                }
-                let gpu = held.gpu(GPU0);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ri,
-                    kbi,
-                    ni,
-                    1.0,
-                    &d.gradients,
-                    ni,
-                    &part(lambda_o, 0, nk),
-                    ni,
-                    0.0,
-                    &mut part_mut(dots, 0, r * kb),
-                    ri,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ri,
-                    ri,
-                    ni,
-                    -1.0,
-                    &d.gradients,
-                    ni,
-                    &z_o,
-                    ni,
-                    0.0,
-                    &mut part_mut(dots, r * k, r * r),
-                    ri,
-                )?;
-                let host = home(h_io, "block solve's reads");
-                let host = turn_read!(gpu.stream().download(host, &part(dots, 0, r * k + r * r))?)?;
-                gl[..r * kb].copy_from_slice(&host[..r * kb]);
-                m.copy_from_slice(&host[r * k..][..r * r]);
-                *h_io = Some(host);
-                woodbury(
-                    (&*m, &*w_prime),
-                    d.weights.0.beta(),
-                    &gl[..r * kb],
-                    (&mut *lu, &mut *x),
-                    &mut c[..r * kb],
-                )?;
-                for j in 0..kb {
-                    let all = r * (r - 1) / 2;
-                    for (place, (pair, _, _)) in rotations(weights).enumerate() {
-                        theta[j * p + place] += (0..r)
-                            .map(|q| z_theta[q * all + pair] * c[j * r + q])
-                            .sum::<f64>();
+                if let Some((d, _)) = dynamic {
+                    let gpu = held.gpu(GPU0);
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        ri,
+                        kbi,
+                        ni,
+                        1.0,
+                        &d.gradients,
+                        ni,
+                        &part(lambda_o, 0, nk),
+                        ni,
+                        0.0,
+                        &mut part_mut(dots, 0, r * kb),
+                        ri,
+                    )?;
+                    let mut host = home(h_io, "block solve's reads");
+                    host = turn_read!(gpu.stream().download(host, &part(dots, 0, r * kb))?)?;
+                    for j in 0..kb {
+                        for row in 0..r {
+                            c[j * r + row] =
+                                (0..r).map(|q| w_prime[row + r * q] * host[j * r + q]).sum();
+                        }
                     }
-                }
-                let gpu = held.gpu(GPU0);
-                let mut host = home(h_io, "block solve's reads");
-                host[..r * kb].copy_from_slice(&c[..r * kb]);
-                host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
-                *h_io = Some(host);
-                let correction = part(dots, 0, r * kb);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    kbi,
-                    ri,
-                    1.0,
-                    &z_o,
-                    ni,
-                    &correction,
-                    ri,
-                    1.0,
-                    &mut part_mut(lambda_o, 0, nk),
-                    ni,
-                )?;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    li,
-                    kbi,
-                    ri,
-                    1.0,
-                    &z_c,
-                    li,
-                    &correction,
-                    ri,
-                    1.0,
-                    &mut part_mut(lambda_c, 0, lk),
-                    li,
-                )?;
-            }
-
-            // The unreduced equations at λ: A λ + b (with G W′ Gᵀ λ_o),
-            // each column's norm.
-            relaxed.apply_coupled(
-                held,
-                kb,
-                (&part(lambda_o, 0, nk), &part(lambda_c, 0, lk), &theta[..pb]),
-                (
-                    &mut part_mut(y_o, 0, nk),
-                    &mut part_mut(y_c, 0, lk),
-                    &mut y_theta[..pb],
-                ),
-            )?;
-            if let Some((d, _)) = dynamic {
-                let gpu = held.gpu(GPU0);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ri,
-                    kbi,
-                    ni,
-                    1.0,
-                    &d.gradients,
-                    ni,
-                    &part(lambda_o, 0, nk),
-                    ni,
-                    0.0,
-                    &mut part_mut(dots, 0, r * kb),
-                    ri,
-                )?;
-                let mut host = home(h_io, "block solve's reads");
-                host = turn_read!(gpu.stream().download(host, &part(dots, 0, r * kb))?)?;
-                for j in 0..kb {
-                    for row in 0..r {
-                        c[j * r + row] =
-                            (0..r).map(|q| w_prime[row + r * q] * host[j * r + q]).sum();
-                    }
-                }
-                host[..r * kb].copy_from_slice(&c[..r * kb]);
-                host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
-                *h_io = Some(host);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    kbi,
-                    ri,
-                    1.0,
-                    &d.gradients,
-                    ni,
-                    &part(dots, 0, r * kb),
-                    ri,
-                    1.0,
-                    &mut part_mut(y_o, 0, nk),
-                    ni,
-                )?;
-            }
-            let gpu = held.gpu(GPU0);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                ni,
-                kbi,
-                1.0,
-                &part(y_o, 0, nk),
-                ni,
-                1.0,
-                &part(b, 0, nk),
-                ni,
-                &mut part_mut(minus, 0, nk),
-                ni,
-            )?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                li,
-                kbi,
-                1.0,
-                &part(y_c, 0, lk),
-                li,
-                -1.0,
-                &part(minus_y, 0, lk),
-                li,
-                &mut part_mut(w, 0, lk),
-                li,
-            )?;
-            for (at, (of, len)) in [(&*minus, n), (&*w, l)].into_iter().enumerate() {
-                let every = part(of, 0, len * kb);
-                gpu.gemm_strided_batched(
-                    OP_T,
-                    OP_N,
-                    1,
-                    1,
-                    len as i32,
-                    1.0,
-                    &every,
-                    len as i32,
-                    len as i64,
-                    &every,
-                    len as i32,
-                    len as i64,
-                    0.0,
-                    &mut part_mut(dots, at * kb, kb),
-                    1,
-                    1,
-                    kbi,
-                )?;
-            }
-            let host = home(h_io, "block solve's reads");
-            let host = turn_read!(gpu.stream().download(host, &part(dots, 0, 2 * kb))?)?;
-            for j in 0..kb {
-                let rotation: f64 = (0..p)
-                    .map(|q| (y_theta[j * p + q] + t[j * p + q]).powi(2))
-                    .sum();
-                let residual = (host[j] + host[kb + j] + rotation).sqrt();
-                into.residuals[start + j] = residual;
-                if residual.is_nan() || residual > UNREDUCED_CEILING {
+                    host[..r * kb].copy_from_slice(&c[..r * kb]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
                     *h_io = Some(host);
-                    return Err(Error::divergence(format!(
-                        "mcscf: the CP-CASSCF's column {}: its unreduced residual {residual:.3e} \
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        kbi,
+                        ri,
+                        1.0,
+                        &d.gradients,
+                        ni,
+                        &part(dots, 0, r * kb),
+                        ri,
+                        1.0,
+                        &mut part_mut(y_o, 0, nk),
+                        ni,
+                    )?;
+                }
+                let gpu = held.gpu(GPU0);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    kbi,
+                    1.0,
+                    &part(y_o, 0, nk),
+                    ni,
+                    1.0,
+                    &part(b, 0, nk),
+                    ni,
+                    &mut part_mut(minus, 0, nk),
+                    ni,
+                )?;
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    li,
+                    kbi,
+                    1.0,
+                    &part(y_c, 0, lk),
+                    li,
+                    -1.0,
+                    &part(minus_y, 0, lk),
+                    li,
+                    &mut part_mut(w, 0, lk),
+                    li,
+                )?;
+                for (at, (of, len)) in [(&*minus, n), (&*w, l)].into_iter().enumerate() {
+                    let every = part(of, 0, len * kb);
+                    gpu.gemm_strided_batched(
+                        OP_T,
+                        OP_N,
+                        1,
+                        1,
+                        len as i32,
+                        1.0,
+                        &every,
+                        len as i32,
+                        len as i64,
+                        &every,
+                        len as i32,
+                        len as i64,
+                        0.0,
+                        &mut part_mut(dots, at * kb, kb),
+                        1,
+                        1,
+                        kbi,
+                    )?;
+                }
+                let host = home(h_io, "block solve's reads");
+                let host = turn_read!(gpu.stream().download(host, &part(dots, 0, 2 * kb))?)?;
+                for j in 0..kb {
+                    let rotation: f64 = (0..p)
+                        .map(|q| (y_theta[j * p + q] + t[j * p + q]).powi(2))
+                        .sum();
+                    let residual = (host[j] + host[kb + j] + rotation).sqrt();
+                    into.residuals[start + j] = residual;
+                    if residual.is_nan() || residual > UNREDUCED_CEILING {
+                        *h_io = Some(host);
+                        return Err(Error::divergence(format!(
+                            "mcscf: the CP-CASSCF's column {}: its unreduced residual {residual:.3e} \
                          is above {UNREDUCED_CEILING:.0e}, H̃'s true residual {:.3e} (a saddle \
                          an inner CI solve stopped on, or a singular H̃)",
-                        start + j,
-                        residuals[j]
-                    )));
+                            start + j,
+                            residuals[j]
+                        )));
+                    }
+                }
+
+                // λ down into the caller's stacks.
+                let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, nk))?)?;
+                into.orbital[start * n..][..nk].copy_from_slice(&host[..nk]);
+                let host = turn_read!(gpu.stream().download(host, &part(lambda_c, 0, lk))?)?;
+                into.ci[start * l..][..lk].copy_from_slice(&host[..lk]);
+                *h_io = Some(host);
+                into.theta[start * p..][..pb].copy_from_slice(&theta[..pb]);
+                let met = into.residuals[start..start + kb]
+                    .iter()
+                    .all(|r| *r <= tolerance);
+                if !refining || met {
+                    break;
                 }
             }
-
-            // λ down into the caller's stacks.
-            let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, nk))?)?;
-            into.orbital[start * n..][..nk].copy_from_slice(&host[..nk]);
-            let host = turn_read!(gpu.stream().download(host, &part(lambda_c, 0, lk))?)?;
-            into.ci[start * l..][..lk].copy_from_slice(&host[..lk]);
-            *h_io = Some(host);
-            into.theta[start * p..][..pb].copy_from_slice(&theta[..pb]);
         }
         Ok(rho)
     }
