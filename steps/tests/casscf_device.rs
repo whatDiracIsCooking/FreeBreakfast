@@ -4,8 +4,9 @@
 //! fixture's geometry, basis and cc-pVDZ-JKFIT, against PySCF's DF-CASSCF
 //! over the same aux set and the tree's basis JSON; the start from a run's
 //! own files; and the step's files' round trip (`docs/step_files.md`, "The
-//! round-trip tests"). The fixture's other cases, the ROHF starts among
-//! them, are `fb_mcscf::solve`'s, in `fb-mcscf`'s `solve_device.rs`.
+//! round-trip tests"). Every case of the fixture, `h2o_631g` and the ROHF
+//! starts among them, is `fb_mcscf::solve`'s from committed orbitals, in
+//! `fb-mcscf`'s `solve_device.rs`.
 //!
 //! **The bars, by analysis, one run** (`docs/casscf.md`, "The bars").
 //! - **The weighted energy at 1e-8 hartree**, over PySCF's own 1e-9
@@ -88,12 +89,13 @@ fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> 
     config
 }
 
-/// `case`'s run, its weighted energy, each ⟨S²⟩ and ‖g‖ at the bars.
+/// `case`'s run, writing into `output`: its weighted energy, each ⟨S²⟩
+/// and ‖g‖ at the bars, and its stages its `loop`'s scopes.
 // FULL CHAIN: the fixture's geometry has no committed run directory, and
 // the SCF is the start the case names.
-fn reaches_pyscf(name: &str) -> Run {
-    let case = case(name);
-    let ran = run(config_of(&case, "", None), Backing::Real).expect("the chain runs");
+fn reaches_pyscf(case: &serde_json::Value, output: PathBuf) -> Run {
+    let name = case["name"].as_str().unwrap();
+    let ran = run(config_of(case, "", Some(output)), Backing::Real).expect("the chain runs");
     let out = ran.plan.output(CasscfStep);
     let want = case["casscf"]["energy"].as_f64().unwrap();
     let miss = (out.energy() - want).abs();
@@ -114,15 +116,6 @@ fn reaches_pyscf(name: &str) -> Run {
         assert!((s2 - s * (s + 1.0)).abs() <= SPIN_BAR, "{name}: <S^2> {s2}");
     }
     drop(out);
-    ran
-}
-
-/// Water in 6-31G, CAS(4,4) over [2, 3, 5, 6], from the RHF: the
-/// weighted energy at [`BAR`], and the run's stages its `loop`'s scopes.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn h2o_631g_reaches_pyscfs_df_casscf() {
-    let ran = reaches_pyscf("h2o_631g");
     for stage in [
         "loop",
         "canonicalization",
@@ -136,9 +129,12 @@ fn h2o_631g_reaches_pyscfs_df_casscf() {
             "the {stage} scope"
         );
     }
+    ran
 }
 
-/// A run started from its own `casscf_orbitals.npy` and `casscf_ci.npy`
+/// Water in 6-31G, CAS(4,4) over [2, 3, 5, 6], from the RHF: the weighted
+/// energy at [`BAR`] and the run's stages its `loop`'s scopes; and a run
+/// started from its own `casscf_orbitals.npy` and `casscf_ci.npy`
 /// (`[casscf] start = "input"`, `active` left out, so the frontier over
 /// the file, its own space) reaches the first run's weighted energy at
 /// [`RESTART_BAR`], in the loop's fewest macro iterations, two.
@@ -148,7 +144,7 @@ fn a_start_from_its_own_files_reaches_its_energy() {
     // FULL CHAIN: the first run writes the files the second starts from.
     let case = case("h2o_631g");
     let first_dir = common::fresh_output("casscf_start_first");
-    let first = run(config_of(&case, "", Some(first_dir.clone())), Backing::Real).unwrap();
+    let first = reaches_pyscf(&case, first_dir.clone());
     first.write().unwrap();
     let mut config = config_of(
         &case,
