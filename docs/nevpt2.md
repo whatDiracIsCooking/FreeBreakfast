@@ -347,8 +347,26 @@ holds over spin-summed RDMs: the class formulas are spin-free, and `rdm3`
 and `trans_rdm3` take any N_α and N_β. The C++ tree never ran an open
 shell (its step refused N_α ≠ N_β), so the open-shell references, a
 doublet and a triplet, state-specific and QD, are the only check the
-open-shell path has (#3275, #3285). A mixed-spin effective Hamiltonian is
-out of scope.
+open-shell path has (#3275, #3285, #3710). **Nothing from the orbitals
+on changes**: F^I's J/K pass is over the spin-summed γ, F^A is the same
+two gemvs, the core and virtuals are canonicalized over F^I + F^A(γ_r)
+(QD's over F^I + F^A(Σ w_r γ_r)) whatever the SCF's start, and the RDMs
+come from the CI vectors over the (N_α, N_β) string sets the reference
+solved in. `[nevpt2]` takes an open shell over `[casscf]` and `[casci]`
+alike; `[gradient]` and `[nac]` beside it do not yet (#3335, "What a run writes").
+The references, by case (`mcscf/gpu/tests/data/README.md`):
+
+| Case | Reference | Held by |
+|---|---|---|
+| The water cation's doublet, cc-pVDZ CAS(5,4), state-specific | `nevpt2/h2o_cation_ccpvdz_cas54` | the layer's tests (#3285); `mcscf/gpu/tests/nevpt2_open_shell_device.rs`, SC and PC from `scf.json`'s DF-ROHF; `steps/tests/nevpt2_device.rs`, PC from the config, the step's chain run |
+| Methylene's triplet, cc-pVDZ CAS(6,5), state-specific | `nevpt2/ch2_triplet_ccpvdz_cas65` | the layer's tests; `nevpt2_open_shell_device.rs`, SC and PC |
+| The skew water cation's SA-3 doublets, STO-3G | `qd_nevpt2/h2o_skew_cation_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD energies and states |
+| Methylene's SA-3 triplets, STO-3G | `qd_nevpt2/ch2_triplet_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD |
+
+The open shells are held over `[casscf]` alone: no CASCI-over-ROHF
+reference is committed, and past its reference a `[casci]`'s run is the
+same `nevpt2::state` body. A mixed-spin effective Hamiltonian is out of
+scope.
 
 ## Where it runs and what it holds
 
@@ -412,7 +430,8 @@ Setup refuses, before anything is allocated: `[eri] mode =
 and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
 unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
 keys, or over fewer than two roots; a `frozen_core` past the reference's
-core; and an unknown key.
+core; `[gradient]` or `[nac]` beside it at N_α ≠ N_β (#3335,
+`Unsupported`); and an unknown key.
 
 ## What a run writes
 
@@ -437,8 +456,11 @@ state-specific result" root by root. F^I's J/K pass is taken once, by `fock::bui
 over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
-`Batch::Budget` fits the widest batch it holds. Until their issues land,
-its setup refuses an open shell (#3710), naming its issue. Over a
+`Batch::Budget` fits the widest batch it holds. It takes an open shell
+("Open shells"), its string sets the reference's (N_α, N_β); `[gradient]`
+or `[nac]` beside it at N_α ≠ N_β is refused when the config is read,
+`Unsupported` naming `[molecule] multiplicity`'s line and #3335, which
+builds the open-shell gradient and coupling. Over a
 `[casci]` (#3500) the step reads C, the CI vectors and the roots'
 energies from `CasciOutput`, which keeps them on gpu0 at the step's
 request (`KeepReference`); `casscf` and `casci` are each an optional

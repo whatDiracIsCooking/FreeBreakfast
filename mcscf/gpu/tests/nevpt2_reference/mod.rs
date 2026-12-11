@@ -87,25 +87,7 @@ impl System {
     /// `casscf_df.json`'s case `name` from its start in
     /// `casscf_start.json`, already in the space's order.
     pub fn start(name: &str) -> System {
-        let fixture = json("casscf_df.json");
-        let case = (fixture["cases"].as_array().expect("cases").iter())
-            .find(|c| c["name"] == name)
-            .expect("the case");
-        let atoms = (case["atoms"].as_array().expect("atoms").iter())
-            .map(|a| {
-                let at: Vec<f64> = (a["coord"].as_array().expect("a coordinate").iter())
-                    .map(|x| x.as_f64().expect("a number"))
-                    .collect();
-                Atom {
-                    position: Double3 {
-                        x: at[0],
-                        y: at[1],
-                        z: at[2],
-                    },
-                    element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
-                }
-            })
-            .collect();
+        let (atoms, basis) = case_atoms(name);
         let start = &json("casscf_start.json")["cases"][name];
         let size = |key: &str| start[key].as_u64().expect("a size") as usize;
         assert_eq!(size("nao"), size("nmo"), "{name}: every AO an orbital");
@@ -117,7 +99,7 @@ impl System {
             .data;
         System {
             molecule: Molecule::new(atoms, 0, 1),
-            basis: case["basis"].as_str().expect("a basis").to_owned(),
+            basis,
             c,
             n_core: size("ncore"),
             n_act: size("ncas"),
@@ -126,13 +108,19 @@ impl System {
     }
 
     /// `scf.json`'s row `row` with the frontier space of `n_act`
-    /// orbitals and `nelecas` electrons: the core the lowest.
+    /// orbitals and `nelecas` electrons: the core the lowest. Its
+    /// geometry is the row's `.xyz`, or its `casscf_df.json` case's.
     pub fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> System {
         let r = &json("scf.json")["rows"][row];
         let int = |key: &str| r[key].as_i64().expect("an integer");
-        let path = data().join(r["xyz"].as_str().expect("a geometry"));
-        let molecule =
-            fb_io::xyz::read_xyz(&path, int("charge") as i32, int("multiplicity") as i32).unwrap();
+        let (charge, multiplicity) = (int("charge") as i32, int("multiplicity") as i32);
+        let molecule = match r["xyz"].as_str() {
+            Some(xyz) => fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap(),
+            None => {
+                let (atoms, _) = case_atoms(r["case"].as_str().expect("a geometry"));
+                Molecule::new(atoms, charge, multiplicity)
+            }
+        };
         let n = int("nao") as usize;
         let mut c = vec![0.0; n * n];
         let file = data().join(r["c"].as_str().expect("a file"));
@@ -150,6 +138,30 @@ impl System {
             electrons: (na - n_core, nb - n_core),
         }
     }
+}
+
+/// `casscf_df.json`'s case `name`: its atoms, in bohr, and its basis.
+fn case_atoms(name: &str) -> (Vec<Atom>, String) {
+    let fixture = json("casscf_df.json");
+    let case = (fixture["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let atoms = (case["atoms"].as_array().expect("atoms").iter())
+        .map(|a| {
+            let at: Vec<f64> = (a["coord"].as_array().expect("a coordinate").iter())
+                .map(|x| x.as_f64().expect("a number"))
+                .collect();
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    (atoms, case["basis"].as_str().expect("a basis").to_owned())
 }
 
 /// The reference the classes are over.

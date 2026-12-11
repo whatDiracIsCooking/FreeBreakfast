@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 39] = [
+const EXAMPLES: [&str; 40] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -94,6 +94,7 @@ const EXAMPLES: [&str; 39] = [
     "nevpt2.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
+    "nevpt2_open_shell.toml",
     "qd_nevpt2.toml",
     "qd_nevpt2_dw.toml",
     "qd_nevpt2_gradient.toml",
@@ -827,6 +828,45 @@ fn nevpt2_example() {
     assert!((sum - correlation).abs() <= 1e-12, "{text}");
     let reference = number(&root["reference_energy"]);
     assert!(reference < WATER_ENERGY, "the CASSCF under the RHF: {text}");
+    assert!(
+        (number(&root["energy"]) - reference - correlation).abs() <= 1e-12,
+        "{text}"
+    );
+}
+
+/// The open-shell NEVPT2 example, the water cation's doublet: its DF-ROHF
+/// energy at the DF-RHF's bar against `df_rohf.json`'s, as
+/// [`rohf_example`]'s, and `nevpt2.json`'s one root, PC over the CASSCF:
+/// its classes' sum its correlation energy and the reference's plus that
+/// its total (1e-12, the reassociation), the reference's energy under
+/// the SCF's. The values are `fb-mcscf`'s `nevpt2_open_shell_device.rs`'s
+/// to check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_open_shell_example() {
+    let dir = ran("example_nevpt2_open_shell", "nevpt2_open_shell.toml");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data("df_rohf.json")).unwrap()).unwrap();
+    let case = (reference["df_rohf"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2o_cation_ccpvdz")
+        .expect("the water cation is in the reference");
+    let scf = case["energy"].as_f64().unwrap();
+    energy_at_bar(&dir, scf);
+    let text = std::fs::read_to_string(dir.join("nevpt2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2.json parses");
+    println!("nevpt2.json: {text}");
+    assert_eq!(json["contraction"], "pc", "{text}");
+    let roots = json["roots"].as_array().unwrap();
+    assert_eq!(roots.len(), 1, "{text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let root = &roots[0];
+    let classes = root["classes"].as_array().unwrap();
+    assert_eq!(classes.len(), 8, "{text}");
+    let correlation = number(&root["correlation_energy"]);
+    let sum: f64 = classes.iter().map(|c| number(&c["energy"])).sum();
+    assert!((sum - correlation).abs() <= 1e-12, "{text}");
+    let reference = number(&root["reference_energy"]);
+    assert!(reference < scf, "the CASSCF under the ROHF: {text}");
     assert!(
         (number(&root["energy"]) - reference - correlation).abs() <= 1e-12,
         "{text}"

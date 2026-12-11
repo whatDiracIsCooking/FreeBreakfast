@@ -2,9 +2,9 @@
   "command": "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools python mcscf/gpu/tests/data/scf_reference.py",
   "binary": "cargo run --locked -p fb-steps --bin free-breakfast -- <config>",
   "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<xyz>\"\ncharge = <charge>\nmultiplicity = <multiplicity>\n[basis]\nname = \"<basis>\"\n[eri]\naux_basis = \"<aux_basis>\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
-  "card": "NVIDIA GeForce RTX 3080",
+  "card": "NVIDIA RTX A6000",
   "backend": "CUDA",
-  "rev": "30d1159f",
+  "rev": "3dbddf47",
   "profile": "dev",
   "date": "2026-12-11",
   "bars": {
@@ -220,6 +220,66 @@
       "checks": {
         "roothaan": 7.370104526671639e-12,
         "orthonormal": 1.865174681370263e-14
+      }
+    },
+    "water_cation_skew_sto3g": {
+      "xyz": "water_cation_skew.xyz",
+      "charge": 1,
+      "multiplicity": 2,
+      "basis": "sto-3g",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_water_cation_skew_sto3g_c.npy",
+      "epsilon": "scf_water_cation_skew_sto3g_epsilon.npy",
+      "nao": 7,
+      "n_alpha": 5,
+      "n_beta": 4,
+      "scf": {
+        "converged": true,
+        "energy": -74.65181965662708,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 12,
+        "jk_passes": 12,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 4,
+        "residual": 1.8050350337578673e-11
+      },
+      "checks": {
+        "brillouin": 1.5929383463328395e-12,
+        "orthonormal": 3.3306690738754696e-15
+      }
+    },
+    "ch2_sto3g": {
+      "case": "ch2_ccpvdz_rohf",
+      "charge": 0,
+      "multiplicity": 3,
+      "basis": "sto-3g",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_ch2_sto3g_c.npy",
+      "epsilon": "scf_ch2_sto3g_epsilon.npy",
+      "nao": 7,
+      "n_alpha": 5,
+      "n_beta": 3,
+      "scf": {
+        "converged": true,
+        "energy": -38.42918719143901,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 13,
+        "jk_passes": 13,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 3,
+        "residual": 3.288441489145723e-11
+      },
+      "checks": {
+        "brillouin": 3.697126856130808e-12,
+        "orthonormal": 3.3306690738754696e-15
       }
     }
   }

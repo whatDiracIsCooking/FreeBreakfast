@@ -12,8 +12,9 @@
 //! - Over a `[casci]`, `casci` and `nevpt2` planned, `casci` asked to keep
 //!   its C and CI vectors.
 //! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
-//!   refused naming both, and over one root; N_α ≠ N_β, `Unsupported`
-//!   naming #3710.
+//!   refused naming both, and over one root.
+//! - A doublet planned and budgeted dry at either contraction, QD among
+//!   them, over `[casscf]` and over `[casci]`.
 //! - `frozen_core` resolved to a count the run reports, and a count past
 //!   the `[casscf]` core refused, `true` resolving past it among them.
 
@@ -206,15 +207,40 @@ fn a_frozen_core_past_the_core_is_refused_naming_the_key() {
     }
 }
 
-/// An open shell is refused, `Unsupported`, naming the issue that lifts
-/// it.
+/// A doublet, the water cation's CAS(3,4), plans the chain to the CASSCF
+/// and `nevpt2` and budgets dry at either contraction, state-specific and
+/// QD over two roots; over a `[casci]` it plans `casci` and `nevpt2`.
 #[test]
-fn an_open_shell_is_refused_naming_its_issue() {
-    let tables = "[casscf]\nncas = 4\nnelecas = 3\n[nevpt2]\n";
-    let error = refused(
-        "a doublet",
-        dry("charge = 1\nmultiplicity = 2\n", FITTED, tables),
-    );
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.message.contains("#3710"), "{error}");
+fn a_doublet_plans_and_budgets_at_either_contraction() {
+    let cation = "charge = 1\nmultiplicity = 2\n";
+    for (reference, keys) in [
+        (
+            "[casscf]\nncas = 4\nnelecas = 3\n",
+            "contraction = \"pc\"\n",
+        ),
+        (
+            "[casscf]\nncas = 4\nnelecas = 3\n",
+            "contraction = \"sc\"\n",
+        ),
+        (
+            "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n",
+            "quasi_degenerate = true\n",
+        ),
+        ("[casci]\nncas = 4\nnelecas = 3\n", ""),
+    ] {
+        let run = dry(cation, FITTED, &format!("{reference}[nevpt2]\n{keys}")).unwrap();
+        let method = match reference.starts_with("[casci]") {
+            true => "casci",
+            false => "casscf",
+        };
+        for step in ["scf", "eri", method, "nevpt2"] {
+            assert!(run.table.contains(step), "{step}: {}", run.table);
+        }
+        assert!(
+            run.plan
+                .output(Nevpt2Step)
+                .correlation_energies()
+                .is_empty()
+        );
+    }
 }

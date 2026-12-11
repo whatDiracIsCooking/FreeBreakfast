@@ -1,0 +1,26 @@
+# The state-specific PC-NEVPT2 of the water cation, a doublet, in cc-pVDZ
+# over its DF-CASSCF, CAS(5,4) over the frontier orbitals of the DF-ROHF's
+# own fit in cc-pVDZ-JKFIT: every root has the molecule's spin and the
+# RDMs are spin-summed. Writes scf.json, orbitals.npy and
+# orbital_energies.npy, as rohf.toml does, the CASSCF's files, as
+# casscf.toml does, then nevpt2.json (each root's reference energy, its
+# eight classes, their sum and the total), beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water_cation.xyz"  # Angstrom, relative to this file
+charge = 1
+multiplicity = 2       # an open shell: [gradient] or [nac] beside [nevpt2] is refused until #3335
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference, its ROHF start the SCF's
+ncas = 4
+nelecas = 5
+conv_tol_grad = 1e-8   # NEVPT2 is first order in the reference's error: tighten the CASSCF
+
+[nevpt2]               # the run's method, every key at its default: PC, state-specific, all-electron

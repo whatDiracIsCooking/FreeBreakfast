@@ -125,6 +125,23 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
+    # The open-shell QD-NEVPT2's systems (#3710): `qd_nevpt2/`'s skew
+    # water cation and methylene triplet in STO-3G, the copy the former's
+    # geometry, the latter `ch2_ccpvdz`'s.
+    "water_cation_skew_sto3g": {
+        "xyz": "water_cation_skew.xyz",
+        "charge": 1,
+        "multiplicity": 2,
+        "basis": "sto-3g",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
+    "ch2_sto3g": {
+        "case": "ch2_ccpvdz_rohf",
+        "charge": 0,
+        "multiplicity": 3,
+        "basis": "sto-3g",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
 }
 COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools "
