@@ -642,9 +642,11 @@ gh pr checks <M> --required --watch          # lint, link-free, test (3.11), tes
   `ci.yml`'s lint (with `cargo-lint`), `link-free` (tiers 1 to 3) and fast
   pytest jobs — they say nothing about the crates that link, or any device
   case;
-- the body has `Closes #<n>` and, under *What was run*, the push gate's log
-  quoted: its `test.py push PASS … ran=tier4 preset=…` line, tier 4's
-  counts and its `tier 4 skipped …` list — one card, or **both** under
+- the head carries the push gate's `tier4` status (`gh pr checks`), and
+  the body has `Closes #<n>` and, under *What was run*, that status's
+  description quoted with the gate's `tier 4 skipped …` list (or, where
+  the agent's token could not post it, its `test.py push PASS … ran=tier4
+  preset=…` line and tier 4's counts) — one card, or **both** under
   `both` (the other card's by `test.py pr`). A tier 4 whose device cases
   were all ignored ("no device visible") is not a GPU test, however green;
   a push gate that said `ran=none` on a PR touching the workspace ran
@@ -855,8 +857,10 @@ Rules:
   `devtools/test.py push`, tier 4 of the affected crates on your card (its
   last line is "test.py push PASS  rev=… ran=tier4 preset=…"); run the push
   in the background with its output in a file and wait for its exit
-  notice; never wait in a sleep or pgrep loop. Quote that line, tier 4's
-  counts and its "tier 4 skipped …" list in the PR. While iterating,
+  notice; never wait in a sleep or pgrep loop. The gate posts a `tier4`
+  status on your head; quote its description (or, if its "push: status"
+  line says it was not posted, that line and the PASS line with tier 4's
+  counts) and the "tier 4 skipped …" list in the PR. While iterating,
   `devtools/test.py pr --preset <preset> -j <J>` runs the same tier 4 over
   your uncommitted tree; nothing requires it, and never run it on top of
   the push. `devtools/test.py link-free` runs tiers 1 to 3 as CI does, if

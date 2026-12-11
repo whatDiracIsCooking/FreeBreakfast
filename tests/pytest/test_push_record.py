@@ -221,10 +221,12 @@ def _git(repo: Path, *args: str) -> str:
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A main checkout with one commit, as REPO_ROOT, and no GIT_* or
-    PRE_COMMIT_* from a pre-push hook that runs this suite (#694)."""
+    PRE_COMMIT_* from a pre-push hook that runs this suite (#694). The
+    gate's commit status is off: test_gate_status.py's."""
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("FB_GATE_STATUS", "0")
     r = tmp_path / "main"
     r.mkdir()
     _git(r, "init", "-q", "-b", "main")
@@ -251,7 +253,7 @@ def _push(
     monkeypatch.setattr(gates, "changed_files", lambda _env: ["scf/gpu/src/diis.rs"])
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
 
-    def tier4(tag, cfg, preset, files, jobs, log, stats=None):
+    def tier4(tag, cfg, preset, files, jobs, log, stats=None, **_k):
         if ran:
             stats.update(_stats(tmp / "t4"))
         return rc

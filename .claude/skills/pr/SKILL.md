@@ -54,9 +54,12 @@ git push -u origin <branch>
   (`docs/testing.md` "Gates"). The C++ tree is not on main (its gates live
   at the `cpp-final` tag). A successful push therefore *implies* the gate
   passed: read its `test.py push PASS  … ran=…` line, tier 4's counts and
-  its `tier 4 skipped …` list (a tier 4 that skipped itself says so), and
-  quote them in the PR body — they are the PR's GPU evidence. Do not bypass
-  with `--no-verify`. `devtools/test.py pr` is the same tier 4 by hand
+  its `tier 4 skipped …` list (a tier 4 that skipped itself says so). The
+  PR's GPU evidence is the `tier4` status the gate posts on the head
+  (`gh pr checks`; its description carries the card, counts and seconds):
+  quote it, with the `tier 4 skipped …` list, in the PR body. A missing
+  status means the gate did not post: its `push: status: … not posted`
+  line says why. Do not bypass with `--no-verify`. `devtools/test.py pr` is the same tier 4 by hand
   before a commit; nothing requires it.
 - If the worktree's git dir has gone missing (`fatal: not a git repository:
   …/worktrees/<name>`), push from the main checkout instead:

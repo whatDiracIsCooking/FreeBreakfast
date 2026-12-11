@@ -307,12 +307,18 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
   only when wwr sees a device, and the gate prints every case that did
   not run, with its reason (`docs/testing.md` "Selecting GPU tiers in
   cargo"). It tests the pushed range, so a rebase's force-push tests the
-  rebased combination.
+  rebased combination. After its result line it posts a `tier4` commit
+  status on the pushed head (`success`, or `failure`; its description the
+  card, crates, counts and seconds), so a PR shows whether the gate ran;
+  a post it cannot make is a line, never its verdict, and
+  `FB_GATE_STATUS=0` turns it off. Anyone with a token can post one: it
+  catches a forgotten gate or a `--no-verify`, which leaves none, and
+  proves nothing more (`docs/testing.md` "Gates").
 
 `devtools/test.py pr` is **no gate**: the same tier 4 by hand over
 `origin/main...HEAD` and the uncommitted tree (`--all`, every crate's),
-for a check before the commit. Nothing requires it; a PR quotes the push
-gate's log. The nightly runs everything unskipped (`docs/testing.md` "The
+for a check before the commit, and posts no status. Nothing requires
+it; a PR's evidence is the push gate's `tier4` status and its log. The nightly runs everything unskipped (`docs/testing.md` "The
 nightly").
 
 `CMakeLists.txt` is the tree's **one CMake project**: it configures
