@@ -2346,8 +2346,28 @@ Hessian pass (#2506) and the cubic's explicit and first-order passes
 and their third derivatives (`one_electron_cubic.rs`,
 `df_metric_cubic.rs`), `fb-steps`' whole Hessian (#2506) and the
 cubic's fit pass (`hessian_device.rs`, `df_cubic_device.rs`), and
-`fb-mcscf`'s orbital Hessian at fixed CI and with the CI relaxed
-(`hessian_device.rs`, `relaxed_hessian_device.rs`).
+`fb-mcscf`'s orbital Hessian at fixed CI and with the CI relaxed and its
+blocks (`hessian_device.rs`, `relaxed_hessian_device.rs`,
+`relaxed_hessian_blocks_device.rs`), the CASSCF gradient's pass with a
+caller's extra MO adjoint (`gradient_device.rs`, #3316) and the X and Y
+it reads (`adjoint_xy_device.rs`), and the NEVPT2 gradient's adjoints,
+multipliers and Lagrangians: E(h, B, c)'s, SC's and PC's class walks
+backwards, E\[W\]'s and the QD functional's, z^c's and Φ's, the
+single-state, QD, dynamically weighted and coupling Lagrangians'
+stationarity (`nevpt2_adjoint_device.rs`, `nevpt2_sc_adjoint_device.rs`,
+`nevpt2_pc_adjoint_device.rs`, `nevpt2_qd_adjoint_device.rs`,
+`nevpt2_qd_functional_device.rs`, `nevpt2_zc_device.rs`,
+`nevpt2_lagrangian_stationarity_device.rs`,
+`nevpt2_qd_lagrangian_stationarity_device.rs`,
+`nevpt2_qd_lagrangian_dynamic_stationarity_device.rs`,
+`nevpt2_qd_coupling_device.rs`), with the NEVPT2 Hessian's tangent and
+product (`nevpt2_tangent_device.rs`, `nevpt2_sc_hvp_device.rs`), each a
+module of its `device` binary (`mcscf/gpu/tests/device/`). The NEVPT2
+gradients' and couplings' whole-calculation differences are generators of
+the next paragraph's kind: the frozen-core single-state gradient's over
+PySCF (`tools/emit/nevpt2_gradient_reference.py`, #3531), and the
+dynamically weighted and open-shell ones over this tree's own energy
+(`tools/emit/dw_qd_nevpt2_derivative_reference.py`, #3310, #3761).
 
 Where the difference is of a whole calculation, the binary's run at each
 displaced geometry rather than one call or step a test can make, its

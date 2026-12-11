@@ -44,6 +44,8 @@ What a config can ask for today, each with a runnable example under
 | Analytic nuclear Hessian, harmonic frequencies and IR intensities of one root of a state-averaged DF-CASSCF at fixed weights, its Z-vector first | `casscf_sa_hessian.toml` |
 | Analytic nuclear Hessian and harmonic frequencies of one root of a dynamically weighted DF-CASSCF, its CP columns by Woodbury and the weights' W′ and W″ corrections | `casscf_dw_hessian.toml` |
 | SC- and PC-NEVPT2 of every root of a DF-CASSCF or a DF-CASCI, closed or open shell, and the SC- and PC-QD-NEVPT2 effective Hamiltonian of a state-averaged DF-CASSCF's roots, over the SCF's own fit, frozen core optional | `nevpt2.toml`, `nevpt2_casci.toml`, `nevpt2_open_shell.toml`, `qd_nevpt2.toml`, `qd_nevpt2_dw.toml` |
+| Analytic nuclear gradient of the SC- or PC-NEVPT2 energy of a one-root DF-CASSCF, or of one SC- or PC-QD-NEVPT2 state of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, its Lagrangian's one Z-vector and one derivative pass, frozen core optional | `nevpt2_gradient.toml`, `qd_nevpt2_gradient.toml`, `qd_nevpt2_dw_gradient.toml` |
+| Derivative coupling ⟨P\|∂Q/∂R⟩ between two SC- or PC-QD-NEVPT2 states of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, h_PQ, d^CAS and d^PT2 apart or summed, with `mult_ediff` and `use_etfs` | `qd_nevpt2_nac.toml`, `qd_nevpt2_dw_nac.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |

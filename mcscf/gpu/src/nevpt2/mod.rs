@@ -50,13 +50,17 @@
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
 //!   the gradient.
-//! - **The PT2 transition density** ([`nac`]): D^PT2 = Σ T_MN
-//!   ⟨Ψ⁽¹⁾_M|E_xy|N⟩ over an antisymmetric T, SC's and PC's, from the QD
-//!   walk's kets and the T-weighted transition dm1 and dm2, for the
-//!   coupling.
-//! - **The single-state Lagrangian** ([`lagrangian`]): E_corr's and Φ's
-//!   adjoints summed field by field, the Z-vector's right-hand sides and
-//!   its block solve on the caller's H̃, for the gradient.
+//! - **The coupling's pieces** ([`nac`]): the PT2 transition density
+//!   D^PT2 = Σ T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩ over an antisymmetric T, SC's and
+//!   PC's, from the QD walk's kets and the T-weighted transition dm1 and
+//!   dm2, QD states P and Q's coupling matrices W^PQ and T^PQ from
+//!   H_eff, and the coupling d_PQ summed on the host from its derivative
+//!   passes, for the coupling.
+//! - **The Lagrangians** ([`lagrangian`]): the single state's and a QD
+//!   state's in the W form, at fixed and at dynamic weights, the
+//!   functional's adjoints and Φ's summed field by field, the Z-vector's
+//!   right-hand sides, its block solve on the caller's H̃ and the
+//!   symmetry gate, for the gradient and the coupling's numerator.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
