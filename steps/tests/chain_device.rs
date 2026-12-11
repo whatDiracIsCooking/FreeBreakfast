@@ -333,11 +333,22 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// included, lies in one of its children (`reduce` joins the GPUs'
 /// fragments, the J/K pass's stages end over every GPU's stream, `read`
 /// takes the turn's one wait). So the gap is host code alone,
-/// and what else can land in it is the thread descheduled: a deschedule
-/// is not a per-boundary cost but one scheduler slice of whatever took
-/// the core, [`SLICE`], once a run on a shared box. The bar is the two,
-/// `STAGE_GAP · (Σ count + 1) + SLICE`. The syncs move no number: each
-/// run's energy is the unmeasured run's at the energy bar.
+/// and what else can land in it is the thread runnable but descheduled,
+/// which no wall bar bounds: on a box at a load of eight a core, one
+/// gap's deschedule is several scheduler slices, and how many land in
+/// gaps rather than stages is chance. So the case does not assume it but
+/// reads it: the step's thread's run-queue wait, the kernel's
+/// `run_delay` from `/proc/thread-self/schedstat`, read by [`Waits`] on
+/// that thread as the loop's row is printed, after the loop's last gap.
+/// It counts from the thread's birth, so it holds every gap's deschedule
+/// and also the stages' and the earlier steps': on an idle box it is
+/// microseconds, on a loaded one it loosens the bar by what the scheduler
+/// took from this thread, never by less than the gaps lost. The bar is the
+/// two, `STAGE_GAP · (Σ count + 1) + wait`, and holds on any load by
+/// construction. What it still fails is time off the thread's core that
+/// it did not wait for in a run queue: a host wait or a sleep outside
+/// every stage, more than the bar. The syncs move no number: each run's
+/// energy is the unmeasured run's at the energy bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sync_stages_times_the_loop_by_stage() {
@@ -352,6 +363,38 @@ fn sync_stages_times_the_loop_by_stage() {
         "read",
         "publish",
     ];
+    // The process's logger is whichever is set first, and in the batch an
+    // earlier case's first line sets `fb_core`'s: so the case runs in a
+    // child of this binary, which sets [`WAITS`] before anything logs.
+    if std::env::var_os(CHILD).is_none() {
+        let name = "sync_stages_times_the_loop_by_stage";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                name,
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("the case's child process starts");
+        let (out, err) = (
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr),
+        );
+        for line in out.lines().filter(|l| l.starts_with("devices ")) {
+            println!("{line}");
+        }
+        assert!(
+            child.status.success(),
+            "the case in its child process: {}\n{out}\n{err}",
+            child.status
+        );
+        return;
+    }
+    log::set_logger(&WAITS).expect("the child's first logger is the case's");
+    log::set_max_level(log::LevelFilter::Debug);
     let plain = converged(common::chain(WATER.0));
     let (at, _) = common::scope(&plain, "scf", "loop").expect("the loop is a scope");
     let names = |run: &fb_steps::Run, at: usize| -> Vec<&'static str> {
@@ -407,11 +450,21 @@ fn sync_stages_times_the_loop_by_stage() {
         }
         let sum: std::time::Duration = stages.iter().map(|r| r.total).sum();
         let boundaries = stages.iter().map(|r| r.count).sum::<u64>() + 1;
-        let bar = STAGE_GAP * u32::try_from(boundaries).unwrap() + SLICE;
+        let line = format!(
+            "step 'scf': loop: {} ×, {:.3?}; {} syncs, {:.3?} blocked",
+            lp.count, lp.total, lp.syncs, lp.blocked
+        );
+        let wait = {
+            let mut waits = WAITS.0.lock().unwrap();
+            let at = (waits.iter().position(|(l, _)| *l == line))
+                .expect("the loop's row printed on the step's thread");
+            waits.swap_remove(at).1
+        };
+        let bar = STAGE_GAP * u32::try_from(boundaries).unwrap() + wait;
         println!(
             "devices {devices:?}, doublet {doublet}: the loop took {:.3?} in {turns} turns, its \
-             stages {sum:.3?}, {:.3?} outside them over {boundaries} boundaries (bar {bar:.3?}); \
-             {} syncs, {:.3?} blocked",
+             stages {sum:.3?}, {:.3?} outside them over {boundaries} boundaries (bar {bar:.3?}, \
+             {wait:.3?} of it the thread's run-queue wait); {} syncs, {:.3?} blocked",
             lp.total,
             lp.total.saturating_sub(sum),
             lp.syncs,
@@ -447,12 +500,49 @@ fn sync_stages_times_the_loop_by_stage() {
 /// ([`sync_stages_times_the_loop_by_stage`]'s bar).
 const STAGE_GAP: std::time::Duration = std::time::Duration::from_micros(50);
 
-/// One scheduler slice, the time a descheduled thread waits for the task
-/// that took its core ([`sync_stages_times_the_loop_by_stage`]'s bar):
-/// Linux's EEVDF base slice, `sysctl_sched_base_slice`'s 0.75 ms scaled
-/// by `1 + ilog2(min(cpus, 8))`, 3 ms on any box of eight CPUs or more
-/// (`kernel/sched/fair.c`, `update_sysctl`).
-const SLICE: std::time::Duration = std::time::Duration::from_millis(3);
+/// The run-queue wait of the thread that prints a step's `loop` row, by
+/// the row's line ([`sync_stages_times_the_loop_by_stage`]'s bar). The
+/// scope collector prints a step's rows on the step's own thread when its
+/// `compute` returns, so the logger reads that thread's schedstat after
+/// the loop's last gap. It reads the file for a `loop` row only, outside
+/// the loop, and prints the run's lines at info and above, as `fb_core`'s
+/// logger would.
+struct Waits(std::sync::Mutex<Vec<(String, std::time::Duration)>>);
+
+/// The case's logger.
+static WAITS: Waits = Waits(std::sync::Mutex::new(Vec::new()));
+
+/// Set in [`sync_stages_times_the_loop_by_stage`]'s child process, which
+/// runs the case's body.
+const CHILD: &str = "FB_SYNC_STAGES_CHILD";
+
+impl log::Log for Waits {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target() == "fb_core_gpu::flow::scope" || metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if record.level() <= log::Level::Info {
+            println!("[{}] {}", record.level(), record.args());
+        }
+        if record.target() != "fb_core_gpu::flow::scope" {
+            return;
+        }
+        let line = record.args().to_string();
+        if !line.starts_with("step 'scf': loop: ") {
+            return;
+        }
+        let stat = std::fs::read_to_string("/proc/thread-self/schedstat")
+            .expect("the kernel's schedstat for this thread");
+        // `exec_runtime run_delay timeslices`, nanoseconds for the first two.
+        let delay = stat.split_whitespace().nth(1).and_then(|d| d.parse().ok());
+        let delay = delay.expect("schedstat's run_delay");
+        let wait = std::time::Duration::from_nanos(delay);
+        self.0.lock().unwrap().push((line, wait));
+    }
+
+    fn flush(&self) {}
+}
 
 /// The executor's worker count moves no result: water on one worker and on
 /// eight, NaN-filled, gives the same energy, so a step that read a slot
