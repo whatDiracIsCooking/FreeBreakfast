@@ -138,3 +138,38 @@ panic = "abort"
 # at any opt-level, so the bits are the same.
 [profile.dev.package.fb-stamps]
 opt-level = 3
+
+# The method crates at opt-level 1 in the debug build, contracts still on
+# (debug-assertions and overflow-checks are the profile's, untouched): their
+# host-side numerics run on every push gate, and tier 4 over fb-steps'
+# selection on the RTX 3080 ran in 539 s against 779 s unoptimized, every
+# case passing at its unedited bar (#3610). fb-steps and its test binaries
+# stay at 0: a one-crate edit's rebuild is mostly their relinking, which the
+# setting leaves alone, and opt-level 3 showed no gain over 1. As fb-stamps'
+# comment says, no bar moves (docs/build.md, "Build and test").
+[profile.dev.package.fb-scf]
+opt-level = 1
+
+[profile.dev.package.fb-mp2]
+opt-level = 1
+
+[profile.dev.package.fb-cc]
+opt-level = 1
+
+[profile.dev.package.fb-mcscf]
+opt-level = 1
+
+[profile.dev.package.fb-ci]
+opt-level = 1
+
+[profile.dev.package.fb-integrals]
+opt-level = 1
+
+[profile.dev.package.fb-integrals-host]
+opt-level = 1
+
+[profile.dev.package.fb-recipes]
+opt-level = 1
+
+[profile.dev.package.fb-orbital-opt]
+opt-level = 1
