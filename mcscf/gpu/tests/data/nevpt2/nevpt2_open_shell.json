@@ -1,0 +1,136 @@
+{
+ "description": "Open-shell DF-NEVPT2, the lowest root of the molecule's spin S at M_S = S (nelecas = [n_alpha, n_beta]) over a polished DF-CASSCF from the DF-ROHF: per case the directory of .npy arrays the data README lists for nevpt2/, and here its molecule, space, energies (hartree), geometry (bohr) and the generator's measured gate misses, <S^2> against S(S+1) and the spin-summed RDMs against the M_S = S - 1 component's among them",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "block2": "0.5.4",
+  "numpy": "2.5.4",
+  "command": "OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py --only open_shell"
+ },
+ "tolerances": {
+  "invariance": 1e-10,
+  "block2_sc": 1e-10,
+  "b_blocks": 1e-12,
+  "classes_from_arrays": 1e-12,
+  "residual": 1e-09,
+  "s2": 1e-08,
+  "ms_rdms": 1e-10
+ },
+ "cases": {
+  "h2o_cation_ccpvdz_cas54": {
+   "molecule": "water_cation.xyz",
+   "charge": 1,
+   "spin": 1,
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-CASSCF",
+   "polish": "|g| < 1e-10",
+   "ncore": 2,
+   "ncas": 4,
+   "nelecas": [
+    3,
+    2
+   ],
+   "nvirt": 18,
+   "naux": 116,
+   "e_rohf": -75.62734375217688,
+   "e_casci": -75.64902184310563,
+   "e_sc": -0.13666805455139755,
+   "e_pc": -0.13779340934309822,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 1.4988010832439613e-15,
+    "pc_invariance": 4.85722573273506e-17,
+    "block2_sc": 1.1379786002407855e-15,
+    "b_blocks": 3.885780586188048e-16,
+    "classes_from_arrays": 2.498001805406602e-16,
+    "residual": 1.393115419518741e-15,
+    "s2": 1.1102230246251565e-16,
+    "ms_rdms": 2.042810365310288e-14
+   },
+   "geometry_bohr": [
+    [
+     "O",
+     [
+      0.0,
+      0.0,
+      0.221599999992881
+     ]
+    ],
+    [
+     "H",
+     [
+      0.0,
+      1.4308999999540317,
+      -0.8866999999715144
+     ]
+    ],
+    [
+     "H",
+     [
+      0.0,
+      -1.4308999999540317,
+      -0.8866999999715144
+     ]
+    ]
+   ]
+  },
+  "ch2_triplet_ccpvdz_cas65": {
+   "molecule": "casscf_gradient_reference.METHYLENE",
+   "charge": 0,
+   "spin": 2,
+   "basis": "cc-pVDZ",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "orbitals": "DF-CASSCF",
+   "polish": "|g| < 1e-10",
+   "ncore": 1,
+   "ncas": 5,
+   "nelecas": [
+    4,
+    2
+   ],
+   "nvirt": 18,
+   "naux": 116,
+   "e_rohf": -38.921392280749046,
+   "e_casci": -38.93991514455789,
+   "e_sc": -0.07766948955268038,
+   "e_pc": -0.0785226239400349,
+   "rdm3": true,
+   "checks": {
+    "sc_invariance": 6.869504964868156e-15,
+    "pc_invariance": 2.0122792321330962e-16,
+    "block2_sc": 2.237793284010081e-15,
+    "b_blocks": 2.3592239273284576e-16,
+    "classes_from_arrays": 6.245004513516506e-16,
+    "residual": 5.506757545356089e-15,
+    "s2": 1.3322676295501878e-15,
+    "ms_rdms": 1.6417602584384167e-14
+   },
+   "geometry_bohr": [
+    [
+     "C",
+     [
+      0.13,
+      -0.21,
+      0.17
+     ]
+    ],
+    [
+     "H",
+     [
+      -1.4343,
+      1.0313,
+      0.5717
+     ]
+    ],
+    [
+     "H",
+     [
+      0.9901,
+      -0.8926,
+      -1.5457
+     ]
+    ]
+   ]
+  }
+ }
+}

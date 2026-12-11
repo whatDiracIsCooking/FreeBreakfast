@@ -27,6 +27,17 @@ norms and energies and block2's PC class energies
 stretched water's instead (`WATER_CASES`, C2v): the closed-shell
 CAS(2,2) whose Srs and Sij are one-function classes.
 
+**The open-shell cases** (`OPEN_CASES`, `nevpt2_open_shell.json`): the
+water cation (`examples/water_cation.xyz`, a doublet) and methylene
+(`casscf_gradient_reference.METHYLENE`, a triplet), each the lowest root of
+the molecule's spin at M_S = S, `nelecas = (n_alpha, n_beta)`, over a
+polished DF-CASSCF from the DF-ROHF (`casscf_gradient_reference.polish`'s
+Newton steps to |g| < 1e-10), a DFCASCI over its orbitals, and from there
+the N2 cases' arrays and gates. The C++ tree never ran an open shell, so
+these are the only check the open-shell path has: the root's <S^2> is
+S(S+1) to `SPIN`, and its spin-summed dm1, dm2 and dm3 are the M_S = S - 1
+component's (both components the dense CI's) to `MS_RDMS`.
+
 **The frozen-core document** (`nevpt2_df_frozen_core.json`):
 `casscf_df.json`'s `h2o_ccpvdz` and `h2co_ccpvdz_sa2`, from the same
 starts, polished, a multi-root DFCASCI over them with the dense singlets as
@@ -59,8 +70,10 @@ Gates, every one before anything is written:
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
         tools/emit/nevpt2_reference.py [--only <case>] [--out <dir>]
 
-`--only` writes one case (an N2 case's directory, or `frozen_core` for the
-document); a subset goes to an `--out` other than the reference. A rerun
+`--only` writes one case (an N2 or open-shell case's directory, or
+`frozen_core` for the document); a subset goes to an `--out` other than the
+reference, but for `--only open_shell`, every open-shell case and their
+whole manifest. A rerun
 agrees to threaded rounding, not byte for byte, and never hand-edited.
 """
 
@@ -77,7 +90,7 @@ from importlib.metadata import version
 import numpy
 import pyscf
 from pyblock2.icmr import eri_helper, icnevpt2_full, scnevpt2
-from pyscf import fci, gto, lib, mcscf, mrpt, scf
+from pyscf import ao2mo, fci, gto, lib, mcscf, mrpt, scf
 from pyscf.data import elements
 from pyscf.mcscf import mc1step
 from pyscf.mcscf.df import _DFCAS
@@ -88,6 +101,7 @@ from casscf_gradient_reference import (  # noqa: E402
     CASES as CASSCF_CASES,
 )
 from casscf_gradient_reference import (  # noqa: E402
+    METHYLENE,
     POLISH_CURVATURE,
     POLISH_GRAD,
     POLISH_STEPS,
@@ -95,11 +109,13 @@ from casscf_gradient_reference import (  # noqa: E402
     casscf,
     check_aux,
     check_recorded,
+    dense_hamiltonian,
     derivatives,
     fitted_scf,
     minimum,
     molecule,
     optimize,
+    polish,
     spin_roots,
 )
 from scf_reference import pyscf_basis  # noqa: E402
@@ -108,6 +124,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "nevpt2"
 FROZEN_FILE = "nevpt2_df_frozen_core.json"
 MANIFEST_FILE = "nevpt2_cases.json"
+OPEN_FILE = "nevpt2_open_shell.json"
 COMMAND = (
     "OMP_NUM_THREADS=12 uv run --frozen --group tools python "
     "tools/emit/nevpt2_reference.py"
@@ -141,6 +158,28 @@ WATER_STRETCHED = [
     ("H", (0.0, -2.14635, -1.44085)),
 ]
 WATER_CASES = {"h2o_stretched_ccpvdz_cas22_df"}
+# The open-shell cases: the molecule (an examples/ XYZ file, Angstrom, or
+# bohr atoms), its charge and 2S, the basis and aux files (under
+# data/basis) and the CAS (electrons, orbitals), its core the ROHF's doubly
+# occupied orbitals below it. Each writes dm3, f3ca and f3ac. Methylene's
+# CAS(4,4) over the ROHF's frontier polishes to a saddle (a negative orbital
+# Hessian eigenvalue); its CAS(6,5), the core C 1s alone, to a minimum.
+OPEN_CASES = {
+    "h2o_cation_ccpvdz_cas54": {
+        "xyz": "water_cation.xyz",
+        "charge": 1,
+        "spin": 1,
+        "basis": "cc-pVDZ",
+        "cas": (5, 4),
+    },
+    "ch2_triplet_ccpvdz_cas65": {
+        "atoms": METHYLENE,
+        "charge": 0,
+        "spin": 2,
+        "basis": "cc-pVDZ",
+        "cas": (6, 5),
+    },
+}
 # The frozen-core cases: casscf_gradient_reference's case (casscf_df.json's
 # start) -> the frozen_core values recorded, as the [nevpt2] key spells
 # them. H2O freezes its O 1s by "auto"; H2CO its C and O 1s, and by count 1
@@ -200,6 +239,13 @@ FROZEN_ZERO = 1e-12
 # dense singlets (overlap) and the polish's root energies.
 SAME_STATE = 1e-8
 CASCI_AGREEMENT = 1e-10
+
+# Each root's <S^2> against S(S+1) (the issue's bar), and its spin-summed
+# RDMs at M_S = S against the M_S = S - 1 component's: both dense
+# eigenvectors of one H, the RDMs equal by the Wigner-Eckart theorem, so
+# the miss is the eigensolver's rounding.
+SPIN = 1e-8
+MS_RDMS = 1e-10
 
 # The arrays every N2 case writes (the data README's table), and the three
 # only CASES' last flag writes.
@@ -579,6 +625,110 @@ def polish_symmetric(name: str, mc, mo):
     return mo
 
 
+def spin_gate(name: str, casci, mo, vectors: list) -> dict:
+    """`vectors`, the lowest roots of the molecule's spin S at M_S = S over
+    mo: each one's <S^2> against S(S+1) to SPIN, and the spin-summed dm1,
+    dm2 and dm3 of the dense M_S = S roots (`spin_roots`', the same states)
+    against the dense M_S = S - 1 component's to MS_RDMS. The two misses."""
+    ncas, nelec = casci.ncas, tuple(casci.nelecas)
+    two_s = nelec[0] - nelec[1]
+    assert two_s > 0, f"{name}: not an open shell at M_S = S"
+    want = two_s * (two_s + 2) / 4
+    s2 = max(abs(fci.spin_op.spin_square0(v, ncas, nelec)[0] - want) for v in vectors)
+    assert s2 < SPIN, f"{name}: <S^2> off S(S+1) by {s2}"
+    energies, high, _ = spin_roots(casci, mo, len(vectors))
+    for root, (old, new) in enumerate(zip(vectors, high, strict=True)):
+        overlap = abs(numpy.vdot(old, new))
+        assert overlap > 1 - SAME_STATE, f"{name} root {root}: overlap {overlap}"
+
+    lowered = (nelec[0] - 1, nelec[1] + 1)
+    h1, e_core = casci.get_h1eff(mo)
+    eri = ao2mo.restore(1, casci.get_h2eff(mo), ncas)
+    h2e = fci.direct_spin1.absorb_h1e(h1, eri, ncas, lowered, 0.5)
+    values, dense = numpy.linalg.eigh(dense_hamiltonian(h2e, ncas, lowered))
+    na = fci.cistring.num_strings(ncas, lowered[0])
+    low = []
+    for value, vector in zip(values, dense.T, strict=True):
+        vector = vector.reshape(na, -1)
+        if abs(fci.spin_op.spin_square0(vector, ncas, lowered)[0] - want) < SPIN:
+            low.append((value + e_core, vector))
+    assert len(low) >= len(vectors), f"{name}: too few M_S = S - 1 roots"
+    rdms_miss = 0.0
+    for root, (energy, vector) in enumerate(low[: len(vectors)]):
+        gap = abs(energy - energies[root])
+        assert gap < CASCI_AGREEMENT, f"{name} root {root}: M_S moved E by {gap}"
+        one = fci.rdm.make_dm123("FCI3pdm_kern_sf", high[root], high[root], ncas, nelec)
+        other = fci.rdm.make_dm123("FCI3pdm_kern_sf", vector, vector, ncas, lowered)
+        for x, y in zip(one, other, strict=True):
+            rdms_miss = max(rdms_miss, float(numpy.abs(x - y).max()))
+    assert rdms_miss < MS_RDMS, f"{name}: the RDMs depend on M_S by {rdms_miss}"
+    return {"s2": float(s2), "ms_rdms": rdms_miss}
+
+
+def solved(name: str, casci, mol, auxbasis, with_rdm3: bool) -> tuple[dict, dict]:
+    """The DFCASCI `casci`'s root 0, refined, its gates and arrays: the
+    arrays, and the record's space, energies and checks."""
+    ncas = casci.ncas
+    check_aux(name, casci, mol, auxbasis)
+    residual = refine(casci)
+    assert residual < RESIDUAL, f"{name}: the CASCI's residual {residual}"
+
+    root = gated_root(name, casci, casci.ci, 0, casci.ci)
+    mo_state = root["state"][0]
+    b = b_blocks(casci, mo_state)
+    rebuilt = written_eris(b, root["eris"]["h1eff"], casci.ncore, ncas)
+    b_miss = 0.0
+    for key in ("ppaa", "papa", "pacv", "cvcv"):
+        finite = numpy.isfinite(rebuilt[key])
+        b_miss = max(
+            b_miss, numpy.abs(rebuilt[key][finite] - root["eris"][key][finite]).max()
+        )
+    assert b_miss < B_AGREEMENT, f"{name}: B off dfnevpt2's integrals by {b_miss}"
+    from_arrays = sc_classes(casci, root["state"], rebuilt)
+    array_miss = max(
+        abs(from_arrays[k][i] - root["classes"][k][i])
+        for k in CLASSES
+        for i in range(2)
+    )
+    assert array_miss < ARRAY_AGREEMENT, f"{name}: written arrays off {array_miss}"
+
+    out = arrays(casci, root, b, with_rdm3)
+    space = {
+        "ncore": casci.ncore,
+        "ncas": ncas,
+        "nelecas": list(casci.nelecas),
+        "nvirt": mo_state.shape[1] - casci.ncore - ncas,
+        "naux": int(b.shape[0]),
+    }
+    answers = {
+        "e_casci": float(casci.e_tot),
+        "e_sc": root["total"],
+        "e_pc": float(out["e_pc_total"][0]),
+        "rdm3": with_rdm3,
+    }
+    checks = {
+        **root["misses"],
+        "block2_sc": root["block2_sc"],
+        "b_blocks": float(b_miss),
+        "classes_from_arrays": float(array_miss),
+        "residual": residual,
+    }
+    return out, {"space": space, "answers": answers, "checks": checks}
+
+
+def fitted_casci(name: str, mf, ncas: int, nelecas, mo):
+    """The DFCASCI over mf's fit and mo, at the generator's tolerances."""
+    casci = mcscf.CASCI(mf, ncas, nelecas)
+    assert isinstance(casci, _DFCAS), f"{name}: the CASCI is not fitted"
+    assert casci.with_df is casci._scf.with_df, f"{name}: two fitting objects"
+    casci.fcisolver.conv_tol = 1e-15
+    casci.fcisolver.conv_tol_residual = RESIDUAL / 10
+    casci.fcisolver.lindep = 1e-18
+    casci.verbose = 0
+    casci.kernel(mo)
+    return casci
+
+
 def n2_case(name: str) -> tuple[dict, dict]:
     """One case (N2's, or water's in WATER_CASES): its arrays and its
     manifest record."""
@@ -616,63 +766,78 @@ def n2_case(name: str) -> tuple[dict, dict]:
         mo = polish_symmetric(name, mc, mc.mo_coeff)
         grad = f"|g| < {POLISH_GRAD}"
 
-    casci = mcscf.CASCI(mf, ncas, nelecas)
-    assert isinstance(casci, _DFCAS), f"{name}: the CASCI is not fitted"
-    assert casci.with_df is casci._scf.with_df, f"{name}: two fitting objects"
-    casci.fcisolver.conv_tol = 1e-15
-    casci.fcisolver.conv_tol_residual = RESIDUAL / 10
-    casci.fcisolver.lindep = 1e-18
-    casci.verbose = 0
-    casci.kernel(mo)
-    check_aux(name, casci, mol, auxbasis)
-    residual = refine(casci)
-    assert residual < RESIDUAL, f"{name}: the CASCI's residual {residual}"
-
-    root = gated_root(name, casci, casci.ci, 0, casci.ci)
-    mo_state = root["state"][0]
-    b = b_blocks(casci, mo_state)
-    rebuilt = written_eris(b, root["eris"]["h1eff"], casci.ncore, ncas)
-    b_miss = 0.0
-    for key in ("ppaa", "papa", "pacv", "cvcv"):
-        finite = numpy.isfinite(rebuilt[key])
-        b_miss = max(
-            b_miss, numpy.abs(rebuilt[key][finite] - root["eris"][key][finite]).max()
-        )
-    assert b_miss < B_AGREEMENT, f"{name}: B off dfnevpt2's integrals by {b_miss}"
-    from_arrays = sc_classes(casci, root["state"], rebuilt)
-    array_miss = max(
-        abs(from_arrays[k][i] - root["classes"][k][i])
-        for k in CLASSES
-        for i in range(2)
-    )
-    assert array_miss < ARRAY_AGREEMENT, f"{name}: written arrays off {array_miss}"
-
-    out = arrays(casci, root, b, with_rdm3)
+    casci = fitted_casci(name, mf, ncas, nelecas, mo)
+    out, parts = solved(name, casci, mol, auxbasis, with_rdm3)
     record = {
         "basis": basis,
         "aux_basis": f"{basis}-JKFIT",
         "orbitals": "DF-CASSCF" if polished else "DF-RHF",
         "polish": grad,
-        "ncore": casci.ncore,
-        "ncas": ncas,
-        "nelecas": list(casci.nelecas),
-        "nvirt": mo.shape[1] - casci.ncore - ncas,
-        "naux": int(b.shape[0]),
+        **parts["space"],
         "e_rhf": float(mf.e_tot) if not polished else None,
-        "e_casci": float(casci.e_tot),
-        "e_sc": root["total"],
-        "e_pc": float(out["e_pc_total"][0]),
-        "rdm3": with_rdm3,
-        "checks": {
-            **root["misses"],
-            "block2_sc": root["block2_sc"],
-            "b_blocks": float(b_miss),
-            "classes_from_arrays": float(array_miss),
-            "residual": residual,
-        },
+        **parts["answers"],
+        "checks": parts["checks"],
     }
     if name in WATER_CASES:
         record["geometry_bohr"] = [[s, list(c)] for s, c in atoms]
+    return out, record
+
+
+def open_molecule(case: dict) -> gto.Mole:
+    """An open-shell case's molecule, no symmetry."""
+    if "xyz" in case:
+        lines = (ROOT / "examples" / case["xyz"]).read_text().splitlines()
+        atoms = [(f[0], tuple(map(float, f[1:4]))) for f in map(str.split, lines[2:])]
+        unit = "Angstrom"
+    else:
+        atoms, unit = case["atoms"], "Bohr"
+    symbols = {symbol for symbol, _ in atoms}
+    return gto.M(
+        atom=[[s, c] for s, c in atoms],
+        unit=unit,
+        basis=pyscf_basis(f"{case['basis']}.json", symbols),
+        charge=case["charge"],
+        spin=case["spin"],
+        cart=False,
+        verbose=0,
+    )
+
+
+def open_case(name: str) -> tuple[dict, dict]:
+    """One open-shell case: its arrays and its manifest record."""
+    case = OPEN_CASES[name]
+    nelecas, ncas = case["cas"]
+    mol = open_molecule(case)
+    symbols = {mol.atom_symbol(i) for i in range(mol.natm)}
+    auxbasis = pyscf_basis(f"../aux_basis/{case['basis']}-JKFIT.json", symbols)
+    mf = scf.ROHF(mol).density_fit(auxbasis=auxbasis)
+    mf.conv_tol = 1e-14
+    mf.conv_tol_grad = 1e-11
+    mf.max_cycle = 200
+    mf.verbose = 0
+    mf.kernel()
+    assert mf.converged, f"{name}: the DF-ROHF did not converge"
+    mc = casscf(fitted_scf(mol, auxbasis, mf.mo_coeff), ncas, nelecas, [1.0], auxbasis)
+    optimize(mc, mc.kernel, mf.mo_coeff)
+    assert mc.converged, f"{name}: mc1step did not converge"
+    mo = polish(name, mc, mc.mo_coeff, [1.0])
+
+    casci = fitted_casci(name, fitted_scf(mol, auxbasis, mo), ncas, nelecas, mo)
+    out, parts = solved(name, casci, mol, auxbasis, True)
+    spin = spin_gate(name, casci, casci.mo_coeff, [casci.ci])
+    record = {
+        "molecule": case.get("xyz", "casscf_gradient_reference.METHYLENE"),
+        "charge": case["charge"],
+        "spin": case["spin"],
+        "basis": case["basis"],
+        "aux_basis": f"{case['basis']}-JKFIT",
+        "orbitals": "DF-CASSCF",
+        "polish": f"|g| < {POLISH_GRAD}",
+        **parts["space"],
+        "e_rohf": float(mf.e_tot),
+        **parts["answers"],
+        "checks": parts["checks"] | spin,
+    }
     return out, record
 
 
@@ -870,15 +1035,43 @@ def save(path: pathlib.Path, array: numpy.ndarray) -> int:
     return path.stat().st_size
 
 
+def write_case(out: pathlib.Path, name: str, arrays_out: dict) -> None:
+    """One case's directory of arrays, each under the per-file limit."""
+    directory = out / name
+    directory.mkdir(parents=True, exist_ok=True)
+    written = sum(save(directory / f"{key}.npy", arrays_out[key]) for key in arrays_out)
+    over = [p for p in directory.glob("*.npy") if p.stat().st_size > LIMIT]
+    assert not over, f"over the {LIMIT}-byte limit: {over}"
+    print(f"{name}: {written} bytes")
+
+
+def tolerances() -> dict:
+    return {
+        "invariance": INVARIANCE,
+        "block2_sc": BLOCK2_SC,
+        "b_blocks": B_AGREEMENT,
+        "classes_from_arrays": ARRAY_AGREEMENT,
+        "residual": RESIDUAL,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=DATA, help="directory")
-    parser.add_argument("--only", choices=[*CASES, "frozen_core"])
+    parser.add_argument(
+        "--only", choices=[*CASES, *OPEN_CASES, "frozen_core", "open_shell"]
+    )
     args = parser.parse_args()
-    if args.only is not None and args.out.resolve() == DATA.resolve():
+    whole = args.only in (None, "open_shell")
+    if not whole and args.out.resolve() == DATA.resolve():
         raise SystemExit("one case alone: pass --out, not the reference")
     args.out.mkdir(parents=True, exist_ok=True)
-    names = [*CASES, "frozen_core"] if args.only is None else [args.only]
+    if args.only is None:
+        names = [*CASES, "frozen_core", *OPEN_CASES]
+    elif args.only == "open_shell":
+        names = list(OPEN_CASES)
+    else:
+        names = [args.only]
     manifest = {
         "description": "N2 at 1.1 Angstrom (D2h), or the geometry_bohr a "
         "case records, DF-NEVPT2 of the lowest singlet: per case the "
@@ -893,29 +1086,42 @@ def main() -> None:
                 strict=True,
             )
         ],
-        "tolerances": {
-            "invariance": INVARIANCE,
-            "block2_sc": BLOCK2_SC,
-            "b_blocks": B_AGREEMENT,
-            "classes_from_arrays": ARRAY_AGREEMENT,
-            "residual": RESIDUAL,
-        },
+        "tolerances": tolerances(),
+        "cases": {},
+    }
+    open_manifest = {
+        "description": "Open-shell DF-NEVPT2, the lowest root of the "
+        "molecule's spin S at M_S = S (nelecas = [n_alpha, n_beta]) over a "
+        "polished DF-CASSCF from the DF-ROHF: per case the directory of .npy "
+        "arrays the data README lists for nevpt2/, and here its molecule, "
+        "space, energies (hartree), geometry (bohr) and the generator's "
+        "measured gate misses, <S^2> against S(S+1) and the spin-summed "
+        "RDMs against the M_S = S - 1 component's among them",
+        "provenance": provenance()
+        | {"command": COMMAND + (" --only open_shell" if args.only else "")},
+        "tolerances": tolerances() | {"s2": SPIN, "ms_rdms": MS_RDMS},
         "cases": {},
     }
     for name in names:
         if name == "frozen_core":
             write_frozen(args.out)
-            continue
-        out, record = n2_case(name)
-        directory = args.out / name
-        directory.mkdir(parents=True, exist_ok=True)
-        written = sum(save(directory / f"{key}.npy", out[key]) for key in out)
-        over = [p for p in directory.glob("*.npy") if p.stat().st_size > LIMIT]
-        assert not over, f"over the {LIMIT}-byte limit: {over}"
-        manifest["cases"][name] = record
-        print(f"{name}: {written} bytes")
+        elif name in OPEN_CASES:
+            out, record = open_case(name)
+            mol = open_molecule(OPEN_CASES[name])
+            record["geometry_bohr"] = [
+                [mol.atom_symbol(i), [float(x) for x in mol.atom_coord(i)]]
+                for i in range(mol.natm)
+            ]
+            write_case(args.out, name, out)
+            open_manifest["cases"][name] = record
+        else:
+            out, record = n2_case(name)
+            write_case(args.out, name, out)
+            manifest["cases"][name] = record
     if manifest["cases"]:
         (args.out / MANIFEST_FILE).write_text(json.dumps(manifest, indent=1) + "\n")
+    if open_manifest["cases"]:
+        (args.out / OPEN_FILE).write_text(json.dumps(open_manifest, indent=1) + "\n")
 
 
 if __name__ == "__main__":

@@ -35,6 +35,23 @@ sum_s sech^2(beta (E_s - E_0)) from its roots until no weight moves by
 1e-10. From there it is a fixed-weight case at those weights; beta, the
 weights and the outer iterations are recorded.
 
+**The open-shell cases** (`OPEN_CASES`, `qd_nevpt2_open_shell.json`):
+the water cation (a doublet) and methylene (a triplet) in STO-3G, at
+`casscf_gradient_reference`'s WATER_SKEW and METHYLENE, both off their
+symmetry (at `examples/water_cation.xyz`'s C2v geometry the SA-3 breaks the
+mirror, and which of its two mirror-image minima a run reaches is
+threading noise), so every
+determinant fits, each an SA-3 over the lowest roots of the molecule's spin
+S at M_S = S from the DF-ROHF's orbitals, built and gated as the closed
+shells are, the brute force among the gates, but for their active
+orbitals: not the SA-CASSCF's as they fall, a gauge that moves between
+threaded runs and with it the couplings' signs, but its state-averaged
+natural orbitals, signed by `signed`'s rule, the roots re-solved over
+them. Each root's <S^2> is S(S+1) and its spin-summed RDMs the M_S = S - 1
+component's
+(`nevpt2_reference.spin_gate`). The C++ tree never ran an open shell: these
+are the only check the open-shell QD path has.
+
 **What is computed.** For every ordered pair (I, J) of a case's roots the
 transition dm1, dm2, dm3 (bra I, `make_dm123`'s raw order, dm1 transposed
 into dm2's), f3ca and f3ac (the transition 4-RDM contracted as
@@ -67,9 +84,10 @@ Gates, every one before anything of a case is written:
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
         tools/emit/qd_nevpt2_reference.py [--only <case>] [--out <dir>]
 
-`--only` writes one case and its own `qd_nevpt2.json`, to an `--out` other
-than the reference. A rerun agrees to threaded rounding, not byte for
-byte; never hand-edited.
+`--only` writes one case and its own manifest, to an `--out` other than the
+reference; `--only open_shell` writes every open-shell case and
+`qd_nevpt2_open_shell.json`, the reference's included. A rerun agrees to
+threaded rounding, not byte for byte; never hand-edited.
 """
 
 from __future__ import annotations
@@ -86,6 +104,7 @@ from importlib.metadata import version
 import numpy
 import pyscf
 from pyscf import fci, gto, mcscf, scf
+from pyscf.mcscf import mc1step
 from pyscf.mcscf.df import _DFCAS
 from pyscf.mrpt import nevpt2
 
@@ -95,7 +114,9 @@ from casscf_gradient_reference import (  # noqa: E402
     CONVERGED_AGREEMENT,
     FORMALDEHYDE,
     OUT_DF,
+    POLISH_GRAD,
     ROOT_AGREEMENT,
+    WATER_SKEW,
     aux_basis,
     casscf,
     check_aux,
@@ -110,17 +131,23 @@ from casscf_nac_reference import OUT as NAC_OUT  # noqa: E402
 from nevpt2_reference import (  # noqa: E402
     CLASSES,
     DEGENERATE,
+    METHYLENE,
+    MS_RDMS,
+    SPIN,
     b_blocks,
     block2,
     df_eris,
     nevpt,
+    open_molecule,
     save,
+    spin_gate,
 )
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "qd_nevpt2"
 MANIFEST_FILE = "qd_nevpt2.json"
+OPEN_FILE = "qd_nevpt2_open_shell.json"
 COMMAND = (
     "OMP_NUM_THREADS=12 uv run --frozen --group tools python "
     "tools/emit/qd_nevpt2_reference.py"
@@ -151,6 +178,8 @@ WEIGHTS_AGREEMENT = 1e-10
 # (cpp-final:src/nevpt2/energy/README.md, "The cut, and refusals").
 PC_TAU = 1e-13
 PC_NOISE = 100.0
+# Newton steps `approach` allows an open shell's SA-CASSCF.
+APPROACH_STEPS = 400
 # check-added-large-files' --maxkb in .pre-commit-config.yaml.
 LIMIT = 3072 * 1024
 
@@ -263,6 +292,30 @@ CASES = {
     },
 }
 
+# The open-shell cases: bohr atoms, the
+# charge and 2S, the basis (a data/basis file's stem) and the CAS over the
+# ROHF's core. Both SA-CASSCFs polish to a minimum; each has one virtual.
+OPEN_CASES = {
+    "h2o_skew_cation_sto3g_sa3": {
+        "atoms": WATER_SKEW,
+        "charge": 1,
+        "spin": 1,
+        "basis": "sto-3g",
+        "cas": (5, 4),
+        "weights": THIRD,
+        "brute_force": True,
+    },
+    "ch2_triplet_sto3g_sa3": {
+        "atoms": METHYLENE,
+        "charge": 0,
+        "spin": 2,
+        "basis": "sto-3g",
+        "cas": (6, 5),
+        "weights": THIRD,
+        "brute_force": True,
+    },
+}
+
 NCLASS = len(CLASSES)
 CLASSES_LIST = list(CLASSES)
 CLASSES_INDEX = {key: k for k, key in enumerate(CLASSES)}
@@ -319,9 +372,27 @@ def polished(name: str, mf, ncas, nelecas, weights, auxbasis, mo):
     mc = casscf(mf, ncas, nelecas, weights, auxbasis)
     optimize(mc, mc.kernel, mo)
     assert mc.converged, f"{name}: mc1step did not converge"
-    mo = polish(name, mc, mc.mo_coeff, list(weights))
+    mo = mc.mo_coeff
+    if mf.mol.spin:
+        mo = approach(mc, mo, list(weights))
+    mo = polish(name, mc, mo, list(weights))
     energies, _, _, g, _ = derivatives(mc, mo, list(weights))
     return mo, energies, float(numpy.linalg.norm(g))
+
+
+def approach(mc, mo: numpy.ndarray, weights: list) -> numpy.ndarray:
+    """An open shell's SA-CASSCF brought within the polish's reach: the
+    polish's Newton steps over the orbital Hessian alone, the CI re-solved
+    densely, converge only linearly there (by about 0.9 a step on the
+    water cation: the CI's response to a step, which that Hessian omits, is
+    larger than the closed shells'), so up to APPROACH_STEPS of them, to
+    |g| under POLISH_GRAD, before `polish` checks its curvature."""
+    for _ in range(APPROACH_STEPS):
+        _, _, _, g, hessian = derivatives(mc, mo, weights)
+        if numpy.linalg.norm(g) < POLISH_GRAD:
+            break
+        mo = mo @ mc1step.expmat(mc.unpack_uniq_var(-numpy.linalg.solve(hessian, g)))
+    return mo
 
 
 def dynamic(name: str, mf, ncas, nelecas, weights, auxbasis, mo) -> tuple:
@@ -329,7 +400,7 @@ def dynamic(name: str, mf, ncas, nelecas, weights, auxbasis, mo) -> tuple:
     (`dw.casscf`, mc1step from the last orbitals and CI), polished, the
     weights reset from its roots until none moves by dw.WEIGHTS_MOVE. The
     orbitals, energies, |g|, the held weights and the outer iterations."""
-    beta = CASES[name]["beta"]
+    beta = (CASES | OPEN_CASES)[name]["beta"]
     w = numpy.asarray(weights, dtype=float)
     ci = None
     for outer in range(1, dw.OUTER_CYCLES + 1):
@@ -350,11 +421,19 @@ def dynamic(name: str, mf, ncas, nelecas, weights, auxbasis, mo) -> tuple:
 
 def build_state(name: str) -> State:
     """The case's SA-canonical orbitals, roots and fitted integrals."""
-    case = CASES[name]
+    case = (CASES | OPEN_CASES)[name]
     nelecas, ncas = case["cas"]
-    mol = molecule(case)
+    spin = case.get("spin", 0)
+    mol = open_molecule(case) if spin else molecule(case)
+    if "xyz" in case:
+        case = case | {
+            "atoms": [
+                (mol.atom_symbol(i), tuple(float(x) for x in mol.atom_coord(i)))
+                for i in range(mol.natm)
+            ]
+        }
     auxbasis, provenance = aux_basis(case, mol)
-    mf = scf.RHF(mol)
+    mf = scf.ROHF(mol) if spin else scf.RHF(mol)
     mf.conv_tol = 1e-14
     mf.conv_tol_grad = 1e-11
     mf.max_cycle = 200
@@ -393,6 +472,12 @@ def build_state(name: str) -> State:
         name, mol, auxbasis, orbitals, energies, weights, case["cas"]
     )
     mo, mo_energy = casci.mo_coeff, casci.mo_energy
+    if spin:
+        extra |= {
+            "spin": spin,
+            "nelecas_alpha_beta": list(casci.nelecas),
+            "spin_checks": spin_gate(name, casci, mo, list(casci.ci)),
+        }
     nocc = casci.ncore + ncas
     blocks = integral_blocks(name, casci, mo, mo_energy)
     record = {
@@ -441,7 +526,7 @@ def sa_canonical(name, mol, auxbasis, orbitals, casscf_energies, weights, cas):
     assert isinstance(casci, _DFCAS), f"{name}: the CASCI is not fitted"
     casci.fcisolver.nroots = nroots
     casci.fcisolver.conv_tol = 1e-14
-    casci.fix_spin_(ss=0)
+    casci.fix_spin_(ss=mol.spin * (mol.spin + 2) / 4)
     casci.verbose = 0
     casci.kernel(orbitals)
     check_aux(name, casci, mol, auxbasis)
@@ -458,15 +543,41 @@ def sa_canonical(name, mol, auxbasis, orbitals, casscf_energies, weights, cas):
     # Contiguous: _contract4pdm reads a vector's buffer as C-ordered, and a
     # dense eigenvector is a strided column.
     vectors = [numpy.ascontiguousarray(v) for v in signed(name, vectors)]
+    ncore = casci.ncore
+    nocc = ncore + ncas
+
+    def averaged(vectors):
+        return sum(
+            w * casci.fcisolver.make_rdm1(v, ncas, casci.nelecas)
+            for w, v in zip(weights, vectors, strict=True)
+        )
+
+    sa_dm1 = averaged(vectors)
+    if mol.spin:
+        # An open shell's active orbitals are left wherever mc1step's
+        # redundant active rotations drift, which moves from one threaded run
+        # to the next and with it the sign of H_eff's couplings: they are
+        # put in a fixed gauge, the state-averaged natural orbitals by
+        # descending occupation, each signed by `signed`'s rule over its AO
+        # coefficients (the first within SIGN_TIE of the largest positive:
+        # the water cation's H 1s pairs tie by symmetry), and the roots
+        # re-solved over them.
+        occupations, u = numpy.linalg.eigh(sa_dm1)
+        gap = float(numpy.diff(occupations).min())
+        assert gap > DEGENERATE, f"{name}: two natural occupations {gap:.1e} apart"
+        orbitals = numpy.array(orbitals)
+        active = orbitals[:, ncore:nocc] @ u[:, ::-1]
+        orbitals[:, ncore:nocc] = numpy.column_stack(
+            signed(f"{name} active", list(active.T))
+        )
+        again, vectors, _ = spin_roots(casci, orbitals, nroots)
+        error = numpy.abs(numpy.subtract(again, energies)).max()
+        assert error < CASCI_AGREEMENT, f"{name}: the natural gauge moved E by {error}"
+        vectors = [numpy.ascontiguousarray(v) for v in signed(name, vectors)]
+        sa_dm1 = averaged(vectors)
 
     # Core and virtuals canonicalized over the state-averaged Fock; the
     # active orbitals, and so the CI vectors, unchanged.
-    ncore = casci.ncore
-    nocc = ncore + ncas
-    sa_dm1 = sum(
-        w * casci.fcisolver.make_rdm1(v, ncas, casci.nelecas)
-        for w, v in zip(weights, vectors, strict=True)
-    )
     mo, _, mo_energy = casci.canonicalize(
         orbitals, ci=vectors[0], casdm1=sa_dm1, cas_natorb=False, verbose=0
     )
@@ -1467,7 +1578,7 @@ def run_case(name: str, out: pathlib.Path) -> dict:
     assert pc_diag < PC_DIAGONAL, f"{name}: PC diagonal off block2 by {pc_diag}"
     brute = pc_brute = tuples = None
     full = None
-    if CASES[name].get("brute_force"):
+    if (CASES | OPEN_CASES)[name].get("brute_force"):
         space = full_space(state)
         brute = brute_force(state, sc, space)
         pc_brute, tuples = pc_brute_force(state, pc, space)
@@ -1480,7 +1591,7 @@ def run_case(name: str, out: pathlib.Path) -> dict:
     off, ratio = off_diagonal(sc["heff2"], state.energies)
     pc_off, pc_ratio = off_diagonal(pc["pc_heff2"], state.energies)
     gaps = [None if not numpy.isfinite(g) else float(g) for g in info["gaps"]]
-    record = state.record | {
+    record = {k: v for k, v in state.record.items() if k != "spin_checks"} | {
         "full_space": full,
         "sc": {
             "e_corr": [float(x) for x in sc["class_energies"].sum(axis=1)],
@@ -1510,6 +1621,7 @@ def run_case(name: str, out: pathlib.Path) -> dict:
             "transition_rdms": rdm_miss,
             "f3_vs_contract4pdm": f3_miss,
             "b_blocks": float(state.blocks["_b_miss"]),
+            **state.record.get("spin_checks", {}),
         },
     }
     written = write_case(out, state, rdms, sc, pc)
@@ -1522,45 +1634,75 @@ def run_case(name: str, out: pathlib.Path) -> dict:
     return record
 
 
+def tolerances() -> dict:
+    return {
+        "diagonal_vs_pyscf": DIAGONAL,
+        "pc_diagonal_vs_block2": PC_DIAGONAL,
+        "brute_force": BRUTE_FORCE,
+        "pc_brute_force": BRUTE_FORCE,
+        "transition_rdms": RDM_TOL,
+        "f3_vs_contract4pdm": F3_TOL,
+        "b_blocks": B_TOL,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=DATA, help="directory")
-    parser.add_argument("--only", choices=list(CASES))
+    parser.add_argument("--only", choices=[*CASES, *OPEN_CASES, "open_shell"])
     args = parser.parse_args()
-    if args.only is not None and args.out.resolve() == DATA.resolve():
+    whole = args.only in (None, "open_shell")
+    if not whole and args.out.resolve() == DATA.resolve():
         raise SystemExit("one case alone: pass --out, not the reference")
     args.out.mkdir(parents=True, exist_ok=True)
-    names = list(CASES) if args.only is None else [args.only]
-    records = [run_case(name, args.out) for name in names]
-    doc = {
-        "description": "SC- and PC-QD-NEVPT2 (this tree's, over PySCF's "
-        "mrpt.nevpt2 class arithmetic and dfnevpt2's fitted integrals) on the "
-        "SA-canonical orbitals of polished density-fitted SA-CASSCFs over "
-        "this tree's data/basis and data/aux_basis JSON: per case its space, "
-        "weights (and beta where they are dynamic), energies, H_eff and "
-        "spectrum, and the generator's measured gate misses; the arrays are "
-        "<case>/*.npy, the data README's qd_nevpt2/ section has the "
-        "conventions. Hartree; geometries bohr",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "block2": version("block2"),
-            "numpy": numpy.__version__,
-            "command": COMMAND,
-        },
-        "classes": CLASSES_LIST,
-        "tolerances": {
-            "diagonal_vs_pyscf": DIAGONAL,
-            "pc_diagonal_vs_block2": PC_DIAGONAL,
-            "brute_force": BRUTE_FORCE,
-            "pc_brute_force": BRUTE_FORCE,
-            "transition_rdms": RDM_TOL,
-            "f3_vs_contract4pdm": F3_TOL,
-            "b_blocks": B_TOL,
-        },
-        "pc_cut": {"tau": PC_TAU, "noise": PC_NOISE},
-        "cases": records,
+    if args.only is None:
+        names = [*CASES, *OPEN_CASES]
+    elif args.only == "open_shell":
+        names = list(OPEN_CASES)
+    else:
+        names = [args.only]
+    records = {name: run_case(name, args.out) for name in names}
+    provenance = {
+        "pyscf": pyscf.__version__,
+        "block2": version("block2"),
+        "numpy": numpy.__version__,
+        "command": COMMAND,
     }
-    (args.out / MANIFEST_FILE).write_text(json.dumps(doc, indent=1) + "\n")
+    closed = [records[name] for name in CASES if name in records]
+    if closed:
+        doc = {
+            "description": "SC- and PC-QD-NEVPT2 (this tree's, over PySCF's "
+            "mrpt.nevpt2 class arithmetic and dfnevpt2's fitted integrals) on "
+            "the SA-canonical orbitals of polished density-fitted SA-CASSCFs "
+            "over this tree's data/basis and data/aux_basis JSON: per case its "
+            "space, weights (and beta where they are dynamic), energies, H_eff "
+            "and spectrum, and the generator's measured gate misses; the arrays "
+            "are <case>/*.npy, the data README's qd_nevpt2/ section has the "
+            "conventions. Hartree; geometries bohr",
+            "provenance": provenance,
+            "classes": CLASSES_LIST,
+            "tolerances": tolerances(),
+            "pc_cut": {"tau": PC_TAU, "noise": PC_NOISE},
+            "cases": closed,
+        }
+        (args.out / MANIFEST_FILE).write_text(json.dumps(doc, indent=1) + "\n")
+    open_shell = [records[name] for name in OPEN_CASES if name in records]
+    if open_shell:
+        doc = {
+            "description": "Open-shell SC- and PC-QD-NEVPT2, qd_nevpt2.json's "
+            "for SA-3s over the lowest roots of the molecule's spin S at "
+            "M_S = S (nelecas_alpha_beta) from the DF-ROHF, every case checked "
+            "by the brute force; <S^2> against S(S+1) and the spin-summed RDMs "
+            "against the M_S = S - 1 component's among the gates. Hartree; "
+            "geometries bohr",
+            "provenance": provenance
+            | {"command": COMMAND + (" --only open_shell" if args.only else "")},
+            "classes": CLASSES_LIST,
+            "tolerances": tolerances() | {"s2": SPIN, "ms_rdms": MS_RDMS},
+            "pc_cut": {"tau": PC_TAU, "noise": PC_NOISE},
+            "cases": open_shell,
+        }
+        (args.out / OPEN_FILE).write_text(json.dumps(doc, indent=1) + "\n")
     print(f"wrote {args.out}")
 
 
