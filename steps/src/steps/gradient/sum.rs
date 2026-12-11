@@ -13,8 +13,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
-use fb_integrals_host::df_metric_gradient::metric_gradient;
-use fb_integrals_host::df_metric_hessian::metric_first_contract;
+use fb_integrals_host::df_gradient::{sum, two_electron_term};
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -223,9 +222,9 @@ impl Step<MainBus> for GradientStep {
         })
     }
 
-    /// `Σ W d(P|Q)/dR` at each W of the pass inside the host pool, from
-    /// `hessian_shell`'s `M¹` where the plan holds it, then each term and
-    /// their sum.
+    /// `fb_integrals_host::df_gradient`'s two-electron term at each W of
+    /// the pass inside the host pool, from `hessian_shell`'s `M¹` where the
+    /// plan holds it, then its sum of the six terms.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -241,41 +240,23 @@ impl Step<MainBus> for GradientStep {
         let one = view.read(OneElectronGradientStep);
         let pass = view.read(DfGradientStep);
         let store = view.read_optional(HessianShellStep);
-        let contract = |w: &[f64]| match &store {
-            Some(store) => metric_first_contract(aux, store.metric_first(), w),
-            None => metric_gradient(aux, w),
-        };
-        let (metric, metric_k) = shared.host_pool().install(|| {
+        let first = store.as_ref().map(|store| store.metric_first());
+        let (coulomb, exchange) = shared.host_pool().install(|| {
             (
-                contract(pass.w()),
-                pass.exchange().map(|(_, w)| contract(w)),
+                two_electron_term(aux, first, pass.three_center(), pass.w()),
+                pass.exchange()
+                    .map(|(g, w)| two_electron_term(aux, first, g, w)),
             )
         });
-        let len = out.total.len();
-        let coulomb = |i: usize| pass.three_center()[i] + metric[i];
-        let exchange = |i: usize| {
-            pass.exchange()
-                .zip(metric_k.as_deref())
-                .map_or(0.0, |((g, _), m)| g[i] + m[i])
-        };
-        let term = |t: usize, i: usize| match t {
-            0 => one.kinetic()[i],
-            1 => one.potential()[i],
-            2 => one.overlap()[i],
-            3 => coulomb(i),
-            4 => exchange(i),
-            _ => one.nuclear_repulsion()[i],
-        };
-        for i in 0..len {
-            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
-        }
-        if let Some(terms) = out.terms.as_mut() {
-            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
-                for (i, v) in row.iter_mut().enumerate() {
-                    *v = term(t, i);
-                }
-            }
-        }
+        let terms = [
+            Some(one.kinetic()),
+            Some(one.potential()),
+            Some(one.overlap()),
+            Some(coulomb.as_slice()),
+            exchange.as_deref(),
+            Some(one.nuclear_repulsion()),
+        ];
+        sum(&terms, &mut out.total, out.terms.as_deref_mut());
         out.residual = view.read(ScfStep).residual();
         Ok(())
     }
