@@ -1,15 +1,16 @@
 # The analytic nuclear gradient of one root of water's state-averaged
-# DF-CASSCF in cc-pVDZ: CAS(4,4) about the frontier orbitals, the two
-# lowest singlets at unequal weights, over the DF-RHF's own fit in
-# cc-pVDZ-JKFIT. The root is not stationary in the averaged orbitals, so
-# casscf_response solves its Z-vector first. Writes the SCF's files and
-# casscf.toml's, then gradient.npy (n_atom x 3, hartree/bohr, the xyz
-# file's atom order) and gradient.json (with the root, the weights, its
-# energy, the CASSCF's |g| and the Z-vector's true residual and products),
-# beside budget.txt and timing.json.
+# DF-CASSCF in cc-pVDZ, one O-H bond stretched (water_cs.xyz): CAS(4,4)
+# about the frontier orbitals, the two lowest singlets at unequal weights,
+# over the DF-RHF's own fit in cc-pVDZ-JKFIT. The root is not stationary
+# in the averaged orbitals, so casscf_response solves its Z-vector first.
+# Writes the SCF's files and casscf.toml's, then gradient.npy (n_atom x 3,
+# hartree/bohr, the xyz file's atom order) and gradient.json (with the
+# root, the weights, its energy, the CASSCF's |g| and the Z-vector's true
+# residual and products), beside budget.txt and timing.json.
 
 [molecule]
-xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+xyz = "water_cs.xyz"    # Angstrom, relative to this file; RHF or ROHF orbitals
+                        # not water.xyz: at C2v the run lands on either mirror image (docs/casscf.md, "The step")
 
 [basis]
 name = "cc-pvdz"

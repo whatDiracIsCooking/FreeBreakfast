@@ -1,18 +1,20 @@
 # The nonadiabatic coupling <0|d1/dR> between the two lowest singlets of
-# water's dynamically weighted DF-CASSCF in cc-pVDZ: CAS(4,4) about the
-# frontier orbitals, each root's weight sech^2(beta (E_r - E_0))
-# normalized and set from the roots' energies, over the DF-RHF's own fit
-# in cc-pVDZ-JKFIT. The weights move with the energies, so casscf_response
-# solves one Z-vector a root, the correction u for the transition orbital
-# gradient and one more Z-vector at that gradient plus u's roots', and the
-# numerator is the transition functional's plus sum_s u_s E_s at the
-# converged weights. Writes the SCF's files and casscf.toml's, then
-# nac.npy (n_atom x 3, bohr^-1, the xyz file's atom order) and nac.json
-# (as casscf_nac.toml's, with the converged weights, beta and u), beside
-# budget.txt and timing.json.
+# water's dynamically weighted DF-CASSCF in cc-pVDZ, one O-H bond
+# stretched (water_cs.xyz): CAS(4,4) about the frontier orbitals, each
+# root's weight sech^2(beta (E_r - E_0)) normalized and set from the
+# roots' energies, over the DF-RHF's own fit in cc-pVDZ-JKFIT. The weights
+# move with the energies, so casscf_response solves one Z-vector a root,
+# the correction u for the transition orbital gradient and one more
+# Z-vector at that gradient plus u's roots', and the numerator is the
+# transition functional's plus sum_s u_s E_s at the converged weights.
+# Writes the SCF's files and casscf.toml's, then nac.npy (n_atom x 3,
+# bohr^-1, the xyz file's atom order) and nac.json (as casscf_nac.toml's,
+# with the converged weights, beta and u), beside budget.txt and
+# timing.json.
 
 [molecule]
-xyz = "water.xyz"      # Angstrom, relative to this file
+xyz = "water_cs.xyz"    # Angstrom, relative to this file
+                        # not water.xyz: at C2v the run lands on either mirror image (docs/casscf.md, "The step")
 
 [basis]
 name = "cc-pvdz"
