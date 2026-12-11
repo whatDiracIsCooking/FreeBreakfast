@@ -25,6 +25,18 @@ step writes") under the names the tests read:
   order and normalization;
 - `<stem>_epsilon.npy`: ε, `orbital_energies.npy`, nao, ascending.
 
+A row with `ccsd_density` also runs the tree's binary over its run
+directory, the SCF loaded, through `ccsd_density` with `frozen` orbitals
+frozen (`[ccsd]` at `energy_tolerance` 1e-11 and `amplitude_tolerance`
+1e-9, `[ccsd_lambda]` and `[ccsd_density]` at their defaults, as fb-steps'
+`ccsd_response_device` chain runs), and copies that step's
+`ccsd_density_rhs.npy` and `ccsd_density_x.npy` (`docs/step_files.md`):
+
+- `<stem>_fc<frozen>_ccsd_rhs.npy`: ℓ³ = `−(F^g − F^gᵀ)_ai`, n_vir x
+  n_occ, Fortran order, every occupied orbital, the frozen ones first;
+- `<stem>_fc<frozen>_ccsd_x.npy`: the frozen-active block x, n_frz x
+  n_act, Fortran order.
+
 `orbitals.json` beside them records each case: its source, the sets, the
 run's `scf.json`, the card, backend and revision of the run, and the
 checks' measured values.
@@ -112,6 +124,14 @@ CASES = [
     },
     {"name": "h2o_skew_ccpvdz", "stem": "h2o_skew_ccpvdz", "source": "run"},
     {"name": "h2co_skew_ccpvdz", "stem": "h2co_skew_ccpvdz", "source": "run"},
+    # The CCSD response's water (#3783): its orbitals, and the frozen-core
+    # chain's right-hand side ℓ³ and frozen-active block x.
+    {
+        "name": "h2o_ccpvdz",
+        "stem": "h2o_ccpvdz",
+        "source": "run",
+        "ccsd_density": {"frozen": 1},
+    },
 ]
 
 
@@ -209,6 +229,50 @@ def written(row: dict, out: Path, xyz: Path, sets: tuple) -> dict:
     }
 
 
+def ccsd_density(row: dict, run: Path, text: str) -> dict:
+    """A `run` row's `ccsd_density` arrays, from the binary over its run
+    directory, the SCF loaded; their entry."""
+    frozen = row["ccsd_density"]["frozen"]
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("output") or line.startswith("#"):
+            continue
+        if line.startswith("xyz"):
+            line = f'xyz = "{RUNS / row["name"]}.xyz"'
+        lines.append(line)
+        if line == "[scf]":
+            lines.append("load = true")
+    body = "\n".join(lines) + (
+        f"\n[ccsd]\nfrozen_core = {frozen}\nenergy_tolerance = 1e-11\n"
+        "amplitude_tolerance = 1e-9\n[gradient]\n[ccsd_density]\nwrite = true\n"
+    )
+    stem = f"{row['stem']}_fc{frozen}_ccsd"
+    with tempfile.TemporaryDirectory() as scratch:
+        source, out = Path(scratch) / "in", Path(scratch) / "out"
+        shutil.copytree(run, source)
+        path = Path(scratch) / "config.toml"
+        path.write_text(f'input = "{source}"\noutput = "{out}"\n' + body)
+        subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
+        record = json.loads((out / "ccsd_density.json").read_text())
+        assert record["frozen_orbitals"] == frozen, record
+        for key in ("rhs", "x"):
+            shutil.copyfile(out / f"ccsd_density_{key}.npy", HERE / f"{stem}_{key}.npy")
+    return {
+        "frozen": frozen,
+        "binary": " ".join(BINARY) + " <config>",
+        "config": 'input = "<scratch>/in"\noutput = "<scratch>/out"\n'
+        + body.replace(f"{ROOT}/", ""),
+        "record": record,
+        "rhs": f"{stem}_rhs.npy",
+        "x": f"{stem}_x.npy",
+        "card": card(),
+        "backend": "CUDA",
+        "rev": revision(),
+        "profile": "release",
+        "date": datetime.date.today().isoformat(),
+    }
+
+
 def case(row: dict) -> dict:
     """The row's arrays written, and its entry."""
     if row["source"] == "run":
@@ -220,6 +284,8 @@ def case(row: dict) -> dict:
         provenance = json.loads((RUNS / "provenance.json").read_text())
         entry = written(row, run, xyz, sets)
         shutil.copyfile(xyz, HERE / f"{row['stem']}.xyz")
+        if "ccsd_density" in row:
+            entry["ccsd_density"] = ccsd_density(row, run, text)
         return {
             "name": row["name"],
             "source": f"steps/tests/data/runs/{row['name']}/",

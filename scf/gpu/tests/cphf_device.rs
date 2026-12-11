@@ -20,6 +20,12 @@
 //!   columns, and U against PySCF's U at its own converged orbitals
 //!   (`hessian_response_<m>_u.npy`), element by element, each orbital's
 //!   sign aligned to PySCF's (`hessian_response_<m>_c.npy`).
+//! - **The DF-CCSD gradient's Z-vector** (#3783), the water of fb-steps'
+//!   run directory `h2o_ccpvdz` with its 1s frozen (`tests/data/
+//!   h2o_ccpvdz.xyz`, its orbitals and the frozen-core chain's ℓ³ and x,
+//!   `orbitals_reference.py`'s `h2o_ccpvdz` row): ℓ's two-electron part
+//!   added by one J/K pass of the system, z solved from zero, and z's block
+//!   in the AO basis against `tests/data/ccsd_response.json` within 1e-8.
 //! - **The response part's four phases** (`fb_scf::hessian_response`, the
 //!   functions `fb-steps`' `hessian_response` calls), on the same two
 //!   molecules at the committed orbitals: a probe step lays out
@@ -82,7 +88,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -94,6 +100,8 @@ use fb_scf::{Cphf, OrbitalHessian, Product};
 
 /// The absolute tolerance on the column's residual norm.
 const TOL: f64 = 1e-10;
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// A bound on M's condition number on water (the module's bar).
 const KAPPA: f64 = 100.0;
 /// The sweeps allowed.
@@ -121,6 +129,10 @@ struct Shared {
     /// The right-hand sides, `k` columns of `n_vir n_occ`.
     b: Vec<f64>,
     k: usize,
+    /// A CCSD right-hand side's frozen orbitals and its frozen-active
+    /// block x (`n_frz × n_act`), whose two-electron part the probe adds
+    /// to `b` before the solve, where the case has one.
+    frozen: Option<(usize, Vec<f64>)>,
     /// The host's core Hamiltonian and overlap, `n × n` column-major.
     h: Vec<f64>,
     s: Vec<f64>,
@@ -319,6 +331,8 @@ struct Solved {
     g: DeviceBuf<f64>,
     b: DeviceBuf<f64>,
     x: DeviceBuf<f64>,
+    /// A CCSD right-hand side's frozen-active block and `G(D^x) C_occ`.
+    frozen: Option<(DeviceBuf<f64>, DeviceBuf<f64>)>,
     staging: Option<PinnedBuf<f64>>,
     /// The guard's `max |F C − S C ε|`.
     roothaan: f64,
@@ -400,6 +414,8 @@ impl Step<Run> for Probe {
             g: budget.device(0, n * n),
             b: budget.device(0, vo * k),
             x: budget.device(0, vo * k),
+            frozen: (s.frozen.as_ref())
+                .map(|(f, x)| (budget.device(0, x.len().max(*f)), budget.device(0, n * o))),
             staging: Some(budget.pinned(0, (n * n).max(vo * k))),
             roothaan: f64::NAN,
             residuals: vec![f64::NAN; k],
@@ -457,6 +473,44 @@ impl Step<Run> for Probe {
         let mut system = cphf.carve(scratch, gpu, &s.eps)?;
         let mut weights = vec![0.0; 2 * k * k];
         OrbitalHessian::weights(&mut weights, k);
+        if let (Some((f, x)), Some((x_dev, c_g))) = (&s.frozen, &mut out.frozen) {
+            // ℓ's two-electron part, `−2 C_virᵀ G(D^x) C_occ`, added to
+            // ℓ³: the left factor `C_frz x` against C_occ, one J/K pass of
+            // the system's, and two gemms, as the `ccsd_response` step
+            // runs them over `fb_cc::ccsd::relaxation`'s (no fb-cc edge).
+            let (f, act) = (*f, o - *f);
+            // In range: water's n² fits i32.
+            let (dn, d_o, d_v, d_f, d_a) = (n as i32, o as i32, v as i32, f as i32, act as i32);
+            staging[..x.len()].copy_from_slice(x);
+            staging = held.gpu(0).stream().upload(x_dev, staging)?.sync()?;
+            let gpu = held.gpu(0);
+            gpu.stream().zero(&mut system.left)?;
+            let c_f = part(&out.c, 0, n * f);
+            let mut left = part_mut(&mut system.left, n * f, n * act);
+            gpu.gemm(
+                OP_N, OP_N, dn, d_a, d_f, 1.0, &c_f, dn, &*x_dev, d_f, 0.0, &mut left, dn,
+            )?;
+            system.two_electron(held, (manager, &s.dims, &s.basis), (c_o, c_v, &weights), 1)?;
+            let gpu = held.gpu(0);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                dn,
+                d_o,
+                dn,
+                1.0,
+                &system.sums[0],
+                dn,
+                &c_o,
+                dn,
+                0.0,
+                c_g,
+                dn,
+            )?;
+            gpu.gemm(
+                OP_T, OP_N, d_v, d_o, dn, -2.0, &c_v, dn, &*c_g, dn, 1.0, &mut out.b, d_v,
+            )?;
+        }
         let passes = manager.passes();
         (out.sweeps, _) = system.solve(
             held,
@@ -530,6 +584,9 @@ struct Case {
     stem: String,
     nocc: usize,
     schwarz: f64,
+    /// A CCSD right-hand side's frozen orbitals, its x read from
+    /// `<stem>_fc<frozen>_ccsd_x.npy`.
+    frozen: Option<usize>,
     b: Box<dyn Fn(usize, usize) -> (Vec<f64>, usize)>,
 }
 
@@ -558,6 +615,10 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
     let c = read(&format!("{}_c.npy", case.stem), &[n, n], REGENERATE);
     let eps = read(&format!("{}_epsilon.npy", case.stem), &[n], REGENERATE);
     let (b, k) = (case.b)(n, m.atoms().len());
+    let frozen = case.frozen.map(|f| {
+        let name = format!("{}_fc{f}_ccsd_x.npy", case.stem);
+        (f, read(&name, &[f, case.nocc - f], REGENERATE))
+    });
     let mut metric_first = vec![0.0; metric_first_len(&aux)];
     metric_first_into(&aux, &mut metric_first);
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
@@ -575,6 +636,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
             schwarz: case.schwarz,
             b,
             k,
+            frozen,
             h,
             s,
             molecule: m,
@@ -607,6 +669,7 @@ fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
         nocc: 5,
         // `[eri]` at its defaults.
         schwarz: 1e-12,
+        frozen: None,
         b: Box::new(|n, _| (right_hand_side((n - 5) * 5), 1)),
     };
     let plan = solved(&case, "water");
@@ -669,6 +732,7 @@ fn against_pyscf(m: &'static str, nocc: usize) {
         nocc,
         // Unscreened, as the run directory's SCF.
         schwarz: 0.0,
+        frozen: None,
         b: Box::new(move |n, n_atom| {
             let shape = [(n - nocc) * nocc, 3 * n_atom];
             let b = read(&format!("hessian_response_{m}_b.npy"), &shape, RESPONSE);
@@ -725,6 +789,87 @@ fn waters_cphf_solutions_match_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_cphf_solutions_match_pyscf() {
     against_pyscf("h2co", 8);
+}
+
+/// The command that writes `ccsd_response.json` again.
+const CCSD_RESPONSE: &str = "OMP_NUM_THREADS=12 uv run --frozen --group tools python \
+     scf/gpu/tests/data/ccsd_response_reference.py";
+
+/// The CCSD z's bar against the dense relaxation, in the AO basis: the
+/// unrelaxed density's (`docs/ccsd_gradient.md`, "The bars").
+const CCSD_Z_BAR: f64 = 1e-8;
+
+/// The water of fb-steps' run directory `h2o_ccpvdz` in cc-pVDZ /
+/// cc-pVDZ-JKFIT, oxygen's 1s frozen: the DF-CCSD gradient's Z-vector,
+/// `M z = ℓ` one column from zero at the system's tolerance, 1e-10, over
+/// the committed orbitals (`orbitals_reference.py`'s `h2o_ccpvdz` row),
+/// ℓ the committed ℓ³ plus ℓ's two-electron part from the committed x
+/// (the row's `ccsd_density` arrays, the chain's own), and z's block in
+/// the AO basis, `C_vir z C_occᵀ + C_occ zᵀ C_virᵀ`, against
+/// `ccsd_response.json`'s, `ccsd_gradient_dense.py`'s equations by a dense
+/// solve, within 1e-8 in the largest element: ℓ is linear in `F^g`, which
+/// is in D and Γ3, the unrelaxed density's bar, and M is the SCF's
+/// well-conditioned orbital Hessian, the solve's 1e-10 under it. Moved
+/// from fb-steps' `ccsd_response_device` under its name there, z's part
+/// of it (W4, #3783); D_rel and W are fb-mp2's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_with_its_core_frozen_matches_the_dense_relaxation() {
+    let (nocc, frozen) = (5, 1);
+    let case = Case {
+        xyz: "tests/data/h2o_ccpvdz.xyz".into(),
+        stem: "h2o_ccpvdz".into(),
+        nocc,
+        // Unscreened, as the run directory's SCF.
+        schwarz: 0.0,
+        frozen: Some(frozen),
+        b: Box::new(move |n, _| {
+            let name = format!("h2o_ccpvdz_fc{frozen}_ccsd_rhs.npy");
+            (read(&name, &[n - nocc, nocc], REGENERATE), 1)
+        }),
+    };
+    let plan = solved(&case, "the CCSD water");
+    let out = plan.output(Probe);
+    let s = plan.bus().shared();
+    let (n, o) = (s.dims.n_ao, nocc);
+    let v = n - o;
+    let mut zz = vec![0.0; n * n];
+    for i in 0..o {
+        for a in 0..v {
+            zz[(o + a) * n + i] = out.u[a + v * i];
+            zz[i * n + o + a] = out.u[a + v * i];
+        }
+    }
+    // `C X Cᵀ`, row-major, X symmetric, C column-major.
+    let cx: Vec<f64> = (0..n * n)
+        .map(|at| {
+            let (mu, q) = (at / n, at % n);
+            (0..n).map(|r| s.c[mu + n * r] * zz[r * n + q]).sum()
+        })
+        .collect();
+    let found: Vec<f64> = (0..n * n)
+        .map(|at| {
+            let (mu, nu) = (at / n, at % n);
+            (0..n).map(|q| cx[mu * n + q] * s.c[nu + n * q]).sum()
+        })
+        .collect();
+    let text = std::fs::read_to_string(data("tests/data/ccsd_response.json"))
+        .unwrap_or_else(|e| panic!("{e}; write it again with {CCSD_RESPONSE}"));
+    let all: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let reference = (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2o_ccpvdz_fc")
+        .expect("the frozen-core water");
+    assert_eq!(reference["frozen"].as_u64(), Some(frozen as u64));
+    let want: Vec<f64> = (reference["z"].as_array().unwrap().iter())
+        .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect();
+    let miss = max_abs_difference(&found, &want);
+    println!(
+        "the CCSD water: {} sweeps, true |M z - l| {:.1e}; max |dz_AO| {miss:.1e} from the dense \
+         relaxation",
+        out.sweeps, out.residuals[0]
+    );
+    assert!(miss <= CCSD_Z_BAR, "z {miss:e}");
 }
 
 /// What the response part's probe left on the host: the heap's stacks
@@ -979,6 +1124,7 @@ fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run>
         nocc,
         // Unscreened, as the run directory's SCF.
         schwarz: 0.0,
+        frozen: None,
         b: Box::new(|_, _| (Vec::new(), 1)),
     };
     let mut dag = Dag::new();
