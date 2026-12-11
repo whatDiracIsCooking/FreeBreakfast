@@ -130,6 +130,63 @@ def test_one_chain_run_a_target_fits(tmp_path: Path) -> None:
     assert (f.over, f.klass, f.issue) == (False, "fits", None)
 
 
+_FACILITIES = """
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_amplitudes_round_trip_with_no_iteration() {
+    let run = common::converged(config_of(""));
+    let _ = run.plan.output(Mp2Step);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_turn_reports_its_stages() {
+    let mut config = config_of("");
+    config.sync_stages = true;
+    let run = common::converged(config);
+    let _ = run.plan.output(Mp2Step);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_gpus_turn_waits_only_in_its_rings() {
+    let run = common::converged(config_of(""));
+    let _ = run.plan.output(Mp2Step);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_device_cap_is_the_free_memory() {
+    let bus = MainBus::setup(config_of(""), Backing::Real).unwrap();
+    let cap = &bus.ledger().caps().device[0];
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_response_past_the_cap_builds_its_terms() {
+    let run = common::converged(config_of(""));
+    let _ = run.plan.output(Mp2Step);
+}
+"""
+
+
+def test_the_wrappers_facilities_are_no_second_chain_run(tmp_path: Path) -> None:
+    # #3777: a hand-rolled round trip, a stage report, a host-wait count and
+    # a device or host cap are the wrapper's, as doc_check's step_tests.rs
+    # reads them; a second real chain run beside them still converts.
+    one = _DEVICE.split("#[test]\n#[ignore", 2)
+    src = one[0] + "#[test]\n#[ignore" + one[1] + _FACILITIES
+    f = _classified(tmp_path, {"mp2_device": src})["mp2_device"]
+    kinds = [c.kind for c in f.cases]
+    assert kinds == ["chain"] + ["wrapper"] * 5, kinds
+    assert (f.over, f.klass) == (False, "fits")
+    f = _classified(tmp_path / "again", {"mp2_device": _DEVICE + _FACILITIES})[
+        "mp2_device"
+    ]
+    assert f.chains == {"mp2": 2}
+    assert f.klass == "converts"
+
+
 def test_a_direct_call_moves_and_a_budget_read_is_none(tmp_path: Path) -> None:
     f = _classified(tmp_path, {"eom_right_device": _DIRECT})["eom_right_device"]
     assert f.cases[0].direct == ["fb_cc::RightPhase::new"]
