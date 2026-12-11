@@ -1556,11 +1556,6 @@ item's case its first name after the crate, which `fb-doc-check`'s
   substitution on the host, most of its time the library's first load of
   each gemm; `cholesky_matches_a_host_factor`, whose panels are the right,
   transposed case, is its family's representative.
-- `fb-steps`' `benzenes_x_matches_the_hosts_inverse_square_root_of_s`,
-  the orthogonalizer's X for benzene in cc-pVDZ against the host's
-  S^(-1/2), most of its time the solver library's first load in a fresh
-  plan; `waters_x_matches_the_hosts_inverse_square_root_of_s` is its
-  family's representative.
 - `fb-steps`' `gly10s_host_steps_pass_the_allocation_record`, the four
   host steps of gly10 in cc-pVDZ / cc-pVDZ-JKFIT (734 AOs, 3606 aux
   functions) under the allocation record, most of its time the metric's

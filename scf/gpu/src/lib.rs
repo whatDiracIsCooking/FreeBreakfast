@@ -25,7 +25,8 @@
 //! localization's library, and from `fb-integrals`', which does not reach
 //! DIIS's. Its modules are the loop's pieces: the driver (the loop and its
 //! turn's host decisions), the turn on gpu0, the open shell's equations,
-//! the Roothaan step, the DIIS wiring and the layout.
+//! the Roothaan step, the DIIS wiring and the layout; and the X the loop
+//! reads, S^(-1/2), the `orthogonalizer` step's body ([`Orthogonalizer`]).
 //!
 //! One iteration, a plain loop inside [`Loop::run`]: J and K of the carried D by
 //! the manager, `F = H + J - K/2`, `E = tr(D (H + F))/2`, the residual
@@ -264,6 +265,7 @@ pub mod hessian_response;
 mod layout;
 mod open;
 mod orbital_hessian;
+mod orthogonalizer;
 mod roothaan;
 mod turn;
 
@@ -279,6 +281,7 @@ pub use gaps::{external_gaps, gaps, open_gaps};
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::OrbitalHessian;
+pub use orthogonalizer::{EIGENVALUE_FLOOR, Orthogonalizer};
 pub use roothaan::closed_density;
 
 /// The GPU the loop runs on, but for its J/K passes: the privileged one.
