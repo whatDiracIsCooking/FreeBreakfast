@@ -469,11 +469,11 @@ from `timing.json` and its share of execute mode's 28.09 s and
 plan's, from `budget.txt`: a step's `Output` on the host and its scratch
 on the device. The lambda passes, the transforms and pass two are tenants
 of the ERI buffer, `eri`'s, which also holds the resident rows of B.
-`steps/tests/mp2_gradient_scopes_device.rs` holds the scopes' rows.
+`steps/tests/device/mp2_gradient_scopes_device.rs` holds the scopes' rows.
 The table predates the stages of `fb-mp2`'s pair and density phases
 (`rows`, `pairs` and `energies`; `rows`, `pairs`, `amplitudes`, `gamma`,
 `densities` and `download`), which now split `mp2`'s and `mp2_density`'s
-rows by GPU (#2667); `steps/tests/mp2_phase_scopes_device.rs` holds them.
+rows by GPU (#2667); `steps/tests/device/mp2_phase_scopes_device.rs` holds them.
 
 **gly10's row predates the order of `mp2` and `mp2_density`.** When it
 was made nothing ordered the two steps, so their scratch, 1.98 GiB and
@@ -647,5 +647,5 @@ the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 | Λ, a three-index density against AO B | `fb-integrals`, `integrals/gpu/src/df_eri/`, beside `transform.rs` | #2594 |
 | Pass two over a store of k columns and Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2595 |
 | The fit over a caller's store and `W[A, B]` | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2596 |
-| The five steps, the config, the example | `fb-steps`, `steps/src/steps/mp2/gradient/`, one step to a file (`density.rs`'s `Mp2DensityStep`, `lagrangian.rs`'s `Mp2LagrangianStep`, `response.rs`'s `Mp2ResponseStep`, `df.rs`'s `Mp2DfGradientStep`, `sum.rs`'s `Mp2GradientStep`) and their shared helpers in `mod.rs`, `bus.rs` (`Calculation::Mp2Gradient`), `lib.rs` (`plan`), each step's `demands` of `eri`; `examples/mp2_gradient.toml`; the cases `steps/tests/mp2_gradient_device.rs` and `mp2_gradient_steps_host.rs` | #2597, #2598, #2599 |
+| The five steps, the config, the example | `fb-steps`, `steps/src/steps/mp2/gradient/`, one step to a file (`density.rs`'s `Mp2DensityStep`, `lagrangian.rs`'s `Mp2LagrangianStep`, `response.rs`'s `Mp2ResponseStep`, `df.rs`'s `Mp2DfGradientStep`, `sum.rs`'s `Mp2GradientStep`) and their shared helpers in `mod.rs`, `bus.rs` (`Calculation::Mp2Gradient`), `lib.rs` (`plan`), each step's `demands` of `eri`; `examples/mp2_gradient.toml`; the cases `steps/tests/device/mp2_gradient_device.rs` and `mp2_gradient_steps_host.rs` | #2597, #2598, #2599 |
 | The timings | this page, "What a run measured" | #2600 |

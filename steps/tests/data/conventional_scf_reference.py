@@ -1,4 +1,4 @@
-"""The conventional mode's SCF references of `tests/conventional_device.rs`:
+"""The conventional mode's SCF references of `tests/device/conventional_device.rs`:
 PySCF's exact (non-DF) RHF of water and ROHF of the water cation's doublet,
 cc-pVDZ, in `conventional_scf.json`, keyed as `df_rohf.json` (with no
 `aux_basis`: the mode has no fitting set). Water is the workspace's

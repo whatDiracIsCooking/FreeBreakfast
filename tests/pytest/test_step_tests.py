@@ -197,6 +197,36 @@ def test_the_seconds_are_fb_steps_binaries_from_the_log(tmp_path: Path) -> None:
     assert "| fb-steps alone | (needs cargo) | 14 | 1 | 12 |" in text
 
 
+def test_a_binarys_modules_are_its_former_files(tmp_path: Path) -> None:
+    tests = _tree(tmp_path, {"chain_vram": _DEVICE})
+    (tests / "device").mkdir()
+    (tests / "device" / "main.rs").write_text("mod mp2_device;\n")
+    (tests / "device" / "mp2_device.rs").write_text(_DEVICE)
+    files = {f.stem: f for f in step_tests.classify(tests)}
+    assert set(files) == {"chain_vram", "mp2_device"}
+    assert files["mp2_device"].chains == {"mp2": 2}
+
+
+_FOLDED = """\
+     Running unittests src/lib.rs (target/cuda/debug/deps/fb_steps-89ab)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; finished in 0.00s
+     Running tests/device/main.rs (target/cuda/debug/deps/device-0011)
+test mp2_device::waters_energy ... ok <2.500s>
+test mp2_device::ammonias_energy ... ok <1.000s>
+test eri_device::b ... ok <0.250s>
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; finished in 3.80s
+"""
+
+
+def test_a_folded_binarys_files_take_their_cases_seconds(tmp_path: Path) -> None:
+    log = tmp_path / "nightly.log"
+    log.write_text(_FOLDED)
+    per, _ = step_tests.gate_seconds(log)
+    assert per["device"] == 3.8
+    assert per["mp2_device"] == 3.5
+    assert per["eri_device"] == 0.25
+
+
 def test_an_unreadable_tree_or_log_exits_2(tmp_path: Path) -> None:
     assert step_tests.main(["--tests", str(tmp_path / "none")]) == 2
     tests = _tree(tmp_path, {})
@@ -209,5 +239,7 @@ def test_the_checkouts_tree_classifies_every_file_in_seconds() -> None:
     start = time.monotonic()
     files = step_tests.classify(tests)
     assert time.monotonic() - start < 10
-    assert {f.stem for f in files} == {p.stem for p in tests.glob("*.rs")}
+    folded = {p.stem for p in tests.glob("*/*.rs") if (p.parent / "main.rs").is_file()}
+    want = {p.stem for p in tests.glob("*.rs")} | folded - {"main"}
+    assert {f.stem for f in files} == want
     assert all(f.klass in ("fits", "moves", "converts", "stays") for f in files)

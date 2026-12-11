@@ -358,7 +358,7 @@ The references, by case (`mcscf/gpu/tests/data/README.md`):
 
 | Case | Reference | Held by |
 |---|---|---|
-| The water cation's doublet, cc-pVDZ CAS(5,4), state-specific | `nevpt2/h2o_cation_ccpvdz_cas54` | the layer's tests (#3285); `mcscf/gpu/tests/nevpt2_open_shell_device.rs`, SC and PC from `scf.json`'s DF-ROHF; `steps/tests/nevpt2_device.rs`, PC from the config, the step's chain run |
+| The water cation's doublet, cc-pVDZ CAS(5,4), state-specific | `nevpt2/h2o_cation_ccpvdz_cas54` | the layer's tests (#3285); `mcscf/gpu/tests/nevpt2_open_shell_device.rs`, SC and PC from `scf.json`'s DF-ROHF; `steps/tests/device/nevpt2_device.rs`, PC from the config, the step's chain run |
 | Methylene's triplet, cc-pVDZ CAS(6,5), state-specific | `nevpt2/ch2_triplet_ccpvdz_cas65` | the layer's tests; `nevpt2_open_shell_device.rs`, SC and PC |
 | The skew water cation's SA-3 doublets, STO-3G | `qd_nevpt2/h2o_skew_cation_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD energies and states |
 | Methylene's SA-3 triplets, STO-3G | `qd_nevpt2/ch2_triplet_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD |

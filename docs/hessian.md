@@ -19,7 +19,7 @@ as [`gradient.md`](gradient.md) does.
 | How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `ssd2eri3` is built this way ("The kernels"), and the translational sum rule stays a check of it. The uncontracted first derivative `ssxeri3` is not: it writes the two orbital centres' derivatives, and its callers form the aux centre's from them ("What the gradient's rules become") |
 | How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One pass over B then serves a whole batch of coordinates, where a pass per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
 | Prototype first, or land directly | Landed directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives had their own prototype already |
-| Where the finite-difference reference lives | In a device test, `steps/tests/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
+| Where the finite-difference reference lives | In a device test, `steps/tests/device/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
 | Scope | The Hessian, its harmonic frequencies and their IR intensities, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities are the dipole's derivative along each normal mode, and the dipole derivative follows from the same U and the dipole integrals' derivative, on the host (#2183) |
 
 The first row differs from what was proposed before this page was
@@ -182,7 +182,7 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
   `ssxeri3`'s, in the cross terms' walk and the derivative J/K's, skip the
   shell pairs B's build dropped, the records' screen formed again at
   `[eri] schwarz_threshold`; a dropped pair's slots of X are zero.
-  `steps/tests/hessian_device.rs` holds the Hessian at the default screen
+  `steps/tests/device/hessian_device.rs` holds the Hessian at the default screen
   against the unscreened one, on the stretched water dimer whose default
   screen drops 8 shell pairs ("The bars").
 
@@ -1610,17 +1610,17 @@ fit but exchange, whose term is thirty times smaller.
 | `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `integrals/gpu/tests/jk_many_device.rs` |
 | `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/three_center_hessian.rs` and `three_center_derivative.rs` |
 | The lockstep PCG, carved once a run and solving batch after batch | `fb-recipes`, `fb_recipes::pcg`, beside `davidson` and `diis` (#2148, #2873) |
-| `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/one_electron_hessian_device.rs` |
-| The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/hessian_store.rs`, `steps/tests/steps_host.rs` and `steps/tests/hessian_shell_device.rs` |
+| `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/device/one_electron_hessian_device.rs` |
+| The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/hessian_store.rs`, `steps/tests/host/steps_host.rs` and `steps/tests/device/hessian_shell_device.rs` |
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
-| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its cases `steps/tests/hessian_response_device.rs` |
+| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its cases `steps/tests/device/hessian_response_device.rs` |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
-| `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |
-| The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/hessian_device.rs` (#2160) |
-| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian/sum.rs`, and `fb-recipes`' `harmonic.rs`, its cases in `steps/tests/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
-| The quadrupole's and the octupole's derivatives, `[scf.response] moment_derivatives` | `fb-steps`, `hessian/sum.rs` and `bus.rs`, its case in `steps/tests/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
+| `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/device/hessian_device.rs` and `steps/tests/device/examples.rs` |
+| The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/device/hessian_device.rs` (#2160) |
+| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian/sum.rs`, and `fb-recipes`' `harmonic.rs`, its cases in `steps/tests/device/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
+| The quadrupole's and the octupole's derivatives, `[scf.response] moment_derivatives` | `fb-steps`, `hessian/sum.rs` and `bus.rs`, its case in `steps/tests/device/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole
 Hessians and stays, as `one_electron_gradients` did.
@@ -1808,7 +1808,7 @@ above ran before #2428, at about 5.5 s a batch; a batch now launches only
 its own cells, but still costs about a walk's launches (below). The
 run's `info` line names the batch and the `[eri] mem_per_gpu` that
 widens it: 9,326,233,488 bytes hold all 73 atoms in one batch, and a
-byte under them does not (`steps/tests/hessian_host.rs`).
+byte under them does not (`steps/tests/host/hessian_host.rs`).
 
 Since #2428 a batch builds only the cells it reads ("The passes", item
 3): summed over the batches, each shell pair's cells twice and each aux

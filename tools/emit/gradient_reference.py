@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write the reference data the DF-RHF gradient's device cases read,
-steps/tests/data/gradient.json (`steps/tests/gradient_device.rs`).
+steps/tests/data/gradient.json (`steps/tests/device/gradient_device.rs`).
 
 Everything runs over this tree's own basis files, `data/basis/*.json` for the
 orbitals and `data/aux_basis/*.json` for the fitting sets, handed to PySCF as
