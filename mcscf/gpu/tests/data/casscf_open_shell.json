@@ -1,0 +1,280 @@
+{
+  "description": "Open-shell DF-CASSCF state averages over casscf_df.json's ROHF cases' molecules, spaces and set, from scf.json's DF-ROHF orbitals: PySCF's state_average_ with fix_spin_ at S(S+1), mc1step and mc2step polished to |g| under 1e-10 and agreeing at 1e-9, only roots of spin S kept; a case with beta under dynamic weights, w_r = sech^2(beta (E_r - E_0)) / sum_s sech^2(beta (E_s - E_0)), by an outer loop over fixed-weight solves until no weight moves by 1e-10, its weights the last solve's. 'other_spin_below' counts the sector's roots of another spin under the last kept root at the solution. Hartree; coordinates in bohr",
+  "provenance": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_reference.py --open-shell",
+  "cases": [
+    {
+      "basis": "cc-pvdz",
+      "charge": 0,
+      "multiplicity": 2,
+      "atoms": [
+        {
+          "symbol": "N",
+          "z": 7,
+          "coord": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.0,
+            1.514,
+            -1.205
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.0,
+            -1.514,
+            -1.205
+          ]
+        }
+      ],
+      "aux_basis": {
+        "name": "cc-pVDZ-JKFIT",
+        "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+        "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+        "naux": 116
+      },
+      "name": "nh2_ccpvdz_rohf_sa2",
+      "from": "nh2_ccpvdz_rohf",
+      "scf_row": "nh2_ccpvdz",
+      "ncore": 2,
+      "ncas": 5,
+      "nelec": [
+        3,
+        2
+      ],
+      "weights": [
+        0.5,
+        0.5
+      ],
+      "casscf": {
+        "energy": -55.552503706631775,
+        "energies": [
+          -55.5885791329721,
+          -55.51642828029145
+        ],
+        "spin_squares": [
+          0.7499999999999994,
+          0.7499999999999989
+        ],
+        "gradient_norm": 4.014817760878258e-14,
+        "next_root_of_the_spin": -55.191580389377776,
+        "other_spin_below": 0,
+        "least_curvature": 0.0008654945309928591
+      }
+    },
+    {
+      "basis": "cc-pvdz",
+      "charge": 0,
+      "multiplicity": 2,
+      "atoms": [
+        {
+          "symbol": "N",
+          "z": 7,
+          "coord": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.0,
+            1.514,
+            -1.205
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.0,
+            -1.514,
+            -1.205
+          ]
+        }
+      ],
+      "aux_basis": {
+        "name": "cc-pVDZ-JKFIT",
+        "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+        "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+        "naux": 116
+      },
+      "name": "nh2_ccpvdz_rohf_sa2_weighted",
+      "from": "nh2_ccpvdz_rohf",
+      "scf_row": "nh2_ccpvdz",
+      "ncore": 2,
+      "ncas": 5,
+      "nelec": [
+        3,
+        2
+      ],
+      "weights": [
+        0.7,
+        0.3
+      ],
+      "casscf": {
+        "energy": -55.57123601237832,
+        "energies": [
+          -55.60117106576868,
+          -55.50138755446749
+        ],
+        "spin_squares": [
+          0.7500000000000007,
+          0.7500000000000023
+        ],
+        "gradient_norm": 3.069873920290852e-13,
+        "next_root_of_the_spin": -55.21632045677126,
+        "other_spin_below": 0,
+        "least_curvature": 0.007668161017017569
+      }
+    },
+    {
+      "basis": "cc-pvdz",
+      "charge": 0,
+      "multiplicity": 3,
+      "atoms": [
+        {
+          "symbol": "C",
+          "z": 6,
+          "coord": [
+            0.13,
+            -0.21,
+            0.17
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            -1.4343,
+            1.0313,
+            0.5717
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.9901,
+            -0.8926,
+            -1.5457
+          ]
+        }
+      ],
+      "aux_basis": {
+        "name": "cc-pVDZ-JKFIT",
+        "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+        "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+        "naux": 116
+      },
+      "name": "ch2_ccpvdz_rohf_sa2",
+      "from": "ch2_ccpvdz_rohf",
+      "scf_row": "ch2_ccpvdz",
+      "ncore": 2,
+      "ncas": 4,
+      "nelec": [
+        3,
+        1
+      ],
+      "weights": [
+        0.5,
+        0.5
+      ],
+      "casscf": {
+        "energy": -38.78755705552034,
+        "energies": [
+          -38.922800691716745,
+          -38.65231341932393
+        ],
+        "spin_squares": [
+          1.9999999999999984,
+          2.0000000000000027
+        ],
+        "gradient_norm": 5.110797490254654e-14,
+        "next_root_of_the_spin": -38.601236643250076,
+        "other_spin_below": 0,
+        "least_curvature": 0.009666565203296
+      }
+    },
+    {
+      "basis": "cc-pvdz",
+      "charge": 0,
+      "multiplicity": 3,
+      "atoms": [
+        {
+          "symbol": "C",
+          "z": 6,
+          "coord": [
+            0.13,
+            -0.21,
+            0.17
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            -1.4343,
+            1.0313,
+            0.5717
+          ]
+        },
+        {
+          "symbol": "H",
+          "z": 1,
+          "coord": [
+            0.9901,
+            -0.8926,
+            -1.5457
+          ]
+        }
+      ],
+      "aux_basis": {
+        "name": "cc-pVDZ-JKFIT",
+        "file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+        "sha256": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+        "naux": 116
+      },
+      "name": "ch2_ccpvdz_rohf_sa2_dw",
+      "from": "ch2_ccpvdz_rohf",
+      "scf_row": "ch2_ccpvdz",
+      "ncore": 2,
+      "ncas": 4,
+      "nelec": [
+        3,
+        1
+      ],
+      "weights": [
+        0.6499472073359485,
+        0.35005279266405165
+      ],
+      "casscf": {
+        "energy": -38.82851861457386,
+        "energies": [
+          -38.92510579754524,
+          -38.64918403661222
+        ],
+        "spin_squares": [
+          1.9999999999999993,
+          1.9999999999999996
+        ],
+        "gradient_norm": 5.91847610130045e-14,
+        "next_root_of_the_spin": -38.59844329937523,
+        "other_spin_below": 0,
+        "least_curvature": 0.006844764838502752
+      },
+      "beta": 3.0,
+      "outer_iterations": 8
+    }
+  ]
+}

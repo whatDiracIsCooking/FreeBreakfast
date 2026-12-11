@@ -17,9 +17,14 @@
 //!   1e-8**, the loop's convergence condition's own bound.
 //! - **The weighted energy the weights' sum of the roots'** at 1e-10.
 //!
+//! And CH₂'s triplet CAS(4,4) over two core orbitals at β = 3 Eh⁻¹, from
+//! the tree's DF-ROHF (`scf.json`'s row), against `casscf_open_shell.json`
+//! (`tools/emit/casscf_reference.py --open-shell`, the same outer loop), at
+//! the same bars, each root's ⟨S²⟩ at S(S+1) within the CI's 1e-6 (#3288).
+//!
 //! The macro iterations, the products and the passes are printed beside
-//! the fixed-weight case's at equal weights, not gated. Both cases are
-//! slow ones, which return at once under `FREE_BREAKFAST_FAST_TESTS`
+//! the fixed-weight case's at equal weights, not gated. The H₂CO case is
+//! a slow one, which returns at once under `FREE_BREAKFAST_FAST_TESTS`
 //! (`docs/testing.md`, "Slow cases").
 
 #![allow(
@@ -64,9 +69,13 @@ const SUM_BAR: f64 = 1e-10;
 const CONV_TOL_GRAD: f64 = 1e-9;
 /// The ring of the manager's passes.
 const RING: usize = 2;
-/// The case, its two roots.
+/// The H₂CO case, and every case's roots.
 const CASE: &str = "h2co_ccpvdz_sa2";
 const ROOTS: usize = 2;
+/// The open-shell case (#3288): CH₂'s triplet CAS(4,4), two roots.
+const OPEN_SHELL: &str = "ch2_ccpvdz_rohf_sa2_dw";
+/// ⟨S²⟩ against S(S+1): the CI's own slack.
+const SPIN_BAR: f64 = 1e-6;
 
 /// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
 /// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
@@ -99,12 +108,20 @@ struct Case {
     electrons: (usize, usize),
 }
 
-fn case() -> Case {
-    let fixture = json("casscf_df.json");
-    let entry = (fixture["cases"].as_array().expect("cases").iter())
-        .find(|c| c["name"] == CASE)
+/// The case `name`: `casscf_df.json`'s H₂CO from its `casscf_start.json`
+/// start, or an open-shell one of `casscf_open_shell.json` from the
+/// tree's DF-ROHF, its `scf.json` row.
+fn case(name: &str) -> Case {
+    let find = |file: &str| {
+        (json(file)["cases"].as_array().expect("cases").iter())
+            .find(|c| c["name"] == name)
+            .cloned()
+    };
+    let open_shell = find("casscf_open_shell.json");
+    let entry = &open_shell
+        .clone()
+        .or_else(|| find("casscf_df.json"))
         .expect("the case");
-    let start = &json("casscf_start.json")["cases"][CASE];
     assert_eq!(entry["aux_basis"]["name"], "cc-pVDZ-JKFIT");
     let atoms = (entry["atoms"].as_array().expect("atoms").iter())
         .map(|a| {
@@ -119,18 +136,31 @@ fn case() -> Case {
             }
         })
         .collect();
-    let size = |key: &str| start[key].as_u64().expect("a size") as usize;
-    let nelec = floats(&start["nelec"]);
+    let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
+    let (start, n_mo, nelec) = match open_shell {
+        Some(_) => {
+            let row = entry["scf_row"].as_str().expect("a row");
+            let start = json("scf.json")["rows"][row].clone();
+            let n_mo = size(&start, "nao");
+            (start, n_mo, floats(&entry["nelec"]))
+        }
+        None => {
+            let start = json("casscf_start.json")["cases"][name].clone();
+            let (n_mo, nelec) = (size(&start, "nmo"), floats(&start["nelec"]));
+            (start, n_mo, nelec)
+        }
+    };
     let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
         .expect("the orbitals")
         .data;
+    let integer = |key: &str| entry[key].as_i64().unwrap_or(0) as i32;
     Case {
-        molecule: Molecule::new(atoms, 0, 1),
+        molecule: Molecule::new(atoms, integer("charge"), integer("multiplicity").max(1)),
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         c,
-        n_mo: size("nmo"),
-        n_core: size("ncore"),
-        n_act: size("ncas"),
+        n_mo,
+        n_core: size(entry, "ncore"),
+        n_act: size(entry, "ncas"),
         electrons: (nelec[0] as usize, nelec[1] as usize),
     }
 }
@@ -432,10 +462,11 @@ impl Step<Run> for SolveS {
     }
 }
 
-/// The plan of the case on gpu0 at `dynamic` weights, budgeted and run.
-fn run(weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run> {
+/// The plan of the case `name` on gpu0 at `dynamic` weights, budgeted and
+/// run.
+fn run(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
-    let case = case();
+    let case = case(name);
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&case.molecule).unwrap();
     let basis = place(fb_io::basis::resolve_basis(&case.basis).unwrap());
@@ -508,9 +539,10 @@ fn run(weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run> {
     plan
 }
 
-/// The solve at `dynamic` weights, its record printed as the table's row.
-fn solved(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Solution {
-    let plan = run(weights, dynamic);
+/// The solve of `case` at `dynamic` weights, its record printed as the
+/// table's row under `name`.
+fn solved(case: &str, name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Solution {
+    let plan = run(case, weights, dynamic);
     let out = plan.output(SolveS);
     let sol = out.solution.clone().expect("the solution");
     let products: usize = sol.iterations.iter().map(|i| i.hessian_products).sum();
@@ -548,6 +580,37 @@ fn solved(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Solut
     sol
 }
 
+/// A dynamically weighted solve against its reference's `energies` and
+/// `weights`, and its weights against the function of its own energies.
+fn check(
+    name: &str,
+    sol: &Solution,
+    dynamic: DynamicWeights,
+    (energies, weights): (&[f64], &[f64]),
+) {
+    for (root, (e, want)) in sol.roots.energies.iter().zip(energies).enumerate() {
+        let off = (e - want).abs();
+        println!("{name} root {root}: E {e:.12} against {want:.12}, off {off:.2e}");
+        assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
+    }
+    let function = dynamic.weights(&sol.roots.energies);
+    for (root, ((w, want), f)) in sol.weights.iter().zip(weights).zip(&function).enumerate() {
+        let (off, from) = ((w - want).abs(), (w - f).abs());
+        println!(
+            "{name} root {root}: w {w:.12} against {want:.12}, off {off:.2e}; the function's \
+             off {from:.2e}"
+        );
+        assert!(
+            off <= WEIGHTS_BAR,
+            "{name} root {root}'s weight is off by {off:e}"
+        );
+        assert!(
+            from <= FUNCTION_BAR,
+            "{name} root {root}'s weight is off its energies' by {from:e}"
+        );
+    }
+}
+
 /// Both βs against the reference (the module's list), beside the
 /// fixed-weight case at equal weights, printed. Slow: H₂CO in cc-pVDZ,
 /// three solves.
@@ -558,35 +621,49 @@ fn h2co_dynamic_weights_reach_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    solved("fixed [0.5, 0.5]", &[], None);
+    solved(CASE, "fixed [0.5, 0.5]", &[], None);
     let reference = json("dw_casscf.json");
     assert_eq!(reference["case"], CASE);
     for entry in reference["cases"].as_array().expect("cases") {
         let beta = entry["beta"].as_f64().expect("beta");
         let name = format!("beta {beta}");
         let dynamic = DynamicWeights::new(beta).unwrap();
-        let sol = solved(&name, &[], Some(dynamic));
+        let sol = solved(CASE, &name, &[], Some(dynamic));
         let (energies, weights) = (floats(&entry["energies"]), floats(&entry["weights"]));
-        for (root, (e, want)) in sol.roots.energies.iter().zip(&energies).enumerate() {
-            let off = (e - want).abs();
-            println!("{name} root {root}: E {e:.12} against {want:.12}, off {off:.2e}");
-            assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
-        }
-        let function = dynamic.weights(&sol.roots.energies);
-        for (root, ((w, want), f)) in sol.weights.iter().zip(&weights).zip(&function).enumerate() {
-            let (off, from) = ((w - want).abs(), (w - f).abs());
-            println!(
-                "{name} root {root}: w {w:.12} against {want:.12}, off {off:.2e}; the function's \
-                 off {from:.2e}"
-            );
-            assert!(
-                off <= WEIGHTS_BAR,
-                "{name} root {root}'s weight is off by {off:e}"
-            );
-            assert!(
-                from <= FUNCTION_BAR,
-                "{name} root {root}'s weight is off its energies' by {from:e}"
-            );
-        }
+        check(&name, &sol, dynamic, (&energies, &weights));
+    }
+}
+
+/// The open-shell case of `casscf_open_shell.json` (#3288): CH₂'s triplet
+/// CAS(4,4) over two core orbitals, cc-pVDZ, from the tree's DF-ROHF, two
+/// triplets at its β (3 Eh⁻¹), against PySCF's fixed-weight state average
+/// at the converged weights (the module's list), and each root's ⟨S²⟩ at
+/// S(S+1) within the CI's 1e-6. A fast case: one solve, under half a
+/// second on an RTX A6000.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_open_shell_triplet_under_dynamic_weights_reaches_the_reference() {
+    let reference = json("casscf_open_shell.json");
+    let entry = (reference["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == OPEN_SHELL)
+        .expect("the case");
+    let beta = entry["beta"].as_f64().expect("beta");
+    let dynamic = DynamicWeights::new(beta).unwrap();
+    let sol = solved(OPEN_SHELL, OPEN_SHELL, &[], Some(dynamic));
+    let energies = floats(&entry["casscf"]["energies"]);
+    check(
+        OPEN_SHELL,
+        &sol,
+        dynamic,
+        (&energies, &floats(&entry["weights"])),
+    );
+    let two_s = (entry["multiplicity"].as_i64().expect("a multiplicity") - 1) as f64;
+    let target = 0.25 * two_s * (two_s + 2.0);
+    for (root, s2) in sol.roots.spin_squares.iter().enumerate() {
+        println!("{OPEN_SHELL} root {root}: <S^2> {s2:.12}");
+        assert!(
+            (s2 - target).abs() <= SPIN_BAR,
+            "{OPEN_SHELL} root {root}: <S^2> {s2}"
+        );
     }
 }
