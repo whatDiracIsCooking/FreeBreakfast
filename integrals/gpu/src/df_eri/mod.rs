@@ -167,6 +167,7 @@ mod orbital_hessian;
 #[cfg(test)]
 mod orbital_hessian_tests;
 mod pass;
+mod rhf_hessian;
 mod rotation;
 mod slab;
 mod split;
