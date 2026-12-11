@@ -27,6 +27,12 @@ loop and the gradient come in the milestone's later issues.
 - `src/tasks.rs`: a tile's tasks for each class pair and pass, in the
   layout `conventional_eri_pass` takes, and `Task::targets`, the host's
   model of where each task's elements go.
+- `kernels/`: layout A's scatter kernel `xsxeri<la, lb, lc, ld>`
+  (FelizJueves#811), one explicit specialization per class, for the 55
+  classes of `sxeri` through (ff|ff). `xsxeri.h` holds the template and
+  its table, and `xsxeri_threads.h` the threads per task. `kernels/emit.py`
+  writes them all from `deps/FelizJueves` (#3203); rerun it after a bump.
+  Nothing builds them yet.
 
 ## Tasks and where their elements go
 
