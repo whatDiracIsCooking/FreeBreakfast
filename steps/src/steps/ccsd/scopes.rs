@@ -11,7 +11,7 @@
 //! Each but `update`, whose last stage reads, is a stage ended over the
 //! streams it ran on, so under `sync_stages` its row is the device's
 //! time. [`timed`] is the binary's line of them, and
-//! `steps/tests/ccsd_scopes_device.rs` keeps the rows.
+//! `steps/tests/device/ccsd_scopes_device.rs` keeps the rows.
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::ForkStream;

@@ -2,7 +2,7 @@
 //! `fb-cc`'s `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its
 //! B the tree's fitted tensor in the JSON's orbitals, `fb-cc`'s committed
 //! MO store (its EOM tests' fixture, `cc/gpu/tests/common/mod.rs`, shared
-//! by a `#[path]` module; `tests/eom_mo_store_device.rs` its guard), at
+//! by a `#[path]` module; `tests/device/eom_mo_store_device.rs` its guard), at
 //! the JSON's t1 and t2 and the script's probe pair: on one logical GPU
 //! at an unbounded grant, and on two of one card at a sigma's least, every
 //! phase streamed and dealt by task. Each run is a bus of its own, two
@@ -17,7 +17,7 @@
 //!
 //! **Against the script, 1e-10 relative**, the reference's own input
 //! error: the script's B is PySCF's, which the tree's B meets to 1e-10 of
-//! B's largest element (`steps/tests/chain_device.rs`,
+//! B's largest element (`steps/tests/device/chain_device.rs`,
 //! `waters_b_matches_pyscf`), and every term is at most bilinear in B̃ and
 //! B̃ˣ, each linear in B. σ1 in full, on the 2-norm of the difference; σ2
 //! on its summary, as `eom::misses` reads it.
@@ -52,7 +52,7 @@ use crate::steps::ccsd::cut;
 use crate::steps::ccsd::turn::Context;
 
 /// `fb-cc`'s EOM-CCSD fixture. Its `cfg` repeats the file's own, which
-/// the steps' executor scan (`steps/tests/chain_host.rs`) reads in this
+/// the steps' executor scan (`steps/tests/host/chain_host.rs`) reads in this
 /// outer form alone.
 #[cfg(test)]
 #[path = "../../../../../cc/gpu/tests/common/mod.rs"]

@@ -1,4 +1,4 @@
-"""The open shell with no beta electron of `tests/rohf_device.rs`: PySCF's
+"""The open shell with no beta electron of `tests/device/rohf_device.rs`: PySCF's
 DF-ROHF of triplet H2 (both electrons alpha, 1.4 bohr apart, off every
 axis), cc-pVDZ over cc-pVDZ-JKFIT, in
 `df_rohf_no_beta.json`, as the C++ tree's `cpp-final:tools/emit/df_reference.py`

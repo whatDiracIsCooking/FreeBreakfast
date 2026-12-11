@@ -504,7 +504,7 @@
   "h": 0.0001,
   "provenance": {
     "card": "NVIDIA GeForce RTX 3080",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test df_cubic_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test device -- --include-ignored --exact df_cubic_device::writes_the_difference_references --test-threads=1",
     "revision": "b02393319a96"
   },
   "seed": 0

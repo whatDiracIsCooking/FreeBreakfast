@@ -1,5 +1,5 @@
 """The DF-MP2 static polarizability's references, written to
-mp2_polarizability.json for `tests/mp2_hessian_device.rs`
+mp2_polarizability.json for `tests/device/mp2_hessian_device.rs`
 (`docs/mp2_hessian.md`, "The polarizability", "The bars"). Generated once
 and committed: no test recomputes a finite field.
 

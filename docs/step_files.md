@@ -438,7 +438,7 @@ step's `write` on ([`testing.md`](testing.md), "The steps' tests"):
    config error at setup, not a panic.
 
 Two more cases. A chain, one run of three plans
-(`steps/tests/write_device.rs`): a run writes the SCF, a second loads it
+(`steps/tests/device/write_device.rs`): a run writes the SCF, a second loads it
 and writes the SCF's files, and a third loads from the second; the
 third's SCF `Output` is the first's, bitwise where read from a file. And
 the orbitals guess: an SCF seeded from a converged run's `orbitals.npy`
@@ -486,8 +486,8 @@ What this design changed in the rules before it.
   their packed pinned staging (`fb_io::npy::read_npy_lower_into`), with
   no `n²` heap copy. A load that writes reads into the copy, so it writes
   the bytes it read.
-  `steps/tests/write_device.rs` holds the record and the chain;
-  `steps/tests/write_host.rs` holds the output directory with no device:
+  `steps/tests/device/write_device.rs` holds the record and the chain;
+  `steps/tests/host/write_host.rs` holds the output directory with no device:
   the keys, setup's refusals, and no directory from a failed setup or a
   dry budget.
 

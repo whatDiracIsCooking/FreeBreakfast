@@ -5,7 +5,9 @@
 //! Every `tests/data/<test>_fd.json` in the workspace's members carries a
 //! `provenance` with its `command`, its `revision` and its `card`. The
 //! command runs `--test <test>` and `--exact <case>`, and the crate's
-//! `tests/<test>.rs` defines that case, which writes only under
+//! `tests/<test>.rs` defines that case (or, where the binary is a
+//! directory holding a module a former file, `--exact <module>::<case>`
+//! and `tests/<test>/<module>.rs`), which writes only under
 //! `FB_WRITE_FD_REFERENCES` (it calls `fd::writing()`), and reads the
 //! reference elsewhere (`fd::read(`), where the guard is.
 //!
@@ -42,6 +44,17 @@ fn after<'a>(command: &'a str, flag: &str) -> Option<&'a str> {
     words.next()
 }
 
+/// The test file a command's `--test` and `--exact` name, from the
+/// crate's `tests/`, and its case: `<test>.rs`, or `<test>/<module>.rs`
+/// where the case is `<module>::<case>`.
+fn target(command: &str) -> Option<(String, &str)> {
+    let (test, exact) = (after(command, "--test")?, after(command, "--exact")?);
+    Some(match exact.split_once("::") {
+        Some((module, case)) => (format!("{test}/{module}.rs"), case),
+        None => (format!("{test}.rs"), exact),
+    })
+}
+
 /// What is wrong with the reference `name` whose text is `json`, `source`
 /// the text of the test file its command names (`None` when the crate has
 /// no such file).
@@ -59,23 +72,21 @@ fn problems(name: &str, json: &str, source: Option<&str>) -> Vec<String> {
         out.push(format!("{name}: no command that writes it"));
         return out;
     };
-    let (Some(test), Some(case)) = (after(command, "--test"), after(command, "--exact")) else {
+    let Some((file, case)) = target(command) else {
         out.push(format!(
             "{name}: its command `{command}` names no --test and --exact case"
         ));
         return out;
     };
     let Some(source) = source else {
-        out.push(format!(
-            "{name}: its command's test `{test}` has no tests/{test}.rs"
-        ));
+        out.push(format!("{name}: its command's test has no tests/{file}"));
         return out;
     };
     let code = code_only(source);
     let generator = fn_items(&code).into_iter().find(|f| f.name == case);
     match generator.and_then(|f| f.body) {
         None => out.push(format!(
-            "{name}: tests/{test}.rs defines no generator case `{case}`"
+            "{name}: tests/{file} defines no generator case `{case}`"
         )),
         Some((open, close)) => {
             if !code[open..close].contains("fd::writing()") {
@@ -87,7 +98,7 @@ fn problems(name: &str, json: &str, source: Option<&str>) -> Vec<String> {
             let outside = format!("{}{}", &code[..open], &code[close..]);
             if !outside.contains("fd::read(") {
                 out.push(format!(
-                    "{name}: tests/{test}.rs reads the reference nowhere outside its \
+                    "{name}: tests/{file} reads the reference nowhere outside its \
                      generator, so no check or guard holds it"
                 ));
             }
@@ -122,8 +133,8 @@ fn every_fd_reference_names_its_generator_and_is_guarded() {
         let name = path.strip_prefix(&root).unwrap().display().to_string();
         let tests = path.parent().and_then(Path::parent).unwrap();
         let source = string_value(&json, "command")
-            .and_then(|c| after(c, "--test"))
-            .and_then(|t| std::fs::read_to_string(tests.join(format!("{t}.rs"))).ok());
+            .and_then(target)
+            .and_then(|(file, _)| std::fs::read_to_string(tests.join(file)).ok());
         failures.extend(problems(&name, &json, source.as_deref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -149,6 +160,11 @@ fn a_reference_without_its_generator_or_guard_fails() {
     assert!(problems("r", json, Some(always))[0].contains("fd::writing()"));
     let unguarded = "fn gen() { if !fd::writing() { return; } fd::write(); }\n";
     assert!(problems("r", json, Some(unguarded))[0].contains("reads the reference nowhere"));
+
+    // A binary that is a directory: the case's module is its former file.
+    let folded = json.replace("--test t -- --exact gen", "--test d -- --exact m::gen");
+    assert!(problems("r", &folded, Some(good)).is_empty());
+    assert!(problems("r", &folded, None)[0].contains("has no tests/d/m.rs"));
 }
 
 /// The tag every carried reference's generator is cited at.
@@ -488,12 +504,12 @@ const EXEMPT: [(&str, &str, &str); 12] = [
          milliseconds; the tree against itself at one point, nothing displaced (#3489)",
     ),
     (
-        "steps/tests/steps_device.rs",
+        "steps/tests/device/steps_device.rs",
         "jacobi",
         "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
     ),
     (
-        "steps/tests/hessian_device.rs",
+        "steps/tests/device/hessian_device.rs",
         "eigenvalues",
         "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
     ),

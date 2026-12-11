@@ -138,10 +138,10 @@ streams it is given first, so the stage's time is the device's, not its
 enqueueing's; `end` returns the sync's failure. Only a stage syncs, never
 a scope that drops: a `trace` scope in an inner loop synced would measure
 a different program. Without the switch `end` is a drop and a run takes no
-sync a stage would (`steps/tests/host_waits_device.rs` pins the SCF's
+sync a stage would (`steps/tests/device/host_waits_device.rs` pins the SCF's
 count). The stages are consecutive scopes under one parent, so they sum
 to its time less the host code between them, the bar
-`steps/tests/chain_device.rs::sync_stages_times_the_loop_by_stage`
+`steps/tests/device/chain_device.rs::sync_stages_times_the_loop_by_stage`
 states: the J/K pass's `broadcast`, `contract` and `reduce` (every GPU's
 stream, so each runs to the slowest GPU's end), and the SCF turn's
 `fock`, `diis`, `eigensolve` and `density` (gpu0's), with its `read` and

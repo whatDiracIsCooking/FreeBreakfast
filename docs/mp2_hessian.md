@@ -470,7 +470,7 @@ binary on the RTX 3080 (sm_86, 10 GB), `devices = [0]`, the card held
 whole, one run each on 2026-12-05; not held to a bar. Times are each
 step's `run` from `timing.json` and its share of execute mode's; the
 steps' rows are those
-`steps/tests/mp2_hessian_scopes_device.rs` holds. Bytes are the plan's,
+`steps/tests/device/mp2_hessian_scopes_device.rs` holds. Bytes are the plan's,
 from `budget.txt`, at 7c3dca27: #2666 has since packed `mp2`'s and
 `mp2_density`'s scratch at one offset. gly5 is `tests/data/gly5.xyz`; glycine and gly3
 are built from it: its first residue, or first three, and the

@@ -638,7 +638,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | `cubic_response` | `steps/src/steps/cubic_response.rs` | #2805 |
 | `EriManager::lambda_stack`, E0's fit terms a pass over B a block | `integrals/gpu/src/df_eri/lambda_stack.rs`, `steps/src/steps/cubic_response.rs` | #3025 |
 | `cubic`, the config, the files, the example | `steps/src/steps/cubic.rs`, `examples/cubic.toml` | #2806 |
-| The tensor against the references | `steps/tests/cubic_device.rs` | #2807 |
+| The tensor against the references | `steps/tests/device/cubic_device.rs` | #2807 |
 | The measured table | "What a run measured" | #2808 |
 | The four steps onto `compute`, `load` and `write`, their files one list | `steps/src/steps/cubes.rs`, `steps/src/steps/cubic.rs`, `steps/src/steps/cubic/record.rs` | #2917 |
 
