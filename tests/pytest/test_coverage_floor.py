@@ -266,7 +266,7 @@ class _Metrics:
 
     BADGE_BRANCH = "badges"
 
-    def publish_badge(self, record: dict, *_a) -> str:
+    def publish_badge(self, record: dict, *_a, **_k) -> str:
         return "b" * 40
 
 
@@ -316,6 +316,14 @@ def _night(
     monkeypatch.setattr(gates, "slow_report", lambda *a: slow)
     monkeypatch.setattr(gates, "file_issue", file_issue)
     monkeypatch.setattr(gates, "nightly_issue_body", issue_body)
+    # The badge's Pages trigger, which must not reach the real repository.
+    monkeypatch.setattr(
+        gates,
+        "load_nightly_issue",
+        lambda: SimpleNamespace(
+            gh_runner=lambda cwd: lambda args, stdin: "", IssueError=Exception
+        ),
+    )
     args = SimpleNamespace(
         preset="default",
         jobs="8",

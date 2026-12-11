@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -422,11 +423,33 @@ class _Recorder:
         self.records.append(record)
         return "c" * 40, worktree / "coverage" / "2026-12.jsonl"
 
-    def publish_badge(self, record: dict, repo: Path) -> str:
+    def publish_badge(self, record: dict, repo: Path, pages=None) -> str:
         if self.push_fails:
             raise metrics.MetricsError("git push: no route")
         self.badges.append(record)
+        self.pages = pages
         return "b" * 40
+
+    coverage_pages = staticmethod(metrics.coverage_pages)
+
+
+def _gh(monkeypatch: pytest.MonkeyPatch, fails: bool = False) -> list[list[str]]:
+    """nightly_issue's gh stood in for, so no case dispatches a real
+    workflow: the calls made."""
+    calls: list[list[str]] = []
+
+    class IssueError(Exception):
+        pass
+
+    def gh(args: list[str], stdin: str | None) -> str:
+        calls.append(args)
+        if fails:
+            raise IssueError("gh workflow: HTTP 403")
+        return ""
+
+    ni = SimpleNamespace(gh_runner=lambda cwd: gh, IssueError=IssueError)
+    monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
+    return calls
 
 
 def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
@@ -437,6 +460,7 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
         0, ["fb-core-gpu"], {"fb-core": {"count": 20, "covered": 19}}, ["x"], None
     )
     monkeypatch.setattr(gates, "coverage_run", lambda *a: calls.append(a[3]) or good)
+    dispatched = _gh(monkeypatch)
     recorder = _Recorder()
     monkeypatch.setattr(gates, "load_metrics", lambda: recorder)
     monkeypatch.setattr(gates, "_git", lambda *a: _SHA)
@@ -468,8 +492,10 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
     assert record["lines"] == {"count": 20, "covered": 19}
     assert record["excluded_lines"] == _line_patterns()
     assert record["commit"] == _SHA and record["result"] == "pass"
-    # The README's badge is the recorded run's.
-    assert recorder.badges == [record]
+    # The README's badge is the recorded run's; with no report, no pages,
+    # and the badge still goes, and Pages is told.
+    assert recorder.badges == [record] and recorder.pages is None
+    assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
 
 
 def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
@@ -480,6 +506,7 @@ def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
     )
     monkeypatch.setattr(gates, "coverage_run", lambda *a: good)
     monkeypatch.setattr(gates, "load_metrics", lambda: _Recorder(push_fails=True))
+    dispatched = _gh(monkeypatch)
     monkeypatch.setattr(gates, "_git", lambda *a: _SHA)
     cfg = {
         "GPU_HIP_PRESETS": "hip",
@@ -496,6 +523,55 @@ def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
     assert (rc, under) == (0, [])
     assert field.endswith(f"coverage-metrics={'c' * 12}")
     assert "badge not published: git push: no route" in capsys.readouterr().err
+    # No badge, so nothing for Pages to serve.
+    assert dispatched == []
+
+
+def test_the_nightly_publishes_its_report_beside_the_badge_and_tells_pages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    root = tmp_path / "ws"
+    (root / "a" / "src").mkdir(parents=True)
+    (root / "a" / "src" / "lib.rs").write_text("fn f() {\n}\n")
+    out = tmp_path / "n.coverage"
+    out.mkdir()
+    lcov = out / "coverage.lcov"
+    lcov.write_text(
+        f"SF:{root}/a/src/lib.rs\nDA:1,1\nDA:2,3\nLF:2\nLH:2\nend_of_record\n"
+    )
+    run = gates.CoverageRun(0, ["fb-a"], {"fb-a": {"count": 2, "covered": 2}}, [], lcov)
+    monkeypatch.setattr(gates, "coverage_run", lambda *a: run)
+    monkeypatch.setattr(gates, "REPO_ROOT", root)
+    monkeypatch.setattr(gates, "members_dirs", lambda: {"a/": "fb-a"})
+    recorder = _Recorder()
+    monkeypatch.setattr(gates, "load_metrics", lambda: recorder)
+    monkeypatch.setattr(gates, "_git", lambda *a: _SHA)
+    dispatched = _gh(monkeypatch, fails=True)
+    floors = tmp_path / "floor.toml"
+    floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-a = { floor = 95.0 }\n")
+    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
+    cfg = {
+        "GPU_HIP_PRESETS": "hip",
+        "METRICS_HOST": "",
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "m",
+    }
+    rc, field, _ = gates.nightly_coverage(
+        "nightly", cfg, "default", "8", tmp_path / "n.log", 0
+    )
+    # The pages are the badge commit's, and written beside the report.
+    assert sorted(recorder.pages) == [
+        "crates/fb-a.html",
+        "files/a/src/lib.rs.html",
+        "index.html",
+        "style.css",
+    ]
+    assert (out / "html" / "index.html").read_text() == recorder.pages["index.html"]
+    assert "<th>2/2</th><th>100.0%</th><th>95.0%</th>" in recorder.pages["index.html"]
+    # A trigger that fails is a line, and the night is as it was.
+    assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
+    assert "Pages not triggered: gh workflow: HTTP 403" in capsys.readouterr().err
+    assert rc == 0 and field.endswith(f"coverage-metrics={'c' * 12}")
 
 
 # --- the record -------------------------------------------------------------------
@@ -571,3 +647,24 @@ def test_fields_are_the_documented_ones() -> None:
     for row in table.splitlines()[2:]:
         fields += re.findall(r"`([a-z0-9_]+)`", row.split("|")[1])
     assert fields == list(metrics.COVERAGE_FIELDS)
+
+
+def test_a_by_hand_run_publishes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    good = gates.CoverageRun(
+        0, ["fb-core-gpu"], {"fb-core": {"count": 20, "covered": 19}}, [], None
+    )
+    monkeypatch.setattr(gates, "coverage_run", lambda *a: good)
+    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
+    recorder = _Recorder()
+    monkeypatch.setattr(gates, "load_metrics", lambda: recorder)
+    dispatched = _gh(monkeypatch)
+    floors = tmp_path / "floor.toml"
+    floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-core = { floor = 95.0 }\n")
+    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
+    args = gates.parse(["coverage", "--preset", "default"])
+    args.report = str(tmp_path / "reports")
+    cfg = {"BUILD_JOBS": "8", "SLOW_TIER_REPORTS": str(tmp_path / "reports")}
+    assert gates.cmd_coverage(args, cfg) == 0
+    assert recorder.records == [] and recorder.badges == [] and dispatched == []
