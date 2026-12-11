@@ -543,7 +543,7 @@ edits. Every one of the 31 that ran tier 4 selected `fb-steps`.
 
 | Run | Tiers | Runs |
 |---|---|---|
-| **PR** (CI's `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo doc`. The push gate: over the affected crates that link a library, `cargo clippy --all-targets -D warnings`, `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, and every test, on the pusher's card ("Selecting GPU tiers in cargo", below). |
+| **PR** (CI's `lint` and `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo clippy --all-targets -D warnings` and `cargo doc` with `RUSTDOCFLAGS=-D warnings` over every member, the ones that link included. The push gate: every test of the affected crates that link a library, on the pusher's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
 | **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
@@ -594,9 +594,9 @@ table:
   `clippy` with warnings denied) runs there beside clang-format,
   cmake-lint and ruff, and the commit hook mirrors the seconds-long ones
   (`cargo fmt --check` among them, not clippy; "Gates", below). It builds
-  no native library, so its clippy reaches only the link-free members; the
-  crates that link are linted by the push gate's tier 4, which builds the
-  library first ("Selecting GPU tiers in cargo", below).
+  no native library, and needs none: its clippy runs over every member
+  under `FB_RUST_DOC_ONLY=1`, under which no build script links
+  (`capi_dir.rs`), and a check build never links ("Gates", below).
   rustfmt's defaults are the style; `docs/style.md` gains a Rust section the
   first time a rule is needed that rustfmt does not hold.
 - **The lock is the build's, and a stale one fails.** `Cargo.lock` is
@@ -634,17 +634,17 @@ nothing; CI does.
 | --- | --- | --- | --- |
 | ruff check, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
 | `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
-| clippy over the link-free crates | | | ✓ `lint` (`cargo-lint`) |
+| clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
 | whitespace, end of file, YAML, TOML, merge markers, large files | ✓ | | |
-| tiers 1 to 3 (`cargo test` and `cargo doc -D warnings` over the link-free crates) | | | ✓ `link-free` |
-| tier 4 (clippy, rustdoc and every test of the affected crates that link, on a card) | | ✓ | |
+| tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
+| tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test (3.11)`, `test (3.13)` |
 | the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
 | slow pytest, the slow cargo cases, coverage | | | the nightly (`ci.yml`'s `slow`, and `test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459) | none; it has the night |
 
@@ -726,9 +726,15 @@ fires it can still select no crate that links (`docs/` selects only
 
 **Tiers 1 to 3 are CI's `link-free` job**, `devtools/test.py link-free`,
 and need no card: `cargo test`, in debug so every contract is on, over the
-workspace members that build without any native library, then `cargo doc`
-with warnings denied over the same members, with
-`FREE_BREAKFAST_FAST_TESTS` set. The list is not written down: a member
+workspace members that build without any native library, with
+`FREE_BREAKFAST_FAST_TESTS` set, then `cargo doc --workspace` with
+warnings denied over every member, the ones that link included, under
+`FB_RUST_DOC_ONLY=1`: every build script that links reads it, emits no
+link line and names CUDA for the backend its crate's `env!()` reads
+(`capi_dir.rs`, `kernel_lib.rs`), and rustdoc never links. That makes it
+the one gate of rustdoc's lints (a broken or redundant intra-doc link,
+#1593) on every member. No crate's code differs by backend (no `cfg` reads
+it), so the one backend serves both. The list is not written down: a member
 qualifies when no package in its own `cargo tree` (normal, dev and build
 edges) declares `links`, which `wwr-sys` and every kernel library's binding
 crate do. No member links a library only through a default feature
@@ -747,19 +753,9 @@ no `links` (their tests are tier 3's). A module's `kernels/`
 select its own binding crate and that crate's dependents, `docs/` none, and any other
 workspace file outside every crate selects them all, `Cargo.lock` and `data/`, `clippy.toml` and the
 workspace `Cargo.toml` (its `[workspace.lints]`) among them; `pr --all`
-does too. First `cargo clippy --all-targets -- -D warnings` over those
-crates, before the card is taken: `cargo-lint` (below) cannot build a crate
-that links, so this is the one gate of the workspace lints
-(`undocumented_unsafe_blocks`, `missing_panics_doc`, `missing_docs`,
-`clippy.toml`'s `disallowed_methods`, …) on them. It prints `tier 4 clippy:
-ok (Ns)`, or `tier 4 clippy: FAILED` with the lint's tail, and a failure
-runs no test. Next `cargo doc --no-deps` over the same crates with
-`RUSTDOCFLAGS=-D warnings`, still before the card: `link-free`'s
-`cargo doc` documents only the link-free members, so this is the one gate of
-rustdoc's lints (a broken or redundant intra-doc link, #1593) on the crates
-that link. It prints `tier 4 rustdoc: ok (Ns)`, or `tier 4 rustdoc: FAILED`
-with rustdoc's tail, and a failure runs no test either. Next the test
-binaries, `cargo test --no-run` with the run's own flags, still before the
+does too. Their clippy and rustdoc are CI's (`cargo-lint` and `link-free`,
+above and below), so tier 4 is their tests alone. First the test
+binaries, `cargo test --no-run` with the run's own flags, before the
 card: it prints `tier 4 build: ok (Ns)`, or `tier 4 build: FAILED` with
 the compiler's tail, and a failure runs no test. Then, holding that
 card, `cargo test` over the same crates, one test thread. A device case is
@@ -778,7 +774,12 @@ ends `tier 4: ok (Ns run, Ms build)`, the run's seconds the budget's
 the nightly), a run past `TIER4_BUDGET`, 300 s, adds `WARNING tier 4: the
 test run took Ns, past the push gate's 300 s budget` and the five slowest
 test binaries by libtest's `finished in`, and still passes. Where cargo
-or cmake is absent, tier 4 is skipped whole with a line saying so.
+or cmake is absent, tier 4 is skipped whole with a line saying so. With
+`FB_RUST_DOC_ONLY=1` set, under which nothing links, it refuses, exit 2,
+before it builds anything: the push gate, `pr` and the nightly never run
+under CI's check-only switch, and a test binary built under it fails at
+the link, unable to find `-lwwr_capi_runtime_api`, since no build script
+names the directory that holds it.
 "Selecting GPU tiers in cargo", below, has the rule.
 
 **The range rule.** The push gate tests the pushed range
@@ -789,8 +790,14 @@ in it beside the branch's own, and tier 4 selects the crates either
 changed.
 
 CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo fmt --check`,
-and `cargo clippy --all-targets -D warnings` over the link-free members
-only. A crate that links is linted by tier 4. At commit, a change to the
+and `cargo clippy --workspace --all-targets -D warnings` over every member
+under `FB_RUST_DOC_ONLY=1`, the crates that link included: a check build
+never links, and under the switch no build script needs the CMake build,
+so the hosted runner, with no CUDA toolkit, no ROCm and no
+`build-<backend>`, lints the whole workspace. It is the one gate of the
+workspace lints (`undocumented_unsafe_blocks`, `missing_panics_doc`,
+`missing_docs`, `clippy.toml`'s `disallowed_methods`, …) on every member.
+At commit, a change to the
 workspace runs its mirror, `cargo-lint --fmt-only`, the format check
 alone; clippy builds, which is minutes, so it has no mirror. `Cargo.lock`
 is tracked, and every one of those cargo calls but `cargo fmt` passes
@@ -965,7 +972,7 @@ issue and timer the nightly's pattern ("Sanitizers", below).
 4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
    `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
    ("Slow cases", below): tiers 1 to 3, then every crate's
-   tier 4 (its clippy and rustdoc, then its tests on `--preset default`'s
+   tier 4 (its tests on `--preset default`'s
    card, under its lock; a held card is waited for, never shared).
    Its counts, per test binary and in total, go to the log beside a
    `slow cases run` line for each `cargo test`; its totals and the count of
@@ -1307,18 +1314,13 @@ a module's `kernels/` affect the crate beside them that links them
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
 (whose tests run them through the binary), and any other file outside
 every crate the whole workspace (`clippy.toml` and `Cargo.toml` among
-them, so a lint-config change lints every crate that links). `pr --all`
+them). `pr --all`
 runs every crate's tier 4.
 
-Before those tests, and before the card is taken, tier 4 runs `cargo
-clippy --all-targets -- -D warnings` over the same crates, in the same
-target directory and environment. It is the only gate of the workspace
-lints on a crate that links, since `cargo-lint` builds no library; a lint
-error is a `tier 4 clippy: FAILED` line and runs no test. Then `cargo doc
---no-deps` over them with `RUSTDOCFLAGS=-D warnings`, the only gate of
-rustdoc's lints (a broken intra-doc link) on a crate that links, since
-`link-free`'s `cargo doc` documents only the link-free members; a failure is
-a `tier 4 rustdoc: FAILED` line and runs no test either.
+Tier 4 runs no clippy and no rustdoc: CI's `cargo-lint` and `link-free`
+lint and document every member, the crates that link included, under
+`FB_RUST_DOC_ONLY=1`, which needs no card and no library ("Gates",
+above).
 
 **Tier 5 needs a second device, and extends the same rule.** Its case
 says `#[ignore = "tier 5: needs two GPUs"]` on a function named

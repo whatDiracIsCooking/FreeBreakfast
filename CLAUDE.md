@@ -109,10 +109,12 @@ row that names a check that does not exist. A PR that builds a feature whose
 row is `**unenforced** (not built: ...)` ships that row's check and flips it
 (`docs/rules.md`, "Enforced at birth").
 
-**Gates:** the push gate's tier 4 (`devtools/test.py push`: clippy,
-rustdoc and the tests of the affected crates that link, on a card), and
-CI's `lint` (`cargo-lint`: `cargo fmt --check`, clippy `-D warnings` on the
-link-free crates) and `link-free` (tiers 1 to 3). The commit hook mirrors
+**Gates:** the push gate's tier 4 (`devtools/test.py push`: the tests of
+the affected crates that link, on a card), and CI's `lint` (`cargo-lint`:
+`cargo fmt --check`, clippy `-D warnings` on every member) and `link-free`
+(tiers 1 to 3, and `cargo doc -D warnings` on every member), the crates
+that link linted and documented under `FB_RUST_DOC_ONLY=1`, with no
+library built. The commit hook mirrors
 `cargo fmt --check` alone. `devtools/test.py pr` is the same tier 4 by
 hand, over the uncommitted tree.
 
@@ -266,7 +268,7 @@ Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
 | Source | the workspace (its crates, kernels and CMake project, `devtools/test.py`'s `WORKSPACE_PATHS`) | `tests/pytest/`, `devtools/hooks/*.py`, `tools/` |
 | Tests | each crate's `cargo test` cases, device ones `#[ignore = "tier 4: needs a GPU"]` (`docs/testing.md`) | `tests/pytest/`, run by pytest |
 | Driver | `devtools/test.py push` (tier 4) / `link-free` (tiers 1 to 3) / `nightly`, `pr` by hand | `pytest`, `devtools/test.py nightly` |
-| Lint | `devtools/test.py cargo-lint` (CI; the commit hook mirrors its `cargo fmt --check`), tier 4's clippy on the crates that link | `ruff check`, `ruff format --check` (CI; mirrored by the commit hook) |
+| Lint | `devtools/test.py cargo-lint` (CI, every member; the commit hook mirrors its `cargo fmt --check`) | `ruff check`, `ruff format --check` (CI; mirrored by the commit hook) |
 | Gated by | CI's `lint` and `link-free`; `test.py push`'s tier 4 on a card | CI's `lint` and `test` |
 
 **The C++ tree is not on main** (#2074). It lives on at the `cpp-final` tag,
@@ -283,11 +285,13 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
 
 - **CI** (`.github/workflows/ci.yml`, every PR): `lint` (ruff, the format
   check, cmake-lint, the C++ greps, and `devtools/test.py cargo-lint`:
-  `cargo fmt --check` and clippy `-D warnings` over the link-free crates),
+  `cargo fmt --check` and clippy `-D warnings` over every member),
   `link-free` (`devtools/test.py link-free`, tiers 1 to 3: `cargo test` in
   debug over the workspace members whose graph declares no `links` (no
   `wwr-sys`, no kernel library's crate; found by `cargo tree`, never listed),
-  then `cargo doc -D warnings` over the same members) and `test` (the fast
+  then `cargo doc -D warnings` over every member; the crates that link
+  are linted and documented under `FB_RUST_DOC_ONLY=1`, which links
+  nothing) and `test` (the fast
   pytest tier, with the `numeric` group, numpy, synced; a case that needs
   the `tools` group's PySCF skips there and runs in the nightly).
 - **The push gate**, `devtools/test.py push`, which `git push` runs by
@@ -298,11 +302,9 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
   `vendor/contracts/`, `README.md` and this file); the gate's line names
   the first such path, and any other push, a Python-only one among them,
   runs nothing. Tier 4:
-  the CMake project built for the gate's card, `cargo clippy --all-targets
-  -D warnings` and `cargo doc -D warnings` over the affected crates that
-  link the library (each changed crate and its reverse dependents; the
-  only gate of the workspace lints on them, since `cargo-lint` lints the
-  link-free ones alone), and under the card's lock every test of those
+  the CMake project built for the gate's card, the test binaries of the
+  affected crates that link the library (each changed crate and its
+  reverse dependents), and under the card's lock every test of those
   crates. A device case is `#[ignore = "tier 4: needs a GPU"]`: it runs
   only when wwr sees a device, and the gate prints every case that did
   not run, with its reason (`docs/testing.md` "Selecting GPU tiers in

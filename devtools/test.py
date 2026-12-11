@@ -33,17 +33,17 @@ push: what `git push` runs, by pre-commit's pre-push stage: tier 4 alone.
   (build-<backend>), then over the crates the diff affects that link the
   library (each changed file's crate and its reverse dependents, from
   `cargo metadata`; a lint-config change affects them all), in
-  target/<backend>: `cargo clippy --all-targets -D warnings`, the one gate
-  of the workspace lints on those crates, then `cargo doc --no-deps` with
-  warnings denied, the one gate of their rustdoc, and, once both pass,
-  under that card's lock every test, one test thread. A device case is
+  target/<backend>: their test binaries built (`cargo test --no-run`),
+  then under that card's lock every test, one test thread. Their clippy
+  and rustdoc are CI's (cargo-lint and link-free, below). A device case is
   `#[ignore = "tier 4: needs a GPU"]`: it runs (--include-ignored) only when
   wwr sees a device; a case that needs a second one is `#[ignore = "tier 5:
   needs two GPUs"]` on a `tier5_` function, and runs only when wwr sees
   two. Every case that did not run is printed in one list with its reason.
-  It skips itself, exit 0, where cargo or cmake is absent. Every cargo call
-  but `cargo fmt` passes --locked: a manifest change that did not update
-  Cargo.lock fails the gate.
+  It skips itself, exit 0, where cargo or cmake is absent, and refuses,
+  exit 2, with FB_RUST_DOC_ONLY=1 set, under which nothing links. Every
+  cargo call but `cargo fmt` passes --locked: a manifest change that did
+  not update Cargo.lock fails the gate.
 
 pr: a hand tool, no gate: push's tier 4 over origin/main...HEAD and the
   uncommitted tree, for a check before the commit. Nothing requires it.
@@ -141,15 +141,18 @@ slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
 
 link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   the workspace members that build without any native library (found from
-  `cargo tree`, not named), then `cargo doc` with warnings denied over the
-  same members, in target/link-free; it prints each test binary's counts,
+  `cargo tree`, not named), then `cargo doc --workspace` with warnings
+  denied over every member, the ones that link included, under
+  FB_RUST_DOC_ONLY=1 (capi_dir.rs: no build script links), in
+  target/link-free; it prints each test binary's counts,
   and logs to target/link-free.log. Needs no card. Reads no config.sh.
   Skips, exit 0, where cargo is absent, but fails under CI (CI set).
 
 cargo-lint: CI's lint job: `cargo fmt --check`, and `cargo clippy
-  --all-targets -D warnings` over the link-free members. Reads no
-  config.sh. The members that link are linted by push's tier 4 instead.
-  Its clippy passes --locked, as the gates' cargo calls do. --fmt-only:
+  --workspace --all-targets -D warnings` over every member, the ones that
+  link included, under FB_RUST_DOC_ONLY=1: a check build links nothing, so
+  it needs no CMake build and no toolchain but cargo's. Reads no
+  config.sh. Its clippy passes --locked, as the gates' cargo calls do. --fmt-only:
   `cargo fmt --check` alone, the commit hook's seconds-long mirror.
 
 push, pr and link-free run with FREE_BREAKFAST_FAST_TESTS=1, so every slow
@@ -680,8 +683,10 @@ def cargo_half(
     """Tiers 1 to 3 (docs/testing.md, "What runs when"), CI's `link-free`
     job and the first half of the nightly's and coverage's cargo runs:
     `cargo test` over link_free_crates, in debug so every contract is on,
-    then `cargo doc` with warnings denied over the same crates, as
-    cargo-lint's clippy lints them. Needs neither card nor library, so it
+    then `cargo doc --workspace` with warnings denied over every member,
+    the ones that link included, under FB_RUST_DOC_ONLY=1, which every
+    build script that links reads and so links nothing (capi_dir.rs):
+    rustdoc never links. Needs neither card nor library, so it
     never takes the card lock; skips, exit 0, where cargo is absent. Every
     line goes to `log`; the test counts, one line per binary that ran a case, to
     stdout too. `fast` sets FREE_BREAKFAST_FAST_TESTS, so the slow cases
@@ -716,9 +721,8 @@ def cargo_half(
         ),
         (
             "cargo doc",
-            cargo_cmd("doc", *jflag, "--no-deps")
-            + [a for c in tested for a in ("-p", c)],
-            {"RUSTDOCFLAGS": "-D warnings"},
+            cargo_cmd("doc", *jflag, "--workspace", "--no-deps"),
+            {"RUSTDOCFLAGS": "-D warnings", "FB_RUST_DOC_ONLY": "1"},
         ),
     )
     for name, cmd, extra in steps:
@@ -1134,13 +1138,11 @@ def cargo_tier4(
     library, device cases included, in debug, one test thread, on the card
     `preset`'s backend names, held whole. Builds the root CMake project
     for that backend first (build-<backend>), and builds the crates in
-    target/<backend>. Before the tests, and before the card is taken,
-    `cargo clippy --all-targets -D warnings` and then `cargo doc --no-deps`
-    under RUSTDOCFLAGS=-D warnings over the same crates in the same target
-    directory: cargo-lint and link-free's `cargo doc` reach only the
-    link-free crates, so these are the one gate of the workspace lints and
-    of the rustdoc lints (a broken intra-doc link) on the crates that link.
-    A failure of either fails tier 4 and runs no test. A device case runs only
+    target/<backend>. Before the card is taken, the test binaries are
+    built (`cargo test --no-run`); a failure runs no test. Their clippy
+    and rustdoc are CI's, under FB_RUST_DOC_ONLY=1 (cmd_cargo_lint,
+    cargo_half); with that switch set here nothing would link, so tier 4
+    refuses, exit 2. A device case runs only
     when wwr sees a device under the card lock; otherwise it is reported
     ignored, and every ignored case is printed in one list with its
     reason. A tier-5 case (TIER5_PREFIX) runs only when wwr sees two
@@ -1159,6 +1161,13 @@ def cargo_tier4(
     and the cases that did not run), for the nightly's record and the push
     gate's (push_record)."""
     backend = backend_of_preset(preset, cfg)
+    if os.environ.get("FB_RUST_DOC_ONLY") == "1":
+        say(
+            f"{tag}: tier 4 refused: FB_RUST_DOC_ONLY=1 is set, under which no"
+            " build script links (capi_dir.rs); unset it",
+            err=True,
+        )
+        return 2
     if shutil.which("cargo") is None:
         say(f"{tag}: cargo not found -- the Rust toolchain lives in the container")
         say(f"{tag}: skipping tier 4")
@@ -1195,57 +1204,39 @@ def cargo_tier4(
     selected = [a for c in crates for a in ("-p", c)]
     jflag = ["-j", jobs] if jobs else []
     jflag += ["--target-dir", f"target/{backend}"]
-    # The workspace lints on the crates that link, which cargo-lint cannot
-    # build, then their rustdoc, which the tiers-1-to-3 `cargo doc` cannot:
-    # first, so a lint error fails in a check build, and outside the card
-    # lock, since neither needs a device. The same env as the tests, so a
-    # build script's environment does not differ between them.
-    # Then the test binaries, built (`--no-run`, the run's own flags) before
-    # the card is taken too, so the run's seconds are the run's: the budget
-    # is the run's, and the build's time is printed beside it.
-    clippy = cargo_cmd("clippy", *jflag, "--all-targets", *selected)
-    clippy += ["--", "-D", "warnings"]
-    rustdoc = cargo_cmd("doc", *jflag, "--no-deps", *selected)
+    # The test binaries, built (`--no-run`, the run's own flags) before the
+    # card is taken, so the run's seconds are the run's: the budget is the
+    # run's, and the build's time is printed beside it. Their clippy and
+    # rustdoc are CI's (cmd_cargo_lint, cargo_half).
     record = [CARGO_RECORD_FLAG] if cases is not None or stats is not None else []
     timings = ["--timings"] if stats is not None else []
     build = cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected)
-    seconds: dict[str, float] = {}
-    for name, tool, lint, extra in (
-        ("clippy", "cargo clippy", clippy, {}),
-        ("rustdoc", "cargo doc", rustdoc, {"RUSTDOCFLAGS": "-D warnings"}),
-        ("build", "cargo test --no-run", build, {}),
-    ):
-        start = time.monotonic()
-        with log.open("a") as f:
-            f.write(f"--- tier 4 {name}: {' '.join(lint)} ---\n")
-            proc = subprocess.run(
-                lint,
-                cwd=REPO_ROOT,
-                env=env | extra,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-            f.write(proc.stdout)
-        if proc.returncode != 0:
-            say(
-                f"{tag}:   tier 4 {name}: FAILED, {tool} exited {proc.returncode}",
-                log=log,
-            )
-            say(f"{tag}: tier 4 FAILED: {tool} exited {proc.returncode}", err=True)
-            for line in proc.stdout.splitlines()[-25:]:
-                say(f"{tag}:   {line}", err=True)
-            return proc.returncode
-        seconds[name] = time.monotonic() - start
-        say(f"{tag}:   tier 4 {name}: ok ({seconds[name]:.0f}s)", log=log)
-        if name == "build" and stats is not None:
-            stats["build"] = build_facts(
-                cmake_seconds,
-                seconds[name],
-                env["RUSTC_WRAPPER"],
-                proc.stdout.splitlines(),
-            )
+    start = time.monotonic()
+    with log.open("a") as f:
+        f.write(f"--- tier 4 build: {' '.join(build)} ---\n")
+        proc = subprocess.run(
+            build,
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        f.write(proc.stdout)
+    if proc.returncode != 0:
+        tool = "cargo test --no-run"
+        say(f"{tag}:   tier 4 build: FAILED, {tool} exited {proc.returncode}", log=log)
+        say(f"{tag}: tier 4 FAILED: {tool} exited {proc.returncode}", err=True)
+        for line in proc.stdout.splitlines()[-25:]:
+            say(f"{tag}:   {line}", err=True)
+        return proc.returncode
+    build_seconds = time.monotonic() - start
+    say(f"{tag}:   tier 4 build: ok ({build_seconds:.0f}s)", log=log)
+    if stats is not None:
+        stats["build"] = build_facts(
+            cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], proc.stdout.splitlines()
+        )
     run = tier4_tests(
         tag,
         cfg,
@@ -1296,7 +1287,7 @@ def cargo_tier4(
             say(f"{tag}:   {line}", err=True)
         return run.rc
     say(
-        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {seconds['build']:.0f}s build)",
+        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {build_seconds:.0f}s build)",
         log=log,
     )
     if fast and run.seconds > TIER4_BUDGET:
@@ -1533,9 +1524,11 @@ def build_library(
 
 def cmd_cargo_lint(fmt_only: bool = False) -> int:
     """CI's Rust lint: `cargo fmt --check` over the workspace, and `cargo
-    clippy --all-targets -D warnings` over the members that build without
-    the library (link_free_crates). `fmt_only`: the format check alone, the
-    commit hook's mirror of it, which takes seconds."""
+    clippy --workspace --all-targets -D warnings` over every member, the
+    ones that link included, under FB_RUST_DOC_ONLY=1: every build script
+    that links reads it and links nothing (capi_dir.rs), and a check build
+    never links, so no CMake build is needed. `fmt_only`: the format check
+    alone, the commit hook's mirror of it, which takes seconds."""
     if shutil.which("cargo") is None:
         say("cargo-lint: cargo not found -- skipped (the toolchain is the container's)")
         return 0
@@ -1544,18 +1537,11 @@ def cmd_cargo_lint(fmt_only: bool = False) -> int:
         say(f"--- {' '.join(fmt)} ---")
         proc = subprocess.run(fmt, cwd=REPO_ROOT, env=cargo_env(), check=False)
         return proc.returncode
-    try:
-        free = link_free_crates()
-    except (CargoError, ValueError, KeyError) as e:
-        say(f"cargo-lint: cannot list the link-free crates: {e}", err=True)
-        return 1
-
-    clippy = cargo_cmd("clippy", "--all-targets")
-    lint = "-- -D warnings".split()
+    clippy = cargo_cmd("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
     rc = 0
-    for cmd in (fmt, [*clippy, *(a for c in free for a in ("-p", c))] + lint):
+    for cmd, extra in ((fmt, {}), (clippy, {"FB_RUST_DOC_ONLY": "1"})):
         say(f"--- {' '.join(cmd)} ---")
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=cargo_env(), check=False)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=cargo_env() | extra, check=False)
         rc = rc or proc.returncode
     return rc
 
@@ -1929,7 +1915,7 @@ def gate_status(
         if rc != 0:
             return state, (
                 f"{preset}: tier 4 failed before its tests (exit {rc}):"
-                " clippy, rustdoc or the build; see the gate's log"
+                " the build; see the gate's log"
             )
         if tier4_crates(files):
             return None
@@ -2444,8 +2430,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)",
         "1. pytest: the whole suite, slow included",
         "2. cargo half: tiers 1 to 3 (cargo test over the"
-        " link-free crates, cargo doc), then tier 4 of every crate (clippy,"
-        f" rustdoc, then the tests under the {backend} card lock); slow cases"
+        " link-free crates, cargo doc over every member), then tier 4 of every"
+        f" crate (the tests under the {backend} card lock); slow cases"
         " included; each test binary under devtools/case_runner.py (case"
         " times, peak RSS), the cards' memory sampled while tier 4's tests run",
         "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"

@@ -457,7 +457,7 @@ git -C .claude/worktrees/pool-<k> submodule update --init --recursive
 ```
 
 and each is built for its card, the CMake project and every crate's test
-binaries and clippy, with tier 4's own build directory, target directory
+binaries, with tier 4's own build directory, target directory
 and environment (`devtools/test.py`'s `cargo_tier4`), so an agent's first
 gate compiles only what its issue changed. `<backend>` is `cuda` for the
 3080 (`--preset default`) and `hip` for the gfx1200; `<J>` is B4.1's job
@@ -469,10 +469,7 @@ cd .claude/worktrees/pool-<k> && cmake --preset <backend> \
   && cmake --build --preset <backend> -j <J> \
   && FB_RUST_BUILD_DIR=$PWD/build-<backend> FREE_BREAKFAST_FAST_TESTS=1 \
      CARGO_TERM_COLOR=never cargo test --locked -j <J> \
-       --target-dir target/<backend> --workspace --no-run \
-  && FB_RUST_BUILD_DIR=$PWD/build-<backend> FREE_BREAKFAST_FAST_TESTS=1 \
-     CARGO_TERM_COLOR=never cargo clippy --locked -j <J> \
-       --target-dir target/<backend> --workspace --all-targets
+       --target-dir target/<backend> --workspace --no-run
 ```
 
 That is the cost a pool pays once instead of per issue: a fresh

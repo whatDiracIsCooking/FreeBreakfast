@@ -210,17 +210,20 @@ Each tier has one gate ([`testing.md`](testing.md), "Gates"). CI's
 `link-free` job, `devtools/test.py link-free`, runs tiers 1 to 3 on every
 PR: `cargo test` over every member whose graph declares no `links` (found
 from `cargo tree`, so a new link-free crate is gated without being named),
-then `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps` over the same
-members, in `target/link-free`. One feature set serves: no member links a
-library only through a default feature. CI's `lint` job runs
+then `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps` over
+every member, in `target/link-free`. One feature set serves: no member
+links a library only through a default feature. CI's `lint` job runs
 `devtools/test.py cargo-lint`, `cargo fmt --check` and clippy with
-warnings denied, over the link-free members; a commit touching the
-workspace mirrors its `cargo fmt --check`. Tier 4 is the push gate,
-`devtools/test.py push`, for a push that touches the workspace
-(`devtools/test.py`'s `WORKSPACE_PATHS`), over the crates it affects that
-link (above): `cargo clippy --all-targets -- -D warnings` over them in
-`target/<backend>`, the one gate of the workspace lints on those crates,
-then their rustdoc, then their tests on a card. `devtools/test.py pr` is
+warnings denied over every member; a commit touching the workspace
+mirrors its `cargo fmt --check`. The clippy and the rustdoc reach the
+crates that link with no CMake build: they run under `FB_RUST_DOC_ONLY=1`,
+under which every build script that links emits no link line
+(`capi_dir.rs`), and neither a check build nor rustdoc links. Tier 4 is
+the push gate, `devtools/test.py push`, for a push that touches the
+workspace (`devtools/test.py`'s `WORKSPACE_PATHS`), over the crates it
+affects that link (above): their test binaries built in
+`target/<backend>`, then their tests on a card; it refuses to run with
+`FB_RUST_DOC_ONLY=1` set. `devtools/test.py pr` is
 the same tier 4 by hand, over the uncommitted tree; no gate requires it.
 
 Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`).
