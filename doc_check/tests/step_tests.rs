@@ -81,9 +81,6 @@ const KEPT: &[(&str, u32)] = &[
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
     ("one_electron_hessian_device", 3632),
-    ("rohf_device", 3641),
-    ("rohf_ediis_device", 3641),
-    ("stability_device", 3641),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
@@ -111,6 +108,12 @@ const STAYS: &[(&str, &str)] = &[
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
     (
+        "stability_device",
+        "its number is fb-steps' own body's (`steps/src/steps/scf/stability.rs`); moving the \
+         body to its crate is the fix; gly10's C would be 4.2 MiB and still build an ERI \
+         (decision 6)",
+    ),
+    (
         "steps_device",
         "its number is fb-steps' own body's (`steps/src/steps/orthogonalizer.rs`); moving the \
          body to its crate is the fix",
@@ -119,6 +122,14 @@ const STAYS: &[(&str, &str)] = &[
     (
         "recorded_device",
         "the recorded references, a wrapper facility",
+    ),
+    (
+        "rohf_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
+    ),
+    (
+        "rohf_ediis_device",
+        "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
     (
         "mp2_hessian_amplitudes_device",
