@@ -12,7 +12,7 @@
 //! - `[ccsd_response] tolerance` at 0, below it or not a number,
 //!   `InvalidConfig` at setup naming the key.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};

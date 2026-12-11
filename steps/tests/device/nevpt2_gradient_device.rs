@@ -27,7 +27,7 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

@@ -16,7 +16,7 @@
 //!   `Unsupported` from `ccsd_density`'s `mem_budget` naming Γ3's bytes
 //!   and the cap's.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};

@@ -17,7 +17,7 @@
 //!   the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
 //!   `[nevpt2]`, `Unsupported` naming `[molecule] multiplicity` and #3335.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

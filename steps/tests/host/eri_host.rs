@@ -27,7 +27,7 @@
     reason = "a test's own ledger, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, bytes, device_margin};

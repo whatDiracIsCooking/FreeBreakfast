@@ -50,7 +50,7 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};

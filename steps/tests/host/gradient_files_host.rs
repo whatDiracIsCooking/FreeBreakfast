@@ -6,7 +6,7 @@
 //! beside it is `InvalidConfig` naming `[df_gradient]`, not a file that
 //! loads wrong. The round trip itself is `gradient_files_device.rs`'s.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;

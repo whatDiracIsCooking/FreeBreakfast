@@ -31,7 +31,7 @@
 //! store; each loading MP2 step naming the file an empty `input` lacks,
 //! and a loaded `mp2_response` under `"mp2_hessian"`.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

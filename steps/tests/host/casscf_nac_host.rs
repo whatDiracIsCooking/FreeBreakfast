@@ -12,7 +12,7 @@
 //!   `[gradient]`, `InvalidConfig` at `[nac]`'s line; `[nac]` under the
 //!   SCF, `InvalidConfig` naming the property the method has none of.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
