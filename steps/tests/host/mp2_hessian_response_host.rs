@@ -16,7 +16,7 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Backing;

@@ -7,7 +7,7 @@
 //! wrote, read back with no arithmetic between them, and its packed
 //! triangle is the build's own, S being exactly symmetric.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;

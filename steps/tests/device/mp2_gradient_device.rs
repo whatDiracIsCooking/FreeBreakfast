@@ -52,7 +52,7 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};

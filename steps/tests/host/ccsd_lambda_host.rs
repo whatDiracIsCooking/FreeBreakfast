@@ -18,7 +18,7 @@
 //! - A set `[ccsd] mem_per_gpu` the amplitudes take but Λ does not,
 //!   `InvalidConfig` from `ccsd_lambda`'s `mem_budget` naming the key.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};

@@ -39,7 +39,7 @@
     reason = "a test's host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::error_handling::ErrorKind;

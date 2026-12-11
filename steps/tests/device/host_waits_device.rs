@@ -18,7 +18,7 @@
 //!
 //! One test, so nothing else in the process waits while it counts.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::sync_meter;

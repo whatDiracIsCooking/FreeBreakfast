@@ -27,7 +27,7 @@
 //! The control asserts the failure. No step of the chain writes, since a
 //! write waits on its stream, which a hold refuses.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::controls;

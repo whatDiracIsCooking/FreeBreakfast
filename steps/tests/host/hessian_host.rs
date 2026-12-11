@@ -13,7 +13,7 @@
 //! logs names the width it chose and, short of every atom, that `[eri]
 //! mem_per_gpu` widens it.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

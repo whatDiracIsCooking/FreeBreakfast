@@ -32,7 +32,7 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_steps::{Config, EriStep, Mp2DfHessianStep};
 use serde_json::Value;

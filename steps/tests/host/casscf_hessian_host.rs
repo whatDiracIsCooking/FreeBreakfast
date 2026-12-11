@@ -33,7 +33,7 @@
 //!   the last root, other than `[gradient] root` beside it, or beside
 //!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

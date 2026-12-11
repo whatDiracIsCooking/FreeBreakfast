@@ -59,7 +59,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::Path;

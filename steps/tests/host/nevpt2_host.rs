@@ -17,7 +17,7 @@
 //! - `frozen_core` resolved to a count the run reports, and a count past
 //!   the `[casscf]` core refused, `true` resolving past it among them.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;

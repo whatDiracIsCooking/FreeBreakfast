@@ -70,7 +70,7 @@
 //! shell's margin, `localization_device.rs`); L before at most L after,
 //! and a sweep run. Every run is NaN-filled under the allocation record.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;

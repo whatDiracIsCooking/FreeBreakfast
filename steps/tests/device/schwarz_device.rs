@@ -11,14 +11,14 @@
 //! well under the bar at 1e-12; the two runs take the same path, and each
 //! one's convergence error is second order in its commutator, under 1e-7.
 //! At 0 the energy is also the chain's recorded one within the chain's
-//! bar, 1e-9 (`tests/chain_device.rs`).
+//! bar, 1e-9 (`tests/device/chain_device.rs`).
 //!
 //! A slow case: two full SCF runs of benzene, which return at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases");
 //! `eri_device.rs`'s `the_screen_zeroes_only_columns_under_the_threshold_on_benzene`
 //! is its family's representative at the gates.
 
-mod common;
+use crate::common;
 
 use fb_steps::{EriStep, ScfStep};
 
