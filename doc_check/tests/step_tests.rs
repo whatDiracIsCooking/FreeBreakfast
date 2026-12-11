@@ -114,9 +114,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "stability_device",
-        "its number is fb-steps' own body's (`steps/src/steps/scf/stability.rs`); moving the \
-         body to its crate is the fix; gly10's C would be 4.2 MiB and still build an ERI \
-         (decision 6)",
+        "its check is fb-scf's (`fb_scf::stability::check`, #3738); its cases over it convert \
+         to fb-scf on committed arrays in a follow-up; gly10's C would be 4.2 MiB and still \
+         build an ERI (decision 6)",
     ),
     (
         "steps_device",

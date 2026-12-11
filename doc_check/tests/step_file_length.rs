@@ -46,7 +46,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/mp2/hessian/sum.rs", 498),
     ("steps/src/steps/scf/localization.rs", 607),
     ("steps/src/steps/scf/mod.rs", 686),
-    ("steps/src/steps/scf/stability.rs", 640),
+    ("steps/src/steps/scf/stability.rs", 459),
 ];
 
 /// The lines of `text` outside its test modules.

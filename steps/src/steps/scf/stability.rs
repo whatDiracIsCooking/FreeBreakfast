@@ -10,15 +10,16 @@
 //! each with `eigenvalues` and `residuals`, one a root, and `iterations`
 //! and `passes`, which a load reads, and `stable`; and `stable` (every
 //! check's) and `tolerance`, a report's.
+//!
+//! **Its body** is `fb_scf::stability::check` (#3738): the step declares
+//! its layout in `mem_budget`, carves its lease, calls it, and says the
+//! verdict.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::{Density, EriManager, JkSum};
-use fb_recipes::davidson::{Davidson, Start};
-use fb_scf::OrbitalHessian;
+use fb_integrals::df_eri::EriManager;
+use fb_scf::stability::{self, layout, mode, subspace};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -77,19 +78,19 @@ use record::{RECORD, Record, check_record, kinds, record, set_record};
 /// On the heap, each kind's eigenvalues and residuals, and the J/K weights.
 ///
 /// **At an open shell** (`n_alpha > n_beta`), `kind = "singlet"` is
-/// ROHF → ROHF: the
-/// lowest eigenvalues of ROHF's orbital Hessian `M_RO`,
-/// [`OrbitalHessian::open`]'s product, over its closed → open, closed →
-/// virtual and open → virtual rotations, preconditioned by
+/// ROHF → ROHF: the lowest eigenvalues of ROHF's orbital Hessian `M_RO`,
+/// [`fb_scf::OrbitalHessian::open`]'s product, over its closed → open,
+/// closed → virtual and open → virtual rotations, preconditioned by
 /// [`fb_scf::open_gaps`]' estimate, two densities a column against the
 /// alpha orbitals; its spin Fock matrices formed once from the SCF's
-/// Roothaan matrix by one J/K pass ([`OrbitalHessian::spin_fock`]), in
-/// two more `n²` of the scratch, the first two sums its own. PySCF's
-/// `stability.rohf_internal` Hessian is `2 M_RO`. An unstable one is a
-/// saddle point of ROHF. `kind = "triplet"` there is ROHF → UHF: UHF's
-/// Hessian `M_U` at the ROHF orbitals ([`OrbitalHessian::external`]),
-/// each spin's rotations its own, by [`fb_scf::external_gaps`]'; PySCF's
-/// `uhf_internal` Hessian at the solution taken as UHF's is `2 M_U`.
+/// Roothaan matrix by one J/K pass
+/// ([`fb_scf::OrbitalHessian::spin_fock`]), in two more `n²` of the
+/// scratch, the first two sums its own. PySCF's `stability.rohf_internal`
+/// Hessian is `2 M_RO`. An unstable one is a saddle point of ROHF. `kind
+/// = "triplet"` there is ROHF → UHF: UHF's Hessian `M_U` at the ROHF
+/// orbitals ([`fb_scf::OrbitalHessian::external`]), each spin's rotations
+/// its own, by [`fb_scf::external_gaps`]'; PySCF's `uhf_internal` Hessian
+/// at the solution taken as UHF's is `2 M_U`.
 #[derive(Clone, Copy)]
 pub struct StabilityStep;
 
@@ -219,108 +220,6 @@ fn per_column(dims: &Dims) -> usize {
     1 + usize::from(dims.n_alpha > dims.n_beta)
 }
 
-/// The step's scratch on gpu0, for `roots` pairs and passes of `w`
-/// densities: one layout for `mem_budget`'s declaration and the body's
-/// carving.
-struct Tenants {
-    device: Layout,
-    pinned: Layout,
-    /// The product's left factors and `G C_o` blocks, `n_ao n_occ w` each,
-    /// and its sums, `n_ao²` each.
-    left: Span<f64>,
-    half: Span<f64>,
-    sums: Vec<Span<f64>>,
-    /// At an open shell, the spin Fock matrices in the MO basis, `n²`
-    /// each.
-    fock: Option<(Span<f64>, Span<f64>)>,
-    /// Each mode's solve ([`mode`]), the closed shell's or ROHF's then
-    /// the external one's, when a kind checked is in it.
-    solves: [Option<Solve>; 2],
-}
-
-/// One mode's solve at its order, the rotations: the diagonal's gaps and
-/// their floored inverse, side by side, and their host end, the Ritz
-/// vectors, the order × the Davidson's block
-/// ([`fb_orbital_opt::follow::davidson_block`]), and the Davidson.
-struct Solve {
-    constants: Span<f64>,
-    h_constants: Span<f64>,
-    vectors: Span<f64>,
-    davidson: Davidson,
-}
-
-/// The mode a kind's check takes and its order: for the triplet at an
-/// open shell (ROHF → UHF) 1 and UHF's rotations, each spin's
-/// closed-shell count, else 0 and [`OrbitalHessian::rotations`].
-fn mode(dims: &Dims, triplet: bool) -> (usize, usize) {
-    let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
-    let rotations = |a, o| OrbitalHessian::rotations((n, a, o));
-    if triplet && a > o {
-        (1, rotations(a, a) + rotations(o, o))
-    } else {
-        (0, rotations(a, o))
-    }
-}
-
-impl Tenants {
-    /// The layout at `shared`'s dimensions, `roots` pairs and passes of `w`
-    /// densities; `lwork` is syevd's work at an order on gpu0, asked for
-    /// the Davidson's at a subspace above 64.
-    ///
-    /// # Errors
-    /// `lwork`'s failure.
-    fn new(
-        shared: &Shared,
-        roots: usize,
-        w: usize,
-        mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Tenants> {
-        let dims = &shared.dims;
-        let (n, a, b) = (dims.n_ao, dims.n_alpha, dims.n_beta);
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let (left, half) = (device.span(n * a * w), device.span(n * a * w));
-        let sums = (0..w).map(|_| device.span(n * n)).collect();
-        let fock = (a > b).then(|| (device.span(n * n), device.span(n * n)));
-        let (singlet, triplet) = kinds(shared.options::<StabilityStep>().kind);
-        let mut solves = [None, None];
-        for (wanted, triplet) in [(singlet, false), (triplet, true)] {
-            let (m, vo) = mode(dims, triplet);
-            if !wanted || solves[m].is_some() {
-                continue;
-            }
-            let (constants, h_constants) = (device.span(2 * vo), pinned.span(2 * vo));
-            let block = fb_orbital_opt::follow::davidson_block(vo, roots);
-            let vectors = device.span(vo * block);
-            let s = subspace(vo, roots);
-            let davidson = Davidson::new(&mut device, &mut pinned, vo, block, s, &mut lwork)?;
-            solves[m] = Some(Solve {
-                constants,
-                h_constants,
-                vectors,
-                davidson,
-            });
-        }
-        Ok(Tenants {
-            device,
-            pinned,
-            left,
-            half,
-            sums,
-            fock,
-            solves,
-        })
-    }
-}
-
-/// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
-/// eight vectors a root and at least 24, at most the operator's order (the
-/// stability check's and the follow's). At one root from three unit
-/// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
-/// 8, of the default 100 (#2502).
-fn subspace(vo: usize, roots: usize) -> usize {
-    (8 * roots).max(24).min(vo)
-}
-
 impl Step<MainBus> for StabilityStep {
     const NAME: &'static str = "stability";
     type Output = StabilityOutput;
@@ -369,7 +268,7 @@ impl Step<MainBus> for StabilityStep {
                 Self::NAME
             )));
         }
-        let (k, vo) = (options.roots, mode(dims, kinds(options.kind).1).1);
+        let (k, vo) = (options.roots, mode((n, a, o), kinds(options.kind).1).1);
         let w = width(shared, budget.gpus(), k);
         if w == 0 {
             return Err(Error::unsupported(format!(
@@ -389,7 +288,9 @@ impl Step<MainBus> for StabilityStep {
                 Self::NAME
             )));
         }
-        let tenants = Tenants::new(shared, k, w, |s| shared.syevd_lwork(budget, s))?;
+        let tenants = layout((n, a, o), kinds(options.kind), k, w, |s| {
+            shared.syevd_lwork(budget, s)
+        })?;
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -431,129 +332,42 @@ impl Step<MainBus> for StabilityStep {
         let shared = view.shared();
         let options = shared.options::<Self>();
         let dims = &shared.dims;
-        let basis = &shared.basis;
         let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
-        let (k, w, per) = (options.roots, out.width, per_column(dims));
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let jk =
-            &mut |held: &mut Held<'_>, d: (&[Density<'_>], bool), sums: &mut [JkSum<'_, '_>]| {
-                manager.build_jk(&dims.eri, basis, held, d, sums)
-            };
-        let eps = scf.epsilon();
-        let c = scf.c_device();
-        let (c_o, c_v) = (part(c, 0, n * a), part(c, n * a, n * (n - a)));
-
-        let t = Tenants::new(shared, k, w, |s| held.gpu(GPU0).syevd_lwork(s))?;
-        let mut left = scratch.device(GPU0, t.left);
-        let mut half = scratch.device(GPU0, t.half);
-        let mut sums: Vec<DeviceScratch<'_, f64>> = t
-            .sums
-            .into_iter()
-            .map(|s| scratch.device(GPU0, s))
-            .collect();
-        let mut fock = t
-            .fock
-            .map(|(a, b)| (scratch.device(GPU0, a), scratch.device(GPU0, b)));
-        // Each mode's diagonal and its floored inverse, uploaded once from a
-        // tenant nothing rewrites, so the `Pending` is dropped (the bytes
-        // stay carved to the step-end sync); and its start, the unit block
-        // ([`davidson_start`]).
-        let mut solves = [None, None];
-        for (m, solve) in t.solves.into_iter().enumerate() {
-            let Some(solve) = solve else { continue };
-            let vo = mode(dims, m == 1).1;
-            let mut constants = scratch.device(GPU0, solve.constants);
-            let mut h_constants = scratch.pinned(GPU0, solve.h_constants);
-            let (gaps, inverse) = h_constants.split_at_mut(vo);
-            let (e, diagonal) = (&eps[..n], (&mut *gaps, &mut *inverse));
-            match (m, out.open) {
-                (1, _) => fb_scf::external_gaps(e, (a, o), diagonal),
-                (_, true) => fb_scf::open_gaps(e, (a, o), diagonal),
-                _ => fb_scf::gaps(e, o, diagonal),
+        let carved = layout(
+            (n, a, o),
+            kinds(options.kind),
+            options.roots,
+            out.width,
+            |s| held.gpu(GPU0).syevd_lwork(s),
+        )?
+        .carve(scratch);
+        let StabilityOutput {
+            singlet,
+            triplet,
+            weights,
+            ..
+        } = out;
+        let records = stability::check(
+            held,
+            (manager, &dims.eri, &shared.basis),
+            (n, a, o),
+            (scf.epsilon(), scf.c_device(), scf.fock()),
+            carved,
+            weights,
+            &stability::Options {
+                roots: options.roots,
+                tolerance: options.tolerance,
+                max_iterations: options.max_iterations,
+            },
+            (roots(singlet.as_mut()), roots(triplet.as_mut())),
+        )?;
+        for (check, (iterations, passes)) in [singlet, triplet].into_iter().zip(records) {
+            if let Some(check) = check {
+                (check.iterations, check.passes) = (iterations, passes);
             }
-            let start = fb_orbital_opt::follow::davidson_start(gaps, inverse, k);
-            drop(
-                held.gpu(GPU0)
-                    .stream()
-                    .upload(&mut constants, h_constants)?,
-            );
-            let (vectors, solver) = (scratch.device(GPU0, solve.vectors), solve.davidson);
-            solves[m] = Some((vo, constants, start, vectors, solver.carve(scratch)));
-        }
-
-        let mut passes = manager.passes();
-        if let Some((fa, fb)) = &mut fock {
-            let Some(roothaan) = scf.fock() else {
-                return Err(Error::unsupported(
-                    "stability: an open shell's SCF left no Roothaan matrix",
-                ));
-            };
-            let (delta, t) = sums.split_at_mut(1);
-            let scratch = (&mut delta[0], &mut t[0]);
-            OrbitalHessian::spin_fock(held, jk, (n, a, o), (c, roothaan), (fa, fb), scratch)?;
-        }
-        let _davidson = scope!(info, "davidson");
-        let checks = [(false, out.singlet.as_mut()), (true, out.triplet.as_mut())];
-        for (triplet, check) in checks {
-            let Some(check) = check else { continue };
-            let Some((vo, constants, start, vectors, solver)) = &mut solves[mode(dims, triplet).0]
-            else {
-                continue;
-            };
-            let (vo, gap, prec) = (*vo, part(constants, 0, *vo), part(constants, *vo, *vo));
-            let hessian = if let Some((fa, fb)) = &fock {
-                OrbitalHessian::open_weights(&mut out.weights, w);
-                let (fa, fb) = (part(fa, 0, n * n), part(fb, 0, n * n));
-                let c_sv = part(c, n * o, n * (n - o));
-                let mode = if triplet {
-                    OrbitalHessian::external
-                } else {
-                    OrbitalHessian::open
-                };
-                mode((n, a, o), (c_o, c_v, c_sv), (fa, fb), &out.weights)
-            } else {
-                if triplet {
-                    OrbitalHessian::triplet_weights(&mut out.weights, w);
-                } else {
-                    OrbitalHessian::weights(&mut out.weights, w);
-                }
-                OrbitalHessian::new((n, o), (c_o, c_v), gap, &out.weights)
-            };
-            check.iterations = solver.solve(
-                held,
-                if triplet {
-                    "stability (triplet)"
-                } else {
-                    Self::NAME
-                },
-                &prec,
-                Start::Units(&start.0, start.1),
-                (
-                    options.tolerance,
-                    options.max_iterations,
-                    -options.tolerance,
-                ),
-                (&mut check.eigenvalues[..], &mut check.residuals[..]),
-                vectors,
-                |held, input, output| {
-                    let m = input.len() / vo;
-                    for c0 in (0..m).step_by(w / per) {
-                        let mc = (w / per).min(m - c0);
-                        hessian.apply(
-                            held,
-                            jk,
-                            (&mut left, &mut half, &mut sums),
-                            (&part(input, c0 * vo, mc * vo), mc),
-                            &mut part_mut(output, c0 * vo, mc * vo),
-                        )?;
-                    }
-                    Ok(())
-                },
-            )?;
-            check.passes = manager.passes() - passes;
-            passes = manager.passes();
         }
         say(out);
         Ok(())
@@ -620,6 +434,11 @@ fn line(name: &str, check: &StabilityCheck) -> String {
         check.passes,
         if check.stable() { "stable" } else { "unstable" }
     )
+}
+
+/// A check's eigenvalues and residuals, as [`stability::check`] fills them.
+fn roots(check: Option<&mut StabilityCheck>) -> Option<stability::Roots<'_>> {
+    check.map(|c| (&mut c.eigenvalues[..], &mut c.residuals[..]))
 }
 
 /// `stability.json` (the module doc's "Its file").
