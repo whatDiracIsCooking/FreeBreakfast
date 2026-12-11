@@ -14,7 +14,8 @@
 //!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
 //!   `[gradient] root` other than 0; with it `[casscf]
 //!   dynamic_weights_beta` (#3333), one root, and a `[gradient] root` past
-//!   the roots.
+//!   the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
+//!   `[nevpt2]`, `Unsupported` naming `[molecule] multiplicity` and #3335.
 
 mod common;
 
@@ -29,8 +30,13 @@ fn dry(tables: &str) -> Result<Run> {
 
 /// [`dry`] with `eri` among `[eri]`'s keys.
 fn dry_eri(eri: &str, tables: &str) -> Result<Run> {
+    dry_molecule("", eri, tables)
+}
+
+/// [`dry_eri`] with `molecule` among `[molecule]`'s keys.
+fn dry_molecule(molecule: &str, eri: &str, tables: &str) -> Result<Run> {
     let text = format!(
-        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+        "[molecule]\nxyz = \"h2o.xyz\"\n{molecule}[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry(""))?;
@@ -148,6 +154,26 @@ fn each_refusal_names_its_key() {
         let error = refused(&tables, dry(&tables));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
+    }
+    // An open shell: the energy takes it, its gradient and coupling not
+    // until #3335, `Unsupported` naming `[molecule]`'s spin line.
+    let doublet = "charge = 1\nmultiplicity = 2\n";
+    let sa2 = "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n";
+    for (tables, table) in [
+        (
+            "[casscf]\nncas = 4\nnelecas = 3\n[nevpt2]\n[gradient]\n".to_owned(),
+            "[gradient]",
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [0, 1]\n"),
+            "[nac]",
+        ),
+    ] {
+        let error = refused(&tables, dry_molecule(doublet, "", &tables));
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        for name in [table, "[molecule] multiplicity", "#3335"] {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }

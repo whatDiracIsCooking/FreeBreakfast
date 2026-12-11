@@ -624,7 +624,8 @@ beside `[nevpt2]` over a `[casscf]` of two or more roots without
 its reference is the QD gradient); `[gradient] root` other than 0 without
 `quasi_degenerate`; `[nac]` beside `[nevpt2]` without `quasi_degenerate`;
 `[nac]` with `frozen_core`; `[nac]` beside `[gradient]`; and the energy's
-own refusals ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
+own refusals, `[gradient]` or `[nac]` at N_α ≠ N_β among them
+(`Unsupported`, until #3335) ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
 gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic

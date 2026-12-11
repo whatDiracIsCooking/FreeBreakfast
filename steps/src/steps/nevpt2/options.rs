@@ -10,16 +10,19 @@ use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::sum::GradientStep;
 
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
 /// contracted NEVPT2 of every root of a `[casscf]` or a `[casci]`, over
 /// the SCF's fitted
 /// ERI (`docs/nevpt2.md`, "Config"), every key at its default when absent.
 /// Setup refuses, each before anything is allocated and before any SCF
-/// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key; a
-/// molecule whose N_α and N_β differ, `Unsupported` naming its line and
-/// #3710, which lifts it; both `[casscf]` and `[casci]`, or neither,
+/// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key;
+/// `[gradient]` or `[nac]` beside it at N_α ≠ N_β, `Unsupported` naming
+/// `[molecule]`'s line and #3335, which lifts it (every root has the
+/// molecule's spin, so the energy alone takes an open shell); both `[casscf]` and `[casci]`, or neither,
 /// naming the two tables; `[casci] load = true`, whose files hold no CI
 /// vectors; `quasi_degenerate = true` beside `[casci]`, naming both,
 /// or over fewer than two `[casscf]` roots;
@@ -129,9 +132,18 @@ impl Table for Nevpt2Table {
                 config.tables.at(EriStep::TABLE).unwrap_or_default()
             )));
         }
-        if dims.n_alpha != dims.n_beta {
+        let derivative = [
+            (config.written::<GradientStep>(), GradientStep::TABLE),
+            (config.written::<CasscfNacStep>(), CasscfNacStep::TABLE),
+        ]
+        .into_iter()
+        .find_map(|(written, table)| written.then_some(table));
+        if let Some(table) = derivative
+            && dims.n_alpha != dims.n_beta
+        {
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [nevpt2] is closed-shell until #3710 lifts it",
+                "{}: [molecule] multiplicity = {}: [{table}] beside [nevpt2] is closed-shell \
+                 until #3335 lifts it",
                 config.molecule.at, config.molecule.multiplicity
             )));
         }

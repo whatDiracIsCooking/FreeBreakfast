@@ -5,7 +5,9 @@
 //! DF-RHF; PySCF's SC and block2's PC over cc-pVDZ-JKFIT and the tree's
 //! basis JSON), each class and the total against the goldens; and the
 //! step's file's round trip over a `[casscf]` (`docs/step_files.md`, "The
-//! round-trip tests"). The rest of the numerics, N₂ over its DF-CASSCF,
+//! round-trip tests"); and one chain run through `[casscf]` at an open
+//! shell (#3710), the water cation's doublet's PC against `fb-mcscf`'s
+//! `nevpt2/h2o_cation_ccpvdz_cas54`. The rest of the numerics, N₂ over its DF-CASSCF,
 //! water's and formaldehyde's SC and PC and their frozen cores, are
 //! `fb-mcscf`'s `nevpt2_device.rs`, over committed orbitals (#3606).
 //!
@@ -36,7 +38,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasciStep, Config, Nevpt2Step, run};
+use fb_steps::{CasciStep, CasscfStep, Config, Nevpt2Step, run};
 
 /// A class energy's and a total's bar, hartree.
 const BAR: f64 = 1e-7;
@@ -132,6 +134,64 @@ fn reaches_the_goldens(contraction: &str, (classes, total): (&str, &str), skip: 
 fn over_the_casci_sc_is_pyscfs_and_pc_block2s() {
     reaches_the_goldens("sc", ("class_energies", "e_nevpt2_total"), Some(5));
     reaches_the_goldens("pc", ("pc_class_energies", "e_pc_total"), None);
+}
+
+/// `fb-mcscf`'s open-shell case, the water cation's doublet.
+const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
+
+/// An open shell through `[casscf]` (#3710): the water cation's doublet,
+/// the run's own DF-ROHF to the frontier CAS(5,4)'s DF-CASSCF at
+/// `conv_tol_grad = 1e-9` (`fb-mcscf`'s `nevpt2_device.rs`' bar
+/// analysis) and `[nevpt2]` at its defaults, the state-specific PC, every
+/// class and the total against `nevpt2_open_shell.json`'s golden at
+/// [`BAR`], the CASSCF energy at [`CASSCF_BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the committed run directories hold no open-shell CASSCF,
+// whose solution the step reads.
+fn an_open_shells_pc_over_the_casscf_is_block2s() {
+    let text = std::fs::read_to_string(data().join("nevpt2_open_shell.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let case = &json["cases"][OPEN_SHELL_CASE];
+    assert_eq!(case["aux_basis"], "cc-pVDZ-JKFIT");
+    let atoms: Vec<serde_json::Value> = (case["geometry_bohr"].as_array().unwrap().iter())
+        .map(|a| serde_json::json!({"symbol": a[0], "coord": a[1]}))
+        .collect();
+    let reference = serde_json::json!({
+        "name": "water_cation", "atoms": atoms, "charge": 1, "multiplicity": 2,
+        "basis": "cc-pvdz", "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "nevpt2_open_shell_");
+    let scf = "energy_tolerance = 1e-13\ncommutator_tolerance = 1e-11\nmax_iterations = 200\n";
+    config.set_table("scf", scf).unwrap();
+    let casscf = "ncas = 4\nnelecas = 5\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\n";
+    config.set_table("casscf", casscf).unwrap();
+    config.set_table("nevpt2", "").unwrap();
+    let ran = run(config, Backing::Real).expect("the chain runs");
+    let e_casscf = case["e_casci"].as_f64().unwrap();
+    let got = ran.plan.output(CasscfStep).energy();
+    let miss = (got - e_casscf).abs();
+    println!("{OPEN_SHELL_CASE}: E_CASSCF {got:.12}, |dE| {miss:.1e}");
+    assert!(miss <= CASSCF_BAR, "the CASSCF: |dE| = {miss:e}");
+    let out = ran.plan.output(Nevpt2Step);
+    let dir = data().join(OPEN_SHELL_CASE);
+    let golden = |name: &str| {
+        fb_io::npy::read_npy(&dir.join(format!("{name}.npy")))
+            .unwrap()
+            .data
+    };
+    for (k, (g, w)) in (out.class_energies(0).iter())
+        .zip(&golden("pc_class_energies"))
+        .enumerate()
+    {
+        let miss = (g - w).abs();
+        println!("pc class {k}: {g:.12} against {w:.12}, |d| {miss:.1e}");
+        assert!(miss <= BAR, "pc class {k}: |d| = {miss:e}");
+    }
+    let total = golden("e_pc_total")[0];
+    let miss = (out.correlation_energies()[0] - total).abs();
+    println!("pc total: |d| {miss:.1e}");
+    assert!(miss <= BAR, "pc total: |d| = {miss:e}");
 }
 
 /// `nevpt2.json` through [`common::round_trip`] on water's CAS(4,4):

@@ -699,6 +699,7 @@ fn a_run_is_its_tables() {
             "nevpt2_gradient",
             format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
         ),
+        ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
         ("overlap", "overlap".to_owned()),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),
