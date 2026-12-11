@@ -18,8 +18,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::df_metric_gradient::metric_gradient;
-use fb_integrals_host::s_overlap_gradient::{overlap_gradient, overlap_half_gradient};
+use fb_mcscf::nac::{combine, csf_term, numerator};
 use serde::{Deserialize, Serialize};
 
 pub use super::coupling::NacTable;
@@ -94,63 +93,6 @@ impl CasscfNacOutput {
     }
 }
 
-/// A derivative pass's numerator into `numerator` (`n_atom × 3`): inside
-/// the host pool `fb-integrals-host`'s kinetic and potential gradients at
-/// the pass's D, the overlap's at its W and `Σ W_PQ d(P|Q)/dR` at its
-/// W_PQ, with its three-center term, `(d, energy_weighted, w_pq,
-/// three_center)` as `casscf_df_gradient` leaves them; the QD-NEVPT2
-/// coupling's `nevpt2_nac` sums each of its passes so.
-pub(crate) fn terms(
-    shared: &Shared,
-    aux: &fb_basis::BasisSet,
-    (d, energy_weighted, w_pq, three_center): (&[f64], &[f64], &[f64], &[f64]),
-    numerator: &mut [f64],
-) {
-    let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-    let basis = &shared.basis;
-    let (kinetic, potential, overlap, metric) = shared.host_pool().install(|| {
-        (
-            fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, d),
-            fb_integrals_host::v_potential_en_gradient::potential_en_gradient(basis, &charges, d),
-            overlap_gradient(basis, energy_weighted),
-            metric_gradient(aux, w_pq),
-        )
-    });
-    for (i, h) in numerator.iter_mut().enumerate() {
-        *h = kinetic[i] + potential[i] - overlap[i] + three_center[i] + metric[i];
-    }
-}
-
-/// The CSF term ½ G[M] into `csf` (`n_atom × 3`) of a basis-motion matrix
-/// M, `n_ao²`, by the overlap's half derivative inside the host pool: the
-/// CASSCF coupling's at `casscf_df_gradient`'s Dᵀ − D, and the QD-NEVPT2
-/// coupling's at each piece's.
-pub(crate) fn csf_term(shared: &Shared, matrix: &[f64], csf: &mut [f64]) {
-    let half = (shared.host_pool()).install(|| overlap_half_gradient(&shared.basis, matrix));
-    for (csf, g) in csf.iter_mut().zip(&half) {
-        *csf = 0.5 * g;
-    }
-}
-
-/// d_IJ from the numerator `h`, the CSF term `csf` and the gap E_J − E_I
-/// by `(mult_ediff, use_etfs)`, into `total` (`docs/casscf_gradient.md`,
-/// "The coupling", the options' table).
-pub(crate) fn combine(
-    total: &mut [f64],
-    (h, csf): (&[f64], &[f64]),
-    gap: f64,
-    options: (bool, bool),
-) {
-    for ((d, h), csf) in total.iter_mut().zip(h).zip(csf) {
-        *d = match options {
-            (false, false) => h / gap + csf,
-            (false, true) => h / gap,
-            (true, false) => h + gap * csf,
-            (true, true) => *h,
-        };
-    }
-}
-
 /// `nac.json`'s fields, every one a load's.
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -213,8 +155,9 @@ impl Step<MainBus> for CasscfNacStep {
         })
     }
 
-    /// `terms` at the pass, h_IJ, and `csf_term` at its CSF matrix,
-    /// d^CSF; then the total by the options.
+    /// `fb_mcscf::nac`'s `numerator` at the pass, h_IJ, and `csf_term`
+    /// at its CSF matrix, d^CSF, inside the host pool; then the total by
+    /// the options (`combine`).
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the gap's refusal, `Unsupported`
@@ -239,8 +182,11 @@ impl Step<MainBus> for CasscfNacStep {
             pass.w(),
             pass.three_center(),
         );
-        terms(shared, aux, of, &mut out.numerator);
-        csf_term(shared, pass.csf_matrix(), &mut out.csf);
+        let (basis, molecule) = (&shared.basis, &shared.molecule);
+        shared.host_pool().install(|| {
+            numerator((basis, aux, molecule), of, &mut out.numerator);
+            csf_term(basis, pass.csf_matrix(), &mut out.csf);
+        });
         drop(stage);
         combine(&mut out.total, (&out.numerator, &out.csf), gap, out.options);
         let (bra, ket) = out.states;
@@ -368,55 +314,5 @@ impl Entry for CasscfNacStep {
             if out.options.1 { ", no CSF term" } else { "" },
             out.response.0
         )])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::combine;
-
-    /// The four combinations of `mult_ediff` and `use_etfs` at the skew
-    /// H₂CO SA-3's (0, 1) against `fb-mcscf`'s `casscf_nac.json`, PySCF's
-    /// `nac.sacasscf` (`docs/casscf_gradient.md`, "The coupling"): its
-    /// `total` and `etf` from the file's `h` and `csf` at its gap, and each
-    /// times the gap under `mult_ediff`, to 1e-12 of the total's largest:
-    /// the same doubles, one division apart.
-    #[test]
-    fn the_options_combine_as_pyscfs() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/casscf_nac.json");
-        let doc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let case = (doc["cases"].as_array().unwrap().iter())
-            .find(|c| c["name"] == "h2co_skew_ccpvdz_sa3")
-            .unwrap();
-        let pair = (case["couplings"].as_array().unwrap().iter())
-            .find(|c| c["bra"] == 0 && c["ket"] == 1)
-            .unwrap();
-        let rows = |key: &str| -> Vec<f64> {
-            (pair[key].as_array().unwrap().iter())
-                .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
-                .collect()
-        };
-        let (h, csf, total, etf) = (rows("h"), rows("csf"), rows("total"), rows("etf"));
-        let gap = pair["energy_gap"].as_f64().unwrap();
-        let largest = total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        for (options, scale, want) in [
-            ((false, false), 1.0, &total),
-            ((false, true), 1.0, &etf),
-            ((true, false), gap, &total),
-            ((true, true), gap, &etf),
-        ] {
-            let mut got: Vec<f64> = h.iter().map(|_| f64::NAN).collect();
-            combine(&mut got, (&h, &csf), gap, options);
-            let off = (got.iter().zip(want.iter()))
-                .fold(0.0_f64, |m, (g, w)| m.max((g - scale * w).abs()));
-            assert!(
-                off <= 1e-12 * largest * scale,
-                "{options:?}: off by {off:e}"
-            );
-        }
     }
 }

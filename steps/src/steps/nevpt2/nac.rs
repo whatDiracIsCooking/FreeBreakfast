@@ -2,8 +2,8 @@
 //! "Steps"), a host step: the QD-NEVPT2 derivative coupling ⟨P|∂Q/∂R⟩
 //! between QD states `[nac] states = [P, Q]`, bra and ket, beside
 //! `[nevpt2] quasi_degenerate`, from `casscf_df_gradient`'s passes and
-//! `nevpt2_response`'s basis-motion matrices, by `casscf_nac`'s host
-//! terms and combine (no second copy). Its table is `[nevpt2_nac]`, its
+//! `nevpt2_response`'s basis-motion matrices, by `fb_mcscf::nac`'s host
+//! terms and combine, `casscf_nac`'s (no second copy). Its table is `[nevpt2_nac]`, its
 //! `load` and `write` alone; the coupling's keys are `[nac]`'s.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default where
@@ -20,6 +20,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_mcscf::nac::{combine, csf_term, numerator};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -29,7 +30,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::df::CasscfDfGradientStep;
-use crate::steps::casscf::gradient::nac::{CasscfNacStep, combine, csf_term, terms};
+use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// The `nevpt2_nac` step: a host step with no lock.
@@ -44,7 +45,8 @@ pub struct Nevpt2NacStep;
 /// ```
 ///
 /// each piece a derivative pass's one-electron, metric and three-center
-/// terms (`terms`), d^CAS and d^PT2 with their basis motion's CSF term
+/// terms (`fb_mcscf::nac::numerator`), d^CAS and d^PT2 with their basis
+/// motion's CSF term
 /// (`csf_term`); the total by `[nac] mult_ediff` and `use_etfs`
 /// (`combine` over the pass's sum h_PQ + (E_Q − E_P) (d^CAS + d^PT2)
 /// without their CSF terms, and the CSF terms' sum); with `[nac] pieces`
@@ -178,7 +180,8 @@ impl Step<MainBus> for Nevpt2NacStep {
         })
     }
 
-    /// `terms` at each of `casscf_df_gradient`'s passes and
+    /// `fb_mcscf::nac`'s `numerator` at each of `casscf_df_gradient`'s
+    /// passes and
     /// `csf_term` at each piece's basis motion, inside the host pool;
     /// then the pieces and the total by the options.
     ///
@@ -206,22 +209,25 @@ impl Step<MainBus> for Nevpt2NacStep {
         let len = out.total.len();
         let ediff = k.report.ediff;
         let stage = scope!("one-electron terms");
-        terms(shared, aux, pass.pass(0), &mut out.numerator);
+        let sets = (&shared.basis, aux, &shared.molecule);
         let (cas_motion, pt2_motion) = k.motion.split_at(k.motion.len() / 2);
-        csf_term(shared, cas_motion, &mut out.csf);
-        csf_term(shared, pt2_motion, &mut out.total);
-        if !out.pieces.is_empty() {
-            let (h, rest) = out.pieces.split_at_mut(len);
-            let (cas, pt2) = rest.split_at_mut(len);
-            h.copy_from_slice(&out.numerator);
-            terms(shared, aux, pass.pass(1), cas);
-            terms(shared, aux, pass.pass(2), pt2);
-            for i in 0..len {
-                out.numerator[i] += ediff * (cas[i] + pt2[i]);
-                cas[i] += out.csf[i];
-                pt2[i] += out.total[i];
+        shared.host_pool().install(|| {
+            numerator(sets, pass.pass(0), &mut out.numerator);
+            csf_term(sets.0, cas_motion, &mut out.csf);
+            csf_term(sets.0, pt2_motion, &mut out.total);
+            if !out.pieces.is_empty() {
+                let (h, rest) = out.pieces.split_at_mut(len);
+                let (cas, pt2) = rest.split_at_mut(len);
+                h.copy_from_slice(&out.numerator);
+                numerator(sets, pass.pass(1), cas);
+                numerator(sets, pass.pass(2), pt2);
+                for i in 0..len {
+                    out.numerator[i] += ediff * (cas[i] + pt2[i]);
+                    cas[i] += out.csf[i];
+                    pt2[i] += out.total[i];
+                }
             }
-        }
+        });
         drop(stage);
         for (csf, pt2) in out.csf.iter_mut().zip(&out.total[..]) {
             *csf += pt2;

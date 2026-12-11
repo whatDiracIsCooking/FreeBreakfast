@@ -25,7 +25,9 @@ fb-core.workspace = true
 # integrals the Fock reads (`fock::build`).
 fb-integrals.workspace = true
 # The CP-CASSCF field's dipole integrals on the host pool
-# (`hessian_response`), and in the tests the fit's metric on the host.
+# (`hessian_response`), the coupling's host terms (`nac::numerator`,
+# `nac::csf_term`: the DF gradient's one- and two-electron terms and the
+# overlap's half derivative), and in the tests the fit's metric on the host.
 fb-integrals-host.workspace = true
 # The step of the loop (`solve`): TRAH over the CI-relaxed Hessian.
 fb-orbital-opt.workspace = true
@@ -36,6 +38,8 @@ fb-recipes.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+# The slow cases' switch (`device::fast_tests`).
+fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The Fock's case over a real manager (`tests/device/fock_device.rs`): B read back
 # whole (`b_whole`) for the host's dense formulas.
 fb-integrals = { workspace = true, features = ["test-support"] }

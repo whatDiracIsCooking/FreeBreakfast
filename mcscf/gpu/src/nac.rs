@@ -17,6 +17,8 @@
 //! | Its Z-vector's right-hand side g^(IJ) = g(γ^IJ, Γ^IJ) − g(0, 0), no CI and no rotation part, at any weights | [`transition_gradient`] |
 //! | The Z-vector's tolerance, the caller's times the gap in [1e-2, 1] hartree | [`tolerance`] |
 //! | The CSF term's matrix `C_a (γᵀ − γ) C_aᵀ` at `fb_ci::rdm::trans_rdm1(I, J)`, contracted by the host's overlap half derivative | [`csf_matrix`] |
+//! | The numerator on the host: the DF gradient's one-electron and two-electron terms at the pass's D, W, W_PQ and three-center term, no nuclear repulsion | [`numerator`] |
+//! | The CSF term on the host, `½ G[·]` of the CSF matrix, and d_IJ by `[nac] mult_ediff` and `use_etfs` | [`csf_term`], [`combine`] |
 //!
 //! **A combination of couplings** (`docs/nevpt2_gradient.md`, "The
 //! coupling": d^CAS and d^PT2), for T an antisymmetric matrix over the
@@ -52,6 +54,7 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
@@ -64,6 +67,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals_host::df_gradient;
+use fb_integrals_host::s_overlap_gradient::overlap_half_gradient;
 use fb_recipes::einsum::{Block, permute};
 
 use crate::fock::{self, Matrices};
@@ -271,6 +276,93 @@ fn add_pair(
     gpu.gemm(
         OP_N, OP_T, ni, ni, ai, 1.0, &half, ni, c_act, ni, beta, into, ni,
     )
+}
+
+/// A coupling's numerator into `numerator`, `n_atom × 3` at `3 A + k`,
+/// hartree/bohr, from a derivative pass's `(d, energy_weighted, w_pq,
+/// three_center)` at the pair's Lagrangian (`docs/casscf_gradient.md`,
+/// "The coupling"):
+///
+/// ```text
+/// h_IJ = Σ D dT + Σ D dV − Σ W dS + Σ Γ_P,mn d(mn|P)/dR + Σ W_PQ d(P|Q)/dR
+/// ```
+///
+/// the DF gradient's host terms (`fb_integrals_host::df_gradient`) less
+/// the nuclear repulsion: d and the energy-weighted W over `basis`,
+/// `n_ao²` column-major, W_PQ over `aux`, `n_aux²`, and the pass's
+/// three-center term, `n_atom × 3`. `molecule` is the one both sets are
+/// placed on. The CASSCF coupling's and each of the QD-NEVPT2 coupling's
+/// passes alike. The integrals' rayon tasks run in the pool this is
+/// called in.
+#[debug_requires(
+    eq!(numerator.len(), three_center.len()),
+    "the numerator is n_atom × 3, as the three-center term"
+)]
+pub fn numerator(
+    (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
+    (d, energy_weighted, w_pq, three_center): (&[f64], &[f64], &[f64], &[f64]),
+    numerator: &mut [f64],
+) {
+    let [kinetic, potential, overlap, _] =
+        df_gradient::one_electron_terms(basis, molecule, d, energy_weighted);
+    let two_electron = df_gradient::two_electron_term(aux, None, three_center, w_pq);
+    df_gradient::sum(
+        &[
+            Some(&kinetic),
+            Some(&potential),
+            Some(&overlap),
+            Some(&two_electron),
+        ],
+        numerator,
+        None,
+    );
+}
+
+/// The CSF term `½ G[M]` into `csf`, `n_atom × 3` at `3 A + k`, bohr⁻¹, of
+/// a basis-motion matrix `matrix` over `basis`, `n_ao²` column-major, G
+/// the overlap's half derivative (`overlap_half_gradient`): the CASSCF
+/// coupling's d^CSF_IJ at [`csf_matrix`]'s `Dᵀ − D`, and the QD-NEVPT2
+/// coupling's at each piece's [`motion_matrix`]. The integrals' rayon
+/// tasks run in the pool this is called in.
+#[debug_requires(
+    eq!(Some(matrix.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
+    "the matrix is n_ao × n_ao"
+)]
+pub fn csf_term(basis: &BasisSet, matrix: &[f64], csf: &mut [f64]) {
+    let half = overlap_half_gradient(basis, matrix);
+    for (csf, g) in csf.iter_mut().zip(&half) {
+        *csf = 0.5 * g;
+    }
+}
+
+/// d_IJ into `total` from the numerator `h`, the CSF term `csf` and the
+/// gap E_J − E_I by `(mult_ediff, use_etfs)` (`docs/casscf_gradient.md`,
+/// "The coupling", the options' table): `h / gap + csf`, `h / gap` without
+/// the CSF term, and each times the gap under `mult_ediff`.
+///
+/// ```
+/// use fb_mcscf::nac::combine;
+///
+/// let (h, csf) = ([0.5, -1.0], [0.25, 0.0]);
+/// let mut total = [f64::NAN; 2];
+/// combine(&mut total, (&h, &csf), 0.5, (false, false));
+/// assert_eq!(total, [1.25, -2.0]);
+/// combine(&mut total, (&h, &csf), 0.5, (true, true));
+/// assert_eq!(total, h);
+/// ```
+#[debug_requires(
+    eq!(h.len(), total.len()) && eq!(csf.len(), total.len()),
+    "the numerator and the CSF term are the total's length"
+)]
+pub fn combine(total: &mut [f64], (h, csf): (&[f64], &[f64]), gap: f64, options: (bool, bool)) {
+    for ((d, h), csf) in total.iter_mut().zip(h).zip(csf) {
+        *d = match options {
+            (false, false) => h / gap + csf,
+            (false, true) => h / gap,
+            (true, false) => h + gap * csf,
+            (true, true) => *h,
+        };
+    }
 }
 
 /// The combination's pair coefficients P into `into` from `t`, T over the roots,
@@ -914,7 +1006,9 @@ impl Tenants<'_> {
 mod tests {
     use fb_core::error_handling::ErrorKind;
 
-    use super::{pair_coefficients, tolerance};
+    use std::path::Path;
+
+    use super::{combine, pair_coefficients, tolerance};
 
     /// P is T's antisymmetric part over each pair's gap, symmetric, its
     /// diagonal zero; a T off antisymmetry by more than 1e-12 of its largest
@@ -958,5 +1052,47 @@ mod tests {
         assert_eq!(tolerance(1e-8, 1e-2), 1e-10);
         assert_eq!(tolerance(1e-8, 1.0), 1e-8);
         assert_eq!(tolerance(1e-8, 20.0), 1e-8);
+    }
+
+    /// The four combinations of `mult_ediff` and `use_etfs` at the skew
+    /// H₂CO SA-3's (0, 1) against `casscf_nac.json`, PySCF's
+    /// `nac.sacasscf` (`docs/casscf_gradient.md`, "The coupling"): its
+    /// `total` and `etf` from the file's `h` and `csf` at its gap, and each
+    /// times the gap under `mult_ediff`, to 1e-12 of the total's largest:
+    /// the same doubles, one division apart.
+    #[test]
+    fn the_options_combine_as_pyscfs() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/casscf_nac.json");
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let case = (doc["cases"].as_array().unwrap().iter())
+            .find(|c| c["name"] == "h2co_skew_ccpvdz_sa3")
+            .unwrap();
+        let pair = (case["couplings"].as_array().unwrap().iter())
+            .find(|c| c["bra"] == 0 && c["ket"] == 1)
+            .unwrap();
+        let rows = |key: &str| -> Vec<f64> {
+            (pair[key].as_array().unwrap().iter())
+                .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+                .collect()
+        };
+        let (h, csf, total, etf) = (rows("h"), rows("csf"), rows("total"), rows("etf"));
+        let gap = pair["energy_gap"].as_f64().unwrap();
+        let largest = total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        for (options, scale, want) in [
+            ((false, false), 1.0, &total),
+            ((false, true), 1.0, &etf),
+            ((true, false), gap, &total),
+            ((true, true), gap, &etf),
+        ] {
+            let mut got: Vec<f64> = h.iter().map(|_| f64::NAN).collect();
+            combine(&mut got, (&h, &csf), gap, options);
+            let off = (got.iter().zip(want.iter()))
+                .fold(0.0_f64, |m, (g, w)| m.max((g - scale * w).abs()));
+            assert!(
+                off <= 1e-12 * largest * scale,
+                "{options:?}: off by {off:e}"
+            );
+        }
     }
 }
