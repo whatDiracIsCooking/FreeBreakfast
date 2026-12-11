@@ -13,7 +13,9 @@ over it with no SCF or manager in the test.
   `<row>_orbitals.npy`, the run directory's `orbital_energies.npy` and
   `orbitals.npy` copied, and `<row>_core_hamiltonian.npy`, H as the
   binary writes it (`[core_hamiltonian] write = true`; the Λ iteration's
-  h in the orbitals is `Cᵀ H C`, #3677), and records in
+  h in the orbitals is `Cᵀ H C`, #3677), and `<row>.xyz`, the run's
+  geometry copied, whose nuclear repulsion the densities' energy
+  identity adds (#3678), and records in
   `ccsd_mo_store.json` its run, its shapes and the run directory's
   `scf.json` energy, the E_scf the `ccsd` step adds to its correlation
   energy. Carbon monoxide's cc-pVTZ store, some 1.9 MB, is not carried:
@@ -157,6 +159,12 @@ def ccsd_row(row: str) -> dict:
         )
     for name in ("orbital_energies", "orbitals"):
         shutil.copyfile(RUNS / run / f"{name}.npy", HERE / f"{row}_{name}.npy")
+    shutil.copyfile(RUNS / f"{run}.xyz", HERE / f"{row}.xyz")
+    charge = next(
+        int(line.split("=")[1])
+        for line in (RUNS / f"{run}.toml").read_text().splitlines()
+        if line.startswith("charge")
+    )
     return {
         "run": run,
         "source": f"steps/tests/data/runs/{run}, its own orbitals",
@@ -171,6 +179,8 @@ def ccsd_row(row: str) -> dict:
         "orbital_energies": f"{row}_orbital_energies.npy",
         "orbitals": f"{row}_orbitals.npy",
         "core_hamiltonian": f"{row}_core_hamiltonian.npy",
+        "xyz": f"{row}.xyz",
+        "charge": charge,
     }
 
 

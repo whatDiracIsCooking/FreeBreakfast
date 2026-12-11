@@ -6,9 +6,12 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Lease, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::turn_read;
 use fb_recipes::diis::DiisRing;
+use wwr_sys::wwr_blas_operation;
 
 use super::GPU0;
 use super::cut::{Cut, Phases, Tenants, scalars_len};
@@ -282,4 +285,36 @@ pub(crate) fn sum_on_gpu0(
         (on.h_out, on.h_amps) = (Some(h_out), Some(h_amps));
     }
     p.residual.sum(gpu, &gpus[GPU0].out, omega)
+}
+
+/// `h = Cᵀ H C` on gpu0 from the core Hamiltonian `core_h` and the
+/// orbitals `c_mo`, each `n × n` column-major, through `hc` and `h_dev`,
+/// read into `h` through `staging`, which comes back: `n × n` and
+/// symmetric, so row-major as the density phase takes it. The Λ
+/// iteration's and the densities' one copy (#3678).
+///
+/// # Errors
+/// A product's or the copy's failure.
+pub(crate) fn h_mo<S: HostSliceMut<f64> + std::ops::Deref<Target = [f64]>>(
+    gpu: &GpuResources,
+    (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    (hc, h_dev): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    staging: S,
+    (n, h): (usize, &mut [f64]),
+) -> Result<S> {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    // In range: the cut holds n_mo² to i32.
+    let ni = n as i32;
+    gpu.gemm(
+        OP_N, OP_N, ni, ni, ni, 1.0, core_h, ni, c_mo, ni, 0.0, hc, ni,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, ni, ni, ni, 1.0, c_mo, ni, &*hc, ni, 0.0, h_dev, ni,
+    )?;
+    let down = gpu.stream().download(staging, &*h_dev)?;
+    let back = turn_read!(down)?;
+    let len = h.len();
+    h.copy_from_slice(&back[..len]);
+    Ok(back)
 }

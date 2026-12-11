@@ -15,8 +15,8 @@
 //!
 //! And the Λ iteration itself, `fb_cc::ccsd::lambda::iterate`, on the
 //! frozen-core water's committed MO store, core Hamiltonian and orbitals
-//! (`tests/common`'s `ccsd_store` and `ccsd_core`) at the CCSD
-//! iteration's amplitudes (`common::ccsd`), its λ's norms against PySCF's
+//! (`tests/common`'s `lambda`, over `ccsd_store` and `ccsd_core`) at the
+//! CCSD iteration's amplitudes (`common::ccsd`), its λ's norms against PySCF's
 //! `solve_lambda` over the same fit, `tests/data/ccsd_gradient.json`
 //! (`ccsd_gradient_reference.py`): moved from `fb-steps`'
 //! `tests/device/ccsd_lambda_device.rs` (#3677) under its name there, at
@@ -42,12 +42,11 @@ mod common;
 use std::collections::HashMap;
 
 use fb_cc::ccsd::Vv;
-use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::{self, LambdaPhase};
+use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part_mut};
 use fb_core_gpu::flow::fan_out;
 
@@ -1337,64 +1336,13 @@ fn pyscf(l1: &[f64], l2: &[f64], (o, v): (usize, usize)) -> (Vec<f64>, Vec<f64>)
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_pyscfs_lambda() {
     const BAR: f64 = 1e-8;
-    let row = "ccsd_h2o_ccpvdz";
     let energy = common::ccsd_case("h2o_ccpvdz_fc");
-    let (ended, _, (t1, t2)) = common::ccsd(row, &energy, 100);
-    ended.expect("the CCSD iteration converges");
-    let (store, eps, _) = common::ccsd_store(row);
-    let (core_h, c_mo) = common::ccsd_core(row);
-    let n = |key: &str| energy[key].as_u64().unwrap() as usize;
-    let (f, o, v, q) = (n("frozen"), n("nocc"), n("nvir"), n("naux"));
-    let cut = Cut::extents(q, (f, o, v)).expect("within 32 bits");
-    let phases = lambda::phases(&cut, lambda::wide(&cut)).unwrap();
-    let t = lambda::layout_of(&cut, &phases, common::SPACE);
-
-    let (ledger, gpus) = cards(1);
-    let budget = ledger.budget("ccsd_lambda");
-    let mut gpu = gpus[0].lock().unwrap();
-    let (core_h, c_mo) = (
-        upload(&budget, 0, gpu.stream(), &core_h),
-        upload(&budget, 0, gpu.stream(), &c_mo),
+    let common::Multipliers { l1, l2, .. } = common::lambda("ccsd_h2o_ccpvdz", &energy);
+    let (o, v) = (
+        energy["nocc"].as_u64().unwrap(),
+        energy["nvir"].as_u64().unwrap(),
     );
-    let mut work = lambda::Work::budget(lambda::Work::lens(&cut, &phases), &budget);
-    budget.scratch(0, Kind::Device, t.device.bytes());
-    budget.scratch(0, Kind::Pinned, t.pinned.bytes());
-    ledger.finish(&["ccsd_lambda"], &[vec![]]).unwrap();
-    let lease = ledger.lease("ccsd_lambda");
-    let mut on = [lambda::gpu_of(
-        &lease,
-        0,
-        lambda::layout_of(&cut, &phases, common::SPACE),
-    )];
-    let mut zero = lambda::gpu0_of(&lease, t);
-    let ring = ForkStream::new(0);
-    let ctx = lambda::Context {
-        cut,
-        phases,
-        eps: &eps,
-        store: [&store[0], &store[1], &store[2]],
-    };
-    let (mut l1, mut l2) = (vec![0.0; o * v], vec![0.0; cut.l2()]);
-    let ended = lambda::iterate(
-        &ctx,
-        (&mut [&mut *gpu], &[&ring]),
-        (&mut on, &mut zero),
-        &mut work,
-        (&t1, &t2),
-        (&core_h, &c_mo),
-        (&mut l1, &mut l2),
-        &lambda::Options {
-            tolerance: 1e-9,
-            max_iterations: 100,
-            diis_space: common::SPACE,
-        },
-    )
-    .expect("the Λ iteration converges");
-    println!(
-        "{} Λ iterations; {:?}",
-        ended.iterations,
-        (ended.update, ended.update_norm)
-    );
+    let (o, v) = (o as usize, v as usize);
 
     let case = common::ccsd_gradient_case("h2o_ccpvdz_fc");
     assert_eq!(

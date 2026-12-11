@@ -8,15 +8,34 @@
 //! with no device, a grant a byte under the least refused and the phase's
 //! cut held under `t2` and the three-index rows.
 
+//! And the densities themselves, `fb_cc::ccsd::density::densities` and
+//! `finish`, on one GPU over the committed MO stores, core Hamiltonians
+//! and orbitals (`tests/common`'s CCSD rows) at the CCSD and Λ
+//! iterations' t and λ (`common::lambda`): moved from `fb-steps`'
+//! `tests/device/ccsd_density_device.rs` (#3678) under their names
+//! there, at its bars, one run each. D against PySCF's
+//! `make_rdm1(with_mf=False)` over the same fit, `tests/data/
+//! ccsd_gradient.json`'s `unrelaxed`, the correction `C (D − 2 O) Cᵀ` in
+//! the AO basis, within 1e-8 in the largest element (D is linear in λ and
+//! t, each converged to 1e-9 in the update's largest element); the energy
+//! identity, `Σ h D + ½ Σ Γ3 · B + E_nuc − E_scf − E_corr`, within
+//! 1e-9 Eh (first order in the amplitudes' convergence); `F^g − F^gᵀ` on
+//! the active-occupied and virtual-virtual blocks within 1e-8 (first
+//! order in Λ's error, ten times its tolerance); and `tr D`, the electron
+//! count, within 1e-10 (exact at any t and λ, so rounding alone).
+
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::ccsd::density::DensityPhase;
+mod common;
+
+use fb_cc::ccsd::density::{self, DensityPhase, Gpu0, OnGpu};
+use fb_cc::ccsd::iteration::Cut;
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
 use fb_core_gpu::flow::fan_out;
 
@@ -868,4 +887,138 @@ fn the_cut_holds_nothing_past_t2_and_the_three_index_rows() {
             assert!(phase.landing_len() <= q * n * n + 1);
         }
     }
+}
+
+/// `C (D − 2 O) Cᵀ`, the correction in the AO basis, row-major: C
+/// column-major `n × n`, D row-major, `n_occ` occupied orbitals.
+fn correction_ao(c: &[f64], d: &[f64], n: usize, n_occ: usize) -> Vec<f64> {
+    let mut p = d.to_vec();
+    (0..n_occ).for_each(|i| p[i * (n + 1)] -= 2.0);
+    // C P, then (C P) Cᵀ.
+    let mut cp = vec![0.0; n * n];
+    for mu in 0..n {
+        for q in 0..n {
+            cp[mu * n + q] = (0..n).map(|r| c[mu + n * r] * p[r * n + q]).sum();
+        }
+    }
+    let mut out = vec![0.0; n * n];
+    for mu in 0..n {
+        for nu in 0..n {
+            out[mu * n + nu] = (0..n).map(|q| cp[mu * n + q] * c[nu + n * q]).sum();
+        }
+    }
+    out
+}
+
+/// The case `name` over the CCSD row `row`: the densities on one GPU at
+/// the `ccsd_density` step's widest default cut, D against PySCF's, the
+/// identity, the asymmetries and the trace at the module head's bars.
+fn check(name: &str, row: &str) {
+    const BAR: f64 = 1e-8;
+    const IDENTITY: f64 = 1e-9;
+    const TRACE: f64 = 1e-10;
+    let energy = common::ccsd_case(name);
+    let common::Multipliers {
+        l1,
+        l2,
+        t1,
+        t2,
+        correlation,
+    } = common::lambda(row, &energy);
+    let (store, eps, e_scf) = common::ccsd_store(row);
+    let (core_h, c_mo) = common::ccsd_core(row);
+    let n_ = |key: &str| energy[key].as_u64().unwrap() as usize;
+    let (f, o, v, q) = (n_("frozen"), n_("nocc"), n_("nvir"), n_("naux"));
+    let cut = Cut::extents(q, (f, o, v)).expect("within 32 bits");
+    let phases = density::Phases::within(&cut, density::Phases::wide(&cut)).unwrap();
+    let t = density::layout_of(&cut, &phases);
+    let lens = density::lens(&cut, &phases);
+
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let budget = ledger.budget("ccsd_density");
+    let guard = GpuResources::new(0, 0);
+    let mut gpu = guard.lock().unwrap();
+    let (core_dev, c_dev) = (
+        common::upload(&budget, 0, gpu.stream(), &core_h),
+        common::upload(&budget, 0, gpu.stream(), &c_mo),
+    );
+    let [d, g3, fg, x, rhs, oo, vo, ov, vv, shares, lad, fock, h] = lens.map(|l| budget.heap(l));
+    let (mut d, mut g3, mut fg, mut x, mut rhs) = (d, g3, fg, x, rhs);
+    let mut work = density::Work {
+        oo,
+        vo,
+        ov,
+        vv,
+        shares,
+        lad,
+        fock,
+        h,
+    };
+    budget.scratch(0, Kind::Device, t.device.bytes());
+    budget.scratch(0, Kind::Pinned, t.pinned.bytes());
+    ledger.finish(&["ccsd_density"], &[vec![]]).unwrap();
+    let lease = ledger.lease("ccsd_density");
+    let mut on = [OnGpu::carve(&lease, 0, density::layout_of(&cut, &phases))];
+    let mut zero = Gpu0::carve(&lease, t);
+    let ring = ForkStream::new(0);
+    let e_el = density::densities(
+        (&cut, &phases),
+        (&mut [&mut *gpu], &[&ring]),
+        (&mut on, &mut zero),
+        &mut work,
+        [&store[0], &store[1], &store[2]],
+        (&core_dev, &c_dev),
+        (&t1, &t2),
+        (&l1, &l2),
+        (&mut d, &mut g3, &mut fg),
+    )
+    .expect("the densities run");
+    let (occupied, virtual_) = density::finish(&cut, &eps, &fg, (&mut rhs, &mut x));
+
+    let case = common::ccsd_gradient_case(name);
+    let n = case["nao"].as_u64().unwrap() as usize;
+    let n_occ = f + o;
+    assert_eq!(n, f + o + v, "{name}: the orbitals");
+    let found = correction_ao(&c_mo, &d, n, n_occ);
+    let want: Vec<f64> = (case["unrelaxed"].as_array().unwrap().iter())
+        .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect();
+    let miss = found
+        .iter()
+        .zip(&want)
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    println!("{name}: max |dD_AO| = {miss:.1e} from PySCF's");
+    assert!(miss <= BAR, "{name}: D {miss:e}");
+    let identity = (e_el + common::ccsd_nuclear_repulsion(row) - (e_scf + correlation)).abs();
+    println!(
+        "{name}: E_el {e_el:.12}, identity {identity:.1e} Eh, asymmetry ({occupied:.1e}, {virtual_:.1e})"
+    );
+    assert!(identity <= IDENTITY, "{name}: the identity {identity:e}");
+    assert!(
+        occupied <= BAR && virtual_ <= BAR,
+        "{name}: F^g - F^gT {occupied:e}, {virtual_:e}"
+    );
+    let trace: f64 = (0..n).map(|p| d[p * (n + 1)]).sum();
+    let electrons = 2.0 * n_occ as f64;
+    println!(
+        "{name}: tr D = {trace:.12}, {:.1e} from {electrons}",
+        trace - electrons
+    );
+    assert!((trace - electrons).abs() <= TRACE, "{name}: tr D {trace}");
+}
+
+/// Water in cc-pVDZ, oxygen's 1s frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_with_its_core_frozen_matches_pyscfs_density() {
+    check("h2o_ccpvdz_fc", "ccsd_h2o_ccpvdz");
+}
+
+/// The ammonium cation in cc-pVDZ, every electron correlated.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ammonium_cation_matches_pyscfs_density() {
+    check("nh4_ccpvdz", "ccsd_nh4_ccpvdz");
 }

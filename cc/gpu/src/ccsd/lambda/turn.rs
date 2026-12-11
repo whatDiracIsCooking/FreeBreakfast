@@ -103,7 +103,7 @@ pub fn iterate(
     options: &Options,
 ) -> Result<Converged> {
     let stage = scope!("start");
-    ctx.h_mo(&*gpus[GPU0], (core_h, c_mo), zero, work)?;
+    ctx.h_mo_into(&*gpus[GPU0], (core_h, c_mo), zero, work)?;
     ctx.dress((&mut *gpus, rings), on, t1, work)?;
     ctx.start(gpus, on, zero, work, (t1, t2))?;
     everywhere(stage, gpus, rings)?;

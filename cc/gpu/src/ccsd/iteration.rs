@@ -38,6 +38,7 @@ mod buffers;
 mod cut;
 mod start;
 
+pub(crate) use buffers::h_mo;
 pub use buffers::{Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_fock, home, up_at};
 use buffers::{b_vv, sum_on_gpu0};
 pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};

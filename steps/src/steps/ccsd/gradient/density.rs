@@ -33,10 +33,9 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind};
 
-mod cut;
 mod run;
 
-use cut::{Phases, Work, layout_of, lens};
+use fb_cc::ccsd::density::{Phases, Work, layout_of, lens};
 
 /// `ccsd_density.json`'s name.
 const RECORD: &str = "ccsd_density.json";

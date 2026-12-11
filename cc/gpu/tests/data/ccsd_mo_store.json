@@ -5,7 +5,7 @@
   "command": "CUDA_VISIBLE_DEVICES=<k> uv run --frozen python cc/gpu/tests/data/eom_mo_store_reference.py",
   "date": "2026-12-11",
   "profile": "dev",
-  "rev": "ea40078d",
+  "rev": "2be859c5",
   "rows": {
     "ccsd_h2o_ccpvdz": {
       "run": "h2o_ccpvdz",
@@ -37,7 +37,9 @@
       },
       "orbital_energies": "ccsd_h2o_ccpvdz_orbital_energies.npy",
       "orbitals": "ccsd_h2o_ccpvdz_orbitals.npy",
-      "core_hamiltonian": "ccsd_h2o_ccpvdz_core_hamiltonian.npy"
+      "core_hamiltonian": "ccsd_h2o_ccpvdz_core_hamiltonian.npy",
+      "xyz": "ccsd_h2o_ccpvdz.xyz",
+      "charge": 0
     },
     "ccsd_nh4_ccpvdz": {
       "run": "nh4_ccpvdz",
@@ -69,7 +71,9 @@
       },
       "orbital_energies": "ccsd_nh4_ccpvdz_orbital_energies.npy",
       "orbitals": "ccsd_nh4_ccpvdz_orbitals.npy",
-      "core_hamiltonian": "ccsd_nh4_ccpvdz_core_hamiltonian.npy"
+      "core_hamiltonian": "ccsd_nh4_ccpvdz_core_hamiltonian.npy",
+      "xyz": "ccsd_nh4_ccpvdz.xyz",
+      "charge": 1
     }
   }
 }
