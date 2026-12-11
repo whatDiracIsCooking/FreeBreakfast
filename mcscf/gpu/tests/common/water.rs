@@ -54,6 +54,7 @@ use fb_integrals::df_eri::{
     ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
 };
 use fb_mcscf::canonical;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nevpt2::adjoint::Functional;
@@ -1251,6 +1252,9 @@ pub struct Sa {
     /// The SA solve's gradient tolerance, [`SA_CONV_TOL_GRAD`] unless
     /// [`Sa::converged_to`] sets it.
     conv_tol_grad: f64,
+    /// The dynamic weights the solve sets the weights by, when
+    /// [`Sa::dynamic`] gives them (#3727).
+    dynamic: Option<DynamicWeights>,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -1378,6 +1382,7 @@ impl Sa {
         Ok(Sa {
             weights: weights.to_vec(),
             conv_tol_grad: SA_CONV_TOL_GRAD,
+            dynamic: None,
             c: dev(n * m),
             h: dev(n * n),
             h_mo: dev(m * m),
@@ -1410,6 +1415,18 @@ impl Sa {
         self
     }
 
+    /// The point converged at its own dynamic weights (#3727): the SA
+    /// solve run with `Options::dynamic_weights` at `dynamic` and no
+    /// weights, [`Sa::new`]'s then counting the roots alone, and the
+    /// point's weights w(E) of the solve's roots' energies, which the
+    /// solve's own, the last iteration's, are within 1e-8 of; everything
+    /// after the solve is taken at them.
+    #[must_use]
+    pub fn dynamic(mut self, dynamic: DynamicWeights) -> Sa {
+        self.dynamic = Some(dynamic);
+        self
+    }
+
     /// The state-averaged point (the type's doc), then `then` over it.
     #[allow(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
@@ -1424,7 +1441,10 @@ impl Sa {
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
         let (dim, count) = (s.dim(), s.count());
         let nr = self.weights.len();
-        let weights = self.weights.clone();
+        let given = match self.dynamic {
+            Some(_) => Vec::new(),
+            None => self.weights.clone(),
+        };
         let (tables, solve, response, spare) = self.layouts.take().expect("laid out once");
         let mut t: Carved<'_> = tables.carve(lease, (&s.alpha, &s.beta));
         let mut spare = spare.carve(lease, 0);
@@ -1447,6 +1467,7 @@ impl Sa {
         let options = fb_mcscf::solve::Options {
             conv_tol_grad: self.conv_tol_grad,
             max_cycle: SA_MAX_CYCLE,
+            dynamic_weights: self.dynamic,
             ..fb_mcscf::solve::Options::default()
         };
         let solution = solve.carve(lease).solve(
@@ -1456,11 +1477,25 @@ impl Sa {
             (part(&self.h, 0, n * n), w.e_nuc),
             (&mut t.sigma, &mut t.response),
             (&t.sets.0, &t.sets.1),
-            (&weights, &options),
+            (&given, &options),
             None,
             (&mut self.c, &mut self.roots),
         )?;
         let energies = solution.roots.energies.clone();
+        if let Some(dynamic) = self.dynamic {
+            self.weights = dynamic.weights(&energies);
+            let off = self
+                .weights
+                .iter()
+                .zip(&solution.weights)
+                .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+            println!(
+                "the dynamic weights at β {}: w(E) {:?}, the solve's off by {off:.1e}",
+                dynamic.beta(),
+                self.weights
+            );
+        }
+        let weights = self.weights.clone();
         println!(
             "the SA water at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
             solution.gradient_norm,
@@ -2085,7 +2120,6 @@ impl QdMoved {
         clippy::too_many_arguments,
         reason = "the point, its walk, W and the multipliers"
     )]
-    #[allow(clippy::too_many_lines, reason = "L, term by term")]
     pub fn lagrangian<E>(
         &mut self,
         s: &Shared<E>,
@@ -2098,12 +2132,147 @@ impl QdMoved {
         w: &[f64],
         mult: &QdMultipliers<'_>,
     ) -> Result<(QdTerms, Vec<usize>)> {
+        self.lagrangian_at(
+            s,
+            manager,
+            held,
+            p,
+            b_rows,
+            contraction,
+            (c, roots),
+            w,
+            mult,
+            None,
+        )
+    }
+
+    /// [`QdMoved::lagrangian`] with the weights moving with the roots
+    /// (#3727, `docs/nevpt2_gradient.md`, "Dynamic weights"): the roots'
+    /// energies E_r at C′ first, then w(E) by `dynamic`, then every term
+    /// that reads a weight at it (ε and γ_SA in the builders, g_SA and
+    /// f^SA, the CI and pair terms); which pairs rotate, Θ's order, is the
+    /// point's.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the point, its walk, W, the multipliers and the weights' function"
+    )]
+    pub fn lagrangian_dynamic<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        contraction: Contraction,
+        (c, roots): (&[f64], &[f64]),
+        w: &[f64],
+        mult: &QdMultipliers<'_>,
+        dynamic: DynamicWeights,
+    ) -> Result<(QdTerms, Vec<usize>)> {
+        self.lagrangian_at(
+            s,
+            manager,
+            held,
+            p,
+            b_rows,
+            contraction,
+            (c, roots),
+            w,
+            mult,
+            Some(dynamic),
+        )
+    }
+
+    /// L_QD's terms at `p`'s weights, or at w(E) of the roots' energies at
+    /// C′ under `dynamic`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the point, its walk, W, the multipliers and the weights' function"
+    )]
+    #[allow(clippy::too_many_lines, reason = "L, term by term")]
+    fn lagrangian_at<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        contraction: Contraction,
+        (c, roots): (&[f64], &[f64]),
+        w: &[f64],
+        mult: &QdMultipliers<'_>,
+        dynamic: Option<DynamicWeights>,
+    ) -> Result<(QdTerms, Vec<usize>)> {
         use fb_mcscf::nevpt2::{qd, qd_adjoint};
         let f = s.functional();
         let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);
-        let weights = p.weights.to_vec();
+        let mut weights = p.weights.to_vec();
         self.upload(s, held, b_rows, c, roots)?;
+        let root = |r: usize| &roots[r * dim..(r + 1) * dim];
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+
+        // γ_SA at `weights` into `self.gamma` and `self.gamma2`, then the
+        // active space and the Fock at C′ there: g_SA and f^SA.
+        let fock_at = |this: &mut QdMoved,
+                       held: &mut Held<'_>,
+                       p: &mut SaPoint<'_, '_, '_>,
+                       weights: &[f64]|
+         -> Result<_> {
+            rdm::rdm12(
+                held.gpu(0),
+                p.sets,
+                CiLayout::Full,
+                weights,
+                &part(&this.vectors, 0, nr * dim),
+                &mut part_mut(&mut this.gamma, 0, a * a),
+                &mut part_mut(&mut this.gamma2, 0, a.pow(4)),
+                &mut this.scratch,
+            )?;
+            this.fock(s, manager, held, p)
+        };
+        let (e_core, mut g, mut f_i, mut f_a) = fock_at(self, held, p, &weights)?;
+
+        // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
+        let end = self.host.take().expect("the host end is home");
+        let (h_eff, end) = read(held, &self.integrals[0], a * a, end)?;
+        let (eri, end) = read(held, &self.integrals[1], a.pow(4), end)?;
+        let mut end = p
+            .spare
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
+            .sync()?;
+        let mut h_c = Vec::with_capacity(nr * dim);
+        for r in 0..nr {
+            p.spare.apply(
+                held.gpu(0),
+                p.sets.0,
+                p.sets.1,
+                CiLayout::Full,
+                &part(&self.vectors, r * dim, dim),
+                &mut part_mut(&mut self.sigma, 0, dim),
+                &mut self.scratch,
+            )?;
+            let (hc, back) = read(held, &self.sigma, dim, end)?;
+            end = back;
+            h_c.extend(hc);
+        }
+        self.host = Some(end);
+        let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
+        let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
+
+        // The weights moving with the roots: w(E) at C′, and γ_SA, g_SA and
+        // f^SA again at them.
+        if let Some(dynamic) = dynamic {
+            weights = dynamic.weights(&energies);
+            (_, g, f_i, f_a) = fock_at(self, held, p, &weights)?;
+        }
+        let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
+        let phi: f64 = f_i
+            .iter()
+            .zip(&f_a)
+            .zip(mult.zc)
+            .map(|((i, a), z)| (i + a) * z)
+            .sum();
 
         // Σ_MN W_MN C_MN over E(h, B, c_1 … c_n), ε at γ_SA rebuilt.
         let (couplings, dropped) = {
@@ -2174,54 +2343,6 @@ impl QdMoved {
             .map(|(i, j)| w[i + nr * j] * couplings[i * nr + j])
             .sum();
 
-        // γ_SA, the active space and the Fock at C′: g_SA and f^SA.
-        rdm::rdm12(
-            held.gpu(0),
-            p.sets,
-            CiLayout::Full,
-            &weights,
-            &part(&self.vectors, 0, nr * dim),
-            &mut part_mut(&mut self.gamma, 0, a * a),
-            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
-            &mut self.scratch,
-        )?;
-        let (e_core, g, f_i, f_a) = self.fock(s, manager, held, p)?;
-        let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
-        let phi: f64 = f_i
-            .iter()
-            .zip(&f_a)
-            .zip(mult.zc)
-            .map(|((i, a), z)| (i + a) * z)
-            .sum();
-
-        // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
-        let end = self.host.take().expect("the host end is home");
-        let (h_eff, end) = read(held, &self.integrals[0], a * a, end)?;
-        let (eri, end) = read(held, &self.integrals[1], a.pow(4), end)?;
-        let mut end = p
-            .spare
-            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
-            .sync()?;
-        let mut h_c = Vec::with_capacity(nr * dim);
-        for r in 0..nr {
-            p.spare.apply(
-                held.gpu(0),
-                p.sets.0,
-                p.sets.1,
-                CiLayout::Full,
-                &part(&self.vectors, r * dim, dim),
-                &mut part_mut(&mut self.sigma, 0, dim),
-                &mut self.scratch,
-            )?;
-            let (hc, back) = read(held, &self.sigma, dim, end)?;
-            end = back;
-            h_c.extend(hc);
-        }
-        self.host = Some(end);
-        let root = |r: usize| &roots[r * dim..(r + 1) * dim];
-        let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
-        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
-        let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
         let e_cas: f64 = (0..nr).map(|r| w[r + nr * r] * energies[r]).sum();
         let ci: f64 = (0..nr)
             .map(|r| {
@@ -2236,7 +2357,7 @@ impl QdMoved {
             })
             .sum();
         let mut pairs = 0.0;
-        let mut rotating = fb_mcscf::zvector::rotating_pairs(&weights);
+        let mut rotating = fb_mcscf::zvector::rotating_pairs(p.weights);
         let mut theta = mult.theta.iter();
         let mut k = 0;
         for r in 0..nr {
