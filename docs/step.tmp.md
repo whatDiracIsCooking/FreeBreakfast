@@ -287,18 +287,23 @@ the last row is.
 
 **Rule 1's listed exceptions**, each until the third milestone:
 
-- **A flat property table under MP2 or the CASSCF requests a step that
-  has a table of its own.** `[gradient]`, `[hessian]` and `[multipoles]`
-  request `mp2_gradient`, `mp2_hessian` and `Mp2MultipolesStep` under
-  MP2, and `[gradient]` and `[hessian]` request `casscf_gradient` and
-  `casscf_hessian` under the CASSCF, by the `match` above, so one table names a step of another name; that
+- **A flat property table under MP2, the CASSCF or NEVPT2 requests a
+  step that has a table of its own.** `[gradient]`, `[hessian]` and
+  `[multipoles]` request `mp2_gradient`, `mp2_hessian` and
+  `Mp2MultipolesStep` under MP2, `[gradient]` and `[hessian]` request
+  `casscf_gradient` and `casscf_hessian` under the CASSCF, and
+  `[gradient]` requests `casscf_gradient` under `[nevpt2]`, behind
+  `nevpt2_response` in `casscf_response`'s place (#3327, #3530;
+  [`nevpt2_gradient.md`](nevpt2_gradient.md), "Steps"), by the `match`
+  above, so one table names a step of another name; that
   table gives the step `terms` alone, its `load` and `write` refused
   beside the method, the files being the step's own table's.
 - **`[nac]` is the table of `casscf_nac`**, a property the CASSCF alone
   implements (#3091): the step's `TABLE` is `nac`, not its name, so the
   table holds its options, `states`, `mult_ediff` and `use_etfs`, and its
-  `load` and `write`; `requests`' `match` maps it under `[casscf]` and
-  refuses it under every other method.
+  `load` and `write`; `requests`' `match` maps it under `[casscf]`,
+  and beside `[nevpt2] quasi_degenerate` to `nevpt2_nac`, whose own table
+  is `[nevpt2_nac]` (#3334), and refuses it under every other method.
 - **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
   name**, `multipoles`.
 - **`[hessian] cross_pair_threshold`** stays in the sum's table though

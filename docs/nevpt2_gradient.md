@@ -172,6 +172,10 @@ rule**, under a gap of **1e-6 Eh**:
 - |A_pq| at or under A's rounding bound, **n_mo² unit roundoffs of A's
   largest element**: z = 0. A pair across irreps, or at a symmetric point,
   where A carries no ratio.
+- |A_pq| between the two but its quotient |A_pq| / (2 |ε_p − ε_q|) past
+  **1e-8 / (2 · 1e-6)**, the largest a pair at the floor can carry: z = 0,
+  the corner `cpp-final`'s `zc::multipliers` keeps. Without it an exact
+  zero gap with A above the rounding bound would divide by zero.
 - Otherwise the division. PC's A vanishes with the gap, A_pq = (ε_p − ε_q)
   K_pq with K_pq finite, so its z has the limit −K_pq / 2, and dropping it
   would be an error of O(z) in the gradient, not of O(gap)
@@ -795,11 +799,113 @@ keeps a factor over that.
 
 ## What a run measured
 
-The steps' wall time by stage (the adjoint's class walks, the RDM
-adjoints, the Z-vector, the derivative pass) for the SC and PC
-state-specific gradient, a QD state's, a dynamically weighted one and a
-coupling, with the peak device memory against each footprint: filled by
-#3338, all on CUDA on one card.
+The three steps' wall time by stage, with the peak device memory against
+the declared footprint (#3338), on [`nevpt2.md`](nevpt2.md)'s "Measured"
+systems: the SC and PC gradient of one root, a QD state's at fixed and at
+dynamic weights, and a QD coupling with its pieces apart. Each column is
+one run of the release binary, `sync_stages = true`, on one RTX A6000
+(card 0 of a 2× RTX A6000 VM, 48 GiB, CUDA 13.0, driver 580.196.11), the
+card's two locks held, nothing else on it, at 7aa65fb2 (#3337's branch
+before its merge as PR #3847, over #3336, #3335 and #3768's) with a measurement patch beside it: stage
+scopes, each a `Scope::end` over gpu0's stream, around the functional's
+builders forward, the class walks backwards, the builders backwards and
+inside it `rdm3_adjoint`, QD's `trans_rdm3_adjoint` inside the walk, the
+orbital source, z^c and Φ, the Z-vector and the gate in `lagrangian`, and
+in `nevpt2_response` the per-root Z-vectors, E\[W\]'s forward, D^PT2's walk
+and the coupling's two piece solves (the patch is on the PR, not
+committed). The configs are cc-pVDZ / cc-pVDZ-JKFIT, `[resources]` and
+`[eri]` the defaults, every electron correlated:
+
+| Case | AOs, aux | core, active, virtual | Reference |
+|---|---|---|---|
+| Water (`examples/water.xyz`), one root | 24, 116 | 3, CAS(4,4) `[2, 3, 5, 6]`, 17 | `[casscf]`, `conv_tol_grad` 1e-8 |
+| Skew water (`examples/water_cs.xyz`), QD state 0, the coupling ⟨0\|∂1⟩ | 24, 116 | 3, CAS(4,4) frontier, 17 | `[casscf]` of two roots, equal weights or `dynamic_weights_beta = 3`, `conv_tol_grad` 1e-8 |
+| Decapentaene (`tests/data/decapentaene.xyz`), its π | 200, 976 | 31, CAS(10,10) `[31..=37, 42, 46, 47]`, 159 | `[casscf]`, one root or two as water's, `conv_tol_grad` default |
+| gly5 (`tests/data/gly5.xyz`), one root | 379, 1861 | 77, CAS(6,6) frontier, 296 | `[casscf]`, `conv_tol_grad` default |
+
+Each time is the stage's total over the step, in ms (`timing.json`'s
+rows); a stage the case does not run is blank, and `nevpt2_response`'s
+run holds up to 0.4 s no scope covers (reads, M = Cᵀ ȳ, a coupling's
+own J/K passes):
+
+| Water, skew water | SS SC | SS PC | QD SC | QD PC | DW SC | DW PC | NAC SC | NAC PC |
+|---|---|---|---|---|---|---|---|---|
+| The reference: `casscf`'s run | 229.9 | 226.4 | 514.0 | 516.6 | 434.0 | 433.2 | 513.8 | 509.4 |
+| H̃'s point: h, B over every pair, F, the Hessian | 5.7 | 5.7 | 5.7 | 5.7 | 5.6 | 5.7 | 5.6 | 5.7 |
+| With dynamic weights: one Z-vector a root |  |  |  |  | 488.1 | 488.5 |  |  |
+| QD: E\[W\]'s builders and walk forward, H_eff |  |  | 61.1 | 66.7 | 61.4 | 66.6 | 61.1 | 66.4 |
+| The functional's builders forward | 1.8 | 1.8 | 2.9 | 3.0 | 3.0 | 3.0 | 2.9 | 2.9 |
+| The class walks backwards | 72.0 | 71.4 | 233.8 | 147.9 | 234.3 | 148.1 | 239.0 | 152.3 |
+| The RDM adjoints: `rdm3_adjoint`, QD's `trans_rdm3_adjoint` | 1.8 | 1.6 | 3.6 | 3.6 | 3.6 | 3.6 | 3.6 | 3.5 |
+| The builders backwards, the rest | 1.6 | 1.6 | 1.8 | 1.8 | 1.8 | 1.9 | 1.8 | 1.8 |
+| The orbital source twice, z^c and Φ | 1.6 | 1.5 | 1.6 | 1.6 | 1.7 | 1.6 | 1.6 | 1.6 |
+| The Lagrangian's Z-vector | 178.7 | 178.7 | 362.9 | 365.0 | 395.7 | 402.1 | 345.3 | 350.7 |
+| The symmetry gate | 22.0 | 21.6 | 21.9 | 22.2 | 21.7 | 22.7 | 25.3 | 25.6 |
+| A coupling: D^PT2's walk |  |  |  |  |  |  | 47.3 | 56.4 |
+| A coupling: d^CAS's and d^PT2's solves |  |  |  |  |  |  | 639.2 | 636.6 |
+| **`nevpt2_response`'s run** | **291.8** | **288.9** | **711.0** | **629.2** | **1232.6** | **1156.1** | **1392.1** | **1319.1** |
+| **The derivative pass**, `casscf_df_gradient`'s run | **70.9** | **70.6** | **71.4** | **71.0** | **71.1** | **71.1** | **107.5** | **109.1** |
+| `casscf_gradient`'s or `nevpt2_nac`'s host sum | 4.9 | 5.2 | 4.8 | 4.8 | 5.0 | 4.8 | 15.2 | 15.0 |
+| **The three steps** | **367.6** | **364.7** | **787.2** | **704.9** | **1308.7** | **1231.9** | **1514.9** | **1443.1** |
+| Device peak; declared, MiB | 1048; 134 | 1044; 135 | 1204; 135 | 1204; 136 | 1202; 135 | 1044; 136 | 1204; 135 | 1204; 136 |
+
+| Decapentaene, gly5 | SS SC | SS PC | QD SC | QD PC | DW SC | DW PC | NAC SC | NAC PC | gly5 SC | gly5 PC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| The reference: `casscf`'s run | 3325 | 3338 | 4835 | 4846 | 6848 | 6852 | 4847 | 4891 | 133763 | 133607 |
+| H̃'s point: h, B over every pair, F, the Hessian | 379 | 380 | 402 | 402 | 402 | 403 | 404 | 403 | 3205 | 3175 |
+| With dynamic weights: one Z-vector a root |  |  |  |  | 11446 | 11454 |  |  |  |  |
+| QD: E\[W\]'s builders and walk forward, H_eff |  |  | 5603 | 6688 | 5631 | 6695 | 5631 | 6696 |  |  |
+| The functional's builders forward | 1119 | 1122 | 4068 | 4093 | 4092 | 4092 | 4092 | 4092 | 98 | 98 |
+| The class walks backwards | 1960 | 2913 | 5939 | 5789 | 5962 | 5798 | 50943 | 50485 | 19975 | 23189 |
+| The RDM adjoints: `rdm3_adjoint`, QD's `trans_rdm3_adjoint` | 2506 | 2518 | 6329 | 6294 | 6352 | 6293 | 6354 | 6295 | 173 | 173 |
+| The builders backwards, the rest | 12 | 12 | 32 | 32 | 32 | 32 | 32 | 32 | 70 | 70 |
+| The orbital source twice, z^c and Φ | 462 | 463 | 467 | 466 | 467 | 467 | 468 | 468 | 4737 | 4717 |
+| The Lagrangian's Z-vector | 8021 | 8067 | 15388 | 14672 | 14335 | 14533 | 17438 | 16195 | 38777 | 38626 |
+| The symmetry gate | 961 | 964 | 1087 | 1089 | 1050 | 1050 | 1230 | 1232 | 5312 | 5311 |
+| A coupling: D^PT2's walk |  |  |  |  |  |  | 5377 | 6106 |  |  |
+| A coupling: d^CAS's and d^PT2's solves |  |  |  |  |  |  | 18367 | 18497 |  |  |
+| **`nevpt2_response`'s run** | **15464** | **16481** | **39585** | **39795** | **50001** | **51046** | **110753** | **110913** | **72597** | **75589** |
+| **The derivative pass**, `casscf_df_gradient`'s run | **1701** | **1716** | **1821** | **1795** | **1806** | **1796** | **3822** | **4057** | **16436** | **16372** |
+| `casscf_gradient`'s or `nevpt2_nac`'s host sum | 141 | 140 | 139 | 138 | 138 | 142 | 425 | 428 | 407 | 409 |
+| **The three steps** | **17306** | **18337** | **41545** | **41728** | **51945** | **52984** | **115000** | **115398** | **89440** | **92370** |
+| Device peak; declared, MiB | 13608; 12534 | 13608; 12534 | 23520; 22446 | 23520; 22446 | 23590; 22518 | 23590; 22518 | 23664; 22589 | 23664; 22589 | 13414; 12329 | 13414; 12329 |
+
+The peak is `nvidia-smi`'s used memory on the card, sampled every 100 ms
+over the run; declared is the run's budget total on gpu0 (`budget.txt`).
+The peak is the declaration plus 0.9 to 1.1 GiB in every run, the CUDA
+context and the loaded kernel modules, the derivative kernels' among
+them, which nothing budgets: nothing the three steps allocate goes past
+its layout. `nevpt2_response`'s own scratch is 3.6 to 4.1 MiB on water,
+11.0 GiB on decapentaene's one root and 20.6 GiB (20.8 GiB with the
+coupling) on its two, and 9.9 GiB on gly5.
+
+- **The Z-vector is every size's largest stage**: 61 % of water's
+  `nevpt2_response`, 52 % of decapentaene's and 53 % of gly5's at one
+  root, each product a J/K pass of the manager's (15 products on
+  decapentaene, 0.53 s each; 34 on gly5, 1.1 s each). With dynamic
+  weights the roots' own Z-vectors cost about as much again (11.4 s on
+  decapentaene's two roots), and a coupling's two piece solves 18.4 s.
+- **The RDM adjoints are a CAS(10,10)'s cost**: `rdm3_adjoint` is 2.5 s
+  of decapentaene's one root, 16 %, about twice `rdm3`'s forward 1.4 s
+  ([`nevpt2.md`](nevpt2.md), "Measured"), and the two roots' and the
+  pair's 6.3 s with QD; on gly5's CAS(6,6) they are 0.2 s.
+- **The class walks backwards are a molecule's cost**: 20 s of gly5's
+  SC, 28 % of its response, against the energy's 4.9 s walk forward, so
+  the walk backwards is about four forwards.
+- **The coupling's walk backwards is decapentaene's outlier**: h_PQ's
+  QD walk at W^PQ takes 51 s against a QD state's 5.9 s over the same
+  pairs, with 4.5 s of it blocked in the walk's 86 syncs, so the rest is
+  the host's, not yet looked into. It is 46 % of the coupling's
+  `nevpt2_response`; water's coupling walk is a QD state's.
+- **The derivative pass is one pass over the extra adjoint**, as the
+  design has it: 1.7 s on decapentaene, 16.4 s on gly5, the same with QD
+  and dynamic weights, and three passes with `pieces = true` (3.8 s on
+  decapentaene).
+- **gly5's QD, dynamically weighted and coupling cases were not run**:
+  its two-root SA-CASSCF over the frontier CAS(6,6) does not converge
+  ([`nevpt2.md`](nevpt2.md), "Measured"), and its one-root CASSCF is
+  134 s of the 230 s run before the gradient begins. Their costs scale as
+  decapentaene's do from its one root.
 
 ## Where each piece is built
 

@@ -211,6 +211,27 @@ emit/qd_nevpt2_reference.py
                   PySCF's and block2's diagonal and, on the hydrogen
                   cases, the brute force over every determinant. Needs
                   PySCF and block2.
+emit/nevpt2_gradient_reference.py
+                  Write mcscf/gpu/tests/data/nevpt2_gradient/
+                  nevpt2_gradient_frozen_core.json: the numerical
+                  gradients of re-converged frozen-core SC- and
+                  PC-NEVPT2 energies over PySCF's DF-CASSCF, the
+                  references the frozen-core single-state gradient is
+                  tested against; the port of cpp-final's, whose
+                  all-electron nevpt2_gradient.json is carried unedited.
+                  Needs PySCF and block2.
+emit/dw_qd_nevpt2_derivative_reference.py
+                  Write the NEVPT2 gradients' and couplings' references
+                  that are differences of this tree's own [nevpt2]
+                  energy, one file a case (--case) under
+                  mcscf/gpu/tests/data/: dw_qd_nevpt2/ (dw, the default),
+                  the skew H2CO SA-3's dynamically weighted QD gradients
+                  and couplings at beta = 3 and 10, and
+                  nevpt2_gradient_open_shell/ (open_shell), the skew
+                  water cation doublet's state-specific and QD ones.
+                  Drives the free-breakfast binary at six displaced
+                  geometries along a random direction, so it holds the
+                  card. Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
