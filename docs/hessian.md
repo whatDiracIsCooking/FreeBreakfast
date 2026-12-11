@@ -731,7 +731,9 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   cross terms took when they built it (#2679); the store always holds
   M¹ where the step runs, since only its first derivatives past the
   host cap refuse the plan ("The one-electron store"). It leaves the three-center and cross-term parts of E_J^xy and E_x^xy on
-  the host.
+  the host. Its body is `fb_integrals::EriManager::rhf_hessian`; the
+  step keeps its carve, the cross terms' localization under `[hessian]
+  cross_pair_threshold`, its files and its lines.
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
   gathered from `hessian_shell`'s store, then the right-hand sides a
