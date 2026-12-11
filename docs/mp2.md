@@ -185,8 +185,8 @@ Fixed by analysis, each met in one run
 ([`testing.md`](testing.md), "Acceptance criteria: one run, a bar from
 analysis").
 
-- **Against PySCF's `DFMP2` over the same fit, 1e-9 Eh** on E_scf, E_os,
-  E_ss and E_corr, on five cases (`steps/tests/data/mp2.json`, written by
+- **Against PySCF's `DFMP2` over the same fit, 1e-9 Eh** on E_os, E_ss
+  and E_corr, on five cases (`mp2/gpu/tests/data/mp2.json`, written by
   `mp2_reference.py` beside it over the tree's own basis documents):
   water in cc-pVDZ with every electron and with its core frozen, the
   ammonium cation, carbon monoxide in cc-pVTZ, whose f shells are
@@ -195,8 +195,10 @@ analysis").
   the set's tight functions are for. The SCF is converged to 1e-12 Eh and
   a commutator of 1e-10, which puts the orbital error, and so the
   first-order MP2 error, near 1e-10 Eh; the bar is ten times that. Each
-  case loads its SCF from its committed run directory
-  ([`testing.md`](testing.md), "The steps' tests").
+  case runs `fb-mp2`'s transform and pair phase at its committed orbitals,
+  copied from its fb-steps run directory ([`testing.md`](testing.md),
+  "The steps' tests"); E_scf is the SCF's number, which the run
+  directories' guards hold.
 - **Between placements, 1e-11 Eh** on water, each against the widest
   one-GPU run: transform batches of a few aux rows; pair blocks of two
   occupied orbitals, with `B_ia` resident and streamed; the SCF's rows
@@ -636,5 +638,5 @@ carried by decision ("The energy").
 |---|---|
 | The frozen-core count by element | `fb-basis`, `basis/src/molecule/atom.rs` |
 | The orbital-block transform of B | `fb-integrals`, `integrals/gpu/src/df_eri/transform.rs`; its device cases `integrals/gpu/tests/transform_device.rs` |
-| The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`) |
+| The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`); the energy against PySCF's, `mp2/gpu/tests/mp2_device.rs` |
 | The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2/`: `pairs.rs`, `energy.rs`, their shared `mod.rs` and `[mp2]`'s `options.rs`; `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/mp2_device.rs`, the host ones `steps/tests/mp2_host.rs` |

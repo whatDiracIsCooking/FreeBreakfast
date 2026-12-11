@@ -67,6 +67,8 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
+# `mp2_reference.py`, fb-mp2's.
+sys.path.insert(0, str(ROOT / "mp2" / "gpu" / "tests" / "data"))
 sys.path.insert(0, str(HERE))
 
 import numpy as np  # noqa: E402
