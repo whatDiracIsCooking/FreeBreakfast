@@ -274,14 +274,16 @@ one left in 15 macro iterations and one converged at the saddle in 8,
 loop picks an image: its guess, the CI's start and the Davidson's are
 each the same on every run, and making the rounding the same is bitwise
 equality, which the tree does not pursue ([`testing.md`](testing.md),
-"Acceptance criteria: one run, a bar from analysis"). So the five
+"Acceptance criteria: one run, a bar from analysis"). So the seven
 examples whose answer would be one image or the saddle,
 `casscf_sa_gradient.toml`, `casscf_dw_gradient.toml`,
-`casscf_nac.toml`, `casscf_dw_nac.toml` and `qd_nevpt2_gradient.toml`,
-take `water_cs.xyz`, the same water with one O–H bond stretched to
-1.0 Å, which has no mirror exchanging the H atoms: two runs of each give
-the same gradient or coupling element for element, to 6e-14 (the RTX
-3080, CUDA).
+`casscf_nac.toml`, `casscf_dw_nac.toml`, `qd_nevpt2_gradient.toml`,
+`casscf_sa_hessian.toml` and `casscf_dw_hessian.toml` (#3588), take
+`water_cs.xyz`, the same water with one O–H bond stretched to 1.0 Å,
+which has no mirror exchanging the H atoms: two runs of each give the
+same gradient or coupling element for element to 6e-14, and the same
+Hessian to 2e-11 of its 0.67, the rounding its CP columns carry under
+their 5e-11 residual (the RTX 3080, CUDA).
 
 **The preconditioner is shifted** (#3254): the augmented Hessian's
 diagonal `[0, diag(H)]` less each Davidson iteration's Ritz value θ,
