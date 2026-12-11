@@ -1,0 +1,595 @@
+//! `fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic` (tier
+//! 4): the dynamic weights in the QD-NEVPT2 Lagrangian
+//! (`docs/nevpt2_gradient.md`, "Dynamic weights"), q, the solve in the
+//! gradient's orientation and u, SC and PC (PC at `water::SA_PC_FLOOR`),
+//! on `common::water`'s state-averaged point (`Sa`) at (0.5, 0.3, 0.2):
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
+//! all-electron, converged in the test, the core and the virtuals
+//! canonicalized over f^SA, every pair rotating. G is the roots' own
+//! orbital gradients there ([`water::QdMoved::cas_gradient`] at each
+//! root's mix e_r), and the roots' Z-vectors are
+//! `fb_mcscf::dynamic_response`'s, to 1e-10. W is the seeded symmetric
+//! W of trace 1 of the stationarity test.
+//!
+//! The weights are the point's, not w(E) at β: every check here is an
+//! identity of the Lagrangian's algebra at one point, which holds at any
+//! orbitals, as `dynamic_response_device.rs`'s are. The point converged at
+//! its own dynamic weights, and the stationarity with the weights moving,
+//! are #3727's.
+//!
+//! - **q and u sum to 0**
+//!   (`q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc`): at β = 3, each at
+//!   1e-12 (W′'s rows sum to 0 at 1e-14, p and a of order 1), so the mix
+//!   ρ + q + u sums to tr W; both nonzero, past 1e-6; the gate inside the
+//!   call at the mix, under 1e-8.
+//! - **The orientation** (`the_transposed_solves_u_is_the_casscf_gradients`):
+//!   at β = 3, for the orbital right-hand side g_0 alone,
+//!   `BlockTenants::solve_transposed`'s u = W′ᵀ Gᵀ λ_o within 1e-8 of its
+//!   largest element of `dynamic_response::Tenants::correction`'s, the
+//!   CASSCF gradient's (held to its difference by `casscf_gradient.md`'s
+//!   bars), while `BlockTenants::solve`'s, the CP orientation's, is off by
+//!   more than 1e-3: W′ is not symmetric at sech² weights.
+//! - **β → 0** (`at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc`):
+//!   at β = 1e-12 (`DynamicWeights` refuses β = 0; W′ is β times order
+//!   one), q and u under 1e-10, and the mix, Z, z, Θ, ζ, z^c, h̄, Λ and X
+//!   within 1e-10 of their largest element of
+//!   `Tenants::qd_lagrangian`'s at fixed weights.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::sync::OnceLock;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::nevpt2::lagrangian::Spans;
+use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
+
+mod common;
+
+use common::fd;
+use common::water::{
+    self, Cas, Contraction, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
+};
+
+const SA3: [f64; 3] = [0.5, 0.3, 0.2];
+/// W's seed, the stationarity test's.
+const W_SEED: u64 = 35_330;
+/// The β the sums are taken at, and the one standing for β = 0, Eh⁻¹.
+const BETA: f64 = 3.0;
+const BETA_TO_ZERO: f64 = 1e-12;
+/// q's and u's sums.
+const SUM: f64 = 1e-12;
+/// q and u at β → 0, and every output against the fixed weights', of its
+/// largest element.
+const FIXED: f64 = 1e-10;
+/// The transposed solve's u against `dynamic_response`'s, of its largest
+/// element: two routes, each through solves at 1e-10, and M's conditioning.
+const ORIENTATION: f64 = 1e-8;
+/// The CP orientation's u is at least this far from it, of its largest
+/// element: W′ is not symmetric, so the check tells the two apart.
+const DISTINCT: f64 = 1e-3;
+/// q and u at β = 3 are this far from 0, so the sums test something.
+const MOVED: f64 = 1e-6;
+
+const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
+
+/// A seeded symmetric `n × n` W of trace 1, column-major.
+fn seeded_w(seed: u64, n: usize) -> Vec<f64> {
+    let v = fd::direction(seed, n * n);
+    let mut w = vec![0.0; n * n];
+    for r in 0..n {
+        for s in 0..n {
+            w[r + n * s] = 0.5 * (v[r + n * s] + v[s + n * r]);
+        }
+    }
+    let shift = (1.0 - (0..n).map(|r| w[r + n * r]).sum::<f64>()) / n as f64;
+    for r in 0..n {
+        w[r + n * r] += shift;
+    }
+    w
+}
+
+/// One call's outputs, on the host.
+#[derive(Clone, Debug, Default)]
+struct Outputs {
+    mix: Vec<f64>,
+    q: Vec<f64>,
+    u: Vec<f64>,
+    z_o: Vec<f64>,
+    z_c: Vec<f64>,
+    theta: Vec<f64>,
+    zeta: Vec<f64>,
+    zc: Vec<f64>,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    x: Vec<f64>,
+    asymmetry: [f64; 6],
+}
+
+/// Per contraction: fixed weights, β → 0, β = 3; and the orientation's
+/// three u at β = 3: `dynamic_response`'s, `solve_transposed`'s and
+/// `solve`'s.
+#[derive(Default)]
+struct Got {
+    runs: Vec<(Contraction, [Outputs; 3])>,
+    orientation: [Vec<f64>; 3],
+}
+
+/// The probe's own buffers on gpu0.
+struct Bufs {
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    x: DeviceBuf<f64>,
+    gradients: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    host: Option<PinnedBuf<f64>>,
+    host_info: Option<PinnedBuf<i32>>,
+}
+
+struct ProbeOutput {
+    sa: Sa,
+    moved: QdMoved,
+    spans: Option<(Spans, dynamic_response::Spans, BlockSpans)>,
+    bufs: Bufs,
+    got: Got,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// The head `len` of `device` down through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<f64>> {
+    let end = staging.take().expect("the staging is home");
+    let end = held
+        .gpu(0)
+        .stream()
+        .download(end, &part(device, 0, len))?
+        .sync()?;
+    let got = end[..len].to_vec();
+    *staging = Some(end);
+    Ok(got)
+}
+
+impl Step<Run<ProbeOutput, ()>> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<()>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<()>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let f = s.functional();
+        let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
+        let nr = SA3.len();
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
+        let one = water::walks_scratch(s)?;
+        let qd = water::qd_walks_scratch(s, nr)?;
+        let spans = Spans::qd(
+            &mut device,
+            &mut pinned,
+            &f,
+            (&s.alpha, &s.beta),
+            (&s.dims, nr),
+            (one.0.max(qd.0), one.1.max(qd.1)),
+        )?;
+        let roots = dynamic_response::Spans::new(&mut device, &mut pinned, count, nr);
+        let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            sa,
+            moved: QdMoved::new(s, budget, nr, SA_PC_FLOOR)?,
+            spans: Some((spans, roots, block)),
+            bufs: Bufs {
+                h_bar: budget.device(0, m * m),
+                lambda: budget.device(0, q * m * m),
+                x: budget.device(0, m * m),
+                gradients: budget.device(0, count * nr),
+                z_o: budget.device(0, count * nr),
+                z_c: budget.device(0, nr * nr * dim),
+                info: budget.device::<i32>(0, 1),
+                host: Some(budget.pinned(0, (q * m * m).max(nr * nr * dim).max(count * nr))),
+                host_info: Some(budget.pinned::<i32>(0, 1)),
+            },
+            got: Got::default(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let f = s.functional();
+        let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
+        let mm = m * m;
+        let (spans, roots_spans, block) = out.spans.take().expect("laid out once");
+        let mut tenants = spans.carve(lease);
+        let mut solves = roots_spans.carve(lease);
+        let mut block = block.carve(lease);
+        let (bufs, got, moved) = (&mut out.bufs, &mut out.got, &mut out.moved);
+        out.sa.run(s, manager, held, lease, |held, mut p| {
+            let (b_rows, _) = manager.b_whole()?;
+            let nr = p.weights.len();
+            let weights = p.weights.to_vec();
+            let energies = p.energies.clone();
+            let c0 = p.host_c.to_vec();
+            let roots = download(held, &p.roots, nr * dim, &mut bufs.host)?;
+            let w = seeded_w(W_SEED, nr);
+            let rotating = rotating_pairs(&weights).filter(|&r| r).count();
+
+            // G, each root's orbital gradient at the point, and the roots'
+            // Z-vectors.
+            let mut gradients = Vec::with_capacity(count * nr);
+            for r in 0..nr {
+                let mut e_r = vec![0.0; nr];
+                e_r[r] = 1.0;
+                gradients.extend(moved.cas_gradient(
+                    s,
+                    manager,
+                    held,
+                    &mut p,
+                    &b_rows,
+                    (&c0, &roots),
+                    (&e_r, &[]),
+                )?);
+            }
+            {
+                let mut end = bufs.host.take().expect("the staging is home");
+                end[..count * nr].copy_from_slice(&gradients);
+                end = held
+                    .gpu(0)
+                    .stream()
+                    .upload(&mut part_mut(&mut bufs.gradients, 0, count * nr), end)?
+                    .sync()?;
+                bufs.host = Some(end);
+            }
+            let mut root_theta = vec![0.0; nr * nr * (nr - 1) / 2];
+            solves.solve(
+                held,
+                &mut *p.relaxed,
+                (&part(&bufs.gradients, 0, count * nr), &p.diagonal),
+                TOLERANCE,
+                (
+                    &mut part_mut(&mut bufs.z_o, 0, count * nr),
+                    &mut part_mut(&mut bufs.z_c, 0, nr * nr * dim),
+                ),
+                &mut root_theta,
+            )?;
+
+            // The orientation: u for the orbital right-hand side g_0 by the
+            // block solve, each way, and by `dynamic_response`.
+            let dynamic = Dynamic {
+                weights: (DynamicWeights::new(BETA)?, &energies),
+                gradients: part(&bufs.gradients, 0, count * nr),
+                z: (
+                    part(&bufs.z_o, 0, count * nr),
+                    part(&bufs.z_c, 0, nr * nr * dim),
+                    &root_theta,
+                ),
+            };
+            let w_prime = dynamic.weights.0.jacobian(&energies);
+            let b_o = &gradients[..count];
+            let (zeros_c, zeros_theta) = (vec![0.0; nr * dim], vec![0.0; rotating]);
+            for (slot, transposed) in [(1, true), (2, false)] {
+                let (mut l_o, mut l_c, mut l_theta) =
+                    (vec![0.0; count], vec![0.0; nr * dim], vec![0.0; rotating]);
+                let (mut products, mut residuals) = ([0], [0.0]);
+                let mut into = Lambda {
+                    orbital: &mut l_o,
+                    ci: &mut l_c,
+                    theta: &mut l_theta,
+                    products: &mut products,
+                    residuals: &mut residuals,
+                };
+                let rhs = (b_o, &zeros_c[..], &zeros_theta[..]);
+                if transposed {
+                    block.solve_transposed(
+                        held,
+                        &mut *p.relaxed,
+                        rhs,
+                        &p.diagonal,
+                        TOLERANCE,
+                        &dynamic,
+                        &mut into,
+                    )?;
+                } else {
+                    block.solve(
+                        held,
+                        &mut *p.relaxed,
+                        rhs,
+                        &p.diagonal,
+                        TOLERANCE,
+                        Some(&dynamic),
+                        &mut into,
+                    )?;
+                }
+                let a: Vec<f64> = (0..nr)
+                    .map(|r| {
+                        let g = &gradients[r * count..(r + 1) * count];
+                        g.iter().zip(&l_o).map(|(g, l)| g * l).sum()
+                    })
+                    .collect();
+                got.orientation[slot] = (0..nr)
+                    .map(|s_| (0..nr).map(|r| w_prime[r + nr * s_] * a[r]).sum())
+                    .collect();
+            }
+            got.orientation[0] = solves.correction(
+                held,
+                (DynamicWeights::new(BETA)?, &energies),
+                (
+                    &part(&bufs.gradients, 0, count * nr),
+                    &part(&bufs.z_o, 0, count * nr),
+                ),
+                &part(&bufs.gradients, 0, count),
+            )?;
+            println!("the orientation's u: {:?}", got.orientation);
+
+            for contraction in CONTRACTIONS {
+                let mut three: [Outputs; 3] = Default::default();
+                for (slot, beta) in [None, Some(BETA_TO_ZERO), Some(BETA)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (mut zc, mut z_o, mut z_c, mut theta, mut zeta) = (
+                        vec![0.0; mm],
+                        vec![0.0; count],
+                        vec![0.0; nr * dim],
+                        vec![0.0; rotating],
+                        vec![0.0; nr * (nr - 1) / 2],
+                    );
+                    let b = &mut *bufs;
+                    let (host_info, info) = (&mut b.host_info, &mut b.info);
+                    // The walk, spelled at each call so that its closure
+                    // takes `qd_lagrangian`'s signature.
+                    macro_rules! walk {
+                        () => {
+                            |gpu, qd, bars, lambda, handoff, host, scratch| {
+                                water::qd_walk_at(
+                                    SA_PC_FLOOR,
+                                    contraction,
+                                    gpu,
+                                    &f,
+                                    &w,
+                                    qd,
+                                    bars,
+                                    lambda,
+                                    handoff,
+                                    host,
+                                    scratch,
+                                    (host_info, info),
+                                )
+                            }
+                        };
+                    }
+                    let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
+                    let sums = (
+                        &mut part_mut(&mut b.h_bar, 0, mm),
+                        &mut part_mut(&mut b.lambda, 0, q * mm),
+                        &mut part_mut(&mut b.x, 0, mm),
+                    );
+                    let outputs = (
+                        &mut zc[..],
+                        &mut z_o[..],
+                        &mut z_c[..],
+                        &mut theta[..],
+                        &mut zeta[..],
+                    );
+                    let got = match beta {
+                        None => tenants.qd_lagrangian(
+                            manager,
+                            (&s.dims, &s.basis),
+                            held,
+                            point,
+                            (p.sets, p.roots),
+                            (&weights, &energies, &w),
+                            walk!(),
+                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                            sums,
+                            outputs,
+                        )?,
+                        Some(beta) => tenants.qd_lagrangian_dynamic(
+                            manager,
+                            (&s.dims, &s.basis),
+                            held,
+                            point,
+                            (p.sets, p.roots),
+                            (&weights, &energies, &w),
+                            walk!(),
+                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                            sums,
+                            outputs,
+                            &Dynamic {
+                                weights: (DynamicWeights::new(beta)?, &energies),
+                                gradients: part(&b.gradients, 0, count * nr),
+                                z: (
+                                    part(&b.z_o, 0, count * nr),
+                                    part(&b.z_c, 0, nr * nr * dim),
+                                    &root_theta,
+                                ),
+                            },
+                        )?,
+                    };
+                    println!(
+                        "{contraction:?} at β {beta:?}: mix {:?}, q {:?}, u {:?}, residual {:.1e}, \
+                         gate {:?}",
+                        got.mix, got.q, got.u, got.residual, got.asymmetry
+                    );
+                    three[slot] = Outputs {
+                        mix: got.mix,
+                        q: got.q,
+                        u: got.u,
+                        z_o,
+                        z_c,
+                        theta,
+                        zeta,
+                        zc,
+                        h_bar: download(held, &bufs.h_bar, mm, &mut bufs.host)?,
+                        lambda: download(held, &bufs.lambda, q * mm, &mut bufs.host)?,
+                        x: download(held, &bufs.x, mm, &mut bufs.host)?,
+                        asymmetry: got.asymmetry,
+                    };
+                }
+                got.runs.push((contraction, three));
+            }
+            Ok(())
+        })
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The probe's plan, run once for the file's tests.
+fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
+    static PLAN: OnceLock<Plan<Run<ProbeOutput, ()>>> = OnceLock::new();
+    PLAN.get_or_init(|| water::run(Probe, ()))
+}
+
+/// max |a − b| over max |b|.
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let largest = b.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let worst = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+    if largest > 0.0 {
+        worst / largest
+    } else {
+        worst
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
+    let got = &plan().output(Probe).got;
+    assert_eq!(got.runs.len(), CONTRACTIONS.len());
+    for (contraction, [fixed, _, moved]) in &got.runs {
+        let (q, u) = (moved.q.iter().sum::<f64>(), moved.u.iter().sum::<f64>());
+        let largest = |x: &[f64]| x.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        println!(
+            "{contraction:?}: Σq {q:.1e}, Σu {u:.1e}, max |q| {:.1e}, max |u| {:.1e}, gate {:?}",
+            largest(&moved.q),
+            largest(&moved.u),
+            moved.asymmetry
+        );
+        assert!(
+            q.abs() <= SUM && u.abs() <= SUM,
+            "{contraction:?}: Σq {q:e}, Σu {u:e}"
+        );
+        assert!(
+            largest(&moved.q) > MOVED && largest(&moved.u) > MOVED,
+            "{contraction:?}: q {:?} and u {:?} at β = {BETA}",
+            moved.q,
+            moved.u
+        );
+        let (mix, fixed_mix) = (moved.mix.iter().sum::<f64>(), fixed.mix.iter().sum::<f64>());
+        assert!(
+            (mix - fixed_mix).abs() <= SUM,
+            "{contraction:?}: the mix sums to {mix}, ρ to {fixed_mix}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
+    let got = &plan().output(Probe).got;
+    assert_eq!(got.runs.len(), CONTRACTIONS.len());
+    for (contraction, [fixed, small, _]) in &got.runs {
+        let qu = small
+            .q
+            .iter()
+            .chain(&small.u)
+            .fold(0.0_f64, |l, v| l.max(v.abs()));
+        assert!(
+            qu <= FIXED,
+            "{contraction:?}: q and u reach {qu:e} at β = {BETA_TO_ZERO}"
+        );
+        for (name, a, b) in [
+            ("the mix", &small.mix, &fixed.mix),
+            ("Z", &small.z_o, &fixed.z_o),
+            ("z", &small.z_c, &fixed.z_c),
+            ("Θ", &small.theta, &fixed.theta),
+            ("ζ", &small.zeta, &fixed.zeta),
+            ("z^c", &small.zc, &fixed.zc),
+            ("h̄", &small.h_bar, &fixed.h_bar),
+            ("Λ", &small.lambda, &fixed.lambda),
+            ("X", &small.x, &fixed.x),
+        ] {
+            let off = off(a, b);
+            println!("{contraction:?}: {name} off {off:.1e}");
+            assert!(
+                off <= FIXED,
+                "{contraction:?}: {name} off {off:e} of its largest"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_transposed_solves_u_is_the_casscf_gradients() {
+    let [reference, transposed, cp] = &plan().output(Probe).got.orientation;
+    let (got, other) = (off(transposed, reference), off(cp, reference));
+    println!("u off dynamic_response's by {got:.1e} transposed, {other:.1e} in the CP orientation");
+    assert!(
+        got <= ORIENTATION,
+        "the transposed solve's u is off by {got:e}"
+    );
+    assert!(
+        other > DISTINCT,
+        "the CP orientation's u is off by only {other:e}"
+    );
+}

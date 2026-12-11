@@ -421,7 +421,8 @@ largest refused `Numerical` naming β. **This is the gradient's orientation,
 W′ᵀ**: the block solve's `Dynamic` term is the CP-CASSCF's, J + G W′ Gᵀ
 ([`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights": λ^x and z
 solve transposed systems), so the NEVPT2 Lagrangian asks the solve for the
-transposed term (#3331).
+transposed term, `BlockTenants::solve_transposed`, and reads u off its
+z: Gᵀ z = a (#3331).
 
 **The result.** dE_K/dR is the fixed-weight Lagrangian at the converged
 weights of the functional
