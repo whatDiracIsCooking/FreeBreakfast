@@ -196,7 +196,7 @@ pub(super) fn cp_layout(
             &dims.eri,
             orbitals,
             (dim, weights),
-            most,
+            (most, most),
         )?;
         let rotation =
             root_rotation::Spans::new((&mut device, &mut pinned), (&sets.0, &sets.1), orbitals)?;

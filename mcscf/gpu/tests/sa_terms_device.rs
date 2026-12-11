@@ -475,7 +475,7 @@ impl Step<Run> for ProbeS {
                     &s.dims,
                     (m, nc, a),
                     (dim, &case.weights),
-                    1,
+                    (1, 1),
                 )?;
                 Ok(Some((walk, op, terms)))
             })

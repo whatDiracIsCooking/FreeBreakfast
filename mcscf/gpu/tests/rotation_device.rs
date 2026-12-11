@@ -459,7 +459,7 @@ impl Step<Run> for ProbeS {
                     &s.dims,
                     (m, nc, a),
                     (dim, &case.weights),
-                    atoms,
+                    (atoms, 0),
                 )
                 .map(|spans| Some(spans.with_z((&mut device, &mut pinned), atoms)))
             })

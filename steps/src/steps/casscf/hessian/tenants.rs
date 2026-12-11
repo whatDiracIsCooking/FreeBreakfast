@@ -158,12 +158,13 @@ pub(super) fn layout(
     // The run's h^x and V^x, or every coordinate's at a state average.
     let hx = 3 * if averaged { n_atom } else { most } * n * n;
     let root = if averaged {
+        // L_xλ is casscf_hessian_response's: no B^x here.
         let terms = sa_terms::Spans::new(
             (&mut device, &mut pinned),
             &dims.eri,
             orbitals,
             (dim, weights),
-            most,
+            (most, 0),
         )?
         .with_z((&mut device, &mut pinned), n_atom);
         let theta = rotating_pairs(weights).filter(|&p| p).count();
@@ -257,7 +258,8 @@ fn run_least(shared: &Shared, aux: &BasisSet, s: usize) -> (usize, usize) {
 /// extent; at a state average also the widest whose [`layout`] at `s` is
 /// within it, and `casscf_hessian_response`'s ([`cp_layout`]) at one CP
 /// column, every buffer the run carves a coordinate at a time among them,
-/// `sa_terms`' `3 s n_aux n_mo²` the largest, itself a 32-bit extent; 1
+/// `sa_terms`' `3 s n_aux n_mo²`, held in `casscf_hessian_response` alone,
+/// the largest, itself a 32-bit extent; 1
 /// when none is, the least, which the step demands of the `eri` step and
 /// the device cap then accepts or refuses. The widest is the fastest: the
 /// derivative J/K walks the aux atoms once a run.

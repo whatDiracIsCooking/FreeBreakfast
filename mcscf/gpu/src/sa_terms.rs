@@ -26,7 +26,10 @@
 //! operator, built at z) over the derivative integrals of
 //! [`derivative::Tenants::integrals`], the atoms walked a run at a time,
 //! each run's h^x, τ^x and B^x handed to the operator and its covectors
-//! read back before the next.
+//! read back before the next, in runs of the caller's `own` atoms, no
+//! wider than the derivative's run. A caller that takes neither L_xλ nor
+//! L_λF lays out none of their scratch, the B^x being `n_aux` times a
+//! run's h^x.
 //!
 //! **L_λF** ([`Tenants::lxf`]), a field component F_c's column, is the same
 //! function at other integrals (`docs/casscf_hessian.md`, "The dipole
@@ -168,8 +171,8 @@ pub fn fits(dims: &EriDims, aux: &BasisSet, n_mo: usize, mem_per_gpu: Option<u64
 
 /// What a layout is for: `(n_ao, n_mo, n_core, n_act, n_aux)`, the packed
 /// pairs, a CI vector's length in the full layout, the roots, the pairs
-/// rotating at the average's weights, a column's doubles and a run's atoms
-/// at most.
+/// rotating at the average's weights, a column's doubles, the atoms of
+/// the derivative's run at most, and of L_xλ's own.
 #[derive(Clone, Copy)]
 struct Shape {
     n: usize,
@@ -183,6 +186,7 @@ struct Shape {
     theta: usize,
     size: usize,
     atoms: usize,
+    own: usize,
 }
 
 /// [`Tenants::lxl`]'s tenants of the caller's step scratch on gpu0: the
@@ -284,27 +288,33 @@ impl Spans {
     /// The layout at `(n_mo, n_core, n_act)` orbitals of the manager of
     /// `dims`, for `n_roots = weights.len()` roots of `dim` determinants
     /// each in the full layout at the average's `weights`, and runs of at
-    /// most `atoms` atoms, after what `device` and `pinned` already hold.
-    /// On gpu0 a run's h^x and τ^x (`3 atoms n_mo²` each), B^x (`3 atoms
-    /// n_aux n_mo²`) and covectors (`3 atoms` columns of
-    /// [`ThirdDerivative::size`]); pinned, the covectors' read.
+    /// most `atoms` atoms, L_xλ's of `own`, after what `device` and
+    /// `pinned` already hold. On gpu0 L_xλ's run's h^x and τ^x (`3 own
+    /// n_mo²` each), B^x (`3 own n_aux n_mo²`) and covectors (`3 own`
+    /// columns of [`ThirdDerivative::size`]); pinned, the covectors' read.
+    /// [`Tenants::z_o`] and [`Tenants::z_c`] walk runs of `atoms`, holding
+    /// none of these: `own` is 0, and the four are empty, for a caller
+    /// that takes neither [`Tenants::lxl`] nor [`Tenants::lxf`].
     ///
     /// # Errors
     /// [`Pairs::new`]'s, for spaces past `n_mo` or pairs past a 32-bit
     /// index.
-    #[debug_requires(le!(1, atoms) && le!(1, weights.len()), "a run's atom, and a root")]
+    #[debug_requires(
+        le!(1, atoms) && le!(own, atoms) && le!(1, weights.len()),
+        "a run's atom, L_xλ's run within it, and a root"
+    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
         (n_mo, n_core, n_act): (usize, usize, usize),
         (dim, weights): (usize, &[f64]),
-        atoms: usize,
+        (atoms, own): (usize, usize),
     ) -> Result<Spans> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let roots = weights.len();
         let theta = rotating_pairs(weights).filter(|&p| p).count();
         let size = count + dim * roots + theta;
-        let (m, q, s) = (n_mo, dims.n_aux, 3 * atoms);
+        let (m, q, s) = (n_mo, dims.n_aux, 3 * own);
         Ok(Spans {
             shape: Shape {
                 n: dims.n_ao,
@@ -318,6 +328,7 @@ impl Spans {
                 theta,
                 size,
                 atoms,
+                own,
             },
             h: device.span(s * m * m),
             tau: device.span(s * m * m),
@@ -412,7 +423,7 @@ impl Tenants<'_> {
     /// [`ThirdDerivative::size`] a coordinate over every coordinate of the
     /// molecule, `3 A + k` at that column: I^x z by `op`, the operator at
     /// the average and z, over `walk`'s derivative integrals at C (`c`,
-    /// `n_ao × n_mo` on gpu0), the atoms a run of the [`Spans`]' `atoms`
+    /// `n_ao × n_mo` on gpu0), the atoms a run of the [`Spans`]' `own`
     /// at a time; then `rhs`, the caller's right-hand side at v, added in
     /// the operator's layout (the module's "The layout"), or nothing with
     /// `None`. `ao` are S^x and h^x over every coordinate (`3 n_atom
@@ -440,6 +451,7 @@ impl Tenants<'_> {
             && eq!(walk_op.1.weights().len(), self.shape.roots),
         "the operator is at the spans' roots and layout"
     )]
+    #[debug_requires(le!(1, self.shape.own), "the spans were laid out with L_xλ's run")]
     #[debug_requires(
         eq!(ao.0.len(), 3 * bases.0.natoms() as usize * dims.n_ao * dims.n_ao)
             && eq!(ao.1.len(), ao.0.len()),
@@ -483,18 +495,13 @@ impl Tenants<'_> {
     ) -> Status {
         let (walk, op) = walk_op;
         let Shape {
-            n,
-            m,
-            q,
-            size,
-            atoms,
-            ..
+            n, m, q, size, own, ..
         } = self.shape;
         let n_atom = bases.0.natoms() as usize;
         let (n2, m2) = (n * n, m * m);
         let mut start = 0;
         while start < n_atom {
-            let run: Range<usize> = start..(start + atoms).min(n_atom);
+            let run: Range<usize> = start..(start + own).min(n_atom);
             let s = 3 * run.len();
             let block = 3 * start * n2..3 * run.end * n2;
             walk.integrals(
@@ -539,6 +546,7 @@ impl Tenants<'_> {
         eq!(op.size(), self.shape.size) && eq!(op.weights().len(), self.shape.roots),
         "the operator is at the spans' roots and layout"
     )]
+    #[debug_requires(le!(1, self.shape.own), "the spans were laid out with L_xλ's run")]
     #[debug_requires(
         eq!(h_f.len(), 3 * self.shape.m * self.shape.m) && eq!(out.len(), 3 * self.shape.size),
         "h^F and out are the three components'"
