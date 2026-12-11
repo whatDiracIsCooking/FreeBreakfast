@@ -191,6 +191,7 @@ CONFIG_VARS = (
     "CMAKE_PRESET",
     "GPU_HIP_PRESETS",
     "BUILD_JOBS",
+    "RUSTC_WRAPPER",
     "GPU_LOCK_DIR",
     "GPU_LOCK_PATH",
     "GPU_FOREIGN_VRAM_PCT",
@@ -1069,12 +1070,17 @@ def cargo_tier4(
         return rc
     env = dict(
         fast_env() if fast else full_env(),
-        CARGO_TARGET_DIR=str(REPO_ROOT / "target" / backend),
         FB_RUST_BUILD_DIR=str(build),
+        RUSTC_WRAPPER=rustc_wrapper(tag, cfg),
         **PLAIN,
     )
+    # The target directory is a flag, never CARGO_TARGET_DIR: sccache keys
+    # each compile on every CARGO_* variable, and this worktree's path in one
+    # would miss every entry another worktree wrote (docs/build.md).
+    env.pop("CARGO_TARGET_DIR", None)
     selected = [a for c in crates for a in ("-p", c)]
     jflag = ["-j", jobs] if jobs else []
+    jflag += ["--target-dir", f"target/{backend}"]
     # The workspace lints on the crates that link, which cargo-lint cannot
     # build, then their rustdoc, which the tiers-1-to-3 `cargo doc` cannot:
     # first, so a lint error fails in a check build, and outside the card
@@ -1165,6 +1171,17 @@ def cargo_tier4(
     if fast and run.seconds > TIER4_BUDGET:
         budget_warning(tag, run.seconds, lines, log)
     return 0
+
+
+def rustc_wrapper(tag: str, cfg: dict[str, str]) -> str:
+    """config.sh's RUSTC_WRAPPER for tier 4's cargo calls, or "" (cargo's
+    no-wrapper) when it is empty or not on PATH: a missing cache makes the
+    build slower, never different, so it is said and not failed."""
+    wrapper = cfg.get("RUSTC_WRAPPER", "")
+    if wrapper and shutil.which(wrapper) is None:
+        say(f"{tag}: tier 4: RUSTC_WRAPPER {wrapper} not found -- building uncached")
+        return ""
+    return wrapper
 
 
 def budget_warning(tag: str, seconds: float, lines: list[str], log: Path) -> None:
