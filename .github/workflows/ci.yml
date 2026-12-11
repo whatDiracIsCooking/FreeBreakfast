@@ -1,14 +1,16 @@
 # The server-side gate: the one enforcing home of every check that needs no
 # GPU (docs/testing.md "Gates"). Lint and cargo-lint, tiers 1 to 3 of the
 # workspace (`link-free`), and the fast pytest tier run here and nowhere else
-# as a gate; the commit hook's ruff, format and cargo fmt checks are mirrors
-# of `lint`, kept for the round trip they save. The pre-push hook
+# as a gate; every commit hook (ruff, the format checks, cargo fmt, the file
+# shape checks: whitespace, end of file, YAML, TOML, merge markers, large
+# files) is a mirror of `lint`, kept for the round trip it saves, so a
+# --no-verify commit is still caught here. The pre-push hook
 # (devtools/test.py push) is tier 4 alone, the one gate on a card.
 #
 # It runs the FAST tier only: a per-commit job that takes hours is one people
-# learn to ignore. The expensive tier belongs in the scheduled job below --
-# and on a self-hosted runner if it needs a GPU or more RAM than a hosted
-# runner has.
+# learn to ignore. The slow pytest tier's home is the box's nightly
+# (devtools/test.py nightly), whose virtualenv carries the `tools` group too;
+# the `slow` job below is its by-hand fallback for a night the box is down.
 #
 # ---------------------------------------------------------------------------
 # WHAT THIS FILE DOES NOT COVER, AND WHY
@@ -32,12 +34,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Manual runs from the Actions tab. Without this there is no dispatch button,
-  # and the `slow` job below is unreachable except by waiting for the cron.
+  # Manual runs from the Actions tab, the one way the `slow` job below runs.
+  # No schedule: the nightly on the box runs the slow tier every night, a
+  # superset of what this runner can (docs/testing.md "Gates").
   workflow_dispatch:
-  schedule:
-    # Nightly slow tier, 03:17 UTC. Off the per-PR path on purpose.
-    - cron: "17 3 * * *"
 
 concurrency:
   # A new push to a PR cancels the previous run for that PR; main is never
@@ -69,6 +69,19 @@ jobs:
       # re-resolve. A CI that silently re-resolves is not testing what you ship.
       - run: uv sync --frozen
       - run: uv run ruff check .
+      # The file-shape hooks of .pre-commit-config.yaml, over every tracked
+      # file (pre-commit's own exclude holds): at commit they see the staged
+      # files alone, and a --no-verify commit skips them, so this is their
+      # one enforcing home and the commit hook their mirror. The fixers
+      # (whitespace, end of file) fail on a change and show it.
+      - name: file shape
+        run: |
+          for hook in trailing-whitespace end-of-file-fixer check-yaml \
+            check-toml check-merge-conflict check-added-large-files; do
+            uv run pre-commit run "$hook" --all-files --show-diff-on-failure ||
+              status=1
+          done
+          exit "${status:-0}"
       # clang-format and ruff format, check-only, over every tracked file
       # outside deps/. clang-format needs no toolchain image: it is a uv.lock
       # wheel.
@@ -177,12 +190,12 @@ jobs:
         run: uv run pytest -m "not slow" -n auto -rs
 
   slow:
-    # The nightly cron, plus a manual run from the Actions tab. Both event
-    # names are needed: a workflow_dispatch is not a schedule, so testing only
-    # for 'schedule' left the manual run silently skipping this job -- the run
-    # went green having executed none of it. Locally, the slow pytest tier
-    # runs in `devtools/test.py nightly`.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # By hand only, from the Actions tab: the slow pytest tier's home is
+    # `devtools/test.py nightly` on the box, every night, whose virtualenv
+    # carries the `tools` group, so its PySCF cases run there and would skip
+    # here. This job is the fallback for a night the box is down, not a
+    # second nightly.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:

@@ -200,9 +200,11 @@ uv run --frozen devtools/test.py pr --preset default
 ```
 
 `cargo-lint` and `link-free` are what CI's `lint` and `link-free` jobs
-run: clippy, tiers 1 to 3 (`fb-doc-check` among them). The last line is
-the push gate's tier 4 run by hand over your uncommitted tree: clippy,
-rustdoc and tests over the affected crates that link, on one card
+run, and where clippy and rustdoc run for every member, the crates that
+link included: clippy, then tiers 1 to 3 (`fb-doc-check` among them) and
+rustdoc. The last line is the push gate's tier 4 run by hand over your
+uncommitted tree: the test build and the tests of the affected crates
+that link, on one card
 (`--preset hip` for the HIP card, `--all` for every crate that links,
 `-j` for the compile jobs; it has no other selector). `git push` runs the same tier 4 over the
 pushed range, and its log is what the PR quotes. Send its output to a file and run it in the background; wait
