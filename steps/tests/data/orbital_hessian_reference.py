@@ -1,5 +1,5 @@
 """The lowest eigenvalues of the RHF orbital Hessians of
-`tests/stability_device.rs`: PySCF's DF-RHF in cc-pVDZ over cc-pVDZ-JKFIT
+`tests/device/stability_device.rs`: PySCF's DF-RHF in cc-pVDZ over cc-pVDZ-JKFIT
 of water (`tests/data/h2o.xyz`) and of F2 at 3.0 Å
 (`tests/data/f2_stretched.xyz`), and at its converged orbitals the real
 singlet Hessian `M = A + B` and the real triplet one `M_T`,

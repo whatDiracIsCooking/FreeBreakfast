@@ -282,12 +282,12 @@ fn every_downstream_step_named_is_one_of_fb_steps() {
 
 /// Every run directory's config under `steps/tests/data/runs`, `<case>.toml`,
 /// has its directory and its guard, a `holds("<case>")` of
-/// `steps/tests/runs_device.rs`, and every guard its config.
+/// `steps/tests/device/runs_device.rs`, and every guard its config.
 #[test]
 fn every_run_directory_has_its_guard() {
     let root = workspace_root();
     let runs = root.join("steps/tests/data/runs");
-    let guards = std::fs::read_to_string(root.join("steps/tests/runs_device.rs")).unwrap();
+    let guards = std::fs::read_to_string(root.join("steps/tests/device/runs_device.rs")).unwrap();
     let guarded: BTreeSet<String> = guards
         .match_indices("holds(\"")
         .map(|(i, m)| {

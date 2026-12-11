@@ -1,4 +1,4 @@
-"""The MP2 record of `tests/multipoles_mp2_device.rs`: PySCF's relaxed
+"""The MP2 record of `tests/device/multipoles_mp2_device.rs`: PySCF's relaxed
 DF-MP2 density of water in cc-pVDZ over cc-pVDZ-JKFIT, every electron
 correlated, at `mp2_gradient_reference.py`'s skew geometry (the committed
 run `runs/h2o_skew_ccpvdz`'s), and its dipole, quadrupole and octupole

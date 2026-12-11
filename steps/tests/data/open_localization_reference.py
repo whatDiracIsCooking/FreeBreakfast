@@ -1,4 +1,4 @@
-"""The bars of `tests/open_localization_device.rs`: for each case of
+"""The bars of `tests/device/open_localization_device.rs`: for each case of
 `localization_rohf.json` (the C++ tree's
 `cpp-final:test/gtest/data/localization/rohf.json`, copied byte for byte:
 PySCF's DF-ROHF, its doubly and singly occupied

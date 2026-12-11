@@ -315,7 +315,7 @@ Setup refuses, each before anything is allocated:
 "Conventions"), are off by default, written under `[ccsd] write = true`;
 with `load` the step reads them and `ccsd.json`'s energies and fills its
 `Output` with no iteration ([`step_files.md`](step_files.md),
-"Files"). `steps/tests/examples.rs` runs `examples/ccsd.toml` and finds
+"Files"). `steps/tests/device/examples.rs` runs `examples/ccsd.toml` and finds
 `energy` equal to `scf_energy + correlation_energy` in `ccsd.json`.
 
 ## The bars
@@ -517,7 +517,7 @@ the energy and Φ) and `download` (the scalars, the amplitudes and the
 ring's flag, read), and until #3226 an `upload` (Ω) first. Each is a stage
 ended over the streams it ran on, so under the run's `sync_stages` its
 row is the device's time, and the binary's line gives a turn and an
-update by stage, each its mean (`steps/tests/ccsd_scopes_device.rs`
+update by stage, each its mean (`steps/tests/device/ccsd_scopes_device.rs`
 keeps the rows). The copies have rows of their own so that the transfer
 plan's savings (#3226, #3222, #3225) show directly.
 
@@ -628,5 +628,5 @@ coming down, not the dressing.
 | The residual phase, the update's division, the energy and the start | `cc/gpu/src/ccsd/residual.rs`, #3170 |
 | The references over the same fit | `steps/tests/data/ccsd_reference.py` and `ccsd.json`, #3166 |
 | The equations' dense check | `steps/tests/data/ccsd_dense.py` and `ccsd_terms.json`, #3165 |
-| `[ccsd]`, the step, its files and the example | `fb-steps` (`steps/src/steps/ccsd/`), `examples/ccsd.toml`; `steps/tests/ccsd_device.rs`, `steps/tests/ccsd_host.rs`, #3173 |
+| `[ccsd]`, the step, its files and the example | `fb-steps` (`steps/src/steps/ccsd/`), `examples/ccsd.toml`; `steps/tests/device/ccsd_device.rs`, `steps/tests/host/ccsd_host.rs`, #3173 |
 | What it measured | "Measured" on this page, #3176 |

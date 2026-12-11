@@ -1,5 +1,5 @@
 """The DF-CCSD gradient's relaxation, written to ccsd_response.json for
-`tests/ccsd_response_device.rs` (`docs/ccsd_gradient.md`, "The Z-vector",
+`tests/device/ccsd_response_device.rs` (`docs/ccsd_gradient.md`, "The Z-vector",
 "The relaxed densities and W"). Generated once and committed: no test
 recomputes it (`docs/testing.md`, "Reference data").
 

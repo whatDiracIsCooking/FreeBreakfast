@@ -1,4 +1,4 @@
-"""The g-orbital DF-RHF energy of `tests/chain_device.rs`: PySCF's DF-RHF
+"""The g-orbital DF-RHF energy of `tests/device/chain_device.rs`: PySCF's DF-RHF
 of linear ZnH2 (Zn-H 1.53 Angstrom), cc-pVTZ, whose Zn carries a g shell,
 over `def2-universal-jkfit-l8.json`, written here: the carried
 def2-universal-JKFIT's H and Zn, and on Zn one single-primitive shell more

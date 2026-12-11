@@ -1,5 +1,5 @@
 """PySCF's DF-CCSD energy references of the `ccsd` step's cases, written to
-ccsd.json. Generated once and committed; `tests/ccsd_reference_host.rs`
+ccsd.json. Generated once and committed; `tests/host/ccsd_reference_host.rs`
 guards it.
 
 The cases are `mp2_reference.py`'s first four (`docs/mp2.md`, "The bars"):

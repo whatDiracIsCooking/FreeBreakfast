@@ -1,5 +1,5 @@
 """PySCF's DF-MP2 gradient references, written to mp2_gradient.json and its
-.npy files for `tests/mp2_gradient_host.rs` and the device cases of the
+.npy files for `tests/host/mp2_gradient_host.rs` and the device cases of the
 DF-MP2 gradient. Generated once and committed: no test recomputes a finite
 difference.
 

@@ -1,5 +1,5 @@
 """PySCF's DF-CCSD gradient references, written to ccsd_gradient.json for
-`tests/ccsd_gradient_reference_host.rs` and the DF-CCSD gradient's device
+`tests/host/ccsd_gradient_reference_host.rs` and the DF-CCSD gradient's device
 cases. Generated once and committed: no test recomputes a finite
 difference (`docs/testing.md`, "Reference data").
 

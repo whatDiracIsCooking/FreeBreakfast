@@ -28,7 +28,7 @@
 //! GPUs' slices and rows up and placed, and g); and its `update` on gpu0,
 //! holding `jacobi`, `diis` and `download` (the update, λ and the ring's
 //! flag, read). Each but `update` is a stage ended over the streams it
-//! ran on; `steps/tests/ccsd_lambda_device.rs` keeps the rows.
+//! ran on; `steps/tests/device/ccsd_lambda_device.rs` keeps the rows.
 //!
 //! The sum on gpu0 and the update are `gpu0.rs`'s.
 

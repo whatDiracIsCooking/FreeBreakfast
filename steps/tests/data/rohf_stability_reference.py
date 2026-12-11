@@ -1,5 +1,5 @@
 """The lowest eigenvalues of the ROHF orbital Hessian of
-`tests/stability_device.rs`'s open shells: PySCF's DF-ROHF in cc-pVDZ over
+`tests/device/stability_device.rs`'s open shells: PySCF's DF-ROHF in cc-pVDZ over
 cc-pVDZ-JKFIT of the water cation (a doublet) and triplet methylene, at the
 geometries of the committed runs the device case loads
 (`tests/data/runs/{h2o_cation,ch2}_ccpvdz.xyz`), and at its converged

@@ -1,4 +1,4 @@
-"""The multipole moments of `tests/multipoles_device.rs`: PySCF's DF-RHF
+"""The multipole moments of `tests/device/multipoles_device.rs`: PySCF's DF-RHF
 of water in cc-pVDZ over cc-pVDZ-JKFIT at the geometry of the committed
 run `runs/h2o_ccpvdz` (`runs/h2o_ccpvdz.xyz`), and at its converged
 density D the dipole, quadrupole and octupole about the fixed origin
