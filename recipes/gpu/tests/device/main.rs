@@ -1,0 +1,19 @@
+//! `fb-recipes`' device cases, one module a former file of `tests/`, in one
+//! binary: one process and one link (`docs/testing.md`, "Running on a
+//! card: the process model").
+
+#[path = "../common/mod.rs"]
+mod common;
+
+mod davidson_nonsymmetric;
+mod davidson_residual;
+mod davidson_shift;
+mod davidson_start;
+mod diis_ring;
+mod diis_solve;
+mod einsum;
+mod hessenberg_qr;
+mod jacobi;
+mod launch;
+mod linear_operator;
+mod orient_columns;
