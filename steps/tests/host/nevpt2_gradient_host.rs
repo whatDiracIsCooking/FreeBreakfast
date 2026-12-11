@@ -13,8 +13,11 @@
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
 //!   `[gradient] root` other than 0; with it one root, and a `[gradient]
-//!   root` past the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
-//!   `[nevpt2]`, `Unsupported` naming `[molecule] multiplicity` and #3335.
+//!   root` past the roots; and at N_α ≠ N_β `[nac]` beside `[nevpt2]`,
+//!   `Unsupported` naming `[molecule] multiplicity` and #3337.
+//! - A doublet's (#3335): the water cation's CAS(3,4), one root and a QD
+//!   state of its SA2, plans the same steps and budgets dry, either
+//!   contraction.
 //! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
 //!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
@@ -249,24 +252,52 @@ fn each_refusal_names_its_key() {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }
-    // An open shell: the energy takes it, its gradient and coupling not
-    // until #3335, `Unsupported` naming `[molecule]`'s spin line.
+    // An open shell: the energy and its gradient take it (#3335), its
+    // coupling not until #3337, `Unsupported` naming `[molecule]`'s spin
+    // line.
     let doublet = "charge = 1\nmultiplicity = 2\n";
-    let sa2 = "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n";
-    for (tables, table) in [
-        (
-            "[casscf]\nncas = 4\nnelecas = 3\n[nevpt2]\n[gradient]\n".to_owned(),
-            "[gradient]",
-        ),
-        (
-            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [0, 1]\n"),
-            "[nac]",
-        ),
-    ] {
-        let error = refused(&tables, dry_molecule(doublet, "", &tables));
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-        for name in [table, "[molecule] multiplicity", "#3335"] {
-            assert!(error.message.contains(name), "{name}: {error}");
+    let tables = "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n[nevpt2]\n\
+                  quasi_degenerate = true\n[nac]\nstates = [0, 1]\n";
+    let error = refused(tables, dry_molecule(doublet, "", tables));
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    for name in ["[nac]", "[molecule] multiplicity", "#3337"] {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
+}
+
+/// A doublet's gradient (#3335), the water cation's CAS(3,4) from its
+/// ROHF: one root's and a QD state's of the SA2 plan `nevpt2_response`,
+/// `casscf_df_gradient` and `casscf_gradient` after `casscf`, and neither
+/// `nevpt2` nor `casscf_response`, and budget dry, at either contraction.
+#[test]
+fn a_doublets_gradient_plans_nevpt2_response_and_the_derivative_pass() {
+    let doublet = "charge = 1\nmultiplicity = 2\n";
+    for contraction in ["sc", "pc"] {
+        for tables in [
+            format!(
+                "[casscf]\nncas = 4\nnelecas = 3\n[nevpt2]\ncontraction = \"{contraction}\"\n\
+                 [gradient]\n"
+            ),
+            format!(
+                "[casscf]\nncas = 4\nnelecas = 3\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
+                 contraction = \"{contraction}\"\n[gradient]\nroot = 1\n"
+            ),
+        ] {
+            let run = dry_molecule(doublet, "", &tables).unwrap();
+            let steps: Vec<&str> = (run.plan.edges().into_iter())
+                .map(|(name, _)| name)
+                .collect();
+            for step in [
+                "casscf",
+                "nevpt2_response",
+                "casscf_df_gradient",
+                "casscf_gradient",
+            ] {
+                assert!(steps.contains(&step), "{tables}{step}: {steps:?}");
+            }
+            for step in ["nevpt2", "casscf_response", "gradient"] {
+                assert!(!steps.contains(&step), "{tables}{step}: {steps:?}");
+            }
         }
     }
 }
