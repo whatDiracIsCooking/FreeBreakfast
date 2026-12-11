@@ -15,10 +15,10 @@
 //! `ccsd_response_energy_weighted.npy` (W in the AO basis), each `n × n`;
 //! and `ccsd_response_gamma3.npy` (Γ3_rel, `n_aux × n_mo × n_mo`), C order.
 
-use fb_cc::ccsd::relaxation::without_z;
+use fb_cc::ccsd::relaxation::{frozen_left, frozen_rhs, occupied_scaled, without_z};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_mp2::relaxed_densities;
@@ -212,8 +212,7 @@ impl Step<MainBus> for CcsdResponseStep {
         let c_device = scf.c_device();
         let (c_o, c_v) = (part(c_device, 0, n * o), part(c_device, n * o, n * v));
         // In range: the cut holds n² to i32.
-        let (dn, d_occ, d_vir, d_frz, d_act) =
-            (n as i32, o as i32, v as i32, f as i32, cut.o as i32);
+        let (dn, d_occ, d_vir) = (n as i32, o as i32, v as i32);
 
         let t = tenants(&cut);
         let mut h_l = scratch.pinned(GPU0, t.h_l);
@@ -229,11 +228,7 @@ impl Step<MainBus> for CcsdResponseStep {
             &mut h_x0,
         );
         let mut h_c_eps = scratch.pinned(GPU0, t.h_c_eps);
-        for (i, column) in h_c_eps.chunks_exact_mut(n).enumerate() {
-            for (scaled, value) in column.iter_mut().zip(&c[n * i..n * (i + 1)]) {
-                *scaled = eps[i] * value;
-            }
-        }
+        occupied_scaled(n, c, eps, &mut h_c_eps);
         let mut l = scratch.device(GPU0, t.l);
         let mut z = scratch.device(GPU0, t.z);
         let mut x = scratch.device(GPU0, t.x);
@@ -271,22 +266,12 @@ impl Step<MainBus> for CcsdResponseStep {
         // G(D^x) and ℓ's two-electron part, `−2 C_virᵀ G(D^x) C_occ`.
         let stage = scope!("frozen");
         if f > 0 {
-            let gpu = held.gpu(GPU0);
-            gpu.stream().zero(&mut system.left)?;
             let c_f = part(c_device, 0, n * f);
-            let mut left = part_mut(&mut system.left, n * f, n * cut.o);
-            gpu.gemm(
-                OP_N, OP_N, dn, d_act, d_frz, 1.0, &c_f, dn, &x, d_frz, 0.0, &mut left, dn,
-            )?;
+            frozen_left(held.gpu(GPU0), (n, f, cut.o), (&c_f, &x), &mut system.left)?;
             system.two_electron(held, eri, orbitals, 1)?;
             let gpu = held.gpu(GPU0);
             gpu.stream().copy_device(&mut g_x, &system.sums[0])?;
-            gpu.gemm(
-                OP_N, OP_N, dn, d_occ, dn, 1.0, &g_x, dn, &c_o, dn, 0.0, &mut c_g, dn,
-            )?;
-            gpu.gemm(
-                OP_T, OP_N, d_vir, d_occ, dn, -2.0, &c_v, dn, &c_g, dn, 1.0, &mut l, d_vir,
-            )?;
+            frozen_rhs(gpu, (n, o, v), (&c_o, &c_v), &g_x, &mut c_g, &mut l)?;
         } else {
             held.gpu(GPU0).stream().zero(&mut g_x)?;
         }

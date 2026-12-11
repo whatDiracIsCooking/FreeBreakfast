@@ -199,7 +199,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_response_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/response/mod.rs`); moving the body to its crate is the fix",
+        "its body is fb-cc's, fb-scf's and fb-mp2's calls in sequence since #3679, cut at their \
+         seams (W1); z converts to fb-scf on committed ℓ and D_rel and W to fb-mp2 on committed \
+         z, #3679's remainder",
     ),
     (
         "ccsd_gradient_device",

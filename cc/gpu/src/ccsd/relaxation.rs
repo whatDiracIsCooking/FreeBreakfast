@@ -7,17 +7,30 @@
 //! of `Dz ⊗ D_HF` with its exchange, added to Γ3's aux rows from the MO
 //! store's blocks, and [`relaxed_mo`] D_rel.
 //!
+//! And ℓ's assembly around the frozen-active block's J/K pass, which the
+//! caller runs through the CPHF's system (#3679): [`frozen_left`], the
+//! pass's left factor `C_frz x` against C_occ, and [`frozen_rhs`], ℓ's
+//! two-electron part `−2 C_virᵀ G(D^x) C_occ` added to the right-hand
+//! side ℓ³ from `G(D^x)`; and [`occupied_scaled`], `C_occ diag(ε_occ)`,
+//! which `fb_mp2::relaxed_densities` takes. These two run on the caller's
+//! guard and only enqueue; the rest are host loops.
+//!
 //! The orbitals are frozen (c), active occupied (j), virtual (a), `n_frz`,
 //! `n_act` and `n_vir` of them, `n_occ = n_frz + n_act` and `n = n_occ +
 //! n_vir`; x is the frozen-active block `x_cj`, `n_frz × n_act`
 //! column-major, z the virtual-occupied `z_ai`, `n_vir × n_occ`
-//! column-major, and `Dz = x + z + zᵀ`, symmetric. Host loops alone: no
-//! device, no `unsafe`.
+//! column-major, and `Dz = x + z + zᵀ`, symmetric. No `unsafe`.
 
 #![forbid(unsafe_code)]
 
 use contracts::debug_requires;
+use fb_core::error_handling::Status;
 use fb_core::{eq, le};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
+use wwr_sys::wwr_blas_operation;
+
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// W's part that holds no z and the relaxed density's that the solve does
 /// not move, both `n × n` column-major and symmetric:
@@ -193,6 +206,90 @@ pub fn separable(
             for q in 0..n_occ {
                 slab[q + n * p] += dz_oo(p, q) * d;
             }
+        }
+    }
+}
+
+/// The frozen-active block's J/K pass's left factor into `left`, `n ×
+/// n_occ` column-major against C_occ: zero over the frozen columns and
+/// `C_frz x` over the active ones, `c_frz` the frozen orbitals' columns of
+/// C (`n × n_frz`) and `x` the block (`n_frz × n_act`), on `gpu`'s stream.
+/// The pass over it gives `G(D^x)`, `D^x = x + xᵀ` in the AO basis.
+///
+/// # Errors
+/// The zero's or the gemm's failure.
+#[debug_requires(eq!(c_frz.len(), n * n_frz), "C_frz is n × n_frz")]
+#[debug_requires(eq!(x.len(), n_frz * n_act), "x is n_frz × n_act")]
+#[debug_requires(eq!(left.len(), n * (n_frz + n_act)), "the left factor is n × n_occ")]
+pub fn frozen_left(
+    gpu: &GpuResources,
+    (n, n_frz, n_act): (usize, usize, usize),
+    (c_frz, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    left: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: the caller's cut holds n² to i32.
+    let (dn, d_frz, d_act) = (n as i32, n_frz as i32, n_act as i32);
+    gpu.stream().zero(left)?;
+    let mut active = part_mut(left, n * n_frz, n * n_act);
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        dn,
+        d_act,
+        d_frz,
+        1.0,
+        c_frz,
+        dn,
+        x,
+        d_frz,
+        0.0,
+        &mut active,
+        dn,
+    )
+}
+
+/// ℓ's two-electron part added to `l`, the right-hand side ℓ³ (`n_vir ×
+/// n_occ` column-major): `l −= 2 C_virᵀ G(D^x) C_occ`, `g_x` the pass's
+/// `G(D^x)` (`n × n`), `c_o` and `c_v` C's occupied and virtual columns,
+/// `c_g` scratch of `n × n_occ`, on `gpu`'s stream.
+///
+/// # Errors
+/// A gemm's failure.
+#[debug_requires(eq!(g_x.len(), n * n), "G(D^x) is n × n")]
+#[debug_requires(eq!(c_o.len(), n * n_occ), "C_occ is n × n_occ")]
+#[debug_requires(eq!(c_v.len(), n * n_vir), "C_vir is n × n_vir")]
+#[debug_requires(le!(n * n_occ, c_g.len()), "the scratch holds n × n_occ")]
+#[debug_requires(eq!(l.len(), n_vir * n_occ), "ℓ is n_vir × n_occ")]
+pub fn frozen_rhs(
+    gpu: &GpuResources,
+    (n, n_occ, n_vir): (usize, usize, usize),
+    (c_o, c_v): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    g_x: &impl DeviceSlice<f64>,
+    c_g: &mut impl DeviceSliceMut<f64>,
+    l: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: the caller's cut holds n² to i32.
+    let (dn, d_occ, d_vir) = (n as i32, n_occ as i32, n_vir as i32);
+    let mut c_g = part_mut(c_g, 0, n * n_occ);
+    gpu.gemm(
+        OP_N, OP_N, dn, d_occ, dn, 1.0, g_x, dn, c_o, dn, 0.0, &mut c_g, dn,
+    )?;
+    let c_g = part(&c_g, 0, n * n_occ);
+    gpu.gemm(
+        OP_T, OP_N, d_vir, d_occ, dn, -2.0, c_v, dn, &c_g, dn, 1.0, l, d_vir,
+    )
+}
+
+/// `C_occ diag(ε_occ)` into `out`, `n × n_occ` column-major: each
+/// occupied column of C (column-major, `n` rows) times its orbital's
+/// energy, as `fb_mp2::relaxed_densities` takes it.
+#[debug_requires(le!(out.len(), c.len()), "the occupied columns are C's")]
+#[debug_requires(eq!(out.len() % n, 0), "whole columns of n")]
+#[debug_requires(le!(out.len() / n, eps.len()), "an energy per column")]
+pub fn occupied_scaled(n: usize, c: &[f64], eps: &[f64], out: &mut [f64]) {
+    for (i, column) in out.chunks_exact_mut(n).enumerate() {
+        for (scaled, value) in column.iter_mut().zip(&c[n * i..n * (i + 1)]) {
+            *scaled = eps[i] * value;
         }
     }
 }
