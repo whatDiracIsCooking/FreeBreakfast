@@ -437,58 +437,126 @@ host, and a `rocminfo` that fails with `HSA_STATUS_ERROR_OUT_OF_RESOURCES`
 while the KFD node still lists the card means it is wedged in runtime-PM error
 — `doctor.sh` warns on that one by name. None is fixable from here.
 
-Then warm the shared `.sccache` from the main checkout, one build of the
-CMake project per backend you will use, so `max` cold module builds do not all
-start from nothing:
+**Check each card before B4 hands it out.** Read doctor's `gpu devices`
+section, not the enumeration: the gfx1200 can be listed by `rocminfo` and
+still run nothing (a host reboot fixes it; nothing in the container does).
+A card that fails the check is not assigned to any agent. The run goes on
+with the cards that pass, and says so in every status line and in the
+final report.
+
+Then make and warm the **pool** (B4.1): `max` worktrees
+`.claude/worktrees/pool-<k>`, each bound to one live card, in turn
+(`pool-1` the 3080, `pool-2` the gfx1200, `pool-3` the 3080, …; every one
+on the live card when only one passed). A pool worktree that already exists
+from an earlier run is reused: bring it to a clean `origin/main` as B4.1's
+teardown does. Each new one, one at a time:
 
 ```bash
-cmake --preset cuda && cmake --build --preset cuda   # build-cuda
-cmake --preset hip && cmake --build --preset hip     # build-hip
+git worktree add --detach .claude/worktrees/pool-<k> origin/main
+git -C .claude/worktrees/pool-<k> submodule update --init --recursive
 ```
 
-The live cards decide what can run: `auto` already skips a card with no
-device node (or no compiler), so one dead card needs nothing beyond a line in
-the report. With both dead, or one dead under `both`, no issue touching the
-workspace can pass its tier 4: run the Python/tooling issues, park the rest,
-and put the dead card first in **needs you**.
+and each is built for its card, the CMake project and every crate's test
+binaries and clippy, with tier 4's own build directory, target directory
+and environment (`devtools/test.py`'s `cargo_tier4`), so an agent's first
+gate compiles only what its issue changed. `<backend>` is `cuda` for the
+3080 (`--preset default`) and `hip` for the gfx1200; `<J>` is B4.1's job
+count. Run the warm builds in the background, all at once (they take no
+card lock), and launch B4.1's first agents as each lands:
+
+```bash
+cd .claude/worktrees/pool-<k> && cmake --preset <backend> \
+  && cmake --build --preset <backend> -j <J> \
+  && FB_RUST_BUILD_DIR=$PWD/build-<backend> FREE_BREAKFAST_FAST_TESTS=1 \
+     CARGO_TERM_COLOR=never cargo test --locked -j <J> \
+       --target-dir target/<backend> --workspace --no-run \
+  && FB_RUST_BUILD_DIR=$PWD/build-<backend> FREE_BREAKFAST_FAST_TESTS=1 \
+     CARGO_TERM_COLOR=never cargo clippy --locked -j <J> \
+       --target-dir target/<backend> --workspace --all-targets
+```
+
+That is the cost a pool pays once instead of per issue: a fresh
+`git worktree add` plus its submodule update takes 1 to 5 minutes, and a
+cold build 5 to 25 on a loaded box. Its price is disk: a warm `target/`
+reaches 30 to 90 GB, and a 916 GB disk fell to about 110 GB free under
+four agents. Check `df -h .` first: the pool wants about 90 GB per
+worktree above the **disk floor** (150 GB free, B4.1's watchdog), and
+gets fewer worktrees, so a lower `max`, when there is not that much.
+
+The live cards decide what can run. With both dead, or one dead under
+`both`, no issue touching the workspace can pass its tier 4: run the
+Python/tooling issues, park the rest, and put the dead card first in
+**needs you**.
 
 ## B4. Dispatch loop
 
 While any issue is ready or in flight:
 
-1. **Launch** `min(max − in_flight, |ready|)` ready issues. For each, **you**
-   create the worktree, one at a time, so parallel agents never race on
-   `git fetch` or the ref lock:
+1. **Launch** `min(max − in_flight, |ready|)` ready issues. Each goes into
+   an idle worktree of the **pool** B3 built, never a new one: the idle
+   one whose card holds the fewest in-flight agents. **You** switch it, one
+   at a time, so parallel agents never race on `git fetch` or the ref lock:
 
    ```bash
    git fetch origin main --quiet
-   git worktree add .claude/worktrees/<wt> -b <wt> origin/main
+   git -C .claude/worktrees/pool-<k> switch -c <wt> origin/main
    git branch --unset-upstream <wt>
-   git -C .claude/worktrees/<wt> submodule update --init --recursive
+   git -C .claude/worktrees/pool-<k> submodule update --init --recursive
    ```
 
    The submodules are not optional even for a docs-only issue: the push gate
    configures the CMake project, and an empty `deps/WarpWraps` fails it.
-   `<wt>` is `issue-<n>-<slug>`. Don't use the Agent tool's
-   `isolation: "worktree"`: it lives elsewhere and tears itself down, which
-   removes the checkout you need for a rebase. Also hand each agent:
+   `<wt>` is the branch, `issue-<n>-<slug>`; the checkout stays
+   `.claude/worktrees/pool-<k>`, and that path is the agent's worktree
+   wherever this skill says `.claude/worktrees/<wt>` (B1's resumable
+   check included: `git worktree list` names the pool worktree holding
+   `issue-<n>-*`). Its `build-<backend>/` and `target/<backend>/` carry
+   over from the last issue, so the first gate builds only what changed.
+   Don't use the Agent tool's `isolation: "worktree"`: it lives elsewhere
+   and tears itself down, which removes the checkout you need for a
+   rebase.
 
-   - **no backend** (unless `both`, or the user assigns one card per agent):
-     agents run the default `auto` preset, which picks the least-loaded live
-     card at the start of each run (`gpu_auto_preset` in `devtools/lib.sh`)
-     and prints the choice. A run's test phase holds its whole card
-     (`with_gpu_card`, lock files under `GPU_LOCK_DIR` in
-     `devtools/config.sh`), so the two cards never block each other and
-     siblings on one card take turns: one run per card, since sharing the
-     3080 ran it out of memory. A gate holds a card for about two minutes.
-     Compiles hold no lock. When the user assigns **one card per agent**
-     instead, give each its own `--preset default` or `--preset hip`. On a
-     box with several cards of one backend (the 4×A6000 VM), the tooling
-     reads card 0, so pin each agent on every build, test and push:
+   **Teardown, after the merge.** A pool worktree is never removed: it
+   replaces B6's `git worktree remove` step. Check it is clean, put it back
+   on a clean `origin/main`, and drop the branch (`-D`, because the rebase
+   merge gave `main` a different SHA). `git clean -fd` leaves the ignored
+   build and target directories, which are the point of the pool:
+
+   ```bash
+   git -C .claude/worktrees/pool-<k> status --porcelain --ignore-submodules=none
+   git fetch origin main --quiet
+   git -C .claude/worktrees/pool-<k> switch --detach origin/main
+   git -C .claude/worktrees/pool-<k> clean -fd
+   git -C .claude/worktrees/pool-<k> submodule update --init --recursive
+   git branch -D <wt>
+   ```
+
+   A parked issue keeps its pool worktree until it is resumed or the run
+   ends; the pool then has one fewer, and B7 leaves it standing like any
+   parked worktree. Also hand each agent:
+
+   - **its card**, the card of its pool worktree: `--preset default` for
+     the 3080 (CUDA), `--preset hip` for the gfx1200, on every build, test
+     and gate, and `CMAKE_PRESET=<preset>` on its push, which otherwise
+     cold-builds the other backend. That is `<preset>` in the prompt, in
+     place of `auto`. With two agents in flight each has its own card;
+     past two, agents on one card take turns under its lock. A run's test
+     phase holds its whole card (`with_gpu_card`, lock files under
+     `GPU_LOCK_DIR` in `devtools/config.sh`), one run per card, since
+     sharing the 3080 ran it out of memory; compiles hold no lock. A gate
+     holds a card for about two minutes, far longer for a force-push after
+     a rebase, whose range runs from the old head's base and so holds
+     `main`'s merged commits too. A timed run that must be on CUDA (a
+     bench, a timing record) moves to the 3080 by `--preset default`,
+     which waits for that card's lock; tell an agent on the gfx1200 so
+     when its issue times something. Under `both`, the agent's card takes
+     the push gate and `test.py pr` by hand the other. On a box with
+     several cards of one backend (the 4×A6000 VM), the tooling reads card
+     0, so pin each agent on every build, test and push:
      `CUDA_VISIBLE_DEVICES=<k> GPU_LOCK_DIR=<main>/.sccache/gpu-locks/card<k>
      GPU_FOREIGN_VRAM_PCT=101` (tier-5 multi-card cases then cannot run).
-     The box's nightly timer holds the 3080 for ~80 minutes: point agents at
-     the gfx1200 rather than queue behind it.
+     The box's nightly timer holds the 3080 for ~80 minutes: launch into a
+     gfx1200 pool worktree rather than queue behind it.
    - **the files it owns.** Two agents editing the same module, or both
      touching the generated kernels under `*/kernels/`, conflict on every
      merge — and an emitted kernel file is a whole-file diff with no clean
@@ -528,7 +596,7 @@ While any issue is ready or in flight:
      containers are `devops`'s, the crates `rust`'s.
 
    Record
-   `issue → {wt, agent id, files}`, and the backend once the agent reports it.
+   `issue → {wt, pool worktree, card, agent id, files}`.
 
    Keep the run's standing rules in one **rules file** in the scratchpad
    (`<scratchpad>/m<N>-rules.md`) that every prompt points to, and grow it as
@@ -541,7 +609,11 @@ While any issue is ready or in flight:
    `test.py` process, new commits, the newest log's mtime, open PR checks),
    prints the status line, and deletes itself when nothing is in flight. The
    agent panel's timers freeze while an agent waits on its own background
-   shell, so a working agent and a hung one look the same without it.
+   shell, so a working agent and a hung one look the same without it. It
+   also reads `df` on the checkout's disk: below the **disk floor**, 150 GB
+   free, it deletes `target/*/debug` in the idle pool worktrees (never one
+   an agent is in), and no issue launches until the disk is back above it.
+   That is the only cleaning a pool worktree gets.
 
 2. **Wait for notifications**; never poll on a short timer. When an agent
    reports:
@@ -584,8 +656,9 @@ While any issue is ready or in flight:
 
 **Status line.** After every launch, merge, filed issue or park, print one
 line — `merged #301 → PR #310 (3/9 done, +2 filed) · launched #305 [hip] ·
-in flight: #302 #304 · parked: none` — so the user can follow a long run
-without reading the transcript.
+in flight: #302 [cuda] #305 [hip] · parked: none` — naming each in-flight
+agent's card, and a card B3 found dead (`· gfx1200 down: one card`), so the
+user can follow a long run without reading the transcript.
 
 ## B5. Filing issues — the milestone grows, within a bound
 
