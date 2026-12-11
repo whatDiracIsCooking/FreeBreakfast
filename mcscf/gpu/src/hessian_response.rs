@@ -1,47 +1,115 @@
-//! `casscf_df_hessian`'s field's products on gpu0 (`docs/casscf_hessian.md`,
-//! "The dipole derivative"): h^F = Cᵀ r_c C ([`integrals`]) and the
-//! connection −Σ W^F S^x ([`connection`]), which [`super::field`]'s
-//! [`Field`](super::field::Field) calls, in a module of their own beside
-//! it, which would pass its length's cap with them.
+//! The CP-CASSCF response's pieces both the Hessian's stacks and its
+//! response read (`docs/casscf_hessian.md`, "The dipole derivative",
+//! "Steps"): a state average's root's response terms by name
+//! ([`RESPONSE_TERMS`]), Λ's columns on the host ([`Columns`]), and the
+//! field's products on gpu0, h^F = Cᵀ r_c C ([`integrals`]) and the
+//! connection −Σ W^F S^x ([`connection`]). Written from the safe wrappers
+//! alone; its tenants are the caller's carve.
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::moment_into;
 
-use crate::bus::Shared;
-use crate::steps::hessian::ORIGIN;
-use crate::steps::hessian_response::DIPOLE;
-use crate::steps::{GPU0, OP_N, OP_T};
+use crate::{OP_N, OP_T};
 
-/// gpu0's tenants of [`super::tenants::FieldSpans`]: r_c then W^F, `3
-/// n_ao²`; a product's, `n_ao × n_mo`; h^F then sym(F^\[F\]), `3 n_mo²`.
-pub(super) type Device<'l> = [DeviceScratch<'l, f64>; 3];
+const GPU0: usize = 0;
+/// The dipole's components, the field's three.
+const DIPOLE: usize = 3;
+
+/// The response terms of a state average's root, in the order the
+/// response's terms hold them.
+pub const RESPONSE_TERMS: [&str; 4] = ["lxlambda_lambda", "root_hessian", "third", "rotation"];
+
+/// Λ on the host: λ_o (`count` a column), λ_c (`R L` a column) and Θ (a
+/// rotating pair a column), and their parts' lengths a column.
+pub struct Columns<'s> {
+    /// λ_o, `count` a column.
+    pub orbital: &'s [f64],
+    /// λ_c, `rows` a column.
+    pub ci: &'s [f64],
+    /// Θ, `pairs` a column.
+    pub theta: &'s [f64],
+    /// The orbital part's length a column, the packed pairs'.
+    pub count: usize,
+    /// The CI part's length a column, `R L`.
+    pub rows: usize,
+    /// The rotating pairs, Θ's length a column.
+    pub pairs: usize,
+}
+
+impl<'s> Columns<'s> {
+    /// Λ's `(λ_o, λ_c, Θ)` over `nx` columns, `(count, R L)` its orbital
+    /// and CI parts' lengths a column.
+    pub fn new(
+        (orbital, ci, theta): (&'s [f64], &'s [f64], &'s [f64]),
+        (count, rows): (usize, usize),
+        nx: usize,
+    ) -> Columns<'s> {
+        Columns {
+            orbital,
+            ci,
+            theta,
+            count,
+            rows,
+            pairs: theta.len() / nx,
+        }
+    }
+}
+
+impl Columns<'_> {
+    /// A column's doubles in the operator's layout.
+    pub fn size(&self) -> usize {
+        self.count + self.rows + self.pairs
+    }
+
+    /// Column `x` into `to` in the operator's layout.
+    pub fn pack(&self, x: usize, to: &mut [f64]) {
+        let (o, c) = (self.count, self.rows);
+        to[..o].copy_from_slice(&self.orbital[x * o..][..o]);
+        to[o..o + c].copy_from_slice(&self.ci[x * c..][..c]);
+        to[o + c..self.size()].copy_from_slice(&self.theta[x * self.pairs..][..self.pairs]);
+    }
+
+    /// Column `x` against the covector `y` in the operator's layout.
+    pub fn dot(&self, x: usize, y: &[f64]) -> f64 {
+        let (o, c, p) = (self.count, self.rows, self.pairs);
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
+        dot(&self.orbital[x * o..][..o], &y[..o])
+            + dot(&self.ci[x * c..][..c], &y[o..o + c])
+            + dot(&self.theta[x * p..][..p], &y[o + c..o + c + p])
+    }
+}
+
+/// gpu0's tenants of the field's products, the caller's carve: r_c then
+/// W^F, `3 n_ao²`; a product's, `n_ao × n_mo`; h^F then sym(F^\[F\]),
+/// `3 n_mo²`.
+pub type Device<'l> = [DeviceScratch<'l, f64>; 3];
 
 /// h^F = Cᵀ r_c C of the three components, `n_mo²` each in C's columns,
-/// read to the host through `h_h`: the dipole integrals about the xyz
-/// frame's origin on the host pool into `h_r`, then two products a
-/// component on gpu0 at the orbitals `c`, `n_ao × n_mo`.
+/// read to the host through `h_h`: the dipole integrals of `basis` about
+/// `origin` on `pool` into `h_r`, then two products a component on gpu0 at
+/// the orbitals `c`, `n_ao × n_mo`.
 ///
 /// # Errors
 /// An enqueue's, a product's or the read's failure.
-pub(super) fn integrals<'l>(
-    shared: &Shared,
+pub fn integrals<'l>(
+    (basis, pool, origin): (&BasisSet, &HostPool, [f64; 3]),
     held: &mut Held<'_>,
     [r, product, h]: &mut Device<'_>,
     (mut h_r, h_h): (PinnedScratch<'l, f64>, PinnedScratch<'l, f64>),
     (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
 ) -> Result<PinnedScratch<'l, f64>> {
     let (n2, m2) = (n * n, m * m);
-    shared
-        .host_pool()
-        .install(|| moment_into(&shared.basis, ORIGIN, 1, &mut h_r[..DIPOLE * n2]));
+    pool.install(|| moment_into(basis, origin, 1, &mut h_r[..DIPOLE * n2]));
     let gpu = held.gpu(GPU0);
     drop(gpu.stream().upload(&mut part_mut(r, 0, DIPOLE * n2), h_r)?);
     // In range: the derivative's stacks hold 3 n_mo² in an i32
-    // (`tenants::atoms`), and n_ao is n_mo.
+    // (the step's budget), and n_ao is n_mo.
     let (ni, mi) = (n as i32, m as i32);
     for k in 0..DIPOLE {
         let mut t = part_mut(product, 0, n * m);
@@ -91,7 +159,7 @@ pub(super) fn integrals<'l>(
 ///
 /// # Panics
 /// If a host end is not home: an earlier call spent it.
-pub(super) fn connection(
+pub fn connection(
     held: &mut Held<'_>,
     [w, product, sym]: &mut Device<'_>,
     (h_f, h_w): (

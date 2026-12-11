@@ -1,6 +1,7 @@
 //! A state average's root in `casscf_hessian_response`
 //! (`docs/casscf_hessian.md`, "The state-averaged Hessian"): past the CP
-//! columns Λ, its four response terms by name ([`RESPONSE_TERMS`]),
+//! columns Λ, its four response terms by name
+//! (`fb_mcscf::hessian_response::RESPONSE_TERMS`),
 //!
 //! ```text
 //! L_xλ Λ        = (G_I^x + I^x z) · λ^y          sa_terms::Tenants::lxl
@@ -29,6 +30,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative;
+use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::root_rotation;
 use fb_mcscf::sa_terms::{self, Rhs};
@@ -37,19 +39,12 @@ use fb_mcscf::zvector::rotating_pairs;
 
 use super::cp::SaSpans;
 use super::field::Field;
-use super::sa_field::Columns;
 use super::tenants::core_first;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
-
-/// The response terms of a state average's root, in the order
-/// [`CasscfHessianResponseOutput::terms`](super::files::CasscfHessianResponseOutput::terms)
-/// holds them.
-pub(super) const RESPONSE_TERMS: [&str; 4] =
-    ["lxlambda_lambda", "root_hessian", "third", "rotation"];
 
 /// [`SaSpans`] carved, each host end home until its read.
 pub(super) struct Sa<'a> {

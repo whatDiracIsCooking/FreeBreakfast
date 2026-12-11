@@ -1,8 +1,8 @@
 //! A state average's root's field block in `casscf_hessian_response`
-//! (`docs/casscf_hessian.md`, "The dipole derivative"): Λ's columns on the
-//! host ([`Columns`]), and the five terms at y = F_c, three read out of
-//! the terms over every column ([`split`]), each the coordinates' term by
-//! name, summed into the field block. In a module of its own beside the
+//! (`docs/casscf_hessian.md`, "The dipole derivative"): over Λ's columns
+//! (`fb_mcscf::hessian_response::Columns`), the five terms at y = F_c,
+//! three read out of the terms over every column ([`split`]), each the
+//! coordinates' term by name, summed into the field block. In a module of its own beside the
 //! step, which would pass its length's cap with it.
 
 use fb_ci::strings::DeviceStringSet;
@@ -14,60 +14,6 @@ use fb_mcscf::root_rotation;
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::sa_response::Sa;
 use crate::steps::hessian_response::DIPOLE;
-
-/// Λ on the host: λ_o (`count` a column), λ_c (`R L` a column) and Θ (a
-/// rotating pair a column), and their parts' lengths a column.
-pub(super) struct Columns<'s> {
-    pub(super) orbital: &'s [f64],
-    pub(super) ci: &'s [f64],
-    pub(super) theta: &'s [f64],
-    pub(super) count: usize,
-    pub(super) rows: usize,
-    pub(super) pairs: usize,
-}
-
-impl<'s> Columns<'s> {
-    /// Λ's `(λ_o, λ_c, Θ)` over `nx` columns, `(count, R L)` its orbital
-    /// and CI parts' lengths a column.
-    pub(super) fn new(
-        (orbital, ci, theta): (&'s [f64], &'s [f64], &'s [f64]),
-        (count, rows): (usize, usize),
-        nx: usize,
-    ) -> Columns<'s> {
-        Columns {
-            orbital,
-            ci,
-            theta,
-            count,
-            rows,
-            pairs: theta.len() / nx,
-        }
-    }
-}
-
-impl Columns<'_> {
-    /// A column's doubles in the operator's layout.
-    pub(super) fn size(&self) -> usize {
-        self.count + self.rows + self.pairs
-    }
-
-    /// Column `x` into `to` in the operator's layout.
-    pub(super) fn pack(&self, x: usize, to: &mut [f64]) {
-        let (o, c) = (self.count, self.rows);
-        to[..o].copy_from_slice(&self.orbital[x * o..][..o]);
-        to[o..o + c].copy_from_slice(&self.ci[x * c..][..c]);
-        to[o + c..self.size()].copy_from_slice(&self.theta[x * self.pairs..][..self.pairs]);
-    }
-
-    /// Column `x` against the covector `y` in the operator's layout.
-    pub(super) fn dot(&self, x: usize, y: &[f64]) -> f64 {
-        let (o, c, p) = (self.count, self.rows, self.pairs);
-        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
-        dot(&self.orbital[x * o..][..o], &y[..o])
-            + dot(&self.ci[x * c..][..c], &y[o..o + c])
-            + dot(&self.theta[x * p..][..p], &y[o + c..o + c + p])
-    }
-}
 
 /// A state average's terms over Λ's `nx` columns, the field's three past
 /// the `n3` coordinates', into `out`: from `squares`, λ^x · ∇²E_I λ^y

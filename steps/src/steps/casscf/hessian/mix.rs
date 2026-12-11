@@ -24,11 +24,10 @@ use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::scope;
 use fb_mcscf::dynamic_hessian::{self, Roots};
 use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::hessian_response::{Columns, RESPONSE_TERMS};
 
 use super::CasscfDfHessianOutput;
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
-use super::sa_field::Columns;
-use super::sa_response::RESPONSE_TERMS;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 use crate::steps::hessian_response::DIPOLE;

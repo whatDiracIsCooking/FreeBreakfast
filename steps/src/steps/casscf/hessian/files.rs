@@ -5,9 +5,9 @@
 
 use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::HeapSlab;
+use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
 use super::mix::DYNAMIC_TERMS;
-use super::sa_response::RESPONSE_TERMS;
 
 /// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
 /// state-specific Hessian", "The state-averaged Hessian"),
