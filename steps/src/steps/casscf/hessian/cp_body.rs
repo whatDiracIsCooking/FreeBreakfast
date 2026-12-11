@@ -124,7 +124,7 @@ pub(super) fn compute(
     let mut fock_scratch = scratch.device(GPU0, t.fock);
     let mut h_energy = scratch.pinned(GPU0, t.h_energy);
     let mut h_hessian = scratch.pinned(GPU0, t.h_hessian);
-    let mut store = scratch.device(GPU0, t.store);
+    let (mut store, mut blocking) = (scratch.device(GPU0, t.store), t.hessian.carve(scratch));
     let mut responding = t.response.carve(scratch);
     let mut sa = t.root.take().map(|spans| spans.carve(scratch));
     // The terms over every column of Λ, the field's last (`sa_field`).
@@ -205,7 +205,7 @@ pub(super) fn compute(
             (&mut store, h_hessian),
         )?;
         let mut relaxed = RelaxedHessian::new(
-            hessian,
+            hessian.block(&mut blocking),
             held,
             (&sigma, &mut response),
             strings,

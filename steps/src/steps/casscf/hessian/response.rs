@@ -39,7 +39,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::cp::{cp_columns, cp_layout};
+use super::cp::{block_pass_least, cp_columns, cp_layout};
 use super::cp_body;
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
@@ -86,8 +86,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         Placement::AllGpus
     }
 
-    /// The CASSCF's own calls' least: the active-space integrals' and the
-    /// pass of two densities over the occupied orbitals, H's and H̃'s; at
+    /// The CASSCF's own calls' least: the active-space integrals' and H's
+    /// pass over the occupied orbitals of two densities a column of the
+    /// batch (the `cp` module's `block_pass_least`), H̃'s product a pass a block; at
     /// a state average's root also [`sa_terms::least`], the operator's
     /// transform and the derivative integrals' walk.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
@@ -96,7 +97,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         };
         let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
         let integrals = EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring);
-        let pass = EriManager::jk_least(d, (Some(space.n_core + space.n_act), 1), (2, eri.ring));
+        let columns = cp_columns(shared).unwrap_or(1);
+        let pass = block_pass_least(&shared.dims, &space, columns, eri.ring);
         let terms = if shared.options::<CasscfStep>().nroots > 1 {
             sa_terms::least(d, aux, d.n_ao)
         } else {

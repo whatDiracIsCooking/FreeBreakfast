@@ -192,7 +192,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   786.55 KiB
 scratch (packed)          11.33 MiB     2.62 MiB            -
-  plain sum               22.27 MiB     5.41 MiB            -
+  plain sum               22.46 MiB     5.41 MiB            -
   lower bound             11.33 MiB     2.62 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -200,11 +200,11 @@ total                    142.57 MiB     3.99 MiB   786.55 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 11.33 MiB, plain sum 22.27 MiB, lower bound 11.33 MiB (casscf_df_hessian)
+scratch device 0: packed 11.33 MiB, plain sum 22.46 MiB, lower bound 11.33 MiB (casscf_df_hessian)
   casscf                 632.75 KiB at offset 0 B
   casscf_df_hessian       11.33 MiB at offset 0 B
   casscf_hessian           3.00 KiB at offset 0 B
-  casscf_hessian_response     9.23 MiB at offset 0 B
+  casscf_hessian_response     9.42 MiB at offset 0 B
   casscf_response        540.00 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
@@ -341,7 +341,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   688.91 KiB
 scratch (packed)           5.03 MiB     1.94 MiB            -
-  plain sum                6.88 MiB     2.61 MiB            -
+  plain sum                7.07 MiB     2.61 MiB            -
   lower bound              5.03 MiB     1.94 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -349,11 +349,11 @@ total                    136.27 MiB     3.31 MiB   688.91 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 5.03 MiB, plain sum 6.88 MiB, lower bound 5.03 MiB (casscf_df_hessian)
+scratch device 0: packed 5.03 MiB, plain sum 7.07 MiB, lower bound 5.03 MiB (casscf_df_hessian)
   casscf                 624.50 KiB at offset 0 B
   casscf_df_hessian        5.03 MiB at offset 0 B
   casscf_hessian           3.00 KiB at offset 0 B
-  casscf_hessian_response   691.50 KiB at offset 0 B
+  casscf_hessian_response   885.00 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
@@ -534,7 +534,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   631.50 KiB
 scratch (packed)          11.31 MiB     2.61 MiB            -
-  plain sum               22.25 MiB     5.38 MiB            -
+  plain sum               22.44 MiB     5.38 MiB            -
   lower bound             11.31 MiB     2.61 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -542,11 +542,11 @@ total                    142.55 MiB     3.99 MiB   631.50 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 11.31 MiB, plain sum 22.25 MiB, lower bound 11.31 MiB (casscf_df_hessian)
+scratch device 0: packed 11.31 MiB, plain sum 22.44 MiB, lower bound 11.31 MiB (casscf_df_hessian)
   casscf                 632.75 KiB at offset 0 B
   casscf_df_hessian       11.31 MiB at offset 0 B
   casscf_hessian           3.00 KiB at offset 0 B
-  casscf_hessian_response     9.23 MiB at offset 0 B
+  casscf_hessian_response     9.42 MiB at offset 0 B
   casscf_response        535.75 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B

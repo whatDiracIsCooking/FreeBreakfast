@@ -8,7 +8,8 @@
 //!   atom in one run.
 //! - At the plan's least it budgets, and a byte under it is refused
 //!   `Unsupported` naming the key, before the SCF runs: the step demands
-//!   its calls' least of the `eri` step.
+//!   its calls' least of the `eri` step. At decapentaene's `[hessian]`
+//!   plan's least the CP batch's block's one J/K pass is within it.
 //! - A state average's root at (0.7, 0.3), the chain with
 //!   `casscf_response`, budgets, and so does a dynamically weighted one,
 //!   every root's stacks resident, whose one root's stacks past the host
@@ -39,6 +40,7 @@ use std::sync::Arc;
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+use fb_integrals::df_eri::EriManager;
 use fb_steps::{
     CasscfDfHessianStep, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config,
     CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
@@ -99,9 +101,15 @@ fn dry_of(
 
 /// The plan's least `[eri] mem_per_gpu`, from the refusals' sizes.
 fn least() -> u64 {
+    least_of(|eri| dry(eri, "").map(drop))
+}
+
+/// The least `[eri] mem_per_gpu` at which `budget`, given `[eri]`'s
+/// further keys, budgets, from its refusals' sizes.
+fn least_of(budget: impl Fn(&str) -> Result<()>) -> u64 {
     let mut limit = 1;
     for _ in 0..4 {
-        let Err(error) = dry(&format!("mem_per_gpu = {limit}\n"), "") else {
+        let Err(error) = budget(&format!("mem_per_gpu = {limit}\n")) else {
             return limit;
         };
         let text = error.to_string();
@@ -268,6 +276,39 @@ fn hessian_beside_casscf_plans_the_three_steps() {
         println!("{weights}: CP batches of {columns}");
         assert_eq!(columns, 12, "{weights}");
     }
+}
+
+/// At the `[hessian]` plan's least `[eri] mem_per_gpu` the CP batch's
+/// block takes one J/K pass of two densities a column, each a left factor
+/// of `n_occ` columns with its own sum, and the limit holds it: on
+/// decapentaene's CAS(6,6), 69 columns, whose every column's pass the
+/// plan's least holds, all in one batch.
+#[test]
+fn the_cp_batchs_block_pass_is_within_the_limit() {
+    let tables = |eri: &str| {
+        format!(
+            "[molecule]\nxyz = \"decapentaene.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}[casscf]\nncas = 6\nnelecas = 6\n\
+             active = [33, 34, 35, 36, 37, 42]\n[hessian]\n"
+        )
+    };
+    let budget = |eri: &str| -> Result<Plan<MainBus>> {
+        let mut config = Config::parse(&tables(eri), &common::geometry(""))?;
+        config.output = None;
+        let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
+        plan.budget(&Executor::new(2))?;
+        Ok(plan)
+    };
+    let least = least_of(|eri| budget(eri).map(drop));
+    let plan = budget(&format!("mem_per_gpu = {least}\n")).expect("the plan");
+    let columns = plan.output(CasscfHessianResponseStep).columns();
+    let shared = plan.bus().shared();
+    let n_occ = 33 + 6;
+    let ring = shared.config.options::<EriStep>().ring;
+    let pass = EriManager::jk_least(&shared.dims.eri, (Some(n_occ), 1), (2 * columns, ring));
+    println!("at the plan's least, {least} bytes, CP batches of {columns}, their pass {pass:?}");
+    assert_eq!(columns, 69);
+    assert!(pass.0 as u64 <= least, "the pass's {} bytes", pass.0);
 }
 
 /// The refusals of the module's list, each by its kind and what it names.
