@@ -144,8 +144,6 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::rotating_pairs;
 use fb_steps::{
     CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config,
     CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
@@ -1164,16 +1162,14 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     // A CI covector, `dim × nroots` a coordinate, is linear in its root.
     let signed =
         |ci: &[f64]| -> Vec<f64> { (0..ci.len()).map(|at| ci[at] * t[at / dim % nr]).collect() };
-    let pairs = Pairs::new(m, nc, a).unwrap();
-    let count = pairs.count();
+    // The orbital rows' packed order (`fb_mcscf::orbital_pairs`): a
+    // coordinate's pairs p > q of two blocks, q outer and p ascending.
     let packed = |full: &[f64]| -> Vec<f64> {
-        let mut out = vec![0.0; n3 * count];
+        let mut out = Vec::new();
         for x in 0..n3 {
             for q in 0..m {
-                for p in q + 1..m {
-                    if let Some(at) = pairs.position(p, q) {
-                        out[x * count + at] = full[p + m * (q + m * x)];
-                    }
+                for p in (q + 1..m).filter(|&p| block(p) != block(q)) {
+                    out.push(full[p + m * (q + m * x)]);
                 }
             }
         }
@@ -1181,10 +1177,10 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     };
     let t = &t;
     let thetas = |theta: &[f64], at: &[f64]| -> Vec<f64> {
+        // Θ holds the pairs of distinct weights, the case's literals.
         let rotating: Vec<(usize, usize)> = (0..nr)
             .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
-            .zip(rotating_pairs(at))
-            .filter_map(|(pair, rotates)| rotates.then_some(pair))
+            .filter(|&(r, s)| at[r] != at[s])
             .collect();
         (0..n3)
             .flat_map(|x| {
@@ -1432,7 +1428,8 @@ fn field_block_is_its_terms(
         .map(|at| response.field_terms().map(|(_, t)| t[at]).sum())
         .collect();
     assert_eq!(gap(&sum, response.field()), 0.0, "the field block's terms");
-    if rotating_pairs(weights).all(|p| p) {
+    let distinct = (0..weights.len()).all(|r| weights[r + 1..].iter().all(|w| *w != weights[r]));
+    if distinct {
         let (_, rotation) = (response.field_terms().last()).expect("the rotation term");
         assert!(rotation.iter().all(|v| *v == 0.0), "no pair is equal");
     }
