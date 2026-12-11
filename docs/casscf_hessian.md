@@ -515,10 +515,10 @@ columns in batches, the widest whose scratch is within `[eri]
 mem_per_gpu` (unset, the manager's default), as the derivative's runs
 are, and whose block's J/K pass the same limit holds in the ERI buffer;
 every column at once on the water. A product of H̃ over a block of k
-columns makes one J/K pass of their 2k densities
-(`fb_mcscf::hessian::Hessian::block`), which the step demands of the
-`eri` step at its batch, and H's diagonal one pass a run of core
-orbitals. Its response is `G^x_o · λ^y_o +
+columns makes two J/K passes of k densities each
+(`fb_mcscf::hessian::Hessian::block`), each within the pass the step
+demands of the `eri` step at its batch, and H's diagonal one pass a run
+of core orbitals. Its response is `G^x_o · λ^y_o +
 G^x_c · λ^y_c`, the energy's rows of `casscf_df_hessian`'s right-hand
 sides against λ, as formed, and of a state average's root its three terms
 summed, L_xλ λ^y twice, once transposed, with the eliminated pairs'
@@ -548,6 +548,43 @@ run the chain with the corrections off, W′ = W″ = 0: u zero, so v = e_I
 and z root I's own, no W′ term on the right-hand sides, the CP solve
 without Woodbury and both corrections zero, the fixed-weight Hessian at
 the converged weights, which is the case's control ("The bars").
+
+**H̃'s densities at their own rank.** Past ppaa and papa, a product of
+the orbital Hessian with a core needs the J and K of two transition
+densities of the column's rotation κ (`fb_mcscf::hessian`'s module doc
+has the terms), each symmetric, indefinite and low rank:
+
+| Density | Factored | Left factor | Its J/K into |
+|---|---|---|---|
+| `D₃ = C_core κ[core, rot] C_rotᵀ + tr.` | `L₃ C_coreᵀ + C_core L₃ᵀ` | `L₃ = C_rot κ[core, rot]ᵀ`, `n_ao × n_core` | `G₃ = 2 J − K`, read by the active rows (`γ C_actᵀ G₃ C`) and the core rows |
+| `D₄ = C_act γ κ[act, :] Cᵀ + tr.` | `L₄ C_actᵀ + C_act L₄ᵀ` | `L₄ = C (γ κ[act, :])ᵀ`, `n_ao × n_act` | `G₄ = 2 J − K`, read by the core rows (`C_coreᵀ (2 G₃ + G₄) C_rot`) |
+
+`EriManager::build_jk` already contracts a density at its factor's rank,
+`fb_integrals::df_eri::Density::Shared(L, R, k)`, as
+the RHF K takes C_occ: B half-transformed by R once a pass, then for each
+density `Y_Q = B_Q L` and `K += Y Xᵀ` (folded, its transpose added once),
+`4 n_aux n_ao² k` flops a density. Every left factor of a pass shares the
+one R and k, and `L Rᵀ + R Lᵀ` is symmetric by construction, so no
+symmetrising stack is needed (#3287's note is the derivative's, whose `L
+Rᵀ` alone is taken). A product therefore makes two passes, the D₃ against
+C_core and then the D₄ against C_act, over the block's k columns each.
+No new manager call or kernel is needed.
+
+Before (#3134), both densities went into one pass against C_occ, D₃ as
+`[L₃, 0]` and `D′ = 2 D₃ + D₄` as `[2 L₃, L₄]`, each at `n_occ` columns:
+D₃'s active columns were zeros, and D′ redid D₃'s contraction. A block of
+k columns cost `2 n_aux n_ao² n_occ (1 + 4k)` flops; it now costs
+`2 n_aux n_ao² (n_core (1 + 2k) + n_act (1 + 2k)) = 2 n_aux n_ao² n_occ
+(1 + 2k)`, a half for large k. Decapentaene (n_ao 200, n_aux 976, n_core
+33, n_act 6, k 69): 8.5e11 flops a block's passes before, 4.2e11 after.
+The J terms (a gemv over B's squares a density, memory-bound) and the
+extra gemm the core rows take for `2 G₃ + G₄` are unchanged or small,
+and the scratch is unchanged: a column keeps its two left factors at
+`n_ao n_occ` each, L₃ in the first's leading `n_core` columns and L₄ in
+the second's trailing `n_act`, and the pass the step demands, 2k factors
+of `n_occ` columns, holds each of the two smaller ones. Cheaper still
+would be a pass that leaves only the rows H̃ reads, `C_occᵀ G C`, in the
+MO basis; that is a new manager call, not built.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
@@ -754,6 +791,7 @@ so host-side times are inflated; the passes on the card are not.
 | `casscf_hessian_response` | 276.2 s, 88 % | 439.0 s, 67 % | 446.0 s, 67 % | 450.6 s, 67 % |
 | its CP columns, products, J/K passes; the solve | 69, 1729, 3059; 276.0 s | 66, 1815, 4110; 373.5 s | 66, 1738, 4098; 379.7 s | 66, 1765, 4106; 378.3 s |
 | With H̃'s products a J/K pass a block and H's diagonal a pass a run of core orbitals (#3134; commit 2476d97a against it, the same day on the same card, load under 8): execute mode; the solve's J/K passes; `casscf_hessian_response` | 248.2 s → 199.1 s; 3060 → 102; 222.0 s → 172.9 s | not rerun | not rerun | not rerun |
+| With each of H̃'s densities at its own rank, D₃ against C_core and D₄ against C_act in two passes (#3594; commit ff505884 against it, the same day on the same card): execute mode; the solve's J/K passes; their half-transforms, K; `casscf_hessian_response` | 198.5 s → 145.1 s; 102 → 192; 90.5 s → 68.7 s, 67.4 s → 34.8 s; 172.6 s → 119.2 s | not rerun | not rerun | not rerun |
 | its largest unreduced residual; the probe's ρ | 2.4e-10; 0.215 | 6.1e-11; 0.155 | 6.3e-11; 0.234 | 7.4e-11; 0.224 |
 | root I's parameter Hessian, its J/K passes; T(·, ·, z); L_xλ | —; —; — | 5.9 s, 100; 19.3 s; 40.1 s | 6.3 s, 100; 20.4 s; 39.4 s | 12.2 s, 202; 19.6 s; 40.3 s |
 | `casscf_hessian` | 0.22 s | 0.16 s | 0.19 s | 0.13 s |
@@ -779,7 +817,10 @@ Where the time goes:
   passes in all, but a pass of 138 densities costs 1.6 s: each column's
   own half-transform and exchange contraction stay, and only C_occ's
   half-transform is shared, so the response falls by a fifth, not by the
-  passes' thirtyfold.
+  passes' thirtyfold. With each density at its own rank (#3594, "Steps")
+  the passes' flops halve; K's time halves with them, but the
+  half-transforms fall by a quarter, the D₄ pass's six-column gemms
+  running well under the card's rate, so the response falls by 31 %.
   One root's 69 columns are the 66 coordinates and the field's three
   (#3442). Its largest unreduced residual, 2.4e-10, is past the
   response tolerance's 1e-10 (#3511).
