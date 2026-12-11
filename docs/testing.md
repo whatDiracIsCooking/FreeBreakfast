@@ -353,7 +353,8 @@ guard, whose message is the command that writes it again
 file that calls a crate's API directly, through a probe step of its own,
 belongs to that crate: the `EriManager`'s device cases are
 `fb-integrals`' `tests/`, and a file holding both splits, as
-`df_gradient_device.rs` did, its two chain runs staying.
+`df_gradient_device.rs` did, its two chain runs staying. The check is
+`doc_check/tests/step_tests.rs`, over a `KEPT` list that only shrinks.
 
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies
@@ -373,8 +374,9 @@ The rule above, measured: `devtools/step_tests.py` reads every file of
 `steps/tests/`, each `#[test]` case with the file-local and `common/`
 helpers it calls, and with `--log` takes each file's seconds from a gate's
 tier-4 log (libtest's `finished in`), never rerunning one. It is a
-measurement, not a check: the check is #3603's, and the list is rerun
-over a fresh log before each of #3604 to #3608 launches.
+measurement, not a check: the check is `doc_check/tests/step_tests.rs`'s,
+and the list is rerun over a fresh log before each of #3604 to #3608
+launches.
 
 - **A chain run** is a case that runs a plan on the card (a real
   `Backing`, a plan's `execute`, `fb_steps::run`, a replay). Its target is
