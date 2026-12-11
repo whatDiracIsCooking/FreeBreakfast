@@ -1285,7 +1285,8 @@ const CARRY_BAR: f64 = 1e-10;
 ///   (ε_a − ε_i) U^x_ai` is `M U^x − B^x`, the solve's residual `−r^x_ai`,
 ///   whose every element the column's true residual norm bounds; past it,
 ///   [`CARRY_BAR`] for the rounding: G(D^x) comes from a fitted J/K pass
-///   and the solve's `M U` from the MO store's blocks, the same fitted
+///   and the solve's `M U` from the MO store's blocks
+///   (`explicit_orbital_hessian = false`), the same fitted
 ///   tensor, each element a sum of about `√(n_aux n_ao²)` terms of the
 ///   size of the elements, some 1e-13 here.
 /// - **The translational sum, every block.** `Σ_A S^(3A+k)` is zero term
@@ -1305,7 +1306,9 @@ fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() 
     let dir = common::fresh_output("hessian_device_first_order");
     let mut config = common::loaded(fixture(&case("h2o")), "[hessian]\n");
     config.output = Some(dir.clone());
-    config.options_mut::<HessianResponseStep>().write = Some(true);
+    let keys = config.options_mut::<HessianResponseStep>();
+    // The MO store's products, not the triangle the unset key takes.
+    (keys.write, keys.explicit_orbital_hessian) = (Some(true), Some(false));
     let mut dag = fb_core_gpu::flow::Dag::new();
     dag.add(fb_steps::OverlapStep)
         .add(fb_steps::CoreHamiltonianStep)

@@ -1,10 +1,11 @@
 //! `[scf.response]`, the `hessian_response` step's options
 //! ([`HessianResponseTable`]), beside the step, in a module of its own
 //! since `hessian_response.rs` is at its length's ceiling, with setup's
-//! default of `explicit_orbital_hessian` under `[mp2]` with `[hessian]`
-//! ([`resolve_explicit`]).
+//! default of `explicit_orbital_hessian` under `[scf]` or `[mp2]` with
+//! `[hessian]` ([`resolve_explicit`]).
 
 use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::flow::Step;
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
@@ -67,10 +68,9 @@ pub struct HessianResponseTable {
     /// fitted tensor (`docs/hessian.md`, "The explicit orbital Hessian").
     /// Set true, the plan refuses the store past the host cap, naming its
     /// bytes; false, the products are `mo_store_product`'s. Absent, the
-    /// default: off under the SCF's `[hessian]`, and under MP2's, whose
-    /// CPHF stops at 1e-10, on where the triangle
-    /// and the MO store fit the host cap, else off
-    /// (`docs/mp2_hessian.md`, "Config").
+    /// default: under `[hessian]`, the SCF's or MP2's, on where the
+    /// triangle and the MO store fit the host cap, else off; off under
+    /// `[cubic]` alone (`docs/hessian.md`, "Config").
     pub explicit_orbital_hessian: Option<bool>,
     /// The CPHF's products from the MO store: each sweep's `M U` and
     /// G(D_S^x) contracted from its blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`,
@@ -167,16 +167,20 @@ impl Table for HessianResponseTable {
     }
 }
 
-/// `[scf.response] explicit_orbital_hessian` unset under `[mp2]` with
-/// `[hessian]`, set by setup at `(n_occ, n_vir, n_aux)` and the host
-/// cap: on where the triangle and the MO store fit the cap, else off and
-/// the CPHF's products are `mo_store_product`'s (`docs/mp2_hessian.md`,
-/// "Config"). The chain's CPHF stops at 1e-10 in half again the DF-RHF
-/// Hessian's sweeps, and a sweep over the triangle streams it where one
-/// from the store contracts every aux row. A key set, and any other
-/// run's, is left as it is: unset is off there.
+/// `[scf.response] explicit_orbital_hessian` unset under `[scf]` or
+/// `[mp2]` with `[hessian]`, set by setup at `(n_occ, n_vir, n_aux)` and
+/// the host cap: on where the triangle and the MO store fit the cap, else
+/// off and the CPHF's products are `mo_store_product`'s
+/// (`docs/hessian.md`, "The explicit orbital Hessian"). A product from the
+/// store contracts every aux row, `n_aux (1/n_occ + 3/n_vir)` times a
+/// sweep over the triangle's multiply-adds, and the triangle's build is
+/// `1.5 n_aux` such columns, once. A key set, and any other run's, is
+/// left as it is: unset is off there.
 pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
-    if !crate::steps::mp2::hessian::planned(config) {
+    let method = config.method().map(|m| m.name);
+    if !(config.written::<crate::HessianStep>()
+        && matches!(method, Some(crate::ScfStep::NAME | crate::Mp2Step::NAME)))
+    {
         return;
     }
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
