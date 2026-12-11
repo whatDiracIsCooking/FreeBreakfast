@@ -723,7 +723,8 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   each of `hessian_shell`'s stores contracted with D or W
   (`HessianLayout`'s `contract_invariant` and `contract_potential_en`),
   and `fb_basis::molecule`'s `nuclear_repulsion_hessian`, beside its
-  gradient. It computes no integral.
+  gradient: `fb_integrals_host::df_hessian::one_electron_terms`. It
+  computes no integral.
 - **`df_hessian`**, on every GPU under the manager's lock: the explicit
   pass and the cross terms. It reads `df_gradient`'s pairs and W, and
   M¹ gathered from `hessian_shell`'s store, bitwise the matrix the
@@ -749,6 +750,9 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   five terms, their sum, its asymmetry and its symmetrized form; the
   dipole derivative from U ("Intensities"); then the harmonic analysis
   with the IR intensities, whose one `3 n_atom` eigensolve is gpu0's.
+  The host terms are `fb_integrals_host::df_hessian`'s (`sum`,
+  `symmetrize`, `sum_rule`, `moment_derivative`), the analysis
+  `fb_recipes::harmonic`'s.
 
 ### The one-electron store
 

@@ -16,11 +16,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_integrals_host::df_hessian::{TERMS, moment_derivative, sum, sum_rule, symmetrize};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
-use fb_integrals_host::r_moment::{components, moment_into};
-use fb_integrals_host::r_moment_gradient::moment_gradient;
-use fb_integrals_host::s_overlap_gradient::overlap_gradient;
-use fb_integrals_host::v_potential_en::point_charges;
+use fb_integrals_host::r_moment::components;
 use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,7 +33,7 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
 
 use super::df::DfHessianStep;
-use super::{ORIGIN, rows, sum_rule};
+use super::{ORIGIN, rows};
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -52,16 +50,6 @@ use super::{ORIGIN, rows, sum_rule};
 /// always.
 #[derive(Clone, Copy)]
 pub struct HessianStep;
-
-/// The five terms by name, in the order [`HessianOutput::terms`] holds
-/// them: `hessian.json`'s keys, and PySCF's `df.hessian.rhf`'s split.
-const TERMS: [&str; 5] = [
-    "one_electron",
-    "nuclear_repulsion",
-    "coulomb",
-    "exchange",
-    "response",
-];
 
 /// The gradient's largest component, hartree/bohr, above which the run
 /// warns that the frequencies are not those of a stationary point.
@@ -218,21 +206,9 @@ fn harmonic_layout(
 
 /// The derivatives by the nuclei of the moments through order `highest`
 /// into `out.derivatives` (`docs/hessian.md`, "Intensities"), on the
-/// host: with the SCF's D and orbitals, `S^x_ij = (C_oᵀ S^x C_o)_ij`, the
-/// moment integrals M_e of each power `e` of an order and, at `x = 3 A +
-/// k`,
-///
-/// ```text
-/// ∂M_e/∂x = Z_A e_k (R_A − O)^(e − 1_k) − Σ D ∂M_e/∂x − 4 d^x_e + 2 Σ_ij S^x_ij M_e,ij
-/// ```
-///
-/// `d^x_e` standing for `Σ_ai U^x_ai M_e,ai`, read in the response's
-/// stationary `M_e·U^x + Z^e·r^x` at every order, its own columns solved
-/// beside the coordinates', second order in the CPHF's residuals
-/// ([`HessianResponseOutput::moment_response`]). The last term is
-/// `Σ S^x W_e` with `W_e = 2 C_o M_e,oo C_oᵀ`, the overlap's gradient at
-/// `W_e`. The integrals run in the host pool; the products `C_pᵀ M_e C_o`
-/// and `W_e` are loops on this thread, `n_ao² n_occ` each, into `spans`.
+/// host, an order at a time ([`moment_derivative`]), at the SCF's D and
+/// orbitals and the response's stationary `d^x_e`
+/// ([`HessianResponseOutput::moment_response`]), into `spans`.
 ///
 /// [`HessianResponseOutput::moment_response`]: crate::HessianResponseOutput::moment_response
 fn moment_derivatives(
@@ -245,86 +221,20 @@ fn moment_derivatives(
     let shared = view.shared();
     let scf = view.read(ScfStep);
     let response = view.read(HessianResponseStep);
-    let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
-    let n2 = n * n;
-    let basis = &shared.basis;
-    let c = scf.c();
     let mut moments = scratch.pinned(GPU0, spans.mu);
     let mut t = scratch.pinned(GPU0, spans.t);
     let mut mu_po = scratch.pinned(GPU0, spans.mu_po);
     let mut w = scratch.pinned(GPU0, spans.w);
-    let charges = point_charges(&shared.molecule);
     for (order, derivative) in (1..=highest).zip(&mut out.derivatives) {
-        let powers = components(order);
-        let nc = powers.len();
-        let explicit = shared.host_pool().install(|| {
-            moment_into(basis, ORIGIN, order, &mut moments[..nc * n2]);
-            moment_gradient(basis, ORIGIN, order, scf.d())
-        });
-        for (i, d) in derivative.iter_mut().enumerate() {
-            let (coordinate, e) = (i / nc, powers[i % nc]);
-            let (atom, k) = (charges[coordinate / 3], coordinate % 3);
-            // Z_A e_k (R_A − O)^(e − 1_k), nothing where e_k is 0.
-            let nucleus = if e[k] == 0 {
-                0.0
-            } else {
-                let mut value = atom.charge * e[k] as f64;
-                for q in 0..3 {
-                    let power = e[q] - usize::from(q == k);
-                    value *= (atom.position[q] - ORIGIN[q]).powi(power as i32);
-                }
-                value
-            };
-            *d = nucleus - explicit[i] - 4.0 * response.moment_response(order)[i];
-        }
-        for component in 0..nc {
-            let m_e = &moments[component * n2..(component + 1) * n2];
-            // T = M_e C_o, then C_pᵀ T.
-            t.fill(0.0);
-            for i in 0..o {
-                for k in 0..n {
-                    let ck = c[k + n * i];
-                    for (tm, mk) in t[n * i..n * (i + 1)]
-                        .iter_mut()
-                        .zip(&m_e[n * k..n * (k + 1)])
-                    {
-                        *tm = mk.mul_add(ck, *tm);
-                    }
-                }
-            }
-            for i in 0..o {
-                for p in 0..n {
-                    mu_po[p + n * i] = c[n * p..n * (p + 1)]
-                        .iter()
-                        .zip(&t[n * i..n * (i + 1)])
-                        .map(|(a, b)| a * b)
-                        .sum();
-                }
-            }
-            // T = C_o M_e,oo, then W_e = 2 T C_oᵀ.
-            t.fill(0.0);
-            for j in 0..o {
-                for i in 0..o {
-                    let m_ij = mu_po[i + n * j];
-                    for (tm, cm) in t[n * j..n * (j + 1)].iter_mut().zip(&c[n * i..n * (i + 1)]) {
-                        *tm = cm.mul_add(m_ij, *tm);
-                    }
-                }
-            }
-            w.fill(0.0);
-            for l in 0..n {
-                for j in 0..o {
-                    let cl = 2.0 * c[l + n * j];
-                    for (wm, tm) in w[n * l..n * (l + 1)].iter_mut().zip(&t[n * j..n * (j + 1)]) {
-                        *wm = tm.mul_add(cl, *wm);
-                    }
-                }
-            }
-            let overlap = shared.host_pool().install(|| overlap_gradient(basis, &w));
-            for (coordinate, s) in overlap.iter().enumerate() {
-                derivative[nc * coordinate + component] += s;
-            }
-        }
+        moment_derivative(
+            (&shared.basis, &shared.molecule),
+            shared.host_pool(),
+            (scf.c(), scf.d(), shared.dims.n_beta),
+            (order, ORIGIN),
+            response.moment_response(order),
+            (&mut moments, &mut t, &mut mu_po, &mut w),
+            derivative,
+        );
     }
 }
 
@@ -440,52 +350,36 @@ impl Step<MainBus> for HessianStep {
             )
         });
         drop(metric_scope);
-        let sum = scope!("sum and symmetrize");
+        let sum_scope = scope!("sum and symmetrize");
         let [cross_j, cross_k] = &explicit.cross;
-        let coulomb = |i: usize| explicit.three_center[i] + cross_j[i] + metric[i];
-        let exchange = |i: usize| {
-            explicit.exchange.as_ref().map_or(0.0, |h| h[i])
-                + cross_k[i]
-                + metric_k.as_ref().map_or(0.0, |m| m[i])
-        };
-        let term = |t: usize, i: usize| match t {
-            0 => one.kinetic()[i] + one.potential()[i] + one.overlap()[i],
-            1 => one.nuclear_repulsion()[i],
-            2 => coulomb(i),
-            3 => exchange(i),
-            _ => response.response()[i],
-        };
-        let len = out.total.len();
+        let exchange: Vec<&[f64]> = [
+            explicit.exchange.as_deref(),
+            Some(&cross_k[..]),
+            metric_k.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let x = 3 * shared.dims.n_atom;
-        for i in 0..len {
-            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
-        }
-        if let Some(terms) = out.terms.as_mut() {
-            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
-                for (i, v) in row.iter_mut().enumerate() {
-                    *v = term(t, i);
-                }
-            }
-        }
-        // The asymmetry, then the symmetrized form: each pair's mean, the
-        // same sum on both sides.
-        out.asymmetry = 0.0;
-        for r in 0..x {
-            for c in r + 1..x {
-                let (a, b) = (out.total[r * x + c], out.total[c * x + r]);
-                out.asymmetry = out.asymmetry.max((a - b).abs());
-                let mean = 0.5 * (a + b);
-                out.total[r * x + c] = mean;
-                out.total[c * x + r] = mean;
-            }
-        }
+        sum(
+            [
+                &[one.kinetic(), one.potential(), one.overlap()],
+                &[one.nuclear_repulsion()],
+                &[&explicit.three_center[..], &cross_j[..], &metric[..]],
+                &exchange,
+                &[response.response()],
+            ],
+            &mut out.total,
+            out.terms.as_deref_mut(),
+        );
+        out.asymmetry = symmetrize(&mut out.total, x);
         out.sum_rule = sum_rule(&out.total, x);
         out.gradient_max_abs = view
             .read(GradientStep)
             .total()
             .iter()
             .fold(0.0_f64, |m, g| m.max(g.abs()));
-        drop(sum);
+        drop(sum_scope);
         finish(out, view, held, scratch)
     }
 
@@ -626,27 +520,4 @@ fn record(out: &HessianOutput, shared: &Shared) -> Value {
             .into();
     }
     record
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sum_rule;
-
-    /// The sum rule sums the first index over the atoms, per axis and
-    /// column: a Hessian whose rows over the atoms cancel is 0, and one
-    /// element off moves it by that element.
-    #[test]
-    fn the_sum_rule_sums_over_the_atoms() {
-        let x = 6;
-        let mut h: Vec<f64> = (0..x * x)
-            .map(|i| {
-                let (r, c) = (i / x, i % x);
-                let sign = if r < 3 { 1.0 } else { -1.0 };
-                sign * ((r % 3) * 10 + c) as f64
-            })
-            .collect();
-        assert_eq!(sum_rule(&h, x), 0.0);
-        h[4 * x + 2] += 0.5;
-        assert_eq!(sum_rule(&h, x), 0.5);
-    }
 }
