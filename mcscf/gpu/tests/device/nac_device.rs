@@ -72,7 +72,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

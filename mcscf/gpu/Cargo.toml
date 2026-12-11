@@ -33,7 +33,7 @@ fb-recipes.workspace = true
 log.workspace = true
 
 [dev-dependencies]
-# The Fock's case over a real manager (`tests/fock_device.rs`): B read back
+# The Fock's case over a real manager (`tests/device/fock_device.rs`): B read back
 # whole (`b_whole`) for the host's dense formulas.
 fb-integrals = { workspace = true, features = ["test-support"] }
 # The fit's metric on the host.

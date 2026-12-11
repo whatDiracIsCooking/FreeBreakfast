@@ -65,7 +65,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::root_rotation::{self, Rotations};
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// ΔH_I against `rot`, hartree/bohr², and ℋ against `coupling`,

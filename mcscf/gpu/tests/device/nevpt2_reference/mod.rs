@@ -22,6 +22,11 @@
     dead_code,
     reason = "each test binary uses its own part of the shared plan"
 )]
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -75,7 +75,7 @@ use fb_mcscf::nevpt2::adjoint::{Functional, orbital_source};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 
-mod common;
+use crate::common;
 
 use common::fd;
 

@@ -99,7 +99,7 @@ use fb_mcscf::nevpt2::integrals::{
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, class_energies};
 use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 
-mod common;
+use crate::common;
 
 use common::fd;
 

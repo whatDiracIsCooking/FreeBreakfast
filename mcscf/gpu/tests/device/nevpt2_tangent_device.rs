@@ -107,7 +107,7 @@ use fb_mcscf::nevpt2::tangent::{
     Outputs, QdOutputs, builders_tangent, qd_builders_tangent, qd_outputs_len,
 };
 
-mod common;
+use crate::common;
 
 use common::fd;
 

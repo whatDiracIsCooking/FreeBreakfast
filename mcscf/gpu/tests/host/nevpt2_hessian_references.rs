@@ -9,7 +9,7 @@
     reason = "a test's host arrays: the shared helpers' and the cases' expectations"
 )]
 
-mod common;
+use crate::common;
 
 use common::nevpt2_hessian::{CASES, Quantity, Scheme, read};
 

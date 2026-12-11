@@ -79,7 +79,7 @@ use fb_mcscf::nevpt2::nac::{self, Pair};
 use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 use fb_mcscf::orbital_pairs::Pairs;
 
-mod common;
+use crate::common;
 
 use common::water::{
     self, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa, SaPoint,

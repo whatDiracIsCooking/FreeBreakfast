@@ -58,7 +58,7 @@ use fb_mcscf::nevpt2::sc::{Batch, class_energies_scratch};
 use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 
 use common::pass::{Functional, Pass};
 use common::water::{

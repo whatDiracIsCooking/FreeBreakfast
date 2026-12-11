@@ -49,8 +49,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
-mod nevpt2_reference;
+use crate::nevpt2_reference;
 
 use nevpt2_reference::{Answer, Ask, Reference, System, Variant, json, npy};
 
