@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The test gates, one subcommand per gate (docs/testing.md "Gates").
 
-  devtools/test.py push [--preset NAME] [-j N] [--dry-run]
+  devtools/test.py push [--preset NAME] [-j N] [--no-cache] [--dry-run]
   devtools/test.py pr   [--preset NAME] [--all] [-j N] [--report DIR]
   devtools/test.py nightly [--rev REF] [--preset NAME] [-j N] [--report DIR]
                         [--issue-title TITLE] [--dry-run]
@@ -43,7 +43,9 @@ push: what `git push` runs, by pre-commit's pre-push stage: tier 4 alone.
   It skips itself, exit 0, where cargo or cmake is absent, and refuses,
   exit 2, with FB_RUST_DOC_ONLY=1 set, under which nothing links. Every
   cargo call but `cargo fmt` passes --locked: a manifest change that did
-  not update Cargo.lock fails the gate.
+  not update Cargo.lock fails the gate. A crate whose inputs already
+  passed on this box is answered from the store of passes (gate_keys);
+  --no-cache, or FB_GATE_CACHE=0, reads none.
 
 pr: a hand tool, no gate: push's tier 4 over origin/main...HEAD and the
   uncommitted tree, for a check before the commit. Nothing requires it.
@@ -169,7 +171,9 @@ under a bare python3.
 from __future__ import annotations
 
 import argparse
+import calendar
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -894,6 +898,156 @@ def tier4_crates(files: list[str] | None) -> list[str]:
     return sorted(affected_crates(files, meta) - set(link_free_crates()))
 
 
+# The push gate's store of passes (docs/testing.md, "Gates"): one file per
+# crate whose tier 4 passed on this box, named by its key, in the common
+# git directory, which every worktree of the box shares (as metrics.lock);
+# an entry older than GATE_STORE_DAYS answers nothing.
+GATE_STORE = "fb-gate-passes"
+GATE_STORE_DAYS = 14
+
+
+def gate_store(root: Path = REPO_ROOT) -> Path:
+    """The store's directory: GATE_STORE in `root`'s common git directory."""
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute"]
+        + ["--git-common-dir"],
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return Path(proc.stdout.strip()) / GATE_STORE
+
+
+def crate_inputs(commit: str, meta: dict, root: Path = REPO_ROOT) -> dict[str, list]:
+    """Each workspace member's inputs at `commit`: every tracked file of its
+    tree whose change selects the member (affected_crates: its own crate's,
+    each crate's it depends on, its kernel sources, and every workspace file
+    in no crate), as `<path> <object id>` lines, and each submodule's
+    checked-out commit. From `git ls-tree`, so no file is read."""
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", commit],
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out: dict[str, list] = {name: [] for name in affected_crates(None, meta)}
+    # Below the root every path rule and crate is a directory's, so the
+    # files of one directory select alike: one affected_crates per directory.
+    selects: dict[str, set[str]] = {}
+    for entry in filter(None, proc.stdout.split("\0")):
+        head, path = entry.split("\t", 1)
+        _, kind, obj = head.split()
+        if kind == "commit":
+            sub = subprocess.run(
+                ["git", "-C", str(root / path), "rev-parse", "HEAD"],
+                env=_git_env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            line = f"{path} checked out {sub.stdout.strip() or 'absent'}"
+            for lines in out.values():
+                lines.append(line)
+            continue
+        if not CARGO_FILES.match(path) or EXCLUDED.match(path):
+            continue
+        where = path.rsplit("/", 1)[0] if "/" in path else path
+        if where not in selects:
+            selects[where] = affected_crates([path], meta)
+        for name in selects[where]:
+            out[name].append(f"{path} {obj}")
+    return out
+
+
+def gate_keys(
+    crates: list[str], commit: str, context: dict, root: Path = REPO_ROOT
+) -> dict[str, str]:
+    """Each of `crates`' key in the store: a hash over its inputs at
+    `commit` (crate_inputs) and `context` (the card, the toolchain, the
+    slow-case switch: gate_context's)."""
+    meta = json.loads(cargo_query("metadata", "--format-version", "1"))
+    inputs = crate_inputs(commit, meta, root)
+    keys = {}
+    for crate in crates:
+        text = json.dumps([crate, sorted(inputs[crate]), context], sort_keys=True)
+        keys[crate] = hashlib.sha256(text.encode()).hexdigest()
+    return keys
+
+
+def gate_context(cfg: dict[str, str], backend: str, fast: bool) -> dict:
+    """What, beside the tree, a tier 4 pass depends on: the backend, the
+    card's name and driver and the toolchain (the record's, metrics.probe),
+    rustc's version, and FREE_BREAKFAST_FAST_TESTS. Raises ValueError when
+    the vendor tool cannot name the card, which then answers nothing."""
+    gpu, tools = load_metrics().probe(REPO_ROOT / f"build-{backend}", backend)
+    if not gpu.get("name"):
+        raise ValueError("the vendor tool cannot name the card")
+    rustc = subprocess.run(
+        ["rustc", "-vV"], capture_output=True, text=True, check=True
+    ).stdout
+    return {
+        "backend": backend,
+        "card": gpu["name"],
+        "driver": gpu.get("driver"),
+        "toolchain": tools,
+        "rustc": rustc,
+        "fast": (fast_env() if fast else full_env()).get("FREE_BREAKFAST_FAST_TESTS"),
+    }
+
+
+def stored_pass(store: Path, key: str, now: float) -> dict | None:
+    """The store's pass under `key`, or None: none stored, unreadable, or
+    older than GATE_STORE_DAYS at `now` (epoch seconds)."""
+    try:
+        entry = json.loads((store / f"{key}.json").read_text())
+        date = calendar.timegm(time.strptime(entry["date"], "%Y-%m-%dT%H:%M:%SZ"))
+        if not isinstance(entry["commit"], str) or not all(
+            isinstance(entry[k], int) for k in ("passed", "ignored")
+        ):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return entry if 0 <= now - date <= GATE_STORE_DAYS * 86400 else None
+
+
+def store_passes(store: Path, keys: dict[str, str], entries: dict[str, dict]) -> None:
+    """Each of `entries` (crate -> its pass: commit, date, counts) written
+    under its key, each file whole or not at all; then every entry past
+    GATE_STORE_DAYS removed."""
+    store.mkdir(parents=True, exist_ok=True)
+    for crate, entry in entries.items():
+        tmp = store / f".{keys[crate]}.{os.getpid()}"
+        tmp.write_text(json.dumps(entry, sort_keys=True) + "\n")
+        tmp.replace(store / f"{keys[crate]}.json")
+    now = time.time()
+    for old in store.glob("*.json"):
+        if stored_pass(store, old.stem, now) is None:
+            old.unlink(missing_ok=True)
+
+
+def crate_counts(lines: list[str], crates: list[str]) -> dict[str, list[int]] | None:
+    """A recorded cargo test run's [passed, failed, ignored] per crate of
+    `crates`, each test binary's by its package (a doc-test's by its
+    crate); None when a binary's package cannot be told."""
+    packages = cargo_messages(lines)[0]
+    names = {c.replace("-", "_"): c for c in crates}
+    counts = {c: [0, 0, 0] for c in crates}
+    binary = None
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            binary = recorded_binary(m, packages)
+        elif binary and (m := CARGO_RESULT.match(line)):
+            crate = names.get(binary.split(" ")[1].replace("-", "_"))
+            if crate is None:
+                return None
+            ran = (int(x) for x in m.groups())
+            counts[crate] = [a + b for a, b in zip(counts[crate], ran, strict=True)]
+            binary = None
+    return counts
+
+
 def device_probe(build: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
     """How many devices wwr sees from this environment (`env`, else the
     caller's), and a line saying so, or 0 and why not."""
@@ -1135,6 +1289,7 @@ def cargo_tier4(
     skips: list[str] | None = None,
     peaks: Peaks | None = None,
     stats: dict | None = None,
+    store_commit: str | None = None,
 ) -> int:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
@@ -1162,7 +1317,12 @@ def cargo_tier4(
     the crates, the first path that selected them (fired_paths; null for a
     whole-workspace run), the run's seconds, each binary's (cargo_binaries)
     and the cases that did not run), for the nightly's record and the push
-    gate's (push_record)."""
+    gate's (push_record).
+    With `store_commit`, the push gate's store of passes (docs/testing.md,
+    "Gates") answers for each crate whose key at that commit (gate_keys)
+    holds a pass, and tier 4 runs the rest; each crate of a run that
+    passed with a device seen is stored. `stats` then gets `cached`, each
+    crate the store answered mapped to its entry."""
     backend = backend_of_preset(preset, cfg)
     if os.environ.get("FB_RUST_DOC_ONLY") == "1":
         say(
@@ -1186,6 +1346,37 @@ def cargo_tier4(
         return 1
     if not crates:
         say(f"{tag}: tier 4: no affected crate links the library -- nothing to run")
+        return 0
+    keys: dict[str, str] = {}
+    store = None
+    if store_commit:
+        try:
+            store = gate_store()
+            keys = gate_keys(crates, store_commit, gate_context(cfg, backend, fast))
+        except (
+            CargoError,
+            OSError,
+            ValueError,
+            KeyError,
+            subprocess.SubprocessError,
+        ) as e:
+            # A store that cannot be read runs the tests: never a skip.
+            say(f"{tag}: tier 4: the store answers nothing: {e}", log=log)
+            keys = {}
+    now = time.time()
+    cached = {c: e for c in keys if (e := stored_pass(store, keys[c], now))}
+    for crate, entry in cached.items():
+        say(
+            f"{tag}: tier 4: {crate} answered from the store: its inputs passed"
+            f" at {entry['commit'][:12]} on {entry['date']} ({entry['passed']}"
+            f" passed, {entry['ignored']} ignored)",
+            log=log,
+        )
+    if stats is not None and cached:
+        stats["cached"] = cached
+    crates = [c for c in crates if c not in cached]
+    if not crates:
+        say(f"{tag}: tier 4: every crate answered from the store -- no test run")
         return 0
     say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
     say(f"{tag}:   {' '.join(crates)}")
@@ -1211,7 +1402,8 @@ def cargo_tier4(
     # card is taken, so the run's seconds are the run's: the budget is the
     # run's, and the build's time is printed beside it. Their clippy and
     # rustdoc are CI's (cmd_cargo_lint, cargo_half).
-    record = [CARGO_RECORD_FLAG] if cases is not None or stats is not None else []
+    recorded = cases is not None or stats is not None or keys
+    record = [CARGO_RECORD_FLAG] if recorded else []
     timings = ["--timings"] if stats is not None else []
     build = cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected)
     start = time.monotonic()
@@ -1295,7 +1487,63 @@ def cargo_tier4(
     )
     if fast and run.seconds > TIER4_BUDGET:
         budget_warning(tag, run.seconds, lines, log)
+    if keys and store is not None:
+        store_run(tag, cfg, backend, fast, store, store_commit, crates, run, log)
     return 0
+
+
+def store_run(
+    tag: str,
+    cfg: dict[str, str],
+    backend: str,
+    fast: bool,
+    store: Path,
+    commit: str,
+    crates: list[str],
+    run: Tier4Run,
+    log: Path,
+) -> None:
+    """A passed tier 4 run's crates written to the store (store_passes),
+    each with `commit`, the date and its counts, under its key as the run
+    left the build (the toolchain read once the CMake project is
+    configured, which a first build does after the lookup); nothing when
+    wwr saw no device, whose pass proves nothing of a card, or when a test
+    binary's crate cannot be told. Never in the gate's way: a store that
+    cannot be written is one line."""
+    if not run.devices:
+        say(f"{tag}: tier 4: not stored: no device was visible", log=log)
+        return
+    counts = crate_counts(run.lines, crates)
+    if counts is None:
+        say(f"{tag}: tier 4: not stored: a test binary's crate is unknown", log=log)
+        return
+    date = utc_now()
+    entries = {
+        c: {
+            "crate": c,
+            "commit": commit,
+            "date": date,
+            "passed": counts[c][0],
+            "ignored": counts[c][2],
+        }
+        for c in crates
+    }
+    try:
+        keys = gate_keys(crates, commit, gate_context(cfg, backend, fast))
+        store_passes(store, keys, entries)
+    except (
+        CargoError,
+        OSError,
+        ValueError,
+        KeyError,
+        subprocess.SubprocessError,
+    ) as e:
+        say(f"{tag}: tier 4: not stored: {e}", err=True, log=log)
+        return
+    say(
+        f"{tag}: tier 4: {len(crates)} crate(s) stored as passed at {commit[:12]}",
+        log=log,
+    )
 
 
 def rustc_wrapper(tag: str, cfg: dict[str, str]) -> str:
@@ -1339,6 +1587,8 @@ class Tier4Run(NamedTuple):
     listed: int
     # The test run's wall time.
     seconds: float
+    # How many devices wwr saw (device_probe).
+    devices: int = 0
 
 
 # The nightly's runner (case_runner.py): each test binary's case times and
@@ -1489,12 +1739,12 @@ def tier4_tests(
             f.write(listed.stdout)
         if listed.returncode != 0:
             return Tier4Run(
-                proc.returncode, lines, ignored, seen, listed.returncode, seconds
+                proc.returncode, lines, ignored, seen, listed.returncode, seconds, count
             )
         ignored += cargo_listed(
             listed.stdout.splitlines(), f"{TIER5_REASON}, one visible"
         )
-    return Tier4Run(proc.returncode, lines, ignored, seen, 0, seconds)
+    return Tier4Run(proc.returncode, lines, ignored, seen, 0, seconds, count)
 
 
 def build_library(
@@ -1783,14 +2033,29 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         log = report / f"push-{stamp}-{tree_rev()[0]}-tier4.log"
         jobs = args.jobs or cfg["BUILD_JOBS"]
         started = utc_now()
+        commit, why = store_commit(args)
+        if why:
+            say(f"push: tier 4: the store is not read: {why}")
         rc = cargo_tier4(
-            "push", cfg, preset, files, jobs, log, counts=counts, stats=stats
+            "push",
+            cfg,
+            preset,
+            files,
+            jobs,
+            log,
+            counts=counts,
+            stats=stats,
+            store_commit=commit,
         )
         if rc == 0 and "tier4" in stats:
             record_push(cfg, preset, started, stats, log)
     rev, _ = tree_rev()
     fields = f"rev={rev}  ran={'tier4' if fires else 'none'}"
     fields += f"  preset={preset}" if preset else ""
+    if stats.get("cached"):
+        fields += "  cached=" + ",".join(
+            f"{c}@{e['commit'][:7]}" for c, e in stats["cached"].items()
+        )
     if rc != 0:
         say(
             f"test.py push FAIL(rc={rc})  failed=tier4  {fields}"
@@ -1801,6 +2066,28 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         say(f"test.py push PASS  {fields}")
     post_gate_status(cfg, preset, started, files, rc, stats, counts, log)
     return rc
+
+
+def store_commit(args: argparse.Namespace) -> tuple[str | None, str]:
+    """The commit whose inputs key the push gate's store, or None and why
+    the store is not read: --no-cache or FB_GATE_CACHE=0, a pushed head
+    that is not the checkout's HEAD, or a workspace path uncommitted, since
+    tier 4 tests the checkout, not the commit."""
+    if args.no_cache:
+        return None, "--no-cache"
+    if os.environ.get("FB_GATE_CACHE") == "0":
+        return None, "FB_GATE_CACHE=0"
+    try:
+        head = _git(REPO_ROOT, "rev-parse", "HEAD")
+        pushed = pushed_head(dict(os.environ))
+        dirty = _dirty_files(REPO_ROOT, _git_env())
+    except (NightlyError, OSError, subprocess.SubprocessError) as e:
+        return None, f"git cannot say what the checkout holds ({e})"
+    if pushed is not None and pushed != head:
+        return None, f"the pushed head {pushed[:12]} is not the checkout's HEAD"
+    if fired := fired_paths(dirty):
+        return None, f"{fired[0]} is uncommitted"
+    return head, ""
 
 
 def utc_now() -> str:
@@ -1910,10 +2197,22 @@ def gate_status(
     proves nothing. A run's description is push_record's fields (the card,
     the preset, the crates, the run's seconds and the cases that did not
     run) with tier 4's passed, failed and ignored `counts`, cut to
-    STATUS_LENGTH."""
+    STATUS_LENGTH. The crates the store answered (`stats`' `cached`) are
+    named `cached from <sha>`, with their stored counts."""
     if not tier4_fires(files):
         return "success", f"tier 4 not run: {cargo_why(files)}"
     state = "success" if rc == 0 else "failure"
+    cached = stats.get("cached", {})
+    shas = sorted({e["commit"][:12] for e in cached.values()})
+    hit = f"cached from {', '.join(shas)}"
+    if "tier4" not in stats and cached and rc == 0:
+        which = " ".join(cached) if len(cached) <= 3 else f"{len(cached)} crates"
+        passed = sum(e["passed"] for e in cached.values())
+        ignored = sum(e["ignored"] for e in cached.values())
+        text = f"{preset}: {which}: {hit}: {passed} passed, {ignored} ignored"
+        if len(text) > STATUS_LENGTH:
+            text = text[: STATUS_LENGTH - 1] + "…"
+        return state, text
     if "tier4" not in stats:
         if rc != 0:
             return state, (
@@ -1935,6 +2234,8 @@ def gate_status(
         f" {which}: {passed} passed, {failed} failed, {ignored} ignored,"
         f" {run['seconds']:.0f}s run"
     )
+    if cached:
+        text += f"; {len(cached)} crate(s) {hit}"
     if run["skipped"]:
         names = [s.split(": ", 1)[-1].split(" -- ")[0] for s in run["skipped"]]
         text += f"; not run: {', '.join(names)}"
@@ -4790,6 +5091,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
         help="tier 4 over this crate that links alone (repeatable)",
     )
     coverage.add_argument("--report", help="log directory (default: SLOW_TIER_REPORTS)")
+    push.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="run every selected crate's tier 4, whatever the store holds"
+        " (FB_GATE_CACHE=0 too)",
+    )
     push.add_argument(
         "--dry-run",
         action="store_true",
