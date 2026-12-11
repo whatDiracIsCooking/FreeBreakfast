@@ -34,13 +34,16 @@ Standard library only, like test.py: it runs under a bare python3.
 from __future__ import annotations
 
 import fcntl
+import html
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 
 # 2 (#2293): cargo cases carry their time, and the run its peaks. 3 (#3611):
@@ -740,36 +743,239 @@ def coverage_badge(record: dict) -> dict:
     }
 
 
-def publish_badge(record: dict, repo: Path, remote: str = "origin") -> str:
+# The night's report (#3567), published under COVERAGE_DIR on BADGE_BRANCH
+# beside the badge and served by docs.yml at the Pages site's /coverage/:
+# a per-crate index, a page per crate listing its files, and a page per
+# file with its lines, all read from the coverage run's coverage.lcov, so
+# the page agrees with the table, the record and the floors.
+COVERAGE_DIR = "coverage"
+COVERAGE_CSS = """\
+body{font:14px/1.4 system-ui,sans-serif;margin:1em auto;max-width:72em;
+padding:0 1em;color:#222;background:#fff}
+table{border-collapse:collapse}td,th{padding:.15em .6em;text-align:right}
+td:first-child,th:first-child{text-align:left}
+pre{margin:0;font:12px/1.35 ui-monospace,monospace}
+.src td{padding:0 .5em;text-align:left;vertical-align:top}
+.src td.n,.src td.c{text-align:right;color:#888}
+tr.hit{background:#dfd}tr.miss{background:#fdd}
+"""
+
+
+def _lcov_lines(text: str) -> dict[str, tuple[int, int, dict[int, int]]]:
+    """An LCOV report's (lines found, lines hit, each DA line's count) per
+    source file, a file named twice summed as test.py's lcov_files sums
+    it."""
+    files: dict[str, tuple[int, int, dict[int, int]]] = {}
+    name = None
+    found = hit = 0
+    da: dict[int, int] = {}
+    for line in text.splitlines():
+        if line.startswith("SF:"):
+            name, found, hit, da = line[3:], 0, 0, {}
+        elif name is None:
+            continue
+        elif line.startswith("DA:"):
+            number, count = (int(f) for f in line[3:].split(",")[:2])
+            da[number] = da.get(number, 0) + count
+        elif line.startswith("LF:"):
+            found = int(line[3:])
+        elif line.startswith("LH:"):
+            hit = int(line[3:])
+        elif line == "end_of_record":
+            old = files.get(name, (0, 0, {}))
+            merged = dict(old[2])
+            for n, c in da.items():
+                merged[n] = merged.get(n, 0) + c
+            files[name] = (old[0] + found, old[1] + hit, merged)
+            name = None
+    return files
+
+
+def _pct(covered: int, count: int) -> str:
+    return f"{100.0 * covered / count:.1f}%" if count else "-"
+
+
+def _page(title: str, depth: int, body: str) -> str:
+    css = "../" * depth + "style.css"
+    return (
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width">'
+        f'<link rel="stylesheet" href="{css}"><title>{html.escape(title)}</title>'
+        f"<body>{body}</body></html>\n"
+    )
+
+
+def coverage_pages(
+    record: dict,
+    lcov: str,
+    root: Path,
+    members: dict[str, str],
+    floors: dict | None,
+    read: Callable[[str], str] | None = None,
+) -> dict[str, str]:
+    """The night's HTML report from `lcov` (coverage.lcov's text): each
+    page's path under COVERAGE_DIR to its text. `index.html` is the
+    per-crate table (covered over lines, the percentage, and the floor
+    from `floors`, test.py's coverage_floors, or none), with the record's
+    commit and date; `crates/<name>.html` a crate's files; and
+    `files/<path>.html` a file's source (`read`, its path to its text; the
+    file on disk by default), each counted line marked hit or missed with
+    its count. A file belongs to the member (`members`, its directory
+    relative to `root` with a trailing slash, to its name) whose directory
+    holds it, as test.py's coverage_table places it. Raises MetricsError
+    when a crate's totals differ from the record's."""
+    read = read or (lambda p: Path(p).read_text())
+    crates: dict[str, dict[str, tuple[int, int, dict[int, int]]]] = {
+        name: {} for name in record["crates"]
+    }
+    for path, row in _lcov_lines(lcov).items():
+        try:
+            rel = Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            continue
+        owner = max((d for d in members if rel.startswith(d)), key=len, default=None)
+        if owner is not None and members[owner] in crates:
+            crates[members[owner]][rel] = row
+    for name, files in crates.items():
+        got = {
+            "count": sum(f[0] for f in files.values()),
+            "covered": sum(f[1] for f in files.values()),
+        }
+        if got != record["crates"][name]:
+            raise MetricsError(
+                f"{name}: the report counts {got}, the record {record['crates'][name]}"
+            )
+
+    def floor(entry: dict | None) -> str:
+        if entry is None:
+            return "-"
+        return "exempt" if "exempt" in entry else f"{entry['floor']:.1f}%"
+
+    commit = record["commit"]
+    stamp = (
+        f"<p>Line coverage of <code>{commit}</code>, the nightly of"
+        f" {html.escape(record['started'])} on the {html.escape(record['backend'])}"
+        f" card ({html.escape(record['preset'])}). Every page is read from the run's"
+        " <code>coverage.lcov</code>, with"
+        " <code>devtools/coverage_exclude.toml</code>'s"
+        ' files and lines left out (docs/testing.md, "Coverage").</p>'
+    )
+    head = "<tr><th>crate</th><th>covered/lines</th><th>%</th><th>floor</th></tr>"
+    rows = []
+    for name, row in record["crates"].items():
+        entry = (floors or {}).get("crates", {}).get(name)
+        rows.append(
+            f'<tr><td><a href="crates/{html.escape(name)}.html">'
+            f"{html.escape(name)}</a></td><td>{row['covered']}/{row['count']}</td>"
+            f"<td>{_pct(row['covered'], row['count'])}</td><td>{floor(entry)}</td></tr>"
+        )
+    total = record["lines"]
+    entry = (floors or {}).get("total")
+    rows.append(
+        f"<tr><th>total</th><th>{total['covered']}/{total['count']}</th>"
+        f"<th>{_pct(total['covered'], total['count'])}</th><th>{floor(entry)}</th></tr>"
+    )
+    pages = {
+        "style.css": COVERAGE_CSS,
+        "index.html": _page(
+            "free-breakfast coverage",
+            0,
+            f"<h1>free-breakfast: line coverage</h1>{stamp}"
+            f"<table>{head}{''.join(rows)}</table>",
+        ),
+    }
+    for name, files in crates.items():
+        lines = [
+            f'<tr><td><a href="../files/{html.escape(rel)}.html">{html.escape(rel)}'
+            f"</a></td><td>{hit}/{found}</td><td>{_pct(hit, found)}</td></tr>"
+            for rel, (found, hit, _) in sorted(files.items())
+        ]
+        row = record["crates"][name]
+        pages[f"crates/{name}.html"] = _page(
+            name,
+            1,
+            f'<p><a href="../index.html">coverage</a> / {html.escape(name)}</p>'
+            f"<h1>{html.escape(name)}: {row['covered']}/{row['count']},"
+            f" {_pct(row['covered'], row['count'])}</h1>"
+            "<table><tr><th>file</th><th>covered/lines</th><th>%</th></tr>"
+            f"{''.join(lines)}</table>",
+        )
+        for rel, (found, hit, da) in files.items():
+            try:
+                source = read(str(Path(root) / rel)).splitlines()
+            except (OSError, UnicodeDecodeError):
+                source = []
+            last = max([len(source), *da])
+            out = []
+            for n in range(1, last + 1):
+                code = html.escape(source[n - 1]) if n <= len(source) else ""
+                if n in da:
+                    cls, count = ("hit" if da[n] else "miss"), str(da[n])
+                else:
+                    cls, count = "", ""
+                out.append(
+                    f'<tr class="{cls}"><td class="n">{n}</td><td class="c">{count}'
+                    f"</td><td><pre>{code}</pre></td></tr>"
+                )
+            depth = 1 + rel.count("/")
+            up = "../" * depth
+            pages[f"files/{rel}.html"] = _page(
+                rel,
+                depth,
+                f'<p><a href="{up}index.html">coverage</a> / <a href="{up}crates/'
+                f'{html.escape(name)}.html">{html.escape(name)}</a></p>'
+                f"<h1>{html.escape(rel)}: {hit}/{found}, {_pct(hit, found)}</h1>"
+                + ("" if source else "<p>The source could not be read.</p>")
+                + f'<table class="src">{"".join(out)}</table>',
+            )
+    return pages
+
+
+def publish_badge(
+    record: dict,
+    repo: Path,
+    remote: str = "origin",
+    pages: dict[str, str] | None = None,
+) -> str:
     """Force-push `record`'s badge (coverage_badge) to BADGE_BRANCH on
-    `remote` as a parentless commit holding BADGE_FILE alone, built with
-    plumbing, so no worktree, index or ref of `repo` changes. The commit's
-    SHA."""
-    body = json.dumps(coverage_badge(record), separators=(",", ":")) + "\n"
-    blob = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
-        input=body,
-        env=_git_env(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if blob.returncode != 0:
-        raise MetricsError(f"git hash-object: {blob.stderr.strip()}")
-    tree = subprocess.run(
-        ["git", "-C", str(repo), "mktree"],
-        input=f"100644 blob {blob.stdout.strip()}\t{BADGE_FILE}\n",
-        env=_git_env(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if tree.returncode != 0:
-        raise MetricsError(f"git mktree: {tree.stderr.strip()}")
+    `remote` as a parentless commit holding BADGE_FILE and, under
+    COVERAGE_DIR, `pages` (coverage_pages), built with plumbing through a
+    throwaway index, so no worktree, index or ref of `repo` changes. The
+    commit's SHA."""
+    files = {
+        BADGE_FILE: json.dumps(coverage_badge(record), separators=(",", ":")) + "\n",
+        **{f"{COVERAGE_DIR}/{p}": text for p, text in (pages or {}).items()},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(_git_env(), GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        paths = sorted(files)
+        staged = []
+        for i, path in enumerate(paths):
+            staged.append(Path(tmp) / f"{i}")
+            staged[-1].write_text(files[path])
+
+        def git(*args: str, stdin: str | None = None) -> str:
+            proc = subprocess.run(
+                ["git", "-C", str(repo), *args],
+                input=stdin,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise MetricsError(f"git {args[0]}: {proc.stderr.strip()}")
+            return proc.stdout
+
+        names = "".join(f"{s}\n" for s in staged)
+        blobs = git("hash-object", "-w", "--stdin-paths", stdin=names).split()
+        info = "".join(f"100644 {b}\t{p}\n" for b, p in zip(blobs, paths, strict=True))
+        git("update-index", "--add", "--index-info", stdin=info)
+        tree = git("write-tree").strip()
     message = (
         f"badges: coverage {coverage_badge(record)['message']}"
         f" at {record['commit'][:12]}"
     )
-    sha = _git(repo, "commit-tree", tree.stdout.strip(), "-m", message).stdout.strip()
+    sha = _git(repo, "commit-tree", tree, "-m", message).stdout.strip()
     _git(repo, "push", "--force", "--quiet", remote, f"{sha}:refs/heads/{BADGE_BRANCH}")
     return sha

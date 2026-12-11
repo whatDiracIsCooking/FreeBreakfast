@@ -608,3 +608,126 @@ def test_publish_badge_replaces_one_orphan_commit_and_touches_nothing_on_main(
     assert _git(remote, "ls-tree", "--name-only", "badges").split() == ["coverage.json"]
     body = json.loads(_git(remote, "show", "badges:coverage.json"))
     assert body["message"] == "97.0%"
+
+
+# --- the coverage report (#3567) -------------------------------------------------
+
+# Two crates' files, as coverage.lcov carries them: absolute paths, each
+# file's LF and LH counted from its DA lines (test.py's lcov_filter).
+_LCOV = """\
+SF:{root}/a/src/lib.rs
+FN:1,f
+DA:1,3
+DA:2,0
+DA:3,1
+LF:3
+LH:2
+end_of_record
+SF:{root}/b/src/x/y.rs
+DA:2,5
+LF:1
+LH:1
+end_of_record
+"""
+_SOURCES = {
+    "a/src/lib.rs": "fn f() {\n    if x < y { g() }\n}\n",
+    "b/src/x/y.rs": "// y\nfn h() {}\n",
+}
+_MEMBERS = {"a/": "fb-a", "b/": "fb-b"}
+_FLOORS = {
+    "total": {"floor": 95.0},
+    "crates": {"fb-a": {"floor": 66.6}, "fb-b": {"exempt": "no line"}},
+}
+
+
+def _coverage_record() -> dict:
+    return {
+        "commit": _SHA,
+        "started": "2026-12-11T10:30:00Z",
+        "backend": "cuda",
+        "preset": "default",
+        "lines": {"count": 4, "covered": 3},
+        "crates": {
+            "fb-a": {"count": 3, "covered": 2},
+            "fb-b": {"count": 1, "covered": 1},
+        },
+    }
+
+
+def _pages(tmp_path: Path, record: dict | None = None) -> dict[str, str]:
+    root = tmp_path / "ws"
+    for rel, text in _SOURCES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return metrics.coverage_pages(
+        record or _coverage_record(),
+        _LCOV.format(root=root),
+        root,
+        _MEMBERS,
+        _FLOORS,
+    )
+
+
+def test_the_report_is_per_crate_then_per_file_then_per_line(tmp_path: Path) -> None:
+    pages = _pages(tmp_path)
+    assert sorted(pages) == [
+        "crates/fb-a.html",
+        "crates/fb-b.html",
+        "files/a/src/lib.rs.html",
+        "files/b/src/x/y.rs.html",
+        "index.html",
+        "style.css",
+    ]
+    index = pages["index.html"]
+    # The commit and the run's date, each crate against its floor, and the
+    # record's total, which is the badge's.
+    assert _SHA in index and "2026-12-11T10:30:00Z" in index
+    assert re.search(
+        r'href="crates/fb-a.html">fb-a</a></td><td>2/3</td>'
+        r"<td>66.7%</td><td>66.6%</td>",
+        index,
+    )
+    assert "<td>1/1</td><td>100.0%</td><td>exempt</td>" in index
+    assert "<th>3/4</th><th>75.0%</th><th>95.0%</th>" in index
+    assert metrics.coverage_badge(_coverage_record())["message"] == "75.0%"
+    crate = pages["crates/fb-a.html"]
+    assert 'href="../files/a/src/lib.rs.html">a/src/lib.rs</a>' in crate
+    # Each counted line marked with its count, an uncounted one plain, the
+    # source escaped, and the stylesheet reached from the file's depth.
+    page = pages["files/a/src/lib.rs.html"]
+    assert 'href="../../../style.css"' in page
+    assert '<tr class="hit"><td class="n">1</td><td class="c">3</td>' in page
+    assert '<tr class="miss"><td class="n">2</td><td class="c">0</td>' in page
+    assert "if x &lt; y" in page
+    assert (
+        '<tr class=""><td class="n">1</td><td class="c"></td><td><pre>// y'
+        in (pages["files/b/src/x/y.rs.html"])
+    )
+
+
+def test_a_report_that_disagrees_with_the_record_is_refused(tmp_path: Path) -> None:
+    record = _coverage_record()
+    record["crates"]["fb-a"] = {"count": 3, "covered": 3}
+    with pytest.raises(metrics.MetricsError, match="fb-a: the report counts"):
+        _pages(tmp_path, record)
+
+
+def test_publish_badge_puts_the_report_under_coverage_in_its_one_commit(
+    repo: Path, tmp_path: Path
+) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+    before = _main_state(repo)
+    pages = _pages(tmp_path)
+    record = _coverage_record()
+    metrics.publish_badge(record, repo, pages=pages)
+    sha = metrics.publish_badge(record, repo, pages=pages)
+    assert _main_state(repo) == before
+    assert _git(remote, "rev-parse", "badges").strip() == sha
+    assert _git(remote, "rev-list", "--count", "badges").strip() == "1"
+    tree = _git(remote, "ls-tree", "-r", "--name-only", "badges").split()
+    assert tree == ["coverage.json", *sorted(f"coverage/{p}" for p in pages)]
+    assert _git(remote, "show", "badges:coverage/index.html") == pages["index.html"]
+    body = json.loads(_git(remote, "show", "badges:coverage.json"))
+    assert body["message"] == "75.0%"

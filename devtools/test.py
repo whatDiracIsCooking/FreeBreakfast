@@ -2451,7 +2451,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         "3. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, fast cases, merged; the per-crate"
         " table held to devtools/coverage_floor.toml and appended to metrics"
-        " (coverage/YYYY-MM.jsonl)",
+        " (coverage/YYYY-MM.jsonl); the badge and the HTML report pushed to the"
+        " badges branch, and docs.yml dispatched to serve it on Pages",
         "4. the metrics record (with the case times, the peaks, and tier 4's"
         " build and binaries), the"
         " slow-case check's list, the night's issue",
@@ -2716,16 +2717,43 @@ def nightly_coverage(
         f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
         log=log,
     )
-    # The README's badge. Cosmetic, so a push that fails is said and the
-    # night goes on.
+    # The README's badge and the report it links to, on Pages through
+    # docs.yml. Cosmetic, so a page, a push or a trigger that fails is said
+    # and the night goes on.
+    pages = None
     try:
-        badge = metrics.publish_badge(record, REPO_ROOT)
+        if run.report is None:
+            raise OSError("the run wrote no coverage.lcov")
+        pages = metrics.coverage_pages(
+            record,
+            run.report.read_text(),
+            REPO_ROOT,
+            members_dirs(),
+            coverage_floors(COVERAGE_FLOOR.read_text(), str(COVERAGE_FLOOR)),
+        )
+        html = run.report.parent / "html"
+        for rel, text in pages.items():
+            (html / rel).parent.mkdir(parents=True, exist_ok=True)
+            (html / rel).write_text(text)
+        say(f"{tag}: coverage: {len(pages)} page(s) -> {html}", log=log)
+    except (metrics.MetricsError, CargoError, OSError, ValueError) as e:
+        say(f"{tag}: coverage: no report pages: {e}", err=True, log=log)
+    try:
+        badge = metrics.publish_badge(record, REPO_ROOT, pages=pages)
         say(
             f"{tag}: coverage: badge -> {metrics.BADGE_BRANCH} @ {badge[:12]}",
             log=log,
         )
     except metrics.MetricsError as e:
         say(f"{tag}: coverage: badge not published: {e}", err=True, log=log)
+    else:
+        ni = load_nightly_issue()
+        dispatch = ["workflow", "run", "docs.yml", "--ref", "main"]
+        try:
+            ni.gh_runner(REPO_ROOT)(dispatch, None)
+            say(f"{tag}: coverage: Pages -> docs.yml dispatched", log=log)
+        except (ni.IssueError, OSError) as e:
+            say(f"{tag}: coverage: Pages not triggered: {e}", err=True, log=log)
     return rc, field + f"  coverage-metrics={sha[:12]}", under
 
 

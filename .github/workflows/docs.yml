@@ -3,7 +3,10 @@
 # the site root redirects there, which leaves the root to the book once it
 # exists. Two design documents, memory.md and programming_model.md, are
 # rendered by docs/md2html.py into /design/ beside it and linked from the
-# API index; the .md is the source and no rendered page is tracked.
+# API index; the .md is the source and no rendered page is tracked. The
+# nightly's coverage report (docs/testing.md, "Coverage") is copied into
+# /coverage/ from the `badges` branch, built on the box and never here; the
+# nightly dispatches this workflow once it has pushed a new one.
 #
 # The runner has no CUDA or HIP toolchain, so it has no
 # libwwr_capi_runtime_api.so and no kernel library: FB_RUST_DOC_ONLY=1 tells
@@ -118,6 +121,19 @@ jobs:
             figures/programming_model.figs
           uv run --no-project --with markdown-it-py python md2html.py --blob "$B" \
             memory.md memory.html programming_model.md
+      # The coverage report: the `coverage/` tree of the one-commit `badges`
+      # branch, as the nightly's publish_badge (devtools/metrics.py) left
+      # it. Copied, never built, since the runner has no card; before a
+      # night has published one the site carries none, and the index no link.
+      - name: coverage report
+        run: |
+          mkdir -p site
+          if git fetch --quiet --depth 1 origin badges &&
+            git cat-file -e FETCH_HEAD:coverage 2>/dev/null; then
+            git archive FETCH_HEAD coverage | tar -x -C site
+          else
+            echo "no coverage report on the badges branch"
+          fi
       # rustdoc writes no workspace index on stable, so list the crates, and
       # point the root at /api/.
       - name: assemble site
@@ -135,7 +151,12 @@ jobs:
             echo "<code>main</code> at <code>${GITHUB_SHA::8}</code>.</p>"
             echo '<p>Design: the <a href="../design/programming_model.html">'
             echo 'programming model</a> and <a href="../design/memory.html">'
-            echo 'memory</a>.</p><ul>'
+            echo 'memory</a>.</p>'
+            if [ -f site/coverage/index.html ]; then
+              echo '<p>Coverage: <a href="../coverage/">line coverage</a>'
+              echo 'from the last nightly, per crate, file and line.</p>'
+            fi
+            echo '<ul>'
             for d in site/api/*/index.html; do
               c=$(basename "$(dirname "$d")")
               echo "<li><a href=\"$c/index.html\">$c</a></li>"

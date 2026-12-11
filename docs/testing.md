@@ -1976,14 +1976,28 @@ its cargo half.
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
   night's), and the run rewrites it, with the lines below left out, as
   `<log>.coverage/coverage.lcov`, which the table is read from.
-- **The README's badge** is the last night's total. Once its record is
-  written, the nightly force-pushes `metrics.py`'s `publish_badge`: one
+- **The README's badge** is the last night's total, and links to the
+  night's report on the Pages site, at
+  `https://whatdiraciscooking.github.io/FreeBreakfast/coverage/`. Once its
+  record is written, the nightly renders the report from `coverage.lcov`
+  (`metrics.py`'s `coverage_pages`, into `<log>.coverage/html/`): an
+  index per crate (covered over lines, the percentage and the crate's
+  floor) with the night's commit and date, a page per crate listing its
+  files, and a page per file with each counted line marked hit or missed
+  and its count. It is read from the same report as the table, so its
+  numbers are the record's, and a crate whose files sum to anything else
+  is refused. The nightly then force-pushes `publish_badge`: one
   parentless commit holding `coverage.json`, a shields.io endpoint badge
-  (the percentage, coloured green from 95%, yellow from 80%, else red), to
-  the orphan branch `badges` on `origin`, which shields.io reads through
-  raw.githubusercontent.com. Each night's replaces the last, so the branch
-  never grows. It is cosmetic: a push that fails is a log line, and the
-  night goes on. A by-hand `test.py coverage` publishes nothing.
+  (the percentage, coloured green from 95%, yellow from 80%, else red),
+  and the report under `coverage/`, to the orphan branch `badges` on
+  `origin`, which shields.io reads through raw.githubusercontent.com. Each
+  night's replaces the last, so the branch stays one commit. Last, it
+  dispatches `.github/workflows/docs.yml` (`gh workflow run`), which
+  copies the branch's `coverage/` into the site's `/coverage/` and links
+  it from the API index; the runner builds nothing of it. All of it is
+  cosmetic: a page that cannot be rendered (the badge goes without it), a
+  push or a dispatch that fails is a log line, and the night goes on. A
+  by-hand `test.py coverage` publishes nothing.
 - **What it prints:** each test binary's counts, every case that did not
   run with its reason (as tier 4 lists them), the lines the line
   exclusions left out per crate, and the per-crate table, covered over
