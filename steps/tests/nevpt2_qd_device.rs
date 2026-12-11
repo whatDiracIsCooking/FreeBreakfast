@@ -1,7 +1,11 @@
-//! `[nevpt2] quasi_degenerate` on a card (tier 4): `fb-mcscf`'s
-//! `qd_nevpt2/` cases (SC- and PC-QD-NEVPT2 over polished DF SA-CASSCFs,
-//! cc-pVDZ-JKFIT and the tree's basis JSON) through [`fb_steps::run`], the
-//! chain from the run's own DF-RHF to the SA-CASSCF and the step.
+//! `[nevpt2] quasi_degenerate` on a card (tier 4), the step as a wrapper
+//! (`docs/step.tmp.md`, "What the steps crate tests"): one chain run
+//! through [`fb_steps::run`], from the run's own DF-RHF to the SA-CASSCF
+//! and the step, on `fb-mcscf`'s `qd_nevpt2/h8_ring_sto3g_sa3_polished`
+//! (SC- and PC-QD-NEVPT2 over a polished DF SA-CASSCF, cc-pVDZ-JKFIT and
+//! the tree's basis JSON). The rest, the skew formaldehyde's at fixed and
+//! dynamic weights and its frozen core, are `fb-mcscf`'s
+//! `nevpt2_qd_device.rs`, over committed orbitals (#3606).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2.md`, "The bars"):
 //! - **The QD energies at 1e-7 hartree**: each is H_eff's eigenvalue, and
@@ -12,18 +16,13 @@
 //!   O(0.1) derivative, ~1e-9, under the goldens' own 1e-7 agreement with
 //!   the fitted reference.
 //! - **The eigenvectors at 1e-6, component by magnitude**: first order in
-//!   H_eff's error over the smallest gap of these cases' spectra, 4.7e-3
-//!   hartree on the H₈ ring, so ~2e-7 at the elements' ~1e-9. Their
-//!   components are over the reference's roots, whose CI phases are each
-//!   the solver's: a root's phase flips its row of H_eff's off-diagonal
-//!   and so its components' signs off each vector's largest, and the
-//!   goldens' phases are PySCF's. So a component is held by its magnitude,
-//!   which no root's phase moves.
-//! - **The converged dynamic weights at 1e-8**, the CASSCF's own loop
-//!   tolerance on them.
-//! - **The diagonal's Sr and Srs under a frozen core at 1e-12**, against
-//!   the run unfrozen over the same CASSCF, loaded: they carry no core
-//!   index, so freezing changes none of their arithmetic.
+//!   H_eff's error over the smallest gap of the ring's spectrum, 4.7e-3
+//!   hartree, so ~2e-7 at the elements' ~1e-9. Their components are over
+//!   the reference's roots, whose CI phases are each the solver's: a
+//!   root's phase flips its row of H_eff's off-diagonal and so its
+//!   components' signs off each vector's largest, and the goldens' phases
+//!   are PySCF's. So a component is held by its magnitude, which no root's
+//!   phase moves.
 
 #![allow(
     clippy::disallowed_macros,
@@ -35,14 +34,12 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2Step, run};
+use fb_steps::{Config, Nevpt2Step, run};
 
 /// A QD energy's bar, hartree.
 const ENERGY_BAR: f64 = 1e-7;
 /// An eigenvector component's bar.
 const VECTOR_BAR: f64 = 1e-6;
-/// The converged weights' bar.
-const WEIGHTS_BAR: f64 = 1e-8;
 
 /// `fb-mcscf`'s QD-NEVPT2 data.
 fn data() -> PathBuf {
@@ -66,18 +63,12 @@ fn golden(name: &str, array: &str) -> Vec<f64> {
 }
 
 /// The config of case `name`: its geometry and basis, cc-pVDZ-JKFIT,
-/// `[casscf]` over its frontier space and roots at its weights, or at
-/// `dynamic_weights_beta` where it has one, at `conv_tol_grad = 1e-9` (the
-/// module's bars), and `[nevpt2] quasi_degenerate` at `contraction` and
-/// `frozen`; writing into `output`, with `input` the CASSCF loaded from
-/// it.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the SA-CASSCF they read is the step's reference, which none holds.
-fn config(
-    name: &str,
-    (contraction, frozen): (&str, &str),
-    (input, output): (Option<&Path>, Option<&Path>),
-) -> Config {
+/// `[casscf]` over its frontier space and roots at its weights, at
+/// `conv_tol_grad = 1e-9` (the module's bars), and `[nevpt2]
+/// quasi_degenerate` at `contraction`.
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// SA-CASSCF it reads is the step's reference, which none holds.
+fn config(name: &str, contraction: &str) -> Config {
     let c = case(name);
     let atoms: Vec<serde_json::Value> = (c["atoms_bohr"].as_array().unwrap().iter())
         .map(|a| serde_json::json!({"symbol": a[0], "coord": a[1]}))
@@ -87,57 +78,29 @@ fn config(
         "basis": c["basis"], "aux_basis": "cc-pvdz-jkfit",
     });
     let mut config = common::reference_config(&reference, "qd_nevpt2_");
-    let weights = match c["dynamic_weights_beta"].as_f64() {
-        Some(beta) => format!("dynamic_weights_beta = {beta}\n"),
-        None => {
-            let w: Vec<String> = (c["weights"].as_array().unwrap().iter())
-                .map(ToString::to_string)
-                .collect();
-            format!("weights = [{}]\n", w.join(", "))
-        }
-    };
+    let w: Vec<String> = (c["weights"].as_array().unwrap().iter())
+        .map(ToString::to_string)
+        .collect();
     let casscf = format!(
-        "ncas = {}\nnelecas = {}\nnroots = {}\n{weights}conv_tol = 1e-12\n\
-         conv_tol_grad = 1e-9\nmax_cycle = 200\nload = {}\n",
+        "ncas = {}\nnelecas = {}\nnroots = {}\nweights = [{}]\nconv_tol = 1e-12\n\
+         conv_tol_grad = 1e-9\nmax_cycle = 200\n",
         c["ncas"],
         c["nelecas"],
         c["nroots"],
-        input.is_some()
+        w.join(", ")
     );
     config.set_table("casscf", &casscf).unwrap();
-    let nevpt2 = format!(
-        "contraction = \"{contraction}\"\nquasi_degenerate = true\nfrozen_core = {frozen}\n"
-    );
+    let nevpt2 = format!("contraction = \"{contraction}\"\nquasi_degenerate = true\n");
     config.set_table("nevpt2", &nevpt2).unwrap();
-    config.input = input.map(Path::to_path_buf);
-    config.output = output.map(Path::to_path_buf);
     config
 }
 
 /// Case `name` at `contraction`: its QD energies against the golden's
 /// `eigenvalues` (PC's `pc_eigenvalues`) at [`ENERGY_BAR`] and its
-/// eigenvectors at [`VECTOR_BAR`]; of a dynamically weighted case, the
-/// converged weights against its `weights` at [`WEIGHTS_BAR`].
+/// eigenvectors at [`VECTOR_BAR`].
 fn reaches_the_goldens(name: &str, contraction: &str) {
     let prefix = if contraction == "pc" { "pc_" } else { "" };
-    let ran = run(
-        config(name, (contraction, "false"), (None, None)),
-        Backing::Real,
-    )
-    .expect("the chain runs");
-    let c = case(name);
-    let casscf = ran.plan.output(CasscfStep);
-    if c["dynamic_weights_beta"].is_number() {
-        for (got, want) in casscf
-            .weights()
-            .iter()
-            .zip(c["weights"].as_array().unwrap())
-        {
-            let miss = (got - want.as_f64().unwrap()).abs();
-            assert!(miss <= WEIGHTS_BAR, "{name}: a weight off by {miss:e}");
-        }
-    }
-    drop(casscf);
+    let ran = run(config(name, contraction), Backing::Real).expect("the chain runs");
     let out = ran.plan.output(Nevpt2Step);
     let energies = out.qd_energies().expect("QD's energies");
     let want = golden(name, &format!("{prefix}eigenvalues"));
@@ -167,61 +130,5 @@ fn reaches_the_goldens(name: &str, contraction: &str) {
 fn the_h8_rings_qd_energies_and_states_are_the_goldens() {
     for contraction in ["sc", "pc"] {
         reaches_the_goldens("h8_ring_sto3g_sa3_polished", contraction);
-    }
-}
-
-/// The skew formaldehyde's SA3 in cc-pVDZ, SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_skew_formaldehydes_qd_energies_and_states_are_the_goldens() {
-    for contraction in ["sc", "pc"] {
-        reaches_the_goldens("h2co_skew_ccpvdz_sa3", contraction);
-    }
-}
-
-/// The skew formaldehyde's SA3 at `dynamic_weights_beta = 3`: its weights
-/// and its QD energies and states, SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_dynamically_weighted_qd_energies_and_states_are_the_goldens() {
-    for contraction in ["sc", "pc"] {
-        reaches_the_goldens("h2co_skew_ccpvdz_sa3_dw", contraction);
-    }
-}
-
-/// The skew formaldehyde's SA3 with its chemical core frozen: each root's
-/// diagonal Sr and Srs the unfrozen run's at 1e-12 over the same CASSCF,
-/// loaded, SC and PC; the run reports the two 1s frozen.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn a_frozen_core_leaves_the_diagonals_sr_and_srs() {
-    let name = "h2co_skew_ccpvdz_sa3";
-    for contraction in ["sc", "pc"] {
-        let base = common::fresh_output(&format!("qd_nevpt2_frozen_{contraction}"));
-        let unfrozen = base.join("false");
-        let first = config(name, (contraction, "false"), (None, Some(&unfrozen)));
-        let first = run(first, Backing::Real).expect("the unfrozen run");
-        let frozen = config(
-            name,
-            (contraction, "true"),
-            (Some(&unfrozen), Some(&base.join("true"))),
-        );
-        let frozen = run(frozen, Backing::Real).expect("the frozen run");
-        let (a, b) = (
-            first.plan.output(Nevpt2Step),
-            frozen.plan.output(Nevpt2Step),
-        );
-        assert_eq!(b.frozen_core(), 2, "H₂CO's two 1s");
-        for r in 0..3 {
-            // Sr and Srs, Class::ALL's 0 and 5.
-            for k in [0, 5] {
-                let miss = (a.class_energies(r)[k] - b.class_energies(r)[k]).abs();
-                println!("{contraction} root {r} class {k}: |d| {miss:.1e}");
-                assert!(
-                    miss <= 1e-12,
-                    "{contraction} root {r} class {k}: |d| = {miss:e}"
-                );
-            }
-        }
     }
 }

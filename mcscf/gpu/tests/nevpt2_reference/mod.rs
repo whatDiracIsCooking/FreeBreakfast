@@ -1,0 +1,701 @@
+//! The NEVPT2 energies' plan, shared by `nevpt2_device.rs` and
+//! `nevpt2_qd_device.rs` (#3606): a reference's roots from committed
+//! orbitals and `fb_mcscf::nevpt2::state` over them, with no SCF in the
+//! plan (`docs/step.tmp.md`, "What the steps crate tests").
+//!
+//! A [`System`] is a molecule, its sets and its start C in the space's
+//! order (core, active, the rest): `casscf_start.json`'s for a
+//! `casscf_df.json` case, or a row of `scf.json` (`tests/data/
+//! scf_reference.py`, the tree's own converged DF-SCF, held to the tree by
+//! `casci_device.rs`' guard) with its frontier space, PySCF's `sort_mo`'s
+//! with no index named. The plan is two steps: [`EriS`] builds the
+//! manager's B over the tree's cc-pVDZ-JKFIT at `[eri]`'s defaults (the
+//! Schwarz screen at 1e-12), and [`Nevpt2S`] lays out and runs the
+//! reference as the `[casscf]` step does (`fb_mcscf::solve` at
+//! `conv_tol = 1e-12`, `conv_tol_grad = 1e-9`, then its canonicalization)
+//! or as `[casci]` does (`fb_mcscf::casci` at the start's orbitals), and
+//! then each [`Variant`] of the `[nevpt2]` step's body over that one
+//! reference, the same bits: `state::Tenants::roots`, or
+//! `quasi_degenerate` at the reference's weights and energies.
+
+#![allow(
+    dead_code,
+    reason = "each test binary uses its own part of the shared plan"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
+use fb_mcscf::nevpt2::state::{self, QdResults, Results};
+use fb_mcscf::{casci, solve};
+
+use crate::common::Tables;
+
+/// The ring of the manager's passes.
+const RING: usize = 2;
+/// The CASSCF's stop (`docs/nevpt2.md`, "The bars": the orbitals within
+/// ~1e-8 of the goldens' polished ones).
+const CONV_TOL: f64 = 1e-12;
+const CONV_TOL_GRAD: f64 = 1e-9;
+const MAX_CYCLE: usize = 200;
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+/// `tests/data/<file>`, parsed.
+pub fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect(file)).expect(file)
+}
+
+/// The array `name.npy` under `tests/data/<dir>`.
+pub fn npy(dir: &str, name: &str) -> Vec<f64> {
+    let path = data().join(dir).join(format!("{name}.npy"));
+    fb_io::npy::read_npy(&path).expect("a committed array").data
+}
+
+/// A molecule, its sets, and the start C, `n × n` column-major in the
+/// space's order: core, active, the rest.
+pub struct System {
+    molecule: Molecule,
+    basis: String,
+    c: Vec<f64>,
+    n_core: usize,
+    n_act: usize,
+    /// The active electrons of each spin.
+    electrons: (usize, usize),
+}
+
+impl System {
+    /// `casscf_df.json`'s case `name` from its start in
+    /// `casscf_start.json`, already in the space's order.
+    pub fn start(name: &str) -> System {
+        let fixture = json("casscf_df.json");
+        let case = (fixture["cases"].as_array().expect("cases").iter())
+            .find(|c| c["name"] == name)
+            .expect("the case");
+        let atoms = (case["atoms"].as_array().expect("atoms").iter())
+            .map(|a| {
+                let at: Vec<f64> = (a["coord"].as_array().expect("a coordinate").iter())
+                    .map(|x| x.as_f64().expect("a number"))
+                    .collect();
+                Atom {
+                    position: Double3 {
+                        x: at[0],
+                        y: at[1],
+                        z: at[2],
+                    },
+                    element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+                }
+            })
+            .collect();
+        let start = &json("casscf_start.json")["cases"][name];
+        let size = |key: &str| start[key].as_u64().expect("a size") as usize;
+        assert_eq!(size("nao"), size("nmo"), "{name}: every AO an orbital");
+        let nelec: Vec<usize> = (start["nelec"].as_array().expect("nelec").iter())
+            .map(|x| x.as_f64().expect("a count") as usize)
+            .collect();
+        let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
+            .expect("the start")
+            .data;
+        System {
+            molecule: Molecule::new(atoms, 0, 1),
+            basis: case["basis"].as_str().expect("a basis").to_owned(),
+            c,
+            n_core: size("ncore"),
+            n_act: size("ncas"),
+            electrons: (nelec[0], nelec[1]),
+        }
+    }
+
+    /// `scf.json`'s row `row` with the frontier space of `n_act`
+    /// orbitals and `nelecas` electrons: the core the lowest.
+    pub fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> System {
+        let r = &json("scf.json")["rows"][row];
+        let int = |key: &str| r[key].as_i64().expect("an integer");
+        let path = data().join(r["xyz"].as_str().expect("a geometry"));
+        let molecule =
+            fb_io::xyz::read_xyz(&path, int("charge") as i32, int("multiplicity") as i32).unwrap();
+        let n = int("nao") as usize;
+        let mut c = vec![0.0; n * n];
+        let file = data().join(r["c"].as_str().expect("a file"));
+        fb_io::npy::read_npy_into(&file, &[n, n], &mut c).unwrap_or_else(|e| {
+            panic!("{row}: {e}; write it again with mcscf/gpu/tests/data/scf_reference.py")
+        });
+        let (na, nb) = (int("n_alpha") as usize, int("n_beta") as usize);
+        let n_core = (na + nb - nelecas) / 2;
+        System {
+            molecule,
+            basis: r["basis"].as_str().expect("a basis").to_owned(),
+            c,
+            n_core,
+            n_act,
+            electrons: (na - n_core, nb - n_core),
+        }
+    }
+}
+
+/// The reference the classes are over.
+pub enum Reference {
+    /// `[casci]`'s one root at the start's orbitals.
+    Casci,
+    /// `[casscf]`'s state average of `roots` roots at `weights`, or at
+    /// `dynamic_weights_beta` where `beta` is given (`weights` then empty).
+    Casscf {
+        roots: usize,
+        weights: Vec<f64>,
+        beta: Option<f64>,
+    },
+}
+
+/// One `[nevpt2]` over the reference: PC's walks or SC's, its lowest
+/// `frozen` core orbitals frozen.
+#[derive(Clone, Copy)]
+pub struct Variant {
+    pub pc: bool,
+    pub frozen: usize,
+}
+
+/// What a run asks: the system, its reference, the variants, and whether
+/// each is QD-NEVPT2.
+pub struct Ask {
+    pub system: System,
+    pub reference: Reference,
+    pub variants: Vec<Variant>,
+    pub qd: bool,
+}
+
+/// One variant's answer, root r's class k at `8 r + k`.
+#[derive(Clone, Default)]
+pub struct Got {
+    pub correlation: Vec<f64>,
+    pub classes: Vec<f64>,
+    pub norms: Vec<f64>,
+    pub dropped: Vec<u64>,
+    /// QD's eigenvalues and eigenvectors (column k at `k n`).
+    pub qd: Option<(Vec<f64>, Vec<f64>)>,
+}
+
+/// The reference's roots and weights, and each variant's answer.
+#[derive(Clone)]
+pub struct Answer {
+    pub energies: Vec<f64>,
+    pub weights: Vec<f64>,
+    pub got: Vec<Got>,
+}
+
+impl Ask {
+    fn roots(&self) -> usize {
+        match &self.reference {
+            Reference::Casci => 1,
+            Reference::Casscf { roots, .. } => *roots,
+        }
+    }
+}
+
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `T + V`, square.
+    h: Vec<f64>,
+    e_nuc: f64,
+    ask: Ask,
+    roots: usize,
+    alpha: StringSet,
+    beta: StringSet,
+    /// syevd's work at every order to `order`.
+    lwork: usize,
+    order: usize,
+}
+
+impl Shared {
+    fn lwork(&self, order: usize) -> Result<usize> {
+        match order <= self.order {
+            true => Ok(self.lwork),
+            false => Err(Error::config(format!("no syevd at order {order}"))),
+        }
+    }
+
+    fn dim(&self) -> usize {
+        self.alpha.count() * self.beta.count()
+    }
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    nevpt2: Slot<Out>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (1e-12, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+    fn load(
+        _: &mut Eri,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Eri,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The reference's tenants.
+enum Body {
+    Casscf(Box<solve::Spans>),
+    Casci(Box<casci::Spans>),
+}
+
+/// The step's buffers, its layouts and its answer.
+struct Out {
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    vectors: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    strings: Option<PinnedBuf<u64>>,
+    tables: Option<Tables>,
+    body: Option<Body>,
+    variants: Vec<Option<state::Spans>>,
+    answer: Option<Answer>,
+}
+
+#[derive(Clone, Copy)]
+struct Nevpt2S;
+
+impl Step<Run> for Nevpt2S {
+    const NAME: &'static str = "nevpt2";
+    type Output = Out;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Out> {
+        &bus.nevpt2
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (d, y) = (&s.dims, &s.ask.system);
+        let (n, nc, a) = (d.n_ao, y.n_core, y.n_act);
+        let mut calls = vec![
+            EriManager::active_space_least(d, (n, a), RING),
+            EriManager::jk_least(d, (Some(nc + a), 1), (2, RING)),
+        ];
+        for v in &s.ask.variants {
+            let counts = Counts {
+                aux: d.n_aux,
+                core: nc - v.frozen,
+                act: a,
+                virt: n - nc - a,
+            };
+            calls.push(mo_blocks_least(d, &counts));
+        }
+        let least = (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriS, least.0, least.1);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
+        let y = &s.ask.system;
+        let (n, nc, a, roots) = (s.dims.n_ao, y.n_core, y.n_act, s.roots);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let tables = Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (n, a))?;
+        let sigma: &SigmaSpans = &tables.sigmas.0;
+        let sets = (sigma, &s.alpha, &s.beta);
+        let body = match s.ask.reference {
+            Reference::Casscf { .. } => Body::Casscf(Box::new(solve::Spans::new(
+                &mut device,
+                &mut pinned,
+                &s.dims,
+                sets,
+                (n, nc, a),
+                roots,
+                |o| s.lwork(o),
+            )?)),
+            Reference::Casci => Body::Casci(Box::new(casci::Spans::new(
+                &mut device,
+                &mut pinned,
+                &s.dims,
+                sets,
+                (n, nc, a),
+                roots,
+                |o| s.lwork(o),
+            )?)),
+        };
+        let dim = sigma.dim(CiLayout::Full);
+        let mut variants = Vec::new();
+        for v in &s.ask.variants {
+            let spans = state::Spans::new(
+                &mut device,
+                &mut pinned,
+                &s.dims,
+                (v.frozen, nc, a),
+                (dim, roots),
+                v.pc,
+                |o| s.lwork(o),
+            )?;
+            variants.push(Some(match s.ask.qd {
+                true => spans.quasi_degenerate(&mut device, &mut pinned, |o| s.lwork(o))?,
+                false => spans,
+            }));
+        }
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        Ok(Out {
+            c: budget.device(0, n * n),
+            h: budget.device(0, n * n),
+            vectors: budget.device(0, dim * roots),
+            staging: Some(budget.pinned(0, n * n)),
+            strings: Some(budget.pinned(0, strings)),
+            tables: Some(tables),
+            body: Some(body),
+            variants,
+            answer: None,
+        })
+    }
+
+    fn compute(
+        out: &mut Out,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let y = &s.ask.system;
+        let (n, a, roots, dim) = (s.dims.n_ao, y.n_act, s.roots, s.dim());
+        let manager = &view.read(EriS).manager;
+        let sets = (&s.alpha, &s.beta);
+        let mut t = (out.tables.take().expect("laid out once")).carve(lease, sets);
+        let mut strings = out.strings.take().expect("the staging is home");
+        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings = Some(strings);
+        let mut staging = out.staging.take().expect("the staging is home");
+        for (host, device) in [(&s.h, &mut out.h), (&y.c, &mut out.c)] {
+            staging.copy_from_slice(host);
+            staging = (held.gpu(0).stream())
+                .upload(&mut part_mut(device, 0, n * n), staging)?
+                .sync()?;
+        }
+        out.staging = Some(staging);
+
+        let (energies, weights) = match out.body.take().expect("laid out once") {
+            Body::Casscf(spans) => {
+                let Reference::Casscf { weights, beta, .. } = &s.ask.reference else {
+                    unreachable!("a CASSCF's tenants for a CASSCF")
+                };
+                let options = solve::Options {
+                    conv_tol: CONV_TOL,
+                    conv_tol_grad: CONV_TOL_GRAD,
+                    max_cycle: MAX_CYCLE,
+                    dynamic_weights: beta.map(DynamicWeights::new).transpose()?,
+                };
+                let mut tenants = spans.carve(lease);
+                let solution = tenants.solve(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (part(&out.h, 0, n * n), s.e_nuc),
+                    (&mut t.sigma, &mut t.response),
+                    (&t.sets.0, &t.sets.1),
+                    (weights, &options),
+                    None,
+                    (&mut out.c, &mut out.vectors),
+                )?;
+                let mut orbital_energies = vec![0.0; n];
+                tenants.canonicalize(held, &mut out.c, &mut orbital_energies)?;
+                (solution.roots.energies, solution.weights)
+            }
+            Body::Casci(spans) => {
+                let mut tenants = spans.carve(lease);
+                let (mut rdm1, mut occupations) = (vec![0.0; roots * a * a], vec![0.0; roots * a]);
+                let (_, solved) = tenants.solve(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (part(&out.h, 0, n * n), part(&out.c, 0, n * n), s.e_nuc),
+                    &mut t.sigma,
+                    (&t.sets.0, &t.sets.1),
+                    (&mut rdm1, &mut occupations),
+                )?;
+                (held.gpu(0).stream()).copy_device(&mut out.vectors, &tenants.vectors())?;
+                (solved.energies, vec![1.0])
+            }
+        };
+
+        let mut got = Vec::new();
+        for spans in &mut out.variants {
+            let tenants = spans.take().expect("laid out once").carve(lease);
+            let reference = state::Reference {
+                manager,
+                dims: &s.dims,
+                basis: &s.basis,
+                h: part(&out.h, 0, n * n),
+                c: part(&out.c, 0, n * n),
+                vectors: part(&out.vectors, 0, dim * roots),
+                e_nuc: s.e_nuc,
+            };
+            let mut g = Got {
+                correlation: vec![0.0; roots],
+                classes: vec![0.0; 8 * roots],
+                norms: vec![0.0; 8 * roots],
+                dropped: vec![0; 8 * roots],
+                qd: None,
+            };
+            let mut results = Results {
+                correlation: &mut g.correlation,
+                classes: &mut g.classes,
+                norms: &mut g.norms,
+                dropped: &mut g.dropped,
+            };
+            let sets = (&t.sets.0, &t.sets.1);
+            if s.ask.qd {
+                let (mut heff, mut values, mut vectors) = (
+                    vec![0.0; roots * roots],
+                    vec![0.0; roots],
+                    vec![0.0; roots * roots],
+                );
+                tenants.quasi_degenerate(
+                    &reference,
+                    held,
+                    sets,
+                    (&weights, &energies),
+                    &mut results,
+                    &mut QdResults {
+                        heff: &mut heff,
+                        eigenvalues: &mut values,
+                        eigenvectors: &mut vectors,
+                    },
+                )?;
+                g.qd = Some((values, vectors));
+            } else {
+                tenants.roots(&reference, held, sets, &mut results)?;
+            }
+            got.push(g);
+        }
+        out.answer = Some(Answer {
+            energies,
+            weights,
+            got,
+        });
+        Ok(())
+    }
+    fn load(
+        _: &mut Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// `ask`'s plan on gpu0, budgeted and run: the reference's roots and
+/// weights and each variant's answer.
+pub fn run(ask: Ask) -> Answer {
+    fb_core_gpu::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
+    let y = &ask.system;
+    let place =
+        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&y.molecule).unwrap();
+    let basis = place(fb_io::basis::resolve_basis(&y.basis).unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    assert_eq!(n * n, y.c.len(), "C is n_ao × n_ao");
+    let full = |m: usize, packed: &[f64]| {
+        let mut out = vec![0.0; m * m];
+        for p in 0..m {
+            for r in 0..=p {
+                let v = packed[p * (p + 1) / 2 + r];
+                out[p + m * r] = v;
+                out[r + m * p] = v;
+            }
+        }
+        out
+    };
+    let metric = full(q, &fb_integrals_host::df_metric::metric(&aux));
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&y.molecule);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    let packed: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    let h = full(n, &packed);
+    let e_nuc = nuclear_repulsion_energy(&y.molecule);
+    let alpha = StringSet::new(y.n_act, y.electrons.0).unwrap();
+    let beta = StringSet::new(y.n_act, y.electrons.1).unwrap();
+    let a = y.n_act;
+    let order = (alpha.count() * beta.count())
+        .max(a.pow(3))
+        .max(2 * a * a)
+        .max(n);
+    let lwork = {
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().unwrap();
+        syevd_lwork(1..=order, |k| gpu.syevd_lwork(k)).unwrap()
+    };
+    let roots = ask.roots();
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            h,
+            e_nuc,
+            ask,
+            roots,
+            alpha,
+            beta,
+            lwork,
+            order,
+        },
+        eri: Slot::new(),
+        nevpt2: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Nevpt2S);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let answer = plan.output(Nevpt2S).answer.clone();
+    answer.expect("the run's answer")
+}
