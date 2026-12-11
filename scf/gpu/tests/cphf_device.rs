@@ -20,6 +20,27 @@
 //!   columns, and U against PySCF's U at its own converged orbitals
 //!   (`hessian_response_<m>_u.npy`), element by element, each orbital's
 //!   sign aligned to PySCF's (`hessian_response_<m>_c.npy`).
+//! - **The response part's four phases** (`fb_scf::hessian_response`, the
+//!   functions `fb-steps`' `hessian_response` calls), on the same two
+//!   molecules at the committed orbitals: a probe step lays out
+//!   `ResponseSpans`, carves it and runs `stacks` (S^x, T^x and V^x built
+//!   a batch at a time over the point charges), `moments`, `solve` and
+//!   `products`, the MO store and the triangle from the manager where its
+//!   products take them. H_resp against PySCF's
+//!   (`hessian_response_<m>_response.npy`) within 1e-7 hartree/bohr² and
+//!   its asymmetry within 1e-13 of its largest element; one atom a batch
+//!   and the fitted passes against the plain run within 1e-10 of max |H|,
+//!   the fitted passes one J/K pass for G(D_S^x), one a sweep and one for
+//!   the true residuals; fp32 early sweeps on each product, U and H_resp
+//!   at PySCF's bars and each true residual within ten times the
+//!   tolerance; and the whole stacks with the oxygen's 1s frozen, their
+//!   `(p, o)` blocks against S_po and F_po, G(D^x)'s symmetry, the
+//!   first-order Brillouin condition and U's frozen-active block. The bars
+//!   are fb-steps' `hessian_response_device`'s, unchanged (#3671): H_resp's
+//!   the two CPHF tolerances through B over the orbital gap, and the SCF's
+//!   commutator through the derivative integrals; a batch width or a
+//!   product moves only the solver's path, which stops within the
+//!   tolerance; the stacks' blocks are the same sums one gemm further.
 //!
 //! **The bars, by analysis, one run.** For the vector of norm 1, the
 //! true residual `‖M x − b‖` is
@@ -54,6 +75,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{
@@ -65,7 +87,10 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
-use fb_scf::{Cphf, OrbitalHessian};
+use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
+use fb_integrals_host::pool::HostPool;
+use fb_scf::hessian_response::{DIPOLE, FirstDerivatives, ResponseHeap, ResponseSpans, columns};
+use fb_scf::{Cphf, OrbitalHessian, Product};
 
 /// The absolute tolerance on the column's residual norm.
 const TOL: f64 = 1e-10;
@@ -99,6 +124,44 @@ struct Shared {
     /// The host's core Hamiltonian and overlap, `n × n` column-major.
     h: Vec<f64>,
     s: Vec<f64>,
+    /// The molecule, M¹'s store (`metric_first_into`) and the host pool
+    /// the response part's host integrals run on.
+    molecule: Molecule,
+    metric_first: Vec<f64>,
+    pool: HostPool,
+    /// The response part's run, where the case has one.
+    response: Option<Setup>,
+}
+
+/// Where each CPHF product of the response part comes from, as
+/// `[scf.response]`'s keys pick it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Products {
+    /// One J/K pass a sweep (`mo_store_product = false`).
+    Fitted,
+    /// The MO store's blocks (`mo_store_product`, the default).
+    Store,
+    /// The explicit orbital Hessian's triangle (`explicit_orbital_hessian`).
+    Triangle,
+}
+
+/// A response part's run: the atoms a batch, the products, `[eri]
+/// fp32_copy`, and the frozen orbitals of the whole stacks, `None` where
+/// none are kept.
+#[derive(Clone, Copy)]
+struct Setup {
+    atoms: usize,
+    products: Products,
+    fp32: bool,
+    stacks: Option<usize>,
+}
+
+impl Setup {
+    /// Whether a batch makes fitted J/K passes: the fitted products, or
+    /// the whole stacks' G(D^x).
+    fn fitted(&self) -> bool {
+        self.products == Products::Fitted || self.stacks.is_some()
+    }
 }
 
 struct Run {
@@ -107,6 +170,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<Solved>,
+    responder: Slot<Responded>,
 }
 
 impl Bus for Run {
@@ -156,13 +220,14 @@ impl Step<Run> for EriS {
         let q = s.dims.n_aux;
         // `[eri]` as the run that wrote the orbitals had it: its Schwarz
         // screen, a ring of two.
+        let fp32 = s.response.is_some_and(|r| r.fp32);
         let manager = EriManager::new(
             &s.dims,
             1,
-            2,
+            RING,
             None,
-            (s.schwarz, false, false),
-            (0, 0),
+            (s.schwarz, fp32, false),
+            least(s),
             budget,
         );
         lock_eri_and_every_gpu(budget);
@@ -216,6 +281,35 @@ impl Step<Run> for EriS {
     ) -> Status {
         Ok(())
     }
+}
+
+/// The ring of the manager's passes, `[eri] ring`'s default.
+const RING: usize = 2;
+
+/// The `(device, pinned)` least of the ERI buffer the case's calls take,
+/// as `hessian_response` and `mo_store` demand it of the `eri` step: the
+/// derivative J/K run of a batch, its pass of response densities where it
+/// makes fitted passes, the MO store and its products, and the triangle.
+fn least(s: &Shared) -> (usize, usize) {
+    let Some(r) = s.response else {
+        return (0, 0);
+    };
+    let (o, v) = (s.nocc, s.dims.n_ao - s.nocc);
+    let mut calls = vec![EriManager::jk_derivative_least(&s.dims, &s.aux, o, r.atoms)];
+    if r.fitted() {
+        let k = 3 * r.atoms + columns(1);
+        calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (k, RING)));
+    }
+    if r.products != Products::Fitted {
+        calls.push(EriManager::mo_store_least(&s.dims, (o, v)));
+        calls.push(EriManager::mo_product_least((o, v)));
+    }
+    if r.products == Products::Triangle {
+        calls.push(EriManager::orbital_hessian_least((o, v), RING));
+    }
+    calls
+        .into_iter()
+        .fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)))
 }
 
 /// The probe's buffers and what the solve left.
@@ -441,7 +535,7 @@ struct Case {
 
 /// The bus over the case in cc-pVDZ / cc-pVDZ-JKFIT on GPU 0, with the
 /// committed orbitals.
-fn bus(case: &Case) -> Arc<Run> {
+fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
     let m = fb_io::xyz::read_xyz(&data(&case.xyz), 0, 1).unwrap();
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
@@ -464,6 +558,8 @@ fn bus(case: &Case) -> Arc<Run> {
     let c = read(&format!("{}_c.npy", case.stem), &[n, n], REGENERATE);
     let eps = read(&format!("{}_epsilon.npy", case.stem), &[n], REGENERATE);
     let (b, k) = (case.b)(n, m.atoms().len());
+    let mut metric_first = vec![0.0; metric_first_len(&aux)];
+    metric_first_into(&aux, &mut metric_first);
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, vec![0], false),
@@ -481,9 +577,14 @@ fn bus(case: &Case) -> Arc<Run> {
             k,
             h,
             s,
+            molecule: m,
+            metric_first,
+            pool: HostPool::new(4).unwrap(),
+            response,
         },
         eri: Slot::new(),
         probe: Slot::new(),
+        responder: Slot::new(),
     })
 }
 
@@ -536,7 +637,7 @@ fn solved(case: &Case, what: &str) -> fb_core_gpu::flow::Plan<Run> {
     let _card = fb_core_gpu::device::hold_the_card();
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
-    let plan = dag.build(bus(case)).unwrap();
+    let plan = dag.build(bus(case, None)).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
     plan.execute(&executor).expect("the probe's solve runs");
@@ -624,4 +725,550 @@ fn waters_cphf_solutions_match_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_cphf_solutions_match_pyscf() {
     against_pyscf("h2co", 8);
+}
+
+/// What the response part's probe left on the host: the heap's stacks
+/// (`ResponseHeap`'s), H_resp, and the solve's record.
+struct Responded {
+    c: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    weights: Vec<f64>,
+    s_po: Vec<f64>,
+    f_po: Vec<f64>,
+    g_po: Vec<f64>,
+    b: Vec<f64>,
+    u: Vec<f64>,
+    stationary: Vec<f64>,
+    residuals: Vec<f64>,
+    moment_response: Vec<f64>,
+    polarizability: [f64; DIPOLE * DIPOLE],
+    whole: [Vec<f64>; 3],
+    frozen_active: Vec<f64>,
+    field: [Vec<f64>; 3],
+    first_order: [Vec<f64>; 2],
+    /// The MO store's blocks, its chunk and the triangle, where the
+    /// products take them.
+    mo: [Vec<f64>; 4],
+    triangle: Vec<f64>,
+    response: Vec<f64>,
+    sweeps: usize,
+    fp32_sweeps: usize,
+    passes: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Responder;
+
+/// The response part's layout at the case's setup.
+fn spans(s: &Shared, r: &Setup) -> ResponseSpans {
+    let n_atom = s.molecule.atoms().len();
+    ResponseSpans::new(&s.dims, (n_atom, s.nocc), (r.atoms, 1), r.fitted())
+}
+
+impl Step<Run> for Responder {
+    const NAME: &'static str = "hessian_response probe";
+    type Output = Responded;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Responded> {
+        &bus.responder
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Responded> {
+        let r = s.response.expect("a response case");
+        let (n, o) = (s.dims.n_ao, s.nocc);
+        let (vo, x, m) = ((n - o) * o, 3 * s.molecule.atoms().len(), columns(1));
+        let layout = spans(s, &r);
+        budget.scratch(0, Kind::Device, layout.device_bytes());
+        budget.scratch(0, Kind::Pinned, layout.pinned_bytes());
+        lock_eri_and_every_gpu(budget);
+        let (whole, nf) = r.stacks.map_or((0, 0), |nf| (n * n * x, nf));
+        let mo = if r.products == Products::Fitted {
+            [0; 4]
+        } else {
+            EriManager::mo_store_lens(s.dims.n_aux, (o, n - o)).unwrap()
+        };
+        let triangle = if r.products == Products::Triangle {
+            vo * (vo + 1) / 2
+        } else {
+            0
+        };
+        let k = 3 * r.atoms + m;
+        Ok(Responded {
+            c: budget.device(0, n * n),
+            staging: Some(budget.pinned(0, n * n)),
+            weights: vec![0.0; 2 * k * k],
+            s_po: vec![f64::NAN; n * o * x],
+            f_po: vec![f64::NAN; n * o * x],
+            g_po: vec![f64::NAN; n * o * x],
+            b: vec![f64::NAN; vo * x],
+            u: vec![f64::NAN; vo * x],
+            stationary: vec![f64::NAN; vo * x],
+            residuals: vec![f64::NAN; x + m],
+            moment_response: vec![f64::NAN; m * x],
+            polarizability: [f64::NAN; DIPOLE * DIPOLE],
+            whole: std::array::from_fn(|_| vec![f64::NAN; whole]),
+            frozen_active: vec![f64::NAN; nf * o.saturating_sub(nf) * x],
+            field: std::array::from_fn(|_| vec![f64::NAN; whole.min(n * n * DIPOLE)]),
+            first_order: [Vec::new(), Vec::new()],
+            mo: mo.map(|len| vec![f64::NAN; len]),
+            triangle: vec![f64::NAN; triangle],
+            response: vec![f64::NAN; x * x],
+            sweeps: 0,
+            fp32_sweeps: 0,
+            passes: 0,
+        })
+    }
+
+    fn compute(
+        out: &mut Responded,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = s.response.expect("a response case");
+        let (n, o) = (s.dims.n_ao, s.nocc);
+        let n_atom = s.molecule.atoms().len();
+        let manager = &view.read(EriS).manager;
+        let side = streams
+            .gpus()
+            .iter()
+            .find(|g| g.gpu() == 0)
+            .and_then(|g| g.streams().first())
+            .expect("the probe's stream on gpu0");
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.c);
+        staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
+        out.staging = Some(staging);
+        let c = part(&out.c, 0, n * n);
+        OrbitalHessian::weights(&mut out.weights, 3 * r.atoms + columns(1));
+        let mut t = spans(s, &r).carve(
+            scratch,
+            held.gpu(0),
+            &s.eps,
+            (&s.aux, &s.metric_first, &s.pool),
+        )?;
+        let [s_whole, f_whole, g_whole] = &mut out.whole;
+        let [s_first, f_first] = &mut out.first_order;
+        t.stacks(
+            held,
+            side,
+            (manager, &s.dims, scratch),
+            (&s.basis, &s.aux, &s.pool),
+            FirstDerivatives::Built(&s.molecule),
+            (c, n_atom),
+            (&mut out.s_po, &mut out.f_po),
+            [
+                [&mut *s_whole, &mut *f_whole],
+                [&mut *s_first, &mut *f_first],
+            ],
+            |_| {},
+        )?;
+        t.moments(
+            held,
+            side,
+            (&s.basis, &s.pool),
+            (c, [0.0; 3]),
+            &mut out.field[1],
+        )?;
+        let [oo, vo, vv, chunk] = &mut out.mo;
+        if r.products != Products::Fitted {
+            manager.mo_store(
+                (&s.dims, &s.basis),
+                held,
+                (c, o, n - o),
+                chunk,
+                (oo, vo, vv),
+            )?;
+        }
+        if r.products == Products::Triangle {
+            manager.orbital_hessian(&s.dims, held, (o, n - o), (oo, vo, vv), &mut out.triangle)?;
+        }
+        let product = match r.products {
+            Products::Fitted => Product::Fitted,
+            Products::Store => Product::MoStore((oo, vo, vv)),
+            Products::Triangle => Product::Triangle(&out.triangle),
+        };
+        let blocks = (r.products != Products::Fitted).then_some((&oo[..], &vo[..]));
+        let passes = manager.passes();
+        let heap = ResponseHeap {
+            s_po: &out.s_po,
+            f_po: &out.f_po,
+            g_po: &mut out.g_po,
+            b: &mut out.b,
+            u: &mut out.u,
+            stationary: &mut out.stationary,
+            residuals: &mut out.residuals,
+            moment_response: &mut out.moment_response,
+            polarizability: &mut out.polarizability,
+            whole: [s_whole, f_whole, g_whole].map(|w| &mut w[..]),
+            frozen_active: &mut out.frozen_active,
+            field: out.field.each_mut().map(|f| &mut f[..]),
+            first_order: [s_first, f_first].map(|f| &mut f[..]),
+        };
+        (out.sweeps, out.fp32_sweeps) = t.solve(
+            held,
+            side,
+            (manager, &s.dims, &s.basis),
+            product,
+            blocks,
+            (c, &s.eps, &out.weights),
+            (n_atom, r.stacks.unwrap_or(0)),
+            (Self::NAME, (TOL, MAX_ITERATIONS, r.fp32)),
+            heap,
+            |_, _, _| {},
+        )?;
+        out.passes = manager.passes() - passes;
+        t.products(
+            held,
+            side,
+            n_atom,
+            (&out.s_po, &out.f_po, &out.g_po),
+            (&out.u, &out.stationary),
+            &mut out.response,
+        )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// H_resp against PySCF's, hartree/bohr².
+const H_BAR: f64 = 1e-7;
+/// H_resp's asymmetry, of its largest element.
+const SYMMETRY_BAR: f64 = 1e-13;
+/// Another batch width or another product against the plain run, of max
+/// |H|.
+const BATCH_BAR: f64 = 1e-10;
+/// The first-order Brillouin condition's norm a coordinate, and a true
+/// residual under fp32 early sweeps: ten times [`TOL`], the tolerance the
+/// CPHF stops at.
+const BRILLOUIN_BAR: f64 = 1e-9;
+
+/// The skew molecule `m` (`h2o`, `h2co`) of `nocc` occupied orbitals at
+/// the committed orbitals: the response part's four phases at `setup`,
+/// built, budgeted and run, the orbitals held to the tree first.
+fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run> {
+    fb_recipes::check_library().unwrap();
+    let _card = fb_core_gpu::device::hold_the_card();
+    let case = Case {
+        xyz: format!("tests/data/{m}_skew_ccpvdz.xyz"),
+        stem: format!("{m}_skew_ccpvdz"),
+        nocc,
+        // Unscreened, as the run directory's SCF.
+        schwarz: 0.0,
+        b: Box::new(|_, _| (Vec::new(), 1)),
+    };
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Responder);
+    let plan = dag.build(bus(&case, Some(setup))).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor)
+        .expect("the response part's phases run");
+    plan
+}
+
+/// The atoms of the skew molecule `m`.
+fn atoms(m: &str) -> usize {
+    match m {
+        "h2o" => 3,
+        _ => 4,
+    }
+}
+
+/// `out`'s H_resp against PySCF's (`hessian_response_<m>_response.npy`)
+/// within [`H_BAR`], and its asymmetry within [`SYMMETRY_BAR`] of its
+/// largest element.
+fn h_against_pyscf(what: &str, m: &str, out: &Responded) {
+    let x = 3 * atoms(m);
+    let h_ref = read(
+        &format!("hessian_response_{m}_response.npy"),
+        &[x, x],
+        RESPONSE,
+    );
+    let h_err = max_abs_difference(&out.response, &h_ref);
+    let largest = max_abs(&out.response);
+    let asymmetry = (0..x)
+        .flat_map(|r| (0..x).map(move |c| (r, c)))
+        .map(|(r, c)| (out.response[r * x + c] - out.response[c * x + r]).abs())
+        .fold(0.0, f64::max);
+    println!(
+        "{what}: {} sweeps ({} fp32), {} J/K passes; |H - H_pyscf| {h_err:.1e} of max \
+         {largest:.3}, asymmetry {asymmetry:.1e}",
+        out.sweeps, out.fp32_sweeps, out.passes
+    );
+    assert!(h_err <= H_BAR, "{what}: H_resp off by {h_err:e}");
+    assert!(
+        asymmetry <= SYMMETRY_BAR * largest,
+        "{what}: asymmetry {asymmetry:e}"
+    );
+}
+
+/// `out`'s U against PySCF's within [`U_BAR`], each orbital's sign
+/// aligned to PySCF's, at the committed orbitals `c`.
+fn u_against_pyscf(what: &str, m: &str, (n, o): (usize, usize), c: &[f64], out: &Responded) {
+    let (v, x) = (n - o, 3 * atoms(m));
+    let u_ref = read(
+        &format!("hessian_response_{m}_u.npy"),
+        &[v * o, x],
+        RESPONSE,
+    );
+    let c_ref = read(&format!("hessian_response_{m}_c.npy"), &[n, n], RESPONSE);
+    let sign: Vec<f64> = (0..n)
+        .map(|p| {
+            let dot: f64 = (0..n).map(|r| c[r + n * p] * c_ref[r + n * p]).sum();
+            dot.signum()
+        })
+        .collect();
+    let mut u_err = 0.0_f64;
+    for col in 0..x {
+        for i in 0..o {
+            for a in 0..v {
+                let at = a + v * i + v * o * col;
+                let aligned = sign[o + a] * sign[i] * out.u[at];
+                u_err = u_err.max((aligned - u_ref[at]).abs());
+            }
+        }
+    }
+    println!("{what}: |U - U_pyscf| {u_err:.1e}");
+    assert!(u_err <= U_BAR, "{what}: U off by {u_err:e}");
+}
+
+/// The largest absolute element.
+fn max_abs(a: &[f64]) -> f64 {
+    a.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+}
+
+/// The largest absolute elementwise difference.
+fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
+}
+
+/// One batch of every atom, the products the MO store's.
+fn plain(m: &str) -> Setup {
+    Setup {
+        atoms: atoms(m),
+        products: Products::Store,
+        fp32: false,
+        stacks: None,
+    }
+}
+
+/// The skew formaldehyde's H_resp against PySCF's, at the committed
+/// orbitals: two heavy atoms, twelve coordinates, one batch, the MO
+/// store's products, so no J/K pass.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehydes_response_matches_pyscf() {
+    let plan = responded("h2co", 8, plain("h2co"));
+    let out = plan.output(Responder);
+    h_against_pyscf("h2co", "h2co", &out);
+    assert_eq!(out.passes, 0, "the products are the MO store's");
+}
+
+/// The skew water: H_resp against PySCF's at one batch; then one atom a
+/// batch, and the fitted passes (`[scf.response] mo_store_product =
+/// false`), each against the plain run within [`BATCH_BAR`] of max |H|:
+/// the batches and the products change only the solver's path, which
+/// stops within the tolerance, so they differ by the tolerance through B.
+/// On the fitted passes, with one batch, one J/K pass for G(D_S^x), one a
+/// sweep and one for the true residuals.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_response_matches_pyscf_and_one_atom_a_batch() {
+    let plan = responded("h2o", 5, plain("h2o"));
+    let plain_out = plan.output(Responder);
+    h_against_pyscf("h2o", "h2o", &plain_out);
+    assert_eq!(plain_out.passes, 0, "the products are the MO store's");
+    let largest = max_abs(&plain_out.response);
+    let one = responded(
+        "h2o",
+        5,
+        Setup {
+            atoms: 1,
+            ..plain("h2o")
+        },
+    );
+    let off = max_abs_difference(&one.output(Responder).response, &plain_out.response);
+    println!("h2o at one atom a batch: |H - H_plain| {off:.1e}");
+    assert!(
+        off <= BATCH_BAR * largest,
+        "one atom a batch off by {off:e}"
+    );
+    let fitted = responded(
+        "h2o",
+        5,
+        Setup {
+            products: Products::Fitted,
+            ..plain("h2o")
+        },
+    );
+    let fitted = fitted.output(Responder);
+    let off = max_abs_difference(&fitted.response, &plain_out.response);
+    println!(
+        "h2o on the fitted passes: {} sweeps, {} passes; |H - H_store| {off:.1e}",
+        fitted.sweeps, fitted.passes
+    );
+    assert_eq!(
+        fitted.passes,
+        fitted.sweeps + 2,
+        "one pass for G, one a sweep, one for the residuals"
+    );
+    assert!(
+        off <= BATCH_BAR * largest,
+        "the fitted passes off by {off:e}"
+    );
+}
+
+/// The skew water with `[eri] fp32_copy`, on the fitted passes, on the MO
+/// store's products and on the explicit orbital Hessian's: the CPHF's
+/// early sweeps' products are fp32, then the solve restarts from U with
+/// one fp64 product and finishes in fp64 (`docs/hessian.md`, "The
+/// solver"), so U and H_resp keep PySCF's bars, [`U_BAR`] and [`H_BAR`],
+/// and each column's true residual, an fp64 product's, is within
+/// [`BRILLOUIN_BAR`], ten times the tolerance. The check of
+/// `docs/rules/scf.md`'s row for the Hessian's fp32 sweeps.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
+    for products in [Products::Fitted, Products::Store, Products::Triangle] {
+        let plan = responded(
+            "h2o",
+            5,
+            Setup {
+                products,
+                fp32: true,
+                ..plain("h2o")
+            },
+        );
+        let out = plan.output(Responder);
+        let s = plan.bus().shared();
+        let what = format!("h2o with fp32 early sweeps, {products:?}");
+        let largest = max_abs(&out.residuals);
+        println!("{what}: largest true residual {largest:.1e}");
+        assert!(out.fp32_sweeps >= 1, "{what}: the first sweeps are fp32");
+        assert!(
+            largest <= BRILLOUIN_BAR,
+            "{what}: a true residual of {largest:e}"
+        );
+        u_against_pyscf(&what, "h2o", (s.dims.n_ao, s.nocc), &s.c, &out);
+        h_against_pyscf(&what, "h2o", &out);
+    }
+}
+
+/// The skew water keeping the whole stacks, as the DF-MP2 Hessian's
+/// request does, its oxygen's 1s frozen: S^x's and F^(x)'s `(p, o)`
+/// blocks against the `C_o` stacks S_po and F_po within `n_ao ε` of the
+/// stack's largest element, the same sums carried one gemm further;
+/// G(D^x) symmetric at that bar, the MO block of a symmetric AO matrix.
+/// The first-order Brillouin condition on every coordinate, `‖F^(x)_ai +
+/// G(D^x)_ai − ε_i S^x_ai + (ε_a − ε_i) U^x_ai‖ ≤ 1e-9`: it is minus the
+/// CPHF's true residual, which the solve stops at [`TOL`] up to the
+/// recurrence's drift, so the bar is ten times it. U's frozen-active
+/// block against the formula of `docs/mp2_hessian.md`, "The first-order
+/// response", from the stacks, within `n_ao ε` of its largest element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
+    let nf = 1;
+    let plan = responded(
+        "h2o",
+        5,
+        Setup {
+            stacks: Some(nf),
+            ..plain("h2o")
+        },
+    );
+    let out = plan.output(Responder);
+    let sh = plan.bus().shared();
+    let (n, o, x) = (sh.dims.n_ao, sh.nocc, 3 * atoms("h2o"));
+    let (v, n2, eps) = (n - o, n * n, &sh.eps);
+    let [s, f, g] = &out.whole;
+    let bar = |stack: &[f64]| n as f64 * f64::EPSILON * max_abs(stack);
+
+    // The (p, o) blocks against the C_o stacks.
+    for (what, whole, po) in [("S^x", s, &out.s_po), ("F^(x)", f, &out.f_po)] {
+        let off = (0..x)
+            .flat_map(|c| (0..n * o).map(move |e| (c, e)))
+            .map(|(c, e)| (whole[c * n2 + e] - po[c * n * o + e]).abs())
+            .fold(0.0, f64::max);
+        println!(
+            "{what}: (p, o) block off the C_o stack by {off:.1e} (bar {:.1e})",
+            bar(whole)
+        );
+        assert!(off <= bar(whole), "{what}'s (p, o) block off by {off:e}");
+    }
+    let asymmetry = (0..x)
+        .flat_map(|c| (0..n).flat_map(move |p| (0..n).map(move |q| (c, p, q))))
+        .map(|(c, p, q)| (g[c * n2 + p + n * q] - g[c * n2 + q + n * p]).abs())
+        .fold(0.0, f64::max);
+    println!("G(D^x): asymmetry {asymmetry:.1e} (bar {:.1e})", bar(g));
+    assert!(asymmetry <= bar(g), "G(D^x) asymmetric by {asymmetry:e}");
+
+    // F̃^x's virtual-occupied block, F_ai + G_ai − ε_i S_ai + (ε_a − ε_i) U_ai.
+    let mut worst = 0.0_f64;
+    for c in 0..x {
+        let norm = (0..o)
+            .flat_map(|i| (0..v).map(move |a| (i, a)))
+            .map(|(i, a)| {
+                let at = c * n2 + (o + a) + n * i;
+                let b = f[at] + g[at] - eps[i] * s[at]
+                    + (eps[o + a] - eps[i]) * out.u[a + v * i + v * o * c];
+                b * b
+            })
+            .sum::<f64>()
+            .sqrt();
+        worst = worst.max(norm);
+    }
+    println!(
+        "the first-order Brillouin condition: largest norm {worst:.1e} (bar {BRILLOUIN_BAR:e})"
+    );
+    assert!(worst <= BRILLOUIN_BAR, "Brillouin off by {worst:e}");
+
+    // U's frozen-active block against its formula.
+    let found = &out.frozen_active;
+    assert_eq!(found.len(), nf * (o - nf) * x);
+    let mut want = vec![0.0; found.len()];
+    for c in 0..x {
+        for j in nf..o {
+            for k in 0..nf {
+                let at = c * n2 + k + n * j;
+                want[k + nf * (j - nf) + nf * (o - nf) * c] =
+                    (f[at] + g[at] - eps[j] * s[at]) / (eps[j] - eps[k]);
+            }
+        }
+    }
+    let off = max_abs_difference(found, &want);
+    let largest = max_abs(&want);
+    println!("U's frozen-active block: off by {off:.1e} of max {largest:.2e}");
+    assert!(
+        off <= n as f64 * f64::EPSILON * largest,
+        "the frozen-active block off by {off:e}"
+    );
 }

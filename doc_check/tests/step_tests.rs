@@ -94,8 +94,10 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "hessian_response_device",
-        "its number is fb-steps' own body's (`steps/src/steps/hessian_response.rs`); moving \
-         the body to its crate is the fix (#3642)",
+        "its second chain run's subject is the step's host cap, `hessian_shell` holding M¹ \
+         alone past `[hessian_shell] one_electron_bytes` and the step building S^x, T^x and V^x \
+         (a budget facility, docs/step.tmp.md, \"What the steps crate tests\"); the response \
+         part's numbers are fb-scf's (#3671)",
     ),
     (
         "examples",
