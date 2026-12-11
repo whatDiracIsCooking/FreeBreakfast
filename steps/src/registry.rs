@@ -492,7 +492,7 @@ mod tests {
     /// `impl Entry` beside its `impl Step`, read off the sources (a
     /// test-only probe, indented, aside): [`plan`](crate::plan) adds only
     /// an `Entry`, so a step type that is in none of them reaches no plan
-    /// (`docs/rules.md`, "The step contract", the registry's row). No two
+    /// (`docs/rules/steps.md`, "The step contract", the registry's row). No two
     /// rows share a name or a table but the two multipoles types, the
     /// listed exception, which read different steps.
     #[test]
@@ -550,7 +550,7 @@ mod tests {
     /// it into its `Options`: the empty table at the defaults, and `load`
     /// and `write` read back through the row, the step's own accessor
     /// ([`Shared::options`](crate::bus::Shared)) and [`Config`]'s; another key
-    /// is refused at its line, naming the key (`docs/rules.md`, "The step
+    /// is refused at its line, naming the key (`docs/rules/steps.md`, "The step
     /// contract", the tables' row).
     #[test]
     fn every_rows_table_parses_to_its_options() {
@@ -634,7 +634,7 @@ mod tests {
     }
 
     /// A dotted table is a key of its head's table, lifted out of it
-    /// before the head is parsed (`docs/rules.md`, "The step contract",
+    /// before the head is parsed (`docs/rules/steps.md`, "The step contract",
     /// the dotted tables' row): every dotted `TABLE` is one dot deep under
     /// a table the registry parses; `[scf.stability]` beside a key of
     /// `[scf]` parses both, alone it makes `[scf]` at its defaults at its
@@ -728,7 +728,7 @@ mod tests {
 
     /// Each name a step's [`Entry::requests`](super::Entry::requests)
     /// returns is an optional read of the step, every row asked under
-    /// every example's setup (`docs/rules.md`, "The step contract", the
+    /// every example's setup (`docs/rules/steps.md`, "The step contract", the
     /// optional read's row); `hessian_response` asks for the MO store
     /// under the Hessian's.
     #[test]

@@ -475,7 +475,7 @@ mod tests {
         lo
     }
 
-    /// The check of `docs/rules.md`'s row of `[scf.response] mo_store_product`:
+    /// The check of `docs/rules/scf.md`'s row of `[scf.response] mo_store_product`:
     /// at the key's default, a host cap a MiB under the least that holds
     /// benzene's Hessian with the store is refused at planning time,
     /// `Allocation`, the message naming the key, the store's bytes with its
@@ -523,7 +523,7 @@ mod tests {
         );
     }
 
-    /// The check of `docs/rules.md`'s optional-read row, the plan's part:
+    /// The check of `docs/rules/steps.md`'s optional-read row, the plan's part:
     /// water's gradient plans no `mo_store`, its `df_gradient` reading
     /// `eri` and `scf` alone, nor its Hessian with `[scf.response]
     /// mo_store_product = false` and `explicit_orbital_hessian = false`; the

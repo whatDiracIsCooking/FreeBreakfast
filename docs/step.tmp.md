@@ -18,7 +18,7 @@ every feature answers; [`programming_model.md`](programming_model.md),
 [`step_files.md`](step_files.md) for what each step writes and the rules
 of a load; and [`testing.md`](testing.md), "The steps' tests", for the
 facilities the steps' tests use. Each rule this page states has a row in
-[`rules.md`](rules.md), "The step contract", with its check, or marked
+[`rules/steps.md`](rules/steps.md), "The step contract", with its check, or marked
 unenforced naming the milestone that builds the rule's feature
 ([`rules.md`](rules.md), "Enforced at birth").
 
@@ -1093,8 +1093,9 @@ Each item names where its answer is recorded.
     ([`testing.md`](testing.md), "The steps' tests").
 14. **Document it:** the step's and the `Output`'s doc comments, an
     example config that sets each new key, the step's row in
-    [`crates.md`](crates.md), and a row in [`rules.md`](rules.md) with
-    its check for each rule the step states
+    [`crates/steps.md`](crates/steps.md), and a row in its area's file
+    of the register ([`rules.md`](rules.md), "The areas") with its check
+    for each rule the step states
     ([`documentation.md`](documentation.md), "Code: rustdoc").
 15. **Check the file is under 400 lines** without its tests, and that it
     copied no helper.

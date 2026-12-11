@@ -215,7 +215,7 @@ fn a_step_table_holds_load_and_write_alone() {
 }
 
 /// With no step table spelled, no step loads, and a step writes by its
-/// kind (`docs/rules.md`, "The step contract", the kind's row): wherever
+/// kind (`docs/rules/steps.md`, "The step contract", the kind's row): wherever
 /// it is planned when it is no intermediate, the SCF's under `[mp2]` too;
 /// an intermediate only where it is the request, with no method table.
 #[test]
@@ -255,7 +255,7 @@ fn a_spelled_write_turns_on_or_off_its_step_alone() {
 
 /// In a run with a method each new step table is read where the plan
 /// holds its step, and refused at its line where it does not, naming the
-/// step, `InvalidConfig` (`docs/rules.md`, "The step contract", the
+/// step, `InvalidConfig` (`docs/rules/steps.md`, "The step contract", the
 /// refusals' row: a table for a step the plan does not hold).
 #[test]
 fn each_step_table_is_read_where_its_step_is_planned() {
@@ -289,7 +289,7 @@ fn each_step_table_is_read_where_its_step_is_planned() {
 }
 
 /// In a run with a method a step table only tunes and plans nothing
-/// (`docs/rules.md`, "The step contract", the tuning row): every new table
+/// (`docs/rules/steps.md`, "The step contract", the tuning row): every new table
 /// a config's plan reads, spelled with `write = true`, plans the same DAG
 /// as without them, `[scf.response]` among them, and so does `[scf]`
 /// beside `[mp2]`. (With `load = true` and no `input` the plan is refused,
@@ -327,7 +327,7 @@ fn a_step_table_plans_nothing() {
     assert_eq!(planned(&format!("{hessian}{response}")), planned(&hessian));
 }
 
-/// A key lives in the table of the step that reads it (`docs/rules.md`,
+/// A key lives in the table of the step that reads it (`docs/rules/steps.md`,
 /// "The step contract", the keys' row): `[scf.response]` parses beside a
 /// key of `[scf]`, each its own; a top-level `[hessian_response]` is
 /// refused at its line, giving the dotted spelling; and each key moved
@@ -514,7 +514,7 @@ fn refusal(tables: &str) -> (ErrorKind, String) {
 }
 
 /// The four refusals of the tables (`docs/step.tmp.md`, "The four rules";
-/// `docs/rules.md`, "The step contract", the refusals' row), each
+/// `docs/rules/steps.md`, "The step contract", the refusals' row), each
 /// `InvalidConfig` at the table's line, through [`fb_steps::run`], the
 /// binary's call: a table that names no step, refused as the config is
 /// read; a table for a step the plan does not hold; a property the run's
@@ -577,7 +577,7 @@ fn each_refusal_names_its_table_at_its_line() {
     );
 }
 
-/// A run is its tables (`docs/rules.md`, "The step contract", the
+/// A run is its tables (`docs/rules/steps.md`, "The step contract", the
 /// request's row): `[scf]` is the SCF's run and `[mp2]` MP2's, whose top
 /// is the run's method; with no method table each table present is a
 /// request with its closure, `[overlap]` alone, `[guess]` alone, `[eri]`

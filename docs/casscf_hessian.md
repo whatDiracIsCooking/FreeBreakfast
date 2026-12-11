@@ -18,7 +18,7 @@ fixed, the store forms each term takes through the manager, the steps and
 what each holds, the config, the bars and the issue that builds each
 piece. Each piece's own spec is its rustdoc page ([`design.md`](design.md),
 "Where a design lives"). Each rule it states has a row in
-[`rules.md`](rules.md), "The CASSCF Hessian". It builds on
+[`rules/mcscf.md`](rules/mcscf.md), "The CASSCF Hessian". It builds on
 [`casscf_gradient.md`](casscf_gradient.md), whose functional, store,
 pairs, Z-vector and dynamic weights' correction it takes as written.
 

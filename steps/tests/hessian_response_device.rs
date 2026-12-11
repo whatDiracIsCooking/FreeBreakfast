@@ -478,7 +478,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
 /// finishes in fp64 (`docs/hessian.md`, "The solver"),
 /// so U and H_resp keep PySCF's bars, [`U_BAR`] and [`H_BAR`], and each
 /// column's true residual, an fp64 product's, is within [`BRILLOUIN_BAR`],
-/// ten times the tolerance. The check of `docs/rules.md`'s row for the
+/// ten times the tolerance. The check of `docs/rules/scf.md`'s row for the
 /// Hessian's fp32 sweeps.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

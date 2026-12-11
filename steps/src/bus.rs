@@ -1310,7 +1310,7 @@ mod tests {
 
     /// Each of the retired `calculation` key's ten values is refused by
     /// name at its line, the message naming the tables that request its
-    /// run, each a step's table (`docs/rules.md`, "The step contract", the
+    /// run, each a step's table (`docs/rules/steps.md`, "The step contract", the
     /// request's row).
     #[test]
     fn each_calculation_value_is_refused_naming_its_tables() {

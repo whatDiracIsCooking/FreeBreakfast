@@ -494,11 +494,11 @@ fn a_missing_declared_read_is_refused_when_the_dag_is_built() {
     );
 }
 
-/// The check of `docs/rules.md`'s optional-read row, the flow's part: an
+/// The check of `docs/rules/steps.md`'s optional-read row, the flow's part: an
 /// optional read is an edge where its step is planned, run after it and
 /// read; and alone it plans nothing, no edge and no refusal, the read
 /// `None`.
-/// The check of `docs/rules.md`'s demands row, the planner's part: each
+/// The check of `docs/rules/steps.md`'s demands row, the planner's part: each
 /// reader's demand on `a`, a required and an optional read, folded into
 /// `a`'s `Budget`, the largest device and the largest pinned bytes each
 /// with the reader that set it; a step no reader demands of has none.
@@ -535,7 +535,7 @@ fn the_planner_folds_each_producers_demands_into_its_budget() {
     assert_eq!(plan.demands(), [("maybe", Demand::default())]);
 }
 
-/// The check of `docs/rules.md`'s request row, the planner's part: two
+/// The check of `docs/rules/steps.md`'s request row, the planner's part: two
 /// readers' requests of `a`, a required and an optional read, folded by
 /// the type's own fold, the kept parts' union and the tightest ceiling,
 /// into `a`'s `Budget` and `Plan::request`; `a`'s own `demands` finds the
@@ -878,7 +878,7 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
     }
 }
 
-/// The check of `docs/rules.md`'s semaphore row: two steps on one GPU
+/// The check of `docs/rules/steps.md`'s semaphore row: two steps on one GPU
 /// lock, ready together on two workers. With the semaphores, the second
 /// is parked before its body, so neither check trips: no take is
 /// contended and the two tasks' spans are disjoint, whatever the timing,
@@ -1210,7 +1210,7 @@ impl Step<Calls> for Called {
     }
 }
 
-/// The wrapper's pick and its order (`docs/rules.md`, "The step
+/// The wrapper's pick and its order (`docs/rules/steps.md`, "The step
 /// contract", the wrapper's row): `load` where the bus says the step
 /// loads, else `compute`; then `write` where it writes, on a lease taken
 /// again, while the step's locks are held, so before the step-end sync

@@ -8,7 +8,7 @@ the SCF's own fit. It is written before the code, as
 pieces share, the steps and what each holds, and the bars, and names the
 issue that builds each piece. It keeps what spans the pieces; each piece's
 spec is its own rustdoc page. Each rule it states has a row in
-[`rules.md`](rules.md), "The DF-CCSD gradient".
+[`rules/cc.md`](rules/cc.md), "The DF-CCSD gradient".
 
 The method is `experimental/ccsd`'s gradient (its README, 3.), whose Λ is
 PySCF's `cc/ccsd_lambda.py` over whole integral blocks and whose Γ is

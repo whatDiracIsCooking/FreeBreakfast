@@ -14,7 +14,7 @@ rustdoc page. Its derivation is
 [`cubic/cubic.tex`](cubic/cubic.tex) ("the notes" below), and the
 equations were evaluated literally on a model before any code
 ("What the equations were checked against"). Each rule it states has a
-row in [`rules.md`](rules.md), "The cubic force constants".
+row in [`rules/scf.md`](rules/scf.md), "The cubic force constants".
 
 ## The decisions
 

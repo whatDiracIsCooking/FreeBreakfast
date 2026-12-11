@@ -3,7 +3,7 @@
 This page is the design of record for a step's files: what each step
 writes, how a later run loads a step from them instead of running it, and
 the config keys that ask for either. Each rule it states has a row in
-[`rules.md`](rules.md), "A step's files", naming its check.
+[`rules/steps.md`](rules/steps.md), "A step's files", naming its check.
 
 ## The idea
 

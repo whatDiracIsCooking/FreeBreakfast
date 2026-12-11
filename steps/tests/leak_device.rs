@@ -15,7 +15,7 @@
 //! - **This process's device memory**, amdgpu's fdinfo
 //!   ([`common::amdgpu_process_vram`]): the last pass's at most
 //!   [`GRANULARITY`] past the first's. On CUDA nothing counts a process's
-//!   device memory in a container (`docs/rules.md`, the row "No library
+//!   device memory in a container (`docs/rules/core.md`, the row "No library
 //!   allocates behind the budget") and the card's free memory is not read
 //!   twice (`docs/testing.md`, "Running on a card: the process model"), so
 //!   it is printed as unread and the live bytes are the device's check.

@@ -17,8 +17,9 @@
 //!   declares `links` (`wwr-sys`, a kernel `-sys` crate) never or always; a
 //!   member that links only through its default features fails, since the
 //!   gate tests and lints one feature set.
-//! - **What each module exports**: `docs/crates.md`, "What is here", gives a row
-//!   to a crate or a module of one (its first cell's first backticked
+//! - **What each module exports**: each area file of `docs/crates.md`
+//!   (`docs/crates.md`, "What is here"), in its own "What is here", gives a
+//!   row to a crate or a module of one (its first cell's first backticked
 //!   path), and the row backticks every name the module exports
 //!   (`fb_doc_check::items::exports`: its `pub` functions, types, traits,
 //!   constants and statics, and its `pub use`s'), as an identifier of some
@@ -43,8 +44,8 @@
 use fb_doc_check::graph::package_graph;
 use fb_doc_check::items::{self, Crates};
 use fb_doc_check::{
-    FnItem, closing, code_only, fn_items, is_ident, is_test_path, test_modules, without_comments,
-    words, workspace_root, workspace_sources,
+    FnItem, closing, code_only, fn_items, is_ident, is_test_path, split_doc, test_modules,
+    without_comments, words, workspace_root, workspace_sources,
 };
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
@@ -53,8 +54,19 @@ use std::path::Path;
 
 /// The document whose "Build and test" sorts the members by what they link.
 const BUILD_DOC: &str = "docs/build.md";
-/// The document whose "What is here" has a row per crate or module.
+/// The document whose area files' "What is here" has a row per crate or
+/// module.
 const CRATES_DOC: &str = "docs/crates.md";
+
+/// The "What is here" of every area file of [`CRATES_DOC`], one after
+/// another: the module rows.
+fn crates_rows() -> String {
+    split_doc("crates")
+        .iter()
+        .skip(1)
+        .map(|(_, doc)| raw_section(doc, "What is here"))
+        .collect()
+}
 
 /// The text of `## heading` in `doc`, up to the next `## `, with every run
 /// of whitespace one space, so a phrase matches across a line break.
@@ -492,7 +504,7 @@ fn a_member_missing_or_misfiled_fails() {
     );
 }
 
-/// Each row of `docs/crates.md`, "What is here", whose first cell's first
+/// Each row of an area file of `docs/crates.md`, "What is here", whose first cell's first
 /// backticked span is a module path (`fb_core_gpu::device`, `fb_steps`):
 /// that path, the first cell and the row's text.
 fn module_rows(section: &str) -> Vec<(&str, &str, &str)> {
@@ -553,9 +565,8 @@ fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
     ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
 )]
 fn crates_doc_names_every_export_of_each_module_row() {
-    let doc = std::fs::read_to_string(workspace_root().join(CRATES_DOC)).unwrap();
+    let section = &crates_rows();
     let crates = items::crates();
-    let section = raw_section(&doc, "What is here");
     let rows = module_rows(section);
     assert!(
         rows.iter().any(|&(p, _, _)| p == "fb_core_gpu::device"),
@@ -580,9 +591,8 @@ fn crates_doc_names_every_export_of_each_module_row() {
     ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
 )]
 fn a_row_missing_an_export_fails() {
-    let doc = std::fs::read_to_string(workspace_root().join(CRATES_DOC)).unwrap();
+    let section = &crates_rows();
     let crates = items::crates();
-    let section = raw_section(&doc, "What is here");
     let (_, _, row) = module_rows(section)
         .into_iter()
         .find(|&(p, _, _)| p == "fb_core_gpu::device")

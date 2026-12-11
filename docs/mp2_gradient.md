@@ -7,7 +7,7 @@ the SCF's own fit. It is written before the code: it fixes every
 normalisation the pieces share, the steps and what each holds, and the
 bars, and names the issue that builds each piece. It keeps what spans the
 pieces; each piece's spec is its own rustdoc page. Each rule it states
-has a row in [`rules.md`](rules.md), "The DF-MP2 gradient".
+has a row in [`rules/mp2.md`](rules/mp2.md), "The DF-MP2 gradient".
 
 ## The decisions
 

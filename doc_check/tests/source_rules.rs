@@ -53,8 +53,9 @@
 //!   (`docs/gpu_layer.md`, "The runtime").
 //! - **A trip case is a rule's check**: a `#[should_panic(expected = …)]`
 //!   test whose text is a contract's message, any of the six, is named
-//!   `path::name` by a row of `docs/rules.md`, the rule that rests on the
-//!   contract firing (`docs/testing.md`, "Trip cases").
+//!   `path::name` by a row of the register (`docs/rules.md`, "The areas"),
+//!   the rule that rests on the contract firing (`docs/testing.md`, "Trip
+//!   cases").
 //!
 //! Each is a text scan, so each sees only the spelling it looks for; the
 //! register's row says what that misses. Tier 3: it reads files and
@@ -63,7 +64,7 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of,
+    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of, split_doc,
     string_literals, without_comments, word_at, words, workspace_dirs, workspace_members,
     workspace_root, workspace_sources,
 };
@@ -1376,8 +1377,8 @@ fn uncited_trips(trips: &[(String, usize, String)], register: &str) -> Vec<Strin
         .filter(|(key, _, _)| !register.contains(&format!("`{key}`")))
         .map(|(key, line, m)| {
             format!(
-                "{key} (line {line}): trips the contract \"{m}\" and no row of docs/rules.md \
-                 names it; a trip case is kept only as the check of a rule resting on the \
+                "{key} (line {line}): trips the contract \"{m}\" and no row of the register, \
+                 docs/rules.md and docs/rules/, names it; a trip case is kept only as the check of a rule resting on the \
                  contract firing, so cite it there or delete it"
             )
         })
@@ -1402,7 +1403,7 @@ fn a_trip_case_is_a_rules_check() {
         .flat_map(|(p, s)| trip_cases(p, s, &messages))
         .collect();
     assert!(trips.len() > 3, "only {} trip cases found", trips.len());
-    let register = std::fs::read_to_string(workspace_root().join("docs/rules.md")).unwrap();
+    let register: String = split_doc("rules").into_iter().map(|(_, t)| t).collect();
     let failures = uncited_trips(&trips, &register);
     assert!(
         failures.is_empty(),

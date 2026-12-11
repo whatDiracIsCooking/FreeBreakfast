@@ -7,7 +7,7 @@ evaluate them, the step, the config, what it holds and the bars its tests
 hold it to. It is written before the code, as
 [`mp2_gradient.md`](mp2_gradient.md) was, and names the issue that builds
 each piece. It keeps what spans the pieces; each piece's spec is its own
-rustdoc page. Each rule it states has a row in [`rules.md`](rules.md),
+rustdoc page. Each rule it states has a row in [`rules/cc.md`](rules/cc.md),
 "The DF-CCSD energy". The method is `experimental/ccsd`'s, whose README
 and `src/ccsd.rs` were the starting point; the formulation is not the
 prototype's, which holds every block of integrals whole on one GPU,

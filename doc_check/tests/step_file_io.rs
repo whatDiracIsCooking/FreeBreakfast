@@ -1,4 +1,4 @@
-//! Two rules of the register (`docs/rules.md`, "The step contract") that a
+//! Two rules of the register (`docs/rules/steps.md`, "The step contract") that a
 //! scan of the steps' sources holds:
 //!
 //! - **No step tests whether it loads** (`docs/step.tmp.md`, "compute, load

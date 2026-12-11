@@ -1,12 +1,14 @@
 //! The checks of the tree that need nothing of it but its text and its
 //! package graph. Each is a test file, whose own header has the whole of
 //! what it checks and what it misses; the rules it holds are rows of the
-//! register, `docs/rules.md`, which name it:
+//! register, `docs/rules.md` and its area files under `docs/rules/`, which
+//! name it:
 //!
 //! - `tests/section_citations.rs`: every section the workspace's documents
 //!   and comments cite by name is a heading of the file cited.
 //! - `tests/rules.rs`: every lint, type, test file and test the register
-//!   names exists, and every document beside it is cited by a row.
+//!   names exists, every document beside it is cited by a row, and each
+//!   split document's index lists its every area file.
 //! - `tests/unsafe_code.rs`: every crate root forbids `unsafe_code` unless
 //!   `docs/programming_model.md` lists its crate as allowed it, or every
 //!   other top-level module does when it lists a module of the crate.
@@ -40,7 +42,7 @@
 //!   tree's: the kernel libraries' ABI versions and functions in
 //!   `docs/gpu_layer.md`, the slow cases in `docs/testing.md`, which
 //!   members link the library in `docs/build.md`, and that each module row
-//!   of `docs/crates.md` names every export of its module.
+//!   of `docs/crates.md`'s area files names every export of its module.
 //! - `tests/figures.rs`: every `.svg` under a member's `src/` is a doc
 //!   comment's figure: included on a page, one HTML block with no blank
 //!   line, balanced, labelled, inked by the theme, with ids of its own.
@@ -424,6 +426,28 @@ pub fn workspace_sources() -> Vec<(String, String)> {
             let text = std::fs::read_to_string(&f).unwrap();
             let name = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
             (name, text)
+        })
+        .collect()
+}
+
+/// A document split by area (`docs/rules.md`, "The areas"): its index,
+/// `docs/<name>.md`, then each `.md` of `docs/<name>/` in path order, as
+/// its path from the root and its text.
+///
+/// # Panics
+///
+/// If the index or an area file cannot be read.
+#[must_use]
+pub fn split_doc(name: &str) -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut areas = BTreeSet::new();
+    files_under(&root.join("docs").join(name), &["md"], &mut areas);
+    std::iter::once(root.join(format!("docs/{name}.md")))
+        .chain(areas)
+        .map(|f| {
+            let text = std::fs::read_to_string(&f).unwrap();
+            let path = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
+            (path, text)
         })
         .collect()
 }

@@ -351,7 +351,7 @@ fn fock_bar(p: &Problem) -> f64 {
     (N_AUX + 2 * n) as f64 * f64::EPSILON * 3.0 * (f + o) as f64 * N_AUX as f64 * big * big
 }
 
-/// `docs/rules.md`, "The DF-CCSD energy": every dressed slab against the
+/// `docs/rules/cc.md`, "The DF-CCSD energy": every dressed slab against the
 /// host's dense `(1 − t) B_Q (1 + t)` within `n_mo ε` times the slab's
 /// largest element, the two gemms' rounding over an orbital sum; `B_ov`
 /// exactly the store's; F̃ within [`fock_bar`].
@@ -407,7 +407,7 @@ fn t1_zero_gives_the_stores_blocks_exactly() {
     }
 }
 
-/// `docs/rules.md`, "The DF-CCSD energy": the narrowest batch, one aux
+/// `docs/rules/cc.md`, "The DF-CCSD energy": the narrowest batch, one aux
 /// row, dealt over two logical GPUs of one card is the widest one-GPU
 /// run's slabs exactly, a row's two gemms the same whatever the batch and
 /// the GPU; its F̃ is the one-GPU run's at the same width exactly, the
@@ -481,7 +481,7 @@ fn relative(a: &[f64], b: &[f64]) -> f64 {
     (diff / norm).sqrt()
 }
 
-/// `docs/rules.md`, "EOM-CCSD": the first-order blocks are
+/// `docs/rules/cc.md`, "EOM-CCSD": the first-order blocks are
 /// `[dress(t1 + h x) − dress(t1 − h x)] / 2h` at h = 1, within 1e-10
 /// relative in each slab's 2-norm (`docs/eom_ccsd.md`, "The bars"). The
 /// dressing is quadratic in t1, so the difference is exact but for
