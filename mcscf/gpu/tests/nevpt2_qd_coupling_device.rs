@@ -37,13 +37,16 @@
 //! b_c)‖: b_o = g^ρ + Σ ζ_sr g^(sr) + pack(A), the CAS part by
 //! [`water::QdMoved::cas_gradient`] less its value at zero RDMs (the core
 //! off at ω = 0), A the tenants'; b_c,r = Q ȳ_r from the tenants' ȳ + y^c.
-//! The guard is L and E[W^PQ] at the point within [`GUARD`] of the stored
-//! ones, #3533's: the SA solve stops anywhere under its ‖g_SA‖ of 1e-8,
-//! moving E[W] at first order through ‖b_o‖. Here L and E[W^PQ] are
+//! The point is taken at ‖g_SA‖ under 2e-8 ([`SA_TOLERANCE`]), not
+//! `water`'s 1e-8: SA3 at equal weights stalls near 1e-8. L carries
+//! Z · g_SA, so it is stationary at whatever g_SA the solve stops at. The
+//! guard is L and E[W^PQ] at the point within [`GUARD`] of the stored
+//! ones: the SA solve stops anywhere under its tolerance, moving E[W] at
+//! first order through ‖b_o‖. Here L and E[W^PQ] are
 //! themselves about 1e-8 (R_Pᵀ H_eff R_Q vanishes at the point), and
-//! moved by up to 5.4e-8 between the generator's release run and a debug
-//! run, the SA solve's stopping point through the orbital term; the guard
-//! is against a gross change, the differences are the check.
+//! moved by up to 5.4e-8 between a release and a debug run at 1e-8, the
+//! SA solve's stopping point through the orbital term, so 2e-7 at 2e-8;
+//! the guard is against a gross change, the differences are the check.
 //!
 //! **The step** (`writes_the_difference_references`): h = 2⁻¹², #3533's,
 //! whose analysis holds here: L is the same functional of the orbitals and
@@ -97,7 +100,10 @@ const TAKEN: fd::Taken = fd::Taken {
 const STATIONARY: f64 = 1e-7;
 /// L and E[W^PQ] at the point against the stored ones, hartree: the SA
 /// solve's stopping point through E[W]'s first order (#3533's).
-const GUARD: f64 = 1e-7;
+const GUARD: f64 = 2e-7;
+/// The SA solve's gradient tolerance: SA3 at equal weights stalls near
+/// `water`'s 1e-8 (7.9e-9, 1.0e-8 and 1.3e-8 in three runs).
+const SA_TOLERANCE: f64 = 2e-8;
 /// h_PP's outputs against the state form's, of each one's norm.
 const SAME: f64 = 1e-10;
 
@@ -444,7 +450,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         let w = &s.water;
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?.converged_to(SA_TOLERANCE);
         let one = water::walks_scratch(s)?;
         let qd = water::qd_walks_scratch(s, SA3.len())?;
         let spans = Spans::qd(
