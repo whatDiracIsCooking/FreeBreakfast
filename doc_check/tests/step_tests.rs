@@ -86,7 +86,6 @@ const KEPT: &[(&str, u32)] = &[
     ("gradient_device", 3605),
     ("guess_orbitals_device", 3640),
     ("hessian_device", 3630),
-    ("hessian_response_device", 3605),
     ("mp2_device", 3651),
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
@@ -103,6 +102,11 @@ const KEPT: &[(&str, u32)] = &[
 /// is their subject, so they are read for direct calls alone. No debt, so
 /// no issue.
 const STAYS: &[(&str, &str)] = &[
+    (
+        "hessian_response_device",
+        "its number is fb-steps' own body's (`steps/src/steps/hessian_response.rs`); moving \
+         the body to its crate is the fix (#3642)",
+    ),
     (
         "examples",
         "the end-to-end level: every example through the binary",
