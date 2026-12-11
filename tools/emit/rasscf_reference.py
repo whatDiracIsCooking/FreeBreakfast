@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The DF RASCI references and the RASSCF start point:
-`mcscf/gpu/tests/data/rasscf_df.json` (docs/rasscf.md, "The references"
+"""The DF RASCI references, the RASSCF start point and the guarded RASSCF
+minima: `mcscf/gpu/tests/data/rasscf_df.json` (docs/rasscf.md, "The references"
 and "The bars").
 
 PySCF has no RAS, so the restriction is `tools/emit/rasci_reference.py`'s
 masked `fci.direct_spin1` (`RasFCI`), handed to PySCF's `mcscf` as its
 `fcisolver`; its guard, no root whose residual ||(P H~ P - E) c|| is above
-1e-10, is carried. Each case is a molecule of `examples/` in this tree's
+1e-10, is carried. Each case is a molecule of `examples/`, or one given
+inline as an XYZ file's rows (`atoms`, Angstrom), in this tree's
 own orbital and aux basis documents (data/basis/, data/aux_basis/, read
 through `steps/tests/data/molecule.py` as `tools/emit/casci_reference.py`
 reads them), the orbitals written as `tools/emit/casscf_reference.py`
@@ -65,11 +66,38 @@ writes them:
   H's diagonal, signed at `c`; `gradient_norm`, `g_hessian_g` and
   `hessian_g_norm`.
 
-A case has no `minimum` block: the RASSCF minima and their guard are
-#3541's, which adds one per case beside `start` on cases chosen for it
-(water's [2, 2, 2] at two holes and two electrons is a saddle of the
-CI-relaxed energy, not a minimum). Arrays are `{"shape", "values"}`,
-row-major. Hartree; MO indices absolute.
+**The minima** (#3541), on the cases marked for one (`CASES`' comment
+says why ammonia and why not water):
+
+- **The route**: DF `mcscf.CASSCF` over `RasFCI` and the RAS pairs from
+  the SCF's orbitals (`mc1step`, at most ROUTE_CYCLES macro iterations),
+  then Newton steps x = -H~^-1 g on the CI-relaxed Hessian H~ while its
+  least eigenvalue is above the guard's bar, to ||g|| under 1e-10: no step
+  over a soft or negative mode. g is the Fock-built gradient with the CI
+  re-solved densely at C exp(kappa(x)); H~ its central difference at
+  h = 1e-4, one column per pair, through dexp as above.
+- **The guard** refuses to write, naming the case and each failing
+  quantity (`Refused`): ||g|| over every pair above 1e-8; the symmetrized
+  H~'s least eigenvalue at or below 1e-3 Eh; H~'s largest |H_pq - H_qp|
+  above 1e-5 (docs/rasscf.md, "The bars", derives both); RASSCF - CASSCF
+  at or below 1e-5 hartree, PySCF's DF-CASSCF over the same active
+  orbitals from the same start (the limits do not bind); the CI's next
+  root within 1e-2 hartree.
+- **The own check**: the same route with limits no determinant violates
+  and the CASSCF's pairs alone returns that DF-CASSCF energy at 1e-9.
+- `--check-guard` runs the planted case instead of generating: #3469's
+  water [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural
+  orbitals, a saddle, which the guard must refuse naming the least
+  eigenvalue.
+
+A minimum case's `minimum` block holds `c` (its orbitals, as `c`),
+`e_core`, `h` and `eri` there, `roots` (as `rasci`'s), the weighted
+`rdm1`, `rdm2` and `energy`, the `pairs`, `gradient_norm`, `g_hessian_g`
+and `hessian_g_norm` at fixed CI (as `start`'s), the guard's
+`relaxed_least_eigenvalue` and `relaxed_asymmetry`, `casscf_energy`,
+`ci_gap` and its `checks`. #3469's water [2, 2, 2] cases carry none.
+Arrays are `{"shape", "values"}`, row-major. Hartree; MO indices
+absolute.
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
         tools/emit/rasscf_reference.py
@@ -81,9 +109,13 @@ rounding, not byte for byte.
 
 from __future__ import annotations
 
+import argparse
+import copy
 import importlib.util
 import json
 import pathlib
+import tempfile
+import time
 
 import numpy
 import pyscf
@@ -113,10 +145,65 @@ DIFFERENCE = 1e-6
 OTHER_COLUMNS = 2
 # E_core + h.gamma + 1/2 (tu|vw).Gamma against a root's energy.
 RDM_ENERGY = 1e-10
+# The two-ways check is relative to max(||g||, this): at a minimum, where
+# ||g|| is near zero, it is absolute, 1e-12, over the sums' rounding
+# (eps |F| n_terms, a few 1e-14: 1.7e-12 relative at ||g|| 2e-2 at a
+# start). Every start's ||g|| is above it, so their bar is unchanged.
+TWO_WAYS_FLOOR = 1e-2
 
-# Water 6-31G, CAS(6,6) over the frontier orbitals, ras [2, 2, 2] at two
-# holes and two electrons: one singlet; two singlets at [0.5, 0.5]; the
-# cation's doublet over DF-ROHF.
+# The minimum's guard (docs/rasscf.md, "The bars"). ||g|| over every pair,
+# the bar 1e-8 per-root energies need.
+MINIMUM_GRAD = 1e-8
+# The symmetrized relaxed Hessian's least eigenvalue must be above this
+# (Eh). An element's error is the truncation h^2 |d^3 E| / 6 <~ 2e-8 plus
+# the rounding eps_g / h <~ 1e-6 (eps_g <~ 1e-10, the CI dense and its gap
+# above CI_GAP), so <~ 1e-6; Weyl bounds the eigenvalue's error by
+# ||E||_F <= n_pairs 1e-6 <~ 1e-4 at ANALYSED_PAIRS; the bar is a decade
+# over it.
+LEAST_EIGENVALUE = 1e-3
+ANALYSED_PAIRS = 100
+# The unsymmetrized matrix's largest |H_pq - H_qp|: ten times the
+# per-element bound, past which the analysis does not hold.
+ASYMMETRY = 1e-5
+# The CI's gap above the weighted roots, which the rounding bound assumes.
+CI_GAP = 1e-2
+# The limits bind: RASSCF - CASSCF over the same active orbitals.
+BINDS = 1e-5
+# The own check: unrestricted and no active-active pair, PySCF's own
+# DF-CASSCF energy (two convergences at conv_tol 1e-10).
+OWN_CASSCF = 1e-9
+# The route: mc1step's tolerances and cycles, then Newton on the relaxed
+# Hessian to POLISH_GRAD, a decade under the guard's, in POLISH_STEPS.
+ROUTE_CONV_TOL = 1e-10
+ROUTE_CONV_TOL_GRAD = 1e-6
+ROUTE_CYCLES = 200
+POLISH_GRAD = 1e-10
+POLISH_STEPS = 4
+
+# Ammonia distorted to no symmetry (C1), Angstrom, one N-H bond stretched
+# to 1.22: the minima's molecule. Water's C2v start sits on a symmetric
+# saddle of every tighter split screened, so which broken-symmetry minimum
+# a loop reaches from it is set by rounding; a near-C3v ammonia still
+# offers three nearly equivalent bonds to the RAS3 electron, and reached
+# two minima at two thread counts. One bond set apart leaves one basin.
+AMMONIA = [
+    ["N", 0.0, 0.0, 0.12],
+    ["H", 0.0, 1.15, -0.30],
+    ["H", 0.85, -0.47, -0.27],
+    ["H", -0.80, -0.50, -0.29],
+]
+# The minima's spaces: one hole in RAS1 and one electron in RAS3, a
+# CAS(2, 2) or the SOMO in RAS2.
+MINIMUM_SPACE = {"basis": "6-31g", "max_holes": 1, "max_electrons": 1, "minimum": True}
+
+# #3469's: water 6-31G, CAS(6,6) over the frontier orbitals, ras [2, 2, 2]
+# at two holes and two electrons: one singlet; two singlets at [0.5, 0.5];
+# the cation's doublet over DF-ROHF. No minimum (a saddle). #3541's: the
+# same three kinds over AMMONIA, each with its minimum: the singlet and
+# the two at [0.5, 0.5] over ras [1, 2, 1], four electrons in four
+# frontier orbitals; the cation's doublet over ras [1, 1, 2], three in
+# four (over [1, 2, 1] three electrons leave the relaxed Hessian an exact
+# zero mode, which the guard refuses).
 CASES = [
     {
         "name": "h2o_631g_ras222",
@@ -141,6 +228,39 @@ CASES = [
         "multiplicity": 2,
         "nelecas": 5,
         "weights": [1.0],
+    },
+    {
+        "name": "nh3_631g_ras121",
+        "atoms": AMMONIA,
+        "charge": 0,
+        "multiplicity": 1,
+        "nelecas": 4,
+        "weights": [1.0],
+        "ncas": 4,
+        "ras": [1, 2, 1],
+        **MINIMUM_SPACE,
+    },
+    {
+        "name": "nh3_631g_ras121_sa2",
+        "atoms": AMMONIA,
+        "charge": 0,
+        "multiplicity": 1,
+        "nelecas": 4,
+        "weights": [0.5, 0.5],
+        "ncas": 4,
+        "ras": [1, 2, 1],
+        **MINIMUM_SPACE,
+    },
+    {
+        "name": "nh3_cation_631g_ras112",
+        "atoms": AMMONIA,
+        "charge": 1,
+        "multiplicity": 2,
+        "nelecas": 3,
+        "weights": [1.0],
+        "ncas": 4,
+        "ras": [1, 1, 2],
+        **MINIMUM_SPACE,
     },
 ]
 SPACE = {
@@ -187,20 +307,28 @@ class Case:
     """One case: its molecule, its DF SCF and the active space over it."""
 
     def __init__(self, spec: dict, molecule):
-        self.spec = {**spec, **SPACE}
-        path = ROOT / "examples" / spec["xyz"]
-        mol, aux, norms, _ = molecule.named(path, SPACE["basis"], AUX_BASIS)
+        self.spec = {**SPACE, **spec}
+        space = self.spec
+        with tempfile.TemporaryDirectory() as scratch:
+            if "atoms" in spec:
+                # An inline geometry, read as an XYZ file is.
+                path = pathlib.Path(scratch) / "molecule.xyz"
+                rows = [f"{s} {x!r} {y!r} {z!r}" for s, x, y, z in spec["atoms"]]
+                path.write_text(f"{len(rows)}\n{spec['name']}\n" + "\n".join(rows))
+            else:
+                path = ROOT / "examples" / spec["xyz"]
+            mol, aux, norms, _ = molecule.named(path, space["basis"], AUX_BASIS)
+            self.atoms = molecule.read_xyz(path)
         mol.charge = spec["charge"]
         mol.spin = spec["multiplicity"] - 1
         mol.build()
         self.mol, self.aux, self.norms = mol, aux, norms
-        self.atoms = molecule.read_xyz(path)
-        doc = molecule.bse_document(SPACE["basis"], "basis")
+        doc = molecule.bse_document(space["basis"], "basis")
         self.basis = {
             s: molecule.basis_from_bse(doc, s) for s in {s for s, _ in self.atoms}
         }
         two_s = spec["multiplicity"] - 1
-        ncas = SPACE["ncas"]
+        ncas = space["ncas"]
         nelecas = spec["nelecas"]
         self.ncas = ncas
         self.ncore = (mol.nelectron - nelecas) // 2
@@ -217,12 +345,25 @@ class Case:
         assert mf.converged, spec["name"]
         assert mf.with_df.auxmol.nao == aux.nao, spec["name"]
         self.mf = mf
-        self.mask = pair_mask(mf.mo_coeff.shape[1], self.ncore, SPACE["ras"])
+        self.mask = pair_mask(mf.mo_coeff.shape[1], self.ncore, space["ras"])
+        # The own check's copy unrestricts the solver and drops the
+        # active-active pairs (`unrestricted`).
+        self.restricted = True
 
-    def solver(self, restricted: bool = True) -> RasFCI:
-        ras = SPACE["ras"]
+    def unrestricted(self) -> Case:
+        """This case with limits no determinant violates and the CASSCF's
+        pairs alone, no active-active one."""
+        own = copy.copy(self)
+        own.restricted = False
+        own.mask = pair_mask(self.mask.shape[0], self.ncore, [self.ncas, 0, 0])
+        return own
+
+    def solver(self, restricted: bool | None = None) -> RasFCI:
+        ras = self.spec["ras"]
+        if restricted is None:
+            restricted = self.restricted
         if restricted:
-            limits = SPACE["max_holes"], SPACE["max_electrons"]
+            limits = self.spec["max_holes"], self.spec["max_electrons"]
         else:
             # The limits no determinant violates.
             limits = 2 * ras[0], 2 * ras[2]
@@ -230,13 +371,13 @@ class Case:
         solver.nroots = len(self.weights)
         return solver
 
-    def casci(self, fcisolver):
+    def casci(self, fcisolver, mo=None):
         mc = mcscf.CASCI(self.mf, self.ncas, self.nelec).density_fit(
             auxbasis=self.aux._basis
         )
         mc.fcisolver = fcisolver
         mc.verbose = 0
-        mc.kernel(self.mf.mo_coeff)
+        mc.kernel(self.mf.mo_coeff if mo is None else mo)
         return [float(e) for e in numpy.atleast_1d(mc.e_tot)], mc
 
     def casscf(self):
@@ -339,10 +480,10 @@ def check_differences(case: Case, mc, mo, rdm1, rdm2, g, hessian) -> float:
     pairs = tree_order(case.mask)
     index = numpy.full(case.mask.shape, -1)
     index[case.mask] = numpy.arange(size)
-    ncore, n1, n2 = case.ncore, *SPACE["ras"][:2]
+    ncore, (n1, n2, n3) = case.ncore, case.spec["ras"]
     nocc = ncore + case.ncas
     active = [int(index[p, q]) for p, q in pairs if ncore <= q < nocc and p < nocc]
-    assert len(active) == n1 * n2 + n1 * SPACE["ras"][2] + n2 * SPACE["ras"][2]
+    assert len(active) == n1 * n2 + n1 * n3 + n2 * n3
     others = [k for k in range(size) if k not in active][:: size // OTHER_COLUMNS]
     worst = 0.0
     for j in active + others[:OTHER_COLUMNS]:
@@ -354,17 +495,177 @@ def check_differences(case: Case, mc, mo, rdm1, rdm2, g, hessian) -> float:
     return worst
 
 
-def reference(spec: dict, molecule) -> dict:
-    case = Case(spec, molecule)
-    name = spec["name"]
-    mf, mo = case.mf, case.mf.mo_coeff
-    rows = tree_rows(case.mol, case.atoms, case.basis)
-    own = own_check(case)
+def roots_at(case: Case, mo, nroots: int | None = None):
+    """The masked solver's lowest roots at the orbitals `mo`, re-solved
+    densely: energies and vectors."""
+    solver = case.solver()
+    if nroots is not None:
+        solver.nroots = nroots
+    energies, casci = case.casci(solver, mo)
+    vectors = casci.ci if solver.nroots > 1 else [casci.ci]
+    return energies, vectors
 
-    energies, casci = case.casci(case.solver())
-    vectors = casci.ci if len(case.weights) > 1 else [casci.ci]
+
+def relaxed_rdms(case: Case, mo):
+    """The weighted energy and spin-summed RDMs of the roots re-solved at
+    `mo`."""
+    energies, vectors = roots_at(case, mo)
+    rdm1 = numpy.zeros((case.ncas,) * 2)
+    rdm2 = numpy.zeros((case.ncas,) * 4)
+    for w, c in zip(case.weights, vectors, strict=True):
+        d1, d2 = direct_spin1.make_rdm12(c, case.ncas, case.nelec)
+        rdm1 += w * d1
+        rdm2 += w * d2
+    return float(numpy.dot(case.weights, energies)), rdm1, rdm2
+
+
+def relaxed_gradient(case: Case, mc, mo, x=None):
+    """dE/dx of the CI-relaxed weighted energy E(C exp(kappa(x))) at x (zero
+    when omitted): the Fock-built g at the rotated orbitals, the CI
+    re-solved there, through dexp, pack(G + [kappa, G] / 2) to the order a
+    central difference keeps."""
+    if x is None:
+        x = numpy.zeros(int(case.mask.sum()))
+    at = rotated(mc, mo, x)
+    _, rdm1, rdm2 = relaxed_rdms(case, at)
+    full = fock_gradient_matrix(case, mc, at, rdm1, rdm2)
+    kappa = mc.unpack_uniq_var(x)
+    return mc.pack_uniq_var(full + 0.5 * (kappa @ full - full @ kappa))
+
+
+def relaxed_hessian(case: Case, mc, mo):
+    """The CI-relaxed Hessian, unsymmetrized: column j the central
+    difference of the relaxed gradient along unit x_j at h = STEP."""
+    size = int(case.mask.sum())
+    columns = []
+    for j in range(size):
+        x = numpy.zeros(size)
+        x[j] = STEP
+        plus = relaxed_gradient(case, mc, mo, x)
+        minus = relaxed_gradient(case, mc, mo, -x)
+        columns.append((plus - minus) / (2 * STEP))
+    return numpy.column_stack(columns)
+
+
+class Refused(AssertionError):
+    """The guard's refusal to write a minimum, naming the case and every
+    failing quantity."""
+
+
+def guard(name: str, g, relaxed) -> dict:
+    """‖g‖, the least eigenvalue of the symmetrized relaxed Hessian and its
+    largest asymmetry against their bars; a Refused naming each that fails."""
+    size = g.size
+    least_bar = LEAST_EIGENVALUE
+    if size > ANALYSED_PAIRS:
+        # Weyl's bound n_pairs * 1e-6 grows with the pairs; the bar keeps
+        # its decade over it.
+        least_bar = LEAST_EIGENVALUE * size / ANALYSED_PAIRS
+        print(f"{name}: {size} pairs, the least-eigenvalue bar scaled to {least_bar}")
+    norm = float(numpy.linalg.norm(g))
+    asymmetry = float(numpy.abs(relaxed - relaxed.T).max())
+    least = float(numpy.linalg.eigvalsh(0.5 * (relaxed + relaxed.T))[0])
+    failures = []
+    if norm > MINIMUM_GRAD:
+        failures.append(f"||g|| {norm:.3e} above {MINIMUM_GRAD:.0e}")
+    if least <= least_bar:
+        failures.append(
+            f"the relaxed Hessian's least eigenvalue {least:.3e} Eh at or below "
+            f"{least_bar:.0e}"
+        )
+    if asymmetry > ASYMMETRY:
+        failures.append(
+            f"the relaxed Hessian's asymmetry {asymmetry:.3e} above {ASYMMETRY:.0e}"
+        )
+    if failures:
+        raise Refused(f"{name}: no minimum written: " + "; ".join(failures))
+    return {"gradient_norm": norm, "least_eigenvalue": least, "asymmetry": asymmetry}
+
+
+def route(case: Case):
+    """PySCF's DF `mc1step` over the case's pairs and solver from the SCF's
+    orbitals, then Newton steps on the relaxed Hessian while it is
+    positive definite: no step over a soft or negative mode, which the
+    guard then refuses. The orbitals, and g and the relaxed Hessian there."""
+    drive = case.casscf()
+    if len(case.weights) > 1:
+        drive = drive.state_average_(case.weights)
+    drive.conv_tol = ROUTE_CONV_TOL
+    drive.conv_tol_grad = ROUTE_CONV_TOL_GRAD
+    drive.max_cycle_macro = ROUTE_CYCLES
+    drive.kernel(case.mf.mo_coeff)
+    mo = drive.mo_coeff
+    mc = case.casscf()
+    for step in range(POLISH_STEPS + 1):
+        g = relaxed_gradient(case, mc, mo)
+        relaxed = relaxed_hessian(case, mc, mo)
+        symmetric = 0.5 * (relaxed + relaxed.T)
+        if numpy.linalg.norm(g) < POLISH_GRAD or step == POLISH_STEPS:
+            break
+        if numpy.linalg.eigvalsh(symmetric)[0] <= LEAST_EIGENVALUE:
+            break
+        mo = rotated(mc, mo, -numpy.linalg.solve(symmetric, g))
+    return mo, g, relaxed, step
+
+
+def casscf_energy(case: Case) -> float:
+    """PySCF's own DF-CASSCF over the case's active orbitals from the SCF's,
+    `fci.direct_spin1` at the sector's spin, the case's weights."""
+    mc = mcscf.CASSCF(case.mf, case.ncas, case.nelec).density_fit(
+        auxbasis=case.aux._basis
+    )
+    solver = fci.direct_spin1.FCI()
+    solver.conv_tol = 1e-14
+    two_s = case.nelec[0] - case.nelec[1]
+    mc.fcisolver = fci.addons.fix_spin_(solver, ss=two_s * (two_s + 2) / 4)
+    if len(case.weights) > 1:
+        mc = mc.state_average_(case.weights)
+    mc.conv_tol = ROUTE_CONV_TOL
+    mc.verbose = 0
+    mc.kernel(case.mf.mo_coeff)
+    assert mc.converged, f"{case.spec['name']}: PySCF's DF-CASSCF did not converge"
+    return float(mc.e_tot)
+
+
+def orbital_point(case: Case, mo, rdm1, rdm2) -> tuple[dict, dict]:
+    """g from the generalized Fock against `gen_g_hop`'s, H at fixed CI
+    dense, both against central differences, at the orbitals `mo` and the
+    weighted RDMs: the pairs block and the checks."""
+    name = case.spec["name"]
+    mc = case.casscf()
+    half_g, _, h_op, _ = mc1step.gen_g_hop(mc, mo, 1, rdm1, rdm2, mc.ao2mo(mo))
+    g = mc.pack_uniq_var(fock_gradient_matrix(case, mc, mo, rdm1, rdm2))
+    two_ways = numpy.linalg.norm(g - 2 * half_g) / max(
+        numpy.linalg.norm(g), TWO_WAYS_FLOOR
+    )
+    assert two_ways < TWO_WAYS, f"{name}: g two ways off by {two_ways}"
+    hessian = 2 * numpy.column_stack([h_op(e) for e in numpy.eye(g.size)])
+    asym = numpy.abs(hessian - hessian.T).max()
+    assert asym < 1e-10 * numpy.abs(hessian).max(), f"{name}: H not symmetric"
+    differences = check_differences(case, mc, mo, rdm1, rdm2, g, hessian)
+
+    index = numpy.full(case.mask.shape, -1)
+    index[case.mask] = numpy.arange(g.size)
+    h_diag = numpy.diag(hessian)
+    pairs = [
+        [p, q, float(g[index[p, q]]), float(h_diag[index[p, q]])]
+        for p, q in tree_order(case.mask)
+    ]
+    hg = hessian @ g
+    block = {
+        "pairs": pairs,
+        "gradient_norm": float(numpy.linalg.norm(g)),
+        "g_hessian_g": float(g @ hg),
+        "hessian_g_norm": float(numpy.linalg.norm(hg)),
+    }
+    return block, {"g_two_ways": float(two_ways), "differences": float(differences)}
+
+
+def weighted_roots(case: Case, mo, energies, vectors, e_core, h1, eri):
+    """Each root's block and the weighted RDMs and energy; each energy
+    E_core + h.gamma + 1/2 (tu|vw).Gamma at RDM_ENERGY."""
+    name = case.spec["name"]
     space = case.solver().space(case.ncas, case.nelec)
-    e_core, h1, eri = active_integrals(case, casci, mo)
     roots = []
     rdm1 = numpy.zeros((case.ncas,) * 2)
     rdm2 = numpy.zeros((case.ncas,) * 4)
@@ -386,33 +687,97 @@ def reference(spec: dict, molecule) -> dict:
                 "rdm2": array(d2),
             }
         )
-    weighted = float(numpy.dot(case.weights, energies))
+    return roots, rdm1, rdm2, float(numpy.dot(case.weights, energies))
 
+
+def minimum(case: Case, rows) -> dict:
+    """The RASSCF minimum by `route`, its guard, the own check, the limits'
+    bind and the CI's gap, and its block."""
+    name = case.spec["name"]
+    began = time.monotonic()
+    mo, relaxed_g, relaxed, steps = route(case)
+    quantities = guard(name, relaxed_g, relaxed)
+    seconds = time.monotonic() - began
+
+    casscf = casscf_energy(case)
+    own = case.unrestricted()
+    own_mo, _, _, _ = route(own)
+    own_energy, _, _ = relaxed_rdms(own, own_mo)
+    own_off = abs(own_energy - casscf)
+    assert own_off < OWN_CASSCF, f"{name}: own DF-CASSCF check off by {own_off}"
+
+    energies, vectors = roots_at(case, mo)
     mc = case.casscf()
-    half_g, _, h_op, _ = mc1step.gen_g_hop(mc, mo, 1, rdm1, rdm2, mc.ao2mo(mo))
-    g = mc.pack_uniq_var(fock_gradient_matrix(case, mc, mo, rdm1, rdm2))
-    two_ways = numpy.linalg.norm(g - 2 * half_g) / numpy.linalg.norm(g)
-    assert two_ways < TWO_WAYS, f"{name}: g two ways off by {two_ways}"
-    hessian = 2 * numpy.column_stack([h_op(e) for e in numpy.eye(g.size)])
-    asym = numpy.abs(hessian - hessian.T).max()
-    assert asym < 1e-10 * numpy.abs(hessian).max(), f"{name}: H not symmetric"
-    differences = check_differences(case, mc, mo, rdm1, rdm2, g, hessian)
-
-    index = numpy.full(case.mask.shape, -1)
-    index[case.mask] = numpy.arange(g.size)
-    h_diag = numpy.diag(hessian)
-    pairs = [
-        [p, q, float(g[index[p, q]]), float(h_diag[index[p, q]])]
-        for p, q in tree_order(case.mask)
-    ]
-    hg = hessian @ g
+    e_core, h1, eri = active_integrals(case, mc, mo)
+    roots, rdm1, rdm2, weighted = weighted_roots(
+        case, mo, energies, vectors, e_core, h1, eri
+    )
+    binds = weighted - casscf
+    if binds <= BINDS:
+        raise Refused(
+            f"{name}: no minimum written: RASSCF - CASSCF {binds:.3e} at or "
+            f"below {BINDS:.0e}, the limits do not bind"
+        )
+    above, _ = roots_at(case, mo, len(case.weights) + 1)
+    ci_gap = above[-1] - above[-2]
+    if ci_gap <= CI_GAP:
+        raise Refused(f"{name}: no minimum written: the CI's gap {ci_gap:.3e}")
+    point, checks = orbital_point(case, mo, rdm1, rdm2)
+    assert numpy.abs(point["gradient_norm"] - quantities["gradient_norm"]) < (
+        MINIMUM_GRAD
+    ), f"{name}: g at fixed CI is not the relaxed g"
     print(
-        f"{name}: SCF {mf.e_tot:.10f}, RASCI {energies}, own check {own:.1e}, "
-        f"g two ways {two_ways:.1e}, differences {differences:.1e}, "
-        f"||g|| {numpy.linalg.norm(g):.3e}"
+        f"{name}: minimum E {weighted:.10f} after {steps} Newton step(s), "
+        f"||g|| {quantities['gradient_norm']:.3e}, relaxed Hessian least "
+        f"eigenvalue {quantities['least_eigenvalue']:.4e} Eh, asymmetry "
+        f"{quantities['asymmetry']:.2e}, RASSCF - CASSCF {binds:.4e} "
+        f"(CASSCF {casscf:.10f}), CI gap {ci_gap:.3e}, own DF-CASSCF check "
+        f"{own_off:.1e}, {relaxed_g.size} pairs, {seconds:.0f} s",
+        flush=True,
     )
     return {
-        **case.spec,
+        "c": array(mo[rows, :] / case.norms[:, None]),
+        "e_core": e_core,
+        "h": array(h1),
+        "eri": array(eri),
+        "roots": roots,
+        "rdm1": array(rdm1),
+        "rdm2": array(rdm2),
+        "energy": weighted,
+        **point,
+        "relaxed_least_eigenvalue": quantities["least_eigenvalue"],
+        "relaxed_asymmetry": quantities["asymmetry"],
+        "casscf_energy": casscf,
+        "ci_gap": float(ci_gap),
+        "checks": {
+            **checks,
+            "own_casscf": float(own_off),
+        },
+    }
+
+
+def reference(spec: dict, molecule) -> dict:
+    case = Case(spec, molecule)
+    name = spec["name"]
+    mf, mo = case.mf, case.mf.mo_coeff
+    rows = tree_rows(case.mol, case.atoms, case.basis)
+    own = own_check(case)
+
+    energies, casci = case.casci(case.solver())
+    vectors = casci.ci if len(case.weights) > 1 else [casci.ci]
+    e_core, h1, eri = active_integrals(case, casci, mo)
+    roots, rdm1, rdm2, weighted = weighted_roots(
+        case, mo, energies, vectors, e_core, h1, eri
+    )
+    start, checks = orbital_point(case, mo, rdm1, rdm2)
+    print(
+        f"{name}: SCF {mf.e_tot:.10f}, RASCI {energies}, own check {own:.1e}, "
+        f"g two ways {checks['g_two_ways']:.1e}, differences "
+        f"{checks['differences']:.1e}, ||g|| {start['gradient_norm']:.3e}",
+        flush=True,
+    )
+    out = {
+        **{k: v for k, v in case.spec.items() if k != "minimum"},
         "aux_basis": AUX_BASIS,
         "scf": "rhf" if case.mol.spin == 0 else "rohf",
         "scf_energy": float(mf.e_tot),
@@ -429,29 +794,71 @@ def reference(spec: dict, molecule) -> dict:
             "rdm1": array(rdm1),
             "rdm2": array(rdm2),
             "energy": weighted,
-            "pairs": pairs,
-            "gradient_norm": float(numpy.linalg.norm(g)),
-            "g_hessian_g": float(g @ hg),
-            "hessian_g_norm": float(numpy.linalg.norm(hg)),
+            **start,
         },
-        "checks": {
-            "own_rasci": own,
-            "g_two_ways": float(two_ways),
-            "differences": float(differences),
-        },
+        "checks": {"own_rasci": own, **checks},
     }
+    if spec.get("minimum"):
+        out["minimum"] = minimum(case, rows)
+    return out
+
+
+def check_guard(molecule) -> None:
+    """The planted case: #3469's water [2, 2, 2] state-specific case at
+    PySCF's DF-CASSCF natural orbitals (descending occupation, so RAS1,
+    RAS2 and RAS3 in turn), a saddle of the relaxed energy; the guard must
+    refuse it, naming the least eigenvalue."""
+    case = Case(CASES[0], molecule)
+    cas = mcscf.CASSCF(case.mf, case.ncas, case.nelec).density_fit(
+        auxbasis=case.aux._basis
+    )
+    cas.fcisolver.conv_tol = 1e-14
+    cas.conv_tol = ROUTE_CONV_TOL
+    cas.natorb = True
+    cas.verbose = 0
+    cas.kernel(case.mf.mo_coeff)
+    assert cas.converged
+    mo = cas.mo_coeff
+    mc = case.casscf()
+    began = time.monotonic()
+    g = relaxed_gradient(case, mc, mo)
+    relaxed = relaxed_hessian(case, mc, mo)
+    energy, _, _ = relaxed_rdms(case, mo)
+    print(
+        f"{case.spec['name']} at the DF-CASSCF natural orbitals: E {energy:.6f}, "
+        f"one relaxed Hessian over {g.size} pairs in "
+        f"{time.monotonic() - began:.0f} s"
+    )
+    try:
+        guard(case.spec["name"], g, relaxed)
+    except Refused as refused:
+        print(f"refused: {refused}")
+        assert "least eigenvalue" in str(refused), "refused, but not for the mode"
+        return
+    raise AssertionError("the guard wrote the saddle as a minimum")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--check-guard",
+        action="store_true",
+        help="run the planted saddle through the guard instead of generating",
+    )
+    args = parser.parse_args()
     molecule = molecule_module()
+    if args.check_guard:
+        check_guard(molecule)
+        return
+    began = time.monotonic()
     document = {
         "description": (
             "DF RASCI over tools/emit/rasci_reference.py's masked "
-            "fci.direct_spin1 at the DF SCF's orbitals, and the RASSCF start "
-            "point there over docs/rasscf.md's pairs, every two-electron "
-            "quantity over the case's aux set; no minimum (#3541 adds one per "
-            "case). The keys as tools/emit/rasscf_reference.py's docstring "
-            "describes. Hartree"
+            "fci.direct_spin1 at the DF SCF's orbitals, the RASSCF start "
+            "point there over docs/rasscf.md's pairs, and on the cases "
+            "chosen for one the guarded RASSCF minimum, every two-electron "
+            "quantity over the case's aux set. The keys as "
+            "tools/emit/rasscf_reference.py's docstring describes. Hartree"
         ),
         "provenance": {
             "pyscf": pyscf.__version__,
@@ -463,11 +870,16 @@ def main() -> None:
             "g_two_ways": TWO_WAYS,
             "differences": DIFFERENCE,
             "step": STEP,
+            "minimum_gradient": MINIMUM_GRAD,
+            "least_eigenvalue": LEAST_EIGENVALUE,
+            "asymmetry": ASYMMETRY,
+            "own_casscf": OWN_CASSCF,
+            "binds": BINDS,
         },
         "cases": [reference(spec, molecule) for spec in CASES],
     }
     OUT.write_text(json.dumps(document, separators=(",", ":")) + "\n")
-    print(f"wrote {OUT.relative_to(ROOT)}")
+    print(f"wrote {OUT.relative_to(ROOT)} in {time.monotonic() - began:.0f} s")
 
 
 if __name__ == "__main__":

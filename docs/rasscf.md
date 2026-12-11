@@ -272,11 +272,42 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   generalized Fock beside `gen_g_hop`'s, and the orbital Hessian at fixed
   CI dense (`gen_g_hop`'s `h_diag` is not its diagonal over the
   active–active pairs). It writes no minimum.
-- **The RASSCF minima** (#3541): DF `mcscf.CASSCF` over that solver and
-  those pairs, on cases whose limits bind and whose minimum is positive
-  definite. Any PySCF optimiser may drive it: what makes the fixture
-  valid is its guard, ‖g‖ over every pair recomputed from the generalized
-  Fock at the returned orbitals and RDMs, not the route.
+- **The RASSCF minima** (#3541), in the same generator: DF
+  `mcscf.CASSCF` over that solver and those pairs from the SCF's
+  orbitals, then Newton steps on the CI-relaxed Hessian while it is
+  positive definite (no step over a soft or negative mode), on cases
+  whose limits bind and whose minimum is positive definite. Any PySCF
+  optimiser may drive it: what makes the fixture valid is its guard, not
+  the route. **The guard** refuses to write a minimum, naming the case
+  and each failing quantity, when ‖g‖ over every pair, recomputed from
+  the generalized Fock at the returned orbitals and RDMs, is above 1e-8;
+  when the least eigenvalue of the symmetrized CI-relaxed Hessian, central
+  differences of that g with the CI re-solved at h = 1e-4, is at or below
+  1e-3 Eh; or when the unsymmetrized matrix's largest |H_pq − H_qp| is
+  above 1e-5. It also refuses a case whose limits do not bind (the RASSCF
+  less than 1e-5 hartree above PySCF's DF-CASSCF over the same active
+  orbitals from the same start) and one whose CI's next root is within
+  1e-2 hartree. **The cases** are ammonia in 6-31G distorted to no
+  symmetry, one N–H bond stretched (the generator's `AMMONIA`), one hole
+  and one electron: a singlet and two singlets at [0.5, 0.5] over
+  `ras = [1, 2, 1]`, four electrons in four frontier orbitals, and the
+  cation's doublet over DF-ROHF over `ras = [1, 1, 2]`, three in four.
+  **Why not water.** Water's `[2, 2, 2]` split at two holes and two
+  electrons, #3469's cases, is a saddle of the relaxed energy (least
+  eigenvalue −2.3e-4 at the DF-CASSCF natural orbitals, ‖g‖ 2.3e-3
+  there; the space holds every RAS1 → RAS3 single and double, so the
+  active–active rotations are nearly spanned by the CI), and it keeps its
+  RASCI and start point and no minimum. Water's tighter splits have minima, but each breaks C2v:
+  every symmetric stationary point screened was a saddle (least
+  eigenvalues −0.011 to −0.049), so from the symmetric SCF orbitals the
+  minimum a loop reaches is set by rounding (two runs of one case reached
+  two minima 9e-4 hartree apart). With no symmetry there is no symmetric
+  saddle to start on; a near-symmetric ammonia still offered three nearly
+  equivalent N–H bonds, so one is stretched. Over `[1, 2, 1]` three
+  electrons leave the relaxed Hessian an exact zero mode, hence the
+  doublet's `[1, 1, 2]`. `--check-guard` runs the planted case, water's
+  `[2, 2, 2]` at the DF-CASSCF natural orbitals, which the guard refuses
+  naming the least eigenvalue.
 - **`tools/emit/dw_rasscf_reference.py`** (#3479): that fixed-weight
   RASSCF in the outer loop of `tools/emit/dw_casscf_reference.py`.
 
@@ -291,9 +322,21 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
   ‖(P H̃ P − E) c‖ is above 1e-10 (dense `eigh`'s rounding at a few
   thousand determinants); no minimum is written whose ‖g‖ over every pair
   is above 1e-8, the bar 1e-8 per-root energies need
-  ([`casscf.md`](casscf.md), "Config"); with no restriction and no
-  active–active pair, the RASSCF generator returns PySCF's own DF-CASSCF
-  energy at 1e-9 (two convergences at `conv_tol` 1e-10).
+  ([`casscf.md`](casscf.md), "Config"), nor one whose symmetrized
+  CI-relaxed Hessian's least eigenvalue is at or below 1e-3 Eh, nor one
+  whose unsymmetrized Hessian is asymmetric by more than 1e-5. The
+  eigenvalue's bar by analysis: an element, a central difference of g at
+  h = 1e-4 with the CI re-solved, errs by the truncation h²|∂³E|/6 ≲ 2e-8
+  (|∂³E| ≲ 10 Eh) plus the rounding ε_g/h, ε_g ≲ 1e-10 (the CI dense and
+  its next root above 1e-2 hartree), so ≲ 1e-6; Weyl bounds the
+  eigenvalue's error by ‖E‖_F ≤ n_pairs · 1e-6 ≲ 1e-4 at up to 100
+  pairs; the bar is a decade over it, so a refusal is a soft or negative
+  mode and not the differences' noise. The asymmetry's bar is ten times
+  the per-element bound, past which the analysis does not hold; a case of
+  more than 100 pairs scales the eigenvalue's bar with them and says so.
+  With no restriction and no active–active pair, the RASSCF generator
+  returns PySCF's own DF-CASSCF energy at 1e-9 (two convergences at
+  `conv_tol` 1e-10).
 - **The strings, the blocks and the pairs**: exact, against brute-force
   filters of every pattern and the packing formula.
 - **The CI's pieces**: σ, diag(H), γ, Γ, the transition RDMs and S² on a
@@ -337,7 +380,7 @@ filled by #3476, all on CUDA on one card.
 | `tools/emit/rasci_reference.py` and its fixture | #3467 |
 | The sigma, diag(H) and the 1-RDM over a space | #3468 |
 | `tools/emit/rasscf_reference.py`: the RASCI references and the start point | #3469 |
-| The RASSCF minima and their guard | #3541 |
+| `tools/emit/rasscf_reference.py`: the RASSCF minima and their relaxed-Hessian guard | #3541 |
 | `rdm12` and the transition RDMs over a space | #3470 |
 | The solver and S² over a space | #3471 |
 | The gradient and the orbital Hessian with active–active pairs | #3472 |
