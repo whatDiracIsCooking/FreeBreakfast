@@ -2,8 +2,9 @@
 DF-CASSCF dipole derivative's references (#3114): the file held to its
 generator's schema and recorded checks with the standard library alone
 (the skew H2CO at dynamic weights, beta = 3 and 10, among them: #3298),
-and (slow, the `tools` group) the generator rerun against the committed
-file.
+and (slow, the `tools` group) one case of each gradient's machinery
+rerun against the committed file (#3572). The whole regeneration, about
+an hour at eight threads, is the generator's own command, run by hand.
 
 Per case: R0 is the Hessian fixture's (its energies to 1e-9); per root the
 dipole derivative is 3 n_atom x 3, each element's error estimate is
@@ -17,6 +18,7 @@ intensity K |L_q . d mu / dx|^2 in km/mol.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +42,12 @@ NAMES = [
 ]
 ERROR_BAR = 1e-7
 ENERGY_AGREEMENT = 1e-9
+# The slow guard's cases: the cheapest of each gradient's machinery, PySCF's
+# (H2CO, about 330 s: SA-2 is no cheaper), the fixture's exact one (the
+# stretched water with its harmonic analysis, seconds) and the prototype's
+# dynamic loop (the skew H2CO, about 360 s). The three equal weights' water
+# alone is 50 minutes; every case together over an hour.
+RERUN = ["h2co_ccpvdz", "h2o_631g", "h2co_skew_ccpvdz_dw2_beta3"]
 # docs/hessian.md, "Intensities": km/mol per (e / sqrt(Da))^2.
 KM_PER_MOL = 974.88
 
@@ -129,25 +137,40 @@ def test_the_state_specific_water_carries_its_intensities():
             assert "harmonic" not in other
 
 
+def test_the_rerun_checks_each_machinery():
+    # `gradient`'s first word names the machinery: pyscf, exact or dynamic.
+    machinery = {c["name"]: c["gradient"].split()[0] for c in DOC["cases"]}
+    assert sorted(machinery[n] for n in RERUN) == sorted(set(machinery.values()))
+    assert len(RERUN) == 3
+
+
 @pytest.mark.slow
 def test_the_generator_reproduces_the_file(tmp_path):
-    """The generator rerun (minutes at eight threads) against the committed
-    file: the energies to 1e-9 hartree, each dipole derivative to 1e-7 e."""
+    """RERUN's cases regenerated (about twelve minutes at eight threads)
+    against the committed file: the energies to 1e-9 hartree, each dipole
+    derivative to 1e-7 e. A rerun agrees to threaded rounding, not byte
+    for byte."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    only = [arg for name in RERUN for arg in ("--only", name)]
     subprocess.run(
         [
             sys.executable,
             str(EMIT / "casscf_dipole_derivative_reference.py"),
+            *only,
             "--out",
             str(tmp_path),
         ],
         check=True,
         cwd=ROOT,
+        # The generator's own setting: unbounded, its small matrices' BLAS
+        # threads swamp the box (#3396).
+        env={**os.environ, "OMP_NUM_THREADS": "8"},
     )
     fresh = json.loads((tmp_path / "casscf_dipole_derivative.json").read_text())
+    committed = [c for c in DOC["cases"] if c["name"] in RERUN]
+    assert [c["name"] for c in fresh["cases"]] == [c["name"] for c in committed]
     found = {"energy": 0.0, "dipole_derivative": 0.0}
-    for old, new in zip(DOC["cases"], fresh["cases"], strict=True):
-        assert old["name"] == new["name"]
+    for old, new in zip(committed, fresh["cases"], strict=True):
         for x, y in zip(old["energies"], new["energies"], strict=True):
             found["energy"] = max(found["energy"], abs(x - y))
         for a, b in zip(old["roots"], new["roots"], strict=True):

@@ -68,8 +68,11 @@ the same for `dw_casscf_hessian.json`: energies and weights 1e-9, H · d
 `casscf_dipole_derivative.json` to its generator's schema and case list:
 R₀'s energies the Hessian fixtures' to 1e-9, each error estimate
 recomputed from `coarse` and under 1e-7 e, and each sum over atoms less
-the charge under 1e-7 e; and (slow) reruns it: energies 1e-9 hartree,
-each dipole derivative 1e-7 e.
+the charge under 1e-7 e; and (slow) reruns one case of each gradient's
+machinery (`h2co_ccpvdz`, `h2o_631g`, `h2co_skew_ccpvdz_dw2_beta3`, by
+`--only`): energies 1e-9 hartree, each dipole derivative 1e-7 e. The
+whole regeneration, about an hour at eight threads, is the table's
+command, run by hand.
 `tests/pytest/test_casscf_dipole_relaxed_reference.py` does the same for
 `casscf_dipole_relaxed.json`: R₀ `casscf_hessian.json`'s to 1e-9, each
 dipole and its `coarse` recomputed from `field_energies`, each estimate
