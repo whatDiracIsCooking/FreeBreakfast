@@ -1,8 +1,13 @@
-//! The closed-shell DF-RHF Hessian's response part on gpu0, its first two
-//! phases (`docs/hessian.md`, "The equations", "Steps"): the MO stacks
-//! S_po and F_po inside the run's one derivative J/K call ([`mo_stacks`]),
-//! and a batch's G and B ([`right_hand_sides`]), the CPHF's right-hand
-//! sides, which [`System::solve_with`] then solves. With `x = 3 A + k` a
+//! The closed-shell DF-RHF Hessian's response part on gpu0
+//! (`docs/hessian.md`, "The equations", "Steps"), in four phases over one
+//! layout of the step's scratch ([`ResponseSpans`], carved into
+//! [`ResponseTenants`]): the MO stacks S_po and F_po inside the run's one
+//! derivative J/K call ([`ResponseTenants::stacks`] over [`mo_stacks`]);
+//! the moments' right-hand sides ([`ResponseTenants::moments`]), then a
+//! batch at a time its G and B ([`right_hand_sides`]), the CPHF's
+//! right-hand sides, and its CPHF by [`System::solve_with`]
+//! ([`ResponseTenants::solve`], into a [`ResponseHeap`]); and the closing
+//! products and H_resp ([`ResponseTenants::products`]). With `x = 3 A + k` a
 //! nuclear coordinate, `X_po = C_pᵀ X C_o` an MO block, the skeleton Fock
 //! derivative `F^(x) = T^x + V^x + J^(x) − ½ K^(x)` at the SCF's D,
 //! `D_S^x = 2 C_o S^x_oo C_oᵀ` and `G = J − ½ K` over the fit:
@@ -46,6 +51,81 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::{GPU0, OP_N, OP_T, RIGHT, System};
+
+mod layout;
+mod products;
+mod solve;
+
+pub use layout::{ResponseSpans, ResponseTenants};
+pub use solve::ResponseHeap;
+
+/// The dipole's right-hand sides, one a Cartesian component, the first
+/// of the moments' columns ([`columns`]).
+pub const DIPOLE: usize = 3;
+
+/// The moments' right-hand sides `M_e,vo` the last batch's CPHF solves
+/// beside its coordinates through order `highest`, one a Cartesian power
+/// of each order (`docs/hessian.md`, "Intensities"): the dipole's three,
+/// then the quadrupole's six and the octupole's ten, so 3, 9 or 19.
+#[must_use]
+pub fn columns(highest: usize) -> usize {
+    (1..=highest)
+        .map(|order| fb_integrals_host::r_moment::components(order).len())
+        .sum()
+}
+
+/// The batches of `atoms` atoms a batch over `n_atom`, the last shorter.
+fn batches(n_atom: usize, atoms: usize) -> impl Iterator<Item = Range<usize>> + Clone {
+    (0..n_atom)
+        .step_by(atoms)
+        .map(move |a| a..(a + atoms).min(n_atom))
+}
+
+impl ResponseTenants<'_> {
+    /// Phase 1 in the tenants: [`mo_stacks`] over M¹, the AO stacks, the
+    /// MO blocks, the CPHF's half-transformed block and sums, and the
+    /// staging, at the layout's atoms a run; its other arguments are
+    /// [`mo_stacks`]'.
+    ///
+    /// # Errors
+    /// [`mo_stacks`]'.
+    ///
+    /// # Panics
+    /// [`mo_stacks`]'.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mo_stacks' arguments but the tenants"
+    )]
+    pub fn stacks(
+        &mut self,
+        held: &mut Held<'_>,
+        side: &ForkStream,
+        (manager, dims, scratch): (&EriManager, &EriDims, &Lease<'_>),
+        bases: (&BasisSet, &BasisSet, &HostPool),
+        derivatives: FirstDerivatives<'_>,
+        (c, n_atom): (Part<'_, f64>, usize),
+        stacks: (&mut [f64], &mut [f64]),
+        carried: [[&mut [f64]; 2]; 2],
+        progress: impl FnMut(Range<usize>),
+    ) -> Status {
+        let q = dims.n_aux;
+        mo_stacks(
+            held,
+            side,
+            (manager, dims, scratch),
+            bases,
+            derivatives,
+            (c, self.o),
+            (part(&self.m1, 0, 3 * q * q), n_atom, self.atoms),
+            (&mut self.sx, &mut self.hx, &mut self.s_mo, &mut self.f_mo),
+            &mut self.cphf,
+            (&mut self.stage, &mut self.stage_mo),
+            stacks,
+            carried,
+            progress,
+        )
+    }
+}
 
 /// Where [`mo_stacks`] takes each run of atoms' S^x, T^x and V^x from
 /// (`docs/hessian.md`, "The one-electron store").
