@@ -1,12 +1,12 @@
 //! `[eom]`, the `eom` step's options ([`EomTable`]), beside the step, in
 //! a module of its own as `[ccsd]`'s is.
 
+use fb_cc::eom::solve::Phases;
 use fb_core::error_handling::{Error, Result};
 use fb_recipes::FB_HESSENBERG_QR_MAX_ORDER;
 use serde::Deserialize;
 
 use super::EomStep;
-use super::right::Phases;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::ccsd::CcsdStep;

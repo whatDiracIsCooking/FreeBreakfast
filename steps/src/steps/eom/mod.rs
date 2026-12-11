@@ -1,8 +1,8 @@
 //! The `eom` step (`docs/eom_ccsd.md`, "Steps"): the singlet excitation
 //! energies of closed-shell DF-CCSD by EOM-EE-CCSD after `ccsd`,
-//! `fb-recipes`' nonsymmetric Davidson on gpu0 (`solve.rs`) over the
-//! right sigma's turn on every GPU (`right.rs`); its table
-//! (`options.rs`) beside it.
+//! `fb-recipes`' nonsymmetric Davidson on gpu0 over the right sigma's
+//! turn on every GPU, `fb_cc::eom::solve`'s, which `solve.rs` calls; its
+//! table (`options.rs`) beside it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), written from its
 //! `Output` by the generic write at the step's end and read into it by
@@ -28,10 +28,9 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
 pub mod options;
-pub(crate) mod right;
 mod solve;
 
-use right::{Phases, Work};
+use fb_cc::eom::solve::{Phases, Work, layout};
 
 /// `eom.json`'s name.
 const RECORD: &str = "eom.json";
@@ -213,7 +212,7 @@ impl Step<MainBus> for EomStep {
         let phases = Phases::new(&cut, shared.options::<CcsdStep>().grant(cut.wide()))?;
         let (n, roots) = (cut.column(), options.roots.unwrap_or(1));
         let subspace = options.subspace(n);
-        let t = solve::layout(&cut, &phases, roots, subspace)?.tenants;
+        let t = layout(&cut, &phases, roots, subspace)?.tenants;
         for gpu in 0..budget.gpus() {
             let (device, pinned) = if gpu == 0 {
                 (t.device.bytes(), t.pinned.bytes())
@@ -356,7 +355,7 @@ pub(crate) fn davidson_beside_the_grant(shared: &Shared) -> Option<String> {
     let phases = Phases::new(&cut, shared.options::<CcsdStep>().grant(cut.wide())).ok()?;
     let (n, roots) = (cut.column(), options.roots.unwrap_or(1));
     let subspace = options.subspace(n);
-    let t = solve::layout(&cut, &phases, roots, subspace).ok()?.tenants;
+    let t = layout(&cut, &phases, roots, subspace).ok()?.tenants;
     let davidson = 8 * 2 * subspace * n;
     Some(format!(
         "[eom] space = {}: gpu0 holds the Davidson's V and AV, {davidson} bytes for a subspace \

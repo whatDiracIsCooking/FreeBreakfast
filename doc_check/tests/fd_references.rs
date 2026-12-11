@@ -453,6 +453,12 @@ const EXEMPT: [(&str, &str, &str); 13] = [
         "V_nn's Hessian, a closed form over three atoms in microseconds (#2506)",
     ),
     (
+        "cc/gpu/tests/eom_sigma_device.rs",
+        "the_sigma_is_the_residual_turns_central_difference",
+        "the CCSD iteration's residual turn at t ± hR on the water fixture, two turns in \
+         milliseconds; the tree against itself at one point, nothing displaced (#3489)",
+    ),
+    (
         "mcscf/gpu/src/dynamic_weights.rs",
         "jacobian_matches_the_central_difference",
         "the sech² weights' closed form at a few energies in microseconds; no step's \
@@ -501,12 +507,6 @@ const EXEMPT: [(&str, &str, &str); 13] = [
         "stamps/src/atomic_scf/svd.rs",
         "jacobi_svd",
         "a one-sided Jacobi rotation's angle, ζ = (β − α) / (2γ), no difference",
-    ),
-    (
-        "steps/src/steps/eom/right/tests.rs",
-        "the_sigma_is_the_residual_turns_central_difference",
-        "the ccsd step's residual turn at t ± hR on the water fixture, two turns in \
-         milliseconds; the tree against itself at one point, nothing displaced (#3489)",
     ),
     (
         "steps/tests/device/steps_device.rs",
