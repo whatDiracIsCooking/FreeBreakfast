@@ -24,7 +24,7 @@
 //! These are their family's representatives, the cases of a loaded guess,
 //! so they are no slow cases (`docs/testing.md`, "Slow cases").
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;

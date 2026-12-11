@@ -32,7 +32,7 @@
 //! budget on the card (`Backing::Cards`) is the run's table, text for
 //! text, at a written cap that leaves part of B, and allocates nothing.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::{Bus, Dag, Executor};

@@ -25,7 +25,7 @@
     reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

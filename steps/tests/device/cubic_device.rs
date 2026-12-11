@@ -103,7 +103,7 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use std::f64::consts::SQRT_2;
 use std::path::Path;

@@ -11,7 +11,7 @@
 //! largest element (`steps_device.rs`, whose analysis sets it), not
 //! bitwise: a GPU step recomputes it.
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{OrthogonalizerStep, OverlapStep};

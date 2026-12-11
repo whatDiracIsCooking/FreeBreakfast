@@ -39,7 +39,7 @@
 //! spin part of `pair_energies.npy` summed to its energy within 1e-12
 //! hartree, the reassociation of sixteen pair energies.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

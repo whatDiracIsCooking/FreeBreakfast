@@ -21,7 +21,7 @@
     reason = "a test's host reference, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::{Backing, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};

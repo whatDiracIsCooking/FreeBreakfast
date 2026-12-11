@@ -18,7 +18,7 @@
 //! - The host buffers past the host cap, `Unsupported` from `ccsd`'s
 //!   `mem_budget` naming their bytes and the cap's, as `--budget-only` is.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};

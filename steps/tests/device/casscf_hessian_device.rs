@@ -129,7 +129,7 @@
     reason = "a test's own configs, plans and host sums, outside any step's body; the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;

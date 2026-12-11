@@ -119,7 +119,7 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_basis::molecule::atom::Element;
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};

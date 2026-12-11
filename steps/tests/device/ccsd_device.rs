@@ -34,7 +34,7 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-mod common;
+use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;

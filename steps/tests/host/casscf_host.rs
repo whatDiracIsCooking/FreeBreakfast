@@ -15,7 +15,7 @@
 //! - A property table under `[casscf]` it does not implement, its
 //!   Hessian, `InvalidConfig` naming the property and the method.
 
-mod common;
+use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
