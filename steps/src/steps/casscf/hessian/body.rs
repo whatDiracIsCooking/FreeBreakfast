@@ -11,6 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
+use fb_mcscf::df_hessian::matrices as matrices_of;
 use fb_mcscf::exy::Connection;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::Pieces;
@@ -19,7 +20,6 @@ use fb_mcscf::root_rotation;
 
 use super::df::{CasscfDfHessianStep, set_one_hot};
 use super::dynamic;
-use super::root::matrices as matrices_of;
 use super::tenants::{core_first, first_derivatives, layout, layout_weights};
 use super::walk::{Targets, Which};
 use super::{CasscfDfHessianOutput, stack_columns};
@@ -372,7 +372,10 @@ pub(super) fn compute(
         (&h_sx, &h_hx, fit),
         &point,
         (e_core, &into),
-        (response, (count, dim, r), (nc, a)),
+        {
+            let (z_o, z_c) = response.z();
+            ((z_o, z_c, response.theta()), (count, dim, r), (nc, a))
+        },
         (&h_gamma, &h_gamma2, fock_x),
         (&mut explicit, &mut connection),
         (

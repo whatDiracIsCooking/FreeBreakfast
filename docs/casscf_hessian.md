@@ -493,6 +493,10 @@ scf ─ … ─ casscf ─ casscf_response ─ casscf_df_hessian ─ casscf_hess
 and M¹ from its first-derivative store, so it joins any plan that holds
 the step.
 
+`casscf_df_hessian`'s body is the step's sequence of `fb_mcscf` calls; a
+state average's root, its tenants and its passes after the walk, is
+`fb_mcscf::df_hessian`'s `RootSpans` and `Root` (#3661).
+
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which `casscf_df_hessian` requests
 beside a `[casscf]` of more than one root; a one-root plan has none:
