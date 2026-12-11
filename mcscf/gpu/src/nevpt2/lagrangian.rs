@@ -114,7 +114,7 @@
 //! antisymmetric part, for p > q,
 //!
 //! ```text
-//! A^L_pq = 2 (F − Fᵀ)_pq + 2 (F′ − F′ᵀ)_pq + A_pq
+//! A^L_pq = 2 (F − Fᵀ)_pq + 2 (F′ − F′ᵀ)_pq + A_pq + ½ [κ(Z), G]_pq
 //! ```
 //!
 //! - **F** is the generalized Fock ([`fock::build`]) at the root's RDMs
@@ -128,6 +128,21 @@
 //!   `max |s κ| = 0.1`, is its derivative to the quotient's rounding. Each
 //!   point is `EriManager::active_space` and [`fock::build`] at the moved C.
 //! - **A** is the summed E_corr + Φ's.
+//! - **½ [κ(Z), G]**, on the non-redundant pairs alone, is the frame
+//!   term, G = 2 (F − Fᵀ) at the weighted RDMs at C, the orbital gradient
+//!   H̃ is the Hessian of. F′ is the gradient's derivative in the moved
+//!   frame, J Z; the Z-vector solves the symmetric H̃ on the non-redundant
+//!   pairs, and the two differ there by
+//!   exactly this term, `exp(εκ) exp(λ) = exp(εκ + λ + ½ ε [κ, λ] + …)`.
+//!   It is first order in G, so it vanishes only at a stationary point:
+//!   at the CASSCF's own |g| under its `conv_tol_grad` it is bounded by
+//!   ‖κ(Z)‖_F ‖G‖_F, 1e-8 at |g| 1e-8 and |Z| of order 1, and so of the
+//!   bar itself (#3622: 9.2e-9 on the virtual–core block at |g_SA| 1.8e-8
+//!   and max |Z| 12, a coupling's). Added, the blocks fall to the solve's
+//!   own residues (5.0e-12 there, 2.2e-11 at most over the water's eight
+//!   gates). On the redundant blocks no multiplier is solved with H̃:
+//!   their identities, z^c's and the gauge one, hold in the moved frame,
+//!   and F′ alone is theirs.
 //!
 //! Each of the six blocks, core–core, active–active, virtual–virtual,
 //! active–core, virtual–core and virtual–active in that order, reports its
@@ -135,6 +150,13 @@
 //! it, the first in that order. On the non-redundant blocks A^L is the
 //! Z-vector's residual, on the inactive ones z^c's, on the active one the
 //! gauge identity's, so a wrong factor names its block.
+//!
+//! The bar is the residues' own, with no term in the point's gradient
+//! left: the Z-vector's unreduced residual under `response_tolerance`
+//! (1e-10) through H̃'s rows, z^c's division to round-off, and F′'s
+//! stencil rounding, ε |F| Σ |w_k| / (12 s) ≈ 1.5 ε |F| max |Z| / 0.1, under
+//! 1e-11 at |F| 40 hartree and max |Z| 10. The water's gates sit at
+//! 2.2e-11 and under, more than two decades inside it.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -169,7 +191,9 @@ const GPU0: usize = 0;
 
 /// Past this a block of X^L's antisymmetric part is refused: the Z-vector's
 /// 1e-10 through ‖∂g‖, z^c's division to round-off, the CI response's
-/// tolerance times y (`cpp-final`'s `kAsymmetryTolerance`).
+/// tolerance times y, the stencil's rounding (`cpp-final`'s
+/// `kAsymmetryTolerance`); the frame term taken out exactly, nothing of the
+/// point's own gradient (the module's "The symmetry gate").
 const ASYMMETRY: f64 = 1e-8;
 /// W's symmetry, and its trace's distance from 1 or 0, is held to this.
 const W_SYMMETRY: f64 = 1e-12;
@@ -1595,8 +1619,8 @@ impl Gate<'_> {
         // F′ along C (1 + ε κ(Z)) at the weighted RDMs, by the stencil.
         f_prime.fill(0.0);
         let largest = z_o.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let pairs = Pairs::new(m, nc, act)?;
         if largest > 0.0 {
-            let pairs = Pairs::new(m, nc, act)?;
             pairs.unpack(held.gpu(GPU0), &part(dz_o, 0, count), kappa)?;
             let step = REACH / largest;
             // `Pairs::new` held n_mo² within an i32, and n_ao ≤ n_mo² here.
@@ -1628,17 +1652,45 @@ impl Gate<'_> {
                     *p += weight * v / (12.0 * step);
                 }
             }
+            // The frame term's G = 2 (F − Fᵀ) at the weighted RDMs at C,
+            // into F_k.
+            fock.run(
+                manager,
+                (dims, basis),
+                held,
+                (h_ao, c, m),
+                (nc, act),
+                (part(gamma, 0, aa), part(gamma2, 0, a4)),
+                (f_k, None),
+            )?;
         }
 
-        // Each block's largest |A^L_pq|, p > q.
+        // Each block's largest |A^L_pq|, p > q; on the non-redundant blocks
+        // with the frame term ½ [κ(Z), G]_pq.
+        let g = |p: usize, q: usize| 2.0 * (f_k[p + m * q] - f_k[q + m * p]);
+        // κ(Z)_pq from the packed Z, as `Pairs::unpack` lays it: Z_pq at
+        // p > q, −Z_qp at p < q, 0 within a space.
+        let kappa_at = |p: usize, q: usize| {
+            if p > q {
+                pairs.position(p, q).map_or(0.0, |at| z_o[at])
+            } else {
+                pairs.position(q, p).map_or(0.0, |at| -z_o[at])
+            }
+        };
         let first = [0, nc, nc + act, m];
         let mut worst = [0.0_f64; 6];
         for (k, &(row, col, _)) in BLOCKS.iter().enumerate() {
             for q in first[col]..first[col + 1] {
                 for p in first[row].max(q + 1)..first[row + 1] {
                     let (pq, qp) = (p + m * q, q + m * p);
-                    let value =
+                    let mut value =
                         2.0 * (f_l[pq] - f_l[qp]) + 2.0 * (f_prime[pq] - f_prime[qp]) + a[pq];
+                    if row != col && largest > 0.0 {
+                        value += 0.5
+                            * (0..m)
+                                .map(|r| kappa_at(p, r) * g(r, q) - g(p, r) * kappa_at(r, q))
+                                .sum::<f64>();
+                    }
                     worst[k] = worst[k].max(value.abs());
                 }
             }
