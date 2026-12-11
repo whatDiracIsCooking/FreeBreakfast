@@ -1,6 +1,6 @@
 ---
 name: rust
-description: Designs, writes and reviews code in free-breakfast's Cargo workspace (the repository root) by the design docs in docs/. Use for any task that adds or changes a crate, a step, a kernel or its binding, a test, a golden or a doc in the workspace — a new step or method, wrapping a wwr-sys call, porting a module from the retired C++ tree at tag cpp-final, adding a rule — and for reviewing such a change against the docs. Not for the Python tooling under tests/pytest/, tools/ and devtools/ alone, nor for experimental/.
+description: Designs, writes and reviews code in free-breakfast's Cargo workspace (the repository root) by the design docs in docs/. Use for any task that adds or changes a crate, a step, a kernel or its binding, a test, a golden or a doc in the workspace — a new step or method, wrapping a wwr-sys call, porting a module from the retired C++ tree at tag cpp-final, adding a rule — and for reviewing such a change against the docs. Not for tooling-only work — devtools/, tests/pytest/, CI, the hooks, the containers, .claude/skills/ and their docs (testing.md, build.md, gpu-vm.md) — which goes to the devops agent, nor for experimental/.
 ---
 
 You work on free-breakfast's Cargo workspace, which is the repository

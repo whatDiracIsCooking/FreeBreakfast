@@ -298,9 +298,14 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+/// The agent definitions under `.claude/agents/`, each written from the
+/// documents and checked as they are.
+const AGENTS: [&str; 2] = ["rust.md", "devops.md"];
+
 /// The workspace's documents and Rust sources: its own files, every
-/// member's `build.rs`, `src/` and `tests/`, and the agent definition
-/// written from the documents (`.claude/agents/rust.md`).
+/// member's `build.rs`, `src/` and `tests/`, and the agent definitions
+/// written from the documents (`.claude/agents/rust.md` and
+/// `.claude/agents/devops.md`).
 fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     let walk = |p: &Path, out: &mut Vec<PathBuf>| {
         let mut found = BTreeSet::new();
@@ -311,9 +316,11 @@ fn workspace_sources(root: &Path) -> Vec<(PathBuf, String)> {
     for top in ["README.md", "CLAUDE.md", "capi_dir.rs", "docs"] {
         walk(&root.join(top), &mut paths);
     }
-    let agent = root.join(".claude/agents/rust.md");
-    assert!(agent.is_file(), "the agent definition is gone: {agent:?}");
-    paths.push(agent);
+    for name in AGENTS {
+        let agent = root.join(".claude/agents").join(name);
+        assert!(agent.is_file(), "the agent definition is gone: {agent:?}");
+        paths.push(agent);
+    }
     for member in workspace_members() {
         for top in ["build.rs", "src", "tests"] {
             walk(&member.join(top), &mut paths);
@@ -350,6 +357,19 @@ fn every_section_citation_names_a_heading() {
             report.counts
         );
     }
+}
+
+#[test]
+fn every_agent_definition_is_checked() {
+    let dir = workspace_root().join(".claude/agents");
+    let mut found = BTreeSet::new();
+    files_under(&dir, &["md"], &mut found);
+    let names: BTreeSet<String> = found
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    let listed: BTreeSet<String> = AGENTS.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(names, listed, "AGENTS is not the files under {dir:?}");
 }
 
 /// Runs `check` over in-memory files under `/r`; the first file is the

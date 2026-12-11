@@ -514,9 +514,20 @@ While any issue is ready or in flight:
      count instead (say 8), pass it whole: `BUILD_JOBS=8` and `-j 8`.
 
    Then spawn a **background** subagent with the prompt in "Subagent prompt"
-   below: `subagent_type: "rust"` for an issue in the workspace (its
-   own instructions are the crates' rules and gate, so the prompt does not
-   restate them), `general-purpose` for a Python or tooling one. Record
+   below, its `subagent_type` picked by the issue's area labels. Each agent's
+   own instructions carry its side's rules and checks, so the prompt does
+   not restate them:
+   - `devops` when every area label is a tooling one: `test-infra`, `ci`,
+     `nightly`, `documentation` (a docs-only issue in the tooling's docs);
+   - `rust` when any label names a crate's area (`scf`, `integrals`,
+     `recipes`, `core`, `rust`, a method's label), the crate side leading
+     an issue that spans both;
+   - `general-purpose` for anything neither covers (`experimental/`, a
+     `tools/` generator's chemistry). Read the issue's "Files / area" when
+     the labels are unclear: `devtools/`, `tests/pytest/`, CI and the
+     containers are `devops`'s, the crates `rust`'s.
+
+   Record
    `issue → {wt, agent id, files}`, and the backend once the agent reports it.
 
    Keep the run's standing rules in one **rules file** in the scratchpad

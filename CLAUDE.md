@@ -507,9 +507,18 @@ subagent per ready issue, each in a `.claude/worktrees/` checkout, PRs merged
 serially by the orchestrator, which assumes the user is away and files every
 failure and follow-up into the milestone as more issues.
 
-`.claude/agents/rust.md` is the one subagent definition: it works on
-the crates by the design docs in `docs/`, and "Working on the crates" above
-says how it is kept in step with them.
+`.claude/agents/` holds the two subagent definitions, one per side of the
+tree. `rust.md` works on the crates by the design docs in `docs/`, and
+"Working on the crates" above says how it is kept in step with them.
+`devops.md` works on the tooling layer: `devtools/`, `tests/pytest/`,
+`.github/workflows/`, the hooks, `docker/` and `.devcontainer/`,
+`pyproject.toml` and `uv.lock`, `.claude/skills/`, and their spec,
+`docs/testing.md`, `docs/build.md` and `docs/gpu-vm.md`. Delegate work by
+which side it changes; a task across both (a gate change that needs a
+build-script switch) goes to the side that holds the decision, and the
+other's part is named in its report. `milestone run` picks between them by
+the issue's area labels. `doc_check/tests/section_citations.rs` checks both
+files' section citations.
 
 Three more came across in the hoist and were **removed**: `constants`,
 `error-handling` and `memory-buffer` documented the *ancestor* project's
