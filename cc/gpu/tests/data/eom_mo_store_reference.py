@@ -1,7 +1,20 @@
-"""The MO store fb-cc's EOM-CCSD phase tests read (#3607): the tree's own
-fitted tensor in the orbitals of `eom_ccsd_terms.json`'s frozen-core water,
-so the phases run over the dense script's B with no SCF or manager in the
-test.
+"""The MO stores fb-cc's tests read, one row each: the tree's own fitted
+tensor in a committed SCF's orbitals, so a phase or the iteration runs
+over it with no SCF or manager in the test.
+
+- `eom_h2o_ccpvdz_fc` (#3607): in the orbitals of `eom_ccsd_terms.json`'s
+  frozen-core water, which the EOM-CCSD phase tests read; the rest of
+  this docstring is that row's.
+- `ccsd_h2o_ccpvdz` and `ccsd_nh4_ccpvdz` (#3645): in the committed run
+  directory's own orbitals, unreplaced, for `tests/ccsd_device.rs`, the
+  iteration against `ccsd.json`'s water (both of its frozen counts: the
+  store holds every occupied orbital) and ammonium. Each writes
+  `<row>_mo_store_{oo,vo,vv}.npy` and `<row>_orbital_energies.npy`, the
+  run directory's `orbital_energies.npy` copied, and records in
+  `ccsd_mo_store.json` its run, its shapes and the run directory's
+  `scf.json` energy, the E_scf the `ccsd` step adds to its correlation
+  energy. Carbon monoxide's cc-pVTZ store, some 1.9 MB, is not carried:
+  its case stays `fb-steps`' (`docs/testing.md`, "The steps' tests").
 
 The tree's binary runs over a copy of `fb-steps`' committed run directory
 `steps/tests/data/runs/h2o_ccpvdz` (the water's DF-RHF over cc-pVDZ /
@@ -30,11 +43,14 @@ to it.
 Usage (from the checkout root, with the CMake project built):
 
     CUDA_VISIBLE_DEVICES=<k> uv run --frozen \\
-        python cc/gpu/tests/data/eom_mo_store_reference.py
+        python cc/gpu/tests/data/eom_mo_store_reference.py [--row NAME ...]
+
+`--row` writes only the rows named (every row without it).
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import shutil
@@ -51,6 +67,10 @@ TERMS = HERE / "eom_ccsd_terms.json"
 CASE = "h2o_ccpvdz_fc"
 PREFIX = "eom_h2o_ccpvdz_fc_mo_store"
 MANIFEST = HERE / "eom_mo_store.json"
+# The CCSD rows: each a committed run directory in its own orbitals.
+CCSD_ROWS = {"ccsd_h2o_ccpvdz": "h2o_ccpvdz", "ccsd_nh4_ccpvdz": "nh4_ccpvdz"}
+CCSD_MANIFEST = HERE / "ccsd_mo_store.json"
+CASE_ROW = "eom_h2o_ccpvdz_fc"
 COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> uv run --frozen "
     "python cc/gpu/tests/data/eom_mo_store_reference.py"
@@ -58,16 +78,16 @@ COMMAND = (
 BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "free-breakfast", "--"]
 
 
-def config(source: Path, output: Path) -> str:
-    """The run directory's config, reading `source` and writing `output`:
-    its own `output` line dropped, the geometry absolute, the SCF loaded,
-    `[ccsd]` and the store's files."""
+def config(source: Path, output: Path, run: str = "h2o_ccpvdz") -> str:
+    """The run directory `run`'s config, reading `source` and writing
+    `output`: its own `output` line dropped, the geometry absolute, the SCF
+    loaded, `[ccsd]` and the store's files."""
     lines = []
-    for line in (RUNS / "h2o_ccpvdz.toml").read_text().splitlines():
+    for line in (RUNS / f"{run}.toml").read_text().splitlines():
         if line.startswith("output") or line.startswith("#"):
             continue
         if line.startswith("xyz"):
-            line = f'xyz = "{RUNS / "h2o_ccpvdz.xyz"}"'
+            line = f'xyz = "{RUNS / f"{run}.xyz"}"'
         lines.append(line)
         if line == "[scf]":
             lines.append("load = true")
@@ -75,7 +95,110 @@ def config(source: Path, output: Path) -> str:
     return head + "\n".join(lines) + "\n[ccsd]\n[mo_store]\nwrite = true\n"
 
 
+def card_and_rev() -> tuple[str, str]:
+    """The checkout's revision and the card the binary ran on."""
+    rev = subprocess.run(
+        ["git", "rev-parse", "--short=8", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    card = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()[0]
+    return card, rev
+
+
+def ccsd_row(row: str) -> dict:
+    """The CCSD row `row`: the binary over its run directory, unreplaced,
+    and the three blocks and the orbital energies copied here; its
+    manifest entry."""
+    run = CCSD_ROWS[row]
+    scf = json.loads((RUNS / run / "scf.json").read_text())
+    eps = np.load(RUNS / run / "orbital_energies.npy")
+    n, n_occ = eps.size, scf["n_beta"]
+    v = n - n_occ
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        source, output = scratch / "in", scratch / "out"
+        shutil.copytree(RUNS / run, source)
+        path = scratch / "config.toml"
+        path.write_text(config(source, output, run))
+        subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
+        shapes = {}
+        for block in ("oo", "vo", "vv"):
+            got = np.load(output / f"mo_store_{block}.npy")
+            pairs = {"oo": n_occ * (n_occ + 1) // 2, "vo": v * n_occ}
+            assert got.shape[0] == pairs.get(block, v * (v + 1) // 2), (
+                block,
+                got.shape,
+            )
+            shapes[block] = list(got.shape)
+            shutil.copyfile(
+                output / f"mo_store_{block}.npy", HERE / f"{row}_mo_store_{block}.npy"
+            )
+    shutil.copyfile(
+        RUNS / run / "orbital_energies.npy", HERE / f"{row}_orbital_energies.npy"
+    )
+    return {
+        "run": run,
+        "source": f"steps/tests/data/runs/{run}, its own orbitals",
+        "config": config(Path("<scratch>/in"), Path("<scratch>/out"), run).replace(
+            f"{ROOT}/", ""
+        ),
+        "scf_energy": scf["energy"],
+        "blocks": {
+            k: {"file": f"{row}_mo_store_{k}.npy", "shape": s}
+            for k, s in shapes.items()
+        },
+        "orbital_energies": f"{row}_orbital_energies.npy",
+    }
+
+
+def ccsd_rows(rows: list[str]) -> None:
+    """The CCSD rows named, into `ccsd_mo_store.json` beside the others."""
+    manifest = json.loads(CCSD_MANIFEST.read_text()) if CCSD_MANIFEST.exists() else {}
+    manifest.setdefault("rows", {})
+    for row in rows:
+        manifest["rows"][row] = ccsd_row(row)
+    card, rev = card_and_rev()
+    manifest.update(
+        {
+            "command": COMMAND,
+            "binary": " ".join(BINARY) + " <config>",
+            "card": card,
+            "backend": "CUDA",
+            "rev": rev,
+            "profile": "dev",
+            "date": datetime.date.today().isoformat(),
+        }
+    )
+    manifest["rows"] = dict(sorted(manifest["rows"].items()))
+    CCSD_MANIFEST.write_text(
+        json.dumps(dict(sorted(manifest.items())), indent=2) + "\n"
+    )
+    print(f"wrote {CCSD_MANIFEST.relative_to(ROOT)} and {', '.join(rows)}")
+
+
 def main() -> None:
+    every = [CASE_ROW, *CCSD_ROWS]
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--row", action="append", choices=every)
+    rows = parser.parse_args().row or every
+    if CASE_ROW in rows:
+        eom_row()
+    ccsd = [r for r in rows if r in CCSD_ROWS]
+    if ccsd:
+        ccsd_rows(ccsd)
+
+
+def eom_row() -> None:
+    """The EOM row, `eom_h2o_ccpvdz_fc`: the JSON's orbitals in place of
+    the run directory's."""
     case = next(c for c in json.loads(TERMS.read_text())["cases"] if c["name"] == CASE)
     c = np.array(case["arrays"]["c"]["values"], dtype=np.float64)
     eps = np.array(case["arrays"]["eps"]["values"], dtype=np.float64)
@@ -103,19 +226,7 @@ def main() -> None:
             assert got.shape == shape, (block, got.shape, shape)
             written = output / f"mo_store_{block}.npy"
             shutil.copyfile(written, HERE / f"{PREFIX}_{block}.npy")
-    rev = subprocess.run(
-        ["git", "rev-parse", "--short=8", "HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    card = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()[0]
+    card, rev = card_and_rev()
     manifest = {
         "command": COMMAND,
         "binary": " ".join(BINARY) + " <config>",

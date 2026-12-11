@@ -173,7 +173,8 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/turn.rs`); moving the body to its crate is the fix",
+        "its iteration is fb-cc's (#3645) and its cases over it are fb-cc's `ccsd_device`; carbon \
+         monoxide's cc-pVTZ MO store would be 2.2 MiB and still build an ERI (decision 6)",
     ),
     (
         "eom_device",

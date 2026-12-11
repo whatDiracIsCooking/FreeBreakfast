@@ -264,6 +264,7 @@ dependencies = [
  "fb-kernel-abi",
  "fb-mp2",
  "fb-recipes",
+ "log",
  "serde_json",
  "wwr-sys",
 ]

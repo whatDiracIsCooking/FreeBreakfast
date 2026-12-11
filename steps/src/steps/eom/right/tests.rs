@@ -46,10 +46,8 @@ use fb_core_gpu::flow::{Held, StepStreams};
 use fb_core_gpu::turn_read;
 
 use super::*;
-use crate::steps::ccsd::buffers::home;
-use crate::steps::ccsd::buffers::{self, carve, carve_gpu0, energy_and_phi};
-use crate::steps::ccsd::cut;
-use crate::steps::ccsd::turn::Context;
+use crate::steps::ccsd::turn::ring_of;
+use fb_cc::ccsd::iteration::{self, Context, carve, carve_gpu0, energy_and_phi, home};
 
 /// `fb-cc`'s EOM-CCSD fixture. Its `cfg` repeats the file's own, which
 /// the steps' executor scan (`steps/tests/host/chain_host.rs`) reads in this
@@ -109,8 +107,8 @@ impl Bus for Run {
 
 /// The `ccsd` turn's Ω at `t + hR` and `t − hR`, each `[Ω2, Ω1]`.
 struct Residuals {
-    phases: cut::Phases,
-    work: buffers::Work,
+    phases: iteration::Phases,
+    work: iteration::Work,
     points: [(Vec<f64>, Vec<f64>); 2],
     omega: [Vec<f64>; 2],
 }
@@ -160,13 +158,13 @@ impl Step<Run> for ResidualProbe {
 
     fn mem_budget(case: &Case, budget: &Budget<'_>) -> Result<Residuals> {
         let phases = case.cut.phases(u64::MAX)?;
-        let t = cut::tenants(&case.cut, &phases, SPACE);
+        let t = iteration::tenants(&case.cut, &phases, SPACE);
         declare(
             budget,
             (&t.device, &t.pinned),
             (t.device_common, t.pinned_common),
         );
-        let lens = buffers::Work::lens(&case.cut, &phases, budget.gpus());
+        let lens = iteration::Work::lens(&case.cut, &phases, budget.gpus());
         let point = |sign: f64| {
             let at =
                 |x: &[f64], r: &[f64]| x.iter().zip(r).map(|(x, r)| x + sign * H * r).collect();
@@ -174,7 +172,7 @@ impl Step<Run> for ResidualProbe {
         };
         Ok(Residuals {
             phases,
-            work: buffers::Work::budget(lens, budget),
+            work: iteration::Work::budget(lens, budget),
             points: [point(1.0), point(-1.0)],
             omega: [Vec::new(), Vec::new()],
         })
@@ -193,21 +191,22 @@ impl Step<Run> for ResidualProbe {
         let case = view.shared();
         let (c, p, n) = (case.cut, out.phases, streams.gpus().len());
         let (l2, column) = (c.l2(), c.column());
-        let layout = || cut::tenants(&c, &p, SPACE);
+        let layout = || iteration::tenants(&c, &p, SPACE);
         let mut gpus: Vec<_> = (0..n).map(|k| carve(scratch, k, layout())).collect();
         let mut zero = carve_gpu0(scratch, layout());
         let ctx = Context {
             cut: c,
-            p,
-            n,
+            phases: p,
             eps: &case.eps,
             store: case.store(),
         };
+        let rings: Vec<_> = streams.gpus().iter().map(ring_of).collect::<Result<_>>()?;
+        let mut guards = held.all_gpus();
         for (at, (t1, t2)) in out.points.iter().enumerate() {
-            ctx.dress(held, streams, &mut gpus, t1, &mut out.work)?;
-            ctx.start(held, streams, &mut gpus, &mut zero, &out.work)?;
+            ctx.dress((&mut guards, &rings), &mut gpus, t1, &mut out.work)?;
+            ctx.start(&mut guards, &mut gpus, &mut zero, &out.work)?;
             {
-                let gpu = held.gpu(GPU0);
+                let gpu = &*guards[GPU0];
                 let on = &mut gpus[GPU0];
                 let mut h = home(&mut on.h_amps)?;
                 h[..l2].copy_from_slice(t2);
@@ -220,15 +219,14 @@ impl Step<Run> for ResidualProbe {
                 (zero.h_scalars, on.h_amps) = (Some(h_scalars), Some(h_amps));
             }
             ctx.turn(
-                held,
-                streams,
+                (&mut guards, &rings),
                 &mut gpus,
                 &mut zero,
                 &mut out.work,
                 false,
                 (t1, t2),
             )?;
-            let gpu = held.gpu(GPU0);
+            let gpu = &*guards[GPU0];
             let down = (gpu.stream()).download(home(&mut gpus[GPU0].h_out)?, &zero.omega)?;
             let h = turn_read!(down)?;
             out.omega[at] = h[..column].to_vec();

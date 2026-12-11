@@ -52,7 +52,7 @@ fn rows<const N: usize>(value: &Value) -> Vec<[f64; N]> {
 
 #[test]
 fn the_ccsd_gradient_references_hold_their_bars() {
-    let energy = cases("ccsd.json");
+    let energy = cases("../../../cc/gpu/tests/data/ccsd.json");
     let gradient = cases("ccsd_gradient.json");
     let names: Vec<_> = gradient
         .iter()

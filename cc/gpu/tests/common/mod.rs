@@ -8,7 +8,10 @@
 //! orbitals, the amplitudes' turn's host blocks, and an array's misses
 //! against the JSON's summary of it. Moved from `fb-steps`'
 //! `tests/common/eom.rs` (#3607); `fb-steps`' right-sigma unit test reads
-//! it too, by a `#[path]` module.
+//! it too, by a `#[path]` module. And the CCSD iteration's
+//! (`tests/ccsd_device.rs`, #3645): a case of `ccsd.json` and its
+//! committed MO store, orbital energies and E_scf (`ccsd_store`, the same
+//! generator's rows).
 
 #![allow(
     dead_code,
@@ -106,6 +109,35 @@ pub fn store() -> [Vec<f64>; 3] {
             .unwrap_or_else(|e| panic!("{e}; write it with tests/data/eom_mo_store_reference.py"))
             .data
     })
+}
+
+/// The case `name` of `ccsd.json`, PySCF's DF-CCSD energies
+/// (`ccsd_reference.py`).
+pub fn ccsd_case(name: &str) -> Value {
+    let text = std::fs::read_to_string(data().join("ccsd.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+        .clone()
+}
+
+/// The CCSD row `row` of `ccsd_mo_store.json`
+/// (`eom_mo_store_reference.py`): its MO store `[oo, vo, vv]`, as
+/// [`store`]'s, every orbital's energy, and its run directory's E_scf.
+pub fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
+    let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&text).unwrap();
+    let entry = &manifest["rows"][row];
+    let read = |file: &Value| {
+        let path = data().join(file.as_str().expect("a file name"));
+        fb_io::npy::read_npy(&path)
+            .unwrap_or_else(|e| panic!("{e}; write it with tests/data/eom_mo_store_reference.py"))
+            .data
+    };
+    let store = ["oo", "vo", "vv"].map(|block| read(&entry["blocks"][block]["file"]));
+    let eps = read(&entry["orbital_energies"]);
+    (store, eps, entry["scf_energy"].as_f64().unwrap())
 }
 
 /// The dress phase's host ends, `[oo, vo, ov, vv, shares]` in
