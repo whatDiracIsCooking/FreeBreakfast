@@ -12,13 +12,13 @@ response function, to 1e-12.
 It writes nothing, and nothing on main imports it: the scripts that did
 are at `cpp-final:tools/emit/` (`dipole_derivative_reference.py` the last).
 It is kept as the home of `FORMALDEHYDE_SKEW`, which the workspace's
-Hessian generators, `steps/tests/data/`'s `hessian_reference.py` and
-`hessian_response_reference.py` and `integrals/gpu/tests/data/`'s
-`df_hessian_reference.py` and `jk_derivative_reference.py`, cite as the
-skew formaldehyde they carry.
+Hessian generators, `steps/tests/data/`'s `hessian_reference.py`,
+`scf/gpu/tests/data/`'s `hessian_response_reference.py` and
+`integrals/gpu/tests/data/`'s `df_hessian_reference.py` and
+`jk_derivative_reference.py`, cite as the skew formaldehyde they carry.
 The Hessian's reference, PySCF's `df.hessian.rhf` whole and by term, is
 `steps/tests/data/hessian_reference.py`'s (`hessian.json`); its response
-part and CPHF solutions are `steps/tests/data/hessian_response_reference.py`'s;
+part and CPHF solutions are `scf/gpu/tests/data/hessian_response_reference.py`'s;
 water's frequencies at its DF-RHF minimum are
 `steps/tests/data/frequencies_reference.py`'s.
 """
@@ -71,7 +71,7 @@ CPHF_TOLERANCE = 1e-12
 # PySCF's Krylov solver stops once a new direction's squared norm is under
 # `lindep`, 1e-13 by default, whatever `tol` asks: on the water that leaves
 # mo1 with a residual of 7e-7. Lowered so `tol` decides, for every CPHF run
-# with `lib.krylov` patched to it (as steps/tests/data/hessian_response_reference.py
+# with `lib.krylov` patched to it (as scf/gpu/tests/data/hessian_response_reference.py
 # patches its own copy).
 KRYLOV_LINDEP = 1e-30
 

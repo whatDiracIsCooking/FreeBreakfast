@@ -64,7 +64,9 @@
    ],
    "c": "hessian_response_h2o_c.npy",
    "u": "hessian_response_h2o_u.npy",
-   "response": "hessian_response_h2o_response.npy"
+   "response": "hessian_response_h2o_response.npy",
+   "orbitals": "h2o_skew_ccpvdz",
+   "b": "hessian_response_h2o_b.npy"
   },
   {
    "name": "h2co",
@@ -152,7 +154,9 @@
    ],
    "c": "hessian_response_h2co_c.npy",
    "u": "hessian_response_h2co_u.npy",
-   "response": "hessian_response_h2co_response.npy"
+   "response": "hessian_response_h2co_response.npy",
+   "orbitals": "h2co_skew_ccpvdz",
+   "b": "hessian_response_h2co_b.npy"
   }
  ]
 }

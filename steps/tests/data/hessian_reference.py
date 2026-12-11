@@ -117,9 +117,9 @@ STALLED_TOLERANCE = 1e-6
 SUM_RULE_TOLERANCE = 1e-8
 
 
-def load(name: str):
-    """`<name>.py`, beside this script, as a module."""
-    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+def load(name: str, directory: Path = HERE):
+    """`<name>.py`, in `directory`, beside this script by default, as a module."""
+    spec = importlib.util.spec_from_file_location(name, directory / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -215,7 +215,9 @@ def case(ref, response_ref, spec: dict) -> dict:
 
 def main() -> None:
     ref = load("molecule")
-    response_ref = load("hessian_response_reference")
+    response_ref = load(
+        "hessian_response_reference", HERE.parents[2] / "scf" / "gpu" / "tests" / "data"
+    )
     lib.num_threads(1)
     lib.krylov = functools.partial(lib.krylov, lindep=response_ref.KRYLOV_LINDEP)
     doc = {"cases": [case(ref, response_ref, c) for c in CASES]}

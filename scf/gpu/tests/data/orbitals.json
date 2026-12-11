@@ -1,0 +1,119 @@
+{
+  "command": "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools python scf/gpu/tests/data/orbitals_reference.py",
+  "bars": {
+    "orthonormal": 1e-10,
+    "roothaan": 1e-08
+  },
+  "cases": [
+    {
+      "name": "h2o",
+      "source": "binary",
+      "binary": "cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>",
+      "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<root>/tests/data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "tests/data/h2o.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "card": "NVIDIA RTX A6000",
+      "backend": "CUDA",
+      "rev": "b8fc3339",
+      "profile": "release",
+      "date": "2026-12-07",
+      "scf": {
+        "converged": true,
+        "energy": -76.02675114054256,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "jk_passes": 17,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 3.007106935084122e-11
+      },
+      "nao": 24,
+      "nocc": 5,
+      "c": "cphf_h2o_c.npy",
+      "epsilon": "cphf_h2o_epsilon.npy",
+      "checks": {
+        "orthonormal": 1.9984014443252818e-14,
+        "roothaan": 9.382716825712123e-12
+      }
+    },
+    {
+      "name": "h2o_skew_ccpvdz",
+      "source": "steps/tests/data/runs/h2o_skew_ccpvdz/",
+      "config": "# The SCF of hessian.json's h2o, written into h2o_skew_ccpvdz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_skew_ccpvdz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2o_skew_ccpvdz\"\n[molecule]\nxyz = \"h2o_skew_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2o_skew_ccpvdz.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03",
+        "co_ccpvtz": "mp2.json's case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at the revision that adds calculation = \"mp2\"",
+        "h2o_ccpcvdz_accd": "mp2.json's all-electron core-valence case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at 81ddacdf",
+        "znh2_ccpvtz_accd": "gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz, added later by the same command on its config alone: NVIDIA GeForce RTX 3080, CUDA, release, 2026-12-05, at 74aed9f4; its energy test is 1e-10 Eh, not 1e-12, which is at the rounding of its 1779 Eh energy (its config says why), the commutator 1e-10 as every fixture's"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -76.02674469539483,
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 8.675573389687835e-11
+      },
+      "nao": 24,
+      "nocc": 5,
+      "c": "h2o_skew_ccpvdz_c.npy",
+      "epsilon": "h2o_skew_ccpvdz_epsilon.npy",
+      "checks": {
+        "orthonormal": 3.574918139293004e-14,
+        "roothaan": 3.565858719412063e-11
+      }
+    },
+    {
+      "name": "h2co_skew_ccpvdz",
+      "source": "steps/tests/data/runs/h2co_skew_ccpvdz/",
+      "config": "# The SCF of hessian.json's h2co, written into h2co_skew_ccpvdz/ by\n#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2co_skew_ccpvdz.toml\n# (provenance.json beside it has the card and the revision).\noutput = \"h2co_skew_ccpvdz\"\n[molecule]\nxyz = \"h2co_skew_ccpvdz.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nmax_iterations = 200\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+      "xyz": "h2co_skew_ccpvdz.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "run": {
+        "writer": "for t in steps/tests/data/runs/*.toml; do rm -rf \"${t%.toml}\"; cargo run --locked -p fb-steps --release --bin free-breakfast -- \"$t\"; done",
+        "card": "NVIDIA GeForce RTX 3080",
+        "backend": "CUDA",
+        "rev": "8b8fddcd",
+        "profile": "release",
+        "date": "2026-12-03",
+        "co_ccpvtz": "mp2.json's case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at the revision that adds calculation = \"mp2\"",
+        "h2o_ccpcvdz_accd": "mp2.json's all-electron core-valence case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at 81ddacdf",
+        "znh2_ccpvtz_accd": "gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz, added later by the same command on its config alone: NVIDIA GeForce RTX 3080, CUDA, release, 2026-12-05, at 74aed9f4; its energy test is 1e-10 Eh, not 1e-12, which is at the rounding of its 1779 Eh energy (its config says why), the commutator 1e-10 as every fixture's"
+      },
+      "scf": {
+        "converged": true,
+        "energy": -113.87173775314557,
+        "fp32_iterations": 0,
+        "guess_rank": 12,
+        "iterations": 22,
+        "n_alpha": 8,
+        "n_beta": 8,
+        "residual": 1.2508555092740304e-11
+      },
+      "nao": 38,
+      "nocc": 8,
+      "c": "h2co_skew_ccpvdz_c.npy",
+      "epsilon": "h2co_skew_ccpvdz_epsilon.npy",
+      "checks": {
+        "orthonormal": 7.549516567451064e-15,
+        "roothaan": 2.7196023211217835e-12
+      }
+    }
+  ]
+}

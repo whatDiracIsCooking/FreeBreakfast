@@ -1,7 +1,7 @@
-"""PySCF's DF-RHF CPHF solutions and Hessian response part, for fb-steps'
-`hessian_response_device` test (`docs/hessian.md`, "The equations"): at
-PySCF's converged DF-RHF orbitals, for every nuclear coordinate
-x = 3 A + k,
+"""PySCF's DF-RHF CPHF solutions and Hessian response part, for fb-scf's
+CPHF cases in `tests/cphf_device.rs` and fb-steps' `hessian_response_device`
+test (`docs/hessian.md`, "The equations"): at PySCF's converged DF-RHF
+orbitals, for every nuclear coordinate x = 3 A + k,
 
     B^x_ai = -F^(x)_ai + eps_i S^x_ai + [C_v^T G(D_S^x) C_o]_ai
     M U^x  = B^x
@@ -23,6 +23,14 @@ solutions less `partial_hess_elec`. Before it writes, it checks:
   -4 B.U - 2 (Sigma + Sigma^T) + 2 Omega + Theta over those pieces, within
   1e-9 of its largest element.
 
+And B again at the tree's own orbitals, `orbitals_reference.py`'s case
+`<name>_skew_ccpvdz` (`orbitals.json`; the same geometry, its run
+directory's), the right-hand side fb-scf's case hands its CPHF: before it
+writes, the dense solve at those orbitals, each orbital's sign aligned to
+`c`, is held to U within 1e-8, the bar the case holds the tree's solve to
+(the orbitals' commutator of 1e-10 moves B, and so U, at first order by
+about as much). Run `orbitals_reference.py` first.
+
 Cases, over the BSE documents the binary compiles in (`molecule.py`), the
 SCF at `conv_tol` 1e-12 and `conv_tol_grad` 1e-10:
 
@@ -42,12 +50,14 @@ files: `<name>_c` (nao x nao, the orbitals, ascending in energy),
 and `<name>_response` (3 n_atom x 3 n_atom, element (x, y) at
 x 3 n_atom + y of the flat data). `hessian_response.json` names them and
 carries the atoms (bohr), the sets, nao, naux, nocc, the energy and the
-orbital energies. BLAS and OpenMP are pinned to one thread, so a rerun
-writes the same bytes.
+orbital energies; `<name>_b` (the shape of `<name>_u`) is B at the tree's
+orbitals, and `orbitals` names their case. BLAS and OpenMP are pinned to
+one thread, so a rerun writes the same bytes.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
-    uv run --group tools python steps/tests/data/hessian_response_reference.py
+    OMP_NUM_THREADS=6 uv run --frozen --group tools \\
+        python scf/gpu/tests/data/hessian_response_reference.py
 """
 
 from __future__ import annotations
@@ -101,12 +111,15 @@ KRYLOV_LINDEP = 1e-30
 # The dense solve and the symmetric form against PySCF's, of the largest
 # element: both sides' solves at the DF MO integrals' conditioning.
 DENSE_TOLERANCE = 1e-9
+# The dense solve at the tree's orbitals against U, fb-scf's case's bar.
+TREE_TOLERANCE = 1e-8
 
 
 def molecule_reference():
-    """`molecule.py`, beside this script, as a module."""
+    """fb-steps' `molecule.py`, the tree's molecule in PySCF, as a module."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference",
+        HERE.parents[3] / "steps" / "tests" / "data" / "molecule.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -180,9 +193,9 @@ def column_mo1(mf, h1ao, sx):
     return mo1s, e1s, np.stack(columns, axis=1)
 
 
-def symmetric_form(mf, h1ao, sx) -> tuple[np.ndarray, np.ndarray]:
+def symmetric_form(mf, h1ao, sx) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The design's symmetric form over PySCF's pieces, U from a dense
-    solve; and that U, (n_vir n_occ) x 3 n_atom."""
+    solve; that U and B, each (n_vir n_occ) x 3 n_atom."""
     mol = mf.mol
     c, eps = mf.mo_coeff, mf.mo_energy
     nocc = int((mf.mo_occ > 0).sum())
@@ -211,7 +224,7 @@ def symmetric_form(mf, h1ao, sx) -> tuple[np.ndarray, np.ndarray]:
     h -= 2 * (sigma + sigma.T)
     h += 2 * np.einsum("xij,yij,ij->xy", soo, soo, eps[o, None] + eps[None, o])
     h += np.einsum("xmn,ymn->xy", d_s, g_s)
-    return h, u_cols
+    return h, u_cols, b_cols
 
 
 def case(ref, atoms: list, name: str) -> dict:
@@ -248,7 +261,7 @@ def case(ref, atoms: list, name: str) -> dict:
     total = hobj.hess_elec(eps, coeff, occ, mo1=mo1, mo_e1=mo_e1, h1ao=h1ao)
     response = flat(total - explicit)
     scale = np.abs(response).max()
-    dense, u_dense = symmetric_form(mf, h1ao, sx)
+    dense, u_dense, _ = symmetric_form(mf, h1ao, sx)
     err_u = np.abs(u_dense - u).max()
     assert err_u < DENSE_TOLERANCE * np.abs(u).max(), (name, "u", err_u)
     err_h = np.abs(dense - response).max()
@@ -259,6 +272,7 @@ def case(ref, atoms: list, name: str) -> dict:
         f"(symmetric form {err_h:.1e}, asymmetry "
         f"{np.abs(response - response.T).max():.1e})"
     )
+    b, orbitals = at_the_trees_orbitals(mf, hobj, (sx, d), name, u)
     return {
         "name": name,
         "atoms": [{"symbol": s, "coord": list(xyz)} for s, xyz in atoms],
@@ -274,7 +288,33 @@ def case(ref, atoms: list, name: str) -> dict:
         "c": save(f"hessian_response_{name}_c", coeff / d[:, None]),
         "u": save(f"hessian_response_{name}_u", u),
         "response": save(f"hessian_response_{name}_response", response.T),
+        "orbitals": orbitals,
+        "b": save(f"hessian_response_{name}_b", b),
     }
+
+
+def at_the_trees_orbitals(mf, hobj, sx_and_d, name: str, u: np.ndarray):
+    """B at `orbitals_reference.py`'s case `<name>_skew_ccpvdz`, the tree's
+    orbitals, and the case's name; the dense solve there held to `u`, each
+    orbital's sign aligned to PySCF's. Leaves `mf` at those orbitals."""
+    sx, d = sx_and_d
+    case = f"{name}_skew_ccpvdz"
+    entries = json.loads((HERE / "orbitals.json").read_text())["cases"]
+    entry = next(e for e in entries if e["name"] == case)
+    c_ref = mf.mo_coeff
+    nocc = int((mf.mo_occ > 0).sum())
+    mf.mo_coeff = np.load(HERE / entry["c"]) * d[:, None]
+    mf.mo_energy = np.load(HERE / entry["epsilon"])
+    h1ao = hobj.make_h1(mf.mo_coeff, mf.mo_occ)
+    _, u_tree, b = symmetric_form(mf, h1ao, sx)
+    sign = np.sign(np.einsum("mp,mn,np->p", mf.mo_coeff, mf.get_ovlp(), c_ref))
+    nv = sign.size - nocc
+    flip = np.outer(sign[:nocc], sign[nocc:]).reshape(-1)[:, None]
+    assert flip.size == nv * nocc
+    err = np.abs(flip * u_tree - u).max()
+    assert err < TREE_TOLERANCE, (case, "u at the tree's orbitals", err)
+    print(f"{name}: at the tree's {case}, |U - U_pyscf| {err:.1e}")
+    return b, case
 
 
 def main() -> None:
