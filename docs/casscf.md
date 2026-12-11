@@ -258,6 +258,27 @@ level-shifted Newton step `x = −(H̃ − μ)⁻¹ g`, μ below H̃'s lowest
 eigenvalue, so it descends past a saddle along the negative curvature;
 `Trah::within` fits it to the trust radius with no further product.
 
+**A symmetric saddle is left the way rounding points** (#3583). Where the
+loop reaches a stationary point of the average that keeps a mirror and
+the curvature along a rotation breaking it is negative, the gradient's
+component along that rotation is zero but for rounding, so the step's
+sign along it, and the image the loop lands on, is the J/K pass's
+rounding's, which differs from run to run. Water cc-pVDZ CAS(4,4) SA-2 at
+(0.7, 0.3) over the default active space is such a case: by its third
+macro iteration the loop is at the C₂ᵥ point, |g| 1.6e-2, and from there
+two runs reach the same energy at the two images, their gradients the
+same with the H atoms swapped and y negated. Nothing in the loop picks an
+image: its guess, the CI's start and the Davidson's are each the same on
+every run, and making the rounding the same is bitwise equality, which
+the tree does not pursue ([`testing.md`](testing.md), "Acceptance
+criteria: one run, a bar from analysis"). So the four examples whose
+answer would be one image, `casscf_sa_gradient.toml`,
+`casscf_dw_gradient.toml`, `casscf_nac.toml` and `casscf_dw_nac.toml`,
+take `water_cs.xyz`, the same water with one O–H bond stretched to
+1.0 Å, which has no mirror exchanging the H atoms: two runs of each give
+the same gradient or coupling element for element, to 3e-14 (the RTX
+3080, CUDA).
+
 **The preconditioner is shifted** (#3254): the augmented Hessian's
 diagonal `[0, diag(H)]` less each Davidson iteration's Ritz value θ,
 `(diag − θ)⁻¹`, Davidson's own form, each denominator held off zero at
