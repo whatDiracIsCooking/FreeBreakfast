@@ -77,7 +77,6 @@ const KEPT: &[(&str, u32)] = &[
     ("eri_device", 3638),
     ("eri_host", 3608),
     ("gradient_device", 3605),
-    ("mp2_device", 3651),
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
     ("one_electron_hessian_device", 3632),
