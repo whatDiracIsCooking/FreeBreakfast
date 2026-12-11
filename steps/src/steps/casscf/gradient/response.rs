@@ -142,8 +142,8 @@ impl Step<MainBus> for CasscfResponseStep {
     /// RDMs) or a coupling's g^(IJ) ([`nac::transition_gradient`] at the
     /// pair's symmetrized transition RDMs), H at the weighted RDMs
     /// ([`Hessian::new`]), H̃ over it with its response at
-    /// [`response_tolerance_for`] the solve's, and the Z-vector
-    /// ([`fb_mcscf::zvector::Tenants::solve`]) to `[casscf]
+    /// [`response_tolerance_for`] the solve's, its probe column and the
+    /// Z-vector ([`fb_mcscf::zvector::Tenants::solve`]) to `[casscf]
     /// response_tolerance`, a coupling's by [`nac::tolerance`]; with
     /// dynamic weights every root's g_r (then a coupling's g^(IJ)), each
     /// root's solve, u and the mix or a coupling's last solve (the
@@ -152,7 +152,8 @@ impl Step<MainBus> for CasscfResponseStep {
     ///
     /// # Errors
     /// `Unsupported` for a gap under 1e-10 without `[nac] mult_ediff`; an
-    /// enqueue's, a copy's or a read's failure, the manager calls', and the
+    /// enqueue's, a copy's or a read's failure, the manager calls', the
+    /// probe's `Divergence` for a saddle (naming its `p·Ap`) and the
     /// solve's (`Divergence`, `MaxIterationsExceeded`); with dynamic
     /// weights `Numerical` naming β for a singular `1 + M W′ᵀ`.
     #[allow(clippy::too_many_lines, reason = "the point's pieces, then the solve")]

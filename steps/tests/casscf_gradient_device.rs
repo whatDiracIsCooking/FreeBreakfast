@@ -36,6 +36,13 @@
 //!   the loop's first-order bar. Θ is in it at unequal weights. Slow.
 //! - Each run's Z-vector true residual under `[casscf]
 //!   response_tolerance`, the default 1e-10.
+//!
+//! **A saddle of the averaged energy is refused**: water's SA-2 at (0.7,
+//! 0.3) over `active` [2, 3, 5, 6] converges to a stationary point whose
+//! H̃ has a negative direction, and `casscf_response`'s probe column
+//! refuses it, naming its `p·Ap` (`docs/casscf_gradient.md`, "The
+//! state-averaged Lagrangian"); the default active orbitals reach a
+//! minimum, which `examples.rs`' `casscf_sa_gradient_example` runs.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,6 +53,7 @@ mod common;
 
 use std::path::Path;
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
 use fb_steps::{CasscfGradientStep, Config, run};
@@ -345,4 +353,31 @@ fn the_stretched_water_root_matches_the_fixture() {
     let want = [("total", rows(&case["roots"][root]["gradient"]))];
     let energy = case["energies"][root].as_f64().unwrap();
     state_average(name, config, root, energy, &want, STRETCHED_BAR);
+}
+
+/// Water's SA-2 CAS(4,4) at (0.7, 0.3) over `active` [2, 3, 5, 6], from
+/// the RHF: the CASSCF converges to a saddle point of the averaged energy
+/// (#3404), and `[gradient]` is refused by `casscf_response`'s probe
+/// column, a `Divergence` naming its `p·Ap`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_saddle_of_the_state_average_is_refused_naming_p_ap() {
+    // FULL CHAIN: the refusal is the response's, after the run's own
+    // CASSCF reaches the saddle; no committed run directory holds one.
+    let mut config = common::chain_with(
+        "h2o.xyz",
+        "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\nnroots = 2\n\
+         weights = [0.7, 0.3]\nconv_tol_grad = 1e-8\n[gradient]\nroot = 1\n",
+    );
+    config.output = None;
+    let Err(e) = run(config, Backing::Real) else {
+        panic!("the saddle's gradient ran");
+    };
+    println!("refused: {}", e.message);
+    assert_eq!(e.kind, ErrorKind::Divergence, "{}", e.message);
+    assert!(
+        e.message.contains("probe column") && e.message.contains("p·Ap"),
+        "{}",
+        e.message
+    );
 }

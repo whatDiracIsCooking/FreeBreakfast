@@ -113,7 +113,8 @@ impl Spans {
 }
 
 impl Tenants<'_> {
-    /// Every root's multipliers at its own right-hand side: root r's z_o,
+    /// H̃'s probe column ([`zvector::Tenants::probe`]), once, then every
+    /// root's multipliers at its own right-hand side: root r's z_o,
     /// z_c and Θ ([`zvector::Tenants::solve`]'s) at g_r, the `count` from
     /// `r count` of `gradients`, into `z_o` from `r count`, `z_c` from
     /// `r B` (B = `z_c.len() / R`, a root's full layout over every root)
@@ -122,7 +123,8 @@ impl Tenants<'_> {
     /// solve's report, in the roots' order.
     ///
     /// # Errors
-    /// The first solve's error, as [`zvector::Tenants::solve`]'s.
+    /// The probe's `Divergence` for a singular or saddle H̃, and the first
+    /// solve's error, as [`zvector::Tenants::solve`]'s.
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took a host
@@ -151,6 +153,7 @@ impl Tenants<'_> {
         let (n, r) = (self.count, self.roots);
         let block = z_c.len() / r;
         let pairs = r * (r - 1) / 2;
+        self.zvector.probe(held, relaxed, diagonal, tolerance)?;
         (0..r)
             .map(|root| {
                 self.zvector.solve(

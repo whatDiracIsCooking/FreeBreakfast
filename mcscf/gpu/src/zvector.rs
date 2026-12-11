@@ -208,6 +208,7 @@ pub struct Spans {
     step: Span<f64>,
     product: Span<f64>,
     h_pairs: Span<f64>,
+    h_probe: Span<f64>,
     h_along: Span<f64>,
 }
 
@@ -221,8 +222,11 @@ pub struct Tenants<'a> {
     inverse: DeviceScratch<'a, f64>,
     step: DeviceScratch<'a, f64>,
     product: DeviceScratch<'a, f64>,
-    /// The preconditioner's upload and the restart's residual read.
+    /// The preconditioner's upload, the restart's residual read and the
+    /// probe column's reads.
     h_pairs: Option<PinnedScratch<'a, f64>>,
+    /// The probe column's s.
+    h_probe: PinnedScratch<'a, f64>,
     /// δ's part along the roots.
     h_along: PinnedScratch<'a, f64>,
 }
@@ -232,7 +236,8 @@ impl Spans {
     /// for `count` packed pairs and `n_roots` roots: on gpu0 −b, the
     /// preconditioner, the restart's step and its product (`count` each),
     /// then [`Pcg::new`]'s at order `count` and one column; pinned, a
-    /// host end of `count` and δ's part along the roots (`n_roots²`). H̃'s
+    /// host end of `count`, the probe column's s (`count`) and δ's part
+    /// along the roots (`n_roots²`). H̃'s
     /// own are [`Response::new`](crate::relaxed_hessian::Response::new)'s
     /// for one column.
     #[debug_requires(le!(1, count) && le!(1, n_roots), "a pair and a root")]
@@ -246,6 +251,7 @@ impl Spans {
             step: device.span(count),
             product: device.span(count),
             h_pairs: pinned.span(count),
+            h_probe: pinned.span(count),
             h_along: pinned.span(n_roots * n_roots),
         }
     }
@@ -267,12 +273,58 @@ impl Spans {
             step: dev(self.step),
             product: dev(self.product),
             h_pairs: Some(scratch.pinned(GPU0, self.h_pairs)),
+            h_probe: scratch.pinned(GPU0, self.h_probe),
             h_along: scratch.pinned(GPU0, self.h_along),
         }
     }
 }
 
 impl Tenants<'_> {
+    /// The probe column of H̃, the block solve's
+    /// ([`BlockTenants::solve`], the module's "The block solve", 2.), on
+    /// `relaxed` with `diagonal` H's diagonal over the pairs, to
+    /// `tolerance`: H̃ u = −s for a fixed unit s, its Rayleigh quotient
+    /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back. A Z-vector on H̃ is
+    /// [`Tenants::solve`]'s after it, the caller's to run once an H̃: a
+    /// state average's saddle point has an H̃ with a negative direction
+    /// the Z-vector's own Krylov space need not meet, and there its PCG
+    /// has no convergence guarantee (`docs/casscf_gradient.md`, "The
+    /// state-averaged Lagrangian"). One more solve's products.
+    ///
+    /// # Errors
+    /// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
+    /// diag(H), or the solve meeting a direction H̃ is not positive along
+    /// (naming its `p·Ap` and column) or 200 products; a product's, an
+    /// enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(le!(self.count, diagonal.len()), "the diagonal holds the pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    pub fn probe(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        diagonal: &[f64],
+        tolerance: f64,
+    ) -> Result<f64> {
+        let n = self.count;
+        precondition(held, &mut self.inverse, &mut self.h_pairs, &diagonal[..n])?;
+        probe_column(
+            &mut self.solver,
+            held,
+            relaxed,
+            (
+                &mut part_mut(&mut self.rhs, 0, n),
+                &self.inverse,
+                &mut part_mut(&mut self.step, 0, n),
+            ),
+            (&diagonal[..n], tolerance),
+            (&mut self.h_probe[..n], &mut self.h_pairs),
+        )
+    }
+
     /// z_o, z_c and Θ for the orbital right-hand side `gradient` over the
     /// packed pairs (the module's steps), into `z_o`, `z_c` (the full
     /// layout, root r's from `r L`) and `theta` (Θ_sr for r < s in
@@ -325,6 +377,7 @@ impl Tenants<'_> {
             product,
             h_pairs,
             h_along,
+            ..
         } = self;
         let (n, r) = (*count, *roots);
         // `Pcg::new`'s contract held `count` within an i32.
@@ -335,11 +388,7 @@ impl Tenants<'_> {
         let gpu = held.gpu(GPU0);
         let b = part(gradient, 0, n);
         gpu.geam(OP_N, OP_N, ni, 1, -1.0, &b, ni, 0.0, &b, ni, rhs, ni)?;
-        let mut host = h_pairs.take().expect("the host end is home");
-        for (to, d) in host.iter_mut().zip(&diagonal[..n]) {
-            *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
-        }
-        *h_pairs = Some(turn_read!(gpu.stream().upload(inverse, host)?)?);
+        precondition(held, inverse, h_pairs, &diagonal[..n])?;
 
         let mut z = part_mut(z_o, 0, n);
         let (sweeps, _) = solver.solve(
@@ -456,6 +505,102 @@ fn probe(into: &mut [f64]) {
     for v in into.iter_mut() {
         *v /= norm;
     }
+}
+
+/// The probe column (the module's "The block solve", 2.), the one check
+/// of H̃'s curvature both solves run: H̃ u = −s for [`probe`]'s s over
+/// the `s.len()` pairs, by `solver` on `relaxed` from zero, preconditioned
+/// by `inverse`, to `tolerance`, −s in `minus` and u in `u`, the reads
+/// through `h_io`; ρ = −u·s / u·u back, over `diagonal` H's over the
+/// pairs.
+///
+/// # Errors
+/// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
+/// diag(H), or the solve meeting a direction H̃ is not positive along
+/// (naming its `p·Ap` and column) or 200 products; a product's, an
+/// enqueue's or a read's failure.
+///
+/// # Panics
+/// If an earlier read through `h_io` failed, which took the host end
+/// with it.
+fn probe_column(
+    solver: &mut Solver<'_>,
+    held: &mut Held<'_>,
+    relaxed: &mut RelaxedHessian<'_, '_>,
+    (minus, inverse, u): (
+        &mut PartMut<'_, f64>,
+        &impl DeviceSlice<f64>,
+        &mut PartMut<'_, f64>,
+    ),
+    (diagonal, tolerance): (&[f64], f64),
+    (s, h_io): (&mut [f64], &mut Option<PinnedScratch<'_, f64>>),
+) -> Result<f64> {
+    let n = s.len();
+    probe(s);
+    let gpu = held.gpu(GPU0);
+    let mut host = home(h_io, "probe column's reads");
+    for (to, v) in host.iter_mut().zip(s.iter()) {
+        *to = -v;
+    }
+    host = turn_read!(gpu.stream().upload(&mut part_mut(minus, 0, n), host)?)?;
+    *h_io = Some(host);
+    let singular = |e: Error| match e.kind {
+        ErrorKind::Divergence | ErrorKind::MaxIterationsExceeded => Error::divergence(format!(
+            "mcscf: the CI-relaxed Hessian H̃ is singular or not positive, a saddle of the \
+             averaged energy: {}",
+            e.message
+        )),
+        _ => e,
+    };
+    solver
+        .solve(
+            held,
+            "H̃'s probe column",
+            (&part(minus, 0, n), inverse),
+            &mut part_mut(u, 0, n),
+            (tolerance, MAX_PRODUCTS, false),
+            &mut [0.0],
+            relaxed,
+        )
+        .map_err(singular)?;
+    let gpu = held.gpu(GPU0);
+    let host = home(h_io, "probe column's reads");
+    let host = turn_read!(gpu.stream().download(host, &part(u, 0, n))?)?;
+    let (us, uu) = (host[..n].iter().zip(s.iter()))
+        .fold((0.0, 0.0), |(us, uu), (u, s)| (us + u * s, uu + u * u));
+    *h_io = Some(host);
+    let rho = -us / uu;
+    let bar = PROBE_BAR * diagonal[..n].iter().fold(0.0_f64, |l, d| l.max(*d));
+    if rho.is_nan() || rho <= bar {
+        return Err(Error::divergence(format!(
+            "mcscf: the CI-relaxed Hessian H̃ is singular: the probe column's Rayleigh quotient \
+             {rho:.3e} is not above the bar {bar:.3e}, 1e-8 of max diag(H)"
+        )));
+    }
+    Ok(rho)
+}
+
+/// The preconditioner `1 / diag(H)` (a pair under 1e-8 left unscaled)
+/// from `diagonal` into `inverse`, through the host end `h_io`.
+///
+/// # Errors
+/// The upload's failure.
+///
+/// # Panics
+/// If an earlier read through `h_io` failed, which took the host end
+/// with it.
+fn precondition(
+    held: &mut Held<'_>,
+    inverse: &mut DeviceScratch<'_, f64>,
+    h_io: &mut Option<PinnedScratch<'_, f64>>,
+    diagonal: &[f64],
+) -> Status {
+    let mut host = home(h_io, "preconditioner's upload");
+    for (to, d) in host.iter_mut().zip(diagonal) {
+        *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
+    }
+    *h_io = Some(turn_read!(held.gpu(GPU0).stream().upload(inverse, host)?)?);
+    Ok(())
 }
 
 /// The pairs r < s of `weights`' roots, in [`rotating_pairs`]' order, with
@@ -729,12 +874,9 @@ impl BlockTenants<'_> {
         zero_theta.fill(0.0);
 
         // The preconditioner, the CI's vector of ones and the zeros.
+        precondition(held, inverse, h_io, &diagonal[..n])?;
         let gpu = held.gpu(GPU0);
         let mut host = home(h_io, "block solve's reads");
-        for (to, d) in host.iter_mut().zip(&diagonal[..n]) {
-            *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
-        }
-        host = turn_read!(gpu.stream().upload(inverse, host)?)?;
         host[..l].fill(1.0);
         host = turn_read!(gpu.stream().upload(ones, host)?)?;
         *h_io = Some(host);
@@ -758,47 +900,19 @@ impl BlockTenants<'_> {
             )?;
         }
 
-        // The probe: H̃ u = −s, its Rayleigh quotient ρ = −u·s / u·u.
-        probe(s);
-        let gpu = held.gpu(GPU0);
-        let mut host = home(h_io, "block solve's reads");
-        for (to, v) in host.iter_mut().zip(s.iter()) {
-            *to = -v;
-        }
-        host = turn_read!(gpu.stream().upload(&mut part_mut(minus, 0, n), host)?)?;
-        *h_io = Some(host);
-        let singular = |e: fb_core::error_handling::Error| match e.kind {
-            ErrorKind::Divergence | ErrorKind::MaxIterationsExceeded => Error::divergence(format!(
-                "mcscf: the CP-CASSCF's H̃ is singular or not positive: {}",
-                e.message
-            )),
-            _ => e,
-        };
-        solver
-            .solve(
-                held,
-                "the CP-CASSCF's probe column",
-                (&part(minus, 0, n), &*inverse),
+        // The probe column: H̃ u = −s, its Rayleigh quotient ρ.
+        let rho = probe_column(
+            solver,
+            held,
+            relaxed,
+            (
+                &mut part_mut(minus, 0, n),
+                &*inverse,
                 &mut part_mut(lambda_o, 0, n),
-                (tolerance, MAX_PRODUCTS, false),
-                &mut residuals[..1],
-                relaxed,
-            )
-            .map_err(singular)?;
-        let gpu = held.gpu(GPU0);
-        let host = home(h_io, "block solve's reads");
-        let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, n))?)?;
-        let (us, uu) = (host[..n].iter().zip(s.iter()))
-            .fold((0.0, 0.0), |(us, uu), (u, s)| (us + u * s, uu + u * u));
-        *h_io = Some(host);
-        let rho = -us / uu;
-        let bar = PROBE_BAR * diagonal[..n].iter().fold(0.0_f64, |l, d| l.max(*d));
-        if rho.is_nan() || rho <= bar {
-            return Err(Error::divergence(format!(
-                "mcscf: the CP-CASSCF's H̃ is singular: the probe column's Rayleigh quotient \
-                 {rho:.3e} is not above the bar {bar:.3e}, 1e-8 of max diag(H)"
-            )));
-        }
+            ),
+            (&diagonal[..n], tolerance),
+            (s, h_io),
+        )?;
 
         for start in (0..columns).step_by(k) {
             let kb = k.min(columns - start);

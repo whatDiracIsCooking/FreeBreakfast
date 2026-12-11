@@ -26,7 +26,7 @@ page (#3094), and so do the NEVPT2 gradient and coupling
 | The two-electron terms | **One store and a list of Coulomb pairs**, one `EriManager::gradient_stores` pass ([`mp2_gradient.md`](mp2_gradient.md), "The store"): the derivative integrals are walked once a gradient, whatever the case | The gradient is linear in Γ and W_PQ; the store's shape is the DF-MP2 gradient's, so no new pass and no change to `integrals/gpu/src/df_eri/gradient.rs` ("The store and the pairs") |
 | The store's shape | Left factor C_occ; right factor C_occ for a functional alone (`n_occ × n_occ`), C (`n_occ × n_mo`) once the orbital response is in it; scale −1; partner the unfitted pairs T over the same factors | Every term fits it, the response's κ folded into the slab since C κ lies in C's span; the prototype held each case to PySCF ("What the equations were checked against") |
 | The functional | One form for every case: ω E_cc + E_act(γ, Γ) at a core weight ω, 1 for a root and 0 for a coupling or a mix summing to 0 | The energy is affine in the active RDMs at fixed orbitals, so a root, a mix, z_c's transition RDMs and a coupling's numerator differ only in (γ, Γ, ω) |
-| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; its Schur block solve, `BlockTenants::solve`, is the Hessian's and the NEVPT2 Lagrangian's ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The Z-vector's right-hand sides"), and the coupled solvers are not ported |
+| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart, after the block solve's probe column, which refuses a saddle of the averaged energy; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; its Schur block solve, `BlockTenants::solve`, is the Hessian's and the NEVPT2 Lagrangian's ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The Z-vector's right-hand sides"), and the coupled solvers are not ported |
 | Dynamic weights | One Z-vector a root and a correction u from them, by the Woodbury identity, the rest the fixed-weight Lagrangian at the converged weights | The weights' response is rank `nroots`, so the operator H̃ + G W′ᵀ Gᵀ is never formed ("Dynamic weights") |
 | Where it runs | The Z-vector and the densities on gpu0 in fp64, every J and K and the derivative pass through the manager over every GPU; the one-electron terms and the CSF term on the host | As the energy's: nothing is split but the manager's passes, so a result is the same on any GPU count by construction |
 
@@ -157,6 +157,27 @@ Z-vector:
   at 1e-2 of t, at least 1e-10. z_c is the last product's δ with every root
   projected out, in PySCF's `gen_g_hop` coordinates, **unweighted**: root r's
   CI row is `(H₀ − E_r) z_c,r + P H′(z_o) c_r = 0`.
+- **A saddle is refused.** Before the Z-vector, once an H̃, the probe
+  column of the Hessian's CP solve, the same function
+  (`fb_mcscf::zvector::Tenants::probe`; [`casscf_hessian.md`](casscf_hessian.md),
+  "Config"): H̃ u = −s for a fixed unit s by the same `pcg` to the same
+  tolerance. A direction with `p·Ap ≤ 0` met on the way, or the
+  Rayleigh quotient −u·s / u·u at or under 1e-8 of max diag(H), is a
+  `Divergence` naming it: the CASSCF stopped at a saddle point of the
+  averaged energy, or a singular one, where the gradient is still that
+  stationary point's but the Z-vector's `pcg` on an indefinite H̃ has
+  no convergence guarantee and its own Krylov space need not meet the
+  negative direction. Water cc-pVDZ SA-2 at (0.7, 0.3) over `active`
+  [2, 3, 5, 6] is such a point (#3404), 30 mEh above the default active
+  space's minimum. With dynamic weights the probe runs once before the
+  roots' solves; a coupling's last solve is on the same H̃. Its cost is
+  one more solve's products, from a unit s spread over every pair: on
+  the four water examples (a debug build, the RTX 3080) the response's
+  solve went from 149 to 332 ms (`casscf_sa_gradient.toml`), 281 to 472
+  (`casscf_dw_gradient.toml`), 173 to 236 (`casscf_nac.toml`) and 501 to
+  1181 (`casscf_dw_nac.toml`, the gap-scaled tolerance). In one process
+  the Z-vectors after it are the same to the bit as without it: `pcg`
+  starts from zero and H̃'s products keep no state.
 - **The rotations among the roots.** At unequal weights each pair r < s
   whose weights differ past 1e-8 of the larger is a parameter of the
   averaged energy, with curvature 2 (w_r − w_s)(E_s − E_r). H̃ eliminates
@@ -356,7 +377,7 @@ functional they build comes from the plan, not from a key of their own.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `casscf_response` | On gpu0 under the manager's lock (H̃'s J and K through the manager on every GPU): the Z-vector of the run's functional, root `[gradient] root`'s g_I (else `[hessian] root`'s, a Hessian's z), a coupling's g^(IJ) at its gap-scaled tolerance, or with dynamic weights one solve a root, M, u and the mix's multipliers, of a coupling one more solve at g^(IJ) + Σ_s u_s g_s. Not in a one-root plan | z_o, z_c, Θ (or the mix's and v, of a coupling u), the products and the true residuals; with dynamic weights also every root's own z_r and g_r on the host, which the Hessian's Woodbury step reads ([`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights") | #3088, #3090, #3091, #3092, #3411 |
+| `casscf_response` | On gpu0 under the manager's lock (H̃'s J and K through the manager on every GPU): H̃'s probe column, refusing a saddle ("The state-averaged Lagrangian"), then the Z-vector of the run's functional, root `[gradient] root`'s g_I (else `[hessian] root`'s, a Hessian's z), a coupling's g^(IJ) at its gap-scaled tolerance, or with dynamic weights one solve a root, M, u and the mix's multipliers, of a coupling one more solve at g^(IJ) + Σ_s u_s g_s. Not in a one-root plan | z_o, z_c, Θ (or the mix's and v, of a coupling u), the products and the true residuals; with dynamic weights also every root's own z_r and g_r on the host, which the Hessian's Woodbury step reads ([`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights") | #3088, #3090, #3091, #3092, #3411, #3404 |
 | `casscf_df_gradient` | Under the manager's lock and every GPU's: D, W, T^w, the store, its partner and the pairs, and one `gradient_stores` pass; of a coupling the CSF matrix Dᵀ − D on gpu0 after it | The three-center term, W_PQ, and D and W read back; of a coupling Dᵀ − D read back | #3087, #3088, #3091 |
 | `casscf_gradient` | A host step: the one-electron terms at D and W, Σ W_PQ d(P\|Q), ω dV_nn, the sum | The gradient, its terms | #3087 |
 | `casscf_nac` | A host step: h_IJ's one-electron and metric terms and sum, the CSF term by the overlap's half derivative, the total by the options | h_IJ, d^CSF, the total | #3091 |

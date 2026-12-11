@@ -42,11 +42,14 @@ type Into<'a, 'b> = (
 impl Solves {
     /// The multipliers into `into`'s z_o, z_c and Θ, from `scratch`'s
     /// tenants on `relaxed`, the right-hand sides `gradients` (H's diagonal
-    /// `diagonal`) each to `tolerance`: the one solve's, or with dynamic
-    /// weights [`Spans::solve`]'s at `energies` and root `root`, v into
-    /// `into`'s; each solve's true residual and products into `reports`'.
+    /// `diagonal`) each to `tolerance`: H̃'s probe column
+    /// ([`zvector::Tenants::probe`]) then the one solve's, or with dynamic
+    /// weights [`Spans::solve`]'s at `energies` and root `root`, which
+    /// probes too, v into `into`'s; each solve's true residual and
+    /// products into `reports`'.
     ///
     /// # Errors
+    /// The probe's `Divergence` for a saddle H̃, naming `p·Ap`;
     /// [`zvector::Tenants::solve`]'s, or [`Spans::solve`]'s.
     #[allow(
         clippy::too_many_arguments,
@@ -75,7 +78,9 @@ impl Solves {
             ),
             Solves::One(spans) => {
                 let ((z_o, z_c, theta), _, _) = into;
-                let solved = (spans.carve(scratch)).solve(
+                let mut tenants = spans.carve(scratch);
+                tenants.probe(held, relaxed, diagonal, tolerance)?;
+                let solved = tenants.solve(
                     held,
                     relaxed,
                     (gradients, diagonal),
