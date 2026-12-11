@@ -173,6 +173,9 @@ H2CO_CASES = [
     {"name": "h2co_ccpvdz", "weights": [1.0], "descend": True},
     {"name": "h2co_ccpvdz_sa2", "weights": [0.5, 0.5]},
 ]
+# --relaxed's cases: the three equal weights' water (#3301) is no case of
+# casscf_dipole_relaxed.json.
+RELAXED_NAMES = ["h2o_631g", "h2o_631g_sa3_unequal", "h2o_631g_sa3_mixed"]
 NAMES = [c["name"] for c in H2CO_CASES + WATER_CASES] + [
     f"h2co_skew_ccpvdz_dw2_beta{b:g}" for b in (3.0, 10.0)
 ]
@@ -403,13 +406,13 @@ def relaxed_case(case: dict, timing: bool = False) -> dict | None:
 
 
 def relaxed_main(out: pathlib.Path, timing: bool) -> None:
-    """--relaxed: casscf_dipole_relaxed.json, every water case."""
+    """--relaxed: casscf_dipole_relaxed.json, RELAXED_NAMES' water cases."""
     t0 = time.time()
     if timing:
         relaxed_case(WATER_CASES[2], timing=True)
         print(f"timing done in {time.time() - t0:.0f} s")
         return
-    cases = [relaxed_case(c) for c in WATER_CASES]
+    cases = [relaxed_case(c) for c in WATER_CASES if c["name"] in RELAXED_NAMES]
     doc = {
         "description": "The relaxed dipole of each root of the stretched "
         "water's DF-CASSCF, mu_c = sum_A Z_A R_Ac - dE_I / dF_c about the xyz "
@@ -846,7 +849,7 @@ def main() -> None:
     if args.relaxed:
         if args.only:
             parser.error(
-                "--relaxed writes every water case; --only is for the other file"
+                "--relaxed writes its three water cases; --only is for the other file"
             )
         relaxed_main(args.out, args.time)
         return
