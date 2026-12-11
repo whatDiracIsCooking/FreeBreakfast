@@ -1064,7 +1064,7 @@ Only stack picked the spanning windows over the warp-shared tower here.
 **The two timed at g** (#2481): four `ssd2eri3` classes, each in both
 forms, on the RTX 3080 (CUDA) and the gfx1200 (RX 9060 XT, HIP), in two
 systems in cc-pVTZ / cc-pVTZ-acCD-6-6: the skew ZnH₂ of the kernel's own
-test (`integrals/gpu/tests/three_center_hessian.rs`) and a Zn₄
+test (`integrals/gpu/tests/device/three_center_hessian.rs`) and a Zn₄
 tetrahedron, Zn–Zn 2.66 Å. One launch a class over all its cells, cut as
 the steps cut them, at a random Γ; the median of 5 launches after one
 warm-up, wall time to the stream's sync, one run of each form, holding
@@ -1188,7 +1188,7 @@ has one, and a carbon s–s pair 81. `ssgeri3` and `ssxeri3` give a cell to
 one thread in blocks of four warps; `ssd2eri3` gives it to one warp, a
 block a cell.
 
-The probe is `integrals/gpu/tests/deep_contractions.rs` (`#[ignore]`d,
+The probe is `integrals/gpu/tests/device/deep_contractions.rs` (`#[ignore]`d,
 run by hand): one launch a class `⟨la, lb, lP⟩`, every shell pair
 unscreened, a random Γ, each launch timed alone from its cells' upload to
 its end, in release on the RTX 3080 (sm_86, 68 SMs, driver 580.126.20)
@@ -1238,7 +1238,7 @@ launches by the budget's rule at `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`
 (100,000): the probe again with the atomics, at 487d9cdc and
 FelizJueves b821b92, ZnH₂'s pass 174.7 s whole and 2.25 s under the
 budget, gly5's 5.10 s and 2.94 s (no other process on the card; time
-only, `integrals/gpu/tests/jk_derivative_device.rs` holding the values).
+only, `integrals/gpu/tests/device/jk_derivative_device.rs` holding the values).
 
 **The slowest launches**, ZnH₂ (cells, time):
 
@@ -1614,13 +1614,13 @@ fit but exchange, whose term is thirty times smaller.
 | d²S, d²T, d²V and d²(P\|Q) contracted, each from a spherical M, on the crate's pool, by translational invariance over the bra-bra block (each task writes its own atom's rows, so `per_atom` is not generalised) | `fb-integrals-host`, `s_overlap_hessian.rs`, `t_kinetic_hessian.rs`, `v_potential_en_hessian.rs`, `df_metric_hessian.rs` (#2144, #2145); its cases `integrals/host/tests/one_electron_hessian.rs` and `metric_hessian.rs` |
 | V_nn's second derivative, beside its gradient, which moved there from `one_electron_gradient` | `fb-basis`, `basis/src/molecule.rs` (#2144) |
 | S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145); by shell pair beside the SCF and gathered, `hessian_store.rs` and `df_metric_hessian.rs`'s `metric_first_*` (#2586) |
-| `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `integrals/gpu/tests/jk_many_device.rs` |
-| `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/three_center_hessian.rs` and `three_center_derivative.rs` |
+| `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `integrals/gpu/tests/device/jk_many_device.rs` |
+| `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/device/three_center_hessian.rs` and `three_center_derivative.rs` |
 | The lockstep PCG, carved once a run and solving batch after batch | `fb-recipes`, `fb_recipes::pcg`, beside `davidson` and `diis` (#2148, #2873) |
 | `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/device/one_electron_hessian_device.rs` |
 | The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/hessian_store.rs`, `steps/tests/host/steps_host.rs` and `steps/tests/device/hessian_shell_device.rs` |
-| `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/df_hessian_device.rs` |
-| `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/jk_derivative_device.rs` |
+| `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/device/df_hessian_device.rs` |
+| `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/device/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
 | `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its four phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its chain case `steps/tests/device/hessian_response_device.rs`, its numbers' `scf/gpu/tests/cphf_device.rs` (#3671) |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |

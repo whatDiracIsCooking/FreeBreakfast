@@ -22,32 +22,78 @@ use fb_doc_check::workspace_root;
 
 /// Each crate held, its directory from the root, with the binaries of its
 /// `tests/` and why each is a process of its own.
-const BINARIES: &[(&str, &[(&str, &str)])] = &[(
-    "steps",
-    &[
-        (
-            "chain_vram.rs",
-            "reads this process's device memory against what its budget allocated",
-        ),
-        (
-            "clique_threads.rs",
-            "counts this process's threads against a baseline",
-        ),
-        (
-            "device",
-            "the device cases, a module per former file: one context start",
-        ),
-        ("host", "the host cases, a module per former file"),
-        (
-            "leak_device.rs",
-            "reads this process's device memory and resident set over whole runs",
-        ),
-        (
-            "steps_threads.rs",
-            "harness = false: counts this process's threads, libtest's would be counted",
-        ),
-    ],
-)];
+const BINARIES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "integrals/gpu",
+        &[
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            ("host", "the host cases, a module per former file"),
+        ],
+    ),
+    (
+        "mcscf/gpu",
+        &[
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            ("host", "the host cases, a module per former file"),
+        ],
+    ),
+    (
+        "recipes/gpu",
+        &[
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            (
+                "planted_leak.rs",
+                "the weekly ASan leg's self-check, built only under `planted-asan`: \
+                 LeakSanitizer reports its leak at this process's exit",
+            ),
+            (
+                "planted_oob.rs",
+                "the weekly memcheck leg's self-check, built only under `planted-oob`: \
+                 memcheck fails this process",
+            ),
+            (
+                "planted_overflow.rs",
+                "the weekly ASan leg's self-check, built only under `planted-asan`: \
+                 AddressSanitizer fails this process",
+            ),
+        ],
+    ),
+    (
+        "steps",
+        &[
+            (
+                "chain_vram.rs",
+                "reads this process's device memory against what its budget allocated",
+            ),
+            (
+                "clique_threads.rs",
+                "counts this process's threads against a baseline",
+            ),
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            ("host", "the host cases, a module per former file"),
+            (
+                "leak_device.rs",
+                "reads this process's device memory and resident set over whole runs",
+            ),
+            (
+                "steps_threads.rs",
+                "harness = false: counts this process's threads, libtest's would be counted",
+            ),
+        ],
+    ),
+];
 
 /// The binaries of the `tests/` directory `dir`, sorted: each top-level
 /// `.rs` file and each directory holding `main.rs`, by its name.
