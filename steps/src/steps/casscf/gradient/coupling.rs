@@ -25,7 +25,9 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// method has none of. Setup refuses, `InvalidConfig` naming the key, a
 /// missing `states`, a bra equal to its ket or a root past the last, a
 /// `[casscf] nroots` under two, and `[gradient]` beside it, which would
-/// plan the shared steps' other functional.
+/// plan the shared steps' other functional; beside `[nevpt2]
+/// quasi_degenerate` the same, its states QD states, one a root (`[nevpt2]`
+/// refuses `[nac]` over a `[casci]` and without `quasi_degenerate`).
 ///
 /// ```
 /// use std::path::Path;
@@ -72,7 +74,7 @@ impl Table for NacTable {
         self.write
     }
 
-    /// Beside `[casscf]`: `[gradient]` refused, then `[casscf] nroots`
+    /// Beside `[casscf]`, `[nevpt2]`'s QD among it: `[gradient]` refused, then `[casscf] nroots`
     /// under two, and `states` missing,
     /// equal or past the last root, each naming the key. Under any other
     /// method the plan refuses the table.
@@ -81,10 +83,16 @@ impl Table for NacTable {
             return Ok(());
         }
         let at = config.tables.at(CasscfNacStep::TABLE).unwrap_or_default();
+        // Beside `[nevpt2] quasi_degenerate` the states are QD states, one
+        // a `[casscf]` root.
+        let (method, states) = match config.written::<Nevpt2Step>() {
+            true => ("[nevpt2]", "QD states of [nevpt2], one a [casscf] root"),
+            false => ("[casscf]", "roots of [casscf]"),
+        };
         if config.written::<GradientStep>() {
             return Err(Error::config(format!(
-                "{at}: [nac] beside [gradient]: a run under [casscf] plans the gradient of a \
-                 root or the coupling of two, not both; remove one"
+                "{at}: [nac] beside [gradient]: a run under {method} plans the gradient of a \
+                 state or the coupling of two, not both; remove one"
             )));
         }
         if self.pieces && !config.written::<Nevpt2Step>() {
@@ -103,18 +111,17 @@ impl Table for NacTable {
         }
         let Some([bra, ket]) = self.states else {
             return Err(Error::config(format!(
-                "{at}: [nac] states is required: [I, J], the bra and the ket, 0-based roots of \
-                 [casscf]"
+                "{at}: [nac] states is required: [I, J], the bra and the ket, 0-based {states}"
             )));
         };
         if bra == ket {
             return Err(Error::config(format!(
-                "{at}: [nac] states = [{bra}, {ket}]: the bra and the ket are one root"
+                "{at}: [nac] states = [{bra}, {ket}]: the bra and the ket are one state"
             )));
         }
         if bra.max(ket) >= casscf.nroots {
             return Err(Error::config(format!(
-                "{at}: [nac] states = [{bra}, {ket}]: past the last of [casscf]'s {} roots, \
+                "{at}: [nac] states = [{bra}, {ket}]: past the last of the {} {states}, \
                  0-based",
                 casscf.nroots
             )));

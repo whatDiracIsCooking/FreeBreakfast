@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 40] = [
+const EXAMPLES: [&str; 41] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -98,6 +98,7 @@ const EXAMPLES: [&str; 40] = [
     "qd_nevpt2.toml",
     "qd_nevpt2_dw.toml",
     "qd_nevpt2_gradient.toml",
+    "qd_nevpt2_nac.toml",
 ];
 
 /// `examples/<file>`.
@@ -1065,6 +1066,65 @@ fn qd_nevpt2_gradient_example() {
     for axis in 0..3 {
         let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
         assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
+    }
+}
+
+/// The QD-NEVPT2 coupling's example, over the Cs water: its SCF converged;
+/// `nac.json`: states [0, 1], PC, `pieces`, its eigenvalues
+/// `nevpt2_response.json`'s, H_eff's, bitwise (one run's numbers, copied),
+/// `ediff` their difference E_1 − E_0 (1e-15 Eh, the one subtraction), each
+/// solve's residual under `[casscf] response_tolerance`'s default 1e-10;
+/// and `nac.npy` its pieces' sum h_PQ / ΔE + d^CAS + d^PT2 within 1e-12 of
+/// the largest term (the total is formed as (h_PQ + ΔE (d^CAS + d^PT2)) / ΔE
+/// plus the CSF terms: a reassociation). The values are
+/// `qd_nevpt2_nac_device.rs`'s to check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_nac_example() {
+    let dir = ran("example_qd_nevpt2_nac", "qd_nevpt2_nac.toml");
+    scf_json(&dir);
+    let read = |file: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        println!("{file}: {text}");
+        serde_json::from_str(&text).expect(file)
+    };
+    let (response, json) = (read("nevpt2_response.json"), read("nac.json"));
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let states = (json["states"][0].as_u64(), json["states"][1].as_u64());
+    assert_eq!(states, (Some(0), Some(1)), "{json}");
+    assert_eq!(
+        (&json["contraction"], &json["pieces"]),
+        (&"pc".into(), &true.into())
+    );
+    let eigenvalues = json["eigenvalues"].as_array().expect("the eigenvalues");
+    assert_eq!(
+        json["eigenvalues"], response["quasi_degenerate"]["eigenvalues"],
+        "H_eff's eigenvalues"
+    );
+    let ediff = number(&eigenvalues[1]) - number(&eigenvalues[0]);
+    assert!((number(&json["ediff"]) - ediff).abs() <= 1e-15, "{json}");
+    for residual in json["residuals"].as_array().unwrap() {
+        assert!(number(residual) <= 1e-10, "{json}");
+    }
+    let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
+    assert_eq!(d.shape, [3, 3], "water's atoms by axes");
+    let term = |piece: &str, a: usize, k: usize| number(&json[piece][a][k]);
+    let mut largest = 0.0_f64;
+    let mut misses = Vec::new();
+    for a in 0..3 {
+        for k in 0..3 {
+            let terms = [
+                term("numerator", a, k) / ediff,
+                term("cas", a, k),
+                term("pt2", a, k),
+            ];
+            largest = terms.iter().fold(largest, |m, x| m.max(x.abs()));
+            // `.npy` reads in Fortran order: atom a's axis k at a + 3 k.
+            misses.push((terms.iter().sum::<f64>() - d.data[a + 3 * k]).abs());
+        }
+    }
+    for (at, miss) in misses.iter().enumerate() {
+        assert!(*miss <= 1e-12 * largest, "component {at}: {miss:e}");
     }
 }
 
@@ -2273,11 +2333,7 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
 /// then sets.
-/// `[nac] pieces` and `[nevpt2_nac]`'s `load` and `write`, the QD-NEVPT2
-/// coupling's, whose example is #3723's, are shown in `casscf_nac.toml`'s
-/// comment until it sets them.
-const SHOWN_IN_A_COMMENT: [&str; 4] =
-    ["input", "nac.pieces", "nevpt2_nac.load", "nevpt2_nac.write"];
+const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

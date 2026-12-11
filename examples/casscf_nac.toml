@@ -31,8 +31,6 @@ response_tolerance = 1e-10  # the Z-vector's bound before the gap scaling, the d
 states = [0, 1]        # required: [I, J], bra and ket, 0-based: d_IJ = <I|dJ/dR> = -d_JI
 mult_ediff = false     # default false: true gives the total times E_J - E_I, no gap refused
 use_etfs = false       # default false: true drops the CSF term (electron-translation factors)
-# pieces = true reports h_PQ, d^CAS and d^PT2 apart: beside [nevpt2] quasi_degenerate alone,
-# whose step nevpt2_nac takes its files' load = and write = from [nevpt2_nac]
 load = false           # read nac.npy and nac.json from the input instead
 write = true           # on by default
 

@@ -702,8 +702,7 @@ mod tests {
     }
 
     /// The registry holds exactly the step types [`plan`](crate::plan) can
-    /// add, each once: over every example, MP2's multipoles and the
-    /// QD-NEVPT2 coupling, each
+    /// add, each once: over every example and MP2's multipoles, each
     /// planned step has its row, the one of its name and reads (one a pair,
     /// [`every_step_type_is_in_the_list_once`]), and every row is planned
     /// by one of them.
@@ -711,14 +710,8 @@ mod tests {
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                               [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[mp2]\n[multipoles]\n";
-        // The QD-NEVPT2 coupling's, until #3723's example plans it.
-        let qd_nevpt2_nac = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-                             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\n\
-                             nelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
-                             [nac]\nstates = [0, 1]\n";
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
-        configs.push(("qd nevpt2 nac".to_owned(), qd_nevpt2_nac.to_owned()));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
             let plan = planned(text);

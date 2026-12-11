@@ -21,7 +21,9 @@
 //!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
 //!   budgets dry, either contraction and `pieces`; refused, `InvalidConfig`
 //!   naming the key, with `frozen_core` and with `dynamic_weights_beta`
-//!   (#3336), and `[nac] pieces` under `[casscf]` alone.
+//!   (#3336), `[nac] pieces` under `[casscf]` alone, and (#3723) over a
+//!   `[casci]`, without `quasi_degenerate`, over one root, `[nac] states`
+//!   missing, equal or past the QD states, and beside `[gradient]`.
 
 use crate::common;
 
@@ -150,10 +152,13 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
     }
 }
 
-/// The coupling's two refusals of #3334, each `InvalidConfig` at setup:
-/// `[nac]` with `[nevpt2] frozen_core`, naming the key (the coupling is
-/// all-electron), and with `[casscf] dynamic_weights_beta`, naming #3336;
-/// and `[nac] pieces` under `[casscf]` alone, naming the key.
+/// The QD coupling's refusals (`docs/nevpt2_gradient.md`, "Config"), each
+/// `InvalidConfig` at setup naming its key: `[nac]` with `[nevpt2]
+/// frozen_core` (the coupling is all-electron) and with `[casscf]
+/// dynamic_weights_beta`, naming #3336; `[nac] pieces` under `[casscf]`
+/// alone; `[nac]` over a `[casci]` and without `quasi_degenerate`; one
+/// root, the energy's own refusal naming `[casscf] nroots`; `[nac] states`
+/// missing, equal and past the QD states; and `[gradient]` beside it.
 #[test]
 fn a_qd_couplings_refusals_name_their_keys() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -170,6 +175,34 @@ fn a_qd_couplings_refusals_name_their_keys() {
         (
             format!("{sa2}{nac}pieces = true\n"),
             ["[nac] pieces", "[nevpt2]"],
+        ),
+        (
+            format!("[casci]\nncas = 4\nnelecas = 4\nnroots = 2\n[nevpt2]\n{nac}"),
+            ["[nac] beside [nevpt2] over a [casci]", "[casscf]"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\n{nac}"),
+            ["[nac]", "[nevpt2] quasi_degenerate"],
+        ),
+        (
+            format!("{CASSCF}[nevpt2]\nquasi_degenerate = true\n{nac}"),
+            ["quasi_degenerate", "[casscf] nroots"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\n"),
+            ["[nac] states is required", "QD states"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [1, 1]\n"),
+            ["[nac] states = [1, 1]", "one state"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [0, 2]\n"),
+            ["[nac] states = [0, 2]", "past the last of the 2 QD states"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n{nac}[gradient]\n"),
+            ["[nac] beside [gradient]", "[nevpt2]"],
         ),
     ] {
         let error = refused(&tables, dry(&tables));

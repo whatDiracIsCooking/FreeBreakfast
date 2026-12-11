@@ -22,7 +22,10 @@ use crate::steps::gradient::sum::GradientStep;
 /// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key;
 /// `[gradient]` or `[nac]` beside it at N_α ≠ N_β, `Unsupported` naming
 /// `[molecule]`'s line and #3335, which lifts it (every root has the
-/// molecule's spin, so the energy alone takes an open shell); both `[casscf]` and `[casci]`, or neither,
+/// molecule's spin, so the energy alone takes an open shell); `[nac]`
+/// beside it over a `[casci]` or without `quasi_degenerate`, at `[nac]`'s
+/// line naming both (the coupling is between QD states of a `[casscf]`);
+/// both `[casscf]` and `[casci]`, or neither,
 /// naming the two tables; `[casci] load = true`, whose files hold no CI
 /// vectors; `quasi_degenerate = true` beside `[casci]`, naming both,
 /// or over fewer than two `[casscf]` roots;
@@ -148,6 +151,16 @@ impl Table for Nevpt2Table {
             )));
         }
         let refused = |why: &str| Err(Error::config(format!("{at}: [nevpt2] {why}")));
+        let why = match config.written::<CasciStep>() {
+            true => "over a [casci]: its reference is a [casscf] state average",
+            false => "without quasi_degenerate: set [nevpt2] quasi_degenerate = true",
+        };
+        if config.written::<CasscfNacStep>()
+            && (config.written::<CasciStep>() || !self.quasi_degenerate)
+        {
+            let nac = config.tables.at(CasscfNacStep::TABLE).unwrap_or_default();
+            return Err(Error::config(format!("{nac}: [nac] beside [nevpt2] {why}")));
+        }
         if self.quasi_degenerate && config.written::<CasciStep>() {
             return refused(
                 "quasi_degenerate = true beside [casci]: QD needs a [casscf], whose \
