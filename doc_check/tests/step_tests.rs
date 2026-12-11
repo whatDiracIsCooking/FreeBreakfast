@@ -105,7 +105,7 @@ const STAYS: &[(&str, &str)] = &[
     (
         "qd_nevpt2_nac_device",
         "its number is fb-steps' own body's (`steps/src/steps/nevpt2/nac.rs` over \
-         `casscf/gradient/nac.rs`'s terms); moving the body to its crate is the fix (#3657)",
+         `fb_mcscf::nac`'s terms since #3657); moving the body to its crate is the fix",
     ),
     ("runs_device", "the guards of fb-steps' own run directories"),
     (
@@ -213,10 +213,6 @@ const STAYS: &[(&str, &str)] = &[
     (
         "casscf_gradient_device",
         "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
-    ),
-    (
-        "casscf_nac_device",
-        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/nac.rs`); moving the body to its crate is the fix",
     ),
     (
         "casscf_dw_gradient_device",

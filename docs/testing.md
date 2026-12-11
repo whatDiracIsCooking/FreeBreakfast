@@ -1484,17 +1484,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `casscf_stretched.json`'s orbitals and CI, against its exact gradient;
   `formaldehyde_sa2_roots_match_pyscfs_sacasscf` there is its fast
   representative.
-- `fb-steps`' `skew_formaldehyde_upper_pair_matches_pyscfs`
-  (`tests/casscf_nac_device.rs`), `[casscf]` with `[nac] states = [1, 2]`
-  over the skew H₂CO SA-3 from the RHF against PySCF's coupling;
-  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` there
-  is its fast representative.
-- `fb-steps`' `unequal_weights_match_the_overlap_difference`
-  (`tests/casscf_nac_device.rs`), `[nac]` at three pairs of the skew H₂CO
-  SA-3 at (0.5, 0.3, 0.2), each a run from `casscf_nac.json`'s orbitals
-  and CI, against its overlap difference;
-  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` there
-  is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_upper_pair_matches_pyscfs`
+  (`tests/device/nac_device.rs`), the pair (1, 2) of the skew H₂CO SA-3
+  from this tree's DF-RHF against PySCF's coupling;
+  `skew_formaldehyde_sa3_coupling_densities_match_pyscf` there is its
+  fast representative.
+- `fb-mcscf`'s `unequal_weights_match_the_overlap_difference`
+  (`tests/device/nac_device.rs`), three pairs of the skew H₂CO SA-3 at
+  (0.5, 0.3, 0.2) from `casscf_nac.json`'s orbitals against its overlap
+  difference; `skew_formaldehyde_sa3_coupling_densities_match_pyscf`
+  there is its fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_3_matches_the_difference`
   (`tests/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[gradient]` over the skew H₂CO's two roots, each root a run

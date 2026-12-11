@@ -90,7 +90,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -106,6 +106,14 @@ use fb_mcscf::zvector::{self, response_tolerance_for};
 
 /// The caller's Z-vector tolerance, scaled by each pair's gap.
 const TOLERANCE: f64 = 1e-10;
+/// The upper pair from the RHF (`skew_formaldehyde_upper_pair_matches_pyscfs`):
+/// the numerator, the CSF term and the total of the total's largest, the
+/// loop's first-order bar, and the roots' energies, hartree (second order
+/// in ‖g‖).
+const RHF_COUPLING_BAR: f64 = 1e-8;
+const RHF_ENERGY_BAR: f64 = 1e-9;
+/// A root's CI overlap with the file's, in magnitude, at the file's start.
+const OVERLAP_FLOOR: f64 = 0.99;
 /// The transition terms against `grad_elec_active`, hartree/bohr.
 const TERM_BAR: f64 = 1e-9;
 /// g^(IJ) against `gen_g_hop_active`'s, by (p, q).
@@ -230,6 +238,10 @@ struct Reference {
     occupations: Vec<f64>,
     /// The start the CASSCF is solved from, in the tree's AO order.
     start: Vec<f64>,
+    /// Whether the active space is put in the averaged natural orbitals,
+    /// PySCF's `cas_natorb`; without, the CI stays in the start's active
+    /// orbitals, where the file's CI is.
+    natural: bool,
     /// The (p, q) of `b`'s elements.
     pairs: Vec<(usize, usize)>,
     couplings: Vec<Coupling>,
@@ -260,19 +272,27 @@ fn reference(name: &str, start: Vec<f64>) -> Reference {
         virtual_energies: floats(&orbitals["virtual_energies"]),
         occupations: floats(&orbitals["natural_occupations"]),
         start,
-        pairs: (entry["pairs"].as_array().expect("pairs").iter())
+        natural: true,
+        pairs: (entry["pairs"].as_array().into_iter().flatten())
             .map(|p| (index(&p[0]), index(&p[1])))
             .collect(),
         couplings: (entry["couplings"].as_array().expect("couplings").iter())
-            .map(|c| Coupling {
-                bra: index(&c["bra"]),
-                ket: index(&c["ket"]),
-                hellmann_feynman: rows(&c["hellmann_feynman"]),
-                h: rows(&c["h"]),
-                csf: rows(&c["csf"]),
-                total: rows(&c["total"]),
-                trans_1: rows(&c["rdm"]["trans_1"]),
-                b: floats(&c["b"]["orbital"]),
+            .map(|c| {
+                // The unequal case's pairs carry their directional
+                // derivative alone: what it lacks is empty.
+                let some = |v: &serde_json::Value, f: fn(&serde_json::Value) -> Vec<f64>| {
+                    if v.is_null() { Vec::new() } else { f(v) }
+                };
+                Coupling {
+                    bra: index(&c["bra"]),
+                    ket: index(&c["ket"]),
+                    hellmann_feynman: some(&c["hellmann_feynman"], rows),
+                    h: some(&c["h"], rows),
+                    csf: some(&c["csf"], rows),
+                    total: some(&c["total"], rows),
+                    trans_1: some(&c["rdm"]["trans_1"], rows),
+                    b: some(&c["b"]["orbital"], floats),
+                }
             })
             .collect(),
     }
@@ -473,6 +493,8 @@ struct Got {
     occupations: Vec<f64>,
     /// The active orbitals, `n_ao × n_act`.
     c_act: Vec<f64>,
+    /// The CI's roots, `dim × n_roots` column-major.
+    roots: Vec<f64>,
     pairs: Vec<GotPair>,
     /// Per z (zero, then arbitrary) and root: the root's Lagrangian and the
     /// core-off call at its own RDMs.
@@ -994,17 +1016,22 @@ impl Step<Run> for Probe {
         got.occupations = occupations;
         let c_act;
         (c_act, staging) = download_at(held, &out.c, (n * nc, n * a), staging)?;
-        got.c_act = (0..n * a)
-            .map(|at| {
-                let (mu, t) = (at % n, at / n);
-                (0..a).map(|u_| c_act[mu + n * u_] * u[u_ + a * t]).sum()
-            })
-            .collect();
+        got.c_act = if r.natural {
+            (0..n * a)
+                .map(|at| {
+                    let (mu, t) = (at % n, at / n);
+                    (0..a).map(|u_| c_act[mu + n * u_] * u[u_ + a * t]).sum()
+                })
+                .collect()
+        } else {
+            c_act
+        };
         staging = upload_at(held, &got.c_act, &mut out.c, n * nc, staging)?;
         let mut solving = layouts.ci.carve(lease);
         let e_core;
         (got.energies, e_core, staging) =
             out.point(s, manager, held, &mut t, &mut solving, staging)?;
+        (got.roots, staging) = download_at(held, &out.roots, (0, dim * r.weights.len()), staging)?;
 
         // Each ordered pair's g^(IJ), its CSF matrix and trans_rdm1.
         let len = out.rdm_scratch.len();
@@ -1517,26 +1544,17 @@ fn run(reference: Reference, combination: bool) -> Plan<Run> {
     plan
 }
 
-/// One Lagrangian's total gradient, every term contracted on the host as
-/// the gradient steps do, ω V_nn′ included.
+/// One Lagrangian's total gradient: [`nac::numerator`] at its pass, the
+/// host terms the coupling steps sum, plus ω V_nn′.
 fn total(s: &Shared, got: &Evaluated) -> Vec<f64> {
-    let basis = &s.basis;
     let molecule = &s.reference.molecule;
-    let charges = fb_integrals_host::v_potential_en::point_charges(molecule);
-    let metric = fb_integrals_host::df_metric_gradient::metric_gradient(&s.aux, &got.w_pq);
-    let overlap = fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, &got.w);
-    let kinetic = fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, &got.d);
-    let potential =
-        fb_integrals_host::v_potential_en_gradient::potential_en_gradient(basis, &charges, &got.d);
-    let nuclear = nuclear_repulsion_gradient(molecule);
-    (0..kinetic.len())
-        .map(|i| {
-            kinetic[i] + potential[i] - overlap[i]
-                + got.three_center[i]
-                + metric[i]
-                + got.omega * nuclear[i]
-        })
-        .collect()
+    let mut total = vec![0.0; got.three_center.len()];
+    let pass = (&got.d[..], &got.w[..], &got.w_pq[..], &got.three_center[..]);
+    nac::numerator((&s.basis, &s.aux, molecule), pass, &mut total);
+    for (x, v) in total.iter_mut().zip(nuclear_repulsion_gradient(molecule)) {
+        *x += got.omega * v;
+    }
+    total
 }
 
 /// Every check of the module's list.
@@ -1653,13 +1671,7 @@ fn check(plan: &Plan<Run>) {
         let missed = off(&magnitudes(gamma), &magnitudes(&transposed));
         println!("{label}: trans_rdm1 off the file's in magnitude {missed:.2e}");
         assert!(missed <= RDM_BAR, "{label}: trans_rdm1");
-        let csf: Vec<f64> = fb_integrals_host::s_overlap_gradient::overlap_half_gradient(
-            &s.basis,
-            &pair.csf_matrix,
-        )
-        .iter()
-        .map(|g| 0.5 * g)
-        .collect();
+        let csf = half_gradient(s, &pair.csf_matrix);
         let missed = off(&csf, &signed(&coupling.csf));
         println!(
             "{label}: d^CSF off PySCF's {missed:.2e} (max {:.2e}, total's {:.2e})",
@@ -1709,12 +1721,142 @@ fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
     check(&run(skew(), false));
 }
 
-/// d^CSF's ½ G[·] of an AO matrix, `n_atom × 3`.
+/// A pair's coupling from this tree's functions in sequence: h_IJ by
+/// [`nac::numerator`] at the pair's relaxed Lagrangian, d^CSF by
+/// [`nac::csf_term`] at its CSF matrix, and d_IJ by [`nac::combine`] at
+/// its gap, neither option set: `(h, csf, total)`.
+fn coupling(s: &Shared, pair: &GotPair) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let h = total(s, &pair.relaxed);
+    let csf = half_gradient(s, &pair.csf_matrix);
+    let mut d = vec![f64::NAN; h.len()];
+    nac::combine(&mut d, (&h, &csf), pair.gap, (false, false));
+    (h, csf, d)
+}
+
+/// The skew H₂CO SA-3 at equal weights from this tree's own DF-RHF
+/// (`scf_reference.py`'s `h2co_skew_ccpvdz`, the frontier space): the pair
+/// (1, 2)'s numerator, CSF term and total against the file's, each to
+/// [`RHF_COUPLING_BAR`] of the total's largest element, up to the one sign
+/// s_I s_J h_IJ's overlap with the file's gives (the RHF's orbital signs
+/// are not PySCF's) and held for the CSF term and the total; the roots'
+/// energies to [`RHF_ENERGY_BAR`] first and the Z-vector's true residual
+/// under its gap-scaled tolerance. Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn skew_formaldehyde_upper_pair_matches_pyscfs() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let plan = run(
+        reference("h2co_skew_ccpvdz_sa3", read("scf_h2co_skew_ccpvdz_c.npy")),
+        false,
+    );
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let got = &plan.output(Probe).got;
+    for (root, (e, want)) in got.energies.iter().zip(&r.energies).enumerate() {
+        let missed = (e - want).abs();
+        println!("root {root}: E {e:.12}, off the file's {missed:.2e}");
+        assert!(missed <= RHF_ENERGY_BAR, "root {root}'s energy");
+    }
+    let (k, want) = (r.couplings.iter().enumerate())
+        .find(|(_, c)| (c.bra, c.ket) == (1, 2))
+        .expect("the pair (1, 2)");
+    let pair = &got.pairs[k];
+    println!(
+        "(1, 2): gap {:.6}, Z-vector residual {:.2e} at {:.2e}",
+        pair.gap, pair.residual, pair.tolerance
+    );
+    assert!(pair.residual <= pair.tolerance, "(1, 2): the residual");
+    let (h, csf, d) = coupling(s, pair);
+    let dot: f64 = h.iter().zip(&want.h).map(|(x, y)| x * y).sum();
+    let sign = dot.signum();
+    let size = largest(&want.total);
+    for (what, got, want) in [
+        ("the numerator", &h, &want.h),
+        ("the CSF term", &csf, &want.csf),
+        ("the total", &d, &want.total),
+    ] {
+        let signed: Vec<f64> = got.iter().map(|x| sign * x).collect();
+        let missed = off(&signed, want);
+        println!(
+            "(1, 2) at s_I s_J = {sign}: {what:13} off {missed:.2e} (max {:.2e}, the total's \
+             {size:.2e})",
+            largest(want)
+        );
+        assert!(missed <= RHF_COUPLING_BAR * size, "(1, 2): {what}");
+    }
+}
+
+/// The skew SA-3 at (0.5, 0.3, 0.2) from the file's orbitals, the active
+/// space left in them: each pair's d·d_IJ along the file's direction
+/// against its overlap difference, within twice that pair's recorded error
+/// estimate. Each root's phase is the file's by the sign of its CI
+/// vector's overlap with the file's, which the orbitals, carried from the
+/// file's, make a number near ±1 (held above [`OVERLAP_FLOOR`] in
+/// magnitude first). Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn unequal_weights_match_the_overlap_difference() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let name = "h2co_skew_ccpvdz_sa3_unequal";
+    let doc = json("casscf_nac.json");
+    let case = (doc["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    assert_eq!(case["weights"], serde_json::json!([0.5, 0.3, 0.2]));
+    let mut unequal = reference(name, read(case["arrays"]["c"].as_str().expect("a file")));
+    unequal.natural = false;
+    let plan = run(unequal, false);
+    let s = &plan.bus().shared;
+    let got = &plan.output(Probe).got;
+    // The CI, root r's 3 × 3 (α by β strings) row-major, the column r of
+    // `dim × nroots`: `fci.direct_spin1`'s layout.
+    let file_ci: Vec<Vec<f64>> = (case["ci"].as_array().expect("the CI").iter())
+        .map(rows)
+        .collect();
+    let dim = file_ci[0].len();
+    let phase = |root: usize| {
+        let mine = &got.roots[root * dim..(root + 1) * dim];
+        let overlap: f64 = mine.iter().zip(&file_ci[root]).map(|(x, y)| x * y).sum();
+        println!("root {root}: the CI's overlap with the file's {overlap:.6}");
+        assert!(overlap.abs() >= OVERLAP_FLOOR, "root {root}'s overlap");
+        overlap.signum()
+    };
+    let along = rows(&case["direction"]);
+    for (want, pair) in s.reference.couplings.iter().zip(&got.pairs) {
+        let (bra, ket) = (want.bra, want.ket);
+        let tolerance = pair.tolerance;
+        assert!(pair.residual <= tolerance, "({bra}, {ket}): the residual");
+        let (_, _, d) = coupling(s, pair);
+        let sign = phase(bra) * phase(ket);
+        let directional: f64 = sign * d.iter().zip(&along).map(|(x, v)| x * v).sum::<f64>();
+        let entry = (case["couplings"].as_array().expect("couplings").iter())
+            .find(|c| c["bra"] == bra && c["ket"] == ket)
+            .expect("the pair");
+        let (value, estimate) = (
+            entry["directional"].as_f64().expect("a number"),
+            entry["error_estimate"].as_f64().expect("a number"),
+        );
+        let miss = (directional - value).abs();
+        println!(
+            "({bra}, {ket}): d·d_IJ = {directional:.10}, the difference's {value:.10}, off \
+             {miss:.2e} (bar {:.2e})",
+            2.0 * estimate
+        );
+        assert!(miss <= 2.0 * estimate, "({bra}, {ket}): d·d_IJ");
+    }
+}
+
+/// d^CSF's ½ G[·] of an AO matrix, `n_atom × 3`: [`nac::csf_term`].
 fn half_gradient(s: &Shared, matrix: &[f64]) -> Vec<f64> {
-    fb_integrals_host::s_overlap_gradient::overlap_half_gradient(&s.basis, matrix)
-        .iter()
-        .map(|g| 0.5 * g)
-        .collect()
+    let mut csf = vec![0.0; 3 * s.reference.molecule.natoms() as usize];
+    nac::csf_term(&s.basis, matrix, &mut csf);
+    csf
 }
 
 /// The combinations' checks (the module's last list), against this tree's
