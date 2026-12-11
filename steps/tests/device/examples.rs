@@ -2273,7 +2273,11 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
 /// then sets.
-const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
+/// `[nac] pieces` and `[nevpt2_nac]`'s `load` and `write`, the QD-NEVPT2
+/// coupling's, whose example is #3723's, are shown in `casscf_nac.toml`'s
+/// comment until it sets them.
+const SHOWN_IN_A_COMMENT: [&str; 4] =
+    ["input", "nac.pieces", "nevpt2_nac.load", "nevpt2_nac.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
