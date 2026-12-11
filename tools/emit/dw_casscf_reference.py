@@ -1,6 +1,6 @@
 """The dynamically weighted DF-CASSCF of H2CO, CAS(4,3), two singlets,
 cc-pVDZ over cc-pVDZ-JKFIT, at beta = 3 and 10 Eh^-1, the reference
-fb-mcscf's dynamically weighted loop (`tests/dw_solve_device.rs`) is held
+fb-mcscf's dynamically weighted loop (`tests/device/dw_solve_device.rs`) is held
 to.
 
 The weights are Deskevich, Nesbitt and Werner's (J. Chem. Phys. 120, 7281
