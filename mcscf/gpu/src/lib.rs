@@ -22,7 +22,9 @@
 //! eliminated pairs of its roots, their couplings and each root's term
 //! ([`root_rotation`]), and a state-averaged root's L_xλ, the caller's
 //! right-hand side plus I^x z ([`sa_terms`]), and the DF second derivative
-//! at a caller's MO adjoint, Σ h̄ h^xy + Σ Λ B^xy ([`adjoint_xy`]). The
+//! at a caller's MO adjoint, Σ h̄ h^xy + Σ Λ B^xy ([`adjoint_xy`]), and
+//! the CP-CASSCF response's shared pieces, its terms' names, Λ's columns
+//! on the host and the field's dipole products ([`hessian_response`]). The
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -55,6 +57,7 @@ pub mod fock;
 pub mod gradient;
 pub mod hessian;
 pub mod hessian_explicit;
+pub mod hessian_response;
 pub mod nac;
 pub mod nevpt2;
 pub mod orbital_pairs;

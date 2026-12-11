@@ -19,12 +19,13 @@ use fb_core_gpu::flow::{Held, unpack_lower_in_place};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::s_overlap::overlap_into;
 use fb_mcscf::derivative::{self, Point};
+use fb_mcscf::hessian_response::{Device, connection, integrals};
 
 use super::CasscfDfHessianOutput;
-use super::field_products::{Device, connection, integrals};
 use super::tenants::FieldSpans;
 use super::walk::{Targets, Which};
 use crate::bus::Shared;
+use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{GPU0, OP_N, OP_T};
 
@@ -177,7 +178,8 @@ impl Field<'_> {
             self.h_r.take().expect("r_c's host end is home"),
             self.h_h.take().expect("h^F's host end is home"),
         );
-        let h_field = integrals(shared, held, &mut self.device, homes, (c, n, m))?;
+        let at = (&shared.basis, shared.host_pool(), ORIGIN);
+        let h_field = integrals(at, held, &mut self.device, homes, (c, n, m))?;
         Ok(&self.h_h.insert(h_field)[..DIPOLE * m * m])
     }
 

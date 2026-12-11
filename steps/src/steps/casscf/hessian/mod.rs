@@ -44,7 +44,6 @@ mod cp_body;
 pub mod df;
 mod dynamic;
 mod field;
-mod field_products;
 mod files;
 mod hessian_files;
 mod mix;

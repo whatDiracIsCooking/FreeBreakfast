@@ -24,6 +24,9 @@ fb-core.workspace = true
 # The manager whose J/K pass of the core F^I is, and the active-space
 # integrals the Fock reads (`fock::build`).
 fb-integrals.workspace = true
+# The CP-CASSCF field's dipole integrals on the host pool
+# (`hessian_response`), and in the tests the fit's metric on the host.
+fb-integrals-host.workspace = true
 # The step of the loop (`solve`): TRAH over the CI-relaxed Hessian.
 fb-orbital-opt.workspace = true
 # The operator a solver takes the orbital Hessian as (`hessian::Hessian`),
@@ -36,8 +39,6 @@ log.workspace = true
 # The Fock's case over a real manager (`tests/device/fock_device.rs`): B read back
 # whole (`b_whole`) for the host's dense formulas.
 fb-integrals = { workspace = true, features = ["test-support"] }
-# The fit's metric on the host.
-fb-integrals-host.workspace = true
 # The bases by name and the committed orbitals and RDMs.
 fb-io.workspace = true
 # `casscf_fock.json` and `casscf_df.json`.
