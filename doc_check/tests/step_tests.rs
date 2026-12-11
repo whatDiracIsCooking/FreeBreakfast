@@ -78,7 +78,6 @@ const KEPT: &[(&str, u32)] = &[
     ("casscf_hessian_device", 3604),
     ("casscf_nac_device", 3628),
     ("ccsd_density_device", 3636),
-    ("ccsd_device", 3635),
     ("ccsd_gradient_device", 3637),
     ("ccsd_lambda_device", 3636),
     ("ccsd_response_device", 3637),
@@ -86,7 +85,6 @@ const KEPT: &[(&str, u32)] = &[
     ("conventional_device", 3640),
     ("cubic_device", 3631),
     ("df_cubic_device", 3631),
-    ("eom_device", 3635),
     ("eom_first_order_device", 3607),
     ("eom_left_device", 3607),
     ("eom_mixed_ladder_device", 3607),
@@ -152,6 +150,14 @@ const STAYS: &[(&str, &str)] = &[
     (
         "one_electron_gradient_device",
         "a chain test, decided in milestone 3",
+    ),
+    (
+        "ccsd_device",
+        "its number is fb-steps' own body's (`steps/src/steps/ccsd/turn.rs`); moving the body to its crate is the fix",
+    ),
+    (
+        "eom_device",
+        "its number is fb-steps' own body's (`steps/src/steps/eom/solve.rs`); moving the body to its crate is the fix",
     ),
 ];
 
