@@ -77,6 +77,22 @@
 //!   one more sum over the aux index and an AO index. The page names no
 //!   reference for W (PySCF forms none); the gradient's overlap term is
 //!   its end-to-end check.
+//! - **The gradient against the Richardson reference, 1e-7 hartree/bohr a
+//!   component** (`data/mp2_gradient.json`'s `gradient`, PySCF's DF-RHF +
+//!   `DFMP2` energy differenced): the reference's own error, the energy's
+//!   1e-12 Eh over h = 1e-3 bohr and the residual fourth-order truncation,
+//!   the bar `docs/gradient.md` holds its central differences to. The
+//!   gradient is composed as the `mp2_gradient` step composes it, from
+//!   crate functions alone: the probe's relaxed densities and
+//!   [`DfGradient::run`]'s fused three-center term and W_PQ after them,
+//!   then `fb_integrals_host::df_gradient`'s one-electron terms at
+//!   `D_rel = D + P_AO` and W, its two-electron term and its sum. **Its sum
+//!   over the atoms, 1e-8 per axis**: translational invariance holds only
+//!   by the arithmetic (`docs/gradient.md`, "Which centre is derived"), so
+//!   it checks every term's sign and factor together. On water with its
+//!   core frozen, the skew ammonium and carbon monoxide in cc-pVTZ;
+//!   water with every electron is fb-steps' chain run
+//!   (`steps/tests/device/mp2_gradient_device.rs`).
 //! - **Two logical GPUs against one, the same bars.** The density phase
 //!   at its least grant, blocks of one orbital dealt over two GPUs with
 //!   B_ia streamed, against the one-GPU run at the default: P_ij, P_ab and
@@ -102,7 +118,13 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
-use fb_mp2::{DensityPhase, Lagrangian, PairPhase, relaxed_densities, sum, x_without_z};
+use fb_integrals_host::df_gradient::{
+    one_electron_terms, sum as df_gradient_sum, two_electron_term,
+};
+use fb_mp2::{
+    DensityPhase, DfGradient, Lagrangian, PairPhase, relaxed_densities, relaxed_mo, sum,
+    x_without_z,
+};
 use serde_json::Value;
 
 /// The density phase's E_os, E_ss and pair energies against the pair
@@ -125,6 +147,9 @@ struct Own {
     /// The density phase's grant, unset the larger of the default and its
     /// least, as `[mp2] mem_per_gpu`.
     grant: Option<usize>,
+    /// Whether the probe runs the gradient's three-center term after the
+    /// relaxation ([`DfGradient::run`]).
+    gradient: bool,
 }
 
 /// What every step of a plan reads.
@@ -177,6 +202,13 @@ fn tenants(s: &Shared) -> Tenants {
     let (n, _, _, a, v) = s.counts();
     let (phase, pair_phase) = (s.phase(), s.pair_phase());
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    // The gradient's tenants first, where `DfGradient::run` carves them, at
+    // gpu0's bytes on every GPU.
+    if s.own.gradient {
+        let (d, p) = gradient_tenants(s).bytes(GPU0);
+        let _: Span<u8> = device.span(d);
+        let _: Span<u8> = pinned.span(p);
+    }
     Tenants {
         lagrangian: Lagrangian::new(&mut device, &mut pinned, (n, s.o)),
         eps: device.span(a + v),
@@ -195,6 +227,11 @@ fn tenants(s: &Shared) -> Tenants {
     }
 }
 
+/// The gradient's three-center term's tenants at the system's dimensions.
+fn gradient_tenants(s: &Shared) -> DfGradient {
+    DfGradient::new(&s.dims, (s.basis.natoms() as usize, s.dims.n_ao))
+}
+
 /// What the probe leaves: its gpu0 buffers, then every host result.
 struct Found {
     /// C, the guard's G, z, `C_vir z`, `G_z`, P_AO, `G(P⁰_AO)`, X⁰,
@@ -209,6 +246,8 @@ struct Found {
     x_mo_device: DeviceBuf<f64>,
     c_eps_device: DeviceBuf<f64>,
     w_ao_device: DeviceBuf<f64>,
+    /// The SCF's D, `2 C_occ C_occᵀ`, for the gradient's pass.
+    d_device: DeviceBuf<f64>,
     work: [DeviceBuf<f64>; 4],
     staging: Option<PinnedBuf<f64>>,
     /// The guard's `max |F C − S C ε|`.
@@ -240,6 +279,11 @@ struct Found {
     g_z_host: Vec<f64>,
     /// `‖M z − ℓ‖`.
     residual: f64,
+    /// With [`Own::gradient`]: the store and its partner, d and d_rel
+    /// ([`DfGradient::run`]'s), the three-center term and W_PQ, fused.
+    stores: [Vec<f64>; 4],
+    three_center: Vec<f64>,
+    w: Vec<f64>,
 }
 
 impl Found {
@@ -307,6 +351,7 @@ impl Step<Run> for Probe {
             x_mo_device: square(),
             c_eps_device: budget.device(GPU0, n * o),
             w_ao_device: square(),
+            d_device: square(),
             work: [
                 square(),
                 budget.device(GPU0, n * o),
@@ -346,6 +391,19 @@ impl Step<Run> for Probe {
             w_ao: vec![f64::NAN; n * n],
             g_z_host: vec![f64::NAN; n * n],
             residual: f64::NAN,
+            stores: if s.own.gradient {
+                let len = q * o * n;
+                [
+                    vec![f64::NAN; len],
+                    vec![f64::NAN; len],
+                    vec![f64::NAN; q],
+                    vec![f64::NAN; q],
+                ]
+            } else {
+                Default::default()
+            },
+            three_center: vec![f64::NAN; 3 * s.basis.natoms() as usize],
+            w: vec![f64::NAN; q * q],
         })
     }
 
@@ -553,6 +611,40 @@ impl Step<Run> for Probe {
             }
         }
         out.residual = squares.sqrt();
+
+        // The gradient's three-center term, as `mp2_df_gradient` runs it:
+        // at the SCF's D and C, P in the MO basis, P_AO and Γ.
+        if s.own.gradient {
+            let d: Vec<f64> = (0..n * n)
+                .map(|at| {
+                    let (r, t) = (at % n, at / n);
+                    2.0 * (0..o).map(|i| c[r + n * i] * c[t + n * i]).sum::<f64>()
+                })
+                .collect();
+            let mut staging = out.staging.take().expect("the staging is home");
+            staging.copy_from_slice(&d);
+            out.staging = Some(
+                held.gpu(GPU0)
+                    .stream()
+                    .upload(&mut out.d_device, staging)?
+                    .sync()?,
+            );
+            let mut p_mo = vec![0.0; n * n];
+            relaxed_mo((n, o), (out.p_occupied(), &out.p_ab), &s.own.z, &mut p_mo);
+            let [store, partner, d_vec, d_rel_vec] = &mut out.stores;
+            gradient_tenants(s).run(
+                held,
+                scratch,
+                Self::NAME,
+                (manager, &s.dims, &s.basis, &s.aux),
+                (frozen, o),
+                (&out.c, &out.d_device, &d),
+                (&out.gamma, &p_mo, &out.p_ao),
+                [store, partner, d_vec, d_rel_vec],
+                [&mut out.three_center, &mut out.w],
+                None,
+            )?;
+        }
         Ok(())
     }
     fn load(
@@ -594,7 +686,7 @@ fn case(name: &str) -> Value {
 /// The plan of the reference case `name` over `devices` logical GPUs of
 /// card 0, the density phase at `grant`, budgeted and run, its staleness
 /// guard on the committed orbitals held.
-fn ran(name: &str, devices: usize, grant: Option<usize>) -> Plan<Run> {
+fn ran(name: &str, devices: usize, grant: Option<usize>, gradient: bool) -> Plan<Run> {
     let case = case(name);
     let sys = system(name);
     let system = System::new(
@@ -613,6 +705,8 @@ fn ran(name: &str, devices: usize, grant: Option<usize>) -> Plan<Run> {
         EriManager::lambda_least(&system.dims, (a, v)),
     ]
     .into_iter()
+    // And the gradient's calls', where the probe makes them.
+    .chain(gradient.then(|| DfGradient::least(&system.dims, &system.aux, (n, o), devices)))
     .fold((0, 0), |l, x| (l.0.max(x.0), l.1.max(x.1)));
     let shared = Shared {
         system,
@@ -621,6 +715,7 @@ fn ran(name: &str, devices: usize, grant: Option<usize>) -> Plan<Run> {
         own: Own {
             z: committed(&format!("mp2_density_{name}_z.npy"), &[n - o, o]),
             grant,
+            gradient,
         },
     };
     let plan = common::ran(shared, devices, Probe);
@@ -717,7 +812,7 @@ fn check_density(name: &str, plan: &Plan<Run>) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_unrelaxed_density_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_density("h2o_ccpvdz", &ran("h2o_ccpvdz", 1, None));
+    check_density("h2o_ccpvdz", &ran("h2o_ccpvdz", 1, None, false));
 }
 
 /// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
@@ -725,7 +820,7 @@ fn waters_unrelaxed_density_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_unrelaxed_density_with_its_core_frozen_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_density("h2o_ccpvdz_fc", &ran("h2o_ccpvdz_fc", 1, None));
+    check_density("h2o_ccpvdz_fc", &ran("h2o_ccpvdz_fc", 1, None, false));
 }
 
 /// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
@@ -733,7 +828,7 @@ fn waters_unrelaxed_density_with_its_core_frozen_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxides_unrelaxed_density_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_density("co_ccpvtz", &ran("co_ccpvtz", 1, None));
+    check_density("co_ccpvtz", &ran("co_ccpvtz", 1, None, false));
 }
 
 /// The skew ammonium cation in cc-pVDZ, every electron correlated.
@@ -741,7 +836,7 @@ fn carbon_monoxides_unrelaxed_density_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn ammoniums_unrelaxed_density_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_density("nh4_ccpvdz", &ran("nh4_ccpvdz", 1, None));
+    check_density("nh4_ccpvdz", &ran("nh4_ccpvdz", 1, None, false));
 }
 
 /// The run's B read back, its rows as AO squares: row `Q`'s `n × n` at
@@ -958,7 +1053,7 @@ fn check_lagrangian(what: &str, plan: &Plan<Run>) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_lagrangian_matches_the_dense_formula() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_lagrangian("water", &ran("h2o_ccpvdz", 1, None));
+    check_lagrangian("water", &ran("h2o_ccpvdz", 1, None, false));
 }
 
 /// Water with oxygen's 1s frozen: the frozen-active block and ℓ's frozen
@@ -967,7 +1062,7 @@ fn waters_lagrangian_matches_the_dense_formula() {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_lagrangian_with_its_core_frozen_matches_the_dense_formula() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_lagrangian("water, core frozen", &ran("h2o_ccpvdz_fc", 1, None));
+    check_lagrangian("water, core frozen", &ran("h2o_ccpvdz_fc", 1, None, false));
 }
 
 /// Water with its core frozen on two logical GPUs of the card, the density
@@ -977,10 +1072,10 @@ fn waters_lagrangian_with_its_core_frozen_matches_the_dense_formula() {
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_one_gpus_density_and_lagrangian() {
     let _card = fb_core_gpu::device::hold_the_card();
-    let one = ran("h2o_ccpvdz_fc", 1, None);
+    let one = ran("h2o_ccpvdz_fc", 1, None, false);
     let (n, q, _, a, v) = one.bus().shared().counts();
     let least = DensityPhase::least_bytes(q, a, v);
-    let two = ran("h2o_ccpvdz_fc", 2, Some(least));
+    let two = ran("h2o_ccpvdz_fc", 2, Some(least), false);
     let (wide, dealt) = (one.bus().shared().phase(), two.bus().shared().phase());
     assert!(wide.resident() && wide.width() == a, "one block");
     assert!(!dealt.resident() && dealt.width() == 1, "four blocks");
@@ -1157,7 +1252,7 @@ fn check_energy_weighted(what: &str, plan: &Plan<Run>) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_relaxed_density_matches_pyscf_and_w_the_dense_formula() {
     let _card = fb_core_gpu::device::hold_the_card();
-    let plan = ran("h2o_ccpvdz", 1, None);
+    let plan = ran("h2o_ccpvdz", 1, None, false);
     check_relaxed("h2o_ccpvdz", &plan);
     check_energy_weighted("water", &plan);
 }
@@ -1169,7 +1264,7 @@ fn waters_relaxed_density_matches_pyscf_and_w_the_dense_formula() {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_relaxed_density_with_its_core_frozen_matches_pyscf_and_w_the_dense_formula() {
     let _card = fb_core_gpu::device::hold_the_card();
-    let plan = ran("h2o_ccpvdz_fc", 1, None);
+    let plan = ran("h2o_ccpvdz_fc", 1, None, false);
     check_relaxed("h2o_ccpvdz_fc", &plan);
     check_energy_weighted("water, core frozen", &plan);
 }
@@ -1180,7 +1275,7 @@ fn waters_relaxed_density_with_its_core_frozen_matches_pyscf_and_w_the_dense_for
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxides_relaxed_density_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_relaxed("co_ccpvtz", &ran("co_ccpvtz", 1, None));
+    check_relaxed("co_ccpvtz", &ran("co_ccpvtz", 1, None, false));
 }
 
 /// The skew ammonium cation, every electron correlated: the relaxed
@@ -1189,5 +1284,100 @@ fn carbon_monoxides_relaxed_density_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn ammoniums_relaxed_density_matches_pyscf() {
     let _card = fb_core_gpu::device::hold_the_card();
-    check_relaxed("nh4_ccpvdz", &ran("nh4_ccpvdz", 1, None));
+    check_relaxed("nh4_ccpvdz", &ran("nh4_ccpvdz", 1, None, false));
+}
+
+/// The bar on a gradient's component against the Richardson reference,
+/// hartree/bohr (the module doc's "The gradient").
+const REFERENCE_BAR: f64 = 1e-7;
+/// The bar on the gradient's sum over the atoms, an axis.
+const SUM_BAR: f64 = 1e-8;
+
+/// The gradient of the reference case `name` against its Richardson
+/// reference, composed as the `mp2_gradient` step composes it from crate
+/// functions: [`DfGradient::run`]'s fused three-center term and W_PQ, and
+/// `fb_integrals_host::df_gradient`'s one-electron terms at D_rel and W,
+/// two-electron term and sum. After the guards (the committed C's and z's,
+/// [`check_relaxed`]'s), every component within [`REFERENCE_BAR`] and the
+/// sum over the atoms within [`SUM_BAR`] an axis.
+fn check_gradient(name: &str) {
+    let plan = ran(name, 1, None, true);
+    check_relaxed(name, &plan);
+    let case = case(name);
+    let s = plan.bus().shared();
+    let out = plan.output(Probe);
+    let n = s.dims.n_ao;
+    let d_rel: Vec<f64> = (0..n * n)
+        .map(|at| {
+            let (r, t) = (at % n, at / n);
+            let d: f64 = (0..s.o)
+                .map(|i| 2.0 * s.c[r + n * i] * s.c[t + n * i])
+                .sum();
+            d + out.p_ao[at]
+        })
+        .collect();
+    let molecule = common::molecule(&case);
+    let [kinetic, potential, overlap, nuclear] =
+        one_electron_terms(&s.basis, &molecule, &d_rel, &out.w_ao);
+    let two_electron = two_electron_term(&s.aux, None, &out.three_center, &out.w);
+    let mut total = vec![0.0; kinetic.len()];
+    df_gradient_sum(
+        &[
+            Some(kinetic.as_slice()),
+            Some(&potential),
+            Some(&overlap),
+            Some(&two_electron),
+            None,
+            Some(&nuclear),
+        ],
+        &mut total,
+        None,
+    );
+    let reference: Vec<f64> = case["gradient"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect();
+    assert_eq!(total.len(), reference.len(), "{name}: n_atom × 3");
+    assert!(total.iter().all(|x| x.is_finite()), "{name}: finite");
+    let off = max_abs_difference(&total, &reference);
+    let n_atom = reference.len() / 3;
+    let sums: Vec<f64> = (0..3)
+        .map(|k| (0..n_atom).map(|a| total[3 * a + k]).sum())
+        .collect();
+    println!(
+        "{name}: the gradient, largest {:.3e}, {off:.2e} off the Richardson reference; sums \
+         over atoms {sums:?}",
+        max_abs(&reference)
+    );
+    assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
+    assert!(
+        sums.iter().all(|s| s.abs() <= SUM_BAR),
+        "{name}: the sum over atoms, {sums:?}"
+    );
+}
+
+/// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_gradient_with_its_core_frozen_matches_the_reference() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    check_gradient("h2o_ccpvdz_fc");
+}
+
+/// The skew ammonium cation in cc-pVDZ, every electron correlated.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ammoniums_gradient_matches_the_reference() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    check_gradient("nh4_ccpvdz");
+}
+
+/// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn carbon_monoxides_gradient_matches_the_reference() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    check_gradient("co_ccpvtz");
 }
