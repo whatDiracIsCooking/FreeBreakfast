@@ -1,98 +1,163 @@
 //! A state average's root in `casscf_df_hessian` (`docs/casscf_hessian.md`,
-//! "The state-averaged Hessian"): its tenants past the step's own, and its
-//! passes after the derivative's walk, `casscf_response`'s z in the
-//! operator's layout, [`sa_terms::Tenants::z_c`] first, the connection at
-//! root I's and z_c's densities, then [`sa_terms::Tenants::z_o`] with them
-//! as its base, the root's one explicit pass. In a module of its own
-//! beside the step, which would pass its length's cap with it.
+//! "The state-averaged Hessian"), moved from `fb-steps`'
+//! `casscf/hessian/root.rs` (#3661): its tenants past the step's own
+//! ([`RootSpans::new`]), and its passes after the derivative's walk,
+//! `casscf_response`'s z in the operator's layout,
+//! [`sa_terms::Tenants::z_c`] first, the connection at root I's and z_c's
+//! densities, then [`sa_terms::Tenants::z_o`] with them as its base, the
+//! root's one explicit pass.
 
 use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{Part, part, part_mut};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::derivative::{self, Point};
-use fb_mcscf::exy::{self, Connection};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian_explicit::{self, Pieces};
-use fb_mcscf::sa_terms::{self, Transition};
-use fb_mcscf::zvector::rotating_pairs;
 
-use crate::steps::GPU0;
-use crate::steps::casscf::gradient::response::CasscfResponseOutput;
+use super::GPU0;
+use crate::derivative::{self, Point};
+use crate::exy::{self, Connection};
+use crate::fock::{self, Matrices};
+use crate::hessian_explicit::{self, Pieces};
+use crate::sa_terms::{self, Transition};
+use crate::zvector::rotating_pairs;
 
-/// A state average's root's tenants past [`Tenants`](super::tenants::Tenants)' own: on gpu0
-/// [`PointSpans`] a set (root I's at fixed weights; with dynamic weights
+/// A state average's root's tenants past the step's own: on gpu0 a set's
+/// RDMs and Fock matrices (root I's at fixed weights; with dynamic weights
 /// every root's), and [`sa_terms::Spans`] with its z part
 /// ([`sa_terms::Spans::with_z`]); pinned, the sets' weights, with dynamic
-/// weights every root's g_r (on gpu0 too) and a root's γ and Γ, the average's F^\[x\] and the other runs'
-/// H̃^x of a run, z_o and z_c's reads, z in the operator's layout, γ_T, Γ_T
-/// and F^\[x\]_T, the base `(γ_I + γ_T, Γ_I + Γ_T)` (the mix's with
-/// dynamic weights), and z_o's connection pieces (three `(3 n_atom)²` and
-/// two `n_ao²`). `h_hx` and `h_vx` of [`Tenants`](super::tenants::Tenants)
-/// hold every coordinate here, which `z_c` and `z_o` read.
-pub(super) struct RootSpans {
-    pub(super) points: Vec<PointSpans>,
-    pub(super) terms: sa_terms::Spans,
-    pub(super) gradients: Span<f64>,
-    pub(super) h_weights: Span<f64>,
-    pub(super) h_gradients: Span<f64>,
-    pub(super) h_rdms: [Span<f64>; 2],
-    pub(super) h_fock: Span<f64>,
-    pub(super) h_hamiltonian: Span<f64>,
-    pub(super) h_z_o: Span<f64>,
-    pub(super) h_z_c: Span<f64>,
-    pub(super) h_z: Span<f64>,
-    pub(super) h_transition: [Span<f64>; 3],
-    pub(super) h_base: [Span<f64>; 2],
-    pub(super) h_pieces: [Span<f64>; 5],
+/// weights every root's g_r (on gpu0 too) and a root's γ and Γ, the
+/// average's F^\[x\] and the other runs' H̃^x of a run, z_o and z_c's
+/// reads, z in the operator's layout, γ_T, Γ_T and F^\[x\]_T, the base
+/// `(γ_I + γ_T, Γ_I + Γ_T)` (the mix's with dynamic weights), and z_o's
+/// connection pieces (three `(3 n_atom)²` and two `n_ao²`). The step's
+/// run's h^x and V^x hold every coordinate here, which `z_c` and `z_o`
+/// read.
+pub struct RootSpans {
+    points: Vec<PointSpans>,
+    terms: sa_terms::Spans,
+    gradients: Span<f64>,
+    h_weights: Span<f64>,
+    h_gradients: Span<f64>,
+    h_rdms: [Span<f64>; 2],
+    h_fock: Span<f64>,
+    h_hamiltonian: Span<f64>,
+    h_z_o: Span<f64>,
+    h_z_c: Span<f64>,
+    h_z: Span<f64>,
+    h_transition: [Span<f64>; 3],
+    h_base: [Span<f64>; 2],
+    h_pieces: [Span<f64>; 5],
 }
 
 /// One set of weights' γ and Γ and its four Fock matrices on gpu0, a
 /// derivative run's point.
-pub(super) struct PointSpans {
-    pub(super) gamma: Span<f64>,
-    pub(super) gamma2: Span<f64>,
-    pub(super) matrices: [Span<f64>; 4],
+struct PointSpans {
+    gamma: Span<f64>,
+    gamma2: Span<f64>,
+    matrices: [Span<f64>; 4],
 }
 
-/// [`PointSpans`] carved.
-pub(super) struct PointRdms<'a> {
-    pub(super) gamma: DeviceScratch<'a, f64>,
-    pub(super) gamma2: DeviceScratch<'a, f64>,
-    pub(super) matrices: [DeviceScratch<'a, f64>; 4],
+/// One set of weights' γ, Γ and four Fock matrices on gpu0, a
+/// derivative run's point, carved ([`RootSpans::carve`]).
+pub struct PointRdms<'a> {
+    /// γ, `n_act²`.
+    pub gamma: DeviceScratch<'a, f64>,
+    /// Γ, `n_act⁴`.
+    pub gamma2: DeviceScratch<'a, f64>,
+    /// The four Fock matrices ([`matrices`]).
+    pub matrices: [DeviceScratch<'a, f64>; 4],
 }
 
 /// [`RootSpans`]' rest carved, each host end home until its read.
-pub(super) struct Root<'a> {
-    pub(super) terms: Option<sa_terms::Tenants<'a>>,
-    pub(super) gradients: DeviceScratch<'a, f64>,
-    pub(super) h_weights: PinnedScratch<'a, f64>,
-    pub(super) h_gradients: Option<PinnedScratch<'a, f64>>,
-    pub(super) h_rdms: [Option<PinnedScratch<'a, f64>>; 2],
-    pub(super) h_fock: PinnedScratch<'a, f64>,
-    pub(super) h_hamiltonian: PinnedScratch<'a, f64>,
-    pub(super) h_z_o: Option<PinnedScratch<'a, f64>>,
-    pub(super) h_z_c: Option<PinnedScratch<'a, f64>>,
-    pub(super) h_z: PinnedScratch<'a, f64>,
-    pub(super) h_transition: [PinnedScratch<'a, f64>; 3],
-    pub(super) h_base: [PinnedScratch<'a, f64>; 2],
-    pub(super) h_pieces: [PinnedScratch<'a, f64>; 5],
+pub struct Root<'a> {
+    terms: Option<sa_terms::Tenants<'a>>,
+    gradients: DeviceScratch<'a, f64>,
+    /// Each set's weights, `roots` a set ([`Root::points`]).
+    pub h_weights: PinnedScratch<'a, f64>,
+    /// With dynamic weights every root's g_r, read by [`Root::points`].
+    pub h_gradients: Option<PinnedScratch<'a, f64>>,
+    /// With dynamic weights a root's γ and Γ, the step's staging.
+    pub h_rdms: [Option<PinnedScratch<'a, f64>>; 2],
+    /// The average's F^\[x\] of a run, the step's run scratch.
+    pub h_fock: PinnedScratch<'a, f64>,
+    /// The other runs' H̃^x of a run, the step's run scratch.
+    pub h_hamiltonian: PinnedScratch<'a, f64>,
+    h_z_o: Option<PinnedScratch<'a, f64>>,
+    h_z_c: Option<PinnedScratch<'a, f64>>,
+    h_z: PinnedScratch<'a, f64>,
+    h_transition: [PinnedScratch<'a, f64>; 3],
+    h_base: [PinnedScratch<'a, f64>; 2],
+    h_pieces: [PinnedScratch<'a, f64>; 5],
 }
 
 impl RootSpans {
+    /// A state average's root's tenants (the type's doc) appended to
+    /// `device` and `pinned`, at `orbitals` `(n_mo, n_core, n_act)` over
+    /// `n_ao = n` AOs and `dims`' fit, `dim` determinants, the average's
+    /// `weights`, runs of at most `most` atoms of `n_atom`, `count` packed
+    /// pairs, and with `dynamic` weights one set of RDMs and Fock matrices
+    /// a root.
+    ///
+    /// # Errors
+    /// [`sa_terms::Spans::new`]'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the layouts, the fit, the orbitals, the CI space, the runs and the weights"
+    )]
+    pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        (n, orbitals): (usize, (usize, usize, usize)),
+        (dim, weights): (usize, &[f64]),
+        (most, n_atom): (usize, usize),
+        count: usize,
+        dynamic: bool,
+    ) -> Result<RootSpans> {
+        let (m, a) = (orbitals.0, orbitals.2);
+        let (roots, a4) = (weights.len(), a.pow(4));
+        // L_xλ is casscf_hessian_response's: no B^x here.
+        let terms =
+            sa_terms::Spans::new((device, pinned), dims, orbitals, (dim, weights), (most, 0))?
+                .with_z((device, pinned), n_atom);
+        let theta = rotating_pairs(weights).filter(|&p| p).count();
+        let (n3, x2) = (3 * n_atom, 9 * n_atom * n_atom);
+        let sets = if dynamic { roots } else { 1 };
+        let point = |device: &mut Layout| PointSpans {
+            gamma: device.span(a * a),
+            gamma2: device.span(a4),
+            matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
+        };
+        let gradients = if dynamic { roots * count } else { 0 };
+        Ok(RootSpans {
+            points: (0..sets).map(|_| point(device)).collect(),
+            terms,
+            gradients: device.span(gradients),
+            h_weights: pinned.span(sets * roots),
+            h_gradients: pinned.span(gradients),
+            h_rdms: [a * a, a4].map(|len| pinned.span(if dynamic { len } else { 0 })),
+            h_fock: pinned.span(3 * most * m * m),
+            h_hamiltonian: pinned.span(3 * most * roots * roots),
+            h_z_o: pinned.span(count),
+            h_z_c: pinned.span(dim * roots),
+            h_z: pinned.span(count + dim * roots + theta),
+            h_transition: [a * a, a4, n3 * m * m].map(|len| pinned.span(len)),
+            h_base: [a * a, a4].map(|len| pinned.span(len)),
+            h_pieces: [x2, x2, x2, n * n, n * n].map(|len| pinned.span(len)),
+        })
+    }
+
     /// The tenants carved from `scratch` on gpu0, once for the body: the
     /// sets' RDMs and Fock matrices, and the rest.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one body.
-    pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> (Vec<PointRdms<'a>>, Root<'a>) {
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> (Vec<PointRdms<'a>>, Root<'a>) {
         let pin = |span| scratch.pinned(GPU0, span);
         let points = (self.points.into_iter())
             .map(|p| PointRdms {
@@ -124,7 +189,7 @@ impl RootSpans {
 
 /// The four Fock matrices of a set's tenants `t`, `n_mo = m` and `count`
 /// packed pairs, as [`derivative::Point`] reads them.
-pub(super) fn matrices<'p>(
+pub fn matrices<'p>(
     t: &'p mut [DeviceScratch<'_, f64>; 4],
     (m, count): (usize, usize),
 ) -> Matrices<'p> {
@@ -149,11 +214,15 @@ impl Root<'_> {
     ///
     /// # Errors
     /// [`rdm::rdm12`]'s, [`fock::build`]'s, a copy's and the read's.
+    ///
+    /// # Panics
+    /// If an earlier call's read failed, which took the gradients' host
+    /// end with it.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager, the point's pieces, the weights, the scratch and where the sets go"
     )]
-    pub(super) fn points<'h>(
+    pub fn points<'h>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -222,8 +291,9 @@ impl Root<'_> {
     }
 
     /// The root's passes after the walk into `into` (the module doc's):
-    /// z from `response` (z_o, z_c and the rotating pairs' Θ, `(count,
-    /// dim, roots)` its parts' shape, `(nc, a)` the core and active orbitals) in the operator's layout; `z_c` over
+    /// z from `casscf_response`'s z_o and z_c on gpu0 and every pair's Θ
+    /// on the host, `(count, dim, roots)` its parts' shape, `(nc, a)` the
+    /// core and active orbitals, in the operator's layout; `z_c` over
     /// `run` and `sigma` at the average's `point`; the base `(γ_I + γ_T,
     /// Γ_I + Γ_T)` from root I's `gamma` and F^\[x\]_I + F^\[x\]_T from its
     /// `fock_x`; [`exy::Tenants::build`] there into `into`'s connection;
@@ -242,7 +312,7 @@ impl Root<'_> {
         reason = "the manager's passes, the walk, the integrals, the point, z, the root's densities, the two parts and where the pieces go"
     )]
     #[allow(clippy::too_many_lines, reason = "z, then the three calls")]
-    pub(super) fn passes(
+    pub fn passes(
         &mut self,
         manager: &EriManager,
         (dims, (basis, aux)): (&EriDims, (&BasisSet, &BasisSet)),
@@ -255,8 +325,8 @@ impl Root<'_> {
         (h_sx, h_hx, fit): (&[f64], &[f64], (Part<'_, f64>, Part<'_, f64>)),
         point: &Point<'_>,
         active: (f64, &ActiveSpaceInto<'_>),
-        (response, (count, dim, r), (nc, a)): (
-            &CasscfResponseOutput,
+        ((z_o, z_c, theta), (count, dim, r), (nc, a)): (
+            (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &[f64]),
             (usize, usize, usize),
             (usize, usize),
         ),
@@ -265,7 +335,6 @@ impl Root<'_> {
         (into, into_explicit): (Connection<'_>, Pieces<'_>),
     ) -> Status {
         let (c, h, m) = (point.c, point.h, dims.n_ao);
-        let (z_o, z_c) = response.z();
         let on = held.gpu(GPU0).stream();
         let reads = on
             .download(
@@ -282,7 +351,7 @@ impl Root<'_> {
         z[count..count + dim * r].copy_from_slice(&h_z_c[..dim * r]);
         // Θ_sr for each pair r < s, kept where it rotates at the weights.
         let mut slot = count + dim * r;
-        for (value, rotates) in response.theta().iter().zip(rotating_pairs(point.weights)) {
+        for (value, rotates) in theta.iter().zip(rotating_pairs(point.weights)) {
             if rotates {
                 z[slot] = *value;
                 slot += 1;

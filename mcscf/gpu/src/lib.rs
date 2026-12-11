@@ -24,7 +24,9 @@
 //! right-hand side plus I^x z ([`sa_terms`]), and the DF second derivative
 //! at a caller's MO adjoint, Σ h̄ h^xy + Σ Λ B^xy ([`adjoint_xy`]), and
 //! the CP-CASSCF response's shared pieces, its terms' names, Λ's columns
-//! on the host and the field's dipole products ([`hessian_response`]). The
+//! on the host and the field's dipole products ([`hessian_response`]), and
+//! the DF-CASSCF Hessian's body, a state average's root's tenants and
+//! passes ([`df_hessian`]). The
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -49,6 +51,7 @@ pub mod adjoint_xy;
 pub mod canonical;
 pub mod casci;
 pub mod derivative;
+pub mod df_hessian;
 pub mod dynamic_hessian;
 pub mod dynamic_response;
 pub mod dynamic_weights;
