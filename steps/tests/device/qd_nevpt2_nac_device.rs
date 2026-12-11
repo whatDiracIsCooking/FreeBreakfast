@@ -70,6 +70,25 @@
 //! every pair, every piece and the total within 1e-8 of the fixed-weight
 //! step's at equal weights, each run converging its own CASSCF, up to
 //! one sign a pair.
+//!
+//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
+//! `qd` case (`fb-mcscf`'s
+//! `nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`, the skew
+//! water cation's SA3, a doublet, CAS(5,4) at N_α = 3, N_β = 2 from the
+//! DF-ROHF, STO-3G / cc-pVDZ-JKFIT) from the reference's own config, every
+//! pair P < Q, SC and PC, `pieces = true`: the CASSCF's roots the
+//! reference's at 1e-7 hartree; d · h_PQ and d · (d^NEV + d^CAS) its
+//! five-point values within max(1e-6, twice the error estimate) (at most
+//! 7.4e-7), at the sign read off d^NEV + d^CAS, as with dynamic weights;
+//! and (Q, P), loading the same CASSCF, d^NEV, d^CAS, d^PT2 and the total
+//! each the negative of (P, Q)'s within 1e-10 of the pair's coupling's
+//! norm (h_PQ itself is symmetric; the two runs share the phases, so no
+//! sign is read). The pairs (0, 1) and (0, 2) join Cs irreps A′ and A″,
+//! their directional values zero to the reference's noise, so their
+//! comparison holds that zero; their whole couplings are not small, and
+//! their antisymmetry is held as the others'. No brute-force d^PT2: the reference carries none, so d^PT2 is
+//! held by its antisymmetry alone. Chain runs, as above (#3629's decision
+//! 1).
 
 #![allow(
     clippy::disallowed_macros,
@@ -133,7 +152,7 @@ fn config(case: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> C
 /// `case`'s active orbitals, empty for the fragment's frontier ones.
 /// `h6_631g_sa2`'s frontier orbitals reach a second SA-CASSCF, 5.4e-3
 /// hartree above the case's in root 0; `[2, 3, 5]` reach the case's, as
-/// `qd_nevpt2_gradient_device`'s H₆ test names them.
+/// `fb-mcscf`'s `nevpt2_qd_device` H₆ case names them.
 fn active(case: &str) -> &'static [usize] {
     if case == "h6_631g_sa2" {
         &[2, 3, 5]
@@ -693,6 +712,92 @@ fn at_beta_to_zero_every_piece_is_the_fixed_weight_steps() {
             let off = (got.iter().zip(want)).fold(0.0_f64, |m, (g, w)| m.max((sign * g - w).abs()));
             println!("SC <{p}|d{q}> {name}: β = 1e-6 off the fixed weights' by {off:.2e}");
             assert!(off <= SUM_BAR, "SC <{p}|d{q}> {name}: off by {off:e}");
+        }
+    }
+}
+
+/// #3761's open-shell doublet (the module's "Open shells"), the skew water
+/// cation's SA3 CAS(5,4) at N_α = 3, N_β = 2, SC then PC: every pair P < Q
+/// against the reference's differences, and (Q, P) its negative, every
+/// piece.
+// FULL CHAIN: the case's geometry has no committed run directory; the
+// first run converges the CASSCF and every other loads it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_sa3_pairs_are_the_differences_and_antisymmetric() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"].as_str() == Some("qd"))
+        .expect("the reference's QD case");
+    let direction = doubles(&json["direction"]);
+    let base = common::fresh_output("qd_nevpt2_nac_open_shell");
+    let geometry = base.join("geometry");
+    let mut casscf: Option<PathBuf> = None;
+    for contraction in ["sc", "pc"] {
+        for (p, q) in [(0_u64, 1_u64), (0, 2), (1, 2)] {
+            let [forward, backward] = [(p, q), (q, p)].map(|(bra, ket)| {
+                let label = format!("doublet {contraction} <{bra}|d{ket}>");
+                let output = base.join(format!("{contraction}_{bra}{ket}"));
+                let config = dw_config(
+                    (&json, case),
+                    (contraction, None, &dw_nac((bra, ket), true)),
+                    &geometry,
+                    (casscf.as_deref(), &output),
+                );
+                let got = coupling(&label, config);
+                if casscf.is_none() {
+                    roots_are("doublet", &got.roots, &doubles(&case["casscf_energies"]));
+                    casscf = Some(output);
+                }
+                got
+            });
+            let label = format!("doublet {contraction} <{p}|d{q}>");
+            let gap = |c: &Coupling, (bra, ket): (u64, u64)| {
+                c.eigenvalues[ket as usize] - c.eigenvalues[bra as usize]
+            };
+            let [h, cas, pt2] = forward.pieces.clone().expect("pieces = true");
+            let ediff = gap(&forward, (p, q));
+            let zeroth = along(&direction, &cas) + along(&direction, &h) / ediff;
+            let (want, error) = dw_reference(case, (contraction, "overlap_coupling"), (p, q));
+            let sign = (zeroth * want).signum();
+            println!("{label}: s_P s_Q = {sign}");
+            within(
+                &format!("{label} d^NEV + d^CAS"),
+                sign * zeroth,
+                want,
+                error,
+            );
+            let (want, error) = dw_reference(case, (contraction, "heff_coupling"), (p, q));
+            within(
+                &format!("{label} h_PQ"),
+                sign * along(&direction, &h),
+                want,
+                error,
+            );
+
+            // d_QP = −d_PQ, every piece, at 1e-10 of the pair's coupling:
+            // h_PQ is symmetric, so d^NEV = h_PQ / (E_Q − E_P) is not.
+            let [h_back, cas_back, pt2_back] = backward.pieces.clone().expect("pieces = true");
+            let nev = |h: &[f64], e: f64| h.iter().map(|x| x / e).collect::<Vec<f64>>();
+            let norm = along(&forward.total, &forward.total).sqrt();
+            let pieces = [
+                (
+                    "d^NEV",
+                    nev(&h, ediff),
+                    nev(&h_back, gap(&backward, (q, p))),
+                ),
+                ("d^CAS", cas, cas_back),
+                ("d^PT2", pt2, pt2_back),
+                ("total", forward.total.clone(), backward.total.clone()),
+            ];
+            for (name, there, back) in pieces {
+                let off = (there.iter().zip(&back)).fold(0.0_f64, |m, (a, b)| m.max((a + b).abs()));
+                println!("{label} {name}: d_QP + d_PQ off by {off:.1e} of {norm:.3e}");
+                assert!(off <= 1e-10 * norm, "{label} {name}: off by {off:e}");
+            }
         }
     }
 }

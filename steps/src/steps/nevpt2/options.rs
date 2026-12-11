@@ -16,13 +16,11 @@ use crate::steps::eri::EriStep;
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
 /// contracted NEVPT2 of every root of a `[casscf]` or a `[casci]`, over
 /// the SCF's fitted
-/// ERI (`docs/nevpt2.md`, "Config"), every key at its default when absent.
-/// Setup refuses, each before anything is allocated and before any SCF
+/// ERI (`docs/nevpt2.md`, "Config"), every key at its default when absent;
+/// every root has the molecule's spin, so the energy, `[gradient]` and
+/// `[nac]` beside it take an open shell. Setup refuses, each before anything is allocated and before any SCF
 /// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key;
-/// `[nac]` beside it at N_α ≠ N_β, `Unsupported` naming `[molecule]`'s
-/// line and #3337, which lifts it (every root has the molecule's spin, so
-/// the energy and `[gradient]` take an open shell); `[nac]`
-/// beside it over a `[casci]` or without `quasi_degenerate`, at `[nac]`'s
+/// `[nac]` beside it over a `[casci]` or without `quasi_degenerate`, at `[nac]`'s
 /// line naming both (the coupling is between QD states of a `[casscf]`);
 /// both `[casscf]` and `[casci]`, or neither,
 /// naming the two tables; `[casci] load = true`, whose files hold no CI
@@ -132,13 +130,6 @@ impl Table for Nevpt2Table {
                 "{}: [eri] mode = \"conventional\": [nevpt2] reads the fitted ERI of the \
                  preceding SCF, which the mode has not",
                 config.tables.at(EriStep::TABLE).unwrap_or_default()
-            )));
-        }
-        if config.written::<CasscfNacStep>() && dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [nac] beside [nevpt2] is closed-shell \
-                 until #3337 lifts it",
-                config.molecule.at, config.molecule.multiplicity
             )));
         }
         let refused = |why: &str| Err(Error::config(format!("{at}: [nevpt2] {why}")));

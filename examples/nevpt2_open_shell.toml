@@ -10,7 +10,7 @@
 [molecule]
 xyz = "water_cation.xyz"  # Angstrom, relative to this file
 charge = 1
-multiplicity = 2       # an open shell: [nac] beside [nevpt2] is refused until #3337
+multiplicity = 2       # an open shell: [gradient] and [nac] beside [nevpt2] take it too
 
 [basis]
 name = "cc-pvdz"

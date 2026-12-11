@@ -14,7 +14,7 @@
 # CSF part apart), beside budget.txt and timing.json.
 
 [molecule]
-xyz = "water_cs.xyz"    # Angstrom, relative to this file; closed shells alone (#3337)
+xyz = "water_cs.xyz"    # Angstrom, relative to this file; an open shell (charge, multiplicity) is taken too
                         # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
 
 [basis]
