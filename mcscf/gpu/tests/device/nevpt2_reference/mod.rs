@@ -17,6 +17,8 @@
 //! then each [`Variant`] of the `[nevpt2]` step's body over that one
 //! reference, the same bits: `state::Tenants::roots`, or
 //! `quasi_degenerate` at the reference's weights and energies.
+//!
+//! [`gradient`] runs the NEVPT2 nuclear gradient over the same reference.
 
 #![allow(
     dead_code,
@@ -43,7 +45,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
-    Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -52,6 +54,8 @@ use fb_mcscf::nevpt2::state::{self, QdResults, Results};
 use fb_mcscf::{casci, solve};
 
 use crate::common::Tables;
+
+pub mod gradient;
 
 /// The ring of the manager's passes.
 const RING: usize = 2;
@@ -142,6 +146,24 @@ impl System {
             n_act,
             electrons: (na - n_core, nb - n_core),
         }
+    }
+
+    /// The system with its active space the orbitals `active` of the
+    /// start (0-based, as `[casscf] active` names them): the core the
+    /// lowest `n_core` of the rest, then `active` in its order, then the
+    /// rest, as the `[casscf]` step orders its start.
+    #[must_use]
+    pub fn active(mut self, active: &[usize]) -> System {
+        assert_eq!(active.len(), self.n_act, "one index an active orbital");
+        let n = self.c.len().isqrt();
+        let rest = (0..n).filter(|i| !active.contains(i));
+        let order = (rest.clone().take(self.n_core))
+            .chain(active.iter().copied())
+            .chain(rest.skip(self.n_core));
+        self.c = order
+            .flat_map(|j| self.c[n * j..n * (j + 1)].to_vec())
+            .collect();
+        self
     }
 }
 
@@ -264,6 +286,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     nevpt2: Slot<Out>,
+    gradient: Slot<gradient::Out>,
 }
 
 impl Bus for Run {
@@ -506,46 +529,21 @@ impl Step<Run> for Nevpt2S {
         let manager = &view.read(EriS).manager;
         let sets = (&s.alpha, &s.beta);
         let mut t = (out.tables.take().expect("laid out once")).carve(lease, sets);
-        let mut strings = out.strings.take().expect("the staging is home");
-        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
-            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
-        }
-        out.strings = Some(strings);
-        let mut staging = out.staging.take().expect("the staging is home");
-        for (host, device) in [(&s.h, &mut out.h), (&y.c, &mut out.c)] {
-            staging.copy_from_slice(host);
-            staging = (held.gpu(0).stream())
-                .upload(&mut part_mut(device, 0, n * n), staging)?
-                .sync()?;
-        }
-        out.staging = Some(staging);
+        let ends = (&mut out.strings, &mut out.staging);
+        start(s, held, &mut t, ends, (&mut out.h, &mut out.c))?;
 
         let (energies, weights) = match out.body.take().expect("laid out once") {
             Body::Casscf(spans) => {
-                let Reference::Casscf { weights, beta, .. } = &s.ask.reference else {
-                    unreachable!("a CASSCF's tenants for a CASSCF")
-                };
-                let options = solve::Options {
-                    conv_tol: CONV_TOL,
-                    conv_tol_grad: CONV_TOL_GRAD,
-                    max_cycle: MAX_CYCLE,
-                    dynamic_weights: beta.map(DynamicWeights::new).transpose()?,
-                };
-                let mut tenants = spans.carve(lease);
-                let solution = tenants.solve(
+                let at = (&mut out.c, &mut out.vectors);
+                casscf(
+                    s,
                     manager,
-                    (&s.dims, &s.basis),
                     held,
-                    (part(&out.h, 0, n * n), s.e_nuc),
-                    (&mut t.sigma, &mut t.response),
-                    (&t.sets.0, &t.sets.1),
-                    (weights, &options),
-                    None,
-                    (&mut out.c, &mut out.vectors),
-                )?;
-                let mut orbital_energies = vec![0.0; n];
-                tenants.canonicalize(held, &mut out.c, &mut orbital_energies)?;
-                (solution.roots.energies, solution.weights)
+                    (*spans, lease),
+                    &mut t,
+                    part(&out.h, 0, n * n),
+                    at,
+                )?
             }
             Body::Casci(spans) => {
                 let mut tenants = spans.carve(lease);
@@ -641,9 +639,83 @@ impl Step<Run> for Nevpt2S {
     }
 }
 
+/// The run's start on gpu0: both sets' tables into `t`, through the
+/// `strings` end, and h and the system's start C into `h` and `c`, `n_ao²`
+/// each, through `staging`, at least that long.
+fn start(
+    s: &Shared,
+    held: &mut Held<'_>,
+    t: &mut crate::common::Carved<'_>,
+    (strings, staging): (&mut Option<PinnedBuf<u64>>, &mut Option<PinnedBuf<f64>>),
+    (h, c): (&mut DeviceBuf<f64>, &mut DeviceBuf<f64>),
+) -> Status {
+    let n = s.dims.n_ao;
+    let mut end = strings.take().expect("the staging is home");
+    for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
+        end = device.upload(held.gpu(0).stream(), set, end)?.sync()?;
+    }
+    *strings = Some(end);
+    let mut end = staging.take().expect("the staging is home");
+    for (host, device) in [(&s.h, h), (&s.ask.system.c, c)] {
+        end[..n * n].copy_from_slice(host);
+        end = (held.gpu(0).stream())
+            .upload(&mut part_mut(device, 0, n * n), end)?
+            .sync()?;
+    }
+    *staging = Some(end);
+    Ok(())
+}
+
+/// [`Reference::Casscf`] as the `[casscf]` step runs it: `fb_mcscf::solve`
+/// from the start in `c` at the reference's weights (or β), its roots into
+/// `vectors`, then its canonicalization of `c`; the roots' energies and
+/// the weights.
+fn casscf<'a, 'l: 'a>(
+    s: &Shared,
+    manager: &EriManager,
+    held: &mut Held<'_>,
+    (spans, lease): (solve::Spans, &'a Lease<'l>),
+    t: &mut crate::common::Carved<'a>,
+    h: fb_core_gpu::device::Part<'_, f64>,
+    (c, vectors): (&mut DeviceBuf<f64>, &mut DeviceBuf<f64>),
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let Reference::Casscf { weights, beta, .. } = &s.ask.reference else {
+        unreachable!("a CASSCF's tenants for a CASSCF")
+    };
+    let options = solve::Options {
+        conv_tol: CONV_TOL,
+        conv_tol_grad: CONV_TOL_GRAD,
+        max_cycle: MAX_CYCLE,
+        dynamic_weights: beta.map(DynamicWeights::new).transpose()?,
+    };
+    let mut tenants = spans.carve(lease);
+    let solution = tenants.solve(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (h, s.e_nuc),
+        (&mut t.sigma, &mut t.response),
+        (&t.sets.0, &t.sets.1),
+        (weights, &options),
+        None,
+        (c, vectors),
+    )?;
+    let mut orbital_energies = vec![0.0; s.dims.n_ao];
+    tenants.canonicalize(held, c, &mut orbital_energies)?;
+    Ok((solution.roots.energies, solution.weights))
+}
+
 /// `ask`'s plan on gpu0, budgeted and run: the reference's roots and
 /// weights and each variant's answer.
 pub fn run(ask: Ask) -> Answer {
+    let plan = plan(ask, Nevpt2S);
+    let answer = plan.output(Nevpt2S).answer.clone();
+    answer.expect("the run's answer")
+}
+
+/// `ask`'s bus on gpu0, the manager's step and `step` beside it, budgeted
+/// and run.
+fn plan<S: Step<Run> + Copy>(ask: Ask, step: S) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let y = &ask.system;
@@ -706,13 +778,13 @@ pub fn run(ask: Ask) -> Answer {
         },
         eri: Slot::new(),
         nevpt2: Slot::new(),
+        gradient: Slot::new(),
     });
     let mut dag = Dag::new();
-    dag.add(EriS).add(Nevpt2S);
+    dag.add(EriS).add(step);
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
-    let answer = plan.output(Nevpt2S).answer.clone();
-    answer.expect("the run's answer")
+    plan
 }

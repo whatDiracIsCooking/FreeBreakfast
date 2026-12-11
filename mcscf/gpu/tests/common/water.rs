@@ -1174,8 +1174,8 @@ impl Moved {
 }
 
 /// `contraction`'s class walk backwards over the builders' `built`, as
-/// `lagrangian::Tenants::lagrangian` takes it; PC's class energies as SC's,
-/// the norms and amplitudes empty.
+/// `lagrangian::Tenants::lagrangian` takes it, PC's at [`PC_FLOOR`]:
+/// [`walk_at`]'s.
 #[allow(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
 pub fn walk<H>(
     contraction: Contraction,
@@ -1186,6 +1186,34 @@ pub fn walk<H>(
     lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
     host: &mut Option<H>,
     scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
+    info: (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<fb_mcscf::nevpt2::sc::ClassEnergies>
+where
+    H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+{
+    let walked = (built, bars, lambda, host, scratch);
+    walk_at((contraction, PC_FLOOR), gpu, f, walked, info)
+}
+
+/// `contraction`'s class walk backwards over the builders' `built`, as
+/// `lagrangian::Tenants::lagrangian` takes it, PC's at `floor` (0 is the
+/// energy's, the `[nevpt2]` step's); PC's class energies as SC's, the
+/// norms and amplitudes empty.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as the Lagrangian hands them"
+)]
+pub fn walk_at<H>(
+    (contraction, floor): (Contraction, f64),
+    gpu: &GpuResources,
+    f: &Functional,
+    (built, bars, lambda, host, scratch): (
+        &fb_mcscf::nevpt2::adjoint::Built<'_>,
+        &mut fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>,
+        (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
+        &mut Option<H>,
+        &mut fb_core_gpu::device::PartMut<'_, f64>,
+    ),
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
 ) -> Result<fb_mcscf::nevpt2::sc::ClassEnergies>
 where
@@ -1211,7 +1239,7 @@ where
             &built.blocks(),
             &built.inputs(),
             BATCH,
-            PC_FLOOR,
+            floor,
             bars,
             lambda,
             host,

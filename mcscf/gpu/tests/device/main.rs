@@ -22,6 +22,7 @@ mod lagrangian_device;
 mod nac_device;
 mod nevpt2_adjoint_device;
 mod nevpt2_device;
+mod nevpt2_gradient_device;
 mod nevpt2_integrals_adjoint_device;
 mod nevpt2_integrals_device;
 mod nevpt2_integrals_mo_blocks_device;

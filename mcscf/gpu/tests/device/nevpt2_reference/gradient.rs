@@ -1,0 +1,769 @@
+//! The NEVPT2 nuclear gradient over the parent's reference
+//! (`docs/nevpt2_gradient.md`, "Steps"), as `nevpt2_response`,
+//! `casscf_df_gradient` and `casscf_gradient` sequence it, from crate
+//! functions alone and with no SCF in the plan (#3663). [`run`] lays out
+//! one step beside the manager's, [`GradientS`], whose body is five
+//! stages, each a function:
+//!
+//! 1. **The reference**, the parent's `casscf`: `fb_mcscf::solve` from the
+//!    system's start, then its canonicalization, as the `[casscf]` step.
+//! 2. **The point** ([`point`]), as `nevpt2_response` builds it: Cᵀ h C
+//!    (`common::water::host_h_mo`) and B over every orbital
+//!    (`EriManager::transform`), the active-space integrals and H₀ in the
+//!    sigma, the root's RDMs (`rdm12`), the Fock matrices and g
+//!    (`fock::build`), H (`Hessian::new`) and H̃ over it
+//!    (`RelaxedHessian`) at `[casscf] response_tolerance`'s default.
+//! 3. **The Lagrangian** ([`lagrangian`]) at the variant: the
+//!    state-specific SC or PC one, `nevpt2::lagrangian::Tenants::lagrangian`
+//!    over the class walk backwards at the energy's floor, 0
+//!    (`common::water::walk_at`), its lowest `frozen` core orbitals
+//!    frozen. It leaves the [`Multipliers`] the pass takes: the mix, ζ's
+//!    pairs, Z, z and Θ, and the extra MO adjoint (h̄, Λ, X).
+//! 4. **The pass** ([`pass`]), `gradient::Tenants::with_adjoint` at the
+//!    multipliers: D, W, the three-center term and the metric weight.
+//! 5. **The sum** ([`sum`]), `fb_integrals_host::df_gradient`'s
+//!    one-electron terms at D and W, its two-electron term at the pass's
+//!    W_PQ, and their total, as `casscf_gradient` sums them.
+//!
+//! A QD state is another arm of [`lagrangian`] (`qd_lagrangian` at the
+//! state's W) and of [`lagrangian_spans`] (the QD layout and walk), the
+//! other stages as they are: the multipliers carry its mix, pairs and Θ.
+
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
+use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::gradient::{self, MoAdjoint};
+use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::{lagrangian as nevpt2_lagrangian, pc_adjoint, sc_adjoint};
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
+use fb_mcscf::solve;
+use fb_mcscf::zvector::response_tolerance_for;
+
+use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
+use crate::common::water::{self, BATCH, Contraction, TOLERANCE};
+use crate::common::{Carved, Tables};
+
+/// One variant's nuclear gradient and what its Lagrangian reports.
+#[derive(Clone, Debug)]
+pub struct Gradient {
+    /// dE/dR, `n_atom × 3` at `3 A + k`, hartree/bohr.
+    pub total: Vec<f64>,
+    /// E_corr at the reference.
+    pub e_corr: f64,
+    /// z^c, `n_mo²` column-major.
+    pub zc: Vec<f64>,
+    /// The Z-vector's unreduced residual and its products of H̃.
+    pub residual: f64,
+    pub products: usize,
+    /// The gate's six blocks, `Lagrangian::asymmetry`'s order.
+    pub asymmetry: [f64; 6],
+}
+
+/// `ask`'s nuclear gradient on gpu0: its one variant's, over a one-root
+/// [`Reference::Casscf`] at weight 1.
+///
+/// # Panics
+/// If `ask` holds other than one variant, or another reference, or a QD
+/// state (an arm [`lagrangian`] has not yet).
+pub fn run(ask: Ask) -> Gradient {
+    assert_eq!(ask.variants.len(), 1, "one variant a run");
+    assert!(!ask.qd, "the state-specific Lagrangian alone");
+    assert!(
+        matches!(
+            &ask.reference,
+            Reference::Casscf {
+                roots: 1,
+                beta: None,
+                ..
+            }
+        ),
+        "a one-root CASSCF"
+    );
+    let plan = super::plan(ask, GradientS);
+    let answer = plan.output(GradientS).answer.clone();
+    answer.expect("the run's gradient")
+}
+
+/// The functional's shape at the variant: every orbital an AO's, its
+/// lowest `frozen` core orbitals frozen and the rest the walk's
+/// correlated core.
+fn functional(s: &Shared, v: Variant) -> Functional {
+    let y = &s.ask.system;
+    let (n, nc, a) = (s.dims.n_ao, y.n_core, y.n_act);
+    Functional {
+        counts: Counts {
+            aux: s.dims.n_aux,
+            core: nc - v.frozen,
+            act: a,
+            virt: n - nc - a,
+        },
+        frozen: v.frozen,
+        electrons: y.electrons.0 + y.electrons.1,
+    }
+}
+
+/// The Lagrangian's tenants at the variant, after what `device` and
+/// `pinned` hold: the state-specific layout, its walk's scratch the
+/// contraction's whole walk backwards.
+fn lagrangian_spans(
+    s: &Shared,
+    v: Variant,
+    (device, pinned): (&mut Layout, &mut Layout),
+) -> Result<nevpt2_lagrangian::Spans> {
+    let f = functional(s, v);
+    let walk = match v.pc {
+        false => sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?,
+        true => pc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH, s.lwork)?,
+    };
+    let sets = (&s.alpha, &s.beta);
+    nevpt2_lagrangian::Spans::new(device, pinned, &f, sets, (&s.dims, s.roots), walk)
+}
+
+/// The point's buffers on gpu0: h and B over every orbital, the root's
+/// RDMs, the active-space integrals, `fock::build`'s matrices and
+/// scratch, `rdm12`'s scratch and H's store.
+struct PointBufs {
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    /// h_eff, the active ERIs, ppaa and papa.
+    integrals: [DeviceBuf<f64>; 4],
+    /// F^I, F^A, F and g over the packed pairs.
+    matrices: [DeviceBuf<f64>; 4],
+    fock: DeviceBuf<f64>,
+    rdm: DeviceBuf<f64>,
+    store: DeviceBuf<f64>,
+}
+
+/// What [`point`] hands the Lagrangian: h and B over every orbital on
+/// gpu0, the strings, g and H's diagonal over the packed pairs on the
+/// host, and H̃.
+struct At<'p, 'a, 't> {
+    h_mo: Part<'p, f64>,
+    b_mo: Part<'p, f64>,
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    gradient: Vec<f64>,
+    diagonal: Vec<f64>,
+    relaxed: &'p mut RelaxedHessian<'a, 't>,
+}
+
+/// What the Lagrangian leaves the pass, on the host: the mix, ζ's pair
+/// matrix (none at one root), Z over the packed pairs, z every root's, Θ,
+/// and the extra MO adjoint; and the run's report.
+struct Multipliers {
+    mix: Vec<f64>,
+    pairs: Option<Vec<f64>>,
+    z_o: Vec<f64>,
+    z_c: Vec<f64>,
+    theta: Vec<f64>,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    x: Vec<f64>,
+    report: Gradient,
+}
+
+/// The pass's results on the host: D and W (`n_ao²`), the three-center
+/// term (`n_atom × 3`) and W_PQ (`n_aux²`).
+struct Passed {
+    d: Vec<f64>,
+    w: Vec<f64>,
+    three_center: Vec<f64>,
+    w_pq: Vec<f64>,
+}
+
+/// The layouts `mem_budget` makes and the body carves.
+struct Layouts {
+    pass: gradient::Spans,
+    tables: Tables,
+    solve: solve::Spans,
+    response: Response,
+    lagrangian: nevpt2_lagrangian::Spans,
+}
+
+/// The step's buffers, its layouts and its answer.
+pub(super) struct Out {
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    vectors: DeviceBuf<f64>,
+    point: PointBufs,
+    /// The sums' h̄, Λ and X.
+    adjoint: [DeviceBuf<f64>; 3],
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    d: DeviceBuf<f64>,
+    w: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    host_info: Option<PinnedBuf<i32>>,
+    staging: Option<PinnedBuf<f64>>,
+    strings: Option<PinnedBuf<u64>>,
+    slab: Vec<f64>,
+    layouts: Option<Layouts>,
+    answer: Option<Gradient>,
+}
+
+/// The gradient's step: the module's five stages.
+#[derive(Clone, Copy)]
+pub(super) struct GradientS;
+
+impl Step<Run> for GradientS {
+    const NAME: &'static str = "nevpt2_gradient";
+    type Output = Out;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Out> {
+        &bus.gradient
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (d, y) = (&s.dims, &s.ask.system);
+        let (n, o, a) = (d.n_ao, y.n_core + y.n_act, y.n_act);
+        let calls = [
+            EriManager::active_space_least(d, (n, a), RING),
+            EriManager::jk_least(d, (Some(o), 1), (2, RING)),
+            EriManager::transform_least(d, (n, n)),
+            EriManager::lambda_least(d, (n, n)),
+            gradient::adjoint_least(d, &s.aux, (o, n), gpus),
+        ];
+        let least = (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriS, least.0, least.1);
+    }
+
+    /// The pass's tenants first, where its manager calls take them, then
+    /// the tables, the solve's, H̃'s response and the Lagrangian's.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
+        let y = &s.ask.system;
+        let (n, q, nc, a) = (s.dims.n_ao, s.dims.n_aux, y.n_core, y.n_act);
+        let (m, roots, dim) = (n, s.roots, s.dim());
+        let count = Pairs::new(m, nc, a)?.count();
+        gradient::adjoint_fits(
+            &s.dims,
+            &s.aux,
+            (nc + a, m),
+            budget.gpus(),
+            (None, u64::MAX),
+        )?;
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let pass = gradient::Spans::lagrangian(
+            &s.dims,
+            s.basis.natoms() as usize,
+            (m, nc, a),
+            (roots, dim),
+        );
+        let (d, p) = pass.gpu0();
+        let _: Span<u8> = device.span(d);
+        let _: Span<u8> = pinned.span(p);
+        let tables = Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        let sigma: &SigmaSpans = &tables.sigmas.0;
+        let solve = solve::Spans::new(
+            &mut device,
+            &mut pinned,
+            &s.dims,
+            (sigma, &s.alpha, &s.beta),
+            (n, nc, a),
+            roots,
+            |o| s.lwork(o),
+        )?;
+        let sets = (&s.alpha, &s.beta);
+        let response = Response::new(
+            &mut device,
+            &mut pinned,
+            sigma,
+            sets,
+            (m, nc, a),
+            (roots, 1),
+        );
+        let v = s.ask.variants[0];
+        let lagrangian = lagrangian_spans(s, v, (&mut device, &mut pinned))?;
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let staging = [
+            n * n,
+            q * m * m,
+            host_len(m, nc, a),
+            sigma.staging_len(),
+            count,
+            roots * dim,
+            a.pow(4),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let strings = |set: &StringSet| DeviceStringSet::staging_len(set);
+        let strings = strings(&s.alpha).max(strings(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len.max(1));
+        let (m2a2, a4) = (m * m * a * a, a.pow(4));
+        Ok(Out {
+            c: dev(n * n),
+            h: dev(n * n),
+            vectors: dev(roots * dim),
+            point: PointBufs {
+                h_mo: dev(m * m),
+                b_mo: dev(q * m * m),
+                gamma: dev(a * a),
+                gamma2: dev(a4),
+                integrals: [a * a, a4, m2a2, m2a2].map(dev),
+                matrices: [m * m, m * m, m * m, count].map(dev),
+                fock: dev(fock::scratch_len(n, m, a)),
+                rdm: dev(rdm::scratch_len(a, dim)),
+                store: dev(store_len(n, m, nc, a)),
+            },
+            adjoint: [m * m, q * m * m, m * m].map(dev),
+            z_o: dev(count),
+            z_c: dev(roots * dim),
+            d: dev(n * n),
+            w: dev(n * n),
+            info: budget.device::<i32>(0, 1),
+            host_info: Some(budget.pinned::<i32>(0, 1)),
+            staging: Some(budget.pinned(0, staging)),
+            strings: Some(budget.pinned(0, strings)),
+            slab: vec![f64::NAN; q * a * m],
+            layouts: Some(Layouts {
+                pass,
+                tables,
+                solve,
+                response,
+                lagrangian,
+            }),
+            answer: None,
+        })
+    }
+
+    fn compute(
+        out: &mut Out,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, dim, roots) = (s.dims.n_ao, s.dim(), s.roots);
+        let v = s.ask.variants[0];
+        let manager = &view.read(EriS).manager;
+        let Layouts {
+            pass: pass_spans,
+            tables,
+            solve: solve_spans,
+            response,
+            lagrangian: lagrangian_spans,
+        } = out.layouts.take().expect("laid out once");
+        let mut t = tables.carve(lease, (&s.alpha, &s.beta));
+        let ends = (&mut out.strings, &mut out.staging);
+        super::start(s, held, &mut t, ends, (&mut out.h, &mut out.c))?;
+
+        let h = part(&out.h, 0, n * n);
+        let at = (&mut out.c, &mut out.vectors);
+        let (energies, weights) = casscf(s, manager, held, (solve_spans, lease), &mut t, h, at)?;
+
+        let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
+        let vectors = part(&out.vectors, 0, roots * dim);
+        let mut tenants = lagrangian_spans.carve(lease);
+        let walk_info = (&mut out.host_info, &mut out.info);
+        let ends = (&mut out.staging, &mut out.slab[..]);
+        let multipliers = point(
+            s,
+            (manager, held),
+            &mut out.point,
+            (&mut t, response.carve(lease)),
+            (h, c, vectors),
+            (&energies, &weights),
+            ends,
+            |held, at| {
+                lagrangian(
+                    s,
+                    v,
+                    (manager, held),
+                    at,
+                    &mut tenants,
+                    (c, h, vectors),
+                    (&mut out.adjoint, walk_info),
+                )
+            },
+        )?;
+        let [h_bar, lambda, x] = &out.adjoint;
+        let mut multipliers = multipliers;
+        let (m, q) = (n, s.dims.n_aux);
+        multipliers.h_bar = download(held, &mut out.staging, h_bar, m * m)?;
+        multipliers.lambda = download(held, &mut out.staging, lambda, q * m * m)?;
+        multipliers.x = download(held, &mut out.staging, x, m * m)?;
+
+        let passed = pass(
+            s,
+            (manager, held),
+            &mut pass_spans.carve(lease)?,
+            ((c, vectors, &weights), (&t.sets.0, &t.sets.1)),
+            &out.point,
+            &multipliers,
+            (&mut out.z_o, &mut out.z_c, &mut out.d, &mut out.w),
+            &mut out.staging,
+        )?;
+        let mut answer = multipliers.report;
+        answer.total = sum(s, &passed);
+        out.answer = Some(answer);
+        Ok(())
+    }
+
+    fn load(
+        _: &mut Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The head `len` of `from` down through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    staging: &mut Option<PinnedBuf<f64>>,
+    from: &impl DeviceSlice<f64>,
+    len: usize,
+) -> Result<Vec<f64>> {
+    let end = staging.take().expect("the staging is home");
+    let end = (held.gpu(0).stream())
+        .download(end, &part(from, 0, len))?
+        .sync()?;
+    let got = end[..len].to_vec();
+    *staging = Some(end);
+    Ok(got)
+}
+
+/// `host` into the head of `device` through `staging`.
+fn upload(
+    held: &mut Held<'_>,
+    staging: &mut Option<PinnedBuf<f64>>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+) -> Status {
+    let mut end = staging.take().expect("the staging is home");
+    end[..host.len()].copy_from_slice(host);
+    let end = (held.gpu(0).stream())
+        .upload(&mut part_mut(device, 0, host.len()), end)?
+        .sync()?;
+    *staging = Some(end);
+    Ok(())
+}
+
+/// Stage 2, the point (the module's doc), at the canonical `c` and the
+/// roots `vectors` of `energies` and `weights`; then `then` over it.
+#[allow(clippy::too_many_arguments, reason = "the point's inputs and tenants")]
+#[allow(clippy::too_many_lines, reason = "the point, step by step")]
+fn point<'a, T>(
+    s: &Shared,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    b: &mut PointBufs,
+    (t, response): (&mut Carved<'a>, Responding<'a>),
+    (h, c, vectors): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (energies, weights): (&[f64], &[f64]),
+    (staging, slab): (&mut Option<PinnedBuf<f64>>, &mut [f64]),
+    then: impl FnOnce(&mut Held<'_>, At<'_, '_, '_>) -> Result<T>,
+) -> Result<T> {
+    let y = &s.ask.system;
+    let (n, q, nc, a) = (s.dims.n_ao, s.dims.n_aux, y.n_core, y.n_act);
+    let (m, dim, roots) = (n, s.dim(), s.roots);
+    let count = Pairs::new(m, nc, a)?.count();
+
+    // h and B over every orbital.
+    let host_c = download(held, staging, &c, n * m)?;
+    upload(
+        held,
+        staging,
+        &water::host_h_mo(n, &s.h, &host_c, m),
+        &mut b.h_mo,
+    )?;
+    let mut host_b = vec![0.0; q * m * m];
+    manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), &mut host_b)?;
+    upload(held, staging, &host_b, &mut b.b_mo)?;
+
+    // The active space and H₀ in the sigma.
+    let [h_eff, eri, ppaa, papa] = &mut b.integrals;
+    let mut into = ActiveSpaceInto {
+        h_eff: part_mut(h_eff, 0, a * a),
+        eri: part_mut(eri, 0, a.pow(4)),
+        ppaa: part_mut(ppaa, 0, m * m * a * a),
+        papa: part_mut(papa, 0, m * m * a * a),
+    };
+    let e_core = manager.active_space(
+        &s.dims,
+        &s.basis,
+        held,
+        (h, c, m),
+        (nc, a),
+        s.e_nuc,
+        (&mut t.work, slab),
+        &mut into,
+    )?;
+    let host_h_eff = download(held, staging, &into.h_eff, a * a)?;
+    let host_eri = download(held, staging, &into.eri, a.pow(4))?;
+    let end = staging.take().expect("the staging is home");
+    let end = (t.sigma)
+        .set_integrals(held.gpu(0).stream(), e_core, &host_h_eff, &host_eri, end)?
+        .sync()?;
+    *staging = Some(end);
+
+    // The roots' RDMs at the weights, the Fock and g, H and H̃.
+    let len = b.rdm.len();
+    rdm::rdm12(
+        held.gpu(0),
+        (&t.sets.0, &t.sets.1),
+        CiLayout::Full,
+        weights,
+        &part(&vectors, 0, roots * dim),
+        &mut part_mut(&mut b.gamma, 0, a * a),
+        &mut part_mut(&mut b.gamma2, 0, a.pow(4)),
+        &mut part_mut(&mut b.rdm, 0, len),
+    )?;
+    let [inactive, active, generalized, g_packed] = &mut b.matrices;
+    let matrices = Matrices {
+        inactive: part_mut(inactive, 0, m * m),
+        active: part_mut(active, 0, m * m),
+        generalized: part_mut(generalized, 0, m * m),
+        gradient: part_mut(g_packed, 0, count),
+    };
+    let mut matrices = matrices;
+    let end = staging.take().expect("the staging is home");
+    let (_, end) = fock::build(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (h, c, m),
+        (nc, a),
+        (e_core, &into),
+        (part(&b.gamma, 0, a * a), part(&b.gamma2, 0, a.pow(4))),
+        (&mut b.fock, end),
+        &mut matrices,
+    )?;
+    *staging = Some(end);
+    let gradient = download(held, staging, &matrices.gradient, count)?;
+    let end = staging.take().expect("the staging is home");
+    let (hessian, end) = Hessian::new(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (h, c, m),
+        (nc, a),
+        &into,
+        (part(&b.gamma, 0, a * a), part(&b.gamma2, 0, a.pow(4))),
+        &matrices,
+        (&mut b.store, end),
+    )?;
+    let diagonal = end[..count].to_vec();
+    *staging = Some(end);
+    let mut response = response;
+    let mut relaxed = RelaxedHessian::new(
+        hessian,
+        held,
+        (&t.sigma, &mut t.response),
+        (&t.sets.0, &t.sets.1),
+        (energies, weights, vectors),
+        (
+            part(&matrices.inactive, 0, m * m),
+            part(&into.ppaa, 0, m * m * a * a),
+            part(&into.papa, 0, m * m * a * a),
+        ),
+        &mut response,
+    )?
+    .response_tolerance(response_tolerance_for(TOLERANCE));
+    then(
+        held,
+        At {
+            h_mo: part(&b.h_mo, 0, m * m),
+            b_mo: part(&b.b_mo, 0, q * m * m),
+            sets: (&t.sets.0, &t.sets.1),
+            gradient,
+            diagonal,
+            relaxed: &mut relaxed,
+        },
+    )
+}
+
+/// Stage 3, the variant's Lagrangian at the point `at`: the
+/// state-specific SC or PC one (`Tenants::lagrangian`) over the
+/// contraction's walk backwards at the energy's floor, 0, at the
+/// orbitals `c`, the AO core Hamiltonian `h` and the root `vector`, the
+/// walk's flags through `walk_info`. Its sums h̄, Λ and X are left in
+/// `adjoint` on gpu0, which the body reads down into the multipliers.
+#[allow(
+    clippy::type_complexity,
+    reason = "the sums' tenants and the walk's flags, as the walk takes them"
+)]
+fn lagrangian(
+    s: &Shared,
+    v: Variant,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    at: At<'_, '_, '_>,
+    tenants: &mut nevpt2_lagrangian::Tenants<'_>,
+    (c, h, vector): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (adjoint, (host_info, info)): (
+        &mut [DeviceBuf<f64>; 3],
+        (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+    ),
+) -> Result<Multipliers> {
+    let f = functional(s, v);
+    let (m, q, dim) = (s.dims.n_ao, s.dims.n_aux, s.dim());
+    let count = at.gradient.len();
+    let contraction = match v.pc {
+        false => Contraction::Sc,
+        true => Contraction::Pc,
+    };
+    let (mut zc, mut z_o, mut z_c) = (vec![0.0; m * m], vec![0.0; count], vec![0.0; dim]);
+    let [h_bar, lambda, x] = adjoint;
+    let got = tenants.lagrangian(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (c, h, at.h_mo, at.b_mo),
+        (at.sets, part(&vector, 0, dim)),
+        |gpu, built, bars, lambda, host, scratch| {
+            let walked = (built, bars, lambda, host, scratch);
+            water::walk_at((contraction, 0.0), gpu, &f, walked, (host_info, info))
+        },
+        (at.relaxed, &at.gradient, &at.diagonal, TOLERANCE),
+        (
+            &mut part_mut(h_bar, 0, m * m),
+            &mut part_mut(lambda, 0, q * m * m),
+            &mut part_mut(x, 0, m * m),
+        ),
+        (&mut zc, &mut z_o, &mut z_c),
+    )?;
+    Ok(Multipliers {
+        mix: vec![1.0],
+        pairs: None,
+        z_o,
+        z_c,
+        theta: Vec::new(),
+        h_bar: Vec::new(),
+        lambda: Vec::new(),
+        x: Vec::new(),
+        report: Gradient {
+            total: Vec::new(),
+            e_corr: got.energies.total,
+            zc,
+            residual: got.residual,
+            products: got.products,
+            asymmetry: got.asymmetry,
+        },
+    })
+}
+
+/// Stage 4, the derivative pass at the multipliers `mult` over the
+/// orbitals `c` and the roots `vectors` at `weights` on `sets`, the Fock
+/// the point's (`b`): `with_adjoint`, Z and z up through `staging` into
+/// `z_o` and `z_c`, D and W into `d` and `w` and down.
+#[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
+#[allow(
+    clippy::type_complexity,
+    reason = "the solution, as with_adjoint takes it"
+)]
+fn pass(
+    s: &Shared,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    tenants: &mut gradient::Tenants<'_>,
+    ((c, vectors, weights), sets): (
+        (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    b: &PointBufs,
+    mult: &Multipliers,
+    (z_o, z_c, d, w): (
+        &mut DeviceBuf<f64>,
+        &mut DeviceBuf<f64>,
+        &mut DeviceBuf<f64>,
+        &mut DeviceBuf<f64>,
+    ),
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Result<Passed> {
+    let y = &s.ask.system;
+    let (n, q, nc, a) = (s.dims.n_ao, s.dims.n_aux, y.n_core, y.n_act);
+    let m = n;
+    upload(held, staging, &mult.z_o, z_o)?;
+    upload(held, staging, &mult.z_c, z_c)?;
+    let (mut store, mut partner) = (vec![f64::NAN; q * m * m], vec![f64::NAN; q * m * m]);
+    let mut three_center = vec![f64::NAN; 3 * s.basis.natoms() as usize];
+    let mut w_pq = vec![f64::NAN; q * q];
+    tenants.with_adjoint(
+        manager,
+        (&s.dims, (&s.basis, &s.aux)),
+        held,
+        (c, m),
+        (nc, a),
+        (sets, vectors, weights),
+        (&mult.mix, mult.pairs.as_deref()),
+        (
+            part(z_o, 0, mult.z_o.len()),
+            part(z_c, 0, mult.z_c.len()),
+            &mult.theta,
+        ),
+        (
+            part(&b.matrices[0], 0, m * m),
+            part(&b.integrals[2], 0, m * m * a * a),
+            part(&b.integrals[3], 0, m * m * a * a),
+        ),
+        &MoAdjoint {
+            h_bar: &mult.h_bar,
+            lambda: &mult.lambda,
+            x: &mult.x,
+        },
+        (&mut store, &mut partner),
+        (&mut part_mut(d, 0, n * n), &mut part_mut(w, 0, n * n)),
+        GradientInto {
+            three_center: &mut three_center,
+            w: &mut w_pq,
+            exchange: None,
+        },
+    )?;
+    Ok(Passed {
+        d: download(held, staging, d, n * n)?,
+        w: download(held, staging, w, n * n)?,
+        three_center,
+        w_pq,
+    })
+}
+
+/// Stage 5, the sum: `fb_integrals_host::df_gradient`'s one-electron
+/// terms at D and W, its two-electron term at the pass's three-center
+/// term and W_PQ, and the total of the five, as `casscf_gradient` takes
+/// it.
+fn sum(s: &Shared, p: &Passed) -> Vec<f64> {
+    let molecule = &s.ask.system.molecule;
+    let [kinetic, potential, overlap, nuclear] = one_electron_terms(&s.basis, molecule, &p.d, &p.w);
+    let two_electron = two_electron_term(&s.aux, None, &p.three_center, &p.w_pq);
+    let terms = [
+        Some(kinetic.as_slice()),
+        Some(&potential),
+        Some(&overlap),
+        Some(&two_electron),
+        Some(&nuclear),
+    ];
+    let mut total = vec![0.0; kinetic.len()];
+    sum_terms(&terms, &mut total, None);
+    total
+}

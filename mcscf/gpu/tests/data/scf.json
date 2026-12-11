@@ -4,7 +4,7 @@
   "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<xyz>\"\ncharge = <charge>\nmultiplicity = <multiplicity>\n[basis]\nname = \"<basis>\"\n[eri]\naux_basis = \"<aux_basis>\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
   "card": "NVIDIA RTX A6000",
   "backend": "CUDA",
-  "rev": "3dbddf47",
+  "rev": "efe03c4e",
   "profile": "dev",
   "date": "2026-12-11",
   "bars": {
@@ -280,6 +280,36 @@
       "checks": {
         "brillouin": 3.697126856130808e-12,
         "orthonormal": 3.3306690738754696e-15
+      }
+    },
+    "h2o_skew_ccpvdz": {
+      "xyz": "h2o_skew.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_h2o_skew_ccpvdz_c.npy",
+      "epsilon": "scf_h2o_skew_ccpvdz_epsilon.npy",
+      "nao": 24,
+      "n_alpha": 5,
+      "n_beta": 5,
+      "scf": {
+        "converged": true,
+        "energy": -76.02674469539483,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "jk_passes": 17,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 8.675428836159774e-11
+      },
+      "checks": {
+        "roothaan": 3.566569262147823e-11,
+        "orthonormal": 3.4861002973229915e-14
       }
     }
   }

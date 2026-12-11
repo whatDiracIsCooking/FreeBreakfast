@@ -205,7 +205,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "nevpt2_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
+        "its water's gradients are fb-mcscf's `nevpt2_gradient_device` over \
+         `nevpt2_reference::gradient` (#3663); its formaldehyde and frozen-core cases convert there \
+         in #3792, which drops this entry",
     ),
     (
         "qd_nevpt2_gradient_device",
