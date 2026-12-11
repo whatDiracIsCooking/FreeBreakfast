@@ -1,10 +1,11 @@
-//! `[casci]` on a card (tier 4): each case of `tests/data/casci.json`
-//! through [`fb_steps::run`], against PySCF's density-fitted CASCI over
-//! the same documents, aux set and geometries (`examples/`' XYZ files),
-//! written by `tools/emit/casci_reference.py`; the step's files' round
-//! trip (`docs/step_files.md`, "The round-trip tests"); and its start from
-//! a `[casscf]` run's written orbitals (`docs/step_files.md`, "The
-//! CASSCF's start").
+//! `[casci]` on a card (tier 4): `fb-mcscf`'s `casci.json` case
+//! `h2o_ccpvdz` through [`fb_steps::run`], against PySCF's density-fitted
+//! CASCI over the same documents, aux set and geometry (`examples/`' XYZ
+//! file), written by `tools/emit/casci_reference.py`, whose every case
+//! `fb_mcscf::casci` is held to at committed orbitals in `fb-mcscf`'s
+//! `casci_device.rs`; the step's files' round trip (`docs/step_files.md`,
+//! "The round-trip tests"); and its start from a `[casscf]` run's written
+//! orbitals (`docs/step_files.md`, "The CASSCF's start").
 //!
 //! **The bars, by analysis, one run** (`docs/casscf.md`, "The bars").
 //! Each root's energy: `|E - E_ref| <= 1e-8` hartree. The start is the
@@ -34,7 +35,7 @@ use std::path::Path;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasciStep, CasscfStep, Config, ScfStep, run};
 
-use common::{ENERGY_BAR, data, max_abs_difference};
+use common::{ENERGY_BAR, max_abs_difference};
 
 /// The roots' and the occupations' bar, hartree and electrons.
 const BAR: f64 = 1e-8;
@@ -51,11 +52,17 @@ const SPIN_BAR: f64 = 1e-6;
 /// about 1e-12. The bar is `[casscf]`'s own start from its files.
 const START_BAR: f64 = 1e-10;
 
-/// `casci.json`'s cases.
-fn cases() -> Vec<serde_json::Value> {
-    let text = std::fs::read_to_string(data("casci.json")).unwrap();
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    json["cases"].as_array().unwrap().clone()
+/// `fb-mcscf`'s `casci.json` case `name`.
+fn case(name: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/casci.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases = json["cases"].as_array().unwrap().iter();
+    cases
+        .clone()
+        .find(|c| c["name"] == name)
+        .expect("the case")
+        .clone()
 }
 
 /// The numbers of a JSON array.
@@ -69,8 +76,8 @@ fn numbers(v: &serde_json::Value) -> Vec<f64> {
 
 /// The config of `case`: its molecule from `examples/`, the SCF tightened
 /// as the example's, and its `[casci]`, writing nothing.
-// FULL CHAIN: the reference's molecules, the cation's ROHF among them,
-// have no committed run directory; the SCF is the CASCI's start.
+// FULL CHAIN: the reference's molecule has no committed run directory;
+// the SCF is the CASCI's start.
 fn config_of(case: &serde_json::Value) -> Config {
     let active: Vec<String> = match case["active"].as_array() {
         Some(list) => list.iter().map(|i| i.to_string()).collect(),
@@ -97,51 +104,50 @@ fn config_of(case: &serde_json::Value) -> Config {
     config
 }
 
-/// Each case's roots, their ⟨S²⟩ and natural occupations, and its SCF's
-/// energy, at the bars.
+/// Water's three roots, their ⟨S²⟩ and natural occupations, and its
+/// SCF's energy, at the bars.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_are_pyscfs_density_fitted_casci() {
-    for case in cases() {
-        let name = case["name"].as_str().unwrap();
-        let run = run(config_of(&case), Backing::Real).expect("the chain runs");
-        let scf = run.plan.output(ScfStep).energy();
-        let scf_miss = (scf - case["scf_energy"].as_f64().unwrap()).abs();
-        let out = run.plan.output(CasciStep);
-        let roots = case["roots"].as_array().unwrap();
-        assert_eq!(out.energies().len(), roots.len(), "{name}: the roots");
-        let energies: Vec<f64> = roots
-            .iter()
-            .map(|r| r["energy"].as_f64().unwrap())
-            .collect();
-        let miss = max_abs_difference(out.energies(), &energies);
-        let mut occupation_miss = 0.0_f64;
-        for (k, root) in roots.iter().enumerate() {
-            let want = numbers(&root["natural_occupations"]);
-            occupation_miss =
-                occupation_miss.max(max_abs_difference(out.natural_occupations(k), &want));
-            let s2 = root["spin_square"].as_f64().unwrap();
-            assert!(
-                (out.spin_squares()[k] - s2).abs() <= SPIN_BAR,
-                "{name}: root {k}'s <S^2> {} against {s2}",
-                out.spin_squares()[k]
-            );
-        }
-        println!(
-            "{name}: SCF |dE| = {scf_miss:.1e}; roots {:?}, max |dE| = {miss:.1e}; max |dn| = \
-             {occupation_miss:.1e}",
-            out.energies()
-        );
+    let case = case("h2o_ccpvdz");
+    let name = case["name"].as_str().unwrap();
+    let run = run(config_of(&case), Backing::Real).expect("the chain runs");
+    let scf = run.plan.output(ScfStep).energy();
+    let scf_miss = (scf - case["scf_energy"].as_f64().unwrap()).abs();
+    let out = run.plan.output(CasciStep);
+    let roots = case["roots"].as_array().unwrap();
+    assert_eq!(out.energies().len(), roots.len(), "{name}: the roots");
+    let energies: Vec<f64> = roots
+        .iter()
+        .map(|r| r["energy"].as_f64().unwrap())
+        .collect();
+    let miss = max_abs_difference(out.energies(), &energies);
+    let mut occupation_miss = 0.0_f64;
+    for (k, root) in roots.iter().enumerate() {
+        let want = numbers(&root["natural_occupations"]);
+        occupation_miss =
+            occupation_miss.max(max_abs_difference(out.natural_occupations(k), &want));
+        let s2 = root["spin_square"].as_f64().unwrap();
         assert!(
-            scf_miss <= ENERGY_BAR,
-            "{name}: the SCF's |dE| = {scf_miss:e}"
-        );
-        assert!(miss <= BAR, "{name}: max |dE| = {miss:e} over {BAR:e}");
-        assert!(
-            occupation_miss <= BAR,
-            "{name}: max |dn| = {occupation_miss:e} over {BAR:e}"
+            (out.spin_squares()[k] - s2).abs() <= SPIN_BAR,
+            "{name}: root {k}'s <S^2> {} against {s2}",
+            out.spin_squares()[k]
         );
     }
+    println!(
+        "{name}: SCF |dE| = {scf_miss:.1e}; roots {:?}, max |dE| = {miss:.1e}; max |dn| = \
+         {occupation_miss:.1e}",
+        out.energies()
+    );
+    assert!(
+        scf_miss <= ENERGY_BAR,
+        "{name}: the SCF's |dE| = {scf_miss:e}"
+    );
+    assert!(miss <= BAR, "{name}: max |dE| = {miss:e} over {BAR:e}");
+    assert!(
+        occupation_miss <= BAR,
+        "{name}: max |dn| = {occupation_miss:e} over {BAR:e}"
+    );
 }
 
 /// The step's files' round trip: the load reads `casci.json` and

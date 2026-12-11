@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Write steps/tests/data/casci.json: PySCF's density-fitted CASCI over its
-own density-fitted SCF, the reference the `[casci]` step's tests read
-(docs/casscf.md, "The bars").
+"""Write mcscf/gpu/tests/data/casci.json: PySCF's density-fitted CASCI over
+its own density-fitted SCF, the reference `fb_mcscf::casci`'s tests and the
+`[casci]` step's read (docs/casscf.md, "The bars").
 
-Each case is a molecule of `examples/` (its XYZ file, read in bohr through
+Each case is a molecule of `examples/` (fb-mcscf's copy of its XYZ file under
+`mcscf/gpu/tests/data/`, read in bohr through
 `steps/tests/data/molecule.py`, the tree's CODATA 2018 Bohr radius), in
 this tree's own orbital and aux basis files (data/basis/,
 data/aux_basis/), the same approximation the step computes:
@@ -51,7 +52,8 @@ from pyscf import ao2mo, fci, mcscf, scf
 from pyscf.fci import cistring
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "steps" / "tests" / "data" / "casci.json"
+DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+OUT = DATA / "casci.json"
 COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/casci_reference.py"
@@ -106,7 +108,7 @@ def molecule_module():
 def scf_of(case: dict, molecule):
     """The case's DF-RHF or DF-ROHF over its aux set, converged."""
     mol, aux, _, _ = molecule.named(
-        ROOT / "examples" / case["xyz"], case["basis"], case["aux_basis"]
+        DATA / case["xyz"], case["basis"], case["aux_basis"]
     )
     mol.charge = case["charge"]
     mol.spin = case["multiplicity"] - 1

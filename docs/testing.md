@@ -1364,11 +1364,6 @@ item's case its first name after the crate, which `fb-doc-check`'s
   β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
   `casscf_examples` (`tests/examples.rs`), whose `casscf_dw.toml` runs
   the dynamic weights through the binary, is its fast representative.
-- `fb-steps`' `the_rohf_starts_reach_pyscfs_df_casscf`
-  (`tests/casscf_device.rs`), `[casscf]` from the DF-ROHF of NH₂'s
-  doublet and CH₂'s triplet in cc-pVDZ in turn, each chain to PySCF's
-  DF-CASSCF; `h2o_631g_reaches_pyscfs_df_casscf` there is its fast
-  representative.
 - `fb-steps`' `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`
   (`tests/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
   the DF-ROHF of CH₂'s triplet in cc-pVDZ, the chain to the CASSCF's
