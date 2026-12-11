@@ -733,10 +733,12 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   the host.
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
-  gathered from `hessian_shell`'s store
-  (`fb_scf::hessian_response::mo_stacks`), then the right-hand sides a
-  batch of atoms at a time (`fb_scf::hessian_response::right_hand_sides`),
-  the CPHF (`fb_scf::Cphf`), and the closing products. Its `Output` is `H_resp`, U on the host heap, each column's
+  gathered from `hessian_shell`'s store, then the right-hand sides a
+  batch of atoms at a time, the CPHF, and the closing products, each a
+  phase of `fb_scf::hessian_response::ResponseTenants` (`stacks`,
+  `moments` and `solve`, `products`) over the step's scratch, laid out
+  by `ResponseSpans`; the step reads the MO store, builds the explicit
+  orbital Hessian and writes the files. Its `Output` is `H_resp`, U on the host heap, each column's
   true residual, the most sweeps a batch took, the J/K passes and the
   atoms a batch; with `[scf.response] explicit_orbital_hessian`, the explicit
   orbital Hessian's triangle, built from `mo_store`'s blocks before the
@@ -1616,7 +1618,7 @@ fit but exchange, whose term is thirty times smaller.
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
-| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its MO stacks and right-hand sides `fb-scf`'s, `scf/gpu/src/hessian_response.rs` (#3642); its cases `steps/tests/device/hessian_response_device.rs` |
+| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its four phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its cases `steps/tests/device/hessian_response_device.rs` |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/device/hessian_device.rs` and `steps/tests/device/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/device/hessian_device.rs` (#2160) |

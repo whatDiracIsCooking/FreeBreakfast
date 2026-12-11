@@ -1,10 +1,8 @@
 //! The pure pieces of the Hessian's steps that need no step: the cross
-//! terms' localized orbitals (`df_hessian`'s, [`localize`]) and the
-//! field's orbital response (`hessian_response`'s, [`field_rotations`],
-//! [`field_frozen_active`]).
+//! terms' localized orbitals (`df_hessian`'s, [`localize`]).
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapSlab, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::turn_read;
 
@@ -170,47 +168,4 @@ pub(crate) fn localize<'l>(
         OP_N, OP_N, ni, oi, oi, 1.0, &c_o, ni, &u, oi, 0.0, &mut c, ni,
     )?;
     Ok((c, sorted))
-}
-
-/// U^F of the field's columns into `u`, `n_ao²` a component, from the
-/// dipole's solutions `z`, `n_vir n_occ` each, at `(n_ao, n_occ)`:
-/// `U^F_ai = −Z^c_ai`, `U^F_ia = Z^c_ai` (`−U^F_voᵀ − S^[F]`, `S^[F] = 0`),
-/// zero elsewhere, the frozen-active block left to
-/// [`field_frozen_active`].
-pub(crate) fn field_rotations(u: &mut [f64], z: &[f64], (n, o): (usize, usize)) {
-    let v = n - o;
-    u.fill(0.0);
-    for (u, z) in u.chunks_exact_mut(n * n).zip(z.chunks_exact(v * o)) {
-        for i in 0..o {
-            for a in 0..v {
-                let zai = z[a + v * i];
-                u[(o + a) + n * i] = -zai;
-                u[i + n * (o + a)] = zai;
-            }
-        }
-    }
-}
-
-/// The frozen-active block of the field's U^F into `field`'s first
-/// stack, from its second and third, `μ_c` and G(D^F), and the orbital
-/// energies, at `(n_ao, n_occ, n_frozen)`: `U^F_kj = (μ_kj + G_kj) / (ε_j
-/// − ε_k)` and `U^F_jk = −U^F_kj` for each frozen k and active occupied
-/// j, the stacks' formula at `S^[F] = 0`.
-pub(crate) fn field_frozen_active(
-    [u, mu, g]: &mut [HeapSlab<f64>; 3],
-    eps: &[f64],
-    (n, o, nf): (usize, usize, usize),
-) {
-    let n2 = n * n;
-    for (c, u) in u.chunks_exact_mut(n2).enumerate() {
-        let (mu, g) = (&mu[c * n2..][..n2], &g[c * n2..][..n2]);
-        for j in nf..o {
-            for k in 0..nf {
-                let at = k + n * j;
-                let ukj = (mu[at] + g[at]) / (eps[j] - eps[k]);
-                u[at] = ukj;
-                u[j + n * k] = -ukj;
-            }
-        }
-    }
 }
