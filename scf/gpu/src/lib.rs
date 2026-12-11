@@ -163,6 +163,8 @@
 //! the explicit triangle's ([`Product`]), preconditioned by
 //! `(ε_a − ε_i)⁻¹` and solved by `fb_recipes::pcg`, its scratch a step's;
 //! `fb-steps`' `hessian_response` and Z-vector equations solve through it.
+//! The Hessian's right-hand sides beside it, the MO stacks inside the
+//! derivative J/K call and a batch's G and B, are [`hessian_response`]'s.
 
 //! **`[scf] algorithm`: GDM, from the guess or after DIIS.** Off by
 //! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
@@ -258,6 +260,7 @@ mod cphf;
 mod diis;
 mod driver;
 mod gaps;
+pub mod hessian_response;
 mod layout;
 mod open;
 mod orbital_hessian;

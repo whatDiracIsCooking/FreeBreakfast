@@ -60,20 +60,15 @@ pub mod options;
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span, widest};
-use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
-};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span, widest};
+use fb_core_gpu::device::{ForkStream, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
-};
 use fb_integrals_host::r_moment::{components, moment_into};
-use fb_integrals_host::v_potential_en::point_charges;
 
+use fb_scf::hessian_response::{self, FirstDerivatives, to_mo};
 use fb_scf::{Cphf, OrbitalHessian, Product};
 use serde::Deserialize;
 use serde_json::json;
@@ -86,9 +81,7 @@ use crate::steps::hessian::{ORIGIN, ResponseRequest, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, read_record,
-};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, read_record};
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
 /// "The equations", "Steps"): `hessian_response`, after the SCF, on gpu0
@@ -137,12 +130,13 @@ use crate::steps::{
 ///    `one_electron_derivative`'s contracted forms, `docs/hessian.md`,
 ///    "The one-electron store"),
 ///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
-///    the host heap.
+///    the host heap: [`fb_scf::hessian_response::mo_stacks`].
 /// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
 ///    through one [`EriManager::build_jk`], or with `[scf.response]
 ///    mo_store_product` (the default) `S^x_oo` through
 ///    [`EriManager::mo_occupied_product`] over the MO store's blocks,
-///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam.
+///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam:
+///    [`fb_scf::hessian_response::right_hand_sides`].
 /// 3. **The CPHF of the batch**, at once, by the lockstep preconditioned
 ///    conjugate gradient, the preconditioner `(ε_a − ε_i)⁻¹`, each sweep's
 ///    product [`EriManager::mo_rotation_product`] over the MO store's
@@ -983,10 +977,8 @@ impl Step<MainBus> for HessianResponseStep {
         // to the step-end sync).
         // M¹ and the derivative matrices are hessian_shell's store's,
         // gathered; past the host cap it holds M¹ alone, and each run's
-        // S^x, T^x and V^x are built here.
+        // S^x, T^x and V^x are built by the MO stacks' call.
         let store = view.read(HessianShellStep);
-        let layout = store.layout();
-        let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
         let gather = scope!("first-derivative gathers");
         shared
             .host_pool()
@@ -1016,9 +1008,8 @@ impl Step<MainBus> for HessianResponseStep {
         drop(constants_scope);
 
         // 1. S_po and F_po, a run of atoms at a time, inside the one
-        // derivative J/K.
+        // derivative J/K (`fb_scf::hessian_response::mo_stacks`).
         let phase = scope!(info, "derivative J/K");
-        let (s_po, f_po) = (&mut out.s_po, &mut out.f_po);
         let keep = !out.whole[0].is_empty();
         let [s_whole, f_whole, g_whole] = &mut out.whole;
         // The first-order Fock matrix takes the same carries as the whole
@@ -1027,186 +1018,37 @@ impl Step<MainBus> for HessianResponseStep {
         let carry = keep || first;
         let [s_first, f_first] = &mut out.first_order;
         let pool = shared.host_pool();
-        manager.jk_derivative(
-            &dims.eri,
-            (basis, aux),
+        let derivatives = if holds_first_derivatives(shared) {
+            let stores = [
+                store.overlap_first(),
+                store.kinetic_first(),
+                store.potential_first(),
+            ];
+            FirstDerivatives::Stored(store.layout(), stores)
+        } else {
+            FirstDerivatives::Built(&shared.molecule)
+        };
+        hessian_response::mo_stacks(
             held,
-            &mut fb_integrals::df_eri::ResidentScratch::new(scratch, (0, 0)),
-            0..dims.n_atom,
-            (c_o, None, o),
-            part(&m1, 0, 3 * q * q),
-            out.atoms,
-            |gpu, atoms, j_x, k_x| {
-                let len = 3 * atoms.len();
-                let (stack, nob) = (len * n2, len * no);
-                let [h_s, h_t, h_v] = stage.each_mut().map(|s| s.take().expect("staged"));
-                let (mut h_s, mut h_t, mut h_v) = (h_s, h_t, h_v);
-                if let Some(charges) = &charges {
-                    let _build = scope!("first-derivative builds");
-                    pool.install(|| {
-                        overlap_derivative_into(basis, atoms.clone(), &mut h_s[..stack]);
-                        kinetic_derivative_into(basis, atoms.clone(), &mut h_t[..stack]);
-                        potential_en_derivative_into(
-                            basis,
-                            charges,
-                            atoms.clone(),
-                            &mut h_v[..stack],
-                        );
-                    });
-                } else {
-                    let _gather = scope!("first-derivative gathers");
-                    pool.install(|| {
-                        layout.gather_invariant(
-                            store.overlap_first(),
-                            atoms.clone(),
-                            &mut h_s[..stack],
-                        );
-                        layout.gather_invariant(
-                            store.kinetic_first(),
-                            atoms.clone(),
-                            &mut h_t[..stack],
-                        );
-                        layout.gather_potential_en(
-                            store.potential_first(),
-                            atoms.clone(),
-                            &mut h_v[..stack],
-                        );
-                    });
-                }
-                for (t, v) in h_t[..stack].iter_mut().zip(&h_v[..stack]) {
-                    *t += *v;
-                }
-                side.fork_from(gpu.stream())?;
-                let up_s = side
-                    .stream()
-                    .upload(&mut part_mut(&mut sx, 0, stack), h_s)?;
-                let up_h = side
-                    .stream()
-                    .upload(&mut part_mut(&mut hx, 0, stack), h_t)?;
-                side.record_join()?;
-                side.join_into(gpu.stream())?;
-                // F^(x) = h^x + J^(x) − ½ K^(x), a coordinate at a time
-                // through the first sum's space.
-                let tmp = &mut cphf.sums[0];
-                for c in 0..len {
-                    let at = c * n2;
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        ni,
-                        1.0,
-                        &part(&hx, at, n2),
-                        ni,
-                        1.0,
-                        &part(&j_x, at, n2),
-                        ni,
-                        &mut *tmp,
-                        ni,
-                    )?;
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        ni,
-                        1.0,
-                        &*tmp,
-                        ni,
-                        -0.5,
-                        &part(&k_x, at, n2),
-                        ni,
-                        &mut part_mut(&mut hx, at, n2),
-                        ni,
-                    )?;
-                }
-                to_mo(
-                    gpu,
-                    (n, o, len),
-                    &c_all,
-                    (&sx, n2),
-                    &mut cphf.half,
-                    &mut s_mo,
-                )?;
-                to_mo(
-                    gpu,
-                    (n, o, len),
-                    &c_all,
-                    (&hx, n2),
-                    &mut cphf.half,
-                    &mut f_mo,
-                )?;
-                side.fork_from(gpu.stream())?;
-                let down_s = side.stream().download(h_v, &part(&s_mo, 0, nob))?;
-                let mo_f = stage_mo.take().expect("staged");
-                let down_f = side.stream().download(mo_f, &part(&f_mo, 0, nob))?;
-                let (((h_s, h_t), h_v), mo_f) =
-                    turn_read!(up_s.join(up_h)?.join(down_s)?.join(down_f)?)?;
-                let at = 3 * atoms.start * no;
-                s_po[at..at + nob].copy_from_slice(&h_v[..nob]);
-                f_po[at..at + nob].copy_from_slice(&mo_f[..nob]);
-                // Keeping the stacks or `F^[x]`: S^x and F^(x) carried again,
-                // against C, in place through a sum's space, and brought
-                // down.
-                let (h_s, h_t) = if carry {
-                    let _whole = scope!("whole stacks");
-                    for (c, tmp) in cphf.sums.iter_mut().enumerate().take(len) {
-                        let at = c * n2;
-                        for ao in [&mut sx, &mut hx] {
-                            gpu.gemm(
-                                OP_N,
-                                OP_N,
-                                ni,
-                                ni,
-                                ni,
-                                1.0,
-                                &part(ao, at, n2),
-                                ni,
-                                &c_all,
-                                ni,
-                                0.0,
-                                tmp,
-                                ni,
-                            )?;
-                            gpu.gemm(
-                                OP_T,
-                                OP_N,
-                                ni,
-                                ni,
-                                ni,
-                                1.0,
-                                &c_all,
-                                ni,
-                                &*tmp,
-                                ni,
-                                0.0,
-                                &mut part_mut(ao, at, n2),
-                                ni,
-                            )?;
-                        }
-                    }
-                    side.fork_from(gpu.stream())?;
-                    let down_s = side.stream().download(h_s, &part(&sx, 0, stack))?;
-                    let down_f = side.stream().download(h_t, &part(&hx, 0, stack))?;
-                    let (h_s, h_t) = turn_read!(down_s.join(down_f)?)?;
-                    let at = 3 * atoms.start * n2;
-                    for (whole, from) in [(&mut *s_whole, &h_s), (&mut *f_whole, &h_t)]
-                        .into_iter()
-                        .chain([(&mut *s_first, &h_s), (&mut *f_first, &h_t)])
-                        .filter(|(whole, _)| !whole.is_empty())
-                    {
-                        whole[at..at + stack].copy_from_slice(&from[..stack]);
-                    }
-                    (h_s, h_t)
-                } else {
-                    (h_s, h_t)
-                };
-                stage = [Some(h_s), Some(h_t), Some(h_v)];
-                stage_mo = Some(mo_f);
+            side,
+            (manager, &dims.eri, scratch),
+            (basis, aux, pool),
+            derivatives,
+            (c_all, o),
+            (part(&m1, 0, 3 * q * q), dims.n_atom, out.atoms),
+            (&mut sx, &mut hx, &mut s_mo, &mut f_mo),
+            &mut cphf,
+            (&mut stage, &mut stage_mo),
+            (&mut out.s_po, &mut out.f_po),
+            [
+                [&mut *s_whole, &mut *f_whole],
+                [&mut *s_first, &mut *f_first],
+            ],
+            |atoms| {
                 progress(format_args!(
                     "derivative J/K of atoms {}..{} of {} done",
                     atoms.start, atoms.end, dims.n_atom
                 ));
-                Ok(())
             },
         )?;
 
@@ -1323,6 +1165,8 @@ impl Step<MainBus> for HessianResponseStep {
         let batches = batches(dims.n_atom, out.atoms);
         for atoms in batches.clone() {
             let _batch = scope!(trace, "batch");
+            // G and B (`fb_scf::hessian_response::right_hand_sides`), into
+            // the staging the CPHF's downloads then take.
             let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
             let (nob, vob) = (len * no, len * vo);
@@ -1333,184 +1177,28 @@ impl Step<MainBus> for HessianResponseStep {
             } else {
                 len
             };
+            hessian_response::right_hand_sides(
+                held,
+                side,
+                (manager, &dims.eri, &shared.basis),
+                mo_blocks.map(|(oo, vo, _)| (oo, vo)),
+                (c_all, d_eps),
+                orbitals,
+                (&mut s_mo, &mut f_mo, &mut g_mo),
+                (&mut b_dev, &mut u_dev),
+                &mut cphf,
+                (&mut stage, &mut stage_mo),
+                (
+                    &out.s_po[x0 * no..x0 * no + nob],
+                    &out.f_po[x0 * no..x0 * no + nob],
+                ),
+                (
+                    &mut out.g_po[x0 * no..x0 * no + nob],
+                    &mut out.b[x0 * vo..x0 * vo + vob],
+                ),
+            )?;
             let [h_a, h_b, h_c] = stage.each_mut().map(|s| s.take().expect("staged"));
-            let (mut h_a, mut h_b) = (h_a, h_b);
-            h_a[..nob].copy_from_slice(&out.s_po[x0 * no..x0 * no + nob]);
-            h_b[..nob].copy_from_slice(&out.f_po[x0 * no..x0 * no + nob]);
-            let gpu = held.gpu(GPU0);
-            side.fork_from(gpu.stream())?;
-            let up_s = side
-                .stream()
-                .upload(&mut part_mut(&mut s_mo, 0, nob), h_a)?;
-            let up_f = side
-                .stream()
-                .upload(&mut part_mut(&mut f_mo, 0, nob), h_b)?;
-            side.record_join()?;
-            side.join_into(gpu.stream())?;
-            // The left factors C_o S^x_oo.
-            gpu.gemm_strided_batched(
-                OP_N,
-                OP_N,
-                ni,
-                oi,
-                oi,
-                1.0,
-                &c_o,
-                ni,
-                0,
-                &s_mo,
-                ni,
-                no as i64,
-                0.0,
-                &mut cphf.left,
-                ni,
-                no as i64,
-                li,
-            )?;
-            if let Some((oo, vo, _)) = mo_blocks {
-                // G(D_S^x) from the MO store: T = S^x_oo of each
-                // coordinate, n_occ² apart, into the left factors' space;
-                // its products' occ-occ and vir-occ blocks into the
-                // half-transformed block's, then laid into G_po's rows.
-                let gpu = held.gpu(GPU0);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    oi,
-                    oi * li,
-                    1.0,
-                    &part(&s_mo, 0, nob),
-                    ni,
-                    0.0,
-                    &part(&s_mo, 0, nob),
-                    ni,
-                    &mut cphf.left,
-                    oi,
-                )?;
-                let (mut g_oo, mut g_vo) = split_at_mut(&mut cphf.half, len * o * o);
-                manager.mo_occupied_product(
-                    held,
-                    (o, v, q),
-                    (oo, vo),
-                    (&part(&cphf.left, 0, len * o * o), len),
-                    (&mut g_oo, &mut g_vo),
-                )?;
-                let gpu = held.gpu(GPU0);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    oi,
-                    oi * li,
-                    1.0,
-                    &g_oo,
-                    oi,
-                    0.0,
-                    &g_oo,
-                    oi,
-                    &mut g_mo,
-                    ni,
-                )?;
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    vi,
-                    oi * li,
-                    1.0,
-                    &g_vo,
-                    vi,
-                    0.0,
-                    &g_vo,
-                    vi,
-                    &mut part_mut(&mut g_mo, o, nob - o),
-                    ni,
-                )?;
-            } else {
-                cphf.two_electron(held, (manager, &dims.eri, &shared.basis), orbitals, len)?;
-                let gpu = held.gpu(GPU0);
-                let (half, sums) = (&mut cphf.half, &cphf.sums);
-                for (c, sum) in sums.iter().take(len).enumerate() {
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        oi,
-                        ni,
-                        1.0,
-                        sum,
-                        ni,
-                        &c_o,
-                        ni,
-                        0.0,
-                        &mut part_mut(half, c * no, no),
-                        ni,
-                    )?;
-                }
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ni,
-                    oi * li,
-                    ni,
-                    1.0,
-                    &c_all,
-                    ni,
-                    &*half,
-                    ni,
-                    0.0,
-                    &mut g_mo,
-                    ni,
-                )?;
-            }
-            let gpu = held.gpu(GPU0);
-            let half = &mut cphf.half;
-            // B = (−F_vo + G_vo) + S_vo diag(ε_o), the vo blocks rows o.. of
-            // the MO blocks at leading dimension n.
-            gpu.geam(
-                OP_N,
-                OP_N,
-                vi,
-                oi * li,
-                -1.0,
-                &part(&f_mo, o, nob - o),
-                ni,
-                1.0,
-                &part(&g_mo, o, nob - o),
-                ni,
-                half,
-                vi,
-            )?;
-            gpu.dgmm(
-                RIGHT,
-                vi,
-                oi * li,
-                &part(&s_mo, o, nob - o),
-                ni,
-                &part(&d_eps, 0, o * len),
-                &mut u_dev,
-                vi,
-            )?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                vi,
-                oi * li,
-                1.0,
-                &part(&*half, 0, vob),
-                vi,
-                1.0,
-                &part(&u_dev, 0, vob),
-                vi,
-                &mut b_dev,
-                vi,
-            )?;
-            side.fork_from(gpu.stream())?;
-            let down_g = side.stream().download(h_c, &part(&g_mo, 0, nob))?;
             let mo_b = stage_mo.take().expect("staged");
-            let down_b = side.stream().download(mo_b, &part(&b_dev, 0, vob))?;
-            let (((h_a, h_b), h_c), mo_b) =
-                turn_read!(up_s.join(up_f)?.join(down_g)?.join(down_b)?)?;
-            out.g_po[x0 * no..x0 * no + nob].copy_from_slice(&h_c[..nob]);
-            out.b[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
 
             drop(g_and_b);
             let _cphf = scope!("cphf");
@@ -2071,54 +1759,6 @@ fn unstable_reference(mut error: Error) -> Error {
         );
     }
     error
-}
-
-/// `out[.., c] = Cᵀ X_c C_o` for the first `len` matrices `X_c` of `x`, at
-/// a stride of `stride`, `half` taking each `X_c C_o`: `n_ao × n_occ len`.
-fn to_mo(
-    gpu: &GpuResources,
-    (n, o, len): (usize, usize, usize),
-    c: &Part<'_, f64>,
-    (x, stride): (&impl DeviceSlice<f64>, usize),
-    half: &mut DeviceScratch<'_, f64>,
-    out: &mut DeviceScratch<'_, f64>,
-) -> Status {
-    // In range: `atom_batch` held a batch's extents to i32.
-    let (ni, oi, li) = (n as i32, o as i32, len as i32);
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_N,
-        ni,
-        oi,
-        ni,
-        1.0,
-        x,
-        ni,
-        stride as i64,
-        c,
-        ni,
-        0,
-        0.0,
-        half,
-        ni,
-        (n * o) as i64,
-        li,
-    )?;
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        ni,
-        oi * li,
-        ni,
-        1.0,
-        c,
-        ni,
-        &*half,
-        ni,
-        0.0,
-        out,
-        ni,
-    )
 }
 
 /// `d^x_e = M_e·U^x + Z^e·r^x` into `into`, an order after the other

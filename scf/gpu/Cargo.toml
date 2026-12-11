@@ -24,8 +24,11 @@ fb-basis.workspace = true
 # DIIS cursor, its ring and its solves' ceilings.
 fb-recipes.workspace = true
 # What a J/K pass is given and fills: the densities, the sums, the
-# pass's stage times.
+# pass's stage times; the derivative J/K the Hessian's MO stacks run in.
 fb-integrals.workspace = true
+# The Hessian's MO stacks: the one-electron first derivatives, gathered
+# from the store or built, and the host pool they run on.
+fb-integrals-host.workspace = true
 # GDM, TRAH and the follow: their spans, tenants and host sides, which
 # the loop drives turn by turn, `[scf] algorithm`, and the CPHF's pair
 # floor.
@@ -41,6 +44,5 @@ serde.workspace = true
 # bases, its basis sets by name and its committed orbitals, the fit's
 # metric and the core Hamiltonian and overlap on the host.
 fb-io.workspace = true
-fb-integrals-host.workspace = true
 # The card held by one case at a time (`scf_model_device.rs`).
 fb-core-gpu = { workspace = true, features = ["test-support"] }
