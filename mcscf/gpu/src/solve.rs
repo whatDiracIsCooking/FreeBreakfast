@@ -36,7 +36,12 @@
 //!    `C exp(κ(x))` ([`rotation::exp`]). An accepted trial sets the radius
 //!    by [`updated`] from the ratio of the actual change to the model's
 //!    `q`, which carries no factor: g and H̃ are the energy's own
-//!    derivatives in the packed pairs.
+//!    derivatives in the packed pairs. A trial whose |q| is under the
+//!    rejection's 1e-11 leaves the radius as it is: its actual change is
+//!    the energy's noise (a few ulps of E, 1.4e-14 at E −76), so the ratio
+//!    says nothing of the model, and read anyway it collapsed the radius
+//!    from 1 to 3e-6 on the equal-weight SA3 water near |g| 1e-7, which
+//!    then stalled near 1e-8 (#3744).
 //!
 //! **Dynamic weights are held through a macro iteration**: a trial is
 //! judged at the weights its step was taken at, and an accepted one sets
@@ -105,7 +110,8 @@ const GPU0: usize = 0;
 
 /// A rise of the weighted energy past this, in hartree, rejects a trial:
 /// not 0, since near convergence the energy's own noise (the CI's
-/// residual, the fit's rounding) is about 1e-12.
+/// residual, the fit's rounding) is about 1e-12. A trial the model
+/// changes by less leaves the trust radius, its ratio being that noise's.
 const ENERGY_RISE: f64 = 1e-11;
 
 /// The CI's loosest relative tolerance, and its share of the last ‖g‖².
@@ -796,7 +802,11 @@ impl<'t> Tenants<'t> {
                 self.rotate(held, &pairs, (n, m), s_new.t, c)?;
                 continue;
             }
-            if let (Some(_), Some((s_last, _))) = (accepted, step) {
+            // A trial whose model change is within the energy's noise
+            // leaves the radius: its ratio is the noise's (#3744).
+            if let (Some(_), Some((s_last, _))) = (accepted, step)
+                && s_last.predicted.abs() > ENERGY_RISE
+            {
                 let ratio = change / s_last.predicted;
                 radius = updated(radius, &s_last, ratio);
                 record.trust_radius = radius;
