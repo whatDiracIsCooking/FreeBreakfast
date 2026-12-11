@@ -1,36 +1,5 @@
-//! The right sigma's turn (`docs/eom_ccsd.md`, "The right sigma", "The
-//! phases"): one application `σ = A R` over every GPU at the amplitudes
-//! the `ccsd` step converged, laid out as its residual turn is
-//! (`ccsd/turn.rs`): task `p` of a fixed order GPU `p mod n`'s, every GPU
-//! under every GPU's lock, within `[ccsd] mem_per_gpu`. A turn
-//! ([`Sigma::apply`]) is
-//!
-//! 1. on gpu0 Φᴿ from `(ia|jb)` and R2, and R and Φᴿ down;
-//! 2. the first-order dress at t1 and R1 on every GPU, its batches dealt,
-//!    `B̃ˣ_oo`, `B̃ˣ_vo` and `B̃ˣ_vv` into the host slabs, then F̃ˣ on the
-//!    host;
-//! 3. on every GPU, F̃ˣ's blocks with Φᴿ (`F′ˣ = F̃ˣ ∓ Φᴿ`), `B̃ˣ_oo` and
-//!    `B̃ˣ_vo` up, and R2 on every other GPU than gpu0; the ladder's term,
-//!    each task's tile of `B̃_vv` at R2 and then the mixed tile of `B̃ˣ_vv`
-//!    and `B̃_vv` at t2 into one slice; the right phase by occupied block;
-//!    gpu0's ladder share straight into σ and its rows kept, every other
-//!    GPU's slices and rows down;
-//! 4. on gpu0 the other GPUs' slices and rows up and placed by task, and
-//!    `σ2 = σ^lad + Ŝˣ + P Ŝˣ` and σ1 by the permute-add.
-//!
-//! Its interface is the nonsymmetric Davidson's product: R on gpu0 as one
-//! `o² v² + o v` vector, `[R2, R1]` in the amplitudes' `[t2, t1]` order,
-//! in, and σ on gpu0 in the same layout out. What every sigma reads at
-//! the amplitudes is set up once ([`Sigma::start`]): the dress at t1 into
-//! the host slabs and F̃, and on every GPU t2, u, `(ia|jb)`, the slabs at
-//! t and F′, Φ formed on gpu0.
-//!
-//! **The host waits** are the residual turn's: R and Φᴿ down from gpu0
-//! once a sigma, read before the dress, which takes R1, and before the
-//! other GPUs' R2 goes up; each other GPU's slices and rows down and
-//! every GPU's uploads, read after its last enqueue; and on gpu0 the other
-//! GPUs' slices and rows up, read before their pinned ends are reused.
-//! The phases' rings wait on their own copies inside them.
+//! The right sigma's cut and layout (`docs/eom_ccsd.md`, "The phases",
+//! "What it holds"), moved from `fb-steps`' `eom/right.rs` (#3676).
 //!
 //! **Its cut** ([`Phases`]): the three phases from the grant beside the
 //! resident set, the amplitudes' t2, u and `(ia|jb)`, R2, the blocks that
@@ -40,27 +9,26 @@
 //! grant the amplitudes take but a sigma does not is an `InvalidConfig`
 //! naming `[ccsd] mem_per_gpu` and the bytes.
 
-use fb_cc::ccsd::dress::DressPhase;
-use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::eom::right::RightPhase;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
 
-use crate::steps::GPU0;
-use crate::steps::ccsd::cut::Cut;
-
-mod sigma;
-#[cfg(test)]
-mod tests;
+use super::GPU0;
+use crate::ccsd::dress::DressPhase;
+use crate::ccsd::iteration::Cut;
+use crate::ccsd::ladder::LadderPhase;
+use crate::eom::right::RightPhase;
 
 /// A sigma's three phases, cut from one grant, the same on every GPU: the
 /// dress phase, which the first-order dress shares; the ladder, cut for
 /// the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Phases {
-    pub(crate) dress: DressPhase,
-    pub(crate) ladder: LadderPhase,
-    pub(crate) right: RightPhase,
+pub struct Phases {
+    /// The dress phase, at t1 and along R1.
+    pub dress: DressPhase,
+    /// The ladder, over `B̃ˣ_vv` and `B̃_vv`'s rows together.
+    pub ladder: LadderPhase,
+    /// The right phase.
+    pub right: RightPhase,
 }
 
 impl Phases {
@@ -70,7 +38,7 @@ impl Phases {
     /// # Errors
     /// `InvalidConfig` for a limit under [`least`](Phases::least), naming `[ccsd]
     /// mem_per_gpu`, the limit and the least.
-    pub(crate) fn new(cut: &Cut, limit: u64) -> Result<Phases> {
+    pub fn new(cut: &Cut, limit: u64) -> Result<Phases> {
         let grant = limit.saturating_sub(Self::resident_bytes(cut));
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
@@ -92,7 +60,7 @@ impl Phases {
 
     /// The fewest bytes of each GPU a sigma runs at: the resident set beside
     /// the largest of its phases' leasts.
-    pub(crate) fn least(cut: &Cut) -> u64 {
+    pub fn least(cut: &Cut) -> u64 {
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
         let phases = (DressPhase::least_bytes(q, (f, o, v)))
             .max(LadderPhase::least_bytes(2 * q, o, v))
@@ -132,15 +100,19 @@ fn resident(cut: &Cut, l: &mut Layout) -> [Span<f64>; 7] {
     ]
 }
 
-/// A sigma's scratch, one layout for a step's `mem_budget` and the body's
-/// carving: on every GPU the resident set then the phases' one scratch,
+/// A sigma's scratch, one layout for a caller's budget and its lease's
+/// carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]): on every GPU the resident set then the phases' one scratch,
 /// `device_common` and `pinned_common` bytes; then on gpu0 alone the
 /// other GPUs' results on their way to their places and Φᴿ.
-pub(crate) struct Tenants {
-    pub(crate) device: Layout,
-    pub(crate) pinned: Layout,
-    pub(crate) device_common: usize,
-    pub(crate) pinned_common: usize,
+pub struct Tenants {
+    /// Every tenant of gpu0's device scratch.
+    pub device: Layout,
+    /// Every tenant of gpu0's pinned scratch.
+    pub pinned: Layout,
+    /// The device bytes every GPU holds, the head of `device`.
+    pub device_common: usize,
+    /// The pinned bytes every GPU holds, the head of `pinned`.
+    pub pinned_common: usize,
     t2: Span<f64>,
     u: Span<f64>,
     g: Span<f64>,
@@ -169,7 +141,7 @@ pub(crate) struct Tenants {
 }
 
 /// The layout at `cut` and the phases `p`.
-pub(crate) fn tenants(cut: &Cut, p: &Phases) -> Tenants {
+pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let [t2, u, g, r2, up, up_x, out] = resident(cut, &mut device);
     let phases = device.span(p.scratch_len());
@@ -212,28 +184,28 @@ pub(crate) fn tenants(cut: &Cut, p: &Phases) -> Tenants {
     }
 }
 
-/// A sigma's host buffers, on the heap, charged by a step's `mem_budget`:
+/// A sigma's host buffers, on the heap, charged by a caller's budget:
 /// the dress phase's slabs and shares at t and F̃, their first-order
 /// counterparts along R1 (`B_ov` has none) and F̃ˣ, and the ladder's
 /// slices of every GPU but gpu0 on their way to gpu0.
-pub(crate) struct Work {
-    oo: HeapSlab<f64>,
-    vo: HeapSlab<f64>,
-    ov: HeapSlab<f64>,
-    vv: HeapSlab<f64>,
-    shares: HeapSlab<f64>,
-    fock: HeapSlab<f64>,
-    oo_x: HeapSlab<f64>,
-    vo_x: HeapSlab<f64>,
-    vv_x: HeapSlab<f64>,
-    shares_x: HeapSlab<f64>,
-    fock_x: HeapSlab<f64>,
-    slices: HeapSlab<f64>,
+pub struct Work {
+    pub(super) oo: HeapSlab<f64>,
+    pub(super) vo: HeapSlab<f64>,
+    pub(super) ov: HeapSlab<f64>,
+    pub(super) vv: HeapSlab<f64>,
+    pub(super) shares: HeapSlab<f64>,
+    pub(super) fock: HeapSlab<f64>,
+    pub(super) oo_x: HeapSlab<f64>,
+    pub(super) vo_x: HeapSlab<f64>,
+    pub(super) vv_x: HeapSlab<f64>,
+    pub(super) shares_x: HeapSlab<f64>,
+    pub(super) fock_x: HeapSlab<f64>,
+    pub(super) slices: HeapSlab<f64>,
 }
 
 impl Work {
     /// Its buffers' lengths at `cut` and `p`, in its fields' order.
-    pub(crate) fn lens(cut: &Cut, p: &Phases) -> [usize; 12] {
+    pub fn lens(cut: &Cut, p: &Phases) -> [usize; 12] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
         let n = cut.f + cut.o + cut.v;
         let slices = p.ladder.slices_len();
@@ -254,7 +226,7 @@ impl Work {
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub(crate) fn budget(lens: [usize; 12], budget: &Budget<'_>) -> Work {
+    pub fn budget(lens: [usize; 12], budget: &Budget<'_>) -> Work {
         let [
             oo,
             vo,
@@ -286,99 +258,87 @@ impl Work {
     }
 }
 
-/// One GPU's tenants, carved once.
-struct OnGpu<'l> {
-    t2: DeviceScratch<'l, f64>,
-    u: DeviceScratch<'l, f64>,
-    g: DeviceScratch<'l, f64>,
-    r2: DeviceScratch<'l, f64>,
-    up: DeviceScratch<'l, f64>,
-    up_x: DeviceScratch<'l, f64>,
-    out: DeviceScratch<'l, f64>,
-    phases: DeviceScratch<'l, f64>,
-    h_up: Option<PinnedScratch<'l, f64>>,
-    h_up_x: Option<PinnedScratch<'l, f64>>,
-    h_amps: Option<PinnedScratch<'l, f64>>,
-    h_out: Option<PinnedScratch<'l, f64>>,
-    h_dress: Option<PinnedScratch<'l, f64>>,
-    h_ladder: Option<PinnedScratch<'l, f64>>,
-    h_landing: Option<PinnedScratch<'l, f64>>,
-    h_right: Option<PinnedScratch<'l, f64>>,
+/// One GPU's tenants, carved once ([`Tenants::carve`]).
+pub struct OnGpu<'l> {
+    pub(super) t2: DeviceScratch<'l, f64>,
+    pub(super) u: DeviceScratch<'l, f64>,
+    pub(super) g: DeviceScratch<'l, f64>,
+    pub(super) r2: DeviceScratch<'l, f64>,
+    pub(super) up: DeviceScratch<'l, f64>,
+    pub(super) up_x: DeviceScratch<'l, f64>,
+    pub(super) out: DeviceScratch<'l, f64>,
+    pub(super) phases: DeviceScratch<'l, f64>,
+    pub(super) h_up: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_up_x: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_amps: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_out: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_dress: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_ladder: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_landing: Option<PinnedScratch<'l, f64>>,
+    pub(super) h_right: Option<PinnedScratch<'l, f64>>,
 }
 
-/// gpu0's own tenants, carved once.
-struct Gpu0<'l> {
-    star: DeviceScratch<'l, f64>,
-    phi: DeviceScratch<'l, f64>,
-    h_phi: Option<PinnedScratch<'l, f64>>,
+/// gpu0's own tenants, carved once ([`Tenants::carve_gpu0`]).
+pub struct Gpu0<'l> {
+    pub(super) star: DeviceScratch<'l, f64>,
+    pub(super) phi: DeviceScratch<'l, f64>,
+    pub(super) h_phi: Option<PinnedScratch<'l, f64>>,
 }
 
-/// A sigma over every GPU of a step's streams at the amplitudes: the cut
-/// and its phases, what the dress reads, the host buffers and each GPU's
-/// tenants carved from the step's lease.
-pub(crate) struct Sigma<'a, 'l> {
-    cut: Cut,
-    p: Phases,
-    n: usize,
-    /// Every orbital's energy, the MO store's three blocks and t1.
-    eps: &'a [f64],
-    store: [&'a [f64]; 3],
-    t1: &'a [f64],
-    work: &'a mut Work,
-    gpus: Vec<OnGpu<'l>>,
-    zero: Gpu0<'l>,
-}
-
-impl<'a, 'l> Sigma<'a, 'l> {
-    /// The sigma over `n` GPUs at `cut` and `p`, each GPU's tenants carved
-    /// from `scratch` by [`tenants`]' layout; `eps`, `store` and `t1` as
-    /// the `ccsd` step's dress reads them.
-    pub(crate) fn new(
-        (cut, p): (Cut, Phases),
-        n: usize,
-        scratch: &'l Lease<'_>,
-        (eps, store, t1): (&'a [f64], [&'a [f64]; 3], &'a [f64]),
-        work: &'a mut Work,
-    ) -> Sigma<'a, 'l> {
-        let gpus = (0..n)
-            .map(|k| {
-                let t = tenants(&cut, &p);
-                OnGpu {
-                    t2: scratch.device(k, t.t2),
-                    u: scratch.device(k, t.u),
-                    g: scratch.device(k, t.g),
-                    r2: scratch.device(k, t.r2),
-                    up: scratch.device(k, t.up),
-                    up_x: scratch.device(k, t.up_x),
-                    out: scratch.device(k, t.out),
-                    phases: scratch.device(k, t.phases),
-                    h_up: Some(scratch.pinned(k, t.h_up)),
-                    h_up_x: Some(scratch.pinned(k, t.h_up_x)),
-                    h_amps: Some(scratch.pinned(k, t.h_amps)),
-                    h_out: Some(scratch.pinned(k, t.h_out)),
-                    h_dress: Some(scratch.pinned(k, t.h_dress)),
-                    h_ladder: Some(scratch.pinned(k, t.h_ladder)),
-                    h_landing: Some(scratch.pinned(k, t.h_landing)),
-                    h_right: Some(scratch.pinned(k, t.h_right)),
-                }
-            })
-            .collect();
-        let t = tenants(&cut, &p);
-        let zero = Gpu0 {
-            star: scratch.device(GPU0, t.star),
-            phi: scratch.device(GPU0, t.phi),
-            h_phi: Some(scratch.pinned(GPU0, t.h_phi)),
-        };
-        Sigma {
-            cut,
-            p,
-            n,
-            eps,
-            store,
-            t1,
-            work,
-            gpus,
-            zero,
+impl Tenants {
+    /// GPU `k`'s tenants of this layout, carved from `scratch`: every
+    /// GPU's, gpu0's among them.
+    #[must_use]
+    pub fn carve<'l>(self, scratch: &'l Lease<'_>, k: usize) -> OnGpu<'l> {
+        OnGpu {
+            t2: scratch.device(k, self.t2),
+            u: scratch.device(k, self.u),
+            g: scratch.device(k, self.g),
+            r2: scratch.device(k, self.r2),
+            up: scratch.device(k, self.up),
+            up_x: scratch.device(k, self.up_x),
+            out: scratch.device(k, self.out),
+            phases: scratch.device(k, self.phases),
+            h_up: Some(scratch.pinned(k, self.h_up)),
+            h_up_x: Some(scratch.pinned(k, self.h_up_x)),
+            h_amps: Some(scratch.pinned(k, self.h_amps)),
+            h_out: Some(scratch.pinned(k, self.h_out)),
+            h_dress: Some(scratch.pinned(k, self.h_dress)),
+            h_ladder: Some(scratch.pinned(k, self.h_ladder)),
+            h_landing: Some(scratch.pinned(k, self.h_landing)),
+            h_right: Some(scratch.pinned(k, self.h_right)),
         }
+    }
+
+    /// gpu0's own tenants of this layout, carved from `scratch`: Φᴿ's and
+    /// the other GPUs' results on their way to their places.
+    #[must_use]
+    pub fn carve_gpu0<'l>(self, scratch: &'l Lease<'_>) -> Gpu0<'l> {
+        Gpu0 {
+            star: scratch.device(GPU0, self.star),
+            phi: scratch.device(GPU0, self.phi),
+            h_phi: Some(scratch.pinned(GPU0, self.h_phi)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::*;
+
+    /// A grant a byte under a sigma's least is refused, naming `[ccsd]
+    /// mem_per_gpu` and the least; the least itself is taken.
+    #[test]
+    fn a_grant_under_a_sigmas_least_is_refused_naming_the_bytes() {
+        let cut = Cut::extents(116, (1, 4, 19)).unwrap();
+        let least = Phases::least(&cut);
+        assert!(Phases::new(&cut, least).is_ok());
+        let refused = Phases::new(&cut, least - 1).unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::InvalidConfig);
+        let message = refused.to_string();
+        assert!(message.contains("[ccsd] mem_per_gpu"), "{message}");
+        assert!(message.contains(&least.to_string()), "{message}");
     }
 }

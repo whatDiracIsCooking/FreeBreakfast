@@ -1,14 +1,14 @@
 //! The right sigma's turn on a card (tier 4), on the frozen-core water of
-//! `fb-cc`'s `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its
-//! B the tree's fitted tensor in the JSON's orbitals, `fb-cc`'s committed
-//! MO store (its EOM tests' fixture, `cc/gpu/tests/common/mod.rs`, shared
-//! by a `#[path]` module; `tests/device/eom_mo_store_device.rs` its guard), at
-//! the JSON's t1 and t2 and the script's probe pair: on one logical GPU
-//! at an unbounded grant, and on two of one card at a sigma's least, every
-//! phase streamed and dealt by task. Each run is a bus of its own, two
-//! probe steps on every GPU: the turn's σ, and the `ccsd` step's own
-//! residual turn at `t ± h R`. And, with no device, the refusal of a
-//! grant under a sigma's least.
+//! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), its B the
+//! tree's fitted tensor in the JSON's orbitals, the committed MO store
+//! (`tests/common`; `fb-steps`' `tests/device/eom_mo_store_device.rs` its
+//! guard), at the JSON's t1 and t2 and the script's probe pair: on one
+//! logical GPU at an unbounded grant, and on two of one card at a sigma's
+//! least, every phase streamed and dealt by task. Each run is a bus of its
+//! own, two probe steps on every GPU: the turn's σ
+//! (`fb_cc::common::solve::Sigma`), and the CCSD iteration's own residual
+//! turn at `t ± h R`. Moved from `fb-steps`' `eom/right/tests.rs` with the
+//! turn (#3676).
 //!
 //! **The central difference, 1e-7 relative.** `[Ω(t + hR) − Ω(t − hR)] /
 //! 2h` at h = 1e-4 is σ to the truncation `h²`, ~1e-8 of Ω's third
@@ -17,45 +17,39 @@
 //!
 //! **Against the script, 1e-10 relative**, the reference's own input
 //! error: the script's B is PySCF's, which the tree's B meets to 1e-10 of
-//! B's largest element (`steps/tests/device/chain_device.rs`,
+//! B's largest element (`fb-steps`' `tests/device/chain_device.rs`,
 //! `waters_b_matches_pyscf`), and every term is at most bilinear in B̃ and
 //! B̃ˣ, each linear in B. σ1 in full, on the 2-norm of the difference; σ2
-//! on its summary, as `eom::misses` reads it.
+//! on its summary, as `common::misses` reads it.
 //!
 //! Not gated, implied by sums by task index and never by GPU: σ's
 //! equality across GPU counts beyond these two placements.
 
-#![cfg(test)]
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]
 
+mod common;
+
 use std::sync::Arc;
 
-use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger, LockId, PinnedBuf};
-use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Locks, Placement, Slot, Step, View};
+use fb_cc::ccsd::iteration::{self, Context, Cut, carve, carve_gpu0, energy_and_phi, home};
+use fb_cc::eom::solve::{self, Phases, Sigma, Work, tenants};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
+};
+use fb_core_gpu::device::{ForkStream, part};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
+use fb_core_gpu::turn_read;
 use serde_json::Value;
 
-use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, Layout, Lease};
-use fb_core_gpu::flow::{Held, StepStreams};
-use fb_core_gpu::turn_read;
-
-use super::*;
-use crate::steps::ccsd::turn::ring_of;
-use fb_cc::ccsd::iteration::{self, Context, carve, carve_gpu0, energy_and_phi, home};
-
-/// `fb-cc`'s EOM-CCSD fixture. Its `cfg` repeats the file's own, which
-/// the steps' executor scan (`steps/tests/host/chain_host.rs`) reads in this
-/// outer form alone.
-#[cfg(test)]
-#[path = "../../../../../cc/gpu/tests/common/mod.rs"]
-mod eom;
-
+/// gpu0, where σ and Ω are read.
+const GPU0: usize = 0;
 /// The central difference's step.
 const H: f64 = 1e-4;
 /// The central difference's bar, relative.
@@ -200,7 +194,7 @@ impl Step<Run> for ResidualProbe {
             eps: &case.eps,
             store: case.store(),
         };
-        let rings: Vec<_> = streams.gpus().iter().map(ring_of).collect::<Result<_>>()?;
+        let rings = rings_of(streams)?;
         let mut guards = held.all_gpus();
         for (at, (t1, t2)) in out.points.iter().enumerate() {
             ctx.dress((&mut guards, &rings), &mut gpus, t1, &mut out.work)?;
@@ -312,14 +306,24 @@ impl Step<Run> for SigmaProbe {
             staging,
             got,
         } = out;
-        let reads = (&case.eps[..], case.store(), &case.t1[..]);
-        let mut turn = Sigma::new((c, *phases), n, scratch, reads, work);
-        turn.start(held, streams, &case.t2)?;
+        let ctx = solve::Context {
+            cut: c,
+            phases: *phases,
+            eps: &case.eps,
+            store: case.store(),
+            t1: &case.t1,
+            t2: &case.t2,
+        };
+        let gpus = (0..n).map(|k| tenants(&c, phases).carve(scratch, k));
+        let zero = tenants(&c, phases).carve_gpu0(scratch);
+        let rings = rings_of(streams)?;
+        let mut turn = Sigma::new(&ctx, (gpus.collect(), zero), work);
+        turn.start(held, &rings)?;
         let mut h = staging.take().expect("the staging is home");
         h[..c.l2()].copy_from_slice(&case.r2);
         h[c.l2()..].copy_from_slice(&case.r1);
         let h = turn_read!(held.gpu(GPU0).stream().upload(r, h)?)?;
-        turn.apply(held, streams, r, sigma)?;
+        turn.apply(held, &rings, r, sigma)?;
         let h = turn_read!(held.gpu(GPU0).stream().download(h, &*sigma)?)?;
         *got = h.to_vec();
         *staging = Some(h);
@@ -350,11 +354,11 @@ impl Step<Run> for SigmaProbe {
 /// The water's JSON case and its [`Case`] at the sigma's grant `limit`
 /// (`None` for its least).
 fn water(limit: Option<u64>) -> (Value, Case) {
-    let case = eom::case();
-    let (f, o, v, q) = eom::dims(&case);
+    let case = common::case();
+    let (f, o, v, q) = common::dims(&case);
     let cut = Cut::extents(q, (f, o, v)).expect("the water's cut");
-    let (r1, r2) = eom::probes(o, v);
-    let store = eom::store();
+    let (r1, r2) = common::probes(o, v);
+    let store = common::store();
     let limit = limit.unwrap_or_else(|| Phases::least(&cut));
     let p = Phases::new(&cut, limit).unwrap();
     let widths = (p.dress.width(), p.ladder.width(), p.right.width());
@@ -369,10 +373,10 @@ fn water(limit: Option<u64>) -> (Value, Case) {
     let water = Case {
         cut,
         limit,
-        eps: eom::flat(&case["arrays"]["eps"]["values"]),
+        eps: common::flat(&case["arrays"]["eps"]["values"]),
         store,
-        t1: eom::flat(&case["arrays"]["t1"]["values"]),
-        t2: eom::flat(&case["arrays"]["t2"]),
+        t1: common::flat(&case["arrays"]["t1"]["values"]),
+        t2: common::flat(&case["arrays"]["t2"]),
         r1,
         r2,
     };
@@ -425,7 +429,6 @@ const PLACEMENTS: [(&[i32], Option<u64>); 2] = [(&[0], Some(u64::MAX)), (&[0, 0]
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_sigma_is_the_residual_turns_central_difference() {
-    let _card = fb_core_gpu::device::hold_the_card();
     for (devices, limit) in PLACEMENTS {
         let (_, case) = water(limit);
         let (sigma, [plus, minus]) = run(case, devices);
@@ -442,15 +445,14 @@ fn the_sigma_is_the_residual_turns_central_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_sigma_matches_the_dense_scripts() {
-    let _card = fb_core_gpu::device::hold_the_card();
     for (devices, limit) in PLACEMENTS {
         let (json, case) = water(limit);
         let l2 = case.cut.l2();
         let (sigma, _) = run(case, devices);
         let (sigma2, sigma1) = sigma.split_at(l2);
         let right = &json["arrays"]["at_probes"]["right"];
-        let miss1 = relative(sigma1, &eom::flat(&right["sigma1"]["values"]));
-        let misses2 = eom::misses(sigma2, &right["sigma2"]);
+        let miss1 = relative(sigma1, &common::flat(&right["sigma1"]["values"]));
+        let misses2 = common::misses(sigma2, &right["sigma2"]);
         println!(
             "{devices:?}: σ1 {miss1:.1e} relative; σ2's norm, largest and probe off by {:.1e} \
              {:.1e} {:.1e} relative",
@@ -462,16 +464,10 @@ fn the_sigma_matches_the_dense_scripts() {
     }
 }
 
-/// A grant a byte under a sigma's least is refused, naming `[ccsd]
-/// mem_per_gpu` and the least; the least itself is taken.
-#[test]
-fn a_grant_under_a_sigmas_least_is_refused_naming_the_bytes() {
-    let cut = Cut::extents(116, (1, 4, 19)).unwrap();
-    let least = Phases::least(&cut);
-    assert!(Phases::new(&cut, least).is_ok());
-    let refused = Phases::new(&cut, least - 1).unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::InvalidConfig);
-    let message = refused.to_string();
-    assert!(message.contains("[ccsd] mem_per_gpu"), "{message}");
-    assert!(message.contains(&least.to_string()), "{message}");
+/// Every GPU's ring stream, gpu0 first: the first of its step streams.
+fn rings_of(streams: &StepStreams) -> Result<Vec<&ForkStream>> {
+    (streams.gpus().iter())
+        .map(|its: &GpuStreams| its.streams().first())
+        .collect::<Option<_>>()
+        .ok_or_else(|| Error::config("a probe has a ring stream a GPU"))
 }

@@ -1,9 +1,10 @@
 """PySCF's EOM-CCSD singlet excitation energies of the `eom` step's cases,
-written to eom_ccsd.json. Generated once and committed;
-`tests/pytest/test_eom_ccsd_reference.py` guards it.
+written to eom_ccsd.json (moved from `steps/tests/data/` by #3676, whose
+recorded `generator` still names that path). Generated once and
+committed; `tests/pytest/test_eom_ccsd_reference.py` guards it.
 
 The cases (`docs/eom_ccsd.md`, "The bars"), each loading its SCF, in the
-step's cases, from the committed run directory (`runs/<run>`) the file
+step's cases, from `fb-steps`' committed run directory (`runs/<run>`) the file
 names:
 
 - `h2o_ccpvdz`: the run directory `h2o_ccpvdz`'s water in cc-pVDZ over
@@ -50,7 +51,7 @@ Each case's wall time is printed, not written.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
-        steps/tests/data/eom_ccsd_reference.py [--case NAME]
+        cc/gpu/tests/data/eom_ccsd_reference.py [--case NAME]
 
 `--case` runs one case and writes nothing, to time it.
 """
@@ -65,13 +66,14 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[3]
+# `fb-steps`' committed run directories, whose XYZ files the cases read.
+RUNS = ROOT / "steps" / "tests" / "data" / "runs"
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 # `mp2_reference.py`, fb-mp2's.
 sys.path.insert(0, str(ROOT / "mp2" / "gpu" / "tests" / "data"))
+# `ccsd_reference.py`, beside this script (#3645).
 sys.path.insert(0, str(HERE))
-# `ccsd_reference.py`, fb-cc's (#3645).
-sys.path.insert(0, str(ROOT / "cc" / "gpu" / "tests" / "data"))
 
 import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
@@ -124,7 +126,7 @@ def inputs() -> dict:
         orbital_file, _, aux_file = BASES[case["basis"]]
         for name in (orbital_file, aux_file):
             paths.add((ROOT / "data" / "basis" / name).resolve())
-        paths.add(HERE / "runs" / f"{case['run']}.xyz")
+        paths.add(RUNS / f"{case['run']}.xyz")
     return {
         str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(paths)
@@ -232,7 +234,7 @@ def main() -> None:
         json.dumps(
             {
                 "pyscf": pyscf.__version__,
-                "generator": "steps/tests/data/eom_ccsd_reference.py",
+                "generator": "cc/gpu/tests/data/eom_ccsd_reference.py",
                 "roots": ROOTS,
                 "davidson_tolerance": DAVIDSON_TOL,
                 "inputs": inputs(),
