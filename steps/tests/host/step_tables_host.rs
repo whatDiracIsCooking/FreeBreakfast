@@ -704,6 +704,10 @@ fn a_run_is_its_tables() {
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),
         (
+            "qd_nevpt2_dw_gradient",
+            format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
+        ),
+        (
             "qd_nevpt2_gradient",
             format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
         ),

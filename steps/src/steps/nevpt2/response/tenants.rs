@@ -160,6 +160,8 @@ pub(super) struct Tenants {
     pub(super) h_zc: Span<f64>,
     /// Of a QD coupling, d^CAS's and d^PT2's.
     pub(super) coupling: Option<super::nac::Spans>,
+    /// With dynamic weights, G's and the roots' Z-vectors'.
+    pub(super) dynamic: Option<super::dynamic::Spans>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -273,6 +275,12 @@ pub(super) fn layout(
                 super::nac::Spans::new(at, (n, nc, a), (roots, dim, count))
             })
             .transpose()?,
+        dynamic: super::dynamic::Spans::new(
+            shared,
+            (&mut device, &mut pinned),
+            (n, a),
+            (roots, dim, count),
+        )?,
         sigmas,
         device,
         pinned,

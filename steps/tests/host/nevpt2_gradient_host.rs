@@ -12,9 +12,8 @@
 //!   contraction and with the core frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
-//!   `[gradient] root` other than 0; with it `[casscf]
-//!   dynamic_weights_beta` (#3333), one root, and a `[gradient] root` past
-//!   the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
+//!   `[gradient] root` other than 0; with it one root, and a `[gradient]
+//!   root` past the roots; and at N_α ≠ N_β `[gradient]` or `[nac]` beside
 //!   `[nevpt2]`, `Unsupported` naming `[molecule] multiplicity` and #3335.
 //! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
@@ -222,12 +221,6 @@ fn each_refusal_names_its_key() {
         (
             format!("{casci}[nevpt2]\n[gradient]\n"),
             ["[casci]", "[gradient]"],
-        ),
-        (
-            format!(
-                "{sa2}dynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n[gradient]\n"
-            ),
-            ["dynamic_weights_beta", "#3333"],
         ),
         (
             format!("{CASSCF}[nevpt2]\nquasi_degenerate = true\n[gradient]\n"),

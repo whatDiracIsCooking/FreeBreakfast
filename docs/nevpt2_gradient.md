@@ -596,8 +596,7 @@ W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
 the mix ρ, ζ's pair matrix and Θ over every pair, which
 `casscf_df_gradient` passes to `with_adjoint` with z over every root, ζ's
 symmetric combination in the same pass; `gradient.json`'s `energy` is
-H_eff's K-th eigenvalue. `[casscf] dynamic_weights_beta` beside it is
-refused naming #3333. The layout's QD tenants are laid out only over two
+H_eff's K-th eigenvalue. The layout's QD tenants are laid out only over two
 or more roots, so a one-root run's is the single state's, span for span.
 
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
@@ -620,6 +619,44 @@ under `mult_ediff`), so both settings share one formula. Its table is
 `[nevpt2_nac]` (`load`, `write`); the coupling's keys are `[nac]`'s.
 `frozen_core` beside it is refused, as is `[casscf] dynamic_weights_beta`
 naming #3336.
+
+**Built (#3333)**: with `[casscf] dynamic_weights_beta` beside the QD
+state, `nevpt2_response` takes each root's g_r at its own RDMs and,
+after H̃, one Z-vector a root at it,
+`fb_mcscf::dynamic_response`'s solves as `casscf_response`'s are (the
+`dynamic` module beside the step, its tenants the layout's); then
+`lagrangian::Tenants::qd_lagrangian_dynamic` over G and those Z-vectors at
+the converged weights, whose mix ρ + q + u is the `Output`'s and the one
+`casscf_df_gradient` takes ("Dynamic weights"); `e_casscf` stays
+Σ ρ_r E_r. `nevpt2_response.json` adds `response_residuals`, each root's
+solve's, and `gradient.json` holds `dynamic_weights_beta`, the converged
+`weights`, that `mix` and the same `response_residuals`. G is taken on
+the `dynamic` module's own γ, Γ and Fock tenants inside `qd::solve`, since
+H holds the step's weighted ones. The steps' tests'
+control drops q and u by the layer's doc-hidden switch
+(`lagrangian::Tenants::without_q_and_u`, set from
+`fb_steps::DYNAMIC_CORRECTIONS_OFF`), its gate reported, not refused.
+
+Each miss in hartree/bohr against the bar max(1e-6, twice the reference's
+error estimate), 1e-6 on every row; `steps/tests/device/qd_nevpt2_gradient_device.rs`'s
+dynamic cases, one CUDA run on an RTX A6000. The fixed-weight formula's own
+miss, the control's column, is what the reference cannot record: it needs
+the analytic gradient.
+
+| #3310's case, β | Contraction | State | d · ∇E_K against the reference | q and u dropped |
+|---|---|---|---|---|
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 0 | 6.0e-11 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 1 | 1.3e-10 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 2 | 1.6e-10 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 0 | 3.8e-11 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 1 | 3.5e-9 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 2 | 2.8e-10 | not run |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 0 | 8.4e-10 | 1.8e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 1 | 1.6e-9 | 7.2e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 2 | 1.3e-9 | 2.3e-3 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 0 | 1.5e-9 | 2.8e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 1 | 4.8e-9 | 6.0e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 2 | 1.3e-9 | 3.8e-3 |
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|

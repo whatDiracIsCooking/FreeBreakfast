@@ -2,7 +2,9 @@
 //! (`docs/step_files.md`, "Files"): `nevpt2_response.json`, the
 //! diagnostics and the class energies, which a load reads, and of a QD
 //! state its `quasi_degenerate` record (the state, H_eff's eigenvalues, the
-//! mix ρ, ζ's pair matrix, Θ, `max_zeta`, `root_gap` and `heff_gap`); the
+//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ, `max_zeta`,
+//! `root_gap` and `heff_gap`), and with dynamic weights
+//! `response_residuals`, each root's Z-vector's true residual; the
 //! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
 //! (`nevpt2_z_ci.npy`, every root's full layout, root r's from `r dim`)
 //! and z^c
@@ -58,6 +60,8 @@ pub struct Nevpt2ResponseOutput {
     /// PC's dropped counts, 0 under SC.
     pub(super) dropped: HeapSlab<u64>,
     pub(super) report: Report,
+    /// Each root's Z-vector's residual with dynamic weights, else empty.
+    pub(super) residuals: HeapSlab<f64>,
     /// Of a QD state, what the pass takes beside the one root's; none at
     /// one root.
     pub(super) qd: Option<Qd>,
@@ -135,6 +139,11 @@ impl Nevpt2ResponseOutput {
     /// QD state, `[1]` at one root.
     pub(crate) fn mix(&self) -> &[f64] {
         self.qd.as_ref().map_or(&[1.0], |q| &q.mix)
+    }
+
+    /// Each root's Z-vector's true residual with dynamic weights, else empty.
+    pub(crate) fn residuals(&self) -> &[f64] {
+        &self.residuals
     }
 
     /// Of a QD state, ζ's pair matrix ([`Qd`]'s layout); none at one root.
@@ -216,6 +225,8 @@ struct Record {
     classes: Vec<ClassRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quasi_degenerate: Option<QdRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    response_residuals: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coupling: Option<CouplingRecord>,
 }
@@ -236,6 +247,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         report: out.report,
         classes,
         quasi_degenerate: out.qd.as_ref().map(qd::record),
+        response_residuals: out.residuals.to_vec(),
         coupling: out.coupling.as_ref().map(coupling::record),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
@@ -261,6 +273,15 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
         )));
     }
     qd::read_back(r.quasi_degenerate, out.qd.as_mut())?;
+    if r.response_residuals.len() != out.residuals.len() {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}' holds {} roots' response residuals, not the config's {}",
+            Nevpt2ResponseStep::TABLE,
+            r.response_residuals.len(),
+            out.residuals.len()
+        )));
+    }
+    out.residuals.copy_from_slice(&r.response_residuals);
     coupling::read_back(r.coupling, out.coupling.as_mut())?;
     out.report = r.report;
     for (k, class) in r.classes.iter().enumerate() {
@@ -369,5 +390,11 @@ pub(super) fn report(out: &Nevpt2ResponseOutput) -> Vec<String> {
             r.max_zc, r.min_inactive_gap, r.phi, r.asymmetry
         ),
     ];
-    lines.into_iter().chain(qd).collect()
+    let roots = (!out.residuals.is_empty()).then(|| {
+        format!(
+            "nevpt2_response: with dynamic weights, the roots' Z-vectors at {:?}",
+            &out.residuals[..]
+        )
+    });
+    lines.into_iter().chain(qd).chain(roots).collect()
 }

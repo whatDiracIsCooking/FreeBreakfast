@@ -1,0 +1,42 @@
+# The PC-QD-NEVPT2 nuclear gradient of water's lowest QD state in cc-pVDZ,
+# one O-H bond stretched (water_cs.xyz), over its two lowest singlets'
+# dynamically weighted DF-CASSCF, CAS(4,4) over the RHF's frontier
+# orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT: the weights are w(E),
+# sech^2 of the roots' energies at beta, and the gradient takes them moving
+# with the geometry (one Z-vector a root, then q and u in the mix
+# rho + q + u).
+# Writes the SCF's and the CASSCF's files, as casscf_dw.toml does;
+# nevpt2_response.json (the state, H_eff's eigenvalues, the mix, zeta and
+# Theta, each root's Z-vector's residual, the Lagrangian's and the symmetry
+# gate's six blocks) and the multipliers and the extra MO adjoint as .npy;
+# and gradient.json and gradient.npy (n_atom x 3, hartree/bohr), the record
+# holding dynamic_weights_beta, the converged weights, the mix and each
+# root's solve's residual beside the QD state's; beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water_cs.xyz"    # Angstrom, relative to this file
+                        # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: QD needs a [casscf] of two roots or more
+ncas = 4
+nelecas = 4
+nroots = 2
+dynamic_weights_beta = 3.0   # inverse hartree: the weights set from the roots' energies, and moving with them
+conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
+quasi_degenerate = true  # [gradient] root is then a QD state; PC, the default contraction
+
+[gradient]             # the QD state's gradient
+root = 0               # the QD state K, H_eff's eigenvalues ascending; past the roots is refused
+
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

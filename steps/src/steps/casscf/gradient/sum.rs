@@ -9,10 +9,10 @@
 //! `response_residual` and `response_products` (the Z-vector's true
 //! residual, the largest of the roots' with dynamic weights, and H̃'s
 //! products, all of them) and with dynamic weights `dynamic_weights_beta`
-//! (β), `mix` (v = e_I + u) and `response_residuals` (each root's solve's)
-//! a load reads, and whose `sum_over_atoms`,
-//! `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is
-//! refused at setup.
+//! (β), `mix` (v = e_I + u, beside `[nevpt2]` ρ + q + u) and
+//! `response_residuals` (each root's solve's) a load reads, and whose
+//! `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load
+//! beside `[gradient] terms` is refused at setup.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -243,8 +243,7 @@ impl Step<MainBus> for CasscfGradientStep {
         if let Some(nevpt2) = view.read_optional(Nevpt2ResponseStep) {
             let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report();
             out.energy = e_casscf + e_corr;
-            let qd = nevpt2.state();
-            let gaps = qd.map(|(_, _, gaps)| gaps);
+            let (qd, gaps) = (nevpt2.state(), nevpt2.state().map(|(_, _, gaps)| gaps));
             out.nevpt2 = Some(Nevpt2Record {
                 contraction: format!("{:?}", nevpt2.contraction()).to_lowercase(),
                 e_casscf,
@@ -259,6 +258,8 @@ impl Step<MainBus> for CasscfGradientStep {
                 root_gap: gaps.map(|g| g[1]),
                 heff_gap: gaps.map(|g| g[2]),
             });
+            out.residuals.copy_from_slice(nevpt2.residuals());
+            (out.mix.iter_mut().zip(nevpt2.mix())).for_each(|(to, v)| *to = *v);
         }
         out.gradient_norm = casscf.gradient_norm();
         out.weights.copy_from_slice(casscf.weights());

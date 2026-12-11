@@ -1,0 +1,7 @@
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+casscf: CAS(4, 4) over a core of 3, 2 alpha and 2 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K passes
+nevpt2_response: Pc E_corr = 0.0000000000 Eh over the CASSCF's 0.0000000000; the Z-vector at 0.000e0 in 0 products
+nevpt2_response: max |z^c| 0.000e0, min inactive gap 0.000e0, Φ 0.000e0; the gate's blocks [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+nevpt2_response: QD state 0 of H_eff's [], mix []; max |ζ| 0.000e0, root gap 0.000e0, H_eff gap 0.000e0
+casscf_gradient: root 0: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr, at |g| = NaN

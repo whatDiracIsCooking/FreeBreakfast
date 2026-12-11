@@ -1,0 +1,326 @@
+//! What dynamic weights add to `nevpt2_response`'s QD state
+//! (`docs/nevpt2_gradient.md`, "Dynamic weights"): G, every root's
+//! orbital gradient g_r at its own RDMs (on tenants of its own, since H
+//! holds the step's weighted ones), and one Z-vector a root at it,
+//! [`fb_mcscf::dynamic_response`]'s solves as `casscf_response`'s are; then
+//! [`fb_mcscf::zvector::Dynamic`] over them for
+//! [`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic`], whose
+//! q, transposed solve and u make the mix ρ + q + u the derivative pass
+//! takes; in a module of its own beside the step.
+
+use fb_basis::BasisSet;
+use fb_ci::rdm;
+use fb_ci::sigma::Layout as CiLayout;
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::zvector::Dynamic;
+
+use super::walks::backwards;
+use crate::bus::Shared;
+use crate::steps::GPU0;
+use crate::steps::casscf::CasscfStep;
+
+/// The dynamic weights' tenants of the step's scratch: on gpu0 a root's
+/// γ and Γ, `rdm12`'s scratch, [`fock::build`]'s matrices and scratch, G
+/// (`count` a root), [`dynamic_response::Spans`]' (the Z-vector's and the
+/// dots'), the roots' z_o (`count` a root) and z_c (`nroots · dim` a
+/// root); pinned the build's energy end and the roots' Θ, a rotation a
+/// pair of roots a root.
+pub(super) struct Spans {
+    spans: dynamic_response::Spans,
+    weights: DynamicWeights,
+    gamma: (Span<f64>, Span<f64>),
+    rdm: Span<f64>,
+    matrices: [Span<f64>; 4],
+    fock: Span<f64>,
+    h_energy: Span<f64>,
+    gradients: Span<f64>,
+    z_o: Span<f64>,
+    z_c: Span<f64>,
+    h_theta: Span<f64>,
+}
+
+impl Spans {
+    /// With `[casscf] dynamic_weights_beta` over two roots or more, the
+    /// tenants after what `device` and `pinned` hold, over `n` orbitals
+    /// (every one an AO's) of which `n_act` active, for `roots` roots of
+    /// CI vectors `dim` long and `count` packed pairs; none at fixed
+    /// weights or one root.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a β `DynamicWeights` refuses.
+    pub(super) fn new(
+        shared: &Shared,
+        (device, pinned): (&mut Layout, &mut Layout),
+        (n, a): (usize, usize),
+        (roots, dim, count): (usize, usize, usize),
+    ) -> Result<Option<Spans>> {
+        let casscf = shared.options::<CasscfStep>();
+        let Some(weights) = casscf.dynamic_weights()?.filter(|_| roots > 1) else {
+            return Ok(None);
+        };
+        Ok(Some(Spans {
+            gamma: (device.span(a * a), device.span(a.pow(4))),
+            rdm: device.span(rdm::scratch_len(a, dim)),
+            matrices: [n * n, n * n, n * n, count].map(|len| device.span(len)),
+            fock: device.span(fock::scratch_len(n, n, a)),
+            h_energy: pinned.span(2),
+            spans: dynamic_response::Spans::new(device, pinned, count, roots),
+            weights,
+            gradients: device.span(count * roots),
+            z_o: device.span(count * roots),
+            z_c: device.span(roots * dim * roots),
+            h_theta: pinned.span(roots * roots * (roots - 1) / 2),
+        }))
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Roots<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        Roots {
+            tenants: self.spans.carve(scratch),
+            weights: self.weights,
+            gamma: (dev(self.gamma.0), dev(self.gamma.1)),
+            rdm: dev(self.rdm),
+            matrices: self.matrices.map(dev),
+            fock: dev(self.fock),
+            h_energy: Some(scratch.pinned(GPU0, self.h_energy)),
+            gradients: dev(self.gradients),
+            z_o: dev(self.z_o),
+            z_c: dev(self.z_c),
+            theta: scratch.pinned(GPU0, self.h_theta),
+        }
+    }
+}
+
+/// The roots' side of the dynamic weights, carved: G and the roots'
+/// Z-vectors, which [`Roots::solve`] leaves, and the tenants it takes G on.
+pub(super) struct Roots<'a> {
+    tenants: dynamic_response::Tenants<'a>,
+    weights: DynamicWeights,
+    gamma: (DeviceScratch<'a, f64>, DeviceScratch<'a, f64>),
+    rdm: DeviceScratch<'a, f64>,
+    matrices: [DeviceScratch<'a, f64>; 4],
+    fock: DeviceScratch<'a, f64>,
+    h_energy: Option<PinnedScratch<'a, f64>>,
+    gradients: DeviceScratch<'a, f64>,
+    z_o: DeviceScratch<'a, f64>,
+    z_c: DeviceScratch<'a, f64>,
+    theta: PinnedScratch<'a, f64>,
+}
+
+/// A QD state's dynamic weights as `qd::solve` takes them: the carved
+/// [`Roots`], and the point's space (core, active) and active-space
+/// integrals (E_core and the manager's `ActiveSpaceInto`).
+pub(super) type Weighted<'a, 'i> = (Roots<'a>, ((usize, usize), (f64, &'i ActiveSpaceInto<'i>)));
+
+impl Roots<'_> {
+    /// G, then every root's Z-vector: root r's g_r at its own RDMs over
+    /// `strings` from `vectors`, every root's full layout side by side
+    /// (`rdm12` at e_r, then [`fock::build`] at the CASSCF's `c` and the
+    /// core Hamiltonian `h`, both on gpu0, over `space`'s core and active
+    /// orbitals and its active-space integrals), then
+    /// [`dynamic_response::Tenants::solve`] on `relaxed` at G, which probes
+    /// H̃ first, H's diagonal over the pairs `diagonal`, each to
+    /// `tolerance`; each solve's true residual into `residuals`, in the
+    /// roots' order.
+    ///
+    /// # Errors
+    /// `rdm12`'s, [`fock::build`]'s, a copy's enqueue failure, and
+    /// [`dynamic_response::Tenants::solve`]'s: the probe's `Divergence` for
+    /// a saddle H̃, and a solve's.
+    ///
+    /// # Panics
+    /// If an earlier call failed partway, which took the energy's host end
+    /// with it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the roots and the solve"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the point's fields, as the calls take them"
+    )]
+    pub(super) fn solve(
+        &mut self,
+        (manager, (dims, basis)): (&EriManager, (&EriDims, &BasisSet)),
+        held: &mut Held<'_>,
+        ((c, h), (strings, vectors), space): (
+            (Part<'_, f64>, Part<'_, f64>),
+            ((&DeviceStringSet, &DeviceStringSet), &Part<'_, f64>),
+            ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
+        ),
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        (diagonal, tolerance): (&[f64], f64),
+        residuals: &mut [f64],
+    ) -> Status {
+        let ((n_core, a), integrals) = space;
+        let (roots, n) = (residuals.len(), dims.n_ao);
+        let count = self.gradients.len() / roots;
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, n * n),
+            active: part_mut(active, 0, n * n),
+            generalized: part_mut(generalized, 0, n * n),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let mut one_hot: Vec<f64> = (0..roots).map(|_| 0.0).collect();
+        for r in 0..roots {
+            one_hot.fill(0.0);
+            one_hot[r] = 1.0;
+            let (gamma, gamma2) = (&mut self.gamma.0, &mut self.gamma.1);
+            let on = held.gpu(GPU0);
+            rdm::rdm12(
+                on,
+                strings,
+                CiLayout::Full,
+                &one_hot,
+                vectors,
+                gamma,
+                gamma2,
+                &mut self.rdm,
+            )?;
+            let end = self.h_energy.take().expect("the energy's host end is home");
+            let (_, end) = fock::build(
+                manager,
+                (dims, basis),
+                held,
+                (h, c, n),
+                (n_core, a),
+                integrals,
+                (
+                    part(&self.gamma.0, 0, a * a),
+                    part(&self.gamma.1, 0, a.pow(4)),
+                ),
+                (&mut self.fock, end),
+                &mut matrices,
+            )?;
+            self.h_energy = Some(end);
+            let into = &mut part_mut(&mut self.gradients, r * count, count);
+            (held.gpu(GPU0).stream()).copy_device(into, &matrices.gradient)?;
+        }
+        let solved = self.tenants.solve(
+            held,
+            relaxed,
+            (&part(&self.gradients, 0, self.gradients.len()), diagonal),
+            tolerance,
+            (&mut self.z_o, &mut self.z_c),
+            &mut self.theta[..],
+        )?;
+        for (to, solved) in residuals.iter_mut().zip(&solved) {
+            *to = solved.residual;
+        }
+        Ok(())
+    }
+
+    /// The weights' term over the roots at `energies`, the CASSCF's, as
+    /// the QD Lagrangian takes it: W′ there, G and the roots' Z-vectors.
+    pub(super) fn dynamic<'d>(&'d self, energies: &'d [f64]) -> Dynamic<'d> {
+        Dynamic {
+            weights: (self.weights, energies),
+            gradients: part(&self.gradients, 0, self.gradients.len()),
+            z: (
+                part(&self.z_o, 0, self.z_o.len()),
+                part(&self.z_c, 0, self.z_c.len()),
+                &self.theta[..],
+            ),
+        }
+    }
+}
+
+/// The QD Lagrangian at W = `w` over the walk [`backwards`]:
+/// [`Tenants::qd_lagrangian`], or with `dynamic` the weights' term
+/// [`Tenants::qd_lagrangian_dynamic`], the steps' tests' control
+/// (`DYNAMIC_CORRECTIONS_OFF`) dropping q and u there; `qd::solve`'s call,
+/// its arguments as those take them.
+///
+/// # Errors
+/// The two calls'.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the Lagrangian's arguments, as it takes them"
+)]
+pub(super) fn lagrangian<'a>(
+    lagrange: &mut Tenants<'a>,
+    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
+    held: &mut Held<'_>,
+    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (strings, vectors): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+    (weights, energies, w): (&[f64], &[f64], &[f64]),
+    (pc, counts, host_info, info): (
+        bool,
+        &Counts,
+        &mut Option<PinnedScratch<'_, i32>>,
+        &mut DeviceScratch<'_, i32>,
+    ),
+    solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    adjoint: (
+        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+    ),
+    into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+    dynamic: Option<&Dynamic<'_>>,
+) -> Result<QdLagrangian<()>> {
+    // The walk, spelled at each call so that its closure takes the
+    // Lagrangian's higher-ranked signature.
+    macro_rules! walk {
+        () => {
+            |gpu, built, bars, lambda, handoff, host, scratch| {
+                backwards(
+                    pc,
+                    w,
+                    (gpu, counts, built, bars),
+                    (lambda, handoff, host, scratch),
+                    (&mut *host_info, &mut *info),
+                )
+            }
+        };
+    }
+    let roots = (strings, vectors);
+    let at_w = (weights, energies, w);
+    match dynamic {
+        Some(d) => {
+            lagrange.without_q_and_u = crate::steps::casscf::hessian::corrections_off();
+            lagrange.qd_lagrangian_dynamic(
+                manager,
+                at,
+                held,
+                point,
+                roots,
+                at_w,
+                walk!(),
+                solve,
+                adjoint,
+                into,
+                d,
+            )
+        }
+        None => lagrange.qd_lagrangian(
+            manager,
+            at,
+            held,
+            point,
+            roots,
+            at_w,
+            walk!(),
+            solve,
+            adjoint,
+            into,
+        ),
+    }
+}

@@ -377,6 +377,14 @@ pub struct Tenants<'a> {
     host: Option<PinnedScratch<'a, f64>>,
     work: PinnedScratch<'a, f64>,
     gate: Gate<'a>,
+    /// A control for the steps' tests, false when carved: true drops q
+    /// and u from [`Tenants::qd_lagrangian_dynamic`] (zero each, the
+    /// solve's `Dynamic` term kept), the fixed-weight formula's mix ρ at
+    /// the converged weights, which misses a dynamically weighted
+    /// reference (`docs/nevpt2_gradient.md`, "The bars"); that Lagrangian
+    /// is not stationary, so the gate's blocks are returned, not refused.
+    #[doc(hidden)]
+    pub without_q_and_u: bool,
 }
 
 impl Spans {
@@ -521,6 +529,7 @@ impl Spans {
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
             gate: self.gate.carve(scratch),
+            without_q_and_u: false,
         }
     }
 }
@@ -1043,7 +1052,10 @@ impl<'a> Tenants<'a> {
                 qd.weight_bars[r] + phi_r
             })
             .collect();
-        let q = transposed(&p);
+        let mut q = transposed(&p);
+        if self.without_q_and_u {
+            q.fill(0.0);
+        }
         let explicit: Vec<f64> = mix.iter().zip(&q).map(|(m, q)| m + q).collect();
 
         // 5. b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s, then b_Θ, then b_o.
@@ -1131,7 +1143,10 @@ impl<'a> Tenants<'a> {
             Some(d) => self.along_gradients(held, d, z_o)?,
             None => Vec::new(),
         };
-        let u = transposed(&a);
+        let mut u = transposed(&a);
+        if self.without_q_and_u {
+            u.fill(0.0);
+        }
         let mix: Vec<f64> = (0..n).map(|r| mix[r] + q[r] + u[r]).collect();
 
         // 7. The gate, on the summed A, at the mix's and ζ's RDMs.
@@ -1154,7 +1169,11 @@ impl<'a> Tenants<'a> {
             Source::Device(part(&self.a, 0, mm)),
             (&*z_o, &*z_c),
         )?;
-        let asymmetry = refuse(&worst)?;
+        // The control's Lagrangian is not stationary: its gate is reported.
+        let asymmetry = match self.without_q_and_u {
+            true => worst,
+            false => refuse(&worst)?,
+        };
         Ok(QdLagrangian {
             asymmetry,
             walked: qd.walked,
