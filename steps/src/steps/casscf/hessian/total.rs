@@ -115,13 +115,8 @@ fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
     if let Some((residual, products)) = out.z {
         record["z"] = json!({ "products": products, "residual": residual });
     }
-    match out.notice() {
-        Some(notice) => record["notice"] = notice.into(),
-        None => {
-            record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE);
-            record["intensities"] = out.intensities().into();
-        }
-    }
+    record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE);
+    record["intensities"] = out.intensities().into();
     if out.terms.is_some() {
         record["terms"] = out
             .terms()

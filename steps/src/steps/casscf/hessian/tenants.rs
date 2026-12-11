@@ -23,7 +23,6 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms};
 
 use super::cp::cp_layout;
-use super::field::carries;
 use super::root::{PointSpans, RootSpans};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
@@ -41,8 +40,7 @@ use crate::steps::selection::{Space, StringSpans};
 /// strings, the derivative's sigma and the active-space call's scratch;
 /// pinned, the strings' staging, the half-transform's slab, the energy's
 /// two sums, the host ends of γ, Γ and M¹, S^x of every coordinate, and
-/// a run's h^x and V^x, which h^x sums; where it runs the field's
-/// ([`FieldSpans`]).
+/// a run's h^x and V^x, which h^x sums; the field's ([`FieldSpans`]).
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -72,12 +70,12 @@ pub(super) struct Tenants {
     pub(super) h_vx: Span<f64>,
     /// A state average's root's own ([`RootSpans`]); none for one root.
     pub(super) root: Option<RootSpans>,
-    /// The field's ([`FieldSpans`]); none where it does not run.
-    pub(super) field: Option<FieldSpans>,
+    /// The field's ([`FieldSpans`]).
+    pub(super) field: FieldSpans,
 }
 
 /// The field's tenants (`docs/casscf_hessian.md`, "The dipole
-/// derivative"), wherever it runs ([`carries`]): on gpu0 the dipole
+/// derivative"): on gpu0 the dipole
 /// integrals r_c, then at a state average S, D and two products, then
 /// W^F, `3 n_ao²`; a product's `n_ao × n_mo`; h^F, then sym(F^\[F\]),
 /// `3 n_mo²`; at a state average F^\[F\] at the relaxed γ, `3 n_mo²`;
@@ -196,8 +194,7 @@ pub(super) fn layout(
     } else {
         None
     };
-    let field = carries(weights, dynamic)
-        .then(|| FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged)));
+    let field = FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged));
     Ok(Tenants {
         h_eff: device.span(a * a),
         eri: device.span(a4),

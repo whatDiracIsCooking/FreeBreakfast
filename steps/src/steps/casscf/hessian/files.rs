@@ -16,7 +16,7 @@ use super::sa_response::RESPONSE_TERMS;
 /// A λ^x = −∂_x g        E_xλ λ^y = G^x_o · λ^y_o + G^x_c · λ^y_c
 /// ```
 ///
-/// λ^x a column a coordinate on the host, of one root the field's three
+/// λ^x a column a coordinate on the host, the field's three
 /// λ^F last (`docs/casscf_hessian.md`, "The dipole derivative"), λ_o over
 /// the packed pairs, λ_c
 /// unweighted in PySCF's `gen_g_hop` coordinates (`dim` a root, root r's
@@ -36,7 +36,7 @@ pub struct CasscfHessianResponseOutput {
     pub(super) lambda_ci: HeapSlab<f64>,
     pub(super) lambda_theta: HeapSlab<f64>,
     pub(super) response: HeapSlab<f64>,
-    /// The field block at `3 x + c` where the field runs; empty where not.
+    /// The field block at `3 x + c`.
     pub(super) field: HeapSlab<f64>,
     /// A state average's field block's terms, [`FIELD_TERMS`]' order, each
     /// laid out as `field`; empty for one root.
@@ -64,8 +64,7 @@ impl CasscfHessianResponseOutput {
     /// The field's response (`docs/casscf_hessian.md`, "The dipole
     /// derivative"), element `(x, c)` at `3 x + c` in e: of one root `E_xλ
     /// λ^F = G^x_o · λ^F_o + G^x_c · λ^F_c`; of a state average's root at
-    /// fixed weights its [`Self::field_terms`] summed. Empty where the
-    /// field runs no column: with dynamic weights (#3117).
+    /// any weights its [`Self::field_terms`] summed.
     #[must_use]
     pub fn field(&self) -> &[f64] {
         &self.field
@@ -78,13 +77,14 @@ impl CasscfHessianResponseOutput {
     /// `root_hessian`, λ^x · ∇²E_I λ^F; `third`, λ^x · T(·, λ^F, z);
     /// `rotation`, the eliminated pairs' 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s)
     /// ([`fb_mcscf::root_rotation::term`]), zero when no pair holding root
-    /// I has equal weights. None for one root, or where [`Self::field`] is
-    /// empty.
+    /// I has equal weights. With dynamic weights the first four are at the
+    /// mix v and the dynamic z, `rotation` zero, and two more follow,
+    /// `dynamic_first` and `dynamic_second`, H′ and H″'s field block
+    /// (`docs/casscf_hessian.md`, "The dipole derivative", its dynamic
+    /// weights). None for one root.
     pub fn field_terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.field.len().max(1);
-        FIELD_TERMS
-            .into_iter()
-            .zip(self.field_terms.chunks_exact(len))
+        (FIELD_TERMS.into_iter().chain(DYNAMIC_TERMS)).zip(self.field_terms.chunks_exact(len))
     }
 
     /// A state average's root's response terms by name, each laid out as
@@ -143,11 +143,6 @@ impl CasscfHessianResponseOutput {
         self.columns
     }
 }
-
-/// `hessian.json`'s `notice` of a state average's root whose field runs no
-/// column yet ([`super::fields`]), which writes no dipole derivative.
-const NOTICE: &str = "a state average's root writes no dipole_derivative or intensities yet \
-                      with dynamic_weights_beta (#3117)";
 
 /// A state average's field terms by name, in the order
 /// [`CasscfHessianResponseOutput::field_terms`] holds them.
@@ -221,14 +216,10 @@ pub struct CasscfHessianOutput {
     /// The CP columns' products, all of them, largest unreduced residual
     /// and the probe's ρ.
     pub(super) cp: (usize, f64, f64),
-    /// ∂μ_c/∂x at `3 x + c` where the field runs; empty where not.
+    /// ∂μ_c/∂x at `3 x + c`.
     pub(super) dipole_derivative: HeapSlab<f64>,
-    /// The IR intensities, a value a coordinate, where the field runs;
-    /// empty where not.
+    /// The IR intensities, a value a coordinate.
     pub(super) intensities: HeapSlab<f64>,
-    /// Whether the field runs ([`super::fields`]), so the dipole
-    /// derivative is written.
-    pub(super) field: bool,
 }
 
 impl CasscfHessianOutput {
@@ -310,7 +301,8 @@ impl CasscfHessianOutput {
     /// of one root the block is E_xλ λ^F, of a state average's root at
     /// fixed weights L_xλ λ^F + λ^xᵀ L_λF + λ^xᵀ L_λλ λ^F and each equal
     /// pair's 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s), at the Lagrangian's relaxed
-    /// D. Empty with dynamic weights (#3117).
+    /// D; with dynamic weights those at the mix v and the dynamic z, with
+    /// the W′ and W″ corrections' field block.
     #[must_use]
     pub fn dipole_derivative(&self) -> &[f64] {
         &self.dipole_derivative
@@ -319,18 +311,10 @@ impl CasscfHessianOutput {
     /// The internal modes' IR intensities (`docs/hessian.md`,
     /// "Intensities"), km/mol, in [`Self::frequencies`]' order: the
     /// harmonic analysis's projection of [`Self::dipole_derivative`] on
-    /// the normal modes. Empty where the dipole derivative is.
+    /// the normal modes.
     #[must_use]
     pub fn intensities(&self) -> &[f64] {
-        &self.intensities[..self.modes.min(self.intensities.len())]
-    }
-
-    /// `hessian.json`'s `notice` where the field runs no column and
-    /// [`Self::dipole_derivative`] is empty, naming the issues that add
-    /// it; none where it is written.
-    #[must_use]
-    pub fn notice(&self) -> Option<&'static str> {
-        (!self.field).then_some(NOTICE)
+        &self.intensities[..self.modes]
     }
 
     /// The root's energy, hartree, and the CASSCF's ‖g‖, to which the

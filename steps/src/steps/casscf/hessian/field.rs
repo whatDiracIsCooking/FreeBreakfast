@@ -1,12 +1,14 @@
 //! `casscf_df_hessian`'s field (`docs/casscf_hessian.md`, "The dipole
-//! derivative"), of one root and of a state average's root at fixed
-//! weights ([`fields`]): h^F = Cᵀ r_c C, the integrals
+//! derivative"), of one root and of a state average's root at any
+//! weights ([`stack_columns`]): h^F = Cᵀ r_c C, the integrals
 //! [`derivative::Tenants::field`] takes into the stacks' last three
 //! columns ([`Field::stacks`]), and the field's connection −Σ W^F S^x, of
 //! one root at the field call's F^\[F\] and at a state average at h^F γ,
 //! γ = Cᵀ S D S C the Lagrangian's relaxed density in the MO basis
 //! ([`Field::relaxed`]), in a module of their own beside the step's body,
 //! which would pass its length's cap with them.
+
+use std::ops::Range;
 
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
@@ -17,14 +19,12 @@ use fb_core_gpu::flow::{Held, unpack_lower_in_place};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::s_overlap::overlap_into;
 use fb_mcscf::derivative::{self, Point};
-use fb_mcscf::solve::resolved;
 
 use super::CasscfDfHessianOutput;
 use super::field_products::{Device, connection, integrals};
 use super::tenants::FieldSpans;
 use super::walk::{Targets, Which};
-use crate::bus::{Config, Shared};
-use crate::steps::casscf::CasscfStep;
+use crate::bus::Shared;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{GPU0, OP_N, OP_T};
 
@@ -90,10 +90,13 @@ impl Field<'_> {
     /// `targets`, a field call a run of `runs` (one root's
     /// [`Which::Single`]; a state average's [`Which::Average`] at its
     /// weights, for the CP right-hand sides, and [`Which::Root`] one-hot
-    /// on root I, F^\[F\] and the root's own stacks): h^F
+    /// on root I, F^\[F\] and the root's own stacks; with dynamic weights
+    /// [`Which::OneHot`] on every root): h^F
     /// ([`integrals`]) at the orbitals `c`, `n_ao × n_mo`, then
     /// [`derivative::Tenants::field`] at each run's point on `run`'s
-    /// tenants and `sigma` over `sets`; of one root then [`connection`] at
+    /// tenants and `sigma` over `sets`, with dynamic weights each root's
+    /// one-hot run ([`Which::OneHot`]) handed to `fold` with its columns as
+    /// it ends, as the coordinates' runs are; of one root then [`connection`] at
     /// the field call's F^\[F\] against every coordinate's S^x of `s_x`,
     /// into the step's `Output`. Its scope `field`.
     ///
@@ -105,6 +108,10 @@ impl Field<'_> {
     #[allow(
         clippy::type_complexity,
         reason = "the walk's tenants, the sigma, the strings and the runs"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the walk's targets and tenants, S^x, the orbitals and the fold"
     )]
     pub(super) fn stacks(
         &mut self,
@@ -119,6 +126,7 @@ impl Field<'_> {
         ),
         s_x: &[f64],
         (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
+        fold: impl Fn(&mut CasscfDfHessianOutput, usize, &Range<usize>),
     ) -> Status {
         let _field = scope!(info, "field");
         let (m2, n3) = (m * m, 3 * shared.dims.n_atom);
@@ -132,6 +140,9 @@ impl Field<'_> {
                 point,
                 &mut targets.stacks(*which, &columns, (m2, point.weights.len().pow(2))),
             )?;
+            if let Which::OneHot(s) = which {
+                fold(targets.out(), *s, &columns);
+            }
         }
         if !matches!(runs, [(Which::Single, _)]) {
             return Ok(());
@@ -305,34 +316,11 @@ impl Field<'_> {
     }
 }
 
-/// The field components whose CP columns the CASSCF Hessian of
-/// `config`'s `[casscf]` carries (`docs/casscf_hessian.md`, "The dipole
-/// derivative"): the dipole's three, last in every stack, of one root and
-/// of a state average's root at any fixed weights, its pairs of equal
-/// weights among them; none with `dynamic_weights_beta` (#3117), whose
-/// dipole derivative is not yet written, nor where setup refuses the
-/// weights first.
-pub(crate) fn fields(config: &Config) -> usize {
-    let casscf = config.options::<CasscfStep>();
-    let r = casscf.nroots;
-    if r == 1 {
-        return DIPOLE;
-    }
-    let dynamic = casscf.dynamic_weights_beta.is_some();
-    match resolved(&casscf.weights, r, None) {
-        Ok(weights) if carries(&weights, dynamic) => DIPOLE,
-        _ => 0,
-    }
-}
-
-/// Whether the field's columns run at the average's `weights`, with
-/// `dynamic` weights or not ([`fields`]): one root, or fixed weights.
-pub(super) fn carries(weights: &[f64], dynamic: bool) -> bool {
-    weights.len() == 1 || !dynamic
-}
-
-/// The columns of a stack of `n_atom` atoms under `config`: a coordinate
-/// each, then [`fields`]' components.
-pub(crate) fn stack_columns(config: &Config, n_atom: usize) -> usize {
-    3 * n_atom + fields(config)
+/// The columns of a stack of `n_atom` atoms: a coordinate each, then the
+/// dipole's three field components, last in every stack, which the CASSCF
+/// Hessian of any `[casscf]` carries (`docs/casscf_hessian.md`, "The
+/// dipole derivative"): one root, a state average's root at any fixed
+/// weights, and with `dynamic_weights_beta`.
+pub(crate) fn stack_columns(n_atom: usize) -> usize {
+    3 * n_atom + DIPOLE
 }

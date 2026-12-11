@@ -22,7 +22,7 @@ use super::dynamic;
 use super::root::matrices as matrices_of;
 use super::tenants::{core_first, first_derivatives, layout, layout_weights};
 use super::walk::{Targets, Which};
-use super::{CasscfDfHessianOutput, field, stack_columns};
+use super::{CasscfDfHessianOutput, stack_columns};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
@@ -255,7 +255,7 @@ pub(super) fn compute(
     };
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let mut run = t.derivative.carve(scratch);
-    let mut targets = Targets::new(out, run_scratch, stack_columns(&shared.config, n_atom));
+    let mut targets = Targets::new(out, run_scratch, stack_columns(n_atom));
     for first in (0..n_atom).step_by(most) {
         let atoms = first..(first + most).min(n_atom);
         let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -279,20 +279,18 @@ pub(super) fn compute(
                 at,
                 &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
             )?;
-            if let (Which::OneHot(s), Some((v, z))) = (which, folds) {
-                let out = targets.out();
-                let slot = if out.walked { 0 } else { *s };
-                dynamic::fold(out, (*s, slot), &(x0..x1), (weights, v), z);
+            if let Which::OneHot(s) = which {
+                dynamic::fold_run(targets.out(), *s, &(x0..x1), weights, folds);
             }
         }
     }
     drop(walk);
-    // The field's columns and of one root its connection (`field`'s).
-    let mut field = t.field.map(|spans| spans.carve(scratch));
-    if let Some(field) = &mut field {
-        let on = (&mut run, &mut sigma, sets, &runs[..]);
-        field.stacks(shared, held, &mut targets, on, &h_sx, (&c, n, m))?;
-    }
+    // The field's columns and of one root its connection (`field`'s),
+    // with dynamic weights each root's folded as its run ends.
+    let mut field = t.field.carve(scratch);
+    let fold = |out: &mut _, s, x: &_| dynamic::fold_run(out, s, x, weights, folds);
+    let on = (&mut run, &mut sigma, sets, &runs[..]);
+    field.stacks(shared, held, &mut targets, on, &h_sx, (&c, n, m), fold)?;
     if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
         dynamic::combine(out, shared, (r, casscf.energies()), g)?;
@@ -395,6 +393,5 @@ pub(super) fn compute(
         ),
     )?;
     // A state average's field connection, at the passes' relaxed D.
-    let relaxed = |mut f: field::Field<'_>| f.relaxed(shared, held, out, &h_sx, (&c, n, m));
-    field.map_or(Ok(()), relaxed)
+    field.relaxed(shared, held, out, &h_sx, (&c, n, m))
 }

@@ -73,7 +73,7 @@ pub(super) struct Sa<'a> {
     pub(super) h_coupling: PinnedScratch<'a, f64>,
     pub(super) h_theta: PinnedScratch<'a, f64>,
     pub(super) h_term: PinnedScratch<'a, f64>,
-    field: Option<Field<'a>>,
+    field: Field<'a>,
     h_lxf: PinnedScratch<'a, f64>,
     pub(super) h_squares: Option<PinnedScratch<'a, f64>>,
 }
@@ -110,7 +110,7 @@ impl SaSpans {
             h_coupling: pin(self.h_coupling),
             h_theta: pin(self.h_theta),
             h_term: pin(self.h_term),
-            field: self.field.map(|spans| spans.carve(scratch)),
+            field: self.field.carve(scratch),
             h_lxf: pin(self.h_lxf),
             h_squares: Some(pin(self.h_squares)),
         }
@@ -205,15 +205,15 @@ impl Sa<'_> {
 
     /// The operator's two terms (the module doc's) into `lxl` and `third`
     /// (`(x, y)` at `x n_x + y` each, x over the `3 n_atom` coordinates and
-    /// y over Λ's `n_x` columns, of the field's three last where it runs),
-    /// and where it runs λ^xᵀ L_λF into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ from
+    /// y over Λ's `n_x` columns, the field's three last), and λ^xᵀ L_λF
+    /// into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ from
     /// `hessian_shell`'s store (built here past its host cap), z from
     /// `response` in the operator's layout, [`ThirdDerivative::new`] there
     /// at the `point`'s C, h, sets and roots at `weights`, Λᵀ T(·, Λ, z) by
     /// [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ by
     /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
-    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; where
-    /// the field runs, h^F at C on gpu0 and [`sa_terms::Tenants::lxf`] over
+    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
+    /// h^F at C on gpu0 and [`sa_terms::Tenants::lxf`] over
     /// the same operator with `rhs`' field columns, then λ^x · L_λF.
     ///
     /// # Errors
@@ -365,11 +365,11 @@ impl Sa<'_> {
                 lxl[x * nx + y] = lambda.dot(y, &self.h_lxl[x * size..(x + 1) * size]);
             }
         }
-        let (Some(field), Some(rhs)) = (&mut self.field, field_rhs) else {
+        let Some(rhs) = field_rhs else {
             return Ok(());
         };
         let (n, m) = (shared.dims.n_ao, shared.dims.n_ao);
-        let h_f = field.integrals(shared, held, (&c, n, m))?;
+        let h_f = self.field.integrals(shared, held, (&c, n, m))?;
         let into = &mut self.h_lxf[..DIPOLE * size];
         self.terms.lxf(held, &mut op, h_f, Some(&rhs), into)?;
         for (at, e) in lxf.iter_mut().enumerate() {

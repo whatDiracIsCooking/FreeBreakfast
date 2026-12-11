@@ -10,7 +10,9 @@
 //! the walk taking the roots one at a time ([`walks`]). After the walk the
 //! orbital rows gain [`right_hand_side`]'s Σ_rs W′_rs E_s^(x) g_r at the
 //! converged energies, E_s^(x) H̃^x's diagonal, which no weight moves, plus
-//! V_nn^x. In a module of its own beside the step, which would pass its
+//! V_nn^x; the field's columns, last in each stack, are folded and gain
+//! theirs the same way, E_s^(F) H̃^F's diagonal (`docs/casscf_hessian.md`,
+//! "The dipole derivative"). In a module of its own beside the step, which would pass its
 //! length's cap with it.
 
 use std::ops::Range;
@@ -149,10 +151,28 @@ pub(super) fn fold(
     }
 }
 
-/// E_s^(x) + V_nn^x, after every root's run and [`fold`], and the
-/// average's orbital rows' W′ term Σ_rs W′_rs E_s^(x) g_r at the roots'
-/// `energies`, from every root's orbital gradient `g` (`count` a root),
-/// into `out`.
+/// [`fold`] of root `s`'s run over the columns `x` into `out`, at its
+/// slot (0 where the walk takes the roots one at a time), where `folds`
+/// holds the mix v and `casscf_response`'s roots' z; nothing at fixed
+/// weights, where it holds none.
+pub(super) fn fold_run(
+    out: &mut CasscfDfHessianOutput,
+    s: usize,
+    x: &Range<usize>,
+    weights: &[f64],
+    folds: Option<(&[f64], [&[f64]; 3])>,
+) {
+    if let Some((v, z)) = folds {
+        let slot = if out.walked { 0 } else { s };
+        fold(out, (s, slot), x, (weights, v), z);
+    }
+}
+
+/// E_s^(x) + V_nn^x, and past the coordinates the field's E_s^(F), after
+/// every root's run and [`fold`], and the average's orbital rows' W′ term
+/// Σ_rs W′_rs E_s^(x) g_r at the roots' `energies` over every column, the
+/// field's Σ_rs W′_rs E_s^(F) g_r among them, from every root's orbital
+/// gradient `g` (`count` a root), into `out`.
 ///
 /// # Errors
 /// The weights' read.
@@ -165,10 +185,13 @@ pub(super) fn combine(
     let Some(dw) = shared.options::<CasscfStep>().dynamic_weights()? else {
         return Ok(());
     };
-    let n3 = 3 * shared.dims.n_atom;
-    let count = out.rhs_orbital.len() / n3;
+    // The coordinates' columns, then the field's, whose nuclei see no
+    // field.
+    let nx = out.energy_x.len() / r;
+    let count = out.rhs_orbital.len() / nx;
     let vnn = nuclear_repulsion_gradient(&shared.molecule);
-    for (x, vnn) in vnn.iter().enumerate() {
+    for x in 0..nx {
+        let vnn = vnn.get(x).copied().unwrap_or(0.0);
         for s in 0..r {
             out.energy_x[s + r * x] = out.hamiltonian[x * r * r + s + r * s] + vnn;
         }
@@ -179,7 +202,7 @@ pub(super) fn combine(
         return Ok(());
     }
     let coefficients = right_hand_side(dw, energies, &out.energy_x);
-    for x in 0..n3 {
+    for x in 0..nx {
         let rows = &mut out.rhs_orbital[x * count..(x + 1) * count];
         for (s, g_s) in g.chunks_exact(count).enumerate() {
             let c = coefficients[s + r * x];

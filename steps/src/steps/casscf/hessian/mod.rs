@@ -23,8 +23,8 @@
 //! `casscf_rhs_orbital.npy`, the packed pairs × `n_x`;
 //! `casscf_rhs_ci.npy`, `dim × nroots × n_x`; and
 //! `casscf_hamiltonian_derivative.npy`, H̃^x, `nroots × nroots × n_x`,
-//! `n_x` the stacks' columns (`stack_columns`), of one root `3 n_atom + 3`, the
-//! field's three last; of one root `casscf_field_connection.npy`, the
+//! `n_x` the stacks' columns (`stack_columns`), `3 n_atom + 3`, the
+//! field's three last; `casscf_field_connection.npy`, the
 //! field's connection, `3 n_atom × 3` in C order;
 //! and of a state average `casscf_rhs_theta.npy`, the rotating pairs × `3
 //! n_atom`, and the root's own `casscf_root_rhs_orbital.npy`,
@@ -34,8 +34,8 @@
 //! `casscf_roots_rhs_ci.npy` and `casscf_roots_rhs_theta.npy`, as the
 //! root's with a root the last axis, where the step held them all (not
 //! walked a root at a time), `casscf_energy_derivative.npy`, E_s^(x) +
-//! V_nn^x, and `casscf_roots_z_rhs.npy`, z·G_s^x, `nroots × 3 n_atom`
-//! each; each Fortran. The store and its
+//! V_nn^x (the field's E_s^(F) past it), and `casscf_roots_z_rhs.npy`,
+//! z·G_s^x, `nroots × n_x` each; each Fortran. The store and its
 //! partner are in no file.
 
 mod body;
@@ -58,7 +58,7 @@ mod total;
 mod walk;
 mod woodbury;
 
-pub(crate) use field::{fields, stack_columns};
+pub(crate) use field::stack_columns;
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
@@ -201,8 +201,8 @@ pub(crate) const TERMS: [&str; 7] = [
 /// W′ term, every root's E_s^(x) and z·G_s^x are kept ([`Self::energy_x`],
 /// [`Self::z_g_x`]), and every root's one-hot stacks where the host cap
 /// holds them all ([`Self::roots`]); past it the walk takes the roots one
-/// at a time through one root's stacks ([`Self::walked`]). Of one root
-/// the field's connection beside them ([`Self::field_connection`]). The gradient's store and its partner,
+/// at a time through one root's stacks ([`Self::walked`]). The field's
+/// connection beside them ([`Self::field_connection`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
 /// a state average's are the explicit pass's own scratch.
 pub struct CasscfDfHessianOutput {
@@ -232,7 +232,7 @@ pub struct CasscfDfHessianOutput {
     /// With dynamic weights E_s^(x) + V_nn^x at `s + nroots x`; empty
     /// otherwise.
     pub(super) energy_x: HeapSlab<f64>,
-    /// Of one root −Σ W^F S^x at `3 x + c`; empty past one root.
+    /// −Σ W^F S^x at `3 x + c`.
     pub(super) field_connection: HeapSlab<f64>,
     pub(super) store: HeapSlab<f64>,
     pub(super) partner: HeapSlab<f64>,
@@ -342,7 +342,8 @@ impl CasscfDfHessianOutput {
         self.walked
     }
 
-    /// With dynamic weights z·G_s^x at `s + nroots x`, the mix's z
+    /// With dynamic weights z·G_s^x at `s + nroots x`, x over the stacks'
+    /// columns (the field's three last), the mix's z
     /// (`casscf_response`'s) against root s's one-hot right-hand sides,
     /// what `casscf_hessian_response`'s corrections read in place of the
     /// stacks; empty at fixed weights.
@@ -353,16 +354,18 @@ impl CasscfDfHessianOutput {
 
     /// With dynamic weights each root's energy derivative at fixed
     /// parameters, E_s^(x) + V_nn^x at `s + nroots x`, H̃^x's diagonal and
-    /// the nuclei's; empty at fixed weights.
+    /// the nuclei's, then the field's E_s^(F), H̃^F's diagonal (the nuclei
+    /// see no field); empty at fixed weights.
     #[must_use]
     pub fn energy_x(&self) -> &[f64] {
         &self.energy_x
     }
 
-    /// Of one root the field's connection, `−Σ_μν W^F_μν S^x_μν` with
+    /// The field's connection, `−Σ_μν W^F_μν S^x_μν` with
     /// `W^F = C sym(F^[F]) Cᵀ`, F^\[F\] the field's stack, element `(x, c)`
     /// at `3 x + c` in e (`docs/casscf_hessian.md`, "The dipole
-    /// derivative": 2 Σ F^\[F\] τ^x at τ^x = −½ S^x); empty past one root.
+    /// derivative": 2 Σ F^\[F\] τ^x at τ^x = −½ S^x), of a state average's
+    /// root at the Lagrangian's relaxed F^\[F\].
     #[must_use]
     pub fn field_connection(&self) -> &[f64] {
         &self.field_connection

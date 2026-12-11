@@ -2,9 +2,8 @@
 //! gpu0's eigensolve: the host's one-electron, overlap, metric and
 //! nuclear terms at `casscf_df_hessian`'s D, W and W_PQ, the sum with its
 //! device pieces and `casscf_hessian_response`'s response, its asymmetry
-//! and symmetrized form, its sum rule, where the field runs the dipole
-//! derivative, and the harmonic analysis with, where it runs, the IR
-//! intensities.
+//! and symmetrized form, its sum rule, the dipole derivative, and the
+//! harmonic analysis with the IR intensities.
 //!
 //! **Its files** (the parent module's "Its files"), on by default where
 //! planned: `hessian.npy`, the symmetrized total, symmetric, so its
@@ -14,14 +13,12 @@
 //! `root`, `weights` (with dynamic weights the converged ones), of a
 //! state average `z` (`casscf_response`'s `products`, all of them, and
 //! largest true `residual`) and with dynamic weights
-//! `dynamic_weights_beta` and `mix` (v), and of one root and of a state
-//! average's root at fixed weights `dipole_derivative` (`3 n_atom` rows
-//! of three, e), a load reads, refusing another root, count of roots, β
-//! or count of rows (with dynamic weights none yet, its `notice` naming
-//! the issue that adds it), and
+//! `dynamic_weights_beta` and `mix` (v), and
+//! `dipole_derivative` (`3 n_atom` rows of three, e), a load reads,
+//! refusing another root, count of roots, β or count of rows, and
 //! whose `cp` (the CP columns' `products`, all of them, largest unreduced
-//! `residual` and the probe's `rho`), `frequencies`, `intensities` (where
-//! `dipole_derivative` is written, each internal mode's in km/mol) and
+//! `residual` and the probe's `rho`), `frequencies`, `intensities` (each
+//! internal mode's in km/mol) and
 //! `terms` are a report's: a loaded step runs the harmonic analysis again
 //! on the total it read, the intensities from the `dipole_derivative` it
 //! read. A load beside `[hessian] terms` is refused at setup.
@@ -38,7 +35,6 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use super::df::CasscfDfHessianStep;
-use super::fields;
 pub use super::files::CasscfHessianOutput;
 use super::files::{DW_TERMS, SA_TERMS, TERMS};
 use super::response::CasscfHessianResponseStep;
@@ -70,9 +66,8 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// `x 3 n_atom + y`, `x = 3 A + k`, in hartree/bohr². The step sums them, takes the
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
-/// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does. Of
-/// one root and of a state average's root at fixed weights it forms the
-/// dipole derivative
+/// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does. It
+/// forms the dipole derivative
 /// ([`CasscfHessianOutput::dipole_derivative`]), which a load reads, and
 /// hands it to the analysis for the IR intensities
 /// ([`CasscfHessianOutput::intensities`]). No
@@ -102,7 +97,7 @@ impl Step<MainBus> for CasscfHessianStep {
 
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
     /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
-    /// weights, where the field runs the dipole derivative and the
+    /// weights, the dipole derivative and the
     /// intensities and, under `[hessian] terms`, the parts (three of one
     /// root, five of a state average's) on the heap.
     ///
@@ -127,9 +122,6 @@ impl Step<MainBus> for CasscfHessianStep {
             (true, false) => &SA_TERMS,
             (true, true) => &DW_TERMS,
         };
-        // One where the field runs, so the dipole derivative and the
-        // intensities are formed; none where not.
-        let field = usize::from(fields(&shared.config) > 0);
         let lwork = shared.syevd_lwork(budget, x)?;
         let (device, pinned, _) = harmonic_layout(&shared.dims, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
@@ -152,9 +144,8 @@ impl Step<MainBus> for CasscfHessianStep {
             energy: f64::NAN,
             gradient_norm: f64::NAN,
             cp: (0, f64::NAN, f64::NAN),
-            dipole_derivative: budget.heap(field * DIPOLE * x),
-            intensities: budget.heap(field * x),
-            field: field > 0,
+            dipole_derivative: budget.heap(DIPOLE * x),
+            intensities: budget.heap(x),
         })
     }
 
@@ -233,8 +224,7 @@ fn analyse(
         (&shared.molecule.masses(), &shared.molecule.positions()),
         &out.total,
         &mut out.frequencies,
-        out.field
-            .then_some((&out.dipole_derivative[..], &mut out.intensities[..])),
+        Some((&out.dipole_derivative[..], &mut out.intensities[..])),
         None,
     )?;
     (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
@@ -335,16 +325,12 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     Ok(())
 }
 
-/// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]),
-/// wherever the field runs ([`super::fields`]): the dipole integrals'
-/// derivative at `casscf_df_hessian`'s D^AO on the host pool (at a state
-/// average the Lagrangian's relaxed D, so with z's part in), its field
-/// connection, `casscf_hessian_response`'s field block and the nuclei's
-/// charges; nothing where the field runs no column.
+/// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
+/// the dipole integrals' derivative at `casscf_df_hessian`'s D^AO on the
+/// host pool (at a state average the Lagrangian's relaxed D, so with z's
+/// part in, with dynamic weights the mix v's), its field connection,
+/// `casscf_hessian_response`'s field block and the nuclei's charges.
 fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
-    if out.dipole_derivative.is_empty() {
-        return;
-    }
     let shared = view.shared();
     let (df, response) = (
         view.read(CasscfDfHessianStep),

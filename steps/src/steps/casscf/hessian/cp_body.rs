@@ -20,7 +20,7 @@ use fb_mcscf::zvector::{Lambda, response_tolerance_for};
 
 use super::cp::{cp_layout, one_root};
 use super::df::CasscfDfHessianStep;
-use super::files::CasscfHessianResponseOutput;
+use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::response::CasscfHessianResponseStep;
 use super::sa_field::{Columns, rotation_field, split};
 use super::sa_response::RESPONSE_TERMS;
@@ -74,9 +74,8 @@ pub(super) fn compute(
     let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
     let vectors = part(casscf.vectors(), 0, dim * r);
     let tolerance = shared.options::<CasscfStep>().response_tolerance;
-    // The stacks' columns, of one root the field's three past the 3 n_atom.
+    // The stacks' columns, the field's three past the 3 n_atom.
     let (n3, nx) = (3 * dims.n_atom, out.products.len());
-
     let point = scope!(info, "hessian");
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
     let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
@@ -128,8 +127,8 @@ pub(super) fn compute(
     let mut store = scratch.device(GPU0, t.store);
     let mut responding = t.response.carve(scratch);
     let mut sa = t.root.take().map(|spans| spans.carve(scratch));
-    // Where the field runs, the terms over every column of Λ (`sa_field`).
-    let mut squares = (sa.as_mut().and_then(|sa| sa.h_squares.take())).filter(|_| nx > n3);
+    // The terms over every column of Λ, the field's last (`sa_field`).
+    let mut squares = sa.as_mut().and_then(|sa| sa.h_squares.take());
     let mut block = t.block.carve(scratch);
     let z = view.read_optional(CasscfResponseStep);
     // With dynamic weights the roots' g_r and z_r up for Woodbury's term.
@@ -374,19 +373,20 @@ pub(super) fn compute(
         },
     )?;
     rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
+    // With dynamic weights H′ and H″ (`mix`'s), the field's before its block
+    // sums its terms; none in the control with the corrections off.
+    if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
+        if super::corrections_off() {
+            out.terms[RESPONSE_TERMS.len() * x2..].fill(0.0);
+            out.field_terms[FIELD_TERMS.len() * f2..].fill(0.0);
+        } else {
+            mix.corrections((beta, casscf.energies()), &z, &stacks, out);
+        }
+    }
     if let Some(squares) = &squares {
         let at = (casscf.energies(), root, stacks.hamiltonian());
         rotation_field(sa, held, (strings, &point), at, out)?;
         split(out, squares, (n3, nx));
-    }
-    // With dynamic weights H′ and H″ (the `mix` module's).
-    // None in the control with the corrections off: their terms zero.
-    if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
-        if super::corrections_off() {
-            out.terms[RESPONSE_TERMS.len() * x2..].fill(0.0);
-        } else {
-            mix.corrections((beta, casscf.energies()), &z, &stacks, out);
-        }
     }
     // The response: L_xλ Λ, its transpose, and every other term.
     for (at, e) in out.response.iter_mut().enumerate() {

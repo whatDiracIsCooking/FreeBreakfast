@@ -103,6 +103,12 @@ const DIRECTIONAL_BAR: f64 = 1e-7;
 const ASYMMETRY_BAR: f64 = 1e-8;
 /// The sum rule, hartree/bohr².
 const SUM_RULE_BAR: f64 = 1e-7;
+/// The dipole derivative against the field's reference past twice each
+/// element's error estimate, e (`docs/casscf_hessian.md`, "The bars").
+const DIPOLE_BAR: f64 = 1e-7;
+/// The dipole derivative's sum over the atoms per axis, less the charge
+/// times the identity, e.
+const DIPOLE_SUM_BAR: f64 = 1e-7;
 /// The walked Hessian against the all-resident one, of its largest
 /// element: the two runs differ in the order of no sum the step forms,
 /// and the CASSCF, the Z-vector and the CP solve re-run to their
@@ -245,10 +251,12 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         response.theta().to_vec(),
     );
     let out = plan.output(CasscfDfHessianStep);
+    // The coordinates' columns, then the field's three.
     let n3 = 3 * plan.bus().shared().dims.n_atom;
+    let nx = n3 + 3;
     let nr = casscf.weights().len();
     let (orbital, ci, rotations) = (out.rhs_orbital(), out.rhs_ci(), out.rhs_theta());
-    let (count, block, pairs) = (orbital.len() / n3, ci.len() / n3, rotations.len() / n3);
+    let (count, block, pairs) = (orbital.len() / nx, ci.len() / nx, rotations.len() / nx);
     assert_eq!(
         (count, block, pairs),
         (z_o.len(), z_c.len(), theta.len()),
@@ -279,6 +287,16 @@ fn root_matches_the_reference(beta: f64, root: usize) {
     }
     hessian_along_the_directions(plan, &case, (beta, root));
     let hessian = plan.output(CasscfHessianStep);
+    let miss = dipole_misses(beta, root, hessian.dipole_derivative());
+    assert!(
+        miss <= 1.0,
+        "beta {beta} root {root}: dμ/dx off by {miss:.2} bars"
+    );
+    assert_eq!(
+        hessian.intensities().len(),
+        hessian.frequencies().len(),
+        "an intensity a frequency"
+    );
     let (dw_beta, mix) = hessian.dynamic().expect("a dynamically weighted record");
     assert_eq!(
         (dw_beta, mix),
@@ -447,7 +465,11 @@ fn each_root_through_lambda(plan: &Plan<MainBus>, case: &serde_json::Value, beta
         .collect();
     let w_prime = DynamicWeights::new(beta).unwrap().jacobian(energies);
     let g_lambda = cp.g_lambda();
-    assert_eq!(g_lambda.len(), nr * n3, "g_s·λ^x a root and coordinate");
+    assert_eq!(
+        g_lambda.len(),
+        nr * (n3 + 3),
+        "g_s·λ^x a root and column, the field's three past the coordinates"
+    );
     let (mut miss, mut control) = (0.0_f64, 0.0_f64);
     for x in 0..n3 {
         let b = &g_lambda[x * nr..(x + 1) * nr];
@@ -507,8 +529,9 @@ impl Drop for CorrectionsOff {
 
 /// At `beta`, root `root`'s run with the corrections off (the module
 /// doc's control): its H_I·d's largest miss of the reference over the
-/// file's directions, in units of each direction's bar.
-fn control_misses(beta: f64, root: usize) -> f64 {
+/// file's directions, in units of each direction's bar, and its dipole
+/// derivative's of the field's reference, in units of each element's.
+fn control_misses(beta: f64, root: usize) -> (f64, f64) {
     let (_, case) = case_of("dw_casscf_hessian.json", beta);
     let output = common::fresh_output(&format!("casscf_dw_hessian_control_{beta}_{root}"));
     let _card = common::hold_the_card();
@@ -536,6 +559,61 @@ fn control_misses(beta: f64, root: usize) -> f64 {
         );
         worst = worst.max(off / bar);
     }
+    let dipole = dipole_misses(beta, root, hessian.dipole_derivative());
+    println!("beta {beta} root {root}: with the corrections off dμ/dx off {dipole:.1} bars");
+    (worst, dipole)
+}
+
+/// The dipole derivative's references at each β, `casscf_dipole_derivative.json`'s.
+fn dipole_case(beta: f64) -> serde_json::Value {
+    let file: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data().join("casscf_dipole_derivative.json")).unwrap(),
+    )
+    .unwrap();
+    let name = format!("h2co_skew_ccpvdz_dw2_beta{beta}");
+    (file["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name.as_str())
+        .unwrap_or_else(|| panic!("{name} in casscf_dipole_derivative.json"))
+        .clone()
+}
+
+/// Root `root`'s dipole derivative `got`, `3 n_atom × 3`, against the
+/// dynamically weighted finite-field reference at `beta`: its largest
+/// miss in units of each element's bar, twice its recorded error estimate
+/// plus [`DIPOLE_BAR`]; and, asserted, its sum over the atoms per axis,
+/// the molecule neutral, under [`DIPOLE_SUM_BAR`].
+fn dipole_misses(beta: f64, root: usize, got: &[f64]) -> f64 {
+    let case = dipole_case(beta);
+    let want = &case["roots"][root];
+    assert_eq!(want["root"], root, "the case's roots in order");
+    let flat = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+            .collect()
+    };
+    let (reference, estimate) = (
+        flat(&want["dipole_derivative"]),
+        flat(&want["error_estimate"]),
+    );
+    assert_eq!(got.len(), reference.len(), "3 n_atom rows of three");
+    let (mut worst, mut off) = (0.0_f64, 0.0_f64);
+    for ((g, w), e) in got.iter().zip(&reference).zip(&estimate) {
+        worst = worst.max((g - w).abs() / (2.0 * e + DIPOLE_BAR));
+        off = off.max((g - w).abs());
+    }
+    let atoms = got.len() / 9;
+    let sum = (0..9)
+        .map(|kc| (0..atoms).map(|a| got[9 * a + kc]).sum::<f64>().abs())
+        .fold(0.0_f64, f64::max);
+    println!(
+        "beta {beta} root {root}: dμ/dx off by {off:.3e} at most, {worst:.2} bars, max |dμ| \
+         {:.4e}; sum over atoms {sum:.2e} e",
+        common::max_abs(&reference)
+    );
+    assert!(
+        sum < DIPOLE_SUM_BAR,
+        "beta {beta} root {root}: the sum over atoms {sum:e}"
+    );
     worst
 }
 
@@ -550,11 +628,16 @@ fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {
     }
     root_matches_the_reference(10.0, 0);
     root_matches_the_reference(10.0, 1);
-    let worst = control_misses(10.0, 0).max(control_misses(10.0, 1));
+    let (zero, one) = (control_misses(10.0, 0), control_misses(10.0, 1));
+    let (worst, dipole) = (zero.0.max(one.0), zero.1.max(one.1));
     assert!(
         worst > 10.0,
         "beta 10: the control with the corrections off meets the reference within \
          {worst:.1} bars"
+    );
+    assert!(
+        dipole > 10.0,
+        "beta 10: the control's dipole derivative meets the reference within {dipole:.1} bars"
     );
 }
 
@@ -599,10 +682,10 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
     let run = run_at("casscf_dw_hessian_resident");
     let out = run.plan.output(CasscfDfHessianStep);
     assert!(!out.walked(), "every root's stacks are resident uncapped");
-    let (nr, n3) = (out.one_hot().len(), 3 * run.plan.bus().shared().dims.n_atom);
+    let nr = out.one_hot().len();
     let stack: usize = out.roots().iter().map(|s| s.len()).sum::<usize>() / nr;
-    // One root's stacks with E_s^(x) and z·G_s^x, every root's.
-    let one = (stack + 2 * nr * n3) * size_of::<f64>();
+    // One root's stacks with E_s^(x) and z·G_s^x, every root's and column's.
+    let one = (stack + out.energy_x().len() + out.z_g_x().len()) * size_of::<f64>();
     let (resident, z_g_x) = (
         run.plan.output(CasscfHessianStep).total().to_vec(),
         out.z_g_x().to_vec(),

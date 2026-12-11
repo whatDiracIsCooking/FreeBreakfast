@@ -38,7 +38,7 @@ pub(super) struct Targets<'s> {
     /// The average's F^\[x\] and the other runs' H̃^x of a run, a state
     /// average's; empty for one root.
     scratch: (&'s mut [f64], &'s mut [f64]),
-    /// The stacks' columns, `3 n_atom` and of one root the field's three.
+    /// The stacks' columns, `3 n_atom` and the field's three.
     n3: usize,
 }
 
