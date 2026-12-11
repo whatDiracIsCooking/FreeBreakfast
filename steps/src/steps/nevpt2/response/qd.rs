@@ -42,7 +42,7 @@ pub(super) type Coupling<'s, 'i> = (
 );
 
 /// QD state `k`'s Lagrangian into `out`; of a QD coupling, `nac::solve`'s
-/// three Z-vectors in its place (`docs/nevpt2_gradient.md`,
+/// three Z-vectors in its place, the weights its (`docs/nevpt2_gradient.md`,
 /// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
 /// H_eff's eigenpairs ([`heff`]) and W = u_k u_kᵀ ([`state`]), then
 /// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
@@ -102,7 +102,7 @@ pub(super) fn solve<'a>(
             held,
             ((c, h), integrals, (strings, vectors), (weights, energies)),
             space,
-            (pc, counts, mult_ediff),
+            (pc, counts, mult_ediff, dynamic),
             (relaxed, diagonal, tolerance),
             adjoint,
             (z_o, z_c),

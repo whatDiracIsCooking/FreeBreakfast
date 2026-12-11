@@ -49,6 +49,27 @@
 //!
 //! A case's CASSCF is converged once, by its first run, held to the
 //! reference's roots at 1e-7 hartree, and loaded by every other.
+//!
+//! **With dynamic weights** (`docs/nevpt2_gradient.md`, "The coupling",
+//! its dynamically weighted paragraph): #3310's `h2co_skew_ccpvdz_sa3_dw` (`fb-mcscf`'s
+//! `dw_qd_nevpt2/dw_qd_nevpt2.json`, the skew H₂CO SA3, CAS(4,3), cc-pVDZ /
+//! cc-pVDZ-JKFIT) from the reference's own config at β = 3 and β = 10,
+//! every pair P < Q, SC and PC, `pieces = true`: the CASSCF's roots the
+//! reference's at 1e-7 hartree; d · h_PQ and d · (d^NEV + d^CAS) against
+//! its five-point values within max(1e-6, twice the error estimate) (each
+//! energy and overlap converged to about 1e-10 over h = 2.5e-4, the
+//! estimates at most 5.7e-7), at the sign s_P s_Q read off d^NEV + d^CAS,
+//! the larger; `nac.json`'s β, its weights the reference's at 1e-7 and its
+//! three mixes, h_PQ's ρ^PQ + q + u and d^CAS's and d^PT2's u, each summing
+//! to 0 at 1e-12; `pieces = false` the pieces' total at 1e-8, as above.
+//! No brute-force d^PT2: the case's determinant space admits none. The
+//! number is a sum `fb-steps`' bodies form (`nevpt2_response`'s coupling
+//! and `nevpt2_nac`), so the cases are chain runs here (#3629's decision
+//! 1). **The β → 0 limit**: β = 0 is refused at setup, so it is taken at
+//! β = 1e-6, where the weights are equal and W′ zero to about 1e-12: SC,
+//! every pair, every piece and the total within 1e-8 of the fixed-weight
+//! step's at equal weights, each run converging its own CASSCF, up to
+//! one sign a pair.
 
 #![allow(
     clippy::disallowed_macros,
@@ -59,6 +80,7 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
+use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nevpt2NacStep, run};
 
@@ -435,6 +457,242 @@ fn the_options_total_is_the_tables_over_the_pieces() {
                     "{label} component {c}: |d| = {miss:e} past {bar:e}"
                 );
             }
+        }
+    }
+}
+
+/// #3310's dynamically weighted reference, `fb-mcscf`'s
+/// `dw_qd_nevpt2/dw_qd_nevpt2.json` (its data README's row), and its case
+/// at `beta`.
+fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/dw_qd_nevpt2/dw_qd_nevpt2.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["beta"].as_f64() == Some(beta))
+        .cloned()
+        .expect("the reference's case at beta");
+    (json, case)
+}
+
+/// The reference's SC config of `case` (which converges the CASSCF) at
+/// `contraction`, its `dynamic_weights_beta` line replaced by `weights`
+/// where given, then `nac`; the geometry written under `dir`, reading the
+/// CASSCF from `input` and writing into `output`.
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn dw_config(
+    (json, case): (&serde_json::Value, &serde_json::Value),
+    (contraction, weights, nac): (&str, Option<&str>, &str),
+    dir: &Path,
+    (input, output): (Option<&Path>, &Path),
+) -> Config {
+    std::fs::create_dir_all(dir).unwrap();
+    let lines: Vec<String> = (json["atoms"].as_array().unwrap().iter())
+        .map(|a| {
+            let r: Vec<String> = (doubles(&a[1]).into_iter())
+                .map(|x| format!("{:.15}", x / BOHR_PER_ANGSTROM))
+                .collect();
+            format!("{} {}", a[0].as_str().unwrap(), r.join(" "))
+        })
+        .collect();
+    let xyz = format!("{}\n\n{}\n", lines.len(), lines.join("\n"));
+    std::fs::write(dir.join("molecule.xyz"), xyz).unwrap();
+    let mut text = case["configs"]["sc"].as_str().unwrap().replace(
+        "contraction = \"sc\"",
+        &format!("contraction = \"{contraction}\""),
+    );
+    if let Some(weights) = weights {
+        let beta = format!(
+            "dynamic_weights_beta = {:?}",
+            case["beta"].as_f64().unwrap()
+        );
+        assert!(text.contains(&beta), "the config's {beta}");
+        text = text.replace(&beta, weights);
+    }
+    let mut config = Config::parse(&format!("{text}\n{nac}"), dir).unwrap();
+    config.options_mut::<CasscfStep>().load = input.is_some();
+    config.options_mut::<CasscfStep>().write = Some(true);
+    config.input = input.map(Path::to_path_buf);
+    config.output = Some(output.to_path_buf());
+    config
+}
+
+/// `[nac]` at the pair and `pieces`.
+fn dw_nac((p, q): (u64, u64), pieces: bool) -> String {
+    format!("[nac]\nstates = [{p}, {q}]\npieces = {pieces}\n")
+}
+
+/// The reference's directional value of `family` for bra `p` and ket `q`
+/// at `contraction`, and its error estimate.
+fn dw_reference(
+    case: &serde_json::Value,
+    (contraction, family): (&str, &str),
+    (p, q): (u64, u64),
+) -> (f64, f64) {
+    let at = (case[contraction][family].as_array().unwrap().iter())
+        .find(|e| e["bra"].as_u64() == Some(p) && e["ket"].as_u64() == Some(q))
+        .expect("the pair's value");
+    (
+        at["directional"].as_f64().unwrap(),
+        at["error_estimate"].as_f64().unwrap(),
+    )
+}
+
+/// Every pair of #3310's case at `beta`, SC then PC, from the config (the
+/// module's "With dynamic weights"); the first run's output, which
+/// converges the CASSCF.
+// FULL CHAIN: the case's geometry has no committed run directory; the
+// first run converges the CASSCF and every other loads it.
+fn dw_pairs_reach_the_differences(beta: f64) {
+    let (json, case) = dw_case(beta);
+    let direction = doubles(&json["direction"]);
+    let base = common::fresh_output(&format!("qd_nevpt2_dw_nac_{beta}"));
+    let geometry = base.join("geometry");
+    let mut casscf: Option<PathBuf> = None;
+    for contraction in ["sc", "pc"] {
+        for pair in [(0, 1), (0, 2), (1, 2)] {
+            let (p, q) = pair;
+            let label = format!("β = {beta} {contraction} <{p}|d{q}>");
+            let output = base.join(format!("{contraction}_{p}{q}"));
+            let io = (casscf.as_deref(), output.as_path());
+            let config = dw_config(
+                (&json, &case),
+                (contraction, None, &dw_nac(pair, true)),
+                &geometry,
+                io,
+            );
+            let got = coupling(&label, config);
+            if casscf.is_none() {
+                let want = doubles(&case["casscf_energies"]);
+                println!(
+                    "β = {beta}: the CASSCF's roots {:?} against {want:?}",
+                    got.roots
+                );
+                for (g, w) in got.roots.iter().zip(&want) {
+                    assert!(
+                        (g - w).abs() <= ENERGY_BAR,
+                        "β = {beta}: a root at {g}, not {w}"
+                    );
+                }
+                casscf = Some(output.clone());
+            }
+            let [h, cas, _] = got.pieces.clone().expect("pieces = true");
+            let ediff = got.eigenvalues[q as usize] - got.eigenvalues[p as usize];
+            let zeroth = along(&direction, &cas) + along(&direction, &h) / ediff;
+            let (want, error) = dw_reference(&case, (contraction, "overlap_coupling"), pair);
+            let sign = (zeroth * want).signum();
+            println!("{label}: s_P s_Q = {sign}");
+            within(
+                &format!("{label} d^NEV + d^CAS"),
+                sign * zeroth,
+                want,
+                error,
+            );
+            let (want, error) = dw_reference(&case, (contraction, "heff_coupling"), pair);
+            within(
+                &format!("{label} h_PQ"),
+                sign * along(&direction, &h),
+                want,
+                error,
+            );
+
+            let text = std::fs::read_to_string(output.join("nac.json")).unwrap();
+            let record: serde_json::Value = serde_json::from_str(&text).expect("nac.json");
+            assert_eq!(
+                record["dynamic_weights_beta"].as_f64(),
+                Some(beta),
+                "{text}"
+            );
+            let weights = doubles(&record["weights"]);
+            for (g, w) in weights.iter().zip(doubles(&case["weights"])) {
+                assert!(
+                    (g - w).abs() <= ENERGY_BAR,
+                    "{label}: a weight {g}, not {w}"
+                );
+            }
+            let mixes = record["mix"].as_array().expect("nac.json's mixes");
+            assert_eq!(mixes.len(), 3, "{text}");
+            for mix in mixes {
+                let mix = doubles(mix);
+                assert_eq!(mix.len(), weights.len(), "{text}");
+                let sum: f64 = mix.iter().sum();
+                println!("{label}: a mix {mix:?}");
+                assert!(sum.abs() <= 1e-12, "{label}: a mix {mix:?} sums to {sum:e}");
+            }
+
+            let summed = coupling(
+                &format!("{label} summed"),
+                dw_config(
+                    (&json, &case),
+                    (contraction, None, &dw_nac(pair, false)),
+                    &geometry,
+                    (
+                        casscf.as_deref(),
+                        &base.join(format!("{contraction}_{p}{q}_summed")),
+                    ),
+                ),
+            );
+            let off = (summed.total.iter().zip(&got.total))
+                .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+            println!("{label}: pieces = false off by {off:.2e}");
+            assert!(off <= SUM_BAR, "{label}: pieces = false off by {off:e}");
+        }
+    }
+}
+
+/// #3310's skew formaldehyde SA3 at β = 3: every pair, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {
+    dw_pairs_reach_the_differences(3.0);
+}
+
+/// The same at β = 10.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dynamically_weighted_pairs_at_beta_10_are_the_differences() {
+    dw_pairs_reach_the_differences(10.0);
+}
+
+/// The β → 0 limit (the module's "With dynamic weights"): at β = 1e-6,
+/// SC, every pair's pieces and total the fixed-weight step's at equal
+/// weights within 1e-8, up to one sign a pair.
+// FULL CHAIN: each weighting converges its own CASSCF, the first pair's
+// run, and every other pair loads it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_beta_to_zero_every_piece_is_the_fixed_weight_steps() {
+    let (json, case) = dw_case(3.0);
+    let base = common::fresh_output("qd_nevpt2_dw_nac_limit");
+    let weightings = [("fixed", ""), ("small", "dynamic_weights_beta = 1e-6")];
+    let mut casscf: [Option<PathBuf>; 2] = [None, None];
+    for pair in [(0, 1), (0, 2), (1, 2)] {
+        let (p, q) = pair;
+        let [fixed, small] = [0, 1].map(|k| {
+            let (name, weights) = weightings[k];
+            let output = base.join(format!("{name}_{p}{q}"));
+            let label = format!("{name} SC <{p}|d{q}>");
+            let config = dw_config(
+                (&json, &case),
+                ("sc", Some(weights), &dw_nac(pair, true)),
+                &base.join("geometry"),
+                (casscf[k].as_deref(), &output),
+            );
+            let got = coupling(&label, config);
+            casscf[k].get_or_insert(output);
+            got
+        });
+        let [fixed_pieces, small_pieces] = [&fixed, &small].map(|c| c.pieces.clone().unwrap());
+        let sign = along(&small.total, &fixed.total).signum();
+        let pieces = ["h_PQ", "d^CAS", "d^PT2"]
+            .into_iter()
+            .zip(fixed_pieces.iter().zip(&small_pieces));
+        for (name, (want, got)) in pieces.chain([("total", (&fixed.total, &small.total))]) {
+            let off = (got.iter().zip(want)).fold(0.0_f64, |m, (g, w)| m.max((sign * g - w).abs()));
+            println!("SC <{p}|d{q}> {name}: β = 1e-6 off the fixed weights' by {off:.2e}");
+            assert!(off <= SUM_BAR, "SC <{p}|d{q}> {name}: off by {off:e}");
         }
     }
 }

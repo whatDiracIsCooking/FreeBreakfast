@@ -21,9 +21,9 @@
 //! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
 //!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
-//!   budgets dry, either contraction and `pieces`; refused, `InvalidConfig`
-//!   naming the key, with `frozen_core` and with `dynamic_weights_beta`
-//!   (#3336), `[nac] pieces` under `[casscf]` alone, and (#3723) over a
+//!   budgets dry, either contraction and `pieces`, at fixed and dynamic
+//!   weights (#3336); refused, `InvalidConfig` naming the key, with
+//!   `frozen_core`, `[nac] pieces` under `[casscf]` alone, and (#3723) over a
 //!   `[casci]`, without `quasi_degenerate`, over one root, `[nac] states`
 //!   missing, equal or past the QD states, and beside `[gradient]`.
 
@@ -128,13 +128,20 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
 /// quasi_degenerate` over water's SA2 plans `nevpt2_response`,
 /// `casscf_df_gradient` and `nevpt2_nac` after `casscf`, and neither
 /// `nevpt2`, `casscf_response` nor `casscf_nac`, and budgets dry, at either
-/// contraction and either `[nac] pieces`.
+/// contraction and either `[nac] pieces`, and with `[casscf]
+/// dynamic_weights_beta` (#3336).
 #[test]
 fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
-    for (contraction, pieces) in [("sc", false), ("pc", false), ("sc", true), ("pc", true)] {
+    let cases = [("sc", false), ("pc", false), ("sc", true), ("pc", true)];
+    for ((contraction, pieces), beta) in (cases.into_iter().map(|c| (c, ""))).chain(
+        cases
+            .into_iter()
+            .map(|c| (c, "dynamic_weights_beta = 3.0\n")),
+    ) {
         let tables = format!(
-            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
-             contraction = \"{contraction}\"\n[nac]\nstates = [0, 1]\npieces = {pieces}\n"
+            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n{beta}[nevpt2]\n\
+             quasi_degenerate = true\ncontraction = \"{contraction}\"\n[nac]\nstates = [0, 1]\n\
+             pieces = {pieces}\n"
         );
         let run = dry(&tables).unwrap();
         let steps: Vec<&str> = (run.plan.edges().into_iter())
@@ -156,11 +163,10 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
 
 /// The QD coupling's refusals (`docs/nevpt2_gradient.md`, "Config"), each
 /// `InvalidConfig` at setup naming its key: `[nac]` with `[nevpt2]
-/// frozen_core` (the coupling is all-electron) and with `[casscf]
-/// dynamic_weights_beta`, naming #3336; `[nac] pieces` under `[casscf]`
-/// alone; `[nac]` over a `[casci]` and without `quasi_degenerate`; one
-/// root, the energy's own refusal naming `[casscf] nroots`; `[nac] states`
-/// missing, equal and past the QD states; and `[gradient]` beside it.
+/// frozen_core` (the coupling is all-electron); `[nac] pieces` under
+/// `[casscf]` alone; `[nac]` over a `[casci]` and without `quasi_degenerate`;
+/// one root, the energy's own refusal naming `[casscf] nroots`; `[nac]
+/// states` missing, equal and past the QD states; and `[gradient]` beside it.
 #[test]
 fn a_qd_couplings_refusals_name_their_keys() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -169,10 +175,6 @@ fn a_qd_couplings_refusals_name_their_keys() {
         (
             format!("{sa2}[nevpt2]\nquasi_degenerate = true\nfrozen_core = true\n{nac}"),
             ["[nac]", "frozen_core"],
-        ),
-        (
-            format!("{sa2}dynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n{nac}"),
-            ["dynamic_weights_beta", "#3336"],
         ),
         (
             format!("{sa2}{nac}pieces = true\n"),

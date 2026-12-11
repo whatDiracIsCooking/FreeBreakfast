@@ -625,8 +625,7 @@ the CSF terms by its half derivative at the basis-motion matrices, and
 the total by its combine, the pass's sum divided by E_Q − E_P (times it
 under `mult_ediff`), so both settings share one formula. Its table is
 `[nevpt2_nac]` (`load`, `write`); the coupling's keys are `[nac]`'s.
-`frozen_core` beside it is refused, as is `[casscf] dynamic_weights_beta`
-naming #3336.
+`frozen_core` beside it is refused.
 
 **Built (#3333)**: with `[casscf] dynamic_weights_beta` beside the QD
 state, `nevpt2_response` takes each root's g_r at its own RDMs and,
@@ -666,6 +665,41 @@ the analytic gradient.
 | `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 1 | 4.8e-9 | 6.0e-4 |
 | `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 2 | 1.3e-9 | 3.8e-3 |
 
+**Built (#3336)**: with `[casscf] dynamic_weights_beta` beside the QD
+coupling, `nevpt2_response` takes G and one Z-vector a root first, as a
+QD state's does; h_PQ's Lagrangian at W^PQ is
+`lagrangian::Tenants::qd_lagrangian_dynamic`'s, its mix ρ^PQ + q + u
+summing to 0; d^CAS's and d^PT2's combinations
+(`fb_mcscf::nac::Tenants::combination`, called in turn so each right-hand
+side is read before the next) each take u at its own right-hand side by
+`dynamic_response::Tenants::correction`, and their multipliers move by
+Σ_s u_s of the roots' own, the solve at b + G u by linearity, both in
+`dynamic_response::Tenants::correct`, which the `dynamic` module's
+`Roots::correct` calls. The coupling's `Output` holds each
+piece's u, which `casscf_df_gradient`'s pieces' passes take as
+`gradient::Tenants::combination`'s u; with `pieces = false` they join the
+mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
+`weights` and the three mixes. Each miss against #3310's five-point
+value, the bar max(1e-6, twice its error estimate), 1e-6 on every row, at
+the sign s_P s_Q read off d^NEV + d^CAS;
+`steps/tests/device/qd_nevpt2_nac_device.rs`'s dynamic cases, one CUDA run
+on an RTX A6000:
+
+| #3310's case, β | Contraction | Pair | d · h_PQ against the reference | d · (d^NEV + d^CAS) |
+|---|---|---|---|---|
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 0, 1 | 2.3e-11 | 8.3e-11 |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 0, 2 | 2.9e-12 | 1.0e-10 |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | SC | 1, 2 | 2.5e-11 | 3.3e-10 |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 0, 1 | 4.7e-11 | 3.2e-10 |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 0, 2 | 5.2e-11 | 8.0e-11 |
+| `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 1, 2 | 1.9e-10 | 1.1e-9 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 0, 1 | 1.7e-9 | 1.1e-8 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 0, 2 | 1.2e-9 | 3.8e-9 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 1, 2 | 4.6e-10 | 2.5e-9 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 0, 1 | 1.6e-10 | 8.5e-10 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 0, 2 | 2.8e-11 | 2.0e-10 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 1, 2 | 8.1e-10 | 6.1e-9 |
+
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
@@ -679,7 +713,7 @@ the analytic gradient.
 |---|---|---|
 | `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
 | `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
-| `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket |
+| `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's |
@@ -691,8 +725,8 @@ beside `[nevpt2]` over a `[casscf]` of two or more roots without
 its reference is the QD gradient); `[gradient] root` other than 0 without
 `quasi_degenerate`; `[nac]` beside `[nevpt2]` without `quasi_degenerate`;
 `[nac]` with `frozen_core`; `[nac]` beside `[gradient]`; `[nac] states`
-missing, equal or past the last QD state; `[nac]` over `[casscf]
-dynamic_weights_beta`, until #3336; `[nac] pieces` under `[casscf]` alone;
+missing, equal or past the last QD state; `[nac] pieces` under `[casscf]`
+alone;
 and the energy's own refusals, fewer than two roots with
 `quasi_degenerate` among them, `[nac]` at N_α ≠ N_β among them
 (`Unsupported`, until #3337) ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
@@ -701,7 +735,9 @@ gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic
 weights `dynamic_weights_beta`, `weights`, `mix` and each solve's residual.
 `nac.json` holds `states`, the eigenvalues and R, the gaps, `max_zeta`,
-each solve's residual, and with `pieces` the four pieces. Each file and its
+each solve's residual, with `pieces` the four pieces, and with dynamic
+weights `dynamic_weights_beta`, `weights` and the three functionals'
+`mix`. Each file and its
 load are [`step_files.md`](step_files.md)'s, added by the step's issue.
 
 ## What it holds

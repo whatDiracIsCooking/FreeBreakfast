@@ -1,8 +1,10 @@
 //! `nevpt2_response`'s QD coupling (`docs/nevpt2_gradient.md`, "The
 //! coupling"): [`solve`], the three Z-vectors of a pair of QD states, h_PQ's
-//! ([`fb_mcscf::nevpt2::nac::numerator`] at W^PQ) and d^CAS's and d^PT2's
-//! ([`fb_mcscf::nevpt2::nac::pieces`] over D^PT2), their part of the
-//! `Output` ([`Coupling`]), its scratch ([`Spans`]) and its record.
+//! (the QD Lagrangian at W^PQ, with dynamic weights its q and u) and
+//! d^CAS's and d^PT2's ([`fb_mcscf::nac::Tenants::combination`], D^PT2 the
+//! latter's density, with dynamic weights each moved by its own u), their
+//! part of the `Output` ([`Coupling`]), its scratch ([`Spans`]) and its
+//! record.
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
@@ -15,14 +17,15 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
-use fb_mcscf::nevpt2::nac::{numerator, pair, pieces};
+use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::coupling::{Coupling, CouplingReport};
+use super::dynamic::{Weighted, lagrangian};
 use super::files::Nevpt2ResponseOutput;
 use super::qd::{heff, set};
-use super::walks::{backwards, density, forward};
+use super::walks::{density, forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::nac::CasscfNacStep;
@@ -82,6 +85,7 @@ pub(super) fn budget(
         z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
         theta: [(); 2].map(|()| budget.heap(pairs)),
         pairs: [(); 2].map(|()| budget.heap(roots * roots)),
+        u: [(); 2].map(|()| budget.heap(roots)),
         motion: budget.heap(2 * n * n),
         report: CouplingReport::default(),
     })
@@ -90,16 +94,23 @@ pub(super) fn budget(
 /// QD states P and Q's three Z-vectors into `out` (`docs/nevpt2_gradient.md`,
 /// "The coupling", "Steps"): E\[W\]'s elements [`forward`], H_eff's
 /// eigenpairs ([`heff`]) and the pair ([`pair`], refused under `mult_ediff`'s
-/// gap and within 1e-8 of another state); h_PQ's Lagrangian at W^PQ
-/// ([`numerator`]) over the walk [`backwards`], its multipliers into the
-/// host ends `z_o`, `z_c` and the QD state's part by [`set`]; D^PT2 at T^PQ
-/// ([`density`]); then [`pieces`] into the coupling's own. With `[nac]
-/// pieces = false` d^CAS's and d^PT2's multipliers, Θ and P join h_PQ's at
-/// E_Q − E_P (`nevpt2_nac`'s combine divides the pass by it).
+/// gap and within 1e-8 of another state); h_PQ's Lagrangian at W^PQ and
+/// its [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance)
+/// ([`lagrangian`]), its multipliers into the host ends `z_o`, `z_c` and
+/// the QD state's part by [`set`]; D^PT2 at T^PQ ([`density`]); then
+/// d^CAS's combination at T^PQ and d^PT2's at T = 0 and D^X = D^PT2, each
+/// at `fb_mcscf::nac::tolerance` of the root gap, into the coupling's own.
+/// With `dynamic` weights the roots' G and Z-vectors first
+/// ([`Roots::solve`](super::dynamic::Roots::solve)), h_PQ's q and u by its
+/// Lagrangian, and d^CAS's and d^PT2's u each at its own right-hand side
+/// ([`Roots::correct`](super::dynamic::Roots::correct)). With `[nac]
+/// pieces = false` d^CAS's and d^PT2's multipliers, Θ, P and u join h_PQ's
+/// (u its mix) at E_Q − E_P (`nevpt2_nac`'s combine divides the pass by
+/// it).
 ///
 /// # Errors
-/// The walks', [`pair`]'s, [`numerator`]'s and [`pieces`]'; a copy's or a
-/// read's failure.
+/// The walks', [`pair`]'s, the Lagrangian's, the root gap's, the
+/// combinations' and the dynamic weights'; a copy's or a read's failure.
 #[allow(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
@@ -121,7 +132,7 @@ pub(super) fn solve<'a>(
         (&[f64], &[f64]),
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-    (pc, counts, mult_ediff): (bool, &Counts, bool),
+    (pc, counts, mult_ediff, dynamic): (bool, &Counts, bool, Option<Weighted<'_, '_>>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (
         &mut DeviceScratch<'_, f64>,
@@ -139,6 +150,18 @@ pub(super) fn solve<'a>(
             "nevpt2_response: a coupling's solve without the coupling's part",
         ));
     };
+    let mut dynamic = dynamic;
+    if let Some((roots, space)) = dynamic.as_mut() {
+        roots.solve(
+            (manager, at),
+            held,
+            ((c, h), (strings, &vectors), *space),
+            relaxed,
+            (diagonal, tolerance),
+            &mut out.residuals,
+        )?;
+    }
+    let mut roots = dynamic.map(|(roots, _)| roots);
     let n = weights.len();
     let elements = lagrange.qd_forward(
         held.gpu(GPU0),
@@ -159,30 +182,22 @@ pub(super) fn solve<'a>(
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
-    let got = numerator(
+    let got = lagrangian(
         lagrange,
-        manager,
-        at,
+        (manager, at),
         held,
         (c, h, integrals.0, integrals.1),
         (strings, vectors),
-        (weights, energies, &pq),
-        |gpu, built, bars, lambda, handoff, host, scratch| {
-            backwards(
-                pc,
-                &pq.w,
-                (gpu, counts, built, bars),
-                (lambda, handoff, host, scratch),
-                (&mut *host_info, &mut *info),
-            )
-        },
-        (&mut *relaxed, diagonal, tolerance),
+        (weights, energies, &pq.w),
+        (pc, counts, &mut *host_info, &mut *info),
+        (&mut *relaxed, diagonal, pq.tolerance(tolerance)),
         adjoint,
         (&mut out.zc[..], &mut *z_o, &mut *z_c, &mut theta, &mut zeta),
+        roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
     )?;
     set(
         out,
-        &got.lagrangian,
+        &got,
         (&pq.w, weights, energies),
         (&zeta, &theta),
         (&eigenvalues, pq.heff_gap),
@@ -221,58 +236,64 @@ pub(super) fn solve<'a>(
     let mut combining = spans.combination.carve(scratch);
     let mut motion = spans.motion.map(|span| scratch.device(GPU0, span));
     let (count, rows, n_ao) = (z_o.len(), z_c.len(), at.0.n_ao);
-    let [cas_o, pt2_o] = &mut k.z_o;
-    let [cas_c, pt2_c] = &mut k.z_c;
-    let [cas_theta, pt2_theta] = &mut k.theta;
-    let [cas_motion, pt2_motion] = &mut motion;
-    let both = pieces(
-        &mut combining,
-        manager,
-        at,
-        held,
-        (h, c, m),
-        space,
-        e_core,
-        ((strings, vectors), energies),
-        (&pq, part(&d_pt2, 0, m * m)),
-        (relaxed, diagonal, tolerance),
-        [
-            (
-                &mut part_mut(cas_o, 0, count),
-                &mut part_mut(cas_c, 0, rows),
-                &mut cas_theta[..],
-                &mut part_mut(cas_motion, 0, n_ao * n_ao),
-            ),
-            (
-                &mut part_mut(pt2_o, 0, count),
-                &mut part_mut(pt2_c, 0, rows),
-                &mut pt2_theta[..],
-                &mut part_mut(pt2_motion, 0, n_ao * n_ao),
-            ),
-        ],
-    )?;
+    let root_gap = pq.root_gap(energies)?;
+    let tolerance = fb_mcscf::nac::tolerance(tolerance, root_gap);
+    let zero: Vec<f64> = pq.t.iter().map(|_| 0.0).collect();
+    let mut solved = [(0.0, 0); 2];
+    for (piece, (t, d_x)) in [(&pq.t[..], None), (&zero[..], Some(part(&d_pt2, 0, m * m)))]
+        .into_iter()
+        .enumerate()
+    {
+        let (z_piece, c_piece) = (
+            &mut part_mut(&mut k.z_o[piece], 0, count),
+            &mut part_mut(&mut k.z_c[piece], 0, rows),
+        );
+        let got = combining.combination(
+            manager,
+            at,
+            held,
+            (h, c, m),
+            space,
+            e_core,
+            ((strings, vectors), energies),
+            (t, d_x),
+            (&mut *relaxed, diagonal, tolerance),
+            (&mut *z_piece, &mut *c_piece, &mut k.theta[piece][..]),
+            &mut part_mut(&mut motion[piece], 0, n_ao * n_ao),
+        )?;
+        k.pairs[piece].copy_from_slice(&got.pairs);
+        k.u[piece].fill(0.0);
+        if let Some(roots) = roots.as_mut() {
+            let u = roots.correct(
+                held,
+                energies,
+                &combining.rhs(),
+                (z_piece, c_piece, &mut k.theta[piece][..]),
+            )?;
+            k.u[piece].copy_from_slice(&u);
+        }
+        solved[piece] = (got.residual, got.products);
+    }
     let mut end = scratch.pinned(GPU0, spans.end);
     let on = held.gpu(GPU0).stream();
     for (from, to) in motion.iter().zip(k.motion.chunks_mut(n_ao * n_ao)) {
         end = turn_read!(on.download(end, &part(from, 0, n_ao * n_ao))?)?;
         to.copy_from_slice(&end[..n_ao * n_ao]);
     }
-    for (to, got) in k.pairs.iter_mut().zip([&both.cas, &both.pt2]) {
-        to.copy_from_slice(&got.pairs);
-    }
     k.eigenvectors.copy_from_slice(&eigenvectors);
     k.report = CouplingReport {
         ediff: pq.ediff,
         heff_gap: pq.heff_gap,
-        root_gap: both.root_gap,
-        max_zeta: got.max_zeta,
-        residuals: [report.residual, both.cas.residual, both.pt2.residual],
-        products: [report.products, both.cas.products, both.pt2.products],
+        root_gap,
+        max_zeta: qd.report.max_zeta,
+        residuals: [report.residual, solved[0].0, solved[1].0],
+        products: [report.products, solved[0].1, solved[1].1],
     };
     if k.pieces {
         return Ok(());
     }
-    // One pass: h_PQ's functional plus (E_Q − E_P) times d^CAS's and d^PT2's.
+    // One pass: h_PQ's functional plus (E_Q − E_P) times d^CAS's and
+    // d^PT2's, their u in the mix.
     let scale = pq.ediff;
     for (o, ci) in k.z_o.iter().zip(&k.z_c) {
         end = turn_read!(on.download(end, &part(o, 0, count))?)?;
@@ -280,9 +301,10 @@ pub(super) fn solve<'a>(
         end = turn_read!(on.download(end, &part(ci, 0, rows))?)?;
         (z_c.iter_mut().zip(&end[..rows])).for_each(|(z, p)| *z += scale * p);
     }
-    for (theta, pairs) in k.theta.iter().zip(&k.pairs) {
+    for ((theta, pairs), u) in k.theta.iter().zip(&k.pairs).zip(&k.u) {
         (qd.theta.iter_mut().zip(&theta[..])).for_each(|(t, p)| *t += scale * p);
         (qd.pairs.iter_mut().zip(&pairs[..])).for_each(|(z, p)| *z += scale * p);
+        (qd.mix.iter_mut().zip(&u[..])).for_each(|(v, u)| *v += scale * u);
     }
     Ok(())
 }

@@ -23,7 +23,8 @@
 //!    W′ ([`DynamicWeights::jacobian`]), a by an LU with partial pivoting
 //!    of the small system on the host, and u. u sums to 0, since W′'s rows
 //!    do, so v sums to 1.
-//! 3. **The mix** ([`Tenants::mix`]): `Σ_s v_s (z_o,s, z_c,s, Θ_s)` by two
+//! 3. **The mix** ([`Tenants::mix`]; for a functional's multipliers
+//!    moved by its own u, [`Tenants::correct`]): `Σ_s v_s (z_o,s, z_c,s, Θ_s)` by two
 //!    GEMVs and on the host, with no further solve (the equations are
 //!    linear), what `crate::gradient`'s Lagrangian takes as its multipliers.
 //!
@@ -275,6 +276,76 @@ impl Tenants<'_> {
             &mut [f64],
         ),
     ) -> Status {
+        self.combine(held, v, roots, into, 0.0)
+    }
+
+    /// A functional's multipliers at dynamic weights from its fixed-weight
+    /// ones (`docs/casscf_gradient.md`, "Dynamic weights"): u for its
+    /// orbital right-hand side `b` over the packed pairs, as
+    /// [`Tenants::correction`] takes `weights` at `energies`, G `gradients`
+    /// and the roots' multipliers `roots` (z_o, z_c and Θ as
+    /// [`Tenants::solve`] leaves them); then `Σ_s u_s` of the roots'
+    /// added into `into`'s z_o, z_c and Θ, the functional's solve at b,
+    /// which by linearity makes them the solve at `b + G u` without one.
+    /// u back, summing to 0, which the functional takes as `Σ_s u_s E_s`.
+    ///
+    /// # Errors
+    /// [`Tenants::correction`]'s (`Numerical` naming β for a singular
+    /// system), an enqueue's or the upload's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(
+        le!(self.count * self.roots, gradients.len())
+            && le!(self.count * self.roots, roots.0.len())
+            && le!(self.count, b.len())
+            && eq!(energies.len(), self.roots)
+            && le!(self.count, into.0.len())
+            && eq!(roots.1.len() % self.roots, 0)
+            && le!(roots.1.len() / self.roots, into.1.len())
+            && fits_i32!(Some(roots.1.len()))
+            && eq!(roots.2.len(), self.roots * into.2.len())
+            && eq!(into.2.len(), self.roots * (self.roots - 1) / 2),
+        "the gradients and z_o hold the pairs a root, b the pairs, an energy a root, z_c's \
+         blocks a root, and Θ a rotation a pair of roots a root"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the correction's system, the roots' multipliers and the functional's"
+    )]
+    pub fn correct(
+        &mut self,
+        held: &mut Held<'_>,
+        (weights, energies): (DynamicWeights, &[f64]),
+        (gradients, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        roots: (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        into: (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+        ),
+    ) -> Result<Vec<f64>> {
+        let u = self.correction(held, (weights, energies), (gradients, &roots.0), b)?;
+        self.combine(held, &u, roots, into, 1.0)?;
+        Ok(u)
+    }
+
+    /// `into` = `Σ_s v_s` of `roots`' plus `beta` times `into` (at 0
+    /// overwritten), as [`Tenants::mix`] lays them out; its contract and
+    /// [`Tenants::correct`]'s hold the lengths.
+    fn combine(
+        &mut self,
+        held: &mut Held<'_>,
+        v: &[f64],
+        roots: (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        into: (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+        ),
+        beta: f64,
+    ) -> Status {
         let (n, r) = (self.count, self.roots);
         let block = roots.1.len() / r;
         // `Spans::new`'s contract held count (R + 1), and this one B R,
@@ -295,7 +366,7 @@ impl Tenants<'_> {
             &part(&roots.0, 0, n * r),
             ni,
             &v_device,
-            0.0,
+            beta,
             &mut part_mut(into.0, 0, n),
         )?;
         gpu.gemv(
@@ -306,12 +377,14 @@ impl Tenants<'_> {
             &roots.1,
             bi,
             &v_device,
-            0.0,
+            beta,
             &mut part_mut(into.1, 0, block),
         )?;
         let pairs = into.2.len();
         for (k, theta) in into.2.iter_mut().enumerate() {
-            *theta = (0..r).map(|s| v[s] * roots.2[s * pairs + k]).sum();
+            // At beta 0 Θ is overwritten, as BLAS overwrites C, never read.
+            let kept = if beta == 0.0 { 0.0 } else { beta * *theta };
+            *theta = kept + (0..r).map(|s| v[s] * roots.2[s * pairs + k]).sum::<f64>();
         }
         Ok(())
     }

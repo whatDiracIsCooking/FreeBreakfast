@@ -52,10 +52,10 @@ pub(super) fn download<'s>(
 }
 
 /// d^CAS's and d^PT2's derivative passes, each
-/// [`gradient::Tenants::combination`] at its pair coefficients P, u = 0 and
-/// its multipliers from `nevpt2_response` (`coupling`), its three-center
-/// term, W_PQ and D then W into the next blocks of `three_center`, `w_pq`
-/// and `densities`, the passes past h_PQ's; the store and its partner the
+/// [`gradient::Tenants::combination`] at its pair coefficients P, its u
+/// (zero at fixed weights) and its multipliers from `nevpt2_response`
+/// (`coupling`), its three-center term, W_PQ and D then W into the next
+/// blocks of `three_center`, `w_pq` and `densities`, the passes past h_PQ's; the store and its partner the
 /// occupied rows of the `n_aux × n_mo × n_mo` ones h_PQ's pass takes. Every
 /// other argument is the step's first pass's.
 ///
@@ -88,7 +88,6 @@ pub(super) fn pieces<'s>(
     ),
 ) -> Result<(PinnedScratch<'s, f64>, PinnedScratch<'s, f64>)> {
     let occupied = at.0.n_aux * (nc + a) * m;
-    let u: Vec<f64> = solution.2.iter().map(|_| 0.0).collect();
     let blocks = (three_center.len() / 2, w_pq.len() / 2, densities.len() / 2);
     let mut each = three_center
         .chunks_mut(blocks.0)
@@ -104,7 +103,7 @@ pub(super) fn pieces<'s>(
             (c, m),
             (nc, a),
             solution,
-            (&coupling.pairs[k], &u),
+            (&coupling.pairs[k], &coupling.u[k]),
             (
                 part(z_o, 0, z_o.len()),
                 part(z_c, 0, z_c.len()),
