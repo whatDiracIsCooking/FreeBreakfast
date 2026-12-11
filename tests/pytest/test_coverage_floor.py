@@ -316,6 +316,9 @@ def _night(
     monkeypatch.setattr(gates, "slow_report", lambda *a: slow)
     monkeypatch.setattr(gates, "file_issue", file_issue)
     monkeypatch.setattr(gates, "nightly_issue_body", issue_body)
+    # The timing page, which reads the real records and pushes (its own
+    # cases are test_timing.py's).
+    monkeypatch.setattr(gates, "nightly_timing", lambda *a: None)
     # The badge's Pages trigger, which must not reach the real repository.
     monkeypatch.setattr(
         gates,

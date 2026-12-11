@@ -1127,9 +1127,10 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   `metrics` branch, else one tracking `origin/metrics`, else a new orphan.
   `git worktree add` writes under the common git directory and into the new
   worktree, and never into `main`'s tree or index.
-- **The branch is local to this box.** Nothing pushes it. The one thing
-  a night pushes is the README's coverage badge, on a branch of its own
-  ("Coverage", under "Redundancy").
+- **The branch is local to this box.** Nothing pushes it. What a night
+  pushes is the README's coverage badge and its report, on a branch of
+  their own ("Coverage", under "Redundancy"), and the timing page read
+  from these records ("The timing page", below).
 - **`host` is the machine, not the hostname** (`host_name` in `metrics.py`):
   `METRICS_HOST` in `devtools/config.sh` when set, else the board's vendor and
   name from `/sys/class/dmi/id` (`board_vendor`, `board_name`; else
@@ -1224,6 +1225,46 @@ that reads the series filters on it.
 
 Recording the toolchain and the driver means a step in a series is either a
 code change or a recorded environment change, never a mystery.
+
+### The timing page
+
+**Where test and build time goes, and which commits moved it** (#3612),
+at `https://whatdiraciscooking.github.io/FreeBreakfast/timing/`. It is
+read from this host's `nightly` and `push` records on `metrics` alone
+(`metrics.py`'s `timing_records`; schema 2 and up, the ones with times),
+says which host, and is rendered by `timing_pages`:
+
+- **Now:** the newest nightly's cargo cases per crate: its gate-set
+  seconds (the cases the "Slow cases" list does not name, which the gates
+  run with `FREE_BREAKFAST_FAST_TESTS` set), its unskipped seconds, its
+  binaries and cases counted, and its build seconds (`build.crates` of the
+  newest record with them, of the nightly's preset where one has), each
+  column's total the sum of the record's cases. Each crate opens to its
+  binaries and each binary to its cases, slowest first. A table sets the
+  gate-set seconds of each crate that links, with every dependent that
+  links (tier 4's selection for a change to it), against the push gate's
+  300 s. pytest's cases are not on it.
+- **Over time:** one point a night, of the newest nightly's preset: the
+  gate set's total, the build's and each crate's, each an inline SVG
+  chart, with no script or service of anyone else's.
+- **What moved it:** for each two consecutive records of one kind and
+  one preset, every binary and case whose time changed by more than both
+  20% and 1 s (`timing_moves`), new and removed ones (a binary that came
+  or went whole is one line, so a rename is one pair of lines), the
+  driver and toolchain versions that changed, and the commit range
+  between the two, linked, with its `git log`. A nightly's time is every
+  case's; a push's is its binaries', compared over the crates both pushes
+  ran. A pair whose total moved while no binary's share of it did is
+  marked load, not change: a loaded box moves every binary together.
+
+The nightly's last step renders it into `<log>.timing/`, pushes it with
+`publish_pages` under `timing/` on `badges`, carrying the badge and the
+coverage report over so the branch stays one commit, and dispatches
+`docs.yml`, which copies it into the site's `/timing/` and links it from
+the API index. `devtools/test.py timing` renders it by hand into
+`<report>/timing/` and publishes nothing. **It gates nothing:** a render,
+push or dispatch that fails is a log line and the night goes on, and the
+push gate's budget warning and the slow-case check stay the enforcement.
 
 ## Running on a card: the process model
 

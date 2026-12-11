@@ -731,3 +731,302 @@ def test_publish_badge_puts_the_report_under_coverage_in_its_one_commit(
     assert _git(remote, "show", "badges:coverage/index.html") == pages["index.html"]
     body = json.loads(_git(remote, "show", "badges:coverage.json"))
     assert body["message"] == "75.0%"
+
+
+# --- the timing page (#3612) -----------------------------------------------------
+
+_HOST = "Board X"
+# The "Slow cases" list as timing_pages reads it: `slow_case` is nightly-only.
+_TESTING_MD = "# t\n\n## Slow cases\n\n- `slow_case`, a slow one.\n\n## After\n"
+_OLD, _NEW = "a" * 40, "b" * 40
+
+
+def _night(commit: str, started: str, cases: dict[str, float], **kw) -> dict:
+    """A nightly record of _HOST whose cargo cases are `cases`, each
+    `<binary>::<case>` to its seconds, `<binary>` `<package> <source>`."""
+    record = {
+        "schema": 3,
+        "kind": "nightly",
+        "started": started,
+        "host": _HOST,
+        "commit": commit,
+        "backend": "cuda",
+        "preset": "default",
+        "gpu": {"name": "card", "driver": "1", "vram_mib": 1},
+        "toolchain": {"clang": "23"},
+        "build": None,
+        "tier4": None,
+        "cases": [
+            {
+                "name": name,
+                "binary": "cargo " + name.split("::")[0],
+                "status": "pass",
+                "seconds": seconds,
+            }
+            for name, seconds in cases.items()
+        ]
+        + [
+            {
+                "name": "tests/pytest/t.py::x",
+                "binary": "pytest",
+                "status": "pass",
+                "seconds": 9.0,
+            }
+        ],
+        "result": "pass",
+    }
+    record.update(kw)
+    return record
+
+
+_CASES = {
+    "fb-a tests/one.rs::fast": 0.5,
+    "fb-a tests/one.rs::slow_case": 20.0,
+    "fb-a tests/two.rs::mid": 3.0,
+    "fb-b src/lib.rs::m::unit": 1.25,
+}
+
+
+def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> None:
+    build = {
+        "mode": "incremental",
+        "wrapper": None,
+        "cmake_seconds": 10.0,
+        "cargo_seconds": 50.0,
+        "compiled": 2,
+        "fresh": 1,
+        "crates": {"fb-a": 30.0, "fb-b": 5.5},
+    }
+    night = _night(_NEW, "2026-12-11T10:30:00Z", _CASES, build=build)
+    pages = metrics.timing_pages(
+        [night], _TESTING_MD, _HOST, {"fb-b": ["fb-a", "fb-b"]}
+    )
+    assert sorted(pages) == [
+        "crates/fb-a.html",
+        "crates/fb-b.html",
+        "index.html",
+        "style.css",
+    ]
+    index = pages["index.html"]
+    assert _HOST in index and _NEW[:12] in index and "gates nothing" in index
+    # Per crate: gate set (the nightly-only case left out), unskipped,
+    # binaries, cases, build; the totals are the record's cargo cases'.
+    assert (
+        '<a href="crates/fb-a.html">fb-a</a></td><td>3.50</td><td>23.50</td>'
+        "<td>2</td><td>3</td><td>30.00</td>"
+    ) in index
+    assert "<td>1.25</td><td>1.25</td><td>1</td><td>1</td><td>5.50</td>" in index
+    total = sum(_CASES.values())
+    assert (
+        f"<th>total</th><th>{total - 20.0:.2f}</th><th>{total:.2f}</th>"
+        "<th>3</th><th>4</th><th>35.50</th>"
+    ) in index
+    # The selection, against the 300 s budget.
+    assert "<td>fb-b</td><td>2</td><td>4.75</td><td>2%</td>" in index
+    # A crate opens to its binaries, and each to its cases, slowest first.
+    crate = pages["crates/fb-a.html"]
+    assert crate.index("tests/one.rs</code>") < crate.index("tests/two.rs</code>")
+    one = crate[crate.index("tests/one.rs</code>") : crate.index("tests/two.rs</code>")]
+    assert one.index("slow_case") < one.index("::fast")
+    assert "nightly only" in one
+
+
+def test_a_planted_pair_renders_in_what_moved_it_with_its_range() -> None:
+    later = dict(
+        _CASES, **{"fb-a tests/two.rs::mid": 13.0, "fb-a tests/two.rs::added": 0.5}
+    )
+    old = _night(_OLD, "2026-12-10T10:30:00Z", _CASES)
+    new = _night(
+        _NEW,
+        "2026-12-11T10:30:00Z",
+        later,
+        gpu={"name": "card", "driver": "2", "vram_mib": 1},
+    )
+    asked = []
+
+    def log(a: str, b: str) -> list[str]:
+        asked.append((a, b))
+        return [f"{'c' * 40} the commit that slowed it (#1)"]
+
+    index = metrics.timing_pages(
+        [old, new], _TESTING_MD, _HOST, None, log, "https://example.com/o/r"
+    )["index.html"]
+    moved = index[index.index("<h2>What moved it") :]
+    assert asked == [(_OLD, _NEW)]
+    assert f'href="https://example.com/o/r/compare/{_OLD}...{_NEW}"' in moved
+    assert f"<code>{_OLD[:12]}..{_NEW[:12]}</code>" in moved
+    assert f'href="https://example.com/o/r/commit/{"c" * 40}"' in moved
+    assert "the commit that slowed it (#1)" in moved
+    assert "binary <code>cargo fb-a tests/two.rs</code>: 3.00 s to 13.50 s" in moved
+    assert "case <code>fb-a tests/two.rs::mid</code>: 3.00 s to 13.00 s" in moved
+    assert "new <code>fb-a tests/two.rs::added</code>: 0.50 s" in moved
+    assert "driver 1 -&gt; 2" in moved
+    assert "load" not in moved.split("</p>", 1)[1]
+
+
+def test_a_total_that_moved_with_every_binary_is_load() -> None:
+    old = _night(_OLD, "2026-12-10T10:30:00Z", _CASES)
+    new = _night(_NEW, "2026-12-11T10:30:00Z", {k: 3 * v for k, v in _CASES.items()})
+    moves = metrics.timing_moves(old, new, {"slow_case"})
+    assert moves["load"] == pytest.approx(3.0)
+    assert moves["binaries"] == [] and moves["cases"] == []
+    index = metrics.timing_pages([old, new], _TESTING_MD, _HOST)["index.html"]
+    assert '<li class="load">load: the total moved x3.00' in index
+
+
+def test_a_whole_binary_is_one_line_and_pushes_compare_what_both_ran() -> None:
+    def push(commit: str, started: str, crates: list[str], binaries: dict) -> dict:
+        return _night(
+            commit,
+            started,
+            {},
+            kind="push",
+            tier4={
+                "crates": crates,
+                "path": "x",
+                "seconds": 1.0,
+                "skipped": [],
+                "binaries": [
+                    {
+                        "binary": f"cargo {b}",
+                        "package": b.split()[0],
+                        "cases": 2,
+                        "seconds": s,
+                    }
+                    for b, s in binaries.items()
+                ],
+            },
+        )
+
+    old = push(_OLD, "2026-12-11T01:00:00Z", ["fb-a"], {"fb-a tests/one.rs": 1.0})
+    new = push(
+        _NEW,
+        "2026-12-11T02:00:00Z",
+        ["fb-a", "fb-b"],
+        {"fb-a tests/one.rs": 1.1, "fb-a tests/new.rs": 4.0, "fb-b src/lib.rs": 50.0},
+    )
+    moves = metrics.timing_moves(old, new, set())
+    # fb-b ran in one push alone, so nothing of it is new.
+    assert moves["new"] == [("cargo fb-a tests/new.rs", 4.0, 2)]
+    assert moves["binaries"] == [] and moves["removed"] == []
+
+
+def test_publish_pages_keeps_the_branch_one_commit_with_both_reports(
+    repo: Path, tmp_path: Path
+) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+    before = _main_state(repo)
+    record = _coverage_record()
+    metrics.publish_badge(record, repo, pages={"index.html": "cov\n"})
+    timing = {f"{metrics.TIMING_DIR}/index.html": "t1\n"}
+    keep = (metrics.BADGE_FILE, metrics.COVERAGE_DIR)
+    metrics.publish_pages(timing, keep, "badges: timing", repo)
+    # The next night: coverage first, which keeps timing/, then timing.
+    metrics.publish_badge(record, repo, pages={"index.html": "cov2\n"})
+    files = {f"{metrics.TIMING_DIR}/index.html": "t2\n"}
+    sha = metrics.publish_pages(files, keep, "badges: timing", repo)
+    assert _main_state(repo) == before
+    assert _git(remote, "rev-parse", "badges").strip() == sha
+    assert _git(remote, "rev-list", "--count", "badges").strip() == "1"
+    tree = _git(remote, "ls-tree", "-r", "--name-only", "badges").split()
+    assert tree == ["coverage.json", "coverage/index.html", "timing/index.html"]
+    assert _git(remote, "show", "badges:coverage/index.html") == "cov2\n"
+    assert _git(remote, "show", "badges:timing/index.html") == "t2\n"
+
+
+def _timing_tree(tmp_path: Path, repo: Path) -> tuple[dict, Path]:
+    """`repo` as the nightly's checkout (a docs/testing.md, an origin), the
+    records of _HOST in a metrics worktree beside it: the cfg."""
+    (repo / "docs").mkdir()
+    (repo / "docs" / "testing.md").write_text(_TESTING_MD)
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+    runs = tmp_path / "m" / "runs"
+    runs.mkdir(parents=True)
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    (runs / "2026-12.jsonl").write_text(
+        json.dumps(_night(head, "2026-12-11T10:30:00Z", _CASES)) + "\n"
+    )
+    cfg = {
+        "METRICS_HOST": _HOST,
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "m",
+        "SLOW_TIER_REPORTS": str(tmp_path / "reports"),
+    }
+    return cfg, remote
+
+
+def _stub_gates(monkeypatch: pytest.MonkeyPatch, repo: Path, fails: bool = False):
+    calls: list[list[str]] = []
+
+    class IssueError(Exception):
+        pass
+
+    def gh(args: list[str], stdin: str | None) -> str:
+        calls.append(args)
+        if fails:
+            raise IssueError("gh workflow: HTTP 403")
+        return ""
+
+    monkeypatch.setattr(gates, "REPO_ROOT", repo)
+    monkeypatch.setattr(gates, "load_metrics", lambda: metrics)
+    monkeypatch.setattr(gates, "timing_selections", lambda: {"fb-a": ["fb-a"]})
+    monkeypatch.setattr(
+        gates,
+        "load_nightly_issue",
+        lambda: type(
+            "NI",
+            (),
+            {"gh_runner": staticmethod(lambda cwd: gh), "IssueError": IssueError},
+        ),
+    )
+    return calls
+
+
+def test_the_nightly_publishes_its_page_beside_coverage_and_tells_pages(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, tmp_path: Path
+) -> None:
+    cfg, remote = _timing_tree(tmp_path, repo)
+    dispatched = _stub_gates(monkeypatch, repo)
+    metrics.publish_badge(_coverage_record(), repo, pages={"index.html": "cov\n"})
+    log = tmp_path / "reports" / "nightly-x.log"
+    log.parent.mkdir()
+    gates.nightly_timing("nightly", cfg, log)
+    tree = _git(remote, "ls-tree", "-r", "--name-only", "badges").split()
+    assert "coverage.json" in tree and "coverage/index.html" in tree
+    assert "timing/index.html" in tree and "timing/crates/fb-a.html" in tree
+    assert _git(remote, "rev-list", "--count", "badges").strip() == "1"
+    page = _git(remote, "show", "badges:timing/index.html")
+    assert page == (log.with_suffix(".timing") / "index.html").read_text()
+    assert "<td>fb-a</td><td>1</td><td>3.50</td>" in page
+    assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
+    assert "nightly: timing: Pages -> docs.yml dispatched" in log.read_text()
+
+
+def test_a_render_that_fails_is_a_line_and_the_night_goes_on(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, tmp_path: Path
+) -> None:
+    cfg, remote = _timing_tree(tmp_path, repo)
+    dispatched = _stub_gates(monkeypatch, repo)
+
+    def broken(*a):
+        raise KeyError("started")
+
+    monkeypatch.setattr(metrics, "timing_pages", broken)
+    log = tmp_path / "n.log"
+    gates.nightly_timing("nightly", cfg, log)
+    assert "nightly: timing: not published: KeyError('started')" in log.read_text()
+    assert _git(remote, "branch", "--list").strip() == "" and dispatched == []
+
+
+def test_a_by_hand_render_publishes_nothing(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, tmp_path: Path
+) -> None:
+    cfg, remote = _timing_tree(tmp_path, repo)
+    dispatched = _stub_gates(monkeypatch, repo)
+    assert gates.cmd_timing(gates.parse(["timing"]), cfg) == 0
+    assert (tmp_path / "reports" / "timing" / "crates" / "fb-a.html").is_file()
+    assert _git(remote, "branch", "--list").strip() == "" and dispatched == []
