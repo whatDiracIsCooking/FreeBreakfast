@@ -963,6 +963,128 @@ def cargo_package(package_id: str) -> str:
     return frag.split("@", 1)[0] if "@" in frag else url.rstrip("/").rsplit("/", 1)[-1]
 
 
+def cargo_messages(lines: list[str]) -> tuple[dict[str, str], list[dict]]:
+    """A recorded cargo run's compiler-artifact messages (CARGO_RECORD_FLAG):
+    each test executable's file name mapped to its package, and every
+    message, in order."""
+    packages: dict[str, str] = {}
+    artifacts: list[dict] = []
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("reason") != "compiler-artifact":
+            continue
+        artifacts.append(msg)
+        if msg.get("executable"):
+            packages[Path(msg["executable"]).name] = cargo_package(
+                msg.get("package_id", "")
+            )
+    return packages, artifacts
+
+
+def recorded_binary(running: re.Match[str], packages: dict[str, str]) -> str:
+    """The test binary a CARGO_RUNNING line starts, as a record names it:
+    `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`."""
+    what = running.group(2).strip()
+    if running.group(1) == "Doc-tests":
+        return f"cargo {what} doc-tests"
+    exe = re.search(r"\(([^()]*)\)$", what)
+    src = (what[: exe.start()] if exe else what).strip()
+    package = packages.get(Path(exe.group(1)).name, "?") if exe else "?"
+    return f"cargo {package} {src.removeprefix('unittests ')}"
+
+
+def cargo_binaries(lines: list[str]) -> list[dict]:
+    """Each test binary of a recorded cargo test that printed libtest's
+    result line, as a record's `tier4.binaries` names it: `binary` as
+    cargo_cases names it, its `package` (a doc-test's, its crate), `cases`
+    run (passed and failed; the ignored are among the skips) and `seconds`,
+    libtest's `finished in`, null where it printed none."""
+    packages = cargo_messages(lines)[0]
+    out: list[dict] = []
+    binary = None
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            binary = recorded_binary(m, packages)
+        elif binary and (m := CARGO_RESULT.match(line)):
+            took = CARGO_FINISHED.search(line)
+            out.append(
+                {
+                    "binary": binary,
+                    "package": binary.split(" ")[1],
+                    "cases": int(m.group(1)) + int(m.group(2)),
+                    "seconds": float(took.group(1)) if took else None,
+                }
+            )
+            binary = None
+    return out
+
+
+# Where `cargo --timings` says it wrote its report, and the units' data in it.
+TIMING_SAVED = re.compile(r"^\s*Timing report saved to (.+\.html)\s*$")
+TIMING_UNITS = "const UNIT_DATA = "
+
+
+def timing_crates(lines: list[str]) -> dict[str, float] | None:
+    """Each crate's compile seconds from the report a `cargo --timings`
+    build wrote (named on its `Timing report saved to` line): the sum of its
+    units' durations (its lib, its test targets, its build script), crates
+    sorted by name. The report, one per build beside cargo-timing.html (a
+    hard link to the newest), is removed once read, so the target directory
+    does not gather one a push. None when no report is named or it cannot
+    be read."""
+    path = next(
+        (REPO_ROOT / m.group(1) for line in lines if (m := TIMING_SAVED.match(line))),
+        None,
+    )
+    if path is None:
+        return None
+    try:
+        text = path.read_text(errors="replace")
+        units, _ = json.JSONDecoder().raw_decode(
+            text, text.index(TIMING_UNITS) + len(TIMING_UNITS)
+        )
+    except (OSError, ValueError):
+        return None
+    if path.name != "cargo-timing.html":
+        path.unlink(missing_ok=True)
+    crates: dict[str, float] = {}
+    for unit in units:
+        name = str(unit.get("name", "?"))
+        crates[name] = crates.get(name, 0.0) + float(unit.get("duration") or 0.0)
+    return {k: round(crates[k], 2) for k in sorted(crates)}
+
+
+def build_facts(
+    cmake_seconds: float, cargo_seconds: float, wrapper: str, lines: list[str]
+) -> dict:
+    """Tier 4's build, as a record's `build` (metrics.BUILD_FIELDS): the
+    CMake project's and `cargo test --no-run`'s seconds, the RUSTC_WRAPPER
+    it compiled through (null for none), how many packages
+    that build compiled and how many were fresh (cargo's own compiler-artifact
+    messages: a package with any unit rebuilt is compiled), `mode` `clean`
+    when none was fresh, else `incremental`, and `crates`, each compiled
+    crate's seconds (timing_crates)."""
+    units: dict[str, bool] = {}
+    for msg in cargo_messages(lines)[1]:
+        pid = msg.get("package_id", "?")
+        units[pid] = units.get(pid, True) and bool(msg.get("fresh"))
+    fresh = sum(units.values())
+    return {
+        "mode": "clean" if units and not fresh else "incremental",
+        "wrapper": wrapper or None,
+        "cmake_seconds": round(cmake_seconds, 1),
+        "cargo_seconds": round(cargo_seconds, 1),
+        "compiled": len(units) - fresh,
+        "fresh": fresh,
+        "crates": timing_crates(lines),
+    }
+
+
 def cargo_cases(lines: list[str]) -> list[dict]:
     """Every case a recorded cargo test ran (CARGO_RECORD_FLAG among its
     arguments), as a metrics record's case: `binary` the package and the
@@ -973,30 +1095,12 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     passes, case_runner.py), else null. The package comes from the
     compiler-artifact message that names the binary's executable; an
     executable no message names is `?`."""
-    packages: dict[str, str] = {}
-    for line in lines:
-        if not line.startswith("{"):
-            continue
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            continue
-        if msg.get("reason") == "compiler-artifact" and msg.get("executable"):
-            packages[Path(msg["executable"]).name] = cargo_package(
-                msg.get("package_id", "")
-            )
+    packages = cargo_messages(lines)[0]
     cases: list[dict] = []
     binary = None
     for line in lines:
         if m := CARGO_RUNNING.match(line):
-            what = m.group(2).strip()
-            if m.group(1) == "Doc-tests":
-                binary = f"cargo {what} doc-tests"
-                continue
-            exe = re.search(r"\(([^()]*)\)$", what)
-            src = (what[: exe.start()] if exe else what).strip()
-            package = packages.get(Path(exe.group(1)).name, "?") if exe else "?"
-            binary = f"cargo {package} {src.removeprefix('unittests ')}"
+            binary = recorded_binary(m, packages)
         elif binary and (m := TEST_OUTCOME.match(line)):
             cases.append(
                 {
@@ -1023,6 +1127,7 @@ def cargo_tier4(
     cases: list[dict] | None = None,
     skips: list[str] | None = None,
     peaks: Peaks | None = None,
+    stats: dict | None = None,
 ) -> int:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
@@ -1045,7 +1150,14 @@ def cargo_tier4(
     `fast`, `counts` and `cases` as cargo_half's; with `skips`, every
     case the test run reported ignored is appended to it (cargo_skips);
     with `peaks`, the test run is under its runner, as cargo_half's, and
-    the cards are sampled while it runs (tier4_tests)."""
+    the cards are sampled while it runs (tier4_tests). With `stats`, both
+    cargo test calls are recorded (CARGO_RECORD_FLAG), the build passes
+    `--timings`, and `stats` gets a record's `build` once the build passed
+    (build_facts) and its `tier4` once the test run ran (metrics.TIER4_FIELDS:
+    the crates, the first path that selected them (fired_paths; null for a
+    whole-workspace run), the run's seconds, each binary's (cargo_binaries)
+    and the cases that did not run), for the nightly's record and the push
+    gate's (push_record)."""
     backend = backend_of_preset(preset, cfg)
     if shutil.which("cargo") is None:
         say(f"{tag}: cargo not found -- the Rust toolchain lives in the container")
@@ -1066,8 +1178,10 @@ def cargo_tier4(
     say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
     say(f"{tag}:   {' '.join(crates)}")
     build = REPO_ROOT / f"build-{backend}"
+    start = time.monotonic()
     if rc := build_library(tag, backend, jobs, log):
         return rc
+    cmake_seconds = time.monotonic() - start
     env = dict(
         fast_env() if fast else full_env(),
         FB_RUST_BUILD_DIR=str(build),
@@ -1092,8 +1206,9 @@ def cargo_tier4(
     clippy = cargo_cmd("clippy", *jflag, "--all-targets", *selected)
     clippy += ["--", "-D", "warnings"]
     rustdoc = cargo_cmd("doc", *jflag, "--no-deps", *selected)
-    record = [CARGO_RECORD_FLAG] if cases is not None else []
-    build = cargo_cmd("test", *jflag, *record, "--no-run", *selected)
+    record = [CARGO_RECORD_FLAG] if cases is not None or stats is not None else []
+    timings = ["--timings"] if stats is not None else []
+    build = cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected)
     seconds: dict[str, float] = {}
     for name, tool, lint, extra in (
         ("clippy", "cargo clippy", clippy, {}),
@@ -1124,6 +1239,13 @@ def cargo_tier4(
             return proc.returncode
         seconds[name] = time.monotonic() - start
         say(f"{tag}:   tier 4 {name}: ok ({seconds[name]:.0f}s)", log=log)
+        if name == "build" and stats is not None:
+            stats["build"] = build_facts(
+                cmake_seconds,
+                seconds[name],
+                env["RUSTC_WRAPPER"],
+                proc.stdout.splitlines(),
+            )
     run = tier4_tests(
         tag,
         cfg,
@@ -1153,6 +1275,15 @@ def cargo_tier4(
         return run.listed
     if skips is not None:
         skips += ignored_cases
+    if stats is not None:
+        fired = fired_paths(files)
+        stats["tier4"] = {
+            "crates": crates,
+            "path": fired[0] if fired else None,
+            "seconds": round(run.seconds, 1),
+            "binaries": cargo_binaries(lines),
+            "skipped": ignored_cases,
+        }
     if ignored_cases:
         say(f"{tag}: tier 4 skipped {len(ignored_cases)} case(s) ({seen}):", log=log)
         for s in ignored_cases:
@@ -1579,12 +1710,18 @@ def tier4_fires(files: list[str] | None) -> bool:
     return any(CARGO_FILES.match(f) for f in files if not EXCLUDED.match(f))
 
 
+def fired_paths(files: list[str] | None) -> list[str]:
+    """The paths of `files` that fire tier 4 (CARGO_FILES), in order; none
+    for None, a diff that cannot be read, or a whole-workspace run."""
+    return [f for f in files or [] if not EXCLUDED.match(f) and CARGO_FILES.match(f)]
+
+
 def cargo_why(files: list[str] | None) -> str:
     """Why tier 4 runs for `files`, for the gate's line: the first path
     that fires it, or the diff git could not read."""
     if files is None:
         return "the diff cannot be read"
-    fired = [f for f in files if not EXCLUDED.match(f) and CARGO_FILES.match(f)]
+    fired = fired_paths(files)
     if not fired:
         return "no workspace path changed"
     more = f" and {len(fired) - 1} more" if len(fired) > 1 else ""
@@ -1644,6 +1781,7 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         return 0
     rc = 0
     preset = None
+    stats: dict = {}
     if fires:
         preset = args.preset or cfg["CMAKE_PRESET"]
         if preset == "auto":
@@ -1652,7 +1790,10 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         log = report / f"push-{stamp}-{tree_rev()[0]}-tier4.log"
         jobs = args.jobs or cfg["BUILD_JOBS"]
-        rc = cargo_tier4("push", cfg, preset, files, jobs, log)
+        started = utc_now()
+        rc = cargo_tier4("push", cfg, preset, files, jobs, log, stats=stats)
+        if rc == 0 and "tier4" in stats:
+            record_push(cfg, preset, started, stats, log)
     rev, _ = tree_rev()
     fields = f"rev={rev}  ran={'tier4' if fires else 'none'}"
     fields += f"  preset={preset}" if preset else ""
@@ -1665,6 +1806,80 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         return rc
     say(f"test.py push PASS  {fields}")
     return 0
+
+
+def utc_now() -> str:
+    """Now, as a record's `started` and `finished` spell it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def pushed_head(env: dict[str, str]) -> str | None:
+    """The full SHA of the pushed range's head, under pre-commit's pre-push
+    stage (PRE_COMMIT_TO_REF, or PRE_COMMIT_LOCAL_BRANCH for a whole
+    history); None by hand, which pushes nothing."""
+    if env.get("PRE_COMMIT") != "1":
+        return None
+    ref = env.get("PRE_COMMIT_TO_REF") or env.get("PRE_COMMIT_LOCAL_BRANCH")
+    return (
+        _git(REPO_ROOT, "rev-parse", "--verify", f"{ref}^{{commit}}") if ref else None
+    )
+
+
+def push_record(
+    cfg: dict[str, str], preset: str, commit: str, started: str, stats: dict
+) -> dict:
+    """The push gate's record (docs/testing.md, "Metrics"): kind `push`, of
+    `commit` on this host, with tier 4's `build` and `tier4` from `stats`
+    (cargo_tier4's), the card and the toolchain probed now, and no `cases`:
+    per-case times are the nightly's. Raises metrics.MetricsError where the
+    fields do not make a record. The one place a push gate's verdict
+    becomes fields; a commit status of the same gate reads them here."""
+    metrics = load_metrics()
+    backend = backend_of_preset(preset, cfg)
+    gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
+    return metrics.make_record(
+        kind="push",
+        host=metrics.host_name(cfg["METRICS_HOST"]),
+        started=started,
+        finished=utc_now(),
+        commit=commit,
+        backend=backend,
+        preset=preset,
+        gpu=gpu,
+        toolchain=tools,
+        cases=[],
+        result="pass",
+        build=stats.get("build"),
+        tier4=stats["tier4"],
+    )
+
+
+def record_push(
+    cfg: dict[str, str], preset: str, started: str, stats: dict, log: Path
+) -> None:
+    """A passed push's record (push_record) appended to `metrics`, through
+    the one METRICS_WORKTREE. Never in the gate's way: a record that cannot
+    be built or written, or a hand run with no pushed head, is one line,
+    and the gate's verdict is what it was."""
+    begin = time.monotonic()
+    try:
+        commit = pushed_head(dict(os.environ))
+        if commit is None:
+            say("push: metrics: not recorded (run by hand, not by git push)", log=log)
+            return
+        record = push_record(cfg, preset, commit, started, stats)
+        root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+        sha, where = load_metrics().append(
+            record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
+        )
+    except Exception as e:  # noqa: BLE001 -- a record must never break a gate
+        say(f"push: metrics: not recorded: {type(e).__name__}: {e}", err=True, log=log)
+        return
+    say(
+        f"push: metrics: push record of {commit[:12]} -> {where} @ {sha[:12]}"
+        f" ({time.monotonic() - begin:.1f}s)",
+        log=log,
+    )
 
 
 # --- pr --------------------------------------------------------------------
@@ -1959,6 +2174,9 @@ class CargoNight(NamedTuple):
     cases: list[dict]
     # The tier-4 cases reported ignored, as cargo_skips names them.
     skips: list[str]
+    # Tier 4's `build` and `tier4` for the record (cargo_tier4's `stats`),
+    # each absent where tier 4 did not get that far.
+    stats: dict
 
 
 def cargo_summary(cargo: CargoNight, tag: str, log: Path) -> str:
@@ -1991,8 +2209,9 @@ def nightly_cargo(
     --all`'s tier 4, every crate's, on `preset`'s card under its lock, with no
     FREE_BREAKFAST_FAST_TESTS, so the slow cases run, each cargo test
     recorded (cargo_cases), and with `peaks` each under its runner and
-    tier 4's cards sampled (Peaks)."""
-    counts, cases, skips = [0, 0, 0], [], []
+    tier 4's cards sampled (Peaks), and its build and test run kept for
+    the record (`stats`)."""
+    counts, cases, skips, stats = [0, 0, 0], [], [], {}
     rc = cargo_half(tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks)
     if rc == 0:
         rc = cargo_tier4(
@@ -2007,10 +2226,11 @@ def nightly_cargo(
             cases=cases,
             skips=skips,
             peaks=peaks,
+            stats=stats,
         )
     else:
         say(f"{tag}: tier 4 not run -- tiers 1 to 3 failed", log=log)
-    return CargoNight(rc, counts, cases, skips)
+    return CargoNight(rc, counts, cases, skips, stats)
 
 
 def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
@@ -2033,7 +2253,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" under the {backend} card lock, fast cases, merged; the per-crate"
         " table held to devtools/coverage_floor.toml and appended to metrics"
         " (coverage/YYYY-MM.jsonl)",
-        "4. the metrics record (with the case times and the peaks), the"
+        "4. the metrics record (with the case times, the peaks, and tier 4's"
+        " build and binaries), the"
         " slow-case check's list, the night's issue",
     ]
 
@@ -2105,6 +2326,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             result="pass" if rc == 0 else "fail",
             peak_rss=peaks.rss(),
             peak_device=peaks.device(),
+            build=cargo.stats.get("build"),
+            tier4=cargo.stats.get("tier4"),
         )
         root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         sha, where = metrics.append(record, REPO_ROOT, root / cfg["METRICS_WORKTREE"])

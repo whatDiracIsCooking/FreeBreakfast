@@ -94,7 +94,7 @@ def test_imports_under_isolated_python() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "2"
+    assert proc.stdout.strip() == str(metrics.SCHEMA)
 
 
 # --- the documented schema ---------------------------------------------------
@@ -103,10 +103,12 @@ def test_imports_under_isolated_python() -> None:
 def _doc_fields() -> list[str]:
     """The `Field` column of docs/testing.md's record table, in order."""
     text = (_ROOT / "docs" / "testing.md").read_text()
-    table = text.split("A record, schema version 2", 1)[1].split("\n\n", 2)[1]
+    table = text.split(f"A record, schema version {metrics.SCHEMA}", 1)[1].split(
+        "\n\n", 2
+    )[1]
     fields = []
     for row in table.splitlines()[2:]:
-        fields += re.findall(r"`([a-z_]+)`", row.split("|")[1])
+        fields += re.findall(r"`([a-z_0-9]+)`", row.split("|")[1])
     return fields
 
 
@@ -289,6 +291,34 @@ def test_run_cases_of_an_empty_directory(tmp_path: Path) -> None:
     [
         ({"kind": "hourly"}, "kind"),
         ({"kind": "weekly"}, "kind"),
+        ({"build": {"mode": "clean"}}, "build"),
+        (
+            {
+                "build": {
+                    "mode": "warm",
+                    "wrapper": None,
+                    "cmake_seconds": 1.0,
+                    "cargo_seconds": 2.0,
+                    "compiled": 0,
+                    "fresh": 3,
+                    "crates": {},
+                }
+            },
+            "build",
+        ),
+        ({"tier4": {"crates": [], "seconds": 1.0}}, "tier4"),
+        (
+            {
+                "tier4": {
+                    "crates": [],
+                    "path": None,
+                    "seconds": 1.0,
+                    "binaries": [{"binary": "x", "seconds": 1.0}],
+                    "skipped": [],
+                }
+            },
+            "tier4",
+        ),
         ({"result": "ok"}, "result"),
         ({"commit": "0123abc"}, "full SHA"),
         ({"cases": [{"name": "X.Y", "status": "flaky"}]}, "status"),
@@ -395,6 +425,8 @@ def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
         "2026-12.jsonl": [
             {"kind": "nightly", "host": "box", "n": 2},
             {"kind": "manual", "host": "box", "n": 3},
+            # #3611: a push record is never the slow-case check's.
+            {"kind": "push", "host": "box", "n": 5},
             {"kind": "nightly", "host": "vm", "n": 4},
         ],
     }
