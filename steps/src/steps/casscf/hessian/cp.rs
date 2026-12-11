@@ -26,7 +26,8 @@ use crate::steps::selection::{Space, StringSpans};
 /// `casscf_hessian_response`'s scratch on gpu0, one layout for
 /// `mem_budget`'s declaration and the body's carving: the active-space
 /// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
-/// scratch and H's store, then H̃'s response for a batch of `k` columns
+/// scratch, H's store and its block of `k` columns ([`hessian::Block`]),
+/// then H̃'s response for a batch of `k` columns
 /// ([`Response::new`]) and the block solve's ([`BlockSpans::new`]), both
 /// strings, the two sigmas' tables (H₀'s and the response's H′) and the
 /// active-space call's scratch; pinned, the strings' staging, the
@@ -48,6 +49,9 @@ pub(super) struct CpTenants {
     pub(super) fock: Span<f64>,
     pub(super) rdm: Span<f64>,
     pub(super) store: Span<f64>,
+    /// H's block of `k` columns ([`hessian::Block`]): one J/K pass a
+    /// block of a product of H̃.
+    pub(super) hessian: hessian::Block,
     pub(super) strings: StringSpans,
     pub(super) sigmas: (SigmaSpans, SigmaSpans),
     pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
@@ -143,6 +147,7 @@ pub(super) fn cp_layout(
     let fock = device.span(fock::scratch_len(n, m, a));
     let rdm = device.span(rdm::scratch_len(a, dim));
     let store = device.span(hessian::store_len(n, m, nc, a));
+    let blocked = hessian::Block::new(&mut device, (n, m, nc, a), k);
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
     let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
     let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
@@ -242,6 +247,7 @@ pub(super) fn cp_layout(
         fock,
         rdm,
         store,
+        hessian: blocked,
         strings,
         sigmas,
         active_space,
@@ -256,16 +262,20 @@ pub(super) fn cp_layout(
 /// The CP columns a batch of the block solve takes: the widest, from one
 /// to the stacks' [`stack_columns`], whose [`CpTenants`] are within `[eri] mem_per_gpu`
 /// (unset, the manager's default), device and pinned, as the
-/// derivative's runs are ([`atoms`]); 1 when none is, the least, which the
-/// device cap then accepts or refuses. None before setup's refusals of
-/// the space or the weights.
+/// derivative's runs are ([`atoms`]), and whose block's J/K pass
+/// ([`block_pass_least`]) the same limit holds in the ERI buffer; 1 when
+/// none is, the least, which the device cap then accepts or refuses. None
+/// before setup's refusals of the space or the weights.
 pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
     let (space, sets) = space_of(shared).ok()?;
     let (weights, dynamic) = layout_weights(shared).ok()?;
     let dims = &shared.dims;
     let most = atoms(shared);
-    let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
-    let widths: Vec<usize> = (1..=stack_columns(dims.n_atom)).collect();
+    let eri = shared.options::<EriStep>();
+    let limit = eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
+    let widths: Vec<usize> = (1..=stack_columns(dims.n_atom))
+        .filter(|&k| block_pass_least(dims, &space, k, eri.ring).0 as u64 <= limit)
+        .collect();
     let bytes = |k| {
         cp_layout(dims, &space, &sets, (&weights, dynamic), (k, most))
             .map_or((usize::MAX, usize::MAX), |t| {
@@ -273,6 +283,21 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
             })
     };
     Some(fb_core_gpu::budget::widest(&widths, (limit, limit), bytes).unwrap_or(1))
+}
+
+/// The `(device, pinned)` bytes of the ERI buffer a product of H̃ over a
+/// block of `k` CP columns takes at its least ([`EriManager::jk_least`]):
+/// H's one pass of `2 k` densities, a left factor of `n_occ` columns
+/// each with its own sum ([`hessian::Hessian::block`]), which the step
+/// demands of the `eri` step at its batch.
+pub(super) fn block_pass_least(
+    dims: &Dims,
+    space: &Space,
+    k: usize,
+    ring: usize,
+) -> (usize, usize) {
+    let n_occ = space.n_core + space.n_act;
+    EriManager::jk_least(&dims.eri, (Some(n_occ), 1), (2 * k, ring))
 }
 
 /// One root's response into `out` (`docs/casscf_hessian.md`, "The

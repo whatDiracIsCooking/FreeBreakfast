@@ -94,6 +94,7 @@ use super::sc::EnergyInputs;
 use super::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, transition_len,
 };
+use crate::cut;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
 /// empty ones, the shared fields' its [`EnergyBars`] does not read.
@@ -217,28 +218,6 @@ pub(super) fn off_diagonal(n: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..n * n)
         .map(move |k| (k / n, k % n))
         .filter(|(i, j)| i != j)
-}
-
-/// `of` cut into runs of `lens`, one after another from its start, handed
-/// to `go` as one slice.
-fn cut<'a, R>(
-    mut of: PartMut<'a, f64>,
-    lens: &[usize],
-    done: Vec<PartMut<'a, f64>>,
-    go: impl for<'x> FnOnce(&mut [PartMut<'x, f64>]) -> R,
-) -> R {
-    match lens.split_first() {
-        None => {
-            let mut done = done;
-            go(&mut done)
-        }
-        Some((&len, rest)) => {
-            let (head, tail) = split_at_mut(&mut of, len);
-            let mut done: Vec<PartMut<'_, f64>> = done;
-            done.push(head);
-            cut(tail, rest, done, go)
-        }
-    }
 }
 
 /// `onto += from`, both `from.len()` long.

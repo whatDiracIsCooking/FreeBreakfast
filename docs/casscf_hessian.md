@@ -513,7 +513,12 @@ by `casscf_hessian_response` ("Root rotations").
 `casscf_hessian_response` solves the CP
 columns in batches, the widest whose scratch is within `[eri]
 mem_per_gpu` (unset, the manager's default), as the derivative's runs
-are; every column at once on the water. Its response is `G^x_o · λ^y_o +
+are, and whose block's J/K pass the same limit holds in the ERI buffer;
+every column at once on the water. A product of H̃ over a block of k
+columns makes one J/K pass of their 2k densities
+(`fb_mcscf::hessian::Hessian::block`), which the step demands of the
+`eri` step at its batch, and H's diagonal one pass a run of core
+orbitals. Its response is `G^x_o · λ^y_o +
 G^x_c · λ^y_c`, the energy's rows of `casscf_df_hessian`'s right-hand
 sides against λ, as formed, and of a state average's root its three terms
 summed, L_xλ λ^y twice, once transposed, with the eliminated pairs'
@@ -583,7 +588,7 @@ atoms.
 | Step | On the host | On gpu0 |
 |---|---|---|
 | `casscf_df_hessian` | state-specific, the gradient's store and partner, `n_aux n_occ²` each, charged and refused past the host cap; a state average's, `n_aux n_occ n_mo` each, in `sa_terms`' pinned scratch; the pairs' fitted vectors; the terms, `n²` each; F^[x], the right-hand sides and H̃^x, `n_x (n_mo² + n_pairs + nroots · dim + nroots²)`, `n_x` n and the field's three past it, and its connection, `3 n`; with dynamic weights every root's F^[x] and right-hand sides besides, `nroots n_x (n_mo² + n_pairs + nroots · dim + nroots − 1)`, where the host cap holds them, else one root's, `n_x (n_mo² + n_pairs + nroots · dim + nroots − 1)`, each root's in turn, the walk a root at a time folding each into the sums as its run ends, and E_s^(x) and z·G_s^x, `nroots n_x` each; pinned, S^x of every coordinate and a run's h^x, `(n + 6 s) n_ao²`, and the field's r_c, h^F, sym(F^[F]) and W^F, `6 (n_ao² + n_mo²)`, at a state average with S and D and the relaxed F^[F], `2 n_ao² + 3 n_mo²` | the pass's batches in the ERI buffer; the field's r_c and W^F (at a state average S, D and a product first), a product and h^F, `3 n_ao² + n_ao n_mo + 3 n_mo²`, at a state average with the relaxed F^[F], `3 n_mo²`; the active block's Gram, `3 s n_aux n_act²`; a run's derivative blocks (`fb_mcscf::derivative`'s); at a state average `sa_terms`' w, `3 s n_aux n_mo²`, and its h and τ, `3 s n_mo²` each, the run's s fitted so that they are within `[eri] mem_per_gpu` |
-| `casscf_hessian_response` | λ^x, `n_x (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; the field's block, `3 n`, and at a state average its five terms, `15 n`, seven with dynamic weights, `21 n`; at a state average pinned, the eliminated pairs' ℋ, `n_x nroots²`, and θ^x, `n nroots²`, and every root's term, `n² nroots`, the field's `3 n nroots` in its room, and h^F's tenants (r_c, a product and h^F, pinned r_c and h^F), L_λF, `3 (n_pairs + nroots · dim + n_Θ)`, and the terms over every column, `(n + 2 n_x) n_x`; with dynamic weights g_s·λ^x, `nroots n_x`, and pinned Λ with z past it, `(n_x + 1)(n_pairs + nroots · dim + n_Θ)`, one root's product over them, `(n_x + 1)²`, the one-hot weights, `nroots²`, and the per-root scalars a_r and z·H_r·λ^x, `nroots (1 + n_x)` | a block of CP columns and their four CG vectors; at a state average `sa_terms`' w, `3 s n_aux n_mo²`, at `casscf_df_hessian`'s run of s atoms; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds"); with dynamic weights G and the roots' z_o and z_c, `nroots (2 n_pairs + nroots · dim)`, uploaded from `casscf_response`'s |
+| `casscf_hessian_response` | λ^x, `n_x (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; the field's block, `3 n`, and at a state average its five terms, `15 n`, seven with dynamic weights, `21 n`; at a state average pinned, the eliminated pairs' ℋ, `n_x nroots²`, and θ^x, `n nroots²`, and every root's term, `n² nroots`, the field's `3 n nroots` in its room, and h^F's tenants (r_c, a product and h^F, pinned r_c and h^F), L_λF, `3 (n_pairs + nroots · dim + n_Θ)`, and the terms over every column, `(n + 2 n_x) n_x`; with dynamic weights g_s·λ^x, `nroots n_x`, and pinned Λ with z past it, `(n_x + 1)(n_pairs + nroots · dim + n_Θ)`, one root's product over them, `(n_x + 1)²`, the one-hot weights, `nroots²`, and the per-root scalars a_r and z·H_r·λ^x, `nroots (1 + n_x)` | a block of CP columns and their four CG vectors; H's block of them, `k (n_mo² + 2 n_ao n_occ + 2 n_ao²)` at k columns; at a state average `sa_terms`' w, `3 s n_aux n_mo²`, at `casscf_df_hessian`'s run of s atoms; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds"); with dynamic weights G and the roots' z_o and z_c, `nroots (2 n_pairs + nroots · dim)`, uploaded from `casscf_response`'s |
 | `casscf_hessian` | the sum and the modes, `n²` each, the dipole derivative, `3 n`, and the intensities, `n`, the weights, with dynamic weights v, and under `[hessian] terms` the parts, `n²` each (three of one root, five of a state average's, seven with dynamic weights) | the eigensolve |
 
 ## The bars
@@ -748,6 +753,7 @@ so host-side times are inflated; the passes on the card are not.
 | its `explicit` scope whole, the rotation's walks and J/K passes in it at a state average | 7.4 s | 133.2 s: 440, 134 | 133.8 s: 440, 134 | 128.7 s: 440, 134 |
 | `casscf_hessian_response` | 276.2 s, 88 % | 439.0 s, 67 % | 446.0 s, 67 % | 450.6 s, 67 % |
 | its CP columns, products, J/K passes; the solve | 69, 1729, 3059; 276.0 s | 66, 1815, 4110; 373.5 s | 66, 1738, 4098; 379.7 s | 66, 1765, 4106; 378.3 s |
+| With H̃'s products a J/K pass a block and H's diagonal a pass a run of core orbitals (#3134; commit 2476d97a against it, the same day on the same card, load under 8): execute mode; the solve's J/K passes; `casscf_hessian_response` | 248.2 s → 199.1 s; 3060 → 102; 222.0 s → 172.9 s | not rerun | not rerun | not rerun |
 | its largest unreduced residual; the probe's ρ | 2.4e-10; 0.215 | 6.1e-11; 0.155 | 6.3e-11; 0.234 | 7.4e-11; 0.224 |
 | root I's parameter Hessian, its J/K passes; T(·, ·, z); L_xλ | —; —; — | 5.9 s, 100; 19.3 s; 40.1 s | 6.3 s, 100; 20.4 s; 39.4 s | 12.2 s, 202; 19.6 s; 40.3 s |
 | `casscf_hessian` | 0.22 s | 0.16 s | 0.19 s | 0.13 s |
@@ -768,7 +774,12 @@ Where the time goes:
 - **The CP solve.** It is the Hessian, 88 % of one root's and two thirds
   of a state average's. It makes one J/K pass a column a product, at
   84 ms each: 3059 to 4110 passes for 1729 to 1815 products, the block
-  product of `fb_mcscf::hessian::Hessian::block` (#3096) uncalled (#3134).
+  product of `fb_mcscf::hessian::Hessian::block` (#3096) uncalled. With
+  it (#3134) one root's 69 columns take one pass a block product, 102
+  passes in all, but a pass of 138 densities costs 1.6 s: each column's
+  own half-transform and exchange contraction stay, and only C_occ's
+  half-transform is shared, so the response falls by a fifth, not by the
+  passes' thirtyfold.
   One root's 69 columns are the 66 coordinates and the field's three
   (#3442). Its largest unreduced residual, 2.4e-10, is past the
   response tolerance's 1e-10 (#3511).

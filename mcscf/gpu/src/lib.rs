@@ -67,7 +67,7 @@ pub mod solve;
 pub mod third_derivative;
 pub mod zvector;
 
-use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use fb_core_gpu::device::{PartMut, split_at_mut, wwr_blas_operation, wwr_blas_side_mode};
 
 /// BLAS's untransposed operand.
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
@@ -81,4 +81,26 @@ const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 pub(crate) fn home<T>(end: &mut Option<T>, what: &str) -> T {
     end.take()
         .unwrap_or_else(|| panic!("the {what}'s host end is home: no earlier read failed"))
+}
+
+/// `of` cut into runs of `lens`, one after another from its start, handed
+/// to `go` as one slice.
+pub(crate) fn cut<'a, R>(
+    mut of: PartMut<'a, f64>,
+    lens: &[usize],
+    done: Vec<PartMut<'a, f64>>,
+    go: impl for<'x> FnOnce(&mut [PartMut<'x, f64>]) -> R,
+) -> R {
+    match lens.split_first() {
+        None => {
+            let mut done = done;
+            go(&mut done)
+        }
+        Some((&len, rest)) => {
+            let (head, tail) = split_at_mut(&mut of, len);
+            let mut done: Vec<PartMut<'_, f64>> = done;
+            done.push(head);
+            cut(tail, rest, done, go)
+        }
+    }
 }

@@ -64,8 +64,11 @@
 //! F^A and F, γ and Γ, the diagonals of ppaa's and papa's blocks
 //! (`(pp|uv)` and `(pu|pv)`, whence `hdm2`'s diagonal and `jkcaa`), and
 //! `6 (pi|pi) − 2 (pp|ii)` over every p and core i, the diagonal of
-//! `Cᵀ (6 K_i − 2 J_i) C` from one J/K pass of each core orbital's
-//! density in turn, so the manager's least is the product's.
+//! `Cᵀ (6 K_i − 2 J_i) C`, of each core orbital's density with its own
+//! sum: a run of core orbitals a pass, as many as the store's scratch
+//! past the pieces holds sums of (`n_ao²` each) and the manager's buffer
+//! holds a pass of, one at the least, so the manager's least is the
+//! product's and the store is not widened for it.
 //!
 //! | C++ (`cpp-final:src/response/hessian`) | Rust |
 //! |---|---|
@@ -298,10 +301,9 @@ impl<'a> Hessian<'a> {
         let (mut own, mut scratch) = split_at_mut(store, m2 * (1 + a2));
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, ai) = (n as i32, m as i32, a as i32);
-        let (mut s, mut rest) = split_at_mut(&mut scratch, n * n);
-        let (mut y, mut rest) = split_at_mut(&mut rest, n * m);
-        let (mut pieces, mut big) = split_at_mut(&mut rest, pieces_len(m, nc, a));
-        let mut big = part_mut(&mut big, 0, a2 * a2);
+        let (mut y, mut rest) = split_at_mut(&mut scratch, n * m);
+        let (mut pieces, mut sums) = split_at_mut(&mut rest, pieces_len(m, nc, a));
+        let mut big = part_mut(&mut sums, 0, a2 * a2);
         let (mut h_mo, mut h_act) = split_at_mut(&mut own, m2);
         let gpu = held.gpu(0);
 
@@ -417,40 +419,74 @@ impl<'a> Hessian<'a> {
         }
 
         // 6 (pi|pi) − 2 (pp|ii): of each core orbital's D = 2 C_i C_iᵀ,
-        // the pass's 3 K − J, then diag(Cᵀ S C) by a batch of dots.
-        for i in 0..nc {
-            manager.build_jk(
-                dims,
-                basis,
-                held,
-                (&[Density::Occupied(part(&c, n * i, n), 1)], false),
-                &mut [JkSum {
-                    j: &[-1.0],
-                    k: &[3.0],
-                    into: part_mut(&mut s, 0, n * n),
-                }],
-            )?;
-            let gpu = held.gpu(0);
-            gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &s, ni, &c, ni, 0.0, &mut y, ni)?;
-            gpu.gemm_strided_batched(
-                OP_T,
-                OP_N,
-                1,
-                1,
-                ni,
-                1.0,
-                &c,
-                ni,
-                n as i64,
-                &y,
-                ni,
-                n as i64,
-                0.0,
-                &mut part_mut(&mut pieces, at + m * i, m),
-                1,
-                1,
-                mi,
-            )?;
+        // the pass's 3 K − J, then diag(Cᵀ S C) by a batch of dots; a run
+        // of core orbitals a pass, as many as the scratch past the pieces
+        // holds sums of and the manager's buffer holds a pass of, each sum
+        // its own density's (the unit window of `block_product`).
+        let room = (sums.len() / (n * n)).min(nc);
+        let (j_unit, k_unit): (Vec<f64>, Vec<f64>) = (0..(2 * room).saturating_sub(1))
+            .map(|i| {
+                if i + 1 == room {
+                    (-1.0, 3.0)
+                } else {
+                    (0.0, 0.0)
+                }
+            })
+            .unzip();
+        let mut first = 0;
+        while first < nc {
+            let densities: Vec<Density<'_>> = (first..nc.min(first + room))
+                .map(|i| Density::Occupied(part(&c, n * i, n), 1))
+                .collect();
+            // The widest run the buffer holds; one core orbital is the
+            // pass a column's product makes.
+            let mut run = densities.len();
+            while run > 1
+                && manager
+                    .pass_width(dims, &densities[..run], run, false)
+                    .is_none()
+            {
+                run -= 1;
+            }
+            let lens: Vec<usize> = std::iter::repeat_n(n * n, run).collect();
+            crate::cut(reborrow(&mut sums), &lens, Vec::new(), |views| -> Status {
+                let mut into: Vec<JkSum<'_, '_>> = (views.iter_mut().enumerate())
+                    .map(|(j, view)| JkSum {
+                        j: &j_unit[room - 1 - j..][..run],
+                        k: &k_unit[room - 1 - j..][..run],
+                        into: reborrow(view),
+                    })
+                    .collect();
+                manager.build_jk(dims, basis, held, (&densities[..run], false), &mut into)?;
+                drop(into);
+                let gpu = held.gpu(0);
+                for (j, view) in views.iter().enumerate() {
+                    gpu.gemm(
+                        OP_N, OP_N, ni, mi, ni, 1.0, view, ni, &c, ni, 0.0, &mut y, ni,
+                    )?;
+                    gpu.gemm_strided_batched(
+                        OP_T,
+                        OP_N,
+                        1,
+                        1,
+                        ni,
+                        1.0,
+                        &c,
+                        ni,
+                        n as i64,
+                        &y,
+                        ni,
+                        n as i64,
+                        0.0,
+                        &mut part_mut(&mut pieces, at + m * (first + j), m),
+                        1,
+                        1,
+                        mi,
+                    )?;
+                }
+                Ok(())
+            })?;
+            first += run;
         }
 
         // The one read, and the diagonal on the host.
