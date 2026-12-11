@@ -843,9 +843,10 @@ despite the partition. Two cases:
 
 - confirm it merged (`gh pr view <M> --json state` reads `MERGED`) and the
   issue closed (`gh issue view <n> --json state`);
-- tear the worktree down. An agent that built has initialised
-  `deps/WarpWraps`, so plain `remove` refuses — check it is clean first, then
-  force (see the `worktree` skill):
+- tear the worktree down. A pool worktree is not removed: B4.1's
+  teardown puts it back on a clean `origin/main` instead. Any other worktree
+  an agent built in has initialised `deps/WarpWraps`, so plain `remove`
+  refuses — check it is clean first, then force (see the `worktree` skill):
 
   ```bash
   git -C .claude/worktrees/<wt> status --porcelain --ignore-submodules=none
@@ -882,8 +883,8 @@ only in this report.
 ## Subagent prompt
 
 Fill in `<…>`. Keep it self-contained — the agent has none of your context.
-`<preset>` is `auto` — the least-loaded live card; the run prints which — or
-the agent's own card when the user assigns one per agent. Under `both`, give
+`<preset>` is the agent's card, its pool worktree's (B4.1): `default` for
+the 3080, `hip` for the gfx1200. Under `both`, give
 the two runs `--preset default` (CUDA) and `--preset hip` (HIP) and drop the
 fallback line. `<J>` is the job count from B4.1 (with a per-agent thread
 count, prefix the gate with `BUILD_JOBS=<J>`). `<email>` is
