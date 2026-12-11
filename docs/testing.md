@@ -1345,11 +1345,13 @@ card OOMed it. So:
   case keeps its file as its module path (`hessian_device::case`). Only
   what must be a process of its own is kept apart: a case that counts the
   process's threads (`harness = false`, or against a baseline), one that
-  reads the process's device memory across whole runs, and a binary whose
-  static caches would OOM beside another's (#1248). A child re-run passes
+  reads the process's device memory across whole runs, a binary whose
+  static caches would OOM beside another's (#1248), and a sanitizer's
+  planted self-check, built only under its feature. A child re-run passes
   its case's whole path. `doc_check/tests/test_binaries.rs` lists each held
   crate's binaries and why each is apart, so a new top-level file under
-  its `tests/` fails; `fb-steps` is held today.
+  its `tests/` fails; `fb-steps`, `fb-mcscf`, `fb-integrals` and
+  `fb-recipes` are held.
 - **Threads within a case are the case's own.** A tier-4 test's plan
   starts its executor and host pool itself, and they are joined when the
   plan drops
@@ -1462,11 +1464,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against the generator at its defaults, function for function;
   `contraction_matches_the_scaled_reference` is its fast representative.
 - `fb-mcscf`'s `the_cc_pvdz_cases_reach_pyscfs_df_casscf`
-  (`tests/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
+  (`tests/device/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
   cc-pVDZ cases in turn, each to PySCF's DF-CASSCF;
   `h2o_631g_reaches_pyscfs_df_casscf` is its fast representative.
 - `fb-mcscf`'s `h2co_dynamic_weights_reach_the_reference`
-  (`tests/dw_solve_device.rs`), the dynamically weighted loop on H₂CO at
+  (`tests/device/dw_solve_device.rs`), the dynamically weighted loop on H₂CO at
   β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
   `casscf_examples` (`tests/examples.rs`), whose `casscf_dw.toml` runs
   the dynamic weights through the binary, is its fast representative.
@@ -1575,7 +1577,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_screen_zeroes_only_columns_under_the_threshold_on_benzene` is its
   family's representative.
 - `fb-integrals`' `matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8`
-  (`tests/three_center_hessian.rs`), the three-center second derivative
+  (`tests/device/three_center_hessian.rs`), the three-center second derivative
   of a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, the whole ladder through
   `(gg|8)`, against its committed difference of the gradient;
   `matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz` is
@@ -1585,19 +1587,19 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `[scf.stability]` defaults, about 15 s of SCF and Davidson; water's
   `waters_lowest_eigenvalues_match_pyscf` is its family's representative.
 - `fb-integrals`' `matches_the_difference_and_sums_to_zero_at_g_and_l_8`
-  (`tests/three_center_gradient.rs`), the same ZnH2's three-center
+  (`tests/device/three_center_gradient.rs`), the same ZnH2's three-center
   gradient against its committed difference, its guard the whole
   ladder's (mn|P) contracted on the host;
   `matches_the_difference_and_sums_to_zero_in_cc_pvdz` is its family's
   representative.
 - `fb-integrals`' `assembled_blocks_match_the_contracted_gradient_at_g_and_l_8`
-  (`tests/three_center_derivative.rs`), the same ZnH2's uncontracted
+  (`tests/device/three_center_derivative.rs`), the same ZnH2's uncontracted
   first derivative, every aux atom's block assembled on the host against
   the contracted gradient;
   `assembled_blocks_match_the_contracted_gradient_in_cc_pvdz` is its
   family's representative.
 - `fb-integrals`' `matches_the_difference_of_the_hessian_at_g_and_l_8`
-  (`tests/three_center_cubic.rs`), the same ZnH2's three-center third
+  (`tests/device/three_center_cubic.rs`), the same ZnH2's three-center third
   derivative, the whole ladder through `(gg|8)`, against its committed
   difference of the Hessian;
   `matches_the_difference_of_the_hessian_is_symmetric_and_sums_to_zero`,
@@ -1618,7 +1620,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
   representative.
 - `fb-integrals`' `zinc_hydride_first_order_slices_match_the_hessians_difference_at_any_run_width`
-  (`tests/cubic_first_order_device.rs`), `EriManager::cubic_first_order`
+  (`tests/device/cubic_first_order_device.rs`), `EriManager::cubic_first_order`
   on a skew ZnH2 in def2-SVP / def2-universal-JKFIT against the Hessian's
   committed difference, every coordinate a run and one run of all (#2799);
   `water_first_order_slices_match_the_hessians_difference_at_any_run_width`
@@ -1662,31 +1664,31 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several`
   is its family's representative.
 - `fb-integrals`' `narrowest_and_split_passes_agree_with_the_widest_fused_one`
-  (`tests/df_hessian_device.rs`), the Hessian's three-center pass at the
+  (`tests/device/df_hessian_device.rs`), the Hessian's three-center pass at the
   narrowest batches and split, against the widest fused one;
   `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
   family's representative. The check matches a case by its function
-  name, so `tests/df_gradient_device.rs`' case of the same name, under
+  name, so `tests/device/df_gradient_device.rs`' case of the same name, under
   the bar, is passed over with it.
 - `fb-integrals`' `two_gpus_of_one_card_give_one_gpus_hessian`
-  (`tests/df_hessian_device.rs`), the same pass on two logical GPUs of
+  (`tests/device/df_hessian_device.rs`), the same pass on two logical GPUs of
   one card against one;
   `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
   family's representative.
 - `fb-integrals`' `one_occupied_column_a_batch_matches_one_walk`
-  (`tests/df_hessian_device.rs`), the cross terms a batch for each
+  (`tests/device/df_hessian_device.rs`), the cross terms a batch for each
   occupied column against one walk;
   `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
   family's representative.
 - `fb-integrals`'
   `a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run`
-  (`tests/df_hessian_device.rs`), the cross terms over a store and its
+  (`tests/device/df_hessian_device.rs`), the cross terms over a store and its
   partner a batch for each of the water's orbitals, and on two logical
   GPUs of one card, against one walk on one;
   `a_store_and_its_partner_of_every_orbital_match_pyscf` is its family's
   representative.
 - `fb-integrals`' `gpus_of_one_card_give_one_gpus_explicit_and_cross_terms`
-  (`tests/df_hessian_device.rs`), the explicit pass and the cross terms
+  (`tests/device/df_hessian_device.rs`), the explicit pass and the cross terms
   on two and three logical GPUs of one card against one;
   `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
   family's representative.
@@ -1712,7 +1714,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities` is its
   family's representative.
 - `fb-integrals`' `pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces`
-  (`tests/df_gradient_device.rs`), the store's gradient pass split every
+  (`tests/device/df_gradient_device.rs`), the store's gradient pass split every
   way, at the narrowest batches and on two logical GPUs, against the
   fused one; `the_pass_matches_the_energys_difference_on_a_skew_water` is
   its family's representative.
@@ -1790,20 +1792,20 @@ item's case its first name after the crate, which `fb-doc-check`'s
   water's in cc-pVTZ-JKFIT through the same code, is its family's
   representative.
 - `fb-integrals`' `zinc_hydrides_cubic_matches_the_difference_of_the_explicit_pass`
-  (`tests/cubic_explicit_device.rs`), `EriManager::cubic` on a skew ZnH2
+  (`tests/device/cubic_explicit_device.rs`), `EriManager::cubic` on a skew ZnH2
   in def2-SVP / def2-universal-JKFIT against the explicit pass's
   committed difference, most of its time the centres' terms of its bars
   on the host; `waters_cubic_matches_the_difference_of_the_explicit_pass`
   is its family's representative.
 - `fb-integrals`' `localized_cross_terms_hold_to_the_canonical_ones`
-  (`tests/df_hessian_device.rs`), the cross terms over localized pairs of
+  (`tests/device/df_hessian_device.rs`), the cross terms over localized pairs of
   a water dimer, rotated, dropped, shuffled and with U held, against the
   plain ones, seven plans at five-column batches (#2693); `examples.rs`'
   `hessian_example`, whose `[hessian] cross_pair_threshold` takes the
   localized cross terms through the binary, is its family's
   representative.
 - `fb-integrals`' `two_gpus_of_one_card_give_one_gpus_derivative_jk_at_every_other_placement`
-  (`tests/jk_derivative_device.rs`), the derivative J/K on two logical
+  (`tests/device/jk_derivative_device.rs`), the derivative J/K on two logical
   GPUs of one card against one, streamed, every row resident, and at two
   factors streamed and in column blocks;
   `two_gpus_of_one_card_give_one_gpus_derivative_jk`, the placements whose

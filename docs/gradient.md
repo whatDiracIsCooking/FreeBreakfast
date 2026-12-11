@@ -605,7 +605,7 @@ measures" on the same card, the same fit at the J/K width (2.543 s and
   emulation reaches. It stays off by default, as the switch is: its
   accuracy at 53 bits is held by `fb-core-gpu`'s
   `fp64_emulation_reaches_an_f64_syrk_alone` and, for the fit's product,
-  on water by `integrals/gpu/tests/df_gradient_device.rs`'s
+  on water by `integrals/gpu/tests/device/df_gradient_device.rs`'s
   `the_packed_fit_is_the_sum_over_every_column`, not by a bar at these
   sizes, and HIP has none.
 - **The passes do not move**: pass one and pass two are the code they
@@ -929,7 +929,7 @@ The bars: the pass's three-center term plus the host's metric term
 against a central difference (h = 1e-4 bohr) of ½ tr(D J) − ¼ tr(D K)
 from `build_jk`, within 1e-7 hartree/bohr, the difference's truncation
 error (measured 1.6e-9 on a skew water in cc-pVDZ, the second-order
-difference; `integrals/gpu/tests/df_gradient_device.rs`); narrowest batches,
+difference; `integrals/gpu/tests/device/df_gradient_device.rs`); narrowest batches,
 split terms, resident rows and two GPUs (logical, and two devices at tier
 5) each against the plain run within 1e-11, √N ε of the atomic adds and
 the sum over the GPUs; and A and u from the MO store against pass one's,
@@ -961,8 +961,8 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 |---|---|
 | `Σ M dS/dR`, `Σ M dT/dR`, `Σ M dV/dR`, `Σ M d(P\|Q)/dR`, each from a spherical M, on the crate's pool | `fb-integrals-host`, a module each (`integrals/host/src/`) |
 | The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP |
-| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) |
-| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `integrals/gpu/tests/df_gradient_device.rs`, and its two runs through the steps `steps/tests/device/df_gradient_device.rs` |
+| One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/device/three_center_gradient.rs`) |
+| The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `integrals/gpu/tests/device/df_gradient_device.rs`, and its two runs through the steps `steps/tests/device/df_gradient_device.rs` |
 | The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient/`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/device/one_electron_gradient_device.rs` and `gradient_device.rs` |
 
 The multipole gradient of `experimental/one_electron_gradients`,

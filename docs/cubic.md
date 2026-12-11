@@ -379,7 +379,7 @@ invariance"); each of the 165 is added at every ordering of its slots, so
 the accumulator holds the full tensor, symmetric under every permutation
 of its indices. The aux centre is inferred, so the sum over the atoms on
 an index is zero by construction; the check is the difference of the
-Hessian (`integrals/gpu/tests/three_center_cubic.rs`, a skew water's f
+Hessian (`integrals/gpu/tests/device/three_center_cubic.rs`, a skew water's f
 classes and a skew ZnH2's every class through `(gg|8)`, cc-pVTZ /
 cc-pVTZ-acCD-6-6). Its parameter block is `ssd2eri3`'s with `H` replaced
 by `T`, its cells the Hessian's, and a launch's cells are cut toward the

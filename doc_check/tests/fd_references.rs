@@ -465,13 +465,13 @@ const EXEMPT: [(&str, &str, &str); 12] = [
          microseconds; no step's quantity is differenced (#3102)",
     ),
     (
-        "mcscf/gpu/tests/rotation_device.rs",
+        "mcscf/gpu/tests/device/rotation_device.rs",
         "central",
         "a parameter difference at one geometry, C exp(±ε K), seconds on the water fixture; \
          no geometry is displaced (#3106)",
     ),
     (
-        "mcscf/gpu/tests/rotation_device.rs",
+        "mcscf/gpu/tests/device/rotation_device.rs",
         "five_point",
         "the explicit pieces' parameter difference at one geometry, C exp(±h K) and \
          exp(±2 h K), seconds on the water fixture; no geometry is displaced (#3266)",
