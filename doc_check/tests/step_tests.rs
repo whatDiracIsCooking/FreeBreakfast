@@ -78,7 +78,6 @@ const KEPT: &[(&str, u32)] = &[
     ("eri_host", 3608),
     ("mp2_hessian_device", 3634),
     ("one_electron_cubic_device", 3632),
-    ("one_electron_hessian_device", 3632),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
@@ -90,13 +89,6 @@ const STAYS: &[(&str, &str)] = &[
         "its number is fb-steps' own body's (`steps/src/steps/hessian/sum.rs`, with \
          `one_electron_hessian.rs` and `hessian_response.rs`); moving the body to its crate is \
          the fix",
-    ),
-    (
-        "hessian_response_device",
-        "its second chain run's subject is the step's host cap, `hessian_shell` holding M¹ \
-         alone past `[hessian_shell] one_electron_bytes` and the step building S^x, T^x and V^x \
-         (a budget facility, docs/step.tmp.md, \"What the steps crate tests\"); the response \
-         part's numbers are fb-scf's (#3671)",
     ),
     (
         "examples",
@@ -117,12 +109,6 @@ const STAYS: &[(&str, &str)] = &[
         "its check is fb-scf's (`fb_scf::stability::check`, #3738); its cases over it convert \
          to fb-scf on committed arrays in a follow-up; gly10's C would be 4.2 MiB and still \
          build an ERI (decision 6)",
-    ),
-    (
-        "steps_device",
-        "the orthogonalizer step's one chain run (its body is `fb_scf::Orthogonalizer`, its numbers \
-         fb-scf's, #3737) and the default device cap read after setup, a wrapper facility: two \
-         chain runs the scan reads as the SCF's",
     ),
     ("leak_device", "the leak case, a wrapper facility"),
     (
@@ -193,12 +179,6 @@ const STAYS: &[(&str, &str)] = &[
         "its solve is fb-cc's (#3676) and formaldehyde over it is fb-cc's `eom_device`; the \
          water's chain run stays, and the vectors' round trip, hand-rolled as `ccsd_device`'s, \
          the scan reads as a second chain run",
-    ),
-    (
-        "ccsd_lambda_device",
-        "its iteration is fb-cc's (#3677) and the frozen-core water over it is fb-cc's \
-         `lambda_device`; its placement, stage and ring-wait cases are the wrapper's, which the \
-         scan reads as chain runs",
     ),
     (
         "ccsd_response_device",
@@ -622,7 +602,9 @@ fn target(text: &str, code: &str) -> String {
 
 /// Whether a chain run's subject is a facility of the wrapper (forced
 /// batches, a ring of one, logical GPUs, the executor's width, a replay,
-/// the allocation record), by the case's text or its name.
+/// the allocation record, the step's own round trip through its files, its
+/// stage report, its host-wait count, a device or host cap the budget
+/// reads), by the case's text or its name.
 fn wrapper(text: &str, name: &str) -> bool {
     let b = text.as_bytes();
     let assigns = |word: &str, then: &[u8]| {
@@ -641,6 +623,8 @@ fn wrapper(text: &str, name: &str) -> bool {
             "mem_per_gpu",
             "AllocationRecord",
             "live_bytes",
+            "sync_stages",
+            ".caps()",
         ]
         .iter()
         .any(|p| text.contains(p))
@@ -658,6 +642,12 @@ fn wrapper(text: &str, name: &str) -> bool {
             "narrowest_batches",
             "allocation_record",
             "leak",
+            "round_trip",
+            "stages",
+            "host_wait",
+            "waits_only",
+            "device_cap",
+            "past_the_cap",
         ]
         .iter()
         .any(|p| name.contains(p))
@@ -911,6 +901,26 @@ fn a_planted_offender_fails() {
             "j",
             &(config("casscf") + plan + "    let Err(e) = r else { panic!() };\n"),
         );
+    // The wrapper's facilities (#3777): a hand-rolled round trip through
+    // the step's files, a stage report, a host-wait count, a cap.
+    let facilities = once.clone()
+        + &case(
+            "the_amplitudes_round_trip_with_no_iteration",
+            &(config("casscf") + plan),
+        )
+        + &case(
+            "k",
+            &(config("casscf") + "    config.sync_stages = true;\n" + plan),
+        )
+        + &case(
+            "the_turn_waits_only_in_its_rings",
+            &(config("casscf") + plan),
+        )
+        + &case(
+            "l",
+            &(config("casscf") + "    let c = bus.ledger().caps();\n" + plan),
+        )
+        + &case("the_response_past_the_cap", &(config("casscf") + plan));
 
     // Within the rule: one chain run, a reference load, a budget read,
     // two targets, a `*_host` file's plans, a refusal.
@@ -920,6 +930,7 @@ fn a_planted_offender_fails() {
         ("two_targets_device", twice_other),
         ("plans_host", host),
         ("refusal_device", refusal),
+        ("facilities_device", facilities.clone()),
     ]);
     assert!(
         failures(&within, &[], &[]).is_empty(),
@@ -929,6 +940,14 @@ fn a_planted_offender_fails() {
 
     // Over it: a second run for a target (through a `common/` helper), a
     // bare call, an imported name and its associated function, a probe.
+    // The facilities beside a second real run for the target still fail.
+    let facilities_twice = facilities + &case("m", &(config("casscf") + plan));
+    let got = failures(&files(&[("facilities_device", facilities_twice)]), &[], &[]);
+    assert!(
+        got.len() == 1 && got[0].contains("facilities_device.rs runs the chain casscf ×2"),
+        "{got:?}"
+    );
+
     let over = files(&[
         ("twice_device", twice.clone()),
         ("bare_device", bare),
