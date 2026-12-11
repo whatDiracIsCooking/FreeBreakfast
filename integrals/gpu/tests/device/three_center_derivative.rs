@@ -39,8 +39,7 @@
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
-#[path = "common/cut.rs"]
-mod cut;
+use crate::common::cut;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;

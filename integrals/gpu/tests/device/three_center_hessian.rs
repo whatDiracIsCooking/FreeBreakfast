@@ -58,7 +58,7 @@
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
-mod common;
+use crate::common;
 
 use common::{cut, fd};
 use fb_basis::BasisSet;

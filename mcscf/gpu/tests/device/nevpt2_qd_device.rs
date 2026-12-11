@@ -68,8 +68,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-mod common;
-mod nevpt2_reference;
+use crate::nevpt2_reference;
 
 use std::path::{Path, PathBuf};
 

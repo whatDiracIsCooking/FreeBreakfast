@@ -60,7 +60,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::orbital_pairs::Pairs;
 
-mod common;
+use crate::common;
 
 use common::water::{
     self, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared, TOLERANCE, Terms,

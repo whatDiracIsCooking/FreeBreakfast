@@ -75,7 +75,7 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-mod common;
+use crate::common;
 use common::pyscf_rows;
 
 /// F^[x] and the right-hand sides against the fixture, relative to each

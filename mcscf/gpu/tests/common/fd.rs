@@ -26,11 +26,12 @@ pub fn writing() -> bool {
 }
 
 /// The command that writes `test`'s references: its generator case,
-/// `writes_the_difference_references`, alone, in release, under [`WRITE`].
+/// `writes_the_difference_references` of the module `test` of the device
+/// binary, alone, in release, under [`WRITE`].
 pub fn command(test: &str) -> String {
     format!(
-        "{WRITE}=1 cargo test --release --locked -p {} --test {test} -- --include-ignored \
-         --exact writes_the_difference_references --test-threads=1",
+        "{WRITE}=1 cargo test --release --locked -p {} --test device -- --include-ignored \
+         --exact {test}::writes_the_difference_references --test-threads=1",
         env!("CARGO_PKG_NAME")
     )
 }
