@@ -267,16 +267,20 @@ rounding's, which differs from run to run. Water cc-pVDZ CAS(4,4) SA-2 at
 (0.7, 0.3) over the default active space is such a case: by its third
 macro iteration the loop is at the C₂ᵥ point, |g| 1.6e-2, and from there
 two runs reach the same energy at the two images, their gradients the
-same with the H atoms swapped and y negated. Nothing in the loop picks an
-image: its guess, the CI's start and the Davidson's are each the same on
-every run, and making the rounding the same is bitwise equality, which
-the tree does not pursue ([`testing.md`](testing.md), "Acceptance
-criteria: one run, a bar from analysis"). So the four examples whose
-answer would be one image, `casscf_sa_gradient.toml`,
-`casscf_dw_gradient.toml`, `casscf_nac.toml` and `casscf_dw_nac.toml`,
+same with the H atoms swapped and y negated. Whether the step leaves at
+all is rounding's too: of two runs of water's SA-3 at (0.4, 0.4, 0.2),
+one left in 15 macro iterations and one converged at the saddle in 8,
+4.5 mEh higher, which the Z-vector's probe then refuses. Nothing in the
+loop picks an image: its guess, the CI's start and the Davidson's are
+each the same on every run, and making the rounding the same is bitwise
+equality, which the tree does not pursue ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). So the five
+examples whose answer would be one image or the saddle,
+`casscf_sa_gradient.toml`, `casscf_dw_gradient.toml`,
+`casscf_nac.toml`, `casscf_dw_nac.toml` and `qd_nevpt2_gradient.toml`,
 take `water_cs.xyz`, the same water with one O–H bond stretched to
 1.0 Å, which has no mirror exchanging the H atoms: two runs of each give
-the same gradient or coupling element for element, to 3e-14 (the RTX
+the same gradient or coupling element for element, to 6e-14 (the RTX
 3080, CUDA).
 
 **The preconditioner is shifted** (#3254): the augmented Hessian's

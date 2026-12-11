@@ -1,17 +1,19 @@
-# The SC-QD-NEVPT2 nuclear gradient of water's second QD state in cc-pVDZ
-# over the three lowest singlets' state-averaged DF-CASSCF, CAS(4,4) over
-# the RHF's frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, the
-# O 1s frozen: roots 0 and 1 at equal weights (a zeta pair), root 2 at a
-# smaller one (two rotating pairs), the state mixing roots 1 and 2. Writes the SCF's and the CASSCF's
-# files, as casscf_sa.toml does; nevpt2_response.json (the state, H_eff's
-# eigenvalues, the mix, zeta and Theta, the Z-vector's residual and the
-# symmetry gate's six blocks) and the multipliers and the extra MO adjoint
-# as .npy; and gradient.json and gradient.npy (n_atom x 3, hartree/bohr),
-# the record holding the state, H_eff's eigenvalues and its gaps beside
-# the CASSCF gradient's; beside budget.txt and timing.json.
+# The SC-QD-NEVPT2 nuclear gradient of water's second QD state in cc-pVDZ,
+# one O-H bond stretched (water_cs.xyz), over the three lowest singlets'
+# state-averaged DF-CASSCF, CAS(4,4) over the RHF's frontier orbitals, the
+# DF-RHF's own fit in cc-pVDZ-JKFIT, the O 1s frozen: roots 0 and 1 at
+# equal weights (a zeta pair), root 2 at a smaller one (two rotating
+# pairs), the state mixing roots 1 and 2. Writes the SCF's and the
+# CASSCF's files, as casscf_sa.toml does; nevpt2_response.json (the state,
+# H_eff's eigenvalues, the mix, zeta and Theta, the Z-vector's residual
+# and the symmetry gate's six blocks) and the multipliers and the extra MO
+# adjoint as .npy; and gradient.json and gradient.npy (n_atom x 3,
+# hartree/bohr), the record holding the state, H_eff's eigenvalues and its
+# gaps beside the CASSCF gradient's; beside budget.txt and timing.json.
 
 [molecule]
-xyz = "water.xyz"      # Angstrom, relative to this file
+xyz = "water_cs.xyz"    # Angstrom, relative to this file
+                        # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
 
 [basis]
 name = "cc-pvdz"
