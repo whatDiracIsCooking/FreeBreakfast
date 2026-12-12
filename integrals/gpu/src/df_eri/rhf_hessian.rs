@@ -16,10 +16,7 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 
-use super::{CrossSide, EriDims, EriManager, HessianInto, Localized, ResidentScratch, Store};
-
-/// gpu0, where M¹ and the closed shell's matrices live.
-const GPU0: usize = 0;
+use super::{CrossSide, EriDims, EriManager, GPU0, HessianInto, Localized, ResidentScratch, Store};
 
 impl EriManager {
     /// The DF-RHF Hessian's three-center term and its Coulomb and exchange

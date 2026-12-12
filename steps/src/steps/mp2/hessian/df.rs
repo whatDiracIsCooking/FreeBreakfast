@@ -25,13 +25,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, EriManager, HessianInto, ResidentScratch};
-use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
-use fb_integrals_host::s_overlap_hessian::overlap_hessian;
-use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
-use fb_integrals_host::v_potential_en::point_charges;
-use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+use fb_integrals::df_eri::EriManager;
 
 use super::planned;
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -40,7 +34,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The cross terms' least batch: one column of the store and one of its
 /// partner ([`EriManager::hessian_least`] at two).
@@ -238,19 +232,14 @@ impl Step<MainBus> for Mp2DfHessianStep {
         })
     }
 
-    /// On the host pool, the one-electron second derivatives at D_rel =
-    /// D + P_AO and the response's W, and `Σ W_PQ d²(P|Q)` at the
-    /// gradient's whole W_PQ; V_nn's. Then on gpu0 D̄ from the response's
-    /// P, D_rel and D′ = D + 2 P_AO up, and `C D̄`; M¹ on the host pool, up
-    /// to gpu0; d′ = d + 2 (d_rel − d), D′'s fit by linearity; and
-    /// [`EriManager::hessian`] over `mp2_df_gradient`'s store against C_occ
-    /// and C at s = −1 and its pairs `(d, D_rel)` and `(d_rel − d, D)`,
-    /// with the cross terms between `(c, C_occ, C, (d, D))` and
-    /// `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D′))`; then the sum.
+    /// [`EriManager::mp2_hessian`] over the carved D̄, `C D̄`, D_rel, D′
+    /// and M¹ and their host ends and d′, at the SCF's C, C_occ and D, the
+    /// response's P and W, and `mp2_df_gradient`'s store, sides, Coulomb
+    /// vectors and metric weights (its W_PQ and the exchange's), into the
+    /// eight terms; then the sum.
     ///
     /// # Errors
-    /// The manager's, a gemm's or a copy's failure; the wrapper names the
-    /// step.
+    /// The manager's; the wrapper names the step.
     fn compute(
         out: &mut Mp2DfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -262,135 +251,58 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let dims = &shared.dims;
         let x = 3 * dims.n_atom;
         let aux = aux_basis::<Self>(shared)?;
-        let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
+        let (n, o) = (dims.n_ao, dims.n_beta);
         let n2 = n * n;
         let scf = view.read(ScfStep);
         let response = view.read(Mp2ResponseStep);
         let pass = view.read(Mp2DfGradientStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let [c_fit, separable] = pass.hessian_sides().ok_or_else(|| {
+        let sides = pass.hessian_sides().ok_or_else(|| {
             Error::config("mp2_df_gradient kept no sides: the plan has no mp2_df_hessian")
         })?;
-        let [d, d_diff] = pass.coulomb_vectors();
         let c_device = scf.c_device();
-        let (c, c_occ) = (part(c_device, 0, n2), part(c_device, 0, n * o));
-        let d_device = part(scf.d_device(), 0, n2);
         let t = tenants(dims, GPU0)
             .gpu0
             .ok_or_else(|| Error::config("mp2_df_hessian's densities are gpu0's"))?;
-
-        // D̄, D_rel and D′ on the host, then up; C D̄; M¹; d′.
-        let stage = scope!("densities");
-        let mut h_d_bar = scratch.pinned(GPU0, t.h_d_bar);
-        h_d_bar.copy_from_slice(response.p_mo());
-        for i in 0..o {
-            h_d_bar[i + n * i] += 1.0;
-        }
-        let mut h_d_rel = scratch.pinned(GPU0, t.h_d_rel);
-        let mut h_d_prime = scratch.pinned(GPU0, t.h_d_prime);
-        for (((r, p2), d), p) in (h_d_rel.iter_mut().zip(h_d_prime.iter_mut()))
-            .zip(scf.d())
-            .zip(response.p_ao())
-        {
-            (*r, *p2) = (d + p, d + 2.0 * p);
-        }
-        drop(stage);
-        // The host's terms, at D_rel before it goes up.
-        let stage = scope!(info, "one-electron and metric terms");
-        let charges = point_charges(&shared.molecule);
-        let basis = &shared.basis;
-        let w_ao = response.w_ao();
-        let ([kinetic, potential, overlap], metric) = shared.host_pool().install(|| {
-            (
-                [
-                    kinetic_hessian(basis, &h_d_rel[..]),
-                    potential_en_hessian(basis, &charges, &h_d_rel[..]),
-                    overlap_hessian(basis, w_ao),
-                ],
-                [Some(pass.w()), pass.exchange().map(|(_, w)| w)]
-                    .map(|w| w.map(|w| metric_hessian(aux, w))),
-            )
-        });
-        drop(stage);
-        let nuclear = fb_basis::molecule::nuclear_repulsion_hessian(&shared.molecule);
+        let exchange = pass.exchange().map(|(_, w)| w);
+        let weights = [pass.w(), exchange.unwrap_or_default()];
+        let weights = &weights[..1 + usize::from(exchange.is_some())];
         let [
-            t_kinetic,
-            t_potential,
-            t_overlap,
-            t_nuclear,
-            _,
-            t_metric,
-            _,
-            _,
+            kinetic,
+            potential,
+            overlap,
+            nuclear,
+            three_center,
+            metric,
+            j,
+            k,
         ] = split(&mut out.terms, x * x);
-        t_kinetic.copy_from_slice(&kinetic);
-        t_potential.copy_from_slice(&potential);
-        for (to, s) in t_overlap.iter_mut().zip(&overlap) {
-            *to = -s;
-        }
-        t_nuclear.copy_from_slice(&nuclear);
-        for (i, m) in t_metric.iter_mut().enumerate() {
-            *m = metric.iter().flatten().map(|h| h[i]).sum();
-        }
-        let stage = scope!("densities");
-        let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
-        shared
-            .host_pool()
-            .install(|| metric_derivative_into(aux, &mut h_m1));
-        let mut h_fit = scratch.pinned(GPU0, t.h_fit);
-        for ((f, d), e) in h_fit.iter_mut().zip(d).zip(d_diff) {
-            *f = d + 2.0 * e;
-        }
-        let mut d_bar = scratch.device(GPU0, t.d_bar);
-        let mut left = scratch.device(GPU0, t.left);
-        let mut d_rel = scratch.device(GPU0, t.d_rel);
-        let mut d_prime = scratch.device(GPU0, t.d_prime);
-        let mut m1 = scratch.device(GPU0, t.m1);
-        {
-            let gpu = held.gpu(GPU0);
-            let dn = i32::try_from(n).map_err(|_| {
-                Error::unsupported(format!("{}: {n} is past a gemm's dimension", Self::NAME))
-            })?;
-            // Nothing rewrites these host ends: the `Pending`s are
-            // dropped, the bytes carved to the step's end.
-            drop(gpu.stream().upload(&mut d_bar, h_d_bar)?);
-            drop(gpu.stream().upload(&mut d_rel, h_d_rel)?);
-            drop(gpu.stream().upload(&mut d_prime, h_d_prime)?);
-            drop(gpu.stream().upload(&mut m1, h_m1)?);
-            gpu.gemm(
-                OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &d_bar, dn, 0.0, &mut left, dn,
-            )?;
-        }
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // The explicit pass and the cross terms, every GPU.
-        let terms = scope!(info, "three-center and cross terms");
-        let pairs: [CoulombPair<'_>; 2] = [(d, part(&d_rel, 0, n2)), (d_diff, d_device)];
-        let plain = fb_integrals::df_eri::CrossSide::new(c_fit, c_occ, c, (d, d_device));
-        let barred = fb_integrals::df_eri::CrossSide::new(
-            separable,
-            c_occ,
-            part(&left, 0, n2),
-            (&h_fit[..], part(&d_prime, 0, n2)),
-        );
-        let [_, _, _, _, three_center, _, j, k] = split(&mut out.terms, x * x);
-        manager.hessian(
+        manager.mp2_hessian(
             &dims.eri,
-            (&shared.basis, aux),
+            (&shared.basis, aux, &shared.molecule, shared.host_pool()),
             held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
-            &pairs,
-            fb_integrals::df_eri::Store::new(pass.store(), c_occ, c, -1.0),
-            HessianInto {
+            scratch,
+            (
+                [t.d_bar, t.left, t.d_rel, t.d_prime, t.m1].map(|s| scratch.device(GPU0, s)),
+                [t.h_d_bar, t.h_d_rel, t.h_d_prime, t.h_m1, t.h_fit]
+                    .map(|s| scratch.pinned(GPU0, s)),
+            ),
+            (
+                part(c_device, 0, n2),
+                part(c_device, 0, n * o),
+                scf.d(),
+                part(scf.d_device(), 0, n2),
+            ),
+            (response.p_mo(), response.p_ao(), response.w_ao()),
+            (pass.store(), sides, pass.coulomb_vectors()),
+            weights,
+            (
+                [kinetic, potential, overlap, nuclear, metric],
                 three_center,
-                exchange: None,
-                gradient: None,
-                cross: Some((part(&m1, 0, 3 * q * q), &[[plain, barred]], [j, k])),
-                localized: None,
-            },
+                [j, k],
+            ),
         )?;
-        drop(terms);
         sum(out);
         Ok(())
     }
