@@ -1,0 +1,612 @@
+//! A state average's root in `casscf_hessian_response`
+//! (`docs/casscf_hessian.md`, "The state-averaged Hessian"): past the CP
+//! columns Λ, its four response terms by name
+//! (`fb_mcscf::hessian_response::RESPONSE_TERMS`),
+//!
+//! ```text
+//! L_xλ Λ        = (G_I^x + I^x z) · λ^y          sa_terms::Tenants::lxl
+//! Λᵀ ∇²E_I Λ    = λ^x · H_I λ^y                  RelaxedHessian::apply_coupled at e_I
+//! Λᵀ T(·, Λ, z) = λ^x · T(·, λ^y, z)             ThirdDerivative::apply
+//! ΔH_I          = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I − E_s)  root_rotation::Tenants::run
+//! ```
+//!
+//! the last over the pairs of equal weights holding root I
+//! (`docs/casscf_hessian.md`, "Root rotations"), zero when none is;
+//! the operator at `casscf_response`'s z built once for both of its
+//! uses; root I's own parameter Hessian has its CI rows times `2 w_r` and
+//! its Θ rows times `2 (w_r − w_s)` at the one-hot weights, the rows'
+//! scale [`RelaxedHessian::apply_coupled`] leaves out. And its field
+//! block ([`Sa::split`], [`Sa::rotation_field`]), the five terms at y =
+//! F_c ([`FIELD_TERMS`]), three read out of the terms over every column,
+//! summed into the field block (`docs/casscf_hessian.md`, "The dipole
+//! derivative"). Moved from `fb-steps`' `casscf/hessian/sa_response.rs`
+//! and `sa_field.rs`, with the tenants' layout ([`SaSpans::new`]) lifted
+//! out of `cp.rs`'s (#3686).
+
+use fb_basis::BasisSet;
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals_host::pool::HostPool;
+
+use super::GPU0;
+use super::field::{Field, FieldSpans};
+use crate::derivative::{self, Point};
+use crate::hessian_response::{Columns, DIPOLE};
+use crate::relaxed_hessian::RelaxedHessian;
+use crate::root_rotation;
+use crate::sa_terms::{self, Rhs};
+use crate::third_derivative::{self, ThirdDerivative};
+use crate::zvector::rotating_pairs;
+
+/// A state average's field terms by name, in the order
+/// `casscf_hessian_response`'s field terms hold them.
+pub const FIELD_TERMS: [&str; 5] = [
+    "lxlambda_lambda",
+    "lambda_lxf",
+    "root_hessian",
+    "third",
+    "rotation",
+];
+
+/// A state average's root's tenants past `casscf_hessian_response`'s own
+/// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
+/// derivative integrals' walk ([`derivative::Spans`]), the operator at z
+/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), each in
+/// runs of at most the derivative's atoms, and the eliminated pairs'
+/// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
+/// of the operator's layout, the columns in and their covectors out;
+/// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
+/// z_o's and z_c's reads, z in the operator's layout, a block's host end
+/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ (`nroots²`
+/// a column, the field's three past the coordinates') and θ^x (`nroots²`
+/// a coordinate) and every root's term (`(3 n_atom)²` a root, after it the
+/// field's `3 n_atom × 3` in its room); h^F's and the field's terms': L_λF,
+/// three columns of the operator's layout, and the field's terms' host
+/// ends past the coordinates', λ^x · ∇²E_I λ^y, `n_x²`, then L_xλ λ^y and
+/// λ^x · T(·, λ^y, z), `3 n_atom × n_x` each.
+pub struct SaSpans {
+    walk: derivative::Spans,
+    op: third_derivative::Spans,
+    terms: sa_terms::Spans,
+    rotation: root_rotation::Spans,
+    m1: Span<f64>,
+    z: Span<f64>,
+    v: Span<f64>,
+    y: Span<f64>,
+    h_m1: Span<f64>,
+    h_sx: Span<f64>,
+    h_hx: Span<f64>,
+    h_vx: Span<f64>,
+    h_z_o: Span<f64>,
+    h_z_c: Span<f64>,
+    h_z: Span<f64>,
+    h_io: Span<f64>,
+    h_lxl: Span<f64>,
+    h_coupling: Span<f64>,
+    h_theta: Span<f64>,
+    h_term: Span<f64>,
+    field: FieldSpans,
+    h_lxf: Span<f64>,
+    h_squares: Span<f64>,
+}
+
+/// [`SaSpans`] carved, each host end home until its read.
+pub struct Sa<'a> {
+    walk: derivative::Tenants<'a>,
+    op: third_derivative::Tenants<'a>,
+    terms: sa_terms::Tenants<'a>,
+    rotation: root_rotation::Tenants<'a>,
+    m1: DeviceScratch<'a, f64>,
+    z: DeviceScratch<'a, f64>,
+    v: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    h_m1: Option<PinnedScratch<'a, f64>>,
+    h_sx: PinnedScratch<'a, f64>,
+    h_hx: PinnedScratch<'a, f64>,
+    h_vx: PinnedScratch<'a, f64>,
+    h_z_o: Option<PinnedScratch<'a, f64>>,
+    h_z_c: Option<PinnedScratch<'a, f64>>,
+    h_z: Option<PinnedScratch<'a, f64>>,
+    h_io: Option<PinnedScratch<'a, f64>>,
+    h_lxl: PinnedScratch<'a, f64>,
+    h_coupling: PinnedScratch<'a, f64>,
+    h_theta: PinnedScratch<'a, f64>,
+    h_term: PinnedScratch<'a, f64>,
+    field: Field<'a>,
+    h_lxf: PinnedScratch<'a, f64>,
+    /// The field's terms' host ends ([`Sa::split`]'s `squares`).
+    pub h_squares: Option<PinnedScratch<'a, f64>>,
+}
+
+impl SaSpans {
+    /// The tenants (the type's doc) appended to `device` and `pinned`, at
+    /// `orbitals` `(n_mo, n_core, n_act)` over `n_ao = n` AOs and `dims`'
+    /// fit, the strings `sets` and their sigma's `sigma`, `dim`
+    /// determinants, the average's `weights`, blocks of `k` CP columns,
+    /// runs of at most `most` atoms of `n_atom`, and `count` packed pairs.
+    ///
+    /// # Errors
+    /// The third derivative's, [`sa_terms::Spans::new`]'s and
+    /// [`root_rotation::Spans::new`]'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the layouts, the fit, the orbitals, the strings, the CI space, the batches and the pairs"
+    )]
+    pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        (n, orbitals): (usize, (usize, usize, usize)),
+        (sets, sigma): (&(StringSet, StringSet), &SigmaSpans),
+        (dim, weights): (usize, &[f64]),
+        (k, most, n_atom): (usize, usize, usize),
+        count: usize,
+    ) -> Result<SaSpans> {
+        let (roots, q) = (weights.len(), dims.n_aux);
+        let n3 = 3 * n_atom;
+        let theta = rotating_pairs(weights).filter(|&p| p).count();
+        let size = count + dim * roots + theta;
+        // The field's three columns past the coordinates'.
+        let nx = n3 + DIPOLE;
+        let walk = derivative::Spans::new((device, pinned), dims, sigma, orbitals, (roots, most));
+        let op = third_derivative::Spans::new(
+            (device, pinned),
+            dims,
+            (&sets.0, &sets.1),
+            orbitals,
+            roots,
+        )?;
+        let terms = sa_terms::Spans::new(
+            (device, pinned),
+            dims,
+            orbitals,
+            (dim, weights),
+            (most, most),
+        )?;
+        let rotation = root_rotation::Spans::new((device, pinned), (&sets.0, &sets.1), orbitals)?;
+        Ok(SaSpans {
+            walk,
+            op,
+            terms,
+            rotation,
+            m1: device.span(3 * q * q),
+            z: device.span(size),
+            v: device.span(k * size),
+            y: device.span(k * size),
+            h_m1: pinned.span(3 * q * q),
+            h_sx: pinned.span(n3 * n * n),
+            h_hx: pinned.span(n3 * n * n),
+            h_vx: pinned.span(n3 * n * n),
+            h_z_o: pinned.span(count),
+            h_z_c: pinned.span(dim * roots),
+            h_z: pinned.span(size),
+            h_io: pinned.span(k * size),
+            h_lxl: pinned.span(n3 * size),
+            h_coupling: pinned.span(nx * roots * roots),
+            h_theta: pinned.span(n3 * roots * roots),
+            h_term: pinned.span(n3 * n3 * roots),
+            field: FieldSpans::new((device, pinned), (n, orbitals.0), (false, false)),
+            h_lxf: pinned.span(DIPOLE * size),
+            h_squares: pinned.span((n3 + 2 * nx) * nx),
+        })
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one body.
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Sa<'a> {
+        let (dev, pin) = (
+            |span| scratch.device(GPU0, span),
+            |span| scratch.pinned(GPU0, span),
+        );
+        Sa {
+            walk: self.walk.carve(scratch),
+            op: self.op.carve(scratch),
+            terms: self.terms.carve(scratch),
+            rotation: self.rotation.carve(scratch),
+            m1: dev(self.m1),
+            z: dev(self.z),
+            v: dev(self.v),
+            y: dev(self.y),
+            h_m1: Some(pin(self.h_m1)),
+            h_sx: pin(self.h_sx),
+            h_hx: pin(self.h_hx),
+            h_vx: pin(self.h_vx),
+            h_z_o: Some(pin(self.h_z_o)),
+            h_z_c: Some(pin(self.h_z_c)),
+            h_z: Some(pin(self.h_z)),
+            h_io: Some(pin(self.h_io)),
+            h_lxl: pin(self.h_lxl),
+            h_coupling: pin(self.h_coupling),
+            h_theta: pin(self.h_theta),
+            h_term: pin(self.h_term),
+            field: self.field.carve(scratch),
+            h_lxf: pin(self.h_lxf),
+            h_squares: Some(pin(self.h_squares)),
+        }
+    }
+}
+
+impl Sa<'_> {
+    /// Root I's Λᵀ ∇²E_I Λ into `into` (`(x, y)` at `x 3 n_atom + y`):
+    /// `relaxed`, H at root I's RDMs and Fock and H̃ at the average's
+    /// weights moved to the one-hot `one_hot`, its coupled product over Λ
+    /// in batches of `k` columns, each column's rows scaled to the
+    /// energy's (CI rows `2 w_r`, Θ rows `2 (w_r − w_s)` at `one_hot`) and
+    /// paired with every column of Λ. `weights` are the average's, which
+    /// name Θ's pairs.
+    ///
+    /// # Errors
+    /// The product's, an enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier call failed partway, which took a host end with it.
+    pub fn root_hessian(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        (lambda, k): (&Columns<'_>, usize),
+        (weights, one_hot): (&[f64], &[f64]),
+        into: &mut [f64],
+    ) -> Status {
+        let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
+        let n3 = lambda.orbital.len() / o;
+        let dim = c / one_hot.len();
+        // Θ's pairs and each one's scale 2 (w_r − w_s) at the one-hot weights.
+        let r = one_hot.len();
+        let scale = |at: usize| {
+            let mut pairs = (0..r)
+                .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
+                .zip(rotating_pairs(weights))
+                .filter_map(|(pair, rotates)| rotates.then_some(pair));
+            pairs
+                .nth(at)
+                .map_or(0.0, |(low, high)| 2.0 * (one_hot[low] - one_hot[high]))
+        };
+        into.fill(0.0);
+        for first in (0..n3).step_by(k) {
+            let kk = k.min(n3 - first);
+            let on = held.gpu(GPU0).stream();
+            let mut io = self.h_io.take().expect("the block's host end is home");
+            io[..kk * o].copy_from_slice(&lambda.orbital[first * o..][..kk * o]);
+            io[kk * o..kk * (o + c)].copy_from_slice(&lambda.ci[first * c..][..kk * c]);
+            io = turn_read!(on.upload(&mut part_mut(&mut self.v, 0, kk * (o + c)), io)?)?;
+            let (rows, _) = io.split_at_mut(kk * p);
+            let mut y = part_mut(&mut self.y, 0, kk * (o + c));
+            let (mut y_o, mut y_c) = split_at_mut(&mut y, kk * o);
+            relaxed.apply_coupled(
+                held,
+                kk,
+                (
+                    &part(&self.v, 0, kk * o),
+                    &part(&self.v, kk * o, kk * c),
+                    &lambda.theta[first * p..][..kk * p],
+                ),
+                (&mut y_o, &mut y_c, rows),
+            )?;
+            for (j, y) in (first..first + kk).enumerate() {
+                for x in 0..n3 {
+                    into[x * n3 + y] += (0..p)
+                        .map(|at| lambda.theta[x * p + at] * scale(at) * io[j * p + at])
+                        .sum::<f64>();
+                }
+            }
+            let on = held.gpu(GPU0).stream();
+            io = turn_read!(on.download(io, &part(&self.y, 0, kk * (o + c)))?)?;
+            for (j, y) in (first..first + kk).enumerate() {
+                let (y_o, y_c) = (&io[j * o..][..o], &io[kk * o + j * c..][..c]);
+                for x in 0..n3 {
+                    let orbital: f64 = (lambda.orbital[x * o..][..o].iter())
+                        .zip(y_o)
+                        .map(|(u, v)| u * v)
+                        .sum();
+                    let ci: f64 = (lambda.ci[x * c..][..c].iter())
+                        .zip(y_c)
+                        .enumerate()
+                        .map(|(at, (u, v))| 2.0 * one_hot[at / dim] * u * v)
+                        .sum();
+                    into[x * n3 + y] += orbital + ci;
+                }
+            }
+            self.h_io = Some(io);
+        }
+        Ok(())
+    }
+
+    /// The operator's two terms (the module doc's) into `lxl` and `third`
+    /// (`(x, y)` at `x n_x + y` each, x over the `3 n_atom` coordinates and
+    /// y over Λ's `n_x` columns, the field's three last), and λ^xᵀ L_λF
+    /// into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ as the step
+    /// filled them ([`Sa::first_derivatives`]), z from `casscf_response`'s
+    /// z_o and z_c on gpu0 and every pair's Θ in the operator's layout, [`ThirdDerivative::new`] there
+    /// at the `point`'s C, h, sets and roots at `weights`, Λᵀ T(·, Λ, z) by
+    /// [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ by
+    /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
+    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
+    /// h^F at C on gpu0, its dipole integrals `basis`'s about `origin` on
+    /// `pool`, and [`sa_terms::Tenants::lxf`] over the same operator with
+    /// `rhs`' field columns, then λ^x · L_λF; `n_atom` the atoms.
+    ///
+    /// # Errors
+    /// The parts' and a read's.
+    ///
+    /// # Panics
+    /// If an earlier call failed partway, which took a host end with it.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::type_complexity,
+        reason = "the manager's passes, the point, z, Λ, the stacks and the two terms"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the integrals, z, then the two terms"
+    )]
+    pub fn operator_terms(
+        &mut self,
+        manager: &EriManager,
+        (dims, (basis, aux)): (&EriDims, (&BasisSet, &BasisSet)),
+        (pool, origin, n_atom): (&HostPool, [f64; 3], usize),
+        held: &mut Held<'_>,
+        (z_o, z_c, theta): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &[f64]),
+        (c, h, sets, roots, weights): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+            Part<'_, f64>,
+            &[f64],
+        ),
+        (lambda, k): (&Columns<'_>, usize),
+        rhs: &Rhs<'_>,
+        (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Status {
+        let (o, size) = (lambda.count, lambda.size());
+        let nx = lambda.orbital.len() / o;
+        let n3 = 3 * n_atom;
+        let integrals = scope!(info, "integrals");
+        let h_m1 = self.h_m1.take().expect("M¹'s host end is home");
+        // z in the operator's layout: z_o, z_c, then Θ where it rotates.
+        let on = held.gpu(GPU0).stream();
+        let reads = on
+            .download(
+                self.h_z_o.take().expect("z_o's read is home"),
+                &part(z_o, 0, o),
+            )?
+            .join(on.download(
+                self.h_z_c.take().expect("z_c's read is home"),
+                &part(z_c, 0, lambda.rows),
+            )?)?;
+        let (h_z_o, h_z_c) = turn_read!(reads)?;
+        let mut z = self.h_z.take().expect("z's host end is home");
+        z[..o].copy_from_slice(&h_z_o[..o]);
+        z[o..o + lambda.rows].copy_from_slice(&h_z_c[..lambda.rows]);
+        let mut slot = o + lambda.rows;
+        for (value, rotates) in theta.iter().zip(rotating_pairs(weights)) {
+            if rotates {
+                z[slot] = *value;
+                slot += 1;
+            }
+        }
+        drop(on.upload(&mut self.m1, h_m1)?);
+        self.h_z = Some(turn_read!(on.upload(&mut self.z, z)?)?);
+        drop(integrals);
+
+        let terms = scope!(info, "third");
+        let mut op = ThirdDerivative::new(
+            manager,
+            (dims, basis),
+            held,
+            (c, h),
+            sets,
+            (roots, weights),
+            part(&self.z, 0, size),
+            &mut self.op,
+        )?;
+        for first in (0..nx).step_by(k) {
+            let kk = k.min(nx - first);
+            let mut io = self.h_io.take().expect("the block's host end is home");
+            for (j, x) in (first..first + kk).enumerate() {
+                lambda.pack(x, &mut io[j * size..(j + 1) * size]);
+            }
+            let on = held.gpu(GPU0).stream();
+            io = turn_read!(on.upload(&mut part_mut(&mut self.v, 0, kk * size), io)?)?;
+            op.apply(
+                held,
+                kk,
+                &part(&self.v, 0, kk * size),
+                &mut part_mut(&mut self.y, 0, kk * size),
+            )?;
+            let on = held.gpu(GPU0).stream();
+            io = turn_read!(on.download(io, &part(&self.y, 0, kk * size))?)?;
+            for (j, y) in (first..first + kk).enumerate() {
+                for x in 0..n3 {
+                    third[x * nx + y] = lambda.dot(x, &io[j * size..(j + 1) * size]);
+                }
+            }
+            self.h_io = Some(io);
+        }
+        drop(terms);
+
+        let _lxl = scope!(info, "lxl");
+        // The stacks' coordinates' columns, and the field's past them.
+        let columns = rhs.orbital.len() / o;
+        let parts = [rhs.orbital, rhs.ci, rhs.theta].map(|stack| {
+            let per = stack.len() / columns;
+            stack.split_at(n3 * per)
+        });
+        let coordinates = Rhs {
+            orbital: parts[0].0,
+            ci: parts[1].0,
+            theta: parts[2].0,
+            weights: rhs.weights,
+        };
+        let field_rhs = (columns > n3).then(|| Rhs {
+            orbital: parts[0].1,
+            ci: parts[1].1,
+            theta: parts[2].1,
+            weights: rhs.weights,
+        });
+        let q = dims.n_aux;
+        self.terms.lxl(
+            manager,
+            (dims, (basis, aux)),
+            held,
+            (&mut self.walk, &mut op),
+            (&self.h_sx[..], &self.h_hx[..]),
+            part(&self.m1, 0, 3 * q * q),
+            c,
+            Some(&coordinates),
+            &mut self.h_lxl[..n3 * size],
+        )?;
+        for x in 0..n3 {
+            for y in 0..nx {
+                lxl[x * nx + y] = lambda.dot(y, &self.h_lxl[x * size..(x + 1) * size]);
+            }
+        }
+        let Some(rhs) = field_rhs else {
+            return Ok(());
+        };
+        let (n, m) = (dims.n_ao, dims.n_ao);
+        let h_f = self
+            .field
+            .integrals((basis, pool, origin), held, (&c, n, m))?;
+        let into = &mut self.h_lxf[..DIPOLE * size];
+        self.terms.lxf(held, &mut op, h_f, Some(&rhs), into)?;
+        for (at, e) in lxf.iter_mut().enumerate() {
+            let (x, c) = (at / DIPOLE, at % DIPOLE);
+            *e = lambda.dot(x, &self.h_lxf[c * size..(c + 1) * size]);
+        }
+        Ok(())
+    }
+
+    /// M¹'s, S^x's, h^x's and V^x's host ends, every coordinate's, for the
+    /// step to fill from `hessian_shell`'s store (or built past its host
+    /// cap) before [`Sa::operator_terms`] uploads M¹ and reads the rest.
+    ///
+    /// # Panics
+    /// If M¹'s host end is not home: an earlier call failed partway.
+    pub fn first_derivatives(&mut self) -> (&mut [f64], &mut [f64], &mut [f64], &mut [f64]) {
+        let m1 = self.h_m1.as_mut().expect("M¹'s host end is home");
+        (m1, &mut self.h_sx, &mut self.h_hx, &mut self.h_vx)
+    }
+
+    /// The eliminated pairs' term (`docs/casscf_hessian.md`, "Root
+    /// rotations") by [`root_rotation::Tenants::run`] at `point`, from F^I,
+    /// ppaa, papa and the roots at the average's weights, which name the
+    /// pairs, the stacks' H̃^x `hamiltonian` and Λ's orbital part
+    /// `lambda_orbital` over the `n3` coordinates, at the roots'
+    /// `energies`; root `root`'s read out into `into`, `n3²`, zero when no
+    /// pair holding it is equal.
+    ///
+    /// # Errors
+    /// The run's.
+    pub fn rotation_term(
+        &mut self,
+        held: &mut Held<'_>,
+        (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
+        (energies, root, n3): (&[f64], usize, usize),
+        (hamiltonian, lambda_orbital): (&[f64], &[f64]),
+        into: &mut [f64],
+    ) -> Status {
+        let (r, x2) = (point.weights.len(), n3 * n3);
+        let rr = r * r;
+        let count = lambda_orbital.len() / (n3 + DIPOLE);
+        self.rotation.run(
+            held,
+            sets,
+            point,
+            energies,
+            (&hamiltonian[..n3 * rr], &lambda_orbital[..n3 * count]),
+            &mut root_rotation::Rotations {
+                coupling: &mut self.h_coupling[..n3 * rr],
+                theta: &mut self.h_theta[..n3 * rr],
+                term: &mut self.h_term[..x2 * r],
+            },
+        )?;
+        into.copy_from_slice(&self.h_term[root * x2..(root + 1) * x2]);
+        Ok(())
+    }
+
+    /// The field's eliminated pairs' term (`docs/casscf_hessian.md`, "The
+    /// dipole derivative", "Root rotations") into `field_terms`' `rotation`
+    /// ([`FIELD_TERMS`]' order, `n3 × 3` each), after the
+    /// coordinates' ℋ^x in the coupling: ℋ^F by
+    /// [`root_rotation::Tenants::coupling`] at `point`, from the stacks'
+    /// H̃^F (`hamiltonian`'s columns past the coordinates') and λ^F's
+    /// orbital part of `lambda_orbital`, then root `root`'s 2 Σ_s ℋ^x_Is
+    /// ℋ^F_Is / (E_I − E_s) by [`root_rotation::term`] at the roots'
+    /// `energies` (`root`, `n3` with them), the field second.
+    ///
+    /// # Errors
+    /// The coupling's and the term's.
+    pub fn rotation_field(
+        &mut self,
+        held: &mut Held<'_>,
+        (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
+        (energies, root, n3): (&[f64], usize, usize),
+        (hamiltonian, lambda_orbital, field_terms): (&[f64], &[f64], &mut [f64]),
+    ) -> Status {
+        let (r, f2) = (point.weights.len(), n3 * DIPOLE);
+        let rr = r * r;
+        let (nx, count) = (n3 + DIPOLE, lambda_orbital.len() / (n3 + DIPOLE));
+        let (h_x, h_f) = self.h_coupling.split_at_mut(n3 * rr);
+        let h_f = &mut h_f[..DIPOLE * rr];
+        let field = (
+            &hamiltonian[n3 * rr..nx * rr],
+            &lambda_orbital[n3 * count..nx * count],
+        );
+        self.rotation.coupling(held, sets, point, field, h_f)?;
+        let into = &mut self.h_term[..f2 * r];
+        root_rotation::term(point.weights, energies, (&h_x[..n3 * rr], h_f), into)?;
+        let last = FIELD_TERMS.len() - 1;
+        let to = &mut field_terms[last * f2..(last + 1) * f2];
+        for (at, e) in to.iter_mut().enumerate() {
+            let (x, c) = (at / DIPOLE, at % DIPOLE);
+            *e = into[x + n3 * (c + DIPOLE * root)];
+        }
+        Ok(())
+    }
+
+    /// A state average's terms over Λ's `nx` columns, the field's three past
+    /// the `n3` coordinates': from `squares`, λ^x · ∇²E_I λ^y (`nx × nx`),
+    /// then L_xλ λ^y and λ^x · T(·, λ^y, z) (`n3 × nx` each), the
+    /// coordinates' blocks into `terms`' `lxlambda_lambda`, `root_hessian`
+    /// and `third` (`n3²` each), and the field's columns into
+    /// `field_terms`' (`n3 × 3` each, [`FIELD_TERMS`]' order, then with
+    /// dynamic weights `dynamic_first` and `dynamic_second`) beside
+    /// `lambda_lxf`, λ^xᵀ L_λF, and `rotation`, already there; the field
+    /// block `field` their sum.
+    pub fn split(
+        squares: &[f64],
+        (n3, nx): (usize, usize),
+        (terms, field_terms, field): (&mut [f64], &mut [f64], &mut [f64]),
+    ) {
+        let (x2, f2) = (n3 * n3, n3 * DIPOLE);
+        let (root, rest) = squares.split_at(nx * nx);
+        let (lxl, third) = rest.split_at(n3 * nx);
+        // The coordinates' order: lxlambda_lambda, root_hessian, third.
+        for (term, from) in [lxl, root, third].into_iter().enumerate() {
+            for x in 0..n3 {
+                let to = &mut terms[term * x2 + x * n3..][..n3];
+                to.copy_from_slice(&from[x * nx..][..n3]);
+            }
+        }
+        // The field's order (FIELD_TERMS): lxlambda_lambda, lambda_lxf,
+        // root_hessian, third, rotation.
+        for (term, from) in [(0, lxl), (2, root), (3, third)] {
+            for x in 0..n3 {
+                let to = &mut field_terms[term * f2 + x * DIPOLE..][..DIPOLE];
+                to.copy_from_slice(&from[x * nx + n3..][..DIPOLE]);
+            }
+        }
+        for (at, e) in field.iter_mut().enumerate() {
+            *e = (field_terms.chunks_exact(f2)).map(|term| term[at]).sum();
+        }
+    }
+}

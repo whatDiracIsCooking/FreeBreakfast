@@ -144,14 +144,9 @@ impl CasscfHessianResponseOutput {
 }
 
 /// A state average's field terms by name, in the order
-/// [`CasscfHessianResponseOutput::field_terms`] holds them.
-pub(super) const FIELD_TERMS: [&str; 5] = [
-    "lxlambda_lambda",
-    "lambda_lxf",
-    "root_hessian",
-    "third",
-    "rotation",
-];
+/// [`CasscfHessianResponseOutput::field_terms`] holds them,
+/// `fb_mcscf::df_hessian`'s.
+pub(super) use fb_mcscf::df_hessian::FIELD_TERMS;
 
 /// One root's three parts by name, in the order
 /// [`CasscfHessianOutput::terms`] holds them: `hessian.json`'s `terms`

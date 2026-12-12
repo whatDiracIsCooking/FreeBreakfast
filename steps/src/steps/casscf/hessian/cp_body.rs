@@ -15,16 +15,15 @@ use fb_mcscf::hessian::Hessian;
 use fb_mcscf::hessian_response::{Columns, RESPONSE_TERMS};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::root_rotation::{self, Rotations};
+use fb_mcscf::root_rotation;
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::zvector::{Lambda, response_tolerance_for};
 
-use super::cp::{cp_layout, one_root};
+use super::cp::{cp_layout, field_block, one_root};
 use super::df::CasscfDfHessianStep;
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::response::CasscfHessianResponseStep;
-use super::sa_field::{rotation_field, split};
-use super::tenants::atoms;
+use super::tenants::{atoms, every_first};
 use super::woodbury;
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
@@ -32,6 +31,7 @@ use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::{GPU0, aux_basis};
@@ -324,11 +324,19 @@ pub(super) fn compute(
         }
         None => (lxl, &mut rest[x2..], &mut []),
     };
+    every_first(
+        shared,
+        aux,
+        &view.read(HessianShellStep),
+        sa.first_derivatives(),
+    );
+    let (z_o, z_c) = z.z();
     sa.operator_terms(
         manager,
-        (shared, (&dims.eri, (&shared.basis, aux))),
+        (&dims.eri, (&shared.basis, aux)),
+        (shared.host_pool(), ORIGIN, dims.n_atom),
         held,
-        (&view.read(HessianShellStep), &z),
+        (z_o, z_c, z.theta()),
         (c, h, strings, part(&vectors, 0, dim * r), weights),
         (&columns, out.columns),
         &rhs,
@@ -356,23 +364,10 @@ pub(super) fn compute(
         roots: part(&vectors, 0, dim * r),
         weights,
     };
-    let (rr, root) = (r * r, one_hot.iter().position(|w| *w == 1.0).unwrap_or(0));
-    sa.rotation.run(
-        held,
-        strings,
-        &point,
-        casscf.energies(),
-        (
-            &stacks.hamiltonian()[..n3 * rr],
-            &out.lambda_orbital[..n3 * count],
-        ),
-        &mut Rotations {
-            coupling: &mut sa.h_coupling[..n3 * rr],
-            theta: &mut sa.h_theta[..n3 * rr],
-            term: &mut sa.h_term[..x2 * r],
-        },
-    )?;
-    rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
+    let root = one_hot.iter().position(|w| *w == 1.0).unwrap_or(0);
+    let at = (casscf.energies(), root, n3);
+    let from = (stacks.hamiltonian(), &out.lambda_orbital[..]);
+    sa.rotation_term(held, (strings, &point), at, from, rotation)?;
     // With dynamic weights H′ and H″ (`mix`'s), the field's before its block
     // sums its terms; none in the control with the corrections off.
     if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
@@ -385,8 +380,7 @@ pub(super) fn compute(
     }
     if let Some(squares) = &squares {
         let at = (casscf.energies(), root, stacks.hamiltonian());
-        rotation_field(sa, held, (strings, &point), at, out)?;
-        split(out, squares, (n3, nx));
+        field_block((sa, held), (strings, &point), at, (squares, n3, nx), out)?;
     }
     // The response: L_xλ Λ, its transpose, and every other term.
     for (at, e) in out.response.iter_mut().enumerate() {

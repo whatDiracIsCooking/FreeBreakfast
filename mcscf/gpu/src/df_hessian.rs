@@ -8,7 +8,10 @@
 //! [`HessianStacks`], [`Which`]) and the field's columns and connection
 //! ([`FieldSpans`], [`Field`], [`stack_columns`], #3791); and the dynamic
 //! weights' fold of each root's stacks, their combination and the mix's
-//! RDMs ([`fold_run`], [`combine`], [`mix_rdms`], #3685). The step
+//! RDMs ([`fold_run`], [`combine`], [`mix_rdms`], #3685); and in
+//! `casscf_hessian_response` a state average's root past the CP columns,
+//! its four response terms and its field block ([`SaSpans`], [`Sa`],
+//! [`FIELD_TERMS`], #3686). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls
 //! them in sequence.
 
@@ -18,12 +21,14 @@ mod dynamic;
 mod field;
 mod mix;
 mod root;
+mod sa;
 mod walk;
 
 pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use root::{PointRdms, Root, RootSpans, matrices};
+pub use sa::{FIELD_TERMS, Sa, SaSpans};
 pub use walk::{HessianStacks, Targets, Which};
 
 /// gpu0, where the root's passes run and the mix's tenants sit.
