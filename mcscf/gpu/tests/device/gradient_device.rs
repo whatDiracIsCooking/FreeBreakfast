@@ -11,9 +11,10 @@
 //!   is first order in the two solves' residuals, the CASSCF's ‖g‖ under
 //!   1e-9 and the CI's floor. The kinetic, potential and overlap terms are
 //!   the host's `fb-integrals-host` derivatives at the D and W read back,
-//!   as the gradient steps contract them; the two-electron term is the
-//!   pass's three-center term plus `metric_gradient` at its W_PQ; the
-//!   nuclear repulsion's is ω times its derivative.
+//!   and the two-electron term the pass's three-center term plus the
+//!   metric's at its W_PQ, each term and the total by
+//!   `fb_integrals_host::df_gradient` as the `casscf_gradient` step forms
+//!   them (#3682); the nuclear repulsion's is ω times its derivative, ω = 1.
 //! - **The total's sum over atoms under 1e-9 per component**: translation
 //!   invariance, up to the same residuals.
 //!
@@ -52,7 +53,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
@@ -67,6 +68,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, GradientInto, JkSum};
+use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -878,29 +880,16 @@ fn check(name: &str) {
         out.rebuilt_norm
     );
 
-    // The terms, contracted on the host as the gradient steps do.
-    let basis = &s.basis;
-    let charges = fb_integrals_host::v_potential_en::point_charges(&r.molecule);
-    let metric = fb_integrals_host::df_metric_gradient::metric_gradient(&s.aux, &out.w_pq);
-    let overlap = fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, &out.w_host);
-    let terms: [Vec<f64>; 5] = [
-        fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, &out.d_host),
-        fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
-            basis,
-            &charges,
-            &out.d_host,
-        ),
-        overlap.iter().map(|v| -v).collect(),
-        (out.three_center.iter().zip(&metric))
-            .map(|(g, m)| g + m)
-            .collect(),
-        (nuclear_repulsion_gradient(&r.molecule).iter())
-            .map(|v| OMEGA * v)
-            .collect(),
-    ];
-    let total: Vec<f64> = (0..terms[0].len())
-        .map(|i| terms.iter().map(|t| t[i]).sum())
-        .collect();
+    // The terms and their sum by `fb_integrals_host::df_gradient`, as the
+    // `casscf_gradient` step forms them (W3: composed, not copied). The
+    // nuclear repulsion's is ω times its derivative, ω = 1 here.
+    let [kinetic, potential, overlap, nuclear] =
+        one_electron_terms(&s.basis, &r.molecule, &out.d_host, &out.w_host);
+    let two_electron = two_electron_term(&s.aux, None, &out.three_center, &out.w_pq);
+    let terms = [kinetic, potential, overlap, two_electron, nuclear];
+    let mut total = vec![0.0; terms[0].len()];
+    let given: Vec<Option<&[f64]>> = terms.iter().map(|t| Some(t.as_slice())).collect();
+    sum(&given, &mut total, None);
     let named = TERMS.iter().copied().chain(["total"]);
     for ((term, got), want) in named.zip(terms.iter().chain([&total])).zip(&r.reference) {
         let worst = (got.iter().zip(want))
