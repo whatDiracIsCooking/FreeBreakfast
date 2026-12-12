@@ -1523,8 +1523,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `[casscf] dynamic_weights_beta = 3` over the skew H₂CO's two roots, each
   root a run from `dw_casscf_derivatives.json`'s orbitals and CI, its
   gradient through z against `dw_casscf_hessian.json`'s;
-  `a_state_averages_root_matches_the_fixture`
-  (`tests/device/casscf_hessian_device.rs`) is its fast representative.
+  `fb-mcscf`'s `a_state_averages_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`) is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient`
   (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10;
   `a_state_averages_root_matches_the_fixture` is its fast representative.
@@ -1533,26 +1534,35 @@ item's case its first name after the crate, which `fb-doc-check`'s
   resident and walked a root at a time under a cap on the derivative
   stacks; `dynamic.rs`' `the_stacks_walk_a_root_at_a_time_past_the_cap`
   is its fast representative.
-- `fb-steps`' `every_state_averages_root_matches_the_fixture`
-  (`tests/device/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
-  roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2) averages;
-  `a_state_averages_root_matches_the_fixture`, one root of each, is its
-  fast representative.
+- `fb-mcscf`'s `every_state_averages_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`), the CASSCF Hessian
+  composed from `fb_mcscf::df_hessian`'s body, CP response and total at
+  the other roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2)
+  averages; `a_state_averages_root_matches_the_fixture`, one root of each,
+  is its fast representative.
 - `fb-steps`' `formaldehyde_hessian_along_the_direction_matches_pyscfs_difference`
   (`tests/device/casscf_hessian_device.rs`), `[casscf]` with `[hessian]` over
   H₂CO CAS(4,3) cc-pVDZ from `casscf_hessian_directional.json`'s
   orbitals and CI, H·d against its difference of PySCF's gradient;
   `the_stretched_waters_hessian_matches_the_fixture` there is its fast
   representative.
-- `fb-steps`' `every_equal_pairs_root_matches_the_fixture`
-  (`tests/device/casscf_hessian_device.rs`), the other roots of the stretched
-  water's (0.5, 0.5), three equal and (0.4, 0.4, 0.2) averages, the pairs
-  of equal weights' term among them; `an_equal_pairs_root_matches_the_fixture`,
-  one root of each, is its fast representative.
+- `fb-mcscf`'s `every_equal_pairs_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`), the same composition at
+  the other roots of the stretched water's (0.5, 0.5) and three equal
+  averages, the pairs of equal weights' term among them;
+  `an_equal_pairs_root_matches_the_fixture`, one root of each, is its fast
+  representative.
+- `fb-steps`' `every_partly_equal_averages_total_matches_the_fixture`
+  (`tests/device/casscf_hessian_device.rs`), `[hessian] root` beside
+  `[casscf]` at the other roots of the stretched water's (0.4, 0.4, 0.2)
+  average, whose case carries no z;
+  `a_partly_equal_averages_total_matches_the_fixture`, its root 0, is its
+  fast representative.
 - `fb-steps`' `formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference`
   (`tests/device/casscf_hessian_device.rs`), the same H·d at both roots of
-  H₂CO's SA-2, a pair of equal weights;
-  `an_equal_pairs_root_matches_the_fixture` there is its fast
+  H₂CO's SA-2, a pair of equal weights; `fb-mcscf`'s
+  `an_equal_pairs_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`) is its fast
   representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against

@@ -1,0 +1,1285 @@
+//! The DF-CASSCF Hessian of a state average's root (tier 4,
+//! `docs/casscf_hessian.md`, "The state-averaged Hessian", "Root
+//! rotations", "The dipole derivative", "The bars"), composed from
+//! `fb_mcscf::df_hessian`'s functions as `fb-steps`' three steps call
+//! them (#3889): [`body`] (`casscf_df_hessian`), [`cp_response`]
+//! (`casscf_hessian_response`), then on the host
+//! `fb_integrals_host::df_hessian::whole_terms`, [`total`] and
+//! [`dipole_derivative`] (`casscf_hessian`). On `casscf_hessian.json`'s
+//! stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4) over 3 core orbitals
+//! (`tools/emit/casscf_stretched_reference.py --part hessian`), at each
+//! case's committed orbitals, roots and z (rows into the tree's AO order,
+//! `pyscf_rows`; loaded, not solved: every MO- and CI-basis array in the
+//! fixture's own gauge, no turn and no sign to fix), the CP columns in one
+//! batch over every atom in one run.
+//!
+//! - **E_xy at the Lagrangian** (the table's `exy`, z's part folded into
+//!   the explicit pass) against `exy + exy_z` within 1e-7 hartree/bohr².
+//! - **The stacks**: F^\[x\] at the root's one-hot weights, the
+//!   right-hand sides at the average's (`rhs_orb`, `rhs_ci`, `rhs_theta`)
+//!   and at the root's one-hot weights (`root_rhs_*`), each within 1e-9 of
+//!   its largest element (`derivative`'s bar, no solve in them), the CI
+//!   rows by their singlet parts, as `derivative_device` reads them.
+//! - **The response**: λ^x, Θ among it, against `lambda_*` within 1e-7 of
+//!   each block's largest (λ_c's singlet parts); every CP column's unreduced residual under the
+//!   response tolerance 1e-10, the field's three columns last; the four
+//!   terms against `lxl_lambda`, `root_hessian_lambda`, `third` and `rot`
+//!   (zero where no pair holding the root has equal weights) within 1e-7
+//!   hartree/bohr².
+//! - **The total and its parts** (`exy`, `lxlambda_lambda`,
+//!   `root_hessian`, `third`, `rotation`) against the fixture's within
+//!   1e-7 hartree/bohr², the asymmetry under 1e-8 and the sum rule under
+//!   1e-7.
+//! - **The dipole derivative**: the field block the sum of its five terms
+//!   by name, `rotation` zero at distinct weights; where
+//!   `casscf_dipole_relaxed.json` has the case, every root's relaxed
+//!   dipole at the body's D within twice its estimate plus 1e-7 e; where
+//!   `casscf_dipole_derivative.json` has it, the dipole derivative within
+//!   twice each element's estimate plus 1e-7 e, its sum over the atoms
+//!   per axis under 1e-7 e.
+//! - **The controls at three equal weights**: the total less the
+//!   eliminated pairs' term misses `relaxed_fd` by more than 1e-2, and the
+//!   dipole derivative less the field's misses the reference by more than
+//!   1e-6 e.
+//!
+//! (0.7, 0.3)'s root 1 and (0.5, 0.3, 0.2)'s root 2, and (0.5, 0.5)'s
+//! root 0 and three equal's root 1, are the fast tier's; the rest slow.
+//! (0.4, 0.4, 0.2)'s case carries no z, so its totals stay `fb-steps`'
+//! chain run.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{fast_tests, part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals_host::df_hessian::whole_terms;
+use fb_integrals_host::df_metric_hessian::metric_derivative_into;
+use fb_integrals_host::one_electron_derivative::{
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+};
+use fb_integrals_host::pool::HostPool;
+use fb_integrals_host::v_potential_en::point_charges;
+use fb_mcscf::df_hessian::{
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, FIELD_TERMS,
+    FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response, dipole_derivative,
+    stack_columns, total,
+};
+use fb_mcscf::hessian_response::RESPONSE_TERMS;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+
+use crate::common;
+use common::{pyscf_rows, singlet};
+
+/// E_xy with its z part against `exy + exy_z`, hartree/bohr².
+const SA_EXY_BAR: f64 = 1e-7;
+/// The right-hand sides and F^\[x\], of each array's largest element.
+const RHS_BAR: f64 = 1e-9;
+/// λ^x, of each block's largest element.
+const LAMBDA_BAR: f64 = 1e-7;
+/// The response terms, hartree/bohr².
+const TERMS_BAR: f64 = 1e-7;
+/// The total and its parts, hartree/bohr².
+const TOTAL_BAR: f64 = 1e-7;
+/// The asymmetry before symmetrizing, hartree/bohr².
+const ASYMMETRY_BAR: f64 = 1e-8;
+/// The sum over the atoms per axis, hartree/bohr².
+const SUM_RULE_BAR: f64 = 1e-7;
+/// `[casscf] response_tolerance`'s default.
+const RESPONSE_TOLERANCE: f64 = 1e-10;
+/// The dipole derivative beside twice each element's estimate, e.
+const DIPOLE_BAR: f64 = 1e-7;
+/// The dipole derivative's sum over the atoms per axis, e.
+const DIPOLE_SUM_BAR: f64 = 1e-7;
+/// The total less the eliminated pairs' term against `relaxed_fd` at
+/// three equal weights: more than this, hartree/bohr².
+const CONTROL_BAR: f64 = 1e-2;
+/// The dipole derivative less the field's eliminated pairs' term: more
+/// than ten times [`DIPOLE_BAR`], e.
+const DIPOLE_CONTROL_BAR: f64 = 10.0 * DIPOLE_BAR;
+/// The ring of the manager's passes.
+const RING: usize = 2;
+/// The origin of the dipole integrals.
+const ORIGIN: [f64; 3] = [0.0; 3];
+/// A state average's root's parts by name, `casscf_hessian`'s.
+const SA_TERMS: [&str; 5] = [
+    "exy",
+    "lxlambda_lambda",
+    "root_hessian",
+    "third",
+    "rotation",
+];
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+fn read(file: &str) -> Vec<f64> {
+    fb_io::npy::read_npy(&data().join(file))
+        .expect("the array")
+        .data
+}
+
+fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect("the file"))
+        .expect("the file")
+}
+
+/// The fixture's `arrays[key]`, None where the case has none (Θ's at a
+/// pair of equal weights, `rot` at distinct ones).
+fn optional(arrays: &serde_json::Value, key: &str) -> Option<Vec<f64>> {
+    arrays[key].as_str().map(read)
+}
+
+fn array(arrays: &serde_json::Value, key: &str) -> Vec<f64> {
+    optional(arrays, key).unwrap_or_else(|| panic!("{key}"))
+}
+
+fn floats(v: &serde_json::Value) -> Vec<f64> {
+    (v.as_array().expect("numbers").iter())
+        .map(|x| x.as_f64().expect("a number"))
+        .collect()
+}
+
+/// One job: the case's name, weights and energies, its C (in the tree's
+/// AO order) and CI, the root, and root `root`'s z in `casscf_response`'s
+/// layout: the packed pairs, `dim × nroots`, and every pair's Θ.
+struct Job {
+    name: String,
+    case: serde_json::Value,
+    weights: Vec<f64>,
+    energies: Vec<f64>,
+    c: Vec<f64>,
+    ci: Vec<f64>,
+    root: usize,
+    z: (Vec<f64>, Vec<f64>, Vec<f64>),
+}
+
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    metric: Vec<f64>,
+    h: Vec<f64>,
+    molecule: Molecule,
+    /// `(n_mo, n_core, n_act)`.
+    orbitals: (usize, usize, usize),
+    sets: (StringSet, StringSet),
+    job: Job,
+    pool: HostPool,
+}
+
+impl Shared {
+    fn n_atom(&self) -> usize {
+        self.molecule.natoms() as usize
+    }
+    fn dim(&self) -> usize {
+        self.sets.0.count() * self.sets.1.count()
+    }
+    fn count(&self) -> usize {
+        let (n, nc, a) = self.orbitals;
+        Pairs::new(n, nc, a).expect("the space fits").count()
+    }
+    fn one_hot(&self) -> Vec<f64> {
+        let mut one_hot = vec![0.0; self.job.weights.len()];
+        one_hot[self.job.root] = 1.0;
+        one_hot
+    }
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    body: Slot<Body>,
+    cp: Slot<Cp>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+fn upload(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    mut staging: PinnedBuf<f64>,
+) -> Result<PinnedBuf<f64>> {
+    staging[..host.len()].copy_from_slice(host);
+    held.gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, 0, host.len()), staging)?
+        .sync()
+}
+
+/// Every step's `load` and `write`: the bus neither loads nor writes.
+macro_rules! no_files {
+    () => {
+        fn load(
+            _: &mut Self::Output,
+            _: &View<'_, Run, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            unreachable!("the bus never loads {}", Self::NAME)
+        }
+        fn write(
+            _: &Self::Output,
+            _: &View<'_, Run, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            Ok(())
+        }
+    };
+}
+
+/// The manager and what the CASSCF's steps would hold on gpu0: the
+/// metric, h, C, the roots and z_o and z_c.
+struct Eri {
+    manager: EriManager,
+    metric: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    c: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    z: [DeviceBuf<f64>; 2],
+    staging: Option<PinnedBuf<f64>>,
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let (q, n) = (s.dims.n_aux, s.dims.n_ao);
+        let (dim, r) = (s.dim(), s.job.weights.len());
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (0.0, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: budget.device(0, q * q),
+            h: budget.device(0, n * n),
+            c: budget.device(0, n * n),
+            roots: budget.device(0, dim * r),
+            z: [budget.device(0, s.count()), budget.device(0, dim * r)],
+            staging: Some(budget.pinned(0, (q * q).max(n * n).max(dim * r).max(s.count()))),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let j = &s.job;
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload(held, &j.c, &mut out.c, staging)?;
+        staging = upload(held, &j.ci, &mut out.roots, staging)?;
+        let [z_o, z_c] = &mut out.z;
+        staging = upload(held, &j.z.0, z_o, staging)?;
+        out.staging = Some(upload(held, &j.z.1, z_c, staging)?);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            std::slice::from_ref(&out.metric),
+            held,
+            streams,
+            scratch,
+        )
+    }
+
+    no_files!();
+}
+
+/// The host's first derivatives, built over every atom as `fb-steps`
+/// builds them past its store's host cap.
+struct Built<'a>(&'a Shared);
+
+impl FirstDerivatives for Built<'_> {
+    fn metric_and_overlap(&self, m1: &mut [f64], s_x: &mut [f64]) {
+        let s = self.0;
+        metric_derivative_into(&s.aux, m1);
+        overlap_derivative_into(&s.basis, 0..s.n_atom(), s_x);
+    }
+
+    fn core(&self, atoms: &std::ops::Range<usize>, hx: &mut [f64], vx: &mut [f64]) {
+        let s = self.0;
+        kinetic_derivative_into(&s.basis, atoms.clone(), hx);
+        let charges = point_charges(&s.molecule);
+        potential_en_derivative_into(&s.basis, &charges, atoms.clone(), vx);
+        hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
+    }
+}
+
+/// The calls' least of the ERI buffer, as `casscf_df_hessian` and
+/// `casscf_hessian_response` demand it.
+fn least(s: &Shared, gpus: usize) -> (usize, usize) {
+    let (d, (n, nc, a)) = (&s.dims, s.orbitals);
+    let nx = stack_columns(s.n_atom());
+    let calls = [
+        EriManager::active_space_least(d, (n, a), RING),
+        EriManager::jk_least(d, (Some(nc + a), 1), (2, RING)),
+        derivative::least(d, &s.aux, (n, nc, a)),
+        EriManager::jk_derivative_least(d, &s.aux, 2, s.n_atom()),
+        hessian_explicit::least(d, &s.aux, (nc, a), gpus),
+        hessian_explicit::rotated_least(d, &s.aux, (n, nc, a), gpus),
+        exy::least(d, n),
+        EriManager::jk_least(d, (Some(nc + a), 1), (2 * nx, RING)),
+        sa_terms::least(d, &s.aux, n),
+    ];
+    (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)))
+}
+
+/// `casscf_df_hessian`'s `Output`, as its step lays it out at a state
+/// average with fixed weights.
+struct Body {
+    /// F^\[x\], the average's orbital, CI and Θ right-hand sides, the
+    /// root's own three.
+    stacks: [Vec<f64>; 7],
+    hamiltonian: Vec<f64>,
+    field_connection: Vec<f64>,
+    pieces: Vec<f64>,
+    w_pq: Vec<f64>,
+    densities: Vec<f64>,
+    spans: Option<BodySpans>,
+}
+
+#[derive(Clone, Copy)]
+struct BodyS;
+
+impl Step<Run> for BodyS {
+    const NAME: &'static str = "casscf_df_hessian";
+    type Output = Body;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Body> {
+        &bus.body
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Body> {
+        let (n, nc, a) = s.orbitals;
+        let (n_atom, j) = (s.n_atom(), &s.job);
+        let spans = BodySpans::new(
+            (&s.dims, n_atom),
+            (nc, a),
+            &s.sets,
+            n_atom,
+            (&j.weights, false),
+        )?;
+        let (device, pinned) = spans.bytes();
+        budget.scratch(0, Kind::Device, device);
+        budget.scratch(0, Kind::Pinned, pinned);
+        lock_eri_and_every_gpu(budget);
+        let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, j.weights.len());
+        let (count, dim) = (s.count(), s.dim());
+        let theta = rotating_pairs(&j.weights).filter(|&p| p).count();
+        Ok(Body {
+            stacks: [
+                nx * n * n,
+                nx * count,
+                nx * dim * r,
+                nx * theta,
+                nx * count,
+                nx * dim * r,
+                nx * (r - 1),
+            ]
+            .map(|len| vec![0.0; len]),
+            hamiltonian: vec![0.0; nx * r * r],
+            field_connection: vec![0.0; 3 * n3],
+            pieces: vec![0.0; 7 * n3 * n3],
+            w_pq: vec![0.0; s.dims.n_aux * s.dims.n_aux],
+            densities: vec![0.0; 2 * n * n],
+            spans: Some(spans),
+        })
+    }
+
+    fn compute(
+        out: &mut Body,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, j) = (view.read(EriS), &s.job);
+        let (n, nc, a) = s.orbitals;
+        let (n_atom, dim, r) = (s.n_atom(), s.dim(), j.weights.len());
+        let one_hot = s.one_hot();
+        let Body {
+            stacks,
+            hamiltonian,
+            field_connection,
+            pieces,
+            w_pq,
+            densities,
+            spans,
+        } = out;
+        let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = stacks;
+        let into = BodyOut {
+            stacks: HessianStacks {
+                fock,
+                rhs_orbital: rhs_o,
+                rhs_ci: rhs_c,
+                rhs_theta: rhs_t,
+                hamiltonian,
+                root_rhs: [root_o, root_c, root_t],
+                roots: [&mut [], &mut [], &mut [], &mut []],
+                n_roots: r,
+                walked: false,
+                z_g_x: &mut [],
+                energy_x: &mut [],
+                field_connection,
+            },
+            terms: pieces,
+            w_pq,
+            densities,
+            store: (&mut [], &mut []),
+        };
+        let input = BodyInputs {
+            basis: (&s.basis, &s.aux),
+            molecule: &s.molecule,
+            space: (nc, a),
+            sets: &s.sets,
+            most: n_atom,
+            h_c: (part(&eri.h, 0, n * n), part(&eri.c, 0, n * n)),
+            roots: (part(&eri.roots, 0, dim * r), &j.weights, &j.energies),
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            origin: ORIGIN,
+            metric: part(&eri.metric, 0, s.dims.n_aux * s.dims.n_aux),
+            one_hot: &one_hot,
+            dynamic: false,
+            z: Some(ResponseZ {
+                device: (&eri.z[0], &eri.z[1]),
+                theta: &j.z.2,
+                roots: [&[], &[], &[]],
+            }),
+            mix: None,
+        };
+        let spans = spans.take().expect("the spans are home");
+        body(
+            &eri.manager,
+            (&s.dims, n_atom),
+            held,
+            (spans, lease),
+            (&s.pool, &Built(s)),
+            &input,
+            into,
+        )
+    }
+
+    no_files!();
+}
+
+/// `casscf_hessian_response`'s `Output`.
+struct Cp {
+    /// λ_o, λ_c, λ_Θ.
+    lambda: [Vec<f64>; 3],
+    response: Vec<f64>,
+    field: Vec<f64>,
+    /// The field block's five terms, [`FIELD_TERMS`]' order.
+    field_terms: Vec<f64>,
+    /// The four response terms, [`RESPONSE_TERMS`]' order.
+    terms: Vec<f64>,
+    products: Vec<usize>,
+    residuals: Vec<f64>,
+    rho: f64,
+    spans: Option<CpTenants>,
+}
+
+#[derive(Clone, Copy)]
+struct CpS;
+
+impl Step<Run> for CpS {
+    const NAME: &'static str = "casscf_hessian_response";
+    type Output = Cp;
+    type Reads = (EriS, BodyS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Cp> {
+        &bus.cp
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    /// Every CP column in one batch, every atom in one run.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Cp> {
+        let n_atom = s.n_atom();
+        let (nx, n3, j) = (stack_columns(n_atom), 3 * n_atom, &s.job);
+        let spans = cp_layout(
+            &s.dims,
+            s.orbitals,
+            &s.sets,
+            (&j.weights, false),
+            (nx, n_atom, n_atom),
+        )?;
+        budget.scratch(0, Kind::Device, spans.device.bytes());
+        budget.scratch(0, Kind::Pinned, spans.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let r = j.weights.len();
+        let theta = rotating_pairs(&j.weights).filter(|&p| p).count();
+        Ok(Cp {
+            lambda: [nx * s.count(), nx * s.dim() * r, nx * theta].map(|len| vec![0.0; len]),
+            response: vec![0.0; n3 * n3],
+            field: vec![0.0; 3 * n3],
+            field_terms: vec![0.0; FIELD_TERMS.len() * 3 * n3],
+            terms: vec![0.0; RESPONSE_TERMS.len() * n3 * n3],
+            products: vec![0; nx],
+            residuals: vec![0.0; nx],
+            rho: 0.0,
+            spans: Some(spans),
+        })
+    }
+
+    fn compute(
+        out: &mut Cp,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, stacks, j) = (view.read(EriS), view.read(BodyS), &s.job);
+        let (n, n_atom) = (s.dims.n_ao, s.n_atom());
+        let (dim, r) = (s.dim(), j.weights.len());
+        let one_hot = s.one_hot();
+        let [_, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &stacks.stacks;
+        let x = CpInputs {
+            basis: &s.basis,
+            aux: &s.aux,
+            dims: &s.dims,
+            manager: &eri.manager,
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            pool: &s.pool,
+            origin: ORIGIN,
+            n_atom,
+            orbitals: s.orbitals,
+            sets: &s.sets,
+            h: part(&eri.h, 0, n * n),
+            c: part(&eri.c, 0, n * n),
+            vectors: part(&eri.roots, 0, dim * r),
+            energies: &j.energies,
+            weights: &j.weights,
+            one_hot: &one_hot,
+            tolerance: RESPONSE_TOLERANCE,
+            dynamic: None,
+            corrections: true,
+            stacks: CpStacks {
+                rhs: [rhs_o, rhs_c, rhs_t],
+                root_rhs: [root_o, root_c, root_t],
+                hamiltonian: &stacks.hamiltonian,
+                energy_x: &[],
+                z_g_x: &[],
+            },
+            z: Some(CpZ {
+                z_o: part(&eri.z[0], 0, s.count()),
+                z_c: part(&eri.z[1], 0, dim * r),
+                theta: &j.z.2,
+                mix: &[],
+                roots: [&[], &[], &[], &[]],
+            }),
+        };
+        let Cp {
+            lambda: [lambda_o, lambda_c, lambda_t],
+            response,
+            field,
+            field_terms,
+            terms,
+            products,
+            residuals,
+            rho,
+            spans,
+        } = out;
+        let mut into = CpOutput {
+            lambda_orbital: lambda_o,
+            lambda_ci: lambda_c,
+            lambda_theta: lambda_t,
+            response,
+            field,
+            field_terms,
+            terms,
+            products,
+            residuals,
+            g_lambda: &mut [],
+            rho,
+            columns: stack_columns(n_atom),
+        };
+        let first = |(m1, s_x, hx, vx): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {
+            let built = Built(s);
+            s.pool.install(|| {
+                built.metric_and_overlap(m1, s_x);
+                built.core(&(0..n_atom), hx, vx);
+            });
+        };
+        let spans = spans.take().expect("the spans are home");
+        cp_response(x, held, (spans, lease), first, &mut into)
+    }
+
+    no_files!();
+}
+
+/// `casscf_hessian` on the host over the two steps' `Output`s: the total
+/// and its parts by [`total`] over `whole_terms`' host terms, its checks,
+/// and the dipole derivative.
+struct Hessian {
+    total: Vec<f64>,
+    /// The parts, [`SA_TERMS`]' order.
+    parts: Vec<f64>,
+    asymmetry: f64,
+    sum_rule: f64,
+    dipole_derivative: Vec<f64>,
+}
+
+fn hessian(s: &Shared, body: &Body, cp: &Cp) -> Hessian {
+    let (n, n3) = (s.dims.n_ao, 3 * s.n_atom());
+    let mut host = vec![0.0; 5 * n3 * n3];
+    {
+        let mut parts = host.chunks_exact_mut(n3 * n3);
+        let terms = std::array::from_fn(|_| parts.next().expect("a term"));
+        let (d, w) = body.densities.split_at(n * n);
+        whole_terms(
+            (&s.basis, &s.aux, &s.molecule),
+            &s.pool,
+            (d, w),
+            &[&body.w_pq],
+            terms,
+        );
+    }
+    let mut host = host.chunks_exact(n3 * n3);
+    let host = std::array::from_fn(|_| host.next().expect("a term"));
+    let mut pieces = body.pieces.chunks_exact(n3 * n3);
+    let pieces = std::array::from_fn(|_| pieces.next().expect("a piece"));
+    let named: Vec<(&str, &[f64])> = (RESPONSE_TERMS.into_iter())
+        .zip(cp.terms.chunks_exact(n3 * n3))
+        .collect();
+    let mut out = Hessian {
+        total: vec![0.0; n3 * n3],
+        parts: vec![0.0; SA_TERMS.len() * n3 * n3],
+        asymmetry: 0.0,
+        sum_rule: 0.0,
+        dipole_derivative: vec![0.0; 3 * n3],
+    };
+    (out.asymmetry, out.sum_rule) = total(
+        n3,
+        host,
+        pieces,
+        (&cp.response, &named),
+        &mut out.total,
+        Some((&SA_TERMS, &mut out.parts)),
+    );
+    dipole_derivative(
+        (&s.basis, &s.molecule),
+        &s.pool,
+        (&body.densities[..n * n], ORIGIN),
+        (&body.field_connection, &cp.field),
+        &mut out.dipole_derivative,
+    );
+    out
+}
+
+/// `casscf_hessian.json`'s case `name`'s root `root` as a job, its z
+/// packed into `casscf_response`'s layout.
+fn job(doc: &serde_json::Value, order: &[usize], name: &str, root: usize) -> Job {
+    let case = (doc["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .expect("the case")
+        .clone();
+    let size = |key: &str| case[key].as_u64().expect("a size") as usize;
+    let (m, nc, a) = (size("nmo"), size("ncore"), size("ncas"));
+    let o = nc + a;
+    let weights = floats(&case["weights"]);
+    let r = weights.len();
+    let arrays = &case["arrays"];
+    let pyscf = array(arrays, "c");
+    let mut c = pyscf.clone();
+    for (to, &from) in order.iter().enumerate() {
+        for i in 0..m {
+            c[to + m * i] = pyscf[from + m * i];
+        }
+    }
+    let ra = &case["roots"][root]["arrays"];
+    let kappa = array(ra, "z_orb");
+    let mut z_o = Vec::new();
+    for q in 0..o {
+        for p in (if q < nc { nc } else { o })..m {
+            z_o.push(kappa[p + m * q]);
+        }
+    }
+    let theta = optional(ra, "z_theta").unwrap_or_else(|| vec![0.0; r * r]);
+    let z_theta = (0..r)
+        .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
+        .map(|(low, high)| theta[high + r * low])
+        .collect();
+    Job {
+        name: name.to_owned(),
+        weights,
+        energies: floats(&case["energies"]),
+        c,
+        ci: array(arrays, "ci"),
+        root,
+        z: (z_o, array(ra, "z_ci"), z_theta),
+        case,
+    }
+}
+
+/// The plan of one job, `(case, root)`, budgeted and run.
+fn run((name, root): (&str, usize)) -> Plan<Run> {
+    let doc = json("casscf_hessian.json");
+    let first = &doc["cases"][0];
+    let atoms = (first["atoms"].as_array().expect("atoms").iter())
+        .map(|a| {
+            let at = floats(&a["coord"]);
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    let molecule = Molecule::new(atoms, 0, 1);
+    let place =
+        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("6-31g").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let order = pyscf_rows(&basis);
+    let size = |key: &str| first[key].as_u64().expect("a size") as usize;
+    let electrons = floats(&first["nelecas"]);
+    let orbitals = (size("nmo"), size("ncore"), size("ncas"));
+    let job = job(&doc, &order, name, root);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let charges = point_charges(&molecule);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    let mut h = vec![0.0; n * n];
+    for p in 0..n {
+        for r in 0..=p {
+            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
+            h[p + n * r] = v;
+            h[r + n * p] = v;
+        }
+    }
+    let sets = (
+        StringSet::new(orbitals.2, electrons[0] as usize).unwrap(),
+        StringSet::new(orbitals.2, electrons[1] as usize).unwrap(),
+    );
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            h,
+            molecule,
+            orbitals,
+            sets,
+            job,
+            pool: HostPool::new(2).unwrap(),
+        },
+        eri: Slot::new(),
+        body: Slot::new(),
+        cp: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(BodyS).add(CpS);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan
+}
+
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+fn gap(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "lengths");
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+/// The rows of `value`, flattened.
+fn flat_rows(value: &serde_json::Value) -> Vec<f64> {
+    (value.as_array().expect("rows").iter())
+        .flat_map(|r| {
+            r.as_array()
+                .expect("a row")
+                .iter()
+                .map(|x| x.as_f64().expect("a number"))
+        })
+        .collect()
+}
+
+/// `file`'s case `name`, if it holds one.
+fn dipole_case(file: &str, name: &str) -> Option<serde_json::Value> {
+    (json(file)["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .cloned()
+}
+
+/// Every check of the module's list on one job.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the module's list, one check a block"
+)]
+fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
+    let j = &s.job;
+    let (name, root) = (&j.name, j.root);
+    let (m, nc, a) = s.orbitals;
+    let o = nc + a;
+    let n3 = 3 * s.n_atom();
+    let r = j.weights.len();
+    let arrays = &j.case["arrays"];
+    let ra = &j.case["roots"][root]["arrays"];
+    // The fixture's (x, y) at x + n3 y; ours at x n3 + y.
+    let square =
+        |f: &[f64]| -> Vec<f64> { (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect() };
+    let square_or_zero =
+        |key: &str| optional(ra, key).map_or_else(|| vec![0.0; n3 * n3], |f| square(&f));
+    // The orbital rows' packed order, a coordinate's pairs q outer.
+    let packed = |full: &[f64]| -> Vec<f64> {
+        let mut out = Vec::new();
+        for x in 0..n3 {
+            for q in 0..o {
+                for p in (if q < nc { nc } else { o })..m {
+                    out.push(full[p + m * (q + m * x)]);
+                }
+            }
+        }
+        out
+    };
+    // Θ holds the pairs of distinct `at`, a coordinate's in pair order.
+    let thetas = |theta: &[f64], at: &[f64]| -> Vec<f64> {
+        let rotating: Vec<(usize, usize)> = (0..r)
+            .flat_map(|p| (p + 1..r).map(move |q| (p, q)))
+            .filter(|&(p, q)| at[p] != at[q])
+            .collect();
+        (0..n3)
+            .flat_map(|x| (rotating.iter()).map(move |&(p, q)| theta[q + r * (p + r * x)]))
+            .collect()
+    };
+    let mut one_hot = vec![0.0; r];
+    one_hot[root] = 1.0;
+    let f_x = array(ra, "fock_x");
+    // (x, p, q) at x + n3 (p + m q), into a coordinate a block.
+    let fock_want: Vec<f64> = (0..n3 * m * m)
+        .map(|at| f_x[at / (m * m) + n3 * (at % (m * m))])
+        .collect();
+    let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &body.stacks;
+    let theta_of = |arrays: &serde_json::Value, key: &str, at: &[f64]| {
+        optional(arrays, key).map_or_else(Vec::new, |f| thetas(&f, at))
+    };
+    let mut relative: Vec<(&str, &[f64], Vec<f64>, f64)> = Vec::from([
+        ("fock_x", &fock[..], fock_want, RHS_BAR),
+        ("rhs_orb", rhs_o, packed(&array(arrays, "rhs_orb")), RHS_BAR),
+        ("rhs_ci", rhs_c, array(arrays, "rhs_ci"), RHS_BAR),
+        (
+            "rhs_theta",
+            rhs_t,
+            theta_of(arrays, "rhs_theta", &j.weights),
+            RHS_BAR,
+        ),
+        (
+            "root_rhs_orb",
+            root_o,
+            packed(&array(ra, "root_rhs_orb")),
+            RHS_BAR,
+        ),
+        ("root_rhs_ci", root_c, array(ra, "root_rhs_ci"), RHS_BAR),
+    ]);
+    if optional(ra, "root_rhs_theta").is_some() {
+        relative.push((
+            "root_rhs_theta",
+            root_t,
+            theta_of(ra, "root_rhs_theta", &one_hot),
+            RHS_BAR,
+        ));
+    }
+    let [lambda_o, lambda_c, lambda_t] = &cp.lambda;
+    relative.extend([
+        (
+            "lambda_orb",
+            &lambda_o[..],
+            packed(&array(arrays, "lambda_orb")),
+            LAMBDA_BAR,
+        ),
+        (
+            "lambda_ci",
+            lambda_c,
+            array(arrays, "lambda_ci"),
+            LAMBDA_BAR,
+        ),
+        (
+            "lambda_theta",
+            lambda_t,
+            theta_of(arrays, "lambda_theta", &j.weights),
+            LAMBDA_BAR,
+        ),
+    ]);
+    // The coordinates' columns, ahead of the field's.
+    // The CI rows by their singlet parts: the fixture's roots carry a
+    // quintet part of under 1e-6 that its singlet-space covectors leave
+    // out, as `derivative_device` and `zvectors_device` read them.
+    let spin = |x: &[f64]| singlet(&s.sets.0, &s.sets.1, x);
+    for (what, got, want, bar) in &relative {
+        let got = &got[..want.len().min(got.len())];
+        let (got, want) = if what.ends_with("_ci") {
+            (spin(got), spin(want))
+        } else {
+            (got.to_vec(), want.clone())
+        };
+        let (off, top) = (gap(&got, &want), largest(&want));
+        println!("{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {bar:.0e} relative)");
+        assert!(
+            off <= bar * top,
+            "{name} root {root}: {what} is off by {off:e}"
+        );
+    }
+    let residual = (cp.residuals.iter()).fold(0.0_f64, |l, r| l.max(*r));
+    println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
+    assert_eq!(
+        cp.residuals.len(),
+        n3 + 3,
+        "the CP columns, the field's last"
+    );
+    for (x, r) in cp.residuals.iter().enumerate() {
+        assert!(
+            *r < RESPONSE_TOLERANCE,
+            "{name} root {root}: column {x}: residual {r:e}"
+        );
+    }
+    // The response's four terms.
+    for ((term, got), key) in (RESPONSE_TERMS.iter())
+        .zip(cp.terms.chunks_exact(n3 * n3))
+        .zip(["lxl_lambda", "root_hessian_lambda", "third", "rot"])
+    {
+        let want = square_or_zero(key);
+        let off = gap(got, &want);
+        println!(
+            "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} (bar \
+             {TERMS_BAR:.0e})",
+            largest(&want)
+        );
+        assert!(
+            off <= TERMS_BAR,
+            "{name} root {root}: {term} is off by {off:e}"
+        );
+    }
+    // E_xy at the Lagrangian, the total and its parts.
+    let (f_exy, f_z) = (array(ra, "exy"), array(ra, "exy_z"));
+    let exy: Vec<f64> = (square(&f_exy).iter())
+        .zip(square(&f_z))
+        .map(|(e, z)| e + z)
+        .collect();
+    let mut parts = got.parts.chunks_exact(n3 * n3);
+    let got_exy = parts.next().expect("exy");
+    let off = gap(got_exy, &exy);
+    println!(
+        "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} (bar {SA_EXY_BAR:.0e})",
+        largest(&exy)
+    );
+    assert!(
+        off <= SA_EXY_BAR,
+        "{name} root {root}: E_xy + its z part is off by {off:e}"
+    );
+    let wants = [
+        ("total", &got.total[..], square(&array(ra, "hessian"))),
+        (
+            "lxlambda_lambda",
+            parts.next().expect("a part"),
+            square(&array(ra, "lxl_lambda")),
+        ),
+        (
+            "root_hessian",
+            parts.next().expect("a part"),
+            square(&array(ra, "root_hessian_lambda")),
+        ),
+        (
+            "third",
+            parts.next().expect("a part"),
+            square(&array(ra, "third")),
+        ),
+        (
+            "rotation",
+            parts.next().expect("a part"),
+            square_or_zero("rot"),
+        ),
+    ];
+    for (what, got, want) in &wants {
+        let off = gap(got, want);
+        println!(
+            "{name} root {root}: {what} {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e})",
+            largest(want)
+        );
+        assert!(
+            off <= TOTAL_BAR,
+            "{name} root {root}: {what} is off by {off:e}"
+        );
+    }
+    let (asymmetry, sum_rule) = (got.asymmetry, got.sum_rule);
+    println!("{name} root {root}: asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
+    assert!(
+        asymmetry < ASYMMETRY_BAR,
+        "{name} root {root}: asymmetry {asymmetry:e}"
+    );
+    assert!(
+        sum_rule < SUM_RULE_BAR,
+        "{name} root {root}: sum rule {sum_rule:e}"
+    );
+    // The field block, the sum of its five terms; `rotation` zero at
+    // distinct weights.
+    let sum: Vec<f64> = (0..3 * n3)
+        .map(|at| (cp.field_terms.chunks_exact(3 * n3)).map(|t| t[at]).sum())
+        .collect();
+    assert_eq!(
+        gap(&sum, &cp.field),
+        0.0,
+        "{name} root {root}: the field block's terms"
+    );
+    let rotation = cp
+        .field_terms
+        .chunks_exact(3 * n3)
+        .last()
+        .expect("rotation");
+    let distinct = (0..r).all(|p| j.weights[p + 1..].iter().all(|w| *w != j.weights[p]));
+    if distinct {
+        assert!(
+            rotation.iter().all(|v| *v == 0.0),
+            "{name} root {root}: no pair is equal"
+        );
+    }
+    // The relaxed dipole at the body's D.
+    if let Some(case) = dipole_case("casscf_dipole_relaxed.json", name) {
+        let n2 = m * m;
+        let mut moments = vec![0.0; 3 * n2];
+        fb_integrals_host::r_moment::moment_into(&s.basis, ORIGIN, 1, &mut moments);
+        let nuclear = floats(&case["nuclear"]);
+        let at = &case["roots"][root];
+        assert_eq!(at["root"], root, "the case's roots in order");
+        for k in 0..3 {
+            let electrons: f64 = (body.densities[..m * m].iter())
+                .zip(&moments[k * n2..][..n2])
+                .map(|(d, r)| d * r)
+                .sum();
+            let mu = nuclear[k] - electrons;
+            let want = at["dipole"][k].as_f64().expect("a dipole");
+            let bar = 2.0 * at["error_estimate"][k].as_f64().expect("an estimate") + DIPOLE_BAR;
+            println!("{name} root {root}: μ_{k} at D {mu:.12} against {want:.12} (bar {bar:.2e})");
+            assert!(
+                (mu - want).abs() <= bar,
+                "{name} root {root}: μ_{k} at D off by {:e}",
+                mu - want
+            );
+        }
+    }
+    // The dipole derivative.
+    let reference = dipole_case("casscf_dipole_derivative.json", name).map(|case| {
+        let at = case["roots"][root].clone();
+        assert_eq!(at["root"], root, "the case's roots in order");
+        at
+    });
+    if let Some(want) = &reference {
+        let (reference, estimate) = (
+            flat_rows(&want["dipole_derivative"]),
+            flat_rows(&want["error_estimate"]),
+        );
+        let d = &got.dipole_derivative;
+        assert_eq!(d.len(), reference.len(), "3 n_atom rows of three");
+        let mut worst = 0.0_f64;
+        for (at, ((g, w), e)) in d.iter().zip(&reference).zip(&estimate).enumerate() {
+            let (off, bar) = ((g - w).abs(), 2.0 * e + DIPOLE_BAR);
+            assert!(
+                off <= bar,
+                "{name} root {root}: dμ element {at} off by {off:e}, bar {bar:e}"
+            );
+            worst = worst.max(off);
+        }
+        let atoms = d.len() / 9;
+        let sum = (0..9)
+            .map(|kc| (0..atoms).map(|a| d[9 * a + kc]).sum::<f64>().abs())
+            .fold(0.0_f64, f64::max);
+        println!(
+            "{name} root {root}: dμ/dx off by {worst:.3e} at most; sum over atoms {sum:.2e} e"
+        );
+        assert!(
+            sum < DIPOLE_SUM_BAR,
+            "{name} root {root}: the sum over atoms {sum:e}"
+        );
+    }
+    // The controls at three equal weights.
+    if name == "h2o_631g_sa3" {
+        let want = reference.expect("the dipole reference");
+        let less: Vec<f64> = (got.dipole_derivative.iter())
+            .zip(rotation)
+            .map(|(d, r)| d + r)
+            .collect();
+        let off = gap(&less, &flat_rows(&want["dipole_derivative"]));
+        println!("{name} root {root}: dμ/dx without the field's rotation term {off:.3e} off");
+        assert!(
+            off > DIPOLE_CONTROL_BAR,
+            "the dipole control misses by only {off:e}"
+        );
+        let fd = square(&array(ra, "relaxed_fd"));
+        let less: Vec<f64> = (got.total.iter())
+            .zip(wants[4].1)
+            .map(|(t, r)| t - r)
+            .collect();
+        let off = gap(&less, &fd);
+        println!("{name} root {root}: without the rotation term {off:.3e} off `relaxed_fd`");
+        assert!(off > CONTROL_BAR, "the control misses by only {off:e}");
+    }
+}
+
+/// Each of `jobs` through a plan of its own, checked.
+fn roots_match(jobs: &[(&str, usize)]) {
+    for &job in jobs {
+        let plan = run(job);
+        let s = &plan.bus().shared;
+        let (body, cp) = (plan.output(BodyS), plan.output(CpS));
+        check(s, &body, &cp, &hessian(s, &body, &cp));
+    }
+}
+
+/// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,
+/// 0.2)'s third: the fast tier's (the module's list).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_state_averages_root_matches_the_fixture() {
+    roots_match(&[("h2o_631g_sa2_unequal", 1), ("h2o_631g_sa3_unequal", 2)]);
+}
+
+/// One root of each average with a pair of equal weights, (0.5, 0.5)'s
+/// first and three equal's second with the controls: the fast tier's
+/// (the module's list).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_equal_pairs_root_matches_the_fixture() {
+    roots_match(&[("h2o_631g_sa2", 0), ("h2o_631g_sa3", 1)]);
+}
+
+/// The equal pairs' averages' other roots, slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_equal_pairs_root_matches_the_fixture() {
+    if fast_tests() {
+        return;
+    }
+    roots_match(&[
+        ("h2o_631g_sa2", 1),
+        ("h2o_631g_sa3", 0),
+        ("h2o_631g_sa3", 2),
+    ]);
+}
+
+/// The averages' other roots, slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_state_averages_root_matches_the_fixture() {
+    if fast_tests() {
+        return;
+    }
+    roots_match(&[
+        ("h2o_631g_sa2_unequal", 0),
+        ("h2o_631g_sa3_unequal", 0),
+        ("h2o_631g_sa3_unequal", 1),
+    ]);
+}

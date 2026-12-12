@@ -899,6 +899,7 @@ Where the time goes:
 | The same with dynamic weights | #3117 |
 | `casscf_hessian`'s sum and dipole derivative as `fb_mcscf::df_hessian` functions over the shared host terms | #3688 |
 | `casscf_df_hessian`'s body and its scratch as `fb_mcscf::df_hessian::body` and `BodySpans` | #3886 |
+| A state average's root's Hessian composed in `fb-mcscf`'s tests from `body`, `cp_response`, `total` and `dipole_derivative` | #3889 |
 
 ## Out of scope
 
