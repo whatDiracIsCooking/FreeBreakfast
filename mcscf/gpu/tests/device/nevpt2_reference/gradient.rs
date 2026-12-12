@@ -34,7 +34,9 @@
 //! the QD walk backwards (`common::water::qd_walk_at`), its mix ρ, ζ's pair
 //! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
 //! them to `casscf_df_gradient`. Its tenants are [`lagrangian_spans`]' QD
-//! arm, `Spans::qd` over the QD walks' scratch.
+//! arm, `Spans::qd` over the QD walks' scratch. The variant's lowest
+//! `frozen` core orbitals are frozen on this arm as on the state-specific
+//! one, through the same [`functional`] (#3794).
 //!
 //! **An open shell** (`docs/nevpt2_gradient.md`, "Open shells"; #3796)
 //! runs [`run`] and [`qd`] as they are: nothing in the equations changes,

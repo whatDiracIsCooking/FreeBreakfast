@@ -2377,7 +2377,11 @@ the DF-RHF Hessian for the cubic (#2796): its references sit in the reading
 crate's `tests/data/` with their provenance and a bound in their json, the
 test that reads them compares against them as point 3 says, and a guard
 test hashes the script's inputs against the reference's
-(`steps/tests/host/cubic_reference_guard.rs`). Where it is of a function, a
+(`steps/tests/host/cubic_reference_guard.rs`), and as
+`tools/emit/dw_qd_nevpt2_derivative_reference.py` differences the
+QD-NEVPT2 energy for `fb-mcscf`'s gradient tests, the frozen-core case's
+by `--case frozen_core` (#3794), the test's guard each state's energy at
+R0 against the reference's. Where it is of a function, a
 manager call or a step a test runs in-process, the generator is the Rust
 case above. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:

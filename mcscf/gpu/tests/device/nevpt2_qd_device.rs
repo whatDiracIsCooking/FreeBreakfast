@@ -121,6 +121,24 @@
 //! each misses the reference past its bar, by construction: the
 //! fixed-weight formula at the converged weights. Converted from
 //! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
+//!
+//! **With a frozen core** (`docs/nevpt2_gradient.md`, "Frozen core";
+//! #3794): `h2co_skew_ccpvdz_sa3` from `h2co_skew_ccpvdz` with its C and O
+//! 1s frozen (`frozen_core = true`, two orbitals), every QD state, SC and
+//! PC, the same harness at that variant. No carried reference differences
+//! a frozen-core QD gradient, so its reference,
+//! `qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json`, is the
+//! five-point difference of the `free-breakfast` binary's frozen-core QD
+//! energies along one rigid-free direction, written by
+//! `tools/emit/dw_qd_nevpt2_derivative_reference.py --case frozen_core`
+//! (`docs/testing.md`, "Finite-difference references are generated, not
+//! recomputed"). Each state's energy is held to the carried
+//! `qd_nevpt2_frozen_core.json`'s at 1e-7, its golden's bar, and to the
+//! reference's at R0, the guard, at 1e-8 hartree (two converges of one
+//! SA-CASSCF agree to a few 1e-10, and the CASSCF's ‖g‖ of 1e-9 moves an
+//! element by ~1e-9); then d · ∇E_K within max(1e-6, twice the
+//! reference's error estimate), the rigid sums, the Z-vector and the gate
+//! as above. Converted from `fb-steps`' `qd_nevpt2_gradient_device.rs`.
 
 #![allow(
     clippy::disallowed_methods,
@@ -1351,4 +1369,102 @@ fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_mi
             );
         }
     }
+}
+
+/// The frozen-core case's generated reference (the module's "With a frozen
+/// core").
+const FROZEN_CORE: &str = "qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json";
+/// The guard's bar on the states' energies against the reference's at
+/// R0, hartree.
+const GUARD_BAR: f64 = 1e-8;
+
+/// Skewed formaldehyde's SA3 with its C and O 1s frozen, every QD state,
+/// SC and PC: the carried frozen-core eigenvalues, the guard, d · ∇E_K
+/// against the generated difference and the rigid sums (the module's
+/// "With a frozen core").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn frozen_core_states_are_the_differences() {
+    let carried = nevpt2_reference::json("qd_nevpt2_gradient/qd_nevpt2_frozen_core.json");
+    let golden = (carried["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2co_skew_ccpvdz_sa3")
+        .and_then(|c| c["variants"].as_array().unwrap().first())
+        .expect("the case's frozen variant");
+    let frozen = golden["n_frozen"].as_u64().unwrap() as usize;
+    assert_eq!(frozen, 2, "true freezes C and O 1s");
+    let json = nevpt2_reference::json(FROZEN_CORE);
+    let case = &json["cases"][0];
+    assert_eq!(case["n_frozen"], 2, "the reference's frozen count");
+    let direction = doubles(&json["direction"]);
+    let weights = doubles(&case["weights"]);
+    let positions: Vec<[f64; 3]> = (json["atoms"].as_array().unwrap().iter())
+        .map(|a| {
+            let r = doubles(&a[1]);
+            [r[0], r[1], r[2]]
+        })
+        .collect();
+    let mut worst = (0.0_f64, String::new());
+    for contraction in ["sc", "pc"] {
+        let states = gradient::qd(Ask {
+            system: System::scf("h2co_skew_ccpvdz", (3, 4)),
+            reference: Reference::Casscf {
+                roots: weights.len(),
+                weights: weights.clone(),
+                beta: None,
+            },
+            variants: vec![Variant {
+                pc: contraction == "pc",
+                frozen,
+            }],
+            qd: true,
+        });
+        let carried = doubles(&golden[contraction]["eigenvalues"]);
+        let at_r0 = doubles(&case[contraction]["energies"]);
+        for (k, got) in states.iter().enumerate() {
+            let label = format!("h2co_skew_ccpvdz_sa3 frozen {contraction} state {k}");
+            println!(
+                "{label}: residual {:.3e} in {} products, gate {:?}",
+                got.residual, got.products, got.asymmetry
+            );
+            assert!(
+                got.residual <= TOLERANCE,
+                "{label}: residual {:e}",
+                got.residual
+            );
+            for (b, block) in got.asymmetry.iter().enumerate() {
+                assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
+            }
+            let energy = got.eigenvalues[k];
+            let miss = (energy - carried[k]).abs();
+            println!(
+                "{label}: E {energy:.10} against the carried {:.10}, |d| {miss:.1e}",
+                carried[k]
+            );
+            assert!(miss <= ENERGY_BAR, "{label}: E off the carried by {miss:e}");
+            let moved = (energy - at_r0[k]).abs();
+            println!("{label}: the guard moved {moved:.1e}");
+            assert!(
+                moved <= GUARD_BAR,
+                "{label}: E is {moved:e} off {FROZEN_CORE}'s at R0; regenerate it: {}",
+                json["provenance"]["command"]
+            );
+            let want = &case[contraction]["gradient"][k];
+            let value: f64 = got.total.iter().zip(&direction).map(|(a, b)| a * b).sum();
+            let reference = want["directional"].as_f64().unwrap();
+            let bar = GRADIENT_BAR.max(2.0 * want["error_estimate"].as_f64().unwrap());
+            let miss = (value - reference).abs();
+            println!(
+                "{label}: d · ∇E {value:.10} against {reference:.10}, |d| {miss:.1e} (bar {bar:.1e})"
+            );
+            assert!(miss <= bar, "{label}: |d| = {miss:e}");
+            if miss > worst.0 {
+                worst = (miss, label.clone());
+            }
+            rigid(&label, &positions, &got.total);
+        }
+    }
+    println!(
+        "h2co_skew_ccpvdz_sa3 frozen: worst |d| {:.2e} at {}",
+        worst.0, worst.1
+    );
 }
