@@ -1,7 +1,7 @@
 //! The forked mmd wrappers' refusals through `fb-integrals-sys` alone, and
 //! the library's load check: host calls, so no device is touched.
 
-mod common;
+use crate::common;
 
 use common::class_view;
 use fb_integrals_sys::{

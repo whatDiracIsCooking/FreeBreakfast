@@ -14,7 +14,7 @@
 //! moments `Q_c = Σ M M^(e_c)` ([`moment_into`]) at h = 1e-4 bohr along two
 //! seeded random unit directions v of all the atoms at once: `Σ_x G[x, c]
 //! v_x` against `(8 (Q(+h v) − Q(−h v)) − (Q(+2h v) − Q(−2h v))) / 12h`,
-//! the stencil `tests/one_electron_hessian.rs` takes. Its truncation is
+//! the stencil `tests/host/one_electron_hessian.rs` takes. Its truncation is
 //! `h⁴ Q⁽⁵⁾ / 30`. A one-centre pair's term is a polynomial of degree at
 //! most the order in its centre, whose fifth derivative is zero; a
 //! two-centre pair's carries `exp(−μ R²)`, μ the pair's reduced exponent
@@ -39,7 +39,7 @@
 //! M^(e − 1_k)`, the overlap where `e − 1_k` is zero, within 1e-12 of `max
 //! |G|`. **The thread count** changes no bit.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

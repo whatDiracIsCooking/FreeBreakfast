@@ -1020,7 +1020,7 @@
   "h": 0.0001,
   "provenance": {
     "card": "host",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host --test one_electron_cubic -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host --test host -- --include-ignored --exact one_electron_cubic::writes_the_difference_references --test-threads=1",
     "revision": "60e2ddeabe86-dirty"
   },
   "seed": 10130

@@ -13,7 +13,7 @@
 //! bitwise; a shell's block with itself is formed whole, each value from
 //! its own primitive sums, so within 1e-12 of the matrix's largest entry.
 
-mod common;
+use crate::common;
 
 use std::ops::Range;
 

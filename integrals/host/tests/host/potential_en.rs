@@ -5,7 +5,7 @@
 //! on both atoms and the bond off every axis. The packed lower triangle is
 //! compared with the reference's, at the bar, `1e-12 max |V_ref|`.
 
-mod common;
+use crate::common;
 
 use common::{basis, compare, data, molecule, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::v_potential_en::{

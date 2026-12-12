@@ -91,7 +91,7 @@
 //!   square packed into one, each pair summed, through [`fb_pack_lower`];
 //!   neither follows an index from device memory.
 //!
-//! Every launcher here has a safe call; `tests/mmd.rs` also holds the mmd
+//! Every launcher here has a safe call; `tests/host/mmd.rs` also holds the mmd
 //! launchers' refusals raw. The old layer's launchers that had none (the
 //! metric's, the packed spherical-aux three-center one's and the undressed
 //! bound's) were removed with their units (#2027).

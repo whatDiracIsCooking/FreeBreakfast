@@ -7,7 +7,7 @@
 //! triangle is compared with the reference's, at the bar,
 //! `1e-12 max |S_ref|`.
 
-mod common;
+use crate::common;
 
 use common::{basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::s_overlap::{overlap, overlap_via_cartesian};

@@ -6,7 +6,7 @@
 //! atoms and the bond off every axis. The packed lower triangle is compared
 //! with the reference's, at the bar, `1e-12 max |T_ref|`.
 
-mod common;
+use crate::common;
 
 use common::{basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::t_kinetic::{kinetic, kinetic_via_cartesian};

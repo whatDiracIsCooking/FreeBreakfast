@@ -26,7 +26,7 @@
 //! and contract its first derivatives with D, W and the pass's W. Each
 //! term against the contracted forms at the run's own D and W, the path a
 //! gradient alone takes, at `fb-integrals-host`'s bar of the two sums'
-//! orders (`integrals/host/tests/hessian_store.rs`): `2 n u G`, `n` the
+//! orders (`integrals/host/tests/host/hessian_store.rs`): `2 n u G`, `n` the
 //! set's functions and `G = 2 max |M| Σ |X|` over the store, V's
 //! widened by `max |D|` times the pairs its map dropped. The total against
 //! the six terms summed in the step's order from the direct ones, within

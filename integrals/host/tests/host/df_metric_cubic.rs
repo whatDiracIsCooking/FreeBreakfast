@@ -71,7 +71,7 @@
 //! and one third derivative through l = 8, about 7 s in the nightly's
 //! debug build.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

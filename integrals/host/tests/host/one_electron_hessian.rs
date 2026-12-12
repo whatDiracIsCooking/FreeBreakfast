@@ -36,7 +36,7 @@
 //! bit, by construction, and V's to the rounding of the two triangles'
 //! sums.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

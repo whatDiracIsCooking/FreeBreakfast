@@ -41,7 +41,7 @@ PySCF's is the tree's times d):
   these molecules keep under 1e2, so 1e-8 holds and a different system or
   orbitals from a different step miss it by orders.
 
-fb-integrals' `tests/gradient_device.rs` holds the same residual in the
+fb-integrals' `tests/device/gradient_device.rs` holds the same residual in the
 tree's own integrals, the staleness guard, naming the command below.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):

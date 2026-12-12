@@ -29,8 +29,8 @@ pub fn writing() -> bool {
 /// `writes_the_difference_references`, alone, in release, under [`WRITE`].
 pub fn command(test: &str) -> String {
     format!(
-        "{WRITE}=1 cargo test --release --locked -p {} --test {test} -- --include-ignored \
-         --exact writes_the_difference_references --test-threads=1",
+        "{WRITE}=1 cargo test --release --locked -p {} --test host -- --include-ignored \
+         --exact {test}::writes_the_difference_references --test-threads=1",
         env!("CARGO_PKG_NAME")
     )
 }

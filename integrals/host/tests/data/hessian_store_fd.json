@@ -18923,7 +18923,7 @@
   "h": 0.0001,
   "provenance": {
     "card": "host",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host --test hessian_store -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host --test host -- --include-ignored --exact hessian_store::writes_the_difference_references --test-threads=1",
     "revision": "b1dc0580d6b0-dirty"
   },
   "seed": 9472

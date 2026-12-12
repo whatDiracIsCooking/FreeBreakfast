@@ -64,7 +64,7 @@
 //! Not gated (implied: the uncontracted third derivatives, by the
 //! contraction at a random M).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

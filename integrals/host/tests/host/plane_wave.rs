@@ -18,7 +18,7 @@
 //! few off every axis reach every term). **The thread count** changes no
 //! bit.
 
-mod common;
+use crate::common;
 
 use common::{BAR, basis, data, geometry, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
