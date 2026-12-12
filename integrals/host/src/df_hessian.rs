@@ -18,13 +18,15 @@
 //! - [`one_electron_terms`]: the kinetic, potential, overlap and nuclear
 //!   repulsion terms at a D and a W, from the second derivatives' store
 //!   or built a run of atoms at a time ([`SecondDerivatives`]).
+//! - [`whole_terms`]: the same four terms and the metric's over a list of
+//!   its weights, each built whole by its own function, with no layout.
 //! - [`sum`]: the terms, each a list of parts, into the total and, where
 //!   asked, a table of them; [`symmetrize`], the total's asymmetry and its
 //!   symmetrized form; [`sum_rule`], the translational sum rule.
 //! - [`moment_derivative`]: the host part of the derivative of the
 //!   moments of an order by the nuclei, beside the response's term.
 //!
-//! The metric's term at a W is [`metric_hessian`](crate::df_metric_hessian::metric_hessian)'s one call.
+//! The metric's term at a W is [`metric_hessian`]'s one call.
 
 use std::ops::Range;
 
@@ -33,12 +35,16 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
 use fb_core::{eq, le};
 
+use crate::df_metric_hessian::metric_hessian;
 use crate::hessian_store::HessianLayout;
 use crate::pool::HostPool;
 use crate::r_moment::{components, moment_into};
 use crate::r_moment_gradient::moment_gradient;
 use crate::s_overlap_gradient::overlap_gradient;
+use crate::s_overlap_hessian::overlap_hessian;
+use crate::t_kinetic_hessian::kinetic_hessian;
 use crate::v_potential_en::point_charges;
+use crate::v_potential_en_hessian::potential_en_hessian;
 
 /// The DF-RHF Hessian's five terms by name, in the order a table of them
 /// holds them: `hessian.json`'s keys, and PySCF's `df.hessian.rhf`'s
@@ -123,6 +129,63 @@ pub fn one_electron_terms(
         *o = -*o;
     }
     nuclear.copy_from_slice(&nuclear_repulsion_hessian(molecule));
+}
+
+/// [`one_electron_terms`]' four terms and the metric's built whole, each
+/// over every atom at once by its own function with no layout and no
+/// screen: over `basis` on `molecule` at the spherical `d` and `w`,
+/// `nao_sphe × nao_sphe` column-major, `[Σ D d²T, Σ D d²V, −Σ W d²S,
+/// d²V_nn]` by [`kinetic_hessian`], [`potential_en_hessian`],
+/// [`overlap_hessian`] (negated) and [`nuclear_repulsion_hessian`], and
+/// `Σ W_PQ d²(P|Q)` over the aux basis `aux` summed, in order, over the
+/// metric's weights `weights`, each `naux_sphe × naux_sphe`, by
+/// [`metric_hessian`]: every integral inside one `install` of `pool`. The
+/// DF-MP2 Hessian's explicit part takes them at D_rel and the response's
+/// W, and the DF-CASSCF Hessian's at its D, W and W_PQ.
+#[debug_requires(
+    eq!(basis.natoms(), molecule.natoms()),
+    "the basis is placed on the molecule"
+)]
+#[debug_requires(
+    eq!(Some(d.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
+    "d is nao_sphe × nao_sphe"
+)]
+#[debug_requires(eq!(w.len(), d.len()), "w is nao_sphe × nao_sphe")]
+#[debug_requires(
+    terms.iter().all(|t| t.len() == 9 * molecule.natoms() as usize * molecule.natoms() as usize),
+    "every term is 3 n_atom × 3 n_atom"
+)]
+pub fn whole_terms(
+    (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
+    pool: &HostPool,
+    (d, w): (&[f64], &[f64]),
+    weights: &[&[f64]],
+    terms: [&mut [f64]; 5],
+) {
+    let charges = point_charges(molecule);
+    let ([t, v, s], metric) = pool.install(|| {
+        (
+            [
+                kinetic_hessian(basis, d),
+                potential_en_hessian(basis, &charges, d),
+                overlap_hessian(basis, w),
+            ],
+            weights
+                .iter()
+                .map(|w| metric_hessian(aux, w))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let [kinetic, potential, overlap, nuclear, metric_term] = terms;
+    kinetic.copy_from_slice(&t);
+    potential.copy_from_slice(&v);
+    for (to, s) in overlap.iter_mut().zip(&s) {
+        *to = -s;
+    }
+    nuclear.copy_from_slice(&nuclear_repulsion_hessian(molecule));
+    for (i, m) in metric_term.iter_mut().enumerate() {
+        *m = metric.iter().map(|h| h[i]).sum();
+    }
 }
 
 /// The terms into `total` and, with `table`, each term into its block of
@@ -321,7 +384,64 @@ pub fn moment_derivative(
 
 #[cfg(test)]
 mod tests {
-    use super::sum_rule;
+    use super::{SecondDerivatives, one_electron_terms, sum_rule, whole_terms};
+    use crate::hessian_store::HessianLayout;
+    use crate::pool::HostPool;
+    use crate::v_potential_en::point_charges;
+
+    /// `whole_terms`' four one-electron terms are `one_electron_terms`'
+    /// built a run of every atom over a layout that keeps every pair, to
+    /// rounding (1e-12 of the largest element: two orders of the same
+    /// sums), and its metric term over no weight is zero.
+    #[test]
+    fn whole_terms_are_the_layouts_terms() {
+        let molecule =
+            fb_io::xyz::parse_xyz("3\n\nO 0 0 0.1\nH 0 0.76 -0.5\nH 0.1 -0.74 -0.48\n", 0, 1)
+                .unwrap();
+        let basis = fb_io::basis::resolve_basis("sto-3g")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        let n = basis.nao_sphe() as usize;
+        let x = 3 * molecule.natoms() as usize;
+        let symmetric = |seed: f64| -> Vec<f64> {
+            (0..n * n)
+                .map(|i| {
+                    let (r, c) = (i % n, i / n);
+                    ((r + c) as f64 * seed).sin() + 0.1 * (r * c) as f64
+                })
+                .collect()
+        };
+        let (d, w) = (symmetric(0.7), symmetric(1.3));
+        let pool = HostPool::new(2).unwrap();
+        let layout = HessianLayout::new(&basis, &point_charges(&molecule), 0.0);
+        let every = 0..molecule.natoms() as usize;
+        let space_len = layout
+            .invariant_run(every.clone())
+            .len()
+            .max(layout.potential_run(every.clone()).len());
+        let mut space = vec![0.0; space_len];
+        let mut by_layout = vec![0.0; 4 * x * x];
+        {
+            let mut parts = by_layout.chunks_exact_mut(x * x);
+            let terms = std::array::from_fn(|_| parts.next().unwrap());
+            let runs = [every];
+            let built = SecondDerivatives::Built(&runs, &mut space);
+            one_electron_terms((&basis, &molecule, &layout), &pool, built, (&d, &w), terms);
+        }
+        let mut whole = vec![1.0; 5 * x * x];
+        {
+            let mut parts = whole.chunks_exact_mut(x * x);
+            let terms = std::array::from_fn(|_| parts.next().unwrap());
+            whole_terms((&basis, &basis, &molecule), &pool, (&d, &w), &[], terms);
+        }
+        let largest = by_layout.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (a, b) in by_layout.iter().zip(&whole) {
+            assert!((a - b).abs() <= 1e-12 * largest, "{a} against {b}");
+        }
+        assert!(whole[4 * x * x..].iter().all(|&m| m == 0.0));
+    }
 
     /// The sum rule sums the first index over the atoms, per axis and
     /// column: a Hessian whose rows over the atoms cancel is 0, and one

@@ -163,6 +163,7 @@ mod mo_product;
 #[cfg(test)]
 mod mo_product_tests;
 mod mo_store;
+mod mp2_hessian;
 mod orbital_hessian;
 #[cfg(test)]
 mod orbital_hessian_tests;
