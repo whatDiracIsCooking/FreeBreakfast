@@ -6,9 +6,9 @@ shared case's reference energies to the energy goldens' (nevpt2/,
 qd_nevpt2/) at 1e-7 hartree, their own bar, so the functional differenced is
 the one the Rust energy computes; each file to
 doc_check/tests/fd_references.rs's list of carried references; each
-gradient case's config fragment under steps/tests/data/nevpt2_gradient/ to
-its geometry, basis, space and weights; and each Hessian to its own ladder
-and bars, and each case to its row in the data README.
+gradient case's config fragment under steps/tests/data/nevpt2_gradient/ (but
+NO_FRAGMENT's) to its geometry, basis, space and weights; and each Hessian to
+its own ladder and bars, and each case to its row in the data README.
 
 And nevpt2_gradient/nevpt2_gradient_frozen_core.json (#3531), the one file
 this tree generates there, by its port tools/emit/nevpt2_gradient_reference.py:
@@ -512,9 +512,14 @@ def test_the_frozen_core_energies_are_on_the_energy_goldens_states():
                 assert len(values) == n and values == sorted(values)
 
 
+# A case whose fragment went with its last fb-steps reader: `h2co_ccpvdz`'s
+# gradient is fb-mcscf's, from scf.json's row (#3792).
+NO_FRAGMENT = {"h2co_ccpvdz"}
+
+
 def fragment_cases() -> list[tuple[str, dict, bool]]:
     single = load("nevpt2_gradient/nevpt2_gradient.json")["cases"]
-    return [(c["name"], c, False) for c in single] + [
+    return [(c["name"], c, False) for c in single if c["name"] not in NO_FRAGMENT] + [
         (n, qd(n), True) for n in QD_CASES
     ]
 
