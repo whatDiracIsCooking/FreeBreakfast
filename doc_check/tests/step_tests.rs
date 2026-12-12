@@ -73,7 +73,6 @@ const METHOD_CRATES: [&str; 6] = [
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3661),
     ("df_cubic_device", 3811),
-    ("eri_device", 3638),
     ("eri_host", 3608),
 ];
 
@@ -88,6 +87,12 @@ const STAYS: &[(&str, &str)] = &[
          composing `EriManager::rhf_hessian`, `fb_integrals_host::df_hessian` and \
          `fb_scf::hessian_response`, two `orbitals_reference.py` rows and three references \
          moved (#3807)",
+    ),
+    (
+        "eri_device",
+        "measured too small to pay (~2.0 s); fixture cost: an fb-integrals harness replaying the \
+         SCF's J/K passes at a committed C, and committed C and ε for water at tests/data/h2o.xyz \
+         and benzene (no run directory: a new generator row kind) (#3833)",
     ),
     (
         "examples",
