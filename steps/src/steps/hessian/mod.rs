@@ -268,5 +268,3 @@ pub(crate) fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Har
     let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
     (device, pinned, harmonic)
 }
-
-pub(crate) use fb_integrals_host::df_hessian::sum_rule;
