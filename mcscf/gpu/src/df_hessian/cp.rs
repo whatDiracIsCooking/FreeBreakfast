@@ -1,0 +1,695 @@
+//! `casscf_hessian_response`'s body (`docs/casscf_hessian.md`, "Steps",
+//! "The state-specific Hessian"), the step's `compute` moved from `fb-steps`'
+//! `casscf/hessian/cp_body.rs` with its layout from `cp.rs` (#3888)
+//! ([`cp_response`]): the CP columns in batches, λ^x by the block solve
+//! (with dynamic weights its Woodbury path, [`Woodbury`]), and one root's
+//! response or a state average's four terms ([`Sa`]) with the field's
+//! columns and block. Its layout is beside it ([`cp_layout`],
+//! [`CpTenants`]), which the step declares in its `mem_budget` and whose
+//! lease it hands over.
+
+use fb_basis::BasisSet;
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::{StringSet, StringSpans};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::device::{Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_integrals_host::pool::HostPool;
+
+use super::sa::FIELD_TERMS;
+use super::{GPU0, MixSpans, Sa, SaSpans, WoodburySpans, g_lambda, stack_columns};
+use crate::derivative::Point;
+use crate::dynamic_weights::DynamicWeights;
+use crate::fock::{self, Matrices};
+use crate::hessian::{self, Hessian};
+use crate::hessian_response::{Columns, DIPOLE, RESPONSE_TERMS};
+use crate::orbital_pairs::Pairs;
+use crate::relaxed_hessian::{RelaxedHessian, Response};
+use crate::root_rotation;
+use crate::sa_terms::Rhs;
+use crate::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
+
+/// What the solve reads (`fb-steps`' `casscf_hessian_response` reads it off
+/// the bus): the orbital and fitting sets, the fit and its manager, the
+/// nuclei's repulsion, the host pool, the field's origin and the atoms,
+/// the orbitals and their strings, the converged CASSCF, its weights and
+/// root, the response's tolerance and the dynamic weights, the stacks of
+/// `casscf_df_hessian` and, past one root, `casscf_response`'s z.
+pub struct CpInputs<'a> {
+    /// The orbital set.
+    pub basis: &'a BasisSet,
+    /// The fitting set.
+    pub aux: &'a BasisSet,
+    /// The fit's dimensions.
+    pub dims: &'a EriDims,
+    /// The fitted manager.
+    pub manager: &'a EriManager,
+    /// The nuclei's repulsion, hartree.
+    pub e_nuc: f64,
+    /// The host pool S^x's and h^F's integrals run on.
+    pub pool: &'a HostPool,
+    /// The dipole's origin, bohr.
+    pub origin: [f64; 3],
+    /// The atoms.
+    pub n_atom: usize,
+    /// `(n_ao, n_core, n_act)`.
+    pub orbitals: (usize, usize, usize),
+    /// The α and β strings.
+    pub sets: &'a (StringSet, StringSet),
+    /// The core Hamiltonian, `n_ao²`, on gpu0.
+    pub h: Part<'a, f64>,
+    /// The converged orbitals, `n_ao × n_mo`, on gpu0.
+    pub c: Part<'a, f64>,
+    /// The converged CI roots, `dim × nroots`, on gpu0.
+    pub vectors: Part<'a, f64>,
+    /// The roots' energies.
+    pub energies: &'a [f64],
+    /// The average's weights, one root's `[1.0]`.
+    pub weights: &'a [f64],
+    /// Root I's one-hot weights.
+    pub one_hot: &'a [f64],
+    /// The CP solve's tolerance.
+    pub tolerance: f64,
+    /// The dynamic weights, none at fixed.
+    pub dynamic: Option<DynamicWeights>,
+    /// Whether the dynamic weights' corrections are on (off only in a
+    /// test build's control).
+    pub corrections: bool,
+    /// `casscf_df_hessian`'s stacks.
+    pub stacks: CpStacks<'a>,
+    /// `casscf_response`'s z, past one root.
+    pub z: Option<CpZ<'a>>,
+}
+
+/// `casscf_df_hessian`'s stacks the response reads.
+pub struct CpStacks<'a> {
+    /// The right-hand sides' orbital, CI and Θ rows.
+    pub rhs: [&'a [f64]; 3],
+    /// A state average's root's own right-hand sides.
+    pub root_rhs: [&'a [f64]; 3],
+    /// H̃^x, `nroots²` a column.
+    pub hamiltonian: &'a [f64],
+    /// With dynamic weights E_s^(x) + V_nn^x.
+    pub energy_x: &'a [f64],
+    /// With dynamic weights z·g_r^(x).
+    pub z_g_x: &'a [f64],
+}
+
+/// `casscf_response`'s z: z_o and z_c on gpu0, every pair's Θ, and with
+/// dynamic weights the mix v and the roots' `[z_o, z_c, z_θ, g]`.
+pub struct CpZ<'a> {
+    /// z's orbital part on gpu0.
+    pub z_o: Part<'a, f64>,
+    /// z's CI part on gpu0.
+    pub z_c: Part<'a, f64>,
+    /// Every pair's Θ.
+    pub theta: &'a [f64],
+    /// The mix v.
+    pub mix: &'a [f64],
+    /// The roots' slabs.
+    pub roots: [&'a [f64]; 4],
+}
+
+/// What the solve writes: `casscf_hessian_response`'s `Output`'s slabs,
+/// and the CP batch's columns it was laid out for.
+pub struct CpOutput<'a> {
+    /// λ_o, `count` a column.
+    pub lambda_orbital: &'a mut [f64],
+    /// λ_c, the CI rows a column.
+    pub lambda_ci: &'a mut [f64],
+    /// Θ's λ, the rotating pairs a column.
+    pub lambda_theta: &'a mut [f64],
+    /// The response, `(3 n_atom)²`.
+    pub response: &'a mut [f64],
+    /// The field's block, `3 n_atom × 3`.
+    pub field: &'a mut [f64],
+    /// A state average's field terms ([`FIELD_TERMS`], then the dynamic ones).
+    pub field_terms: &'a mut [f64],
+    /// A state average's terms ([`RESPONSE_TERMS`], then the dynamic ones).
+    pub terms: &'a mut [f64],
+    /// Each column's products.
+    pub products: &'a mut [usize],
+    /// Each column's residual.
+    pub residuals: &'a mut [f64],
+    /// With dynamic weights g_s·λ^x.
+    pub g_lambda: &'a mut [f64],
+    /// The block solve's ρ.
+    pub rho: &'a mut f64,
+    /// The CP batch's columns.
+    pub columns: usize,
+}
+
+/// `casscf_hessian_response`'s scratch on gpu0, one layout for
+/// `mem_budget`'s declaration and the body's carving: the active-space
+/// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
+/// scratch, H's store and its block of `k` columns ([`hessian::Block`]),
+/// then H̃'s response for a batch of `k` columns
+/// ([`Response::new`]) and the block solve's ([`BlockSpans::new`]), both
+/// strings, the two sigmas' tables (H₀'s and the response's H′) and the
+/// active-space call's scratch; pinned, the strings' staging, the
+/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
+/// host ends, the sigma's staging and H's host (its diagonal at its
+/// head), then theirs; at a state average's root, [`SaSpans`] past them,
+/// and with dynamic weights the Woodbury step's ([`WoodburySpans`]) and
+/// the mix's ([`MixSpans`]).
+pub struct CpTenants {
+    /// Every device tenant.
+    pub device: Layout,
+    /// Every pinned tenant.
+    pub pinned: Layout,
+    h_eff: Span<f64>,
+    eri: Span<f64>,
+    ppaa: Span<f64>,
+    papa: Span<f64>,
+    gamma: Span<f64>,
+    gamma2: Span<f64>,
+    matrices: [Span<f64>; 4],
+    fock: Span<f64>,
+    rdm: Span<f64>,
+    store: Span<f64>,
+    /// H's block of `k` columns ([`hessian::Block`]): one J/K pass a
+    /// block of a product of H̃.
+    hessian: hessian::Block,
+    strings: StringSpans,
+    sigmas: (SigmaSpans, SigmaSpans),
+    active_space: ActiveSpaceScratch<Span<f64>>,
+    h_slab: Span<f64>,
+    h_energy: Span<f64>,
+    h_h_eff: Span<f64>,
+    h_eri: Span<f64>,
+    h_sigma: Span<f64>,
+    h_hessian: Span<f64>,
+    response: Response,
+    block: BlockSpans,
+    /// A state average's root's own; none for one root.
+    root: Option<SaSpans>,
+    /// The Woodbury step's, with dynamic weights; none at fixed.
+    dynamic: Option<WoodburySpans>,
+    /// The mix's, with dynamic weights; none at fixed.
+    mix: Option<MixSpans>,
+}
+
+/// [`CpTenants`] over `n_ao = n` orbitals of which `n_core` core and
+/// `n_act` active, `dims`' fit and the strings `sets`, at the average's
+/// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
+/// root [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom`,
+/// and with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
+///
+/// # Errors
+/// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
+/// [`SigmaSpans::new`]'s.
+#[allow(clippy::too_many_lines, reason = "one tenant a line")]
+pub fn cp_layout(
+    dims: &EriDims,
+    (n, nc, a): (usize, usize, usize),
+    sets: &(StringSet, StringSet),
+    (weights, dynamic): (&[f64], bool),
+    (k, most, n_atom): (usize, usize, usize),
+) -> Result<CpTenants> {
+    let q = dims.n_aux;
+    let m = n;
+    let roots = weights.len();
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (m2a2, a4) = (m * m * a * a, a.pow(4));
+    let h_eff = device.span(a * a);
+    let eri = device.span(a4);
+    let ppaa = device.span(m2a2);
+    let papa = device.span(m2a2);
+    let gamma = device.span(a * a);
+    let gamma2 = device.span(a4);
+    let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
+    let fock = device.span(fock::scratch_len(n, m, a));
+    let rdm = device.span(rdm::scratch_len(a, dim));
+    let store = device.span(hessian::store_len(n, m, nc, a));
+    let blocked = hessian::Block::new(&mut device, (n, m, nc, a), k);
+    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
+    let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
+    let active_space = EriManager::active_space_scratch(&mut device, dims, (m, a));
+    let response = Response::new(
+        &mut device,
+        &mut pinned,
+        &sigmas.0,
+        (&sets.0, &sets.1),
+        (m, nc, a),
+        (roots, k),
+    );
+    let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
+    let mix = dynamic.then(|| {
+        let pairs = rotating_pairs(weights).filter(|&p| p).count();
+        MixSpans::new(
+            &mut pinned,
+            (count, roots * dim, pairs),
+            (stack_columns(n_atom), roots),
+        )
+    });
+    let dynamic =
+        dynamic.then(|| WoodburySpans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
+    let root = if roots > 1 {
+        Some(SaSpans::new(
+            (&mut device, &mut pinned),
+            dims,
+            (n, (m, nc, a)),
+            (sets, &sigmas.0),
+            (dim, weights),
+            (k, most, n_atom),
+            count,
+        )?)
+    } else {
+        None
+    };
+    Ok(CpTenants {
+        h_slab: pinned.span(q * a * m),
+        h_energy: pinned.span(2),
+        h_h_eff: pinned.span(a * a),
+        h_eri: pinned.span(a4),
+        h_sigma: pinned.span(sigmas.0.staging_len()),
+        h_hessian: pinned.span(hessian::host_len(m, nc, a)),
+        device,
+        pinned,
+        h_eff,
+        eri,
+        ppaa,
+        papa,
+        gamma,
+        gamma2,
+        matrices,
+        fock,
+        rdm,
+        store,
+        hessian: blocked,
+        strings,
+        sigmas,
+        active_space,
+        response,
+        block,
+        root,
+        dynamic,
+        mix,
+    })
+}
+
+/// The step's `compute` (the module doc), from the layout `t`
+/// ([`cp_layout`] at `x`'s orbitals, strings, weights and `out.columns`)
+/// carved from `scratch`, every GPU under `held`, into `out`; `first`
+/// fills a state average's M¹, S^x, h^x and V^x host ends
+/// ([`Sa::first_derivatives`]) before its operator's terms.
+///
+/// # Errors
+/// The manager's, a phase's, a copy's or the solve's failures;
+/// `InvalidConfig` at a state average with no z.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the point's pieces, the solve, then a state average's root's terms"
+)]
+#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+pub fn cp_response(
+    x: CpInputs<'_>,
+    held: &mut Held<'_>,
+    (mut t, scratch): (CpTenants, &Lease<'_>),
+    first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
+    out: &mut CpOutput<'_>,
+) -> Status {
+    let CpInputs {
+        basis,
+        aux,
+        dims,
+        manager,
+        e_nuc,
+        pool,
+        origin,
+        n_atom,
+        orbitals: (n, nc, a),
+        sets,
+        h,
+        c,
+        vectors,
+        energies,
+        weights,
+        one_hot,
+        tolerance,
+        dynamic,
+        corrections,
+        stacks,
+        z,
+    } = x;
+    let r = one_hot.len();
+    let averaged = r > 1;
+    let dynamic = dynamic.filter(|_| averaged);
+    let m = n;
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (h, c) = (part(&h, 0, n * n), part(&c, 0, n * m));
+    let vectors = part(&vectors, 0, dim * r);
+    // The stacks' columns, the field's three past the 3 n_atom.
+    let (n3, nx) = (3 * n_atom, out.products.len());
+    let point = scope!(info, "hessian");
+    let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
+    let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+    let (mut sigma, mut response) = (
+        t.sigmas.0.carve(scratch, GPU0),
+        t.sigmas.1.carve(scratch, GPU0),
+    );
+    let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
+    let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
+    let mut into = ActiveSpaceInto {
+        h_eff: part_mut(&mut h_eff, 0, a * a),
+        eri: part_mut(&mut eri_act, 0, a.pow(4)),
+        ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
+        papa: part_mut(&mut papa, 0, m * m * a * a),
+    };
+    let mut slab = scratch.pinned(GPU0, t.h_slab);
+    let e_core = manager.active_space(
+        dims,
+        basis,
+        held,
+        (h, c, m),
+        (nc, a),
+        e_nuc,
+        (&mut t.active_space.carve(scratch), &mut slab),
+        &mut into,
+    )?;
+    // H₀ into the sigma: (tu|vw) column-major is its row-major order,
+    // by its 8-fold symmetry, and h_eff is symmetric.
+    let on = held.gpu(GPU0).stream();
+    let reads = on
+        .download(scratch.pinned(GPU0, t.h_h_eff), &into.h_eff)?
+        .join(on.download(scratch.pinned(GPU0, t.h_eri), &into.eri)?)?;
+    let (h_h_eff, h_eri) = turn_read!(reads)?;
+    let staging = scratch.pinned(GPU0, t.h_sigma);
+    drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
+
+    let (mut gamma, mut gamma2) = (
+        scratch.device(GPU0, t.gamma),
+        scratch.device(GPU0, t.gamma2),
+    );
+    let [inactive, active, generalized, g_packed] =
+        t.matrices.map(|span| scratch.device(GPU0, span));
+    let (mut inactive, mut active, mut generalized, mut g_packed) =
+        (inactive, active, generalized, g_packed);
+    let mut rdm_scratch = scratch.device(GPU0, t.rdm);
+    let mut fock_scratch = scratch.device(GPU0, t.fock);
+    let mut h_energy = scratch.pinned(GPU0, t.h_energy);
+    let mut h_hessian = scratch.pinned(GPU0, t.h_hessian);
+    let (mut store, mut blocking) = (scratch.device(GPU0, t.store), t.hessian.carve(scratch));
+    let mut responding = t.response.carve(scratch);
+    let mut sa = t.root.take().map(|spans| spans.carve(scratch));
+    // The terms over every column of Λ, the field's last (`sa_field`).
+    let mut squares = sa.as_mut().and_then(|sa| sa.h_squares.take());
+    let mut block = t.block.carve(scratch);
+    // With dynamic weights the roots' g_r and z_r up for Woodbury's term.
+    let woodbury = match (t.dynamic.take(), dynamic, &z) {
+        (Some(spans), Some(weights), Some(z)) => {
+            Some(spans.carve(scratch, held, z.roots, weights)?)
+        }
+        _ => None,
+    };
+    let woodbury = woodbury
+        .as_ref()
+        .zip(z.as_ref())
+        .map(|(tenants, z)| tenants.dynamic(energies, z.roots[2]));
+    let [rhs_orbital, rhs_ci, rhs_theta] = stacks.rhs;
+    drop(point);
+
+    // The average's point and the solve; at a state average's root then
+    // root I's RDMs and Fock, and its own parameter Hessian over Λ; with
+    // dynamic weights each root's in turn, over Λ and z, at the mix.
+    let x2 = out.response.len();
+    let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
+    let passes = match (&mix, averaged) {
+        (Some(_), _) => 1 + r,
+        (None, true) => 2,
+        (None, false) => 1,
+    };
+    for pass in 0..passes {
+        let solving = pass == 0;
+        let at: &[f64] = match (&hots, pass) {
+            (_, 0) => weights,
+            (Some(hots), s) => &hots[(s - 1) * r..s * r],
+            (None, _) => one_hot,
+        };
+        let pass_scope = if solving {
+            scope!(info, "solve")
+        } else {
+            scope!(info, "root_hessian")
+        };
+        rdm::rdm12(
+            held.gpu(GPU0),
+            strings,
+            CiLayout::Full,
+            at,
+            &vectors,
+            &mut gamma,
+            &mut gamma2,
+            &mut rdm_scratch,
+        )?;
+        let mut matrices = Matrices {
+            inactive: part_mut(&mut inactive, 0, m * m),
+            active: part_mut(&mut active, 0, m * m),
+            generalized: part_mut(&mut generalized, 0, m * m),
+            gradient: part_mut(&mut g_packed, 0, count),
+        };
+        (_, h_energy) = fock::build(
+            manager,
+            (dims, basis),
+            held,
+            (h, c, m),
+            (nc, a),
+            (e_core, &into),
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            (&mut fock_scratch, h_energy),
+            &mut matrices,
+        )?;
+        let (hessian, host) = Hessian::new(
+            manager,
+            (dims, basis),
+            held,
+            (h, c, m),
+            (nc, a),
+            &into,
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            &matrices,
+            (&mut store, h_hessian),
+        )?;
+        let mut relaxed = RelaxedHessian::new(
+            hessian.block(&mut blocking),
+            held,
+            (&sigma, &mut response),
+            strings,
+            (energies, weights, part(&vectors, 0, dim * r)),
+            (
+                part(&matrices.inactive, 0, m * m),
+                part(&into.ppaa, 0, m * m * a * a),
+                part(&into.papa, 0, m * m * a * a),
+            ),
+            &mut responding,
+        )?
+        .response_tolerance(response_tolerance_for(tolerance));
+        if solving {
+            *out.rho = block.solve(
+                held,
+                &mut relaxed,
+                (rhs_orbital, rhs_ci, rhs_theta),
+                &host[..count],
+                tolerance,
+                woodbury.as_ref().filter(|_| corrections),
+                &mut Lambda {
+                    orbital: out.lambda_orbital,
+                    ci: out.lambda_ci,
+                    theta: out.lambda_theta,
+                    products: out.products,
+                    residuals: out.residuals,
+                },
+            )?;
+            // The coordinates' Θ; the field's mix by the field, not by a bohr.
+            let pairs = out.lambda_theta.len() / nx;
+            root_rotation::mixing(weights, &out.lambda_theta[..n3 * pairs])?;
+            if let Some(z) = &z {
+                let g = z.roots[3];
+                g_lambda(g, out.lambda_orbital, count, out.g_lambda);
+            }
+        } else if let Some(sa) = &mut sa {
+            let mut relaxed = relaxed.at_weights(at);
+            let lambda = (
+                &out.lambda_orbital[..],
+                &out.lambda_ci[..],
+                &out.lambda_theta[..],
+            );
+            let columns = Columns::new(lambda, (count, dim * r), nx);
+            let into = match &mut squares {
+                Some(squares) => &mut squares[..nx * nx],
+                None => &mut out.terms[x2..2 * x2],
+            };
+            if let (Some(mix), Some(z)) = (&mut mix, &z) {
+                // Root s's ∇²E_s over Λ and z, weighted into the mix's.
+                if pass == 1 {
+                    into.fill(0.0);
+                    mix.fill(&columns, (z.mix, z.roots));
+                }
+                let (both, product) = mix.split();
+                sa.root_hessian(
+                    held,
+                    &mut relaxed,
+                    (&both, out.columns),
+                    (weights, at),
+                    product,
+                )?;
+                mix.add(pass - 1, z.mix[pass - 1], into);
+            } else {
+                sa.root_hessian(
+                    held,
+                    &mut relaxed,
+                    (&columns, out.columns),
+                    (weights, at),
+                    into,
+                )?;
+            }
+        }
+        h_hessian = host;
+        drop(pass_scope);
+    }
+
+    let Some(sa) = &mut sa else {
+        let _response = scope!("response");
+        one_root(out, (rhs_orbital, rhs_ci), (count, dim, n3));
+        return Ok(());
+    };
+
+    // A state average's root: L_xλ Λ and Λᵀ T(·, Λ, z) over the operator
+    // at casscf_response's z.
+    let z = z.ok_or_else(|| {
+        Error::config(
+            "the casscf_hessian_response step: a state average's root reads \
+             casscf_response's z, which the plan does not hold",
+        )
+    })?;
+    // The root's own right-hand sides, with dynamic weights the mix v's
+    // over every pair, which the converged weights name as they do Λ's.
+    let [orbital, ci, theta] = stacks.root_rhs;
+    let rhs = Rhs {
+        orbital,
+        ci,
+        theta,
+        weights: if mix.is_some() { weights } else { one_hot },
+    };
+    let lambda = (
+        &out.lambda_orbital[..],
+        &out.lambda_ci[..],
+        &out.lambda_theta[..],
+    );
+    let columns = Columns::new(lambda, (count, dim * r), nx);
+    let (lxl, rest) = out.terms.split_at_mut(x2);
+    let (rest, rotation) = rest.split_at_mut(2 * x2);
+    let rotation = &mut rotation[..x2];
+    let (f2, xn) = (n3 * DIPOLE, n3 * nx);
+    let (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]) = match &mut squares {
+        Some(squares) => {
+            let (lxl, third) = squares[nx * nx..].split_at_mut(xn);
+            (lxl, &mut third[..xn], &mut out.field_terms[f2..2 * f2])
+        }
+        None => (lxl, &mut rest[x2..], &mut []),
+    };
+    first(sa.first_derivatives());
+    sa.operator_terms(
+        manager,
+        (dims, (basis, aux)),
+        (pool, origin, n_atom),
+        held,
+        (&z.z_o, &z.z_c, z.theta),
+        (c, h, strings, part(&vectors, 0, dim * r), weights),
+        (&columns, out.columns),
+        &rhs,
+        (lxl, third, lxf),
+    )?;
+    // The eliminated pairs' term ("Root rotations"), root I's read out,
+    // from F^I, ppaa, papa and the roots at the average's weights, which
+    // name the pairs; zero when none holding I is equal; the field's too.
+    let _rotation = scope!(info, "rotation");
+    let matrices = Matrices {
+        inactive: part_mut(&mut inactive, 0, m * m),
+        active: part_mut(&mut active, 0, m * m),
+        generalized: part_mut(&mut generalized, 0, m * m),
+        gradient: part_mut(&mut g_packed, 0, count),
+    };
+    let point = Point {
+        c,
+        h,
+        fock: &matrices,
+        integrals: (
+            part(&into.ppaa, 0, m * m * a * a),
+            part(&into.papa, 0, m * m * a * a),
+        ),
+        rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+        roots: part(&vectors, 0, dim * r),
+        weights,
+    };
+    let root = one_hot.iter().position(|w| *w == 1.0).unwrap_or(0);
+    let at = (energies, root, n3);
+    let from = (stacks.hamiltonian, &out.lambda_orbital[..]);
+    sa.rotation_term(held, (strings, &point), at, from, rotation)?;
+    // With dynamic weights H′ and H″ (`mix`'s), the field's before its block
+    // sums its terms; none in the control with the corrections off.
+    if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
+        let terms = &mut out.terms[RESPONSE_TERMS.len() * x2..];
+        let fields = &mut out.field_terms[FIELD_TERMS.len() * f2..];
+        let on = corrections.then_some(beta);
+        let (energies, g) = ((on, energies), z.roots[3]);
+        let stacks = (stacks.energy_x, stacks.z_g_x);
+        mix.corrections(energies, g, stacks, out.g_lambda, (terms, fields));
+    }
+    if let Some(squares) = &squares {
+        let into = (
+            stacks.hamiltonian,
+            &out.lambda_orbital[..],
+            &mut out.field_terms[..],
+        );
+        sa.rotation_field(held, (strings, &point), (energies, root, n3), into)?;
+        let into = (
+            &mut out.terms[..],
+            &mut out.field_terms[..],
+            &mut out.field[..],
+        );
+        Sa::split(squares, (n3, nx), into);
+    }
+    // The response: L_xλ Λ, its transpose, and every other term.
+    for (at, e) in out.response.iter_mut().enumerate() {
+        let (x, y) = (at / n3, at % n3);
+        *e = out.terms[y * n3 + x]
+            + (out.terms.chunks_exact(x2))
+                .map(|term| term[at])
+                .sum::<f64>();
+    }
+    Ok(())
+}
+
+/// One root's response into `out` (`docs/casscf_hessian.md`, "The
+/// state-specific Hessian", "The dipole derivative"): `E_xλ λ^y = G^x_o ·
+/// λ^y_o + G^x_c · λ^y_c` of the right-hand sides `(G_o, G_c)`, `count`
+/// and `dim` a column, over the `n3` coordinates, and the field's E_xλ
+/// λ^F, the same at y = F_c, the stacks' last three columns.
+fn one_root(
+    out: &mut CpOutput<'_>,
+    (rhs_orbital, rhs_ci): (&[f64], &[f64]),
+    (count, dim, n3): (usize, usize, usize),
+) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
+    let (lambda_o, lambda_c) = (&*out.lambda_orbital, &*out.lambda_ci);
+    let product = |x: usize, y: usize| {
+        dot(
+            &rhs_orbital[x * count..][..count],
+            &lambda_o[y * count..][..count],
+        ) + dot(&rhs_ci[x * dim..][..dim], &lambda_c[y * dim..][..dim])
+    };
+    for (at, e) in out.response.iter_mut().enumerate() {
+        *e = product(at / n3, at % n3);
+    }
+    for (at, e) in out.field.iter_mut().enumerate() {
+        *e = product(at / DIPOLE, n3 + at % DIPOLE);
+    }
+}

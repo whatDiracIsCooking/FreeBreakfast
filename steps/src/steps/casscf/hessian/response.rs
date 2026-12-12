@@ -35,13 +35,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::df_hessian::DYNAMIC_TERMS;
+use fb_mcscf::df_hessian::{DYNAMIC_TERMS, cp_layout};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::cp::{block_pass_least, cp_columns, cp_layout};
+use super::cp::{block_pass_least, cp_columns};
 use super::cp_body;
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
@@ -152,13 +152,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             sa_terms::fits(&dims.eri, aux, dims.n_ao, limit)?;
         }
         let columns = cp_columns(shared).unwrap_or(1);
-        let t = cp_layout(
-            dims,
-            &space,
-            &sets,
-            (&weights, dynamic),
-            (columns, atoms(shared)),
-        )?;
+        let orbitals = (dims.n_ao, space.n_core, space.n_act);
+        let at = (columns, atoms(shared), dims.n_atom);
+        let t = cp_layout(&dims.eri, orbitals, &sets, (&weights, dynamic), at)?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
