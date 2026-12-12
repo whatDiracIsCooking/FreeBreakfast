@@ -23,6 +23,9 @@ fb-core.workspace = true
 fb-integrals.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
+# The Hessian's fit against the metric factor (`hessian::fit_coordinate`,
+# `fb_recipes::trsm`); already reached through fb-integrals.
+fb-recipes.workspace = true
 # The stream type the bindings take.
 wwr-sys.workspace = true
 

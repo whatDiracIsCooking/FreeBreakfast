@@ -422,6 +422,7 @@ dependencies = [
  "fb-integrals-host",
  "fb-io",
  "fb-kernel-abi",
+ "fb-recipes",
  "serde_json",
  "wwr-sys",
 ]

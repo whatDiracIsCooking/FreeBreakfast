@@ -22,7 +22,7 @@ use fb_integrals::df_eri::{EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
 use super::amplitudes::Mp2HessianAmplitudesStep;
-use super::{dim, dot, dot_rows, fock_block, orbital_response, planned, response_atoms};
+use super::{dim, planned, response_atoms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::eri::EriStep;
@@ -33,6 +33,7 @@ use crate::steps::mp2::orbitals;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
+use fb_mp2::hessian::{dot, dot_rows, fock_block, orbital_response};
 
 /// The response part's terms' names, as [`Mp2HessianResponseOutput::terms`] orders them.
 const RESPONSE_TERMS: [&str; 8] = [
