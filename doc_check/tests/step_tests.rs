@@ -72,7 +72,7 @@ const METHOD_CRATES: [&str; 6] = [
 /// may only shrink.
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3661),
-    ("df_cubic_device", 3811),
+    ("df_cubic_device", 3818),
     ("eri_device", 3638),
     ("eri_host", 3608),
     ("mp2_hessian_device", 3634),
@@ -146,7 +146,7 @@ const STAYS: &[(&str, &str)] = &[
     (
         "cubic_device",
         "its number is fb-steps' own body's (`steps/src/steps/cubic.rs` and \
-         `cubic_response.rs`); moving the body to its crate is the fix (#3811)",
+         `cubic_response.rs`); moving the body to its crate is the fix (#3814, #3815, #3816)",
     ),
     (
         "cubic_response_device",

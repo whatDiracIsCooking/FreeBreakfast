@@ -167,6 +167,7 @@ mod orbital_hessian;
 #[cfg(test)]
 mod orbital_hessian_tests;
 mod pass;
+mod rhf_cubic;
 mod rhf_hessian;
 mod rotation;
 mod slab;
@@ -188,6 +189,7 @@ pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, S
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use manager::EriManager;
 pub use pass::pair_columns;
+pub use rhf_cubic::{CubicFitSpans, sum_splits};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
