@@ -505,7 +505,9 @@ combination and the mix's RDMs, its `fold_run`, `combine` and
 of calls; a state average's root past the CP columns, its four response
 terms and its field block, is `fb_mcscf::df_hessian`'s `Sa` (#3686); with dynamic weights the CP
 solve's Woodbury term and each root's g_s·λ^x are its `Woodbury` and
-`g_lambda` (#3687).
+`g_lambda` (#3687). `casscf_hessian_response`'s body itself, the step's
+`compute` but its reads off the bus, is `fb_mcscf::df_hessian::cp_response`
+with its layout `cp_layout` (#3888).
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which `casscf_df_hessian` requests

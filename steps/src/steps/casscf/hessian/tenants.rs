@@ -15,11 +15,10 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
-use fb_mcscf::df_hessian::BodySpans;
+use fb_mcscf::df_hessian::{BodySpans, cp_layout};
 use fb_mcscf::solve::resolved;
 use fb_mcscf::{derivative, exy, hessian_explicit};
 
-use super::cp::cp_layout;
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
@@ -89,8 +88,15 @@ pub(super) fn atoms(shared: &Shared) -> usize {
             (weights, *dynamic),
         )
         .map(|t| t.bytes());
-        let cp = cp_layout(dims, space, sets, (weights, *dynamic), (1, s))
-            .map(|t| (t.device.bytes(), t.pinned.bytes()));
+        let orbitals = (dims.n_ao, space.n_core, space.n_act);
+        let cp = cp_layout(
+            &dims.eri,
+            orbitals,
+            sets,
+            (weights, *dynamic),
+            (1, s, dims.n_atom),
+        )
+        .map(|t| (t.device.bytes(), t.pinned.bytes()));
         match (at_s, cp) {
             (Ok(df), Ok(cp)) => (device.max(df.0).max(cp.0), pinned.max(df.1).max(cp.1)),
             _ => (usize::MAX, usize::MAX),
