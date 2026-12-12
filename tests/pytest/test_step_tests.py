@@ -167,6 +167,13 @@ fn the_response_past_the_cap_builds_its_terms() {
     let run = common::converged(config_of(""));
     let _ = run.plan.output(Mp2Step);
 }
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_batched_store_gives_the_whole_stores_terms() {
+    let run = common::converged(config_of(""));
+    let _ = run.plan.output(Mp2Step);
+}
 """
 
 
@@ -178,7 +185,7 @@ def test_the_wrappers_facilities_are_no_second_chain_run(tmp_path: Path) -> None
     src = one[0] + "#[test]\n#[ignore" + one[1] + _FACILITIES
     f = _classified(tmp_path, {"mp2_device": src})["mp2_device"]
     kinds = [c.kind for c in f.cases]
-    assert kinds == ["chain"] + ["wrapper"] * 5, kinds
+    assert kinds == ["chain"] + ["wrapper"] * 6, kinds
     assert (f.over, f.klass) == (False, "fits")
     f = _classified(tmp_path / "again", {"mp2_device": _DEVICE + _FACILITIES})[
         "mp2_device"
