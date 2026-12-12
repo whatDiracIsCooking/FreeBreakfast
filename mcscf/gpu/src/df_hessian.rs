@@ -21,6 +21,7 @@
 
 #![forbid(unsafe_code)]
 
+mod body;
 mod dynamic;
 mod field;
 mod mix;
@@ -30,6 +31,7 @@ mod total;
 mod walk;
 mod woodbury;
 
+pub use body::{BodyInputs, BodyOut, BodySpans, FirstDerivatives, ResponseZ, body};
 pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};

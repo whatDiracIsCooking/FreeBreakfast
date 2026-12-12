@@ -8,16 +8,17 @@
 //! [`hessian_explicit`]: fb_mcscf::hessian_explicit
 //! [`exy`]: fb_mcscf::exy
 
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_mcscf::df_hessian::HessianStacks;
+use fb_mcscf::df_hessian::{BodyOut, BodySpans, HessianStacks};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
 use super::hessian_files::hessian_files;
-use super::tenants::{atoms, hessian_least, layout, layout_weights};
+use super::tenants::{atoms, hessian_least, layout_weights};
 use super::{CasscfDfHessianOutput, TERMS, stack_columns};
 use super::{body, dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -118,10 +119,17 @@ impl Step<MainBus> for CasscfDfHessianStep {
             pass_store_len(shared, aux, nc + a, budget.gpus())?
         };
         let most = atoms(shared);
-        let t = layout(dims, &space, &sets, most, (&weights, dynamic))?;
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
-        let (device, pinned) = t.explicit.others();
+        let t = BodySpans::new(
+            (&dims.eri, dims.n_atom),
+            (space.n_core, space.n_act),
+            &sets,
+            most,
+            (&weights, dynamic),
+        )?;
+        let (device, pinned) = t.bytes();
+        budget.scratch(GPU0, Kind::Device, device);
+        budget.scratch(GPU0, Kind::Pinned, pinned);
+        let (device, pinned) = t.others();
         for gpu in 1..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -254,17 +262,14 @@ impl Step<MainBus> for CasscfDfHessianStep {
     }
 }
 
-/// Root I's one-hot weights into `out`: `[hessian] root`'s (or
-/// `[gradient] root`'s, whichever `casscf_response` solved), 1 alone for
-/// one root.
 impl CasscfDfHessianOutput {
-    /// The stacks the derivative's runs write and the fold reads, as
-    /// `fb_mcscf::df_hessian`'s [`Targets`](fb_mcscf::df_hessian::Targets)
-    /// takes them.
-    pub(super) fn stacks(&mut self) -> HessianStacks<'_> {
+    /// The strings and root I's one-hot weights the body reads, and where
+    /// it writes ([`BodyOut`]): the stacks the derivative's runs write and
+    /// the fold reads, the pieces, W_PQ, D and W, and the store.
+    pub(super) fn body_parts(&mut self) -> (&(StringSet, StringSet), &[f64], BodyOut<'_>) {
         let [orbital, ci, theta] = &mut self.root_rhs;
         let [f, o, c, t] = &mut self.roots;
-        HessianStacks {
+        let stacks = HessianStacks {
             fock: &mut self.fock,
             rhs_orbital: &mut self.rhs_orbital,
             rhs_ci: &mut self.rhs_ci,
@@ -277,18 +282,21 @@ impl CasscfDfHessianOutput {
             z_g_x: &mut self.z_g_x,
             energy_x: &mut self.energy_x,
             field_connection: &mut self.field_connection,
-        }
-    }
-
-    /// D, `n_ao²`, and the field's connection to be written, as a state
-    /// average's [`Field::relaxed`](fb_mcscf::df_hessian::Field::relaxed)
-    /// takes them.
-    pub(super) fn field_into(&mut self) -> (&[f64], &mut [f64]) {
-        let d = &self.densities[..self.densities.len() / 2];
-        (d, &mut self.field_connection)
+        };
+        let out = BodyOut {
+            stacks,
+            terms: &mut self.terms,
+            w_pq: &mut self.w_pq,
+            densities: &mut self.densities,
+            store: (&mut self.store, &mut self.partner),
+        };
+        (&self.sets, &self.one_hot, out)
     }
 }
 
+/// Root I's one-hot weights into `out`: `[hessian] root`'s (or
+/// `[gradient] root`'s, whichever `casscf_response` solved), 1 alone for
+/// one root.
 pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
     let at = if out.one_hot.len() > 1 {
         root(&shared.config)

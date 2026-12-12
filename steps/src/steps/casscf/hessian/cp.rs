@@ -27,7 +27,8 @@ use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::DIPOLE;
-use crate::steps::selection::{Space, StringSpans};
+use crate::steps::selection::Space;
+use fb_ci::strings::StringSpans;
 
 /// `casscf_hessian_response`'s scratch on gpu0, one layout for
 /// `mem_budget`'s declaration and the body's carving: the active-space

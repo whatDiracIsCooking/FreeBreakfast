@@ -42,6 +42,29 @@ pub struct HessianStacks<'s> {
     pub field_connection: &'s mut [f64],
 }
 
+impl HessianStacks<'_> {
+    /// The same stacks, borrowed for a shorter while: a [`Targets`] over
+    /// them for the walk, the stacks whole again after it.
+    pub fn reborrow(&mut self) -> HessianStacks<'_> {
+        let [orbital, ci, theta] = &mut self.root_rhs;
+        let [f, o, c, t] = &mut self.roots;
+        HessianStacks {
+            fock: self.fock,
+            rhs_orbital: self.rhs_orbital,
+            rhs_ci: self.rhs_ci,
+            rhs_theta: self.rhs_theta,
+            hamiltonian: self.hamiltonian,
+            root_rhs: [orbital, ci, theta],
+            roots: [f, o, c, t],
+            n_roots: self.n_roots,
+            walked: self.walked,
+            z_g_x: self.z_g_x,
+            energy_x: self.energy_x,
+            field_connection: self.field_connection,
+        }
+    }
+}
+
 /// Which run of a run of atoms writes.
 #[derive(Clone, Copy)]
 pub enum Which {
