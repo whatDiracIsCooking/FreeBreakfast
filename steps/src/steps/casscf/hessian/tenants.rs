@@ -17,7 +17,7 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::PointCharge;
-use fb_mcscf::df_hessian::RootSpans;
+use fb_mcscf::df_hessian::{FieldSpans, RootSpans};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::{derivative, exy, fock, hessian_explicit};
@@ -71,26 +71,6 @@ pub(super) struct Tenants {
     pub(super) root: Option<RootSpans>,
     /// The field's ([`FieldSpans`]).
     pub(super) field: FieldSpans,
-}
-
-/// The field's tenants (`docs/casscf_hessian.md`, "The dipole
-/// derivative"): on gpu0 the dipole
-/// integrals r_c, then at a state average S, D and two products, then
-/// W^F, `3 n_ao²`; a product's `n_ao × n_mo`; h^F, then sym(F^\[F\]),
-/// `3 n_mo²`; at a state average F^\[F\] at the relaxed γ, `3 n_mo²`;
-/// pinned the host ends of r_c, h^F, sym(F^\[F\]) and W^F, and at a
-/// state average of S and D, `2 n_ao²`, and of F^\[F\].
-pub(super) struct FieldSpans {
-    pub(super) r: Span<f64>,
-    pub(super) product: Span<f64>,
-    pub(super) h: Span<f64>,
-    pub(super) f: Span<f64>,
-    pub(super) h_r: Span<f64>,
-    pub(super) h_h: Span<f64>,
-    pub(super) h_f: Span<f64>,
-    pub(super) h_w: Span<f64>,
-    pub(super) h_sd: Span<f64>,
-    pub(super) h_g: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, the derivative and the

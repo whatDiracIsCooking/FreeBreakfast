@@ -4,17 +4,23 @@
 //! passes after the derivative's walk ([`RootSpans`], [`Root`]); and what
 //! dynamic weights add to `casscf_hessian_response`'s terms, the mix's
 //! columns, its roots' products and H′ and H″ ([`MixSpans`], [`Mix`],
-//! #3790). The step
+//! #3790); where the derivative's runs write ([`Targets`] over the step's
+//! [`HessianStacks`], [`Which`]) and the field's columns and connection
+//! ([`FieldSpans`], [`Field`], [`stack_columns`], #3791). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls
 //! them in sequence.
 
 #![forbid(unsafe_code)]
 
+mod field;
 mod mix;
 mod root;
+mod walk;
 
+pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use root::{PointRdms, Root, RootSpans, matrices};
+pub use walk::{HessianStacks, Targets, Which};
 
 /// gpu0, where the root's passes run and the mix's tenants sit.
 const GPU0: usize = 0;

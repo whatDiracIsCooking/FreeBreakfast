@@ -9,14 +9,14 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
-use fb_mcscf::df_hessian::MixSpans;
+use fb_mcscf::df_hessian::{FieldSpans, MixSpans};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
 use super::files::CasscfHessianResponseOutput;
-use super::tenants::{FieldSpans, atoms, layout_weights};
+use super::tenants::{atoms, layout_weights};
 use super::{stack_columns, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;

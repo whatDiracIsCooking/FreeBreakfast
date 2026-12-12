@@ -11,7 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
-use fb_mcscf::df_hessian::matrices as matrices_of;
+use fb_mcscf::df_hessian::{HessianStacks, Targets, Which, matrices as matrices_of};
 use fb_mcscf::exy::Connection;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::Pieces;
@@ -21,7 +21,6 @@ use fb_mcscf::root_rotation;
 use super::df::{CasscfDfHessianStep, set_one_hot};
 use super::dynamic;
 use super::tenants::{core_first, first_derivatives, layout, layout_weights};
-use super::walk::{Targets, Which};
 use super::{CasscfDfHessianOutput, stack_columns};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
@@ -255,7 +254,7 @@ pub(super) fn compute(
     };
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let mut run = t.derivative.carve(scratch);
-    let mut targets = Targets::new(out, run_scratch, stack_columns(n_atom));
+    let mut targets = Targets::new(out.stacks(), run_scratch, stack_columns(n_atom));
     for first in (0..n_atom).step_by(most) {
         let atoms = first..(first + most).min(n_atom);
         let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -288,9 +287,10 @@ pub(super) fn compute(
     // The field's columns and of one root its connection (`field`'s),
     // with dynamic weights each root's folded as its run ends.
     let mut field = t.field.carve(scratch);
-    let fold = |out: &mut _, s, x: &_| dynamic::fold_run(out, s, x, weights, folds);
+    let fold = |out: &mut HessianStacks<'_>, s, x: &_| dynamic::fold_run(out, s, x, weights, folds);
     let on = (&mut run, &mut sigma, sets, &runs[..]);
-    field.stacks(shared, held, &mut targets, on, &h_sx, (&c, n, m), fold)?;
+    let at = (basis, pool, crate::steps::hessian::ORIGIN, n_atom);
+    field.stacks(at, held, &mut targets, on, &h_sx, (&c, n, m), fold)?;
     if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
         dynamic::combine(out, shared, (r, casscf.energies()), g)?;
@@ -396,5 +396,5 @@ pub(super) fn compute(
         ),
     )?;
     // A state average's field connection, at the passes' relaxed D.
-    field.relaxed(shared, held, out, &h_sx, (&c, n, m))
+    field.relaxed((basis, pool), held, out.field_into(), &h_sx, (&c, n, m))
 }

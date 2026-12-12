@@ -5,32 +5,50 @@
 //! columns ([`Field::stacks`]), and the field's connection −Σ W^F S^x, of
 //! one root at the field call's F^\[F\] and at a state average at h^F γ,
 //! γ = Cᵀ S D S C the Lagrangian's relaxed density in the MO basis
-//! ([`Field::relaxed`]), in a module of their own beside the step's body,
-//! which would pass its length's cap with them.
+//! ([`Field::relaxed`]). Moved from `fb-steps`' `casscf/hessian/field.rs`
+//! with its tenants ([`FieldSpans`], from `tenants.rs`) (#3791).
 
 use std::ops::Range;
 
+use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, triangle_len};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, triangle_len};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Held, unpack_lower_in_place};
 use fb_core_gpu::{scope, turn_read};
+use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::s_overlap::overlap_into;
-use fb_mcscf::derivative::{self, Point};
-use fb_mcscf::hessian_response::{Device, connection, integrals};
 
-use super::CasscfDfHessianOutput;
-use super::tenants::FieldSpans;
-use super::walk::{Targets, Which};
-use crate::bus::Shared;
-use crate::steps::hessian::ORIGIN;
-use crate::steps::hessian_response::DIPOLE;
-use crate::steps::{GPU0, OP_N, OP_T};
+use super::GPU0;
+use super::walk::{HessianStacks, Targets, Which};
+use crate::derivative::{self, Point};
+use crate::hessian_response::{DIPOLE, Device, connection, integrals};
+use crate::{OP_N, OP_T};
+
+/// The field's tenants (`docs/casscf_hessian.md`, "The dipole
+/// derivative"): on gpu0 the dipole
+/// integrals r_c, then at a state average S, D and two products, then
+/// W^F, `3 n_ao²`; a product's `n_ao × n_mo`; h^F, then sym(F^\[F\]),
+/// `3 n_mo²`; at a state average F^\[F\] at the relaxed γ, `3 n_mo²`;
+/// pinned the host ends of r_c, h^F, sym(F^\[F\]) and W^F, and at a
+/// state average of S and D, `2 n_ao²`, and of F^\[F\].
+pub struct FieldSpans {
+    r: Span<f64>,
+    product: Span<f64>,
+    h: Span<f64>,
+    f: Span<f64>,
+    h_r: Span<f64>,
+    h_h: Span<f64>,
+    h_f: Span<f64>,
+    h_w: Span<f64>,
+    h_sd: Span<f64>,
+    h_g: Span<f64>,
+}
 
 /// [`FieldSpans`] carved, each host end home until its read.
-pub(super) struct Field<'a> {
+pub struct Field<'a> {
     device: Device<'a>,
     f: DeviceScratch<'a, f64>,
     h_r: Option<PinnedScratch<'a, f64>>,
@@ -46,7 +64,7 @@ impl FieldSpans {
     /// `pinned` already hold: h^F's tenants, with `connection` the
     /// connection's, and with `relaxed` a state average's relaxed
     /// F^\[F\]'s; the rest empty.
-    pub(super) fn new(
+    pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (n, m): (usize, usize),
         (connection, relaxed): (bool, bool),
@@ -71,7 +89,7 @@ impl FieldSpans {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one body.
-    pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Field<'a> {
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Field<'a> {
         let pin = |span| Some(scratch.pinned(GPU0, span));
         Field {
             device: [self.r, self.product, self.h].map(|s| scratch.device(GPU0, s)),
@@ -99,7 +117,9 @@ impl Field<'_> {
     /// one-hot run ([`Which::OneHot`]) handed to `fold` with its columns as
     /// it ends, as the coordinates' runs are; of one root then [`connection`] at
     /// the field call's F^\[F\] against every coordinate's S^x of `s_x`,
-    /// into the step's `Output`. Its scope `field`.
+    /// into the stacks' field connection. h^F's dipole integrals are the
+    /// orbital basis `basis`'s about `origin` on the host pool `pool`;
+    /// `n_atom` the atoms. Its scope `field`.
     ///
     /// # Errors
     /// An enqueue's, a product's or a read's failure.
@@ -114,9 +134,9 @@ impl Field<'_> {
         clippy::too_many_arguments,
         reason = "the walk's targets and tenants, S^x, the orbitals and the fold"
     )]
-    pub(super) fn stacks(
+    pub fn stacks(
         &mut self,
-        shared: &Shared,
+        (basis, pool, origin, n_atom): (&BasisSet, &HostPool, [f64; 3], usize),
         held: &mut Held<'_>,
         targets: &mut Targets<'_>,
         (run, sigma, sets, runs): (
@@ -127,11 +147,11 @@ impl Field<'_> {
         ),
         s_x: &[f64],
         (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
-        fold: impl Fn(&mut CasscfDfHessianOutput, usize, &Range<usize>),
+        fold: impl Fn(&mut HessianStacks<'_>, usize, &Range<usize>),
     ) -> Status {
         let _field = scope!(info, "field");
-        let (m2, n3) = (m * m, 3 * shared.dims.n_atom);
-        let h_field = self.integrals(shared, held, (c, n, m))?;
+        let (m2, n3) = (m * m, 3 * n_atom);
+        let h_field = self.integrals((basis, pool, origin), held, (c, n, m))?;
         let columns = n3..n3 + DIPOLE;
         for (which, point) in runs {
             run.field(
@@ -155,22 +175,23 @@ impl Field<'_> {
             (self.h_f.take(), self.h_w.take()),
             (c, n, m),
             (&out.fock[n3 * m2..], s_x),
-            &mut out.field_connection,
+            out.field_connection,
         )
     }
 
     /// h^F = Cᵀ r_c C of the three components on the host, `n_mo²` each
-    /// ([`integrals`]), at the orbitals `c`, `n_ao × n_mo`, and on gpu0 in
-    /// the tenants', which [`Self::relaxed`] reads.
+    /// ([`integrals`]), at the orbitals `c`, `n_ao × n_mo`, the dipole
+    /// integrals `basis`'s about `origin` on `pool`, and on gpu0 in the
+    /// tenants', which [`Self::relaxed`] reads.
     ///
     /// # Errors
     /// An enqueue's, a product's or the read's failure.
     ///
     /// # Panics
     /// If a host end is not home: an earlier call spent it.
-    pub(super) fn integrals(
+    pub fn integrals(
         &mut self,
-        shared: &Shared,
+        at: (&BasisSet, &HostPool, [f64; 3]),
         held: &mut Held<'_>,
         (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
     ) -> Result<&[f64]> {
@@ -178,13 +199,13 @@ impl Field<'_> {
             self.h_r.take().expect("r_c's host end is home"),
             self.h_h.take().expect("h^F's host end is home"),
         );
-        let at = (&shared.basis, shared.host_pool(), ORIGIN);
         let h_field = integrals(at, held, &mut self.device, homes, (c, n, m))?;
         Ok(&self.h_h.insert(h_field)[..DIPOLE * m * m])
     }
 
-    /// A state average's field connection into `out`, after the passes
-    /// that leave the Lagrangian's relaxed D^AO in it: S on the host pool,
+    /// A state average's field connection into `field_connection`, `3
+    /// n_atom × 3`, from the Lagrangian's relaxed D^AO `d` the passes
+    /// leave, `n_ao²`: S of `basis` on the host pool `pool`,
     /// γ = Cᵀ S D S C and F^\[F\] = h^F γ on gpu0 at the orbitals `c`,
     /// `n_ao × n_mo` (no S⁻¹ shortcut, C may be narrower than the AO
     /// basis), read to the host, then [`connection`] against every
@@ -196,11 +217,11 @@ impl Field<'_> {
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
-    pub(super) fn relaxed(
+    pub fn relaxed(
         &mut self,
-        shared: &Shared,
+        (basis, pool): (&BasisSet, &HostPool),
         held: &mut Held<'_>,
-        out: &mut CasscfDfHessianOutput,
+        (d_ao, field_connection): (&[f64], &mut [f64]),
         s_x: &[f64],
         (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
     ) -> Status {
@@ -209,11 +230,9 @@ impl Field<'_> {
         let [r, product, h] = &mut self.device;
         let mut h_sd = self.h_sd.take().expect("S and D's host end is home");
         let (s, d) = h_sd.split_at_mut(n2);
-        shared
-            .host_pool()
-            .install(|| overlap_into(&shared.basis, &mut s[..triangle_len(n)]));
+        pool.install(|| overlap_into(basis, &mut s[..triangle_len(n)]));
         unpack_lower_in_place(n, s);
-        d[..n2].copy_from_slice(out.d());
+        d[..n2].copy_from_slice(&d_ao[..n2]);
         let gpu = held.gpu(GPU0);
         self.h_sd = Some(turn_read!(
             gpu.stream().upload(&mut part_mut(r, 0, 2 * n2), h_sd)?
@@ -311,7 +330,7 @@ impl Field<'_> {
             (self.h_f.take(), self.h_w.take()),
             (c, n, m),
             (&h_g[..DIPOLE * m2], s_x),
-            &mut out.field_connection,
+            field_connection,
         )?;
         self.h_g = Some(h_g);
         Ok(())
@@ -323,6 +342,7 @@ impl Field<'_> {
 /// Hessian of any `[casscf]` carries (`docs/casscf_hessian.md`, "The
 /// dipole derivative"): one root, a state average's root at any fixed
 /// weights, and with `dynamic_weights_beta`.
-pub(crate) fn stack_columns(n_atom: usize) -> usize {
+#[must_use]
+pub fn stack_columns(n_atom: usize) -> usize {
     3 * n_atom + DIPOLE
 }

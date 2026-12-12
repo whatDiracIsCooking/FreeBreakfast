@@ -23,7 +23,7 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_mcscf::df_hessian::PointRdms;
+use fb_mcscf::df_hessian::{HessianStacks, PointRdms};
 use fb_mcscf::dynamic_hessian::right_hand_side;
 use fb_mcscf::zvector::rotating_pairs;
 
@@ -78,7 +78,7 @@ pub(super) fn walks((one, kept): (usize, usize), roots: usize, cap: u64) -> Resu
 /// summed in the order the mix forms z. Root 0's fold sets the sums, the
 /// others' add to them, so the walk's runs go root 0 first.
 pub(super) fn fold(
-    out: &mut CasscfDfHessianOutput,
+    out: &mut HessianStacks<'_>,
     (s, slot): (usize, usize),
     x: &Range<usize>,
     (weights, v): (&[f64], &[f64]),
@@ -109,7 +109,7 @@ pub(super) fn fold(
         }
         into.iter_mut().zip(from).for_each(|(to, f)| *to += c * f);
     };
-    let CasscfDfHessianOutput {
+    let HessianStacks {
         fock,
         rhs_orbital,
         rhs_ci,
@@ -156,7 +156,7 @@ pub(super) fn fold(
 /// holds the mix v and `casscf_response`'s roots' z; nothing at fixed
 /// weights, where it holds none.
 pub(super) fn fold_run(
-    out: &mut CasscfDfHessianOutput,
+    out: &mut HessianStacks<'_>,
     s: usize,
     x: &Range<usize>,
     weights: &[f64],
