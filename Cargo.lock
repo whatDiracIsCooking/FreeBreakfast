@@ -382,6 +382,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-localization"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-basis",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-localization-sys",
+ "log",
+]
+
+[[package]]
 name = "fb-localization-sys"
 version = "0.1.0"
 dependencies = [
@@ -496,6 +508,7 @@ dependencies = [
  "fb-integrals-host",
  "fb-integrals-sys",
  "fb-io",
+ "fb-localization",
  "fb-localization-sys",
  "fb-mcscf",
  "fb-mp2",

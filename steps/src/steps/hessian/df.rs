@@ -26,8 +26,8 @@ use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::scf::localization::block_layout;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
+use fb_localization::block_layout;
 
 use super::pieces::{Localizing, localize};
 use super::sum::HessianStep;

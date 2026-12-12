@@ -114,6 +114,12 @@ const REASONS: &[(&str, Reason)] = &[
         ),
     ),
     ("fb-integrals", Reason::Links),
+    // Beside `fb-localization-sys`, as `fb-integrals` is beside its sys
+    // crate: the two differ in `unsafe` status (the sys crate's FFI is
+    // listed, this crate forbids it), which the directory-family check
+    // holds; its claim here is its footprint against its link-free
+    // neighbour, `fb-basis`.
+    ("fb-localization", Reason::Links),
     ("fb-orbital-opt", Reason::Links),
     ("fb-scf", Reason::Links),
     ("fb-steps", Reason::Links),

@@ -77,6 +77,17 @@ impl Default for LocalizationTable {
 }
 
 impl LocalizationTable {
+    /// The block driver's options: the exponent, the sweeps and the two
+    /// thresholds.
+    pub(crate) fn pm(&self) -> fb_localization::Options {
+        fb_localization::Options {
+            exponent: self.exponent(),
+            max_sweeps: self.max_sweeps,
+            functional_tolerance: self.functional_tolerance,
+            rotation_gain_threshold: self.rotation_gain_threshold,
+        }
+    }
+
     /// The exponent the sweeps take: the one written, else the mode's,
     /// 2 under `"pipek_mezey"` and 4, Knizia's, under `"ibo"`.
     #[must_use]
