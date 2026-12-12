@@ -23,6 +23,9 @@ fb-core.workspace = true
 fb-integrals.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
+# The Hessian's metric terms on the host (`hessian::amplitudes_part`:
+# `metric_first_gather`, `metric_gradient`, the host pool), W1's one edge.
+fb-integrals-host.workspace = true
 # The Hessian's fit against the metric factor (`hessian::fit_coordinate`,
 # `fb_recipes::trsm`); already reached through fb-integrals.
 fb-recipes.workspace = true
@@ -37,8 +40,5 @@ fb-core-gpu = { workspace = true, features = ["test-support"] }
 fb-integrals = { workspace = true, features = ["test-support"] }
 # Their bases by name, the committed orbitals, z and PySCF's densities.
 fb-io.workspace = true
-# The fit's metric, and the core Hamiltonian and overlap of the committed
-# orbitals' staleness guard, on the host.
-fb-integrals-host.workspace = true
 # `mp2_gradient.json`, the cases' geometries and files.
 serde_json.workspace = true

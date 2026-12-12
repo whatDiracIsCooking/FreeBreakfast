@@ -16,14 +16,13 @@ pub mod df;
 pub mod response;
 pub mod sum;
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Ledger;
-use fb_mp2::hessian::shares_len;
+use fb_mp2::hessian::Sizing;
 use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 
 use crate::bus::{Config, Shared};
 use crate::steps::hessian::ResponseRequest;
-use crate::steps::hessian_response::DIPOLE;
 use crate::steps::mp2::{Mp2Step, orbitals};
 
 /// Whether `config` plans the DF-MP2 Hessian's steps: `[hessian]` under
@@ -45,37 +44,6 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
     tolerance: Some(1e-10),
 };
 
-/// The batch and the phases cut from `[mp2] mem_per_gpu`.
-#[derive(Clone, Copy)]
-struct Sizing {
-    atoms: usize,
-    /// The phase of a whole batch, of the last, and of the field's three
-    /// components, each cut from the grant a whole batch's slab leaves.
-    phases: [ResponsePhase; 3],
-    /// The atoms of the last batch.
-    last: usize,
-}
-
-impl Sizing {
-    /// The most device, staging and landing doubles any phase takes, and
-    /// the most host doubles of their shares.
-    fn most(&self) -> (usize, usize, usize, usize) {
-        let perturbations = [3 * self.atoms, 3 * self.last, DIPOLE];
-        let most = |len: fn(&ResponsePhase) -> usize| self.phases.iter().map(len).max();
-        (
-            most(ResponsePhase::device_len).unwrap_or(0),
-            most(ResponsePhase::staging_len).unwrap_or(0),
-            most(ResponsePhase::landing_len).unwrap_or(0),
-            self.phases
-                .iter()
-                .zip(perturbations)
-                .map(|(phase, k)| shares_len(phase, k))
-                .max()
-                .unwrap_or(0),
-        )
-    }
-}
-
 /// The batch of the plan at `shared`: of the batches whose first-order
 /// `B_ia` leaves the phase its least, the one of the fewest tasks over
 /// every batch, the wider on a tie.
@@ -86,50 +54,14 @@ impl Sizing {
 /// `Unsupported` for a batch of one atom past the 32-bit extents.
 fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
     let (q, n_atom) = (shared.dims.eri.n_aux, shared.dims.n_atom);
-    let options = shared.options::<Mp2Step>();
-    let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
-    let phase = ResponsePhase::least_bytes(q, a, v);
-    let least = slab(1).saturating_add(phase);
-    let limit = usize::try_from(options.grant(least)).unwrap_or(usize::MAX);
-    if limit < least {
-        return Err(Error::config(format!(
-            "[mp2] mem_per_gpu = {limit} holds no batch of the mp2_hessian_amplitudes step: one \
-             atom's first-order B_ia, {q} aux functions × {a} occupied × {v} virtual orbitals \
-             three times, and the response phase's least need {least} bytes"
-        )));
-    }
-    let fits = |s: usize| i32::try_from(3 * s * a * v).is_ok() && slab(s) + phase <= limit;
-    let widest = (1..=n_atom).rev().find(|&s| fits(s)).ok_or_else(|| {
-        Error::unsupported(format!(
-            "the mp2_hessian_amplitudes step: a batch of one atom's {} columns pass a 32-bit \
-             extent",
-            3 * a * v
-        ))
-    })?;
-    // Each batch at s atoms, the phase cut from what its slab leaves, and
-    // the walk's tasks over every batch.
-    let at = |s: usize| {
-        let grant = limit - slab(s);
-        let last = n_atom - s * (n_atom.div_ceil(s) - 1);
-        let cut = |k: usize| ResponsePhase::new(q, a, v, k, grant);
-        let phases = [cut(3 * s)?, cut(3 * last)?, cut(DIPOLE)?];
-        let tasks = (n_atom.div_ceil(s) - 1) * phases[0].tasks() + phases[1].tasks();
-        Some((
-            tasks,
-            Sizing {
-                atoms: s,
-                phases,
-                last,
-            },
-        ))
-    };
-    // The fewest tasks, the wider batch on a tie.
-    (1..=widest)
-        .rev()
-        .filter_map(at)
-        .min_by_key(|&(tasks, _)| tasks)
-        .map(|(_, sizing)| sizing)
-        .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
+    let least = Sizing::least_bytes(q, (a, v));
+    let limit = shared.options::<Mp2Step>().grant(least);
+    Sizing::new(
+        q,
+        n_atom,
+        (a, v),
+        usize::try_from(limit).unwrap_or(usize::MAX),
+    )
 }
 
 /// The `[mp2] mem_per_gpu` the device cap's refusal of the plan at
@@ -177,18 +109,6 @@ pub(crate) fn fitting_mem_per_gpu(shared: &Shared, ledger: &Ledger) -> Option<u6
     taken
         .checked_sub(over)
         .filter(|&fits| fits < crate::DEFAULT_MEM_PER_GPU && fits >= least)
-}
-
-/// A gemm's dimension.
-///
-/// # Errors
-/// `Unsupported` past an `i32`.
-fn dim(n: usize) -> Result<i32> {
-    i32::try_from(n).map_err(|_| {
-        Error::unsupported(format!(
-            "mp2_hessian_amplitudes: {n} is past a gemm's dimension"
-        ))
-    })
 }
 
 /// The run width of the two derivative calls at `shared` on `n_gpus`:
