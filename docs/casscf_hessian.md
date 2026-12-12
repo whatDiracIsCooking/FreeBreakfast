@@ -495,7 +495,9 @@ the step.
 
 `casscf_df_hessian`'s body is the step's sequence of `fb_mcscf` calls; a
 state average's root, its tenants and its passes after the walk, is
-`fb_mcscf::df_hessian`'s `RootSpans` and `Root` (#3661).
+`fb_mcscf::df_hessian`'s `RootSpans` and `Root` (#3661); what dynamic
+weights add to `casscf_hessian_response`'s terms, the mix's, is its `Mix`
+(#3790).
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which `casscf_df_hessian` requests

@@ -9,6 +9,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
+use fb_mcscf::df_hessian::MixSpans;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
@@ -16,7 +17,7 @@ use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivat
 
 use super::files::CasscfHessianResponseOutput;
 use super::tenants::{FieldSpans, atoms, layout_weights};
-use super::{mix, stack_columns, woodbury};
+use super::{stack_columns, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
@@ -35,7 +36,7 @@ use crate::steps::selection::{Space, StringSpans};
 /// host ends, the sigma's staging and H's host (its diagonal at its
 /// head), then theirs; at a state average's root, [`SaSpans`] past them,
 /// and with dynamic weights the Woodbury step's ([`woodbury::Spans`]) and
-/// the mix's ([`mix::Spans`]).
+/// the mix's ([`MixSpans`]).
 pub(super) struct CpTenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -68,7 +69,7 @@ pub(super) struct CpTenants {
     /// The Woodbury step's, with dynamic weights; none at fixed.
     pub(super) dynamic: Option<woodbury::Spans>,
     /// The mix's, with dynamic weights; none at fixed.
-    pub(super) mix: Option<mix::Spans>,
+    pub(super) mix: Option<MixSpans>,
 }
 
 /// A state average's root's tenants past [`CpTenants`]' own
@@ -117,7 +118,7 @@ pub(super) struct SaSpans {
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past
 /// one root [`SaSpans`], its walk in runs of at most `most` atoms, and
-/// with `dynamic` weights [`woodbury::Spans`] and [`mix::Spans`].
+/// with `dynamic` weights [`woodbury::Spans`] and [`MixSpans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -163,7 +164,7 @@ pub(super) fn cp_layout(
     let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
     let mix = dynamic.then(|| {
         let pairs = rotating_pairs(weights).filter(|&p| p).count();
-        mix::Spans::new(
+        MixSpans::new(
             &mut pinned,
             (count, roots * dim, pairs),
             (stack_columns(dims.n_atom), roots),

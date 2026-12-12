@@ -257,7 +257,7 @@ pub(super) fn compute(
                 // Root s's ∇²E_s over Λ and z, weighted into the mix's.
                 if pass == 1 {
                     into.fill(0.0);
-                    mix.fill(&columns, z);
+                    mix.fill(&columns, (z.mix(), z.roots()));
                 }
                 let (both, product) = mix.split();
                 sa.root_hessian(
@@ -376,12 +376,12 @@ pub(super) fn compute(
     // With dynamic weights H′ and H″ (`mix`'s), the field's before its block
     // sums its terms; none in the control with the corrections off.
     if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
-        if super::corrections_off() {
-            out.terms[RESPONSE_TERMS.len() * x2..].fill(0.0);
-            out.field_terms[FIELD_TERMS.len() * f2..].fill(0.0);
-        } else {
-            mix.corrections((beta, casscf.energies()), &z, &stacks, out);
-        }
+        let terms = &mut out.terms[RESPONSE_TERMS.len() * x2..];
+        let fields = &mut out.field_terms[FIELD_TERMS.len() * f2..];
+        let on = (!super::corrections_off()).then_some(beta);
+        let (energies, g) = ((on, casscf.energies()), z.roots()[3]);
+        let stacks = (stacks.energy_x(), stacks.z_g_x());
+        mix.corrections(energies, g, stacks, &out.g_lambda, (terms, fields));
     }
     if let Some(squares) = &squares {
         let at = (casscf.energies(), root, stacks.hamiltonian());

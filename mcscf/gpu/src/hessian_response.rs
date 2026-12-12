@@ -19,7 +19,7 @@ use crate::{OP_N, OP_T};
 
 const GPU0: usize = 0;
 /// The dipole's components, the field's three.
-const DIPOLE: usize = 3;
+pub(crate) const DIPOLE: usize = 3;
 
 /// The response terms of a state average's root, in the order the
 /// response's terms hold them.

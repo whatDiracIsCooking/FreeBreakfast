@@ -46,7 +46,6 @@ mod dynamic;
 mod field;
 mod files;
 mod hessian_files;
-mod mix;
 pub mod response;
 mod sa_field;
 mod sa_response;
