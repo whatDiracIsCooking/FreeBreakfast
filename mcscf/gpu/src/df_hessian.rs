@@ -6,17 +6,21 @@
 //! columns, its roots' products and H′ and H″ ([`MixSpans`], [`Mix`],
 //! #3790); where the derivative's runs write ([`Targets`] over the step's
 //! [`HessianStacks`], [`Which`]) and the field's columns and connection
-//! ([`FieldSpans`], [`Field`], [`stack_columns`], #3791). The step
+//! ([`FieldSpans`], [`Field`], [`stack_columns`], #3791); and the dynamic
+//! weights' fold of each root's stacks, their combination and the mix's
+//! RDMs ([`fold_run`], [`combine`], [`mix_rdms`], #3685). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls
 //! them in sequence.
 
 #![forbid(unsafe_code)]
 
+mod dynamic;
 mod field;
 mod mix;
 mod root;
 mod walk;
 
+pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use root::{PointRdms, Root, RootSpans, matrices};
