@@ -1,18 +1,16 @@
 //! What the cubic's three part steps share (`docs/cubic.md`, "Steps"):
 //! their terms are `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, each
 //! summed over the splits of its triple where it has them
-//! ([`sum_splits`]), and each one of the step's files, a `.npy` of shape
+//! ([`sum_splits`], `fb-integrals`'), and each one of the step's files, a `.npy` of shape
 //! `[3 n_atom; 3]` in C order as it is held (`docs/step_files.md`,
 //! "Files"), which the generic load and write walk ([`cube_files`]);
-//! with them the pure pieces of `df_cubic` and `cubic_response` that
-//! need no step, and `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
+//! with them the pure pieces of `cubic_response` that need no step, and `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
 //! what the four share since `cubic.rs` is at its length's ceiling.
 
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::DeviceScratch;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 
@@ -26,30 +24,7 @@ use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::{Entry, OP_N, OP_T};
 
-/// `t`, `(3 n_atom)³` with `t[a][b][c]` symmetric in b and c, summed in
-/// place over the three ways to split each triple into a pair and a
-/// single: `t[z][x][y] + t[x][y][z] + t[y][x][z]` at every permutation of
-/// `(x, y, z)`.
-pub(crate) fn sum_splits(x3: usize, t: &mut [f64]) {
-    let at = |a: usize, b: usize, c: usize| (a * x3 + b) * x3 + c;
-    for x in 0..x3 {
-        for y in x..x3 {
-            for z in y..x3 {
-                let sum = t[at(z, x, y)] + t[at(x, y, z)] + t[at(y, x, z)];
-                for (a, b, c) in [
-                    (x, y, z),
-                    (x, z, y),
-                    (y, x, z),
-                    (y, z, x),
-                    (z, x, y),
-                    (z, y, x),
-                ] {
-                    t[at(a, b, c)] = sum;
-                }
-            }
-        }
-    }
-}
+pub(crate) use fb_integrals::df_eri::sum_splits;
 
 /// A cubic part step's files, its [`Entry::files`]: each a term of its
 /// `Output` by its two accessors, of shape `[3 n_atom; 3]`, written and
@@ -62,27 +37,6 @@ pub(crate) fn cube_files<O>(
     (files.into_iter())
         .map(|(name, term)| File::host(name, Vec::from([x, x, x]), true, term))
         .collect()
-}
-
-/// `U^z_o`, every row p and occupied column i, into `into`, `n × o`
-/// column-major: `−½ S^z_pi` on the occupied rows, the CPHF's `U^z_ai` on
-/// the virtual (`docs/cubic.md`, "The first-order quantities").
-pub(crate) fn first_order_orbitals(
-    z: usize,
-    (n, o): (usize, usize),
-    (s_first, u_vo): (&[f64], &[f64]),
-    into: &mut [f64],
-) {
-    let v = n - o;
-    for i in 0..o {
-        for p in 0..n {
-            into[p + n * i] = if p < o {
-                -0.5 * s_first[n * n * z + p + n * i]
-            } else {
-                u_vo[v * o * z + (p - o) + v * i]
-            };
-        }
-    }
 }
 
 /// `C A` into `y`, `n × n_occ` column-major, `c` the `n × n` orbitals and
@@ -289,71 +243,6 @@ pub(crate) fn triple(
             &mut part_mut(t3, nx * nx * b, nx * nx),
             xi,
         )?;
-    }
-    Ok(())
-}
-
-/// The exchange metric's row-dots of an ordered pair of runs `(ys, cs)`
-/// on gpu0, each its fits transposed ([`transposed`]) and its count: for
-/// every y of the first, c of the second and `x = 3 A + k`,
-/// `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` into `dots` at `x w² + y +
-/// w c`, the runs' own indices; `(M¹_k c^c)ᵀ` formed in `zt` an axis at
-/// a time, then a gemm an atom over its aux rows, `n_occ²` of them a row.
-pub(crate) fn row_dots(
-    gpu: &GpuResources,
-    ((yt_y, ky), (yt_c, kc)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
-    m1: Part<'_, f64>,
-    zt: &mut DeviceScratch<'_, f64>,
-    (rows, oo, w): (&[Range<usize>], usize, usize),
-    dots: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let q = yt_c.len() / (oo * kc);
-    let blk = q * oo;
-    // In range: `mem_budget` held `n_aux n_occ²` and `w²` to an i32.
-    let (qi, ooi, wi, blk_i) = (q as i32, oo as i32, w as i32, blk as i32);
-    let at = |k: usize, r: &Range<usize>| (k - 1) * blk + oo * r.len();
-    for axis in 0..3 {
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            ooi,
-            qi,
-            qi,
-            1.0,
-            &yt_c,
-            ooi,
-            blk as i64,
-            &part(&m1, axis * q * q, q * q),
-            qi,
-            0,
-            0.0,
-            zt,
-            ooi,
-            blk as i64,
-            kc as i32,
-        )?;
-        for (atom, r) in rows.iter().enumerate() {
-            let mut into = part_mut(dots, (3 * atom + axis) * w * w, w * w);
-            if r.is_empty() {
-                gpu.stream().zero(&mut into)?;
-                continue;
-            }
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ky as i32,
-                kc as i32,
-                (oo * r.len()) as i32,
-                1.0,
-                &part(&yt_y, oo * r.start, at(ky, r)),
-                blk_i,
-                &part(&*zt, oo * r.start, at(kc, r)),
-                blk_i,
-                0.0,
-                &mut into,
-                wi,
-            )?;
-        }
     }
     Ok(())
 }

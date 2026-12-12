@@ -497,7 +497,9 @@ hessian_shell ─┬─ one_electron_cubic
   summed over the splits; it requests the response's first-order
   stacks, as `df_cubic` and `cubic_response` do.
 - **`df_cubic`**, on every GPU under the manager's lock: E3's
-  three-centre and metric parts, E2's, and E1's fit terms (#2804). It
+  three-centre and metric parts, E2's, and E1's fit terms (#2804), the
+  body `fb-integrals`' `EriManager::rhf_cubic_fit` over its
+  `CubicFitSpans` (#3811), the step its wrapper. It
   reads `df_gradient`'s pairs and W, `hessian_shell`'s M¹ and
   `hessian_response`'s stacks; its `Output` is Coulomb's and exchange's
   parts apart, by group, E2's and E1's summed over the splits. Its runs
