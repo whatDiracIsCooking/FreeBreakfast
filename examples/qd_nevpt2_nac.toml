@@ -26,7 +26,7 @@ aux_basis = "cc-pvdz-jkfit"
 [casscf]               # the reference: a [casscf] of two roots or more; a [casci] is refused
 ncas = 4
 nelecas = 4
-nroots = 2             # fixed weights; dynamic_weights_beta is refused beside the QD coupling (#3336)
+nroots = 2             # fixed weights; with dynamic_weights_beta see qd_nevpt2_dw_nac.toml
 conv_tol_grad = 1e-8   # the Lagrangians' orbital gradient is the CASSCF's: tighten it
 
 [nevpt2]               # the run's method; with [nac] no nevpt2 energy step runs
