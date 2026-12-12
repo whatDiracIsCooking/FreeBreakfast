@@ -216,7 +216,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "casscf_dw_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/{sum,nac}.rs`); moving the body to its crate is the fix",
+        "measured too small to pay (~0 s: all four cases are slow cases); fixture cost: an \
+         fb-mcscf harness arm converging the dynamically weighted CASSCF and its fixed-weight \
+         control, with u, v and the gradient's crate calls composed (#3878)",
     ),
     (
         "casscf_hessian_device",
