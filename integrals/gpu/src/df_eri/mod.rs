@@ -169,6 +169,7 @@ mod orbital_hessian_tests;
 mod pass;
 mod rhf_cubic;
 mod rhf_cubic_e1;
+mod rhf_cubic_response;
 mod rhf_hessian;
 mod rotation;
 mod slab;
@@ -192,6 +193,7 @@ pub use manager::EriManager;
 pub use pass::pair_columns;
 pub use rhf_cubic::{CubicFitSpans, sum_splits};
 pub use rhf_cubic_e1::{CubicE1Buffers, FirstDerivatives};
+pub use rhf_cubic_response::{CubicResponseSpans, z_block};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;

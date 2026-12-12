@@ -4,25 +4,22 @@
 //! ([`sum_splits`], `fb-integrals`'), and each one of the step's files, a `.npy` of shape
 //! `[3 n_atom; 3]` in C order as it is held (`docs/step_files.md`,
 //! "Files"), which the generic load and write walk ([`cube_files`]);
-//! with them the pure pieces of `cubic_response` that need no step, and `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
+//! with them and `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
 //! what the four share since `cubic.rs` is at its length's ceiling.
 
-use std::ops::Range;
-
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
+use fb_core::error_handling::{Error, Result};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray};
 use crate::registry::Table;
+use crate::steps::Entry;
 use crate::steps::cubic::CubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian::sum::HessianStep;
-use crate::steps::{Entry, OP_N, OP_T};
 
 pub(crate) use fb_integrals::df_eri::sum_splits;
 
@@ -190,59 +187,4 @@ impl Table for CubicTable {
         }
         Ok(())
     }
-}
-
-/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`,
-/// for every a and c and the middle indices b of `run`: X and R `n × o` a
-/// coordinate, `n_x` coordinates each, Y `n × n` a coordinate, the run's
-/// from its start. For each b, `Y^b R` into `product` and `Xᵀ` against
-/// it, two gemms.
-pub(crate) fn triple(
-    gpu: &GpuResources,
-    (n, o, nx): (usize, usize, usize),
-    alpha: f64,
-    (outer, middle, right): (
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-    ),
-    run: Range<usize>,
-    product: &mut impl DeviceSliceMut<f64>,
-    t3: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    // In range: the step's `mem_budget` held every extent to an i32.
-    let (ni, oxi, noi, xi) = (n as i32, (o * nx) as i32, (n * o) as i32, nx as i32);
-    for (bl, b) in run.enumerate() {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            oxi,
-            ni,
-            1.0,
-            &part(middle, n * n * bl, n * n),
-            ni,
-            right,
-            ni,
-            0.0,
-            product,
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            xi,
-            xi,
-            noi,
-            alpha,
-            outer,
-            noi,
-            &*product,
-            noi,
-            1.0,
-            &mut part_mut(t3, nx * nx * b, nx * nx),
-            xi,
-        )?;
-    }
-    Ok(())
 }

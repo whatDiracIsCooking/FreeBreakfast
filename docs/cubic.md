@@ -509,8 +509,10 @@ hessian_shell ─┬─ one_electron_cubic
   `X = Σ_ij c^z_ij c_ijᵀ` by a gemm on gpu0, from the call's `d^z` and
   `c^z`.
 - **`cubic_response`**, on every GPU under the manager's lock: E1's
-  derivative J/K and one-electron terms, and E0 (#2805), E1 by
-  `fb-integrals`' `EriManager::rhf_cubic_e1` (#3814). It reads `eri`,
+  derivative J/K and one-electron terms, and E0 (#2805), the body
+  `fb-integrals`' `EriManager::rhf_cubic_response` over its
+  `CubicResponseSpans` (#3815), E1 by `EriManager::rhf_cubic_e1` (#3814),
+  the step its wrapper. It reads `eri`,
   `scf`, `metric` (L, for `c = L⁻ᵀ B_oo` and `L⁻¹ M^z c`), `hessian_shell`
   and `hessian_response`. E0's fit terms take d^x and c^x in B's gauge,
   `v^z = L c^z = r^z + (L_z | B | C_o) + its transpose`, `r^z = B^[z] −
