@@ -16,7 +16,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
-use fb_integrals_host::v_potential_en::PointCharge;
+use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_mcscf::df_hessian::{FieldSpans, RootSpans};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
@@ -323,4 +323,22 @@ pub(super) fn first_derivatives(
     } else {
         (store.layout()).gather_invariant(store.overlap_first(), atoms, s_x);
     }
+}
+
+/// M¹, and every coordinate's S^x and h^x (with V^x), into a state
+/// average's root's host ends `(m1, s_x, h_x, v_x)` on the host pool:
+/// [`first_derivatives`] and [`core_first`] over every atom, from
+/// `hessian_shell`'s store or built past its host cap.
+pub(super) fn every_first(
+    shared: &Shared,
+    aux: &BasisSet,
+    store: &HessianShellOutput,
+    (m1, s_x, hx, vx): (&mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+) {
+    let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
+    let every = 0..shared.dims.n_atom;
+    shared.host_pool().install(|| {
+        first_derivatives(shared, aux, store, (m1, s_x));
+        core_first(shared, (store, charges.as_deref()), &every, (hx, vx));
+    });
 }
