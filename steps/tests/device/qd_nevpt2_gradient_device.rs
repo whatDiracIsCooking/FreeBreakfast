@@ -26,21 +26,10 @@
 //!   at 1e-7 hartree**, `qd_nevpt2/`'s golden's own bar: the functional
 //!   the Lagrangian differentiates is the one the reference differenced.
 //!
-//! **With a frozen core** (`docs/nevpt2_gradient.md`, "Frozen core"):
-//! `h2co_skew_ccpvdz_sa3` at `frozen_core = true` (its C and O 1s), every
-//! QD state, SC and PC. No carried reference differences a frozen-core QD
-//! gradient, so `writes_the_difference_references` takes the five-point
-//! central difference of this tree's own `[nevpt2]` QD energies along two
-//! seeded directions at h = 5e-3 bohr, once, and commits it to
-//! `tests/data/qd_nevpt2_gradient_device_fd.json` (`docs/testing.md`,
-//! "Finite-difference references are generated, not recomputed"). The
-//! check holds each state's energy to that file's undisplaced eigenvalues
-//! first, the guard, at 1e-8 hartree (two converges of one SA-CASSCF along
-//! one path agree to a few 1e-10), and to the carried
-//! `qd_nevpt2_frozen_core.json`'s at 1e-7, its golden's bar; then each
-//! directional value at 1e-6 hartree/bohr: each energy converged to about
-//! 1e-10 puts (1 + 8 + 8 + 1) 1e-10 / (12 h) = 3e-8 into the difference,
-//! and its truncation, h⁴ E⁽⁵⁾ / 30, is under 1e-10 at this h.
+//! **With a frozen core**, `h2co_skew_ccpvdz_sa3` at `frozen_core =
+//! true` (its C and O 1s) against its generated difference is
+//! `fb-mcscf`'s (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! `h2co_skew_ccpvdz`, #3794).
 //!
 //! **With dynamic weights**, #3310's `h2co_skew_ccpvdz_sa3_dw` at β = 3
 //! and β = 10 and the control that drops q and u are `fb-mcscf`'s
@@ -65,14 +54,10 @@
 
 use crate::common;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfGradientStep, CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
-
-use common::fd;
+use fb_steps::{CasscfGradientStep, CasscfStep, Config, Nevpt2ResponseStep, run};
 
 /// A directional value's least bar against the Richardson references,
 /// hartree/bohr (the module's "The bars").
@@ -250,201 +235,4 @@ fn every_state_reaches_the_richardson_values(name: &str) {
 // numbers are `fb-mcscf`'s.
 fn h8_ring_sa3_states_are_the_richardson_values() {
     every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3");
-}
-
-/// This file's name, its references' `tests/data/<TEST>_fd.json`.
-const TEST: &str = "qd_nevpt2_gradient_device";
-/// The frozen-core case.
-const FROZEN: &str = "h2co_skew_ccpvdz_sa3";
-/// Its QD states.
-const FROZEN_STATES: usize = 3;
-/// The difference's step, bohr.
-const STEP: f64 = 5e-3;
-/// What the frozen-core reference is taken at: no random quantity, two
-/// seeded directions.
-const TAKEN: fd::Taken = fd::Taken {
-    h: STEP,
-    seed: 0,
-    directions: [0x3330_0001, 0x3330_0002],
-};
-/// The guard's bar on the states' energies, hartree.
-const GUARD_BAR: f64 = 1e-8;
-
-/// The frozen-core case's fragment with its geometry moved by `by` along
-/// `v` (bohr, `3 A + k`), the moved geometry written under `dir`, then
-/// `frozen_core = true` and `extra`; reading the CASSCF from `input` and
-/// writing into `output`.
-fn frozen(by: f64, v: &[f64], extra: &str, dir: &Path, io: (Option<&Path>, &Path)) -> Config {
-    let data = common::data("nevpt2_gradient");
-    let xyz = std::fs::read_to_string(data.join(format!("{FROZEN}.xyz"))).unwrap();
-    let mut lines: Vec<String> = xyz.lines().take(2).map(str::to_owned).collect();
-    for (a, line) in xyz
-        .lines()
-        .skip(2)
-        .filter(|l| !l.trim().is_empty())
-        .enumerate()
-    {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let moved: Vec<String> = (0..3)
-            .map(|k| {
-                let x: f64 = words[k + 1].parse().unwrap();
-                format!("{:.15}", x + by * v[3 * a + k] / BOHR_PER_ANGSTROM)
-            })
-            .collect();
-        lines.push(format!("{} {}", words[0], moved.join(" ")));
-    }
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join(format!("{FROZEN}.xyz"));
-    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-    let text = std::fs::read_to_string(data.join(format!("{FROZEN}.toml"))).unwrap();
-    let text = text.replace(
-        &format!("xyz = \"{FROZEN}.xyz\""),
-        &format!("xyz = \"{}\"", path.display()),
-    );
-    let mut config = Config::parse(&format!("{text}frozen_core = true\n{extra}"), &data).unwrap();
-    if io.0.is_some() {
-        config.options_mut::<CasscfStep>().load = true;
-    }
-    config.input = io.0.map(Path::to_path_buf);
-    config.output = Some(io.1.to_path_buf());
-    config.options_mut::<CasscfStep>().write = Some(true);
-    config
-}
-
-/// The frozen-core case's QD energies at its geometry moved by `by` along
-/// `v`, SC's then PC's, from the `[nevpt2]` energy step, the CASSCF
-/// converged by SC's run and loaded by PC's, under `dir`.
-fn qd_energies(by: f64, v: &[f64], dir: &Path) -> [Vec<f64>; 2] {
-    let sc_out = dir.join("sc");
-    let mut casscf: Option<&Path> = None;
-    ["sc", "pc"].map(|contraction| {
-        let output = dir.join(contraction);
-        let extra = format!("contraction = \"{contraction}\"\n");
-        let config = frozen(by, v, &extra, &dir.join("geometry"), (casscf, &output));
-        let ran = run(config, Backing::Real).expect("the energy's run");
-        casscf = Some(&sc_out);
-        let got = ran.plan.output(Nevpt2Step).qd_energies().unwrap().to_vec();
-        println!("{contraction} at {by:+e}: {got:?}");
-        got
-    })
-}
-
-/// The frozen-core case's references (the module's "With a frozen core"):
-/// each contraction's QD energies at the undisplaced geometry, the guard's
-/// value, and their five-point central difference along each of
-/// [`TAKEN`]'s directions at h = [`STEP`], written to
-/// `tests/data/qd_nevpt2_gradient_device_fd.json`. It runs only under
-/// `FB_WRITE_FD_REFERENCES=1` (`fd::command`); otherwise it returns at
-/// once.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn writes_the_difference_references() {
-    if !fd::writing() {
-        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
-        return;
-    }
-    let n = 3 * positions(FROZEN).len();
-    let base = common::fresh_output("qd_nevpt2_gradient_fd");
-    let still: Vec<f64> = (0..n).map(|_| 0.0).collect();
-    let [sc, pc] = qd_energies(0.0, &still, &base.join("at"));
-    let mut differences = [Vec::new(), Vec::new()];
-    for (d, &seed) in TAKEN.directions.iter().enumerate() {
-        let v = fd::direction(seed, n);
-        let at = [-2.0, -1.0, 1.0, 2.0]
-            .map(|o: f64| qd_energies(o * STEP, &v, &base.join(format!("{d}_{o:+}"))));
-        for (c, along) in differences.iter_mut().enumerate() {
-            let e = |p: usize, k: usize| at[p][c][k];
-            along.push(
-                (0..FROZEN_STATES)
-                    .map(|k| (e(0, k) - 8.0 * e(1, k) + 8.0 * e(2, k) - e(3, k)) / (12.0 * STEP))
-                    .collect::<Vec<f64>>(),
-            );
-        }
-    }
-    let [sc_d, pc_d] = differences;
-    let cases = BTreeMap::from([
-        (
-            "sc".to_owned(),
-            fd::Case {
-                value: sc,
-                difference: sc_d,
-            },
-        ),
-        (
-            "pc".to_owned(),
-            fd::Case {
-                value: pc,
-                difference: pc_d,
-            },
-        ),
-    ]);
-    fd::write(TEST, &TAKEN, &cases);
-}
-
-/// Skewed formaldehyde's SA3 with its C and O 1s frozen, every QD state,
-/// SC and PC: the guard, the carried frozen-core eigenvalues, each
-/// directional value against the committed difference at [`GRADIENT_BAR`]
-/// and the rigid sums (the module's "With a frozen core").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds; the first state's
-// run converges it and every other loads it.
-fn frozen_core_states_are_the_differences() {
-    let carried: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../mcscf/gpu/tests/data/qd_nevpt2_gradient/qd_nevpt2_frozen_core.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let variant = (carried["cases"].as_array().unwrap().iter())
-        .find(|c| c["name"] == FROZEN)
-        .and_then(|c| c["variants"].as_array().unwrap().first().cloned())
-        .expect("the case's frozen variant");
-    assert_eq!(variant["n_frozen"], 2, "true freezes C and O 1s");
-    let positions = positions(FROZEN);
-    let n = 3 * positions.len();
-    let still: Vec<f64> = (0..n).map(|_| 0.0).collect();
-    let base = common::fresh_output("qd_nevpt2_gradient_frozen_core");
-    let mut casscf: Option<PathBuf> = None;
-    let mut worst = (0.0_f64, String::new());
-    for contraction in ["sc", "pc"] {
-        let reference = fd::read(TEST, &TAKEN, contraction);
-        let golden = doubles(&variant[contraction]["eigenvalues"]);
-        let mut energies = Vec::new();
-        for (k, &want) in golden.iter().enumerate().take(FROZEN_STATES) {
-            let label = format!("{FROZEN} frozen {contraction} state {k}");
-            let output = base.join(format!("{contraction}_{k}"));
-            let extra = format!("contraction = \"{contraction}\"\n[gradient]\nroot = {k}\n");
-            let config = frozen(
-                0.0,
-                &still,
-                &extra,
-                &base.join("geometry"),
-                (casscf.as_deref(), &output),
-            );
-            let (_, energy, g) = state_gradient(&label, config);
-            casscf.get_or_insert(output);
-            let miss = (energy - want).abs();
-            println!("{label}: E {energy:.10} against the carried {want:.10}, |d| {miss:.1e}");
-            assert!(miss <= ENERGY_BAR, "{label}: E off the carried by {miss:e}");
-            energies.push(energy);
-            for (d, &seed) in TAKEN.directions.iter().enumerate() {
-                let v = fd::direction(seed, n);
-                let got: f64 = g.iter().zip(&v).map(|(a, b)| a * b).sum();
-                let at = format!("{label} direction {d}");
-                directional(
-                    &at,
-                    (got, reference.difference[d][k], GRADIENT_BAR),
-                    &mut worst,
-                );
-            }
-            rigid(&label, &positions, &g);
-        }
-        let moved_by = fd::guard(TEST, &reference, &energies, GUARD_BAR);
-        println!("{FROZEN} frozen {contraction}: the guard moved {moved_by:.1e}");
-    }
-    println!("{FROZEN} frozen: worst |d| {:.2e} at {}", worst.0, worst.1);
 }

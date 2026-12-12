@@ -53,6 +53,10 @@ DATA_README = DATA / "README.md"
 
 # The file the port writes, by its path under DATA, and the port.
 GENERATED = "nevpt2_gradient/nevpt2_gradient_frozen_core.json"
+# The frozen-core QD gradient's difference beside the carried files,
+# written by tools/emit/dw_qd_nevpt2_derivative_reference.py --case
+# frozen_core and held by test_qd_nevpt2_gradient_frozen_core_reference.py.
+QD_FROZEN_CORE = "qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json"
 EMIT = ROOT / "tools" / "emit" / "nevpt2_gradient_reference.py"
 # Its frozen-core cases: name -> the frozen count, the O 1s (`true`'s).
 FROZEN_CASES = {"h2o_skew_ccpvdz": 1}
@@ -260,7 +264,7 @@ def test_the_carried_files_are_the_tags_bytes():
         for p in d.rglob("*")
         if p.is_file()
     }
-    assert found == set(SHA256) | {GENERATED}
+    assert found == set(SHA256) | {GENERATED, QD_FROZEN_CORE}
     for name, digest in SHA256.items():
         assert hashlib.sha256((DATA / name).read_bytes()).hexdigest()[:16] == digest, (
             name

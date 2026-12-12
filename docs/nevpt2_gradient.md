@@ -652,8 +652,10 @@ control drops q and u by the layer's doc-hidden switch
 `fb_steps::DYNAMIC_CORRECTIONS_OFF`), its gate reported, not refused.
 
 Each miss in hartree/bohr against the bar max(1e-6, twice the reference's
-error estimate), 1e-6 on every row; `steps/tests/device/qd_nevpt2_gradient_device.rs`'s
-dynamic cases, one CUDA run on an RTX A6000. The fixed-weight formula's own
+error estimate), 1e-6 on every row; `mcscf/gpu/tests/device/nevpt2_qd_device.rs`'s
+`dynamically_weighted_states_at_beta_3_are_the_differences` and
+`dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses`,
+one CUDA run on an RTX A6000. The fixed-weight formula's own
 miss, the control's column, is what the reference cannot record: it needs
 the analytic gradient.
 

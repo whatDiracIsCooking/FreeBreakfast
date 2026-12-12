@@ -20,6 +20,13 @@ differences of this tree's own energy (docs/nevpt2_gradient.md): per case
   root shares the second's, and their coupling is ~2e-3 Eh. The binary
   refuses `[gradient]` beside an open-shell `[nevpt2]` until #3335; this
   tool runs the energy alone.
+- `frozen_core` (#3794): `qd_nevpt2_gradient/
+  h2co_skew_ccpvdz_sa3_frozen_core.json`, the QD-NEVPT2's with a frozen
+  core. The skew H2CO SA-3 of `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3`
+  (its `atoms_bohr`), CAS(4,3), cc-pVDZ over cc-pVDZ-JKFIT, three roots
+  at equal weights under `[nevpt2] quasi_degenerate = true` and
+  `frozen_core = true`, the C and O 1s frozen; R0's QD energies are
+  `qd_nevpt2_frozen_core.json`'s at that count (`auto`).
 
 **The runs.** The `free-breakfast` binary at R0 and at R0 + k h d, k = -4,
 -2, -1, 1, 2, 4, unscreened (`[eri] schwarz_threshold = 0`, so no shell
@@ -84,14 +91,16 @@ take seconds, so the stencil is never cut.
 
 **At R0** the weights and SC's and PC's QD energies are checked against
 the golden's within `GOLDEN`: the H2CO's at beta = 3 (beta = 10 has no
-golden), the water cation's SA-3 (its SS has none).
+golden), the water cation's SA-3 (its SS has none), the frozen-core
+H2CO's (its QD energies the frozen-core golden's, `GOLDEN_ENERGIES`).
 
 Run on one CUDA card holding its locks, the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
     cargo build --release --locked -p fb-steps --bin free-breakfast
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
-        tools/emit/dw_qd_nevpt2_derivative_reference.py [--case open_shell]
+        tools/emit/dw_qd_nevpt2_derivative_reference.py \\
+        [--case open_shell | --case frozen_core]
 
 `--time` times one displaced point (SC and PC) and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there,
@@ -133,7 +142,8 @@ ANGSTROM_PER_BOHR = 0.529177210903
 # charge and multiplicity, the basis (its config name and this tree's
 # file), the active space, and its variants: each one's head in the file,
 # its directory under `--runs`, its roots, its `[casscf]` lines beyond the
-# space's, whether it is QD, and whether R0 is the golden's.
+# space's and its `[nevpt2]` lines beyond the contraction (none where
+# absent), whether it is QD, and whether R0 is the golden's.
 CASES = {
     "dw": {
         "out": "dw_qd_nevpt2/dw_qd_nevpt2.json",
@@ -177,6 +187,34 @@ CASES = {
             for name, nroots in (("ss", 1), ("qd", 3))
         ],
     },
+    "frozen_core": {
+        "out": "qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json",
+        "golden": ("qd_nevpt2/qd_nevpt2.json", "h2co_skew_ccpvdz_sa3"),
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": ("cc-pvdz", "cc-pVDZ.json"),
+        "aux_basis": "cc-pvdz-jkfit",
+        "ncas": 3,
+        "nelecas": 4,
+        "variants": [
+            {
+                "head": {"frozen_core": True, "n_frozen": 2},
+                "dir": "frozen",
+                "nroots": 3,
+                "casscf": "",
+                "nevpt2": "frozen_core = true\n",
+                "qd": True,
+                "golden": True,
+            }
+        ],
+    },
+}
+# A case whose R0 QD energies are checked against another file's than its
+# golden's: the file and its variant's `frozen_core`, whose SC and PC
+# `eigenvalues` stand in for the golden's. `true` freezes the H2CO's C and
+# O 1s, the file's `auto`.
+GOLDEN_ENERGIES = {
+    "frozen_core": ("qd_nevpt2_gradient/qd_nevpt2_frozen_core.json", "auto"),
 }
 # The CASSCF's ||g|| and |dE| at convergence.
 CONV_TOL_GRAD = 1e-10
@@ -252,6 +290,7 @@ def config_text(case: dict, variant: dict, contraction: str) -> str:
         f"nroots = {variant['nroots']}\n{variant['casscf']}conv_tol = {CONV_TOL!r}\n"
         f"conv_tol_grad = {CONV_TOL_GRAD!r}\nmax_cycle = 200\n\n"
         f'[nevpt2]\nquasi_degenerate = {qd}\ncontraction = "{contraction}"\n'
+        f"{variant.get('nevpt2', '')}"
     )
 
 
@@ -565,6 +604,13 @@ def main() -> None:
     variants = case["variants"]
     if "beta" in variants[0]["head"]:
         assert golden["dynamic_weights_beta"] == variants[0]["head"]["beta"]
+    if args.case in GOLDEN_ENERGIES:
+        energies_file, frozen_core = GOLDEN_ENERGIES[args.case]
+        doc = json.loads((DATA / energies_file).read_text())
+        (other,) = [c for c in doc["cases"] if c["name"] == golden_name]
+        (found,) = [v for v in other["variants"] if v["frozen_core"] == frozen_core]
+        assert found["n_frozen"] == variants[0]["head"]["n_frozen"]
+        golden = {**golden, "sc": found["sc"], "pc": found["pc"]}
     atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
     d = rigid_free_direction(atoms)
     with tempfile.TemporaryDirectory(prefix="dw_qd_nevpt2_") as scratch:

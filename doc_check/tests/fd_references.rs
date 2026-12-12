@@ -182,7 +182,7 @@ const TAG: &str = "cpp-final:";
 /// data README beside them names each generator, and a pytest guard holds
 /// each file to its schema and its pinned bytes. A generator ported into the tree since writes a
 /// file of its own beside them, listed with the port's path (#3531).
-const CARRIED: [(&str, &str); 41] = [
+const CARRIED: [(&str, &str); 42] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -202,6 +202,10 @@ const CARRIED: [(&str, &str); 41] = [
     (
         "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json",
+        "tools/emit/dw_qd_nevpt2_derivative_reference.py",
     ),
     (
         "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_weighted.json",
