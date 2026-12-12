@@ -2,9 +2,10 @@
 //! "Steps"), a host step: the QD-NEVPT2 derivative coupling ⟨P|∂Q/∂R⟩
 //! between QD states `[nac] states = [P, Q]`, bra and ket, beside
 //! `[nevpt2] quasi_degenerate`, from `casscf_df_gradient`'s passes and
-//! `nevpt2_response`'s basis-motion matrices, by `fb_mcscf::nac`'s host
-//! terms and combine, `casscf_nac`'s (no second copy). Its table is `[nevpt2_nac]`, its
-//! `load` and `write` alone; the coupling's keys are `[nac]`'s.
+//! `nevpt2_response`'s basis-motion matrices, by
+//! [`fb_mcscf::nevpt2::nac::coupling`] over `fb_mcscf::nac`'s host terms
+//! and combine, `casscf_nac`'s. Its table is `[nevpt2_nac]`, its `load`
+//! and `write` alone; the coupling's keys are `[nac]`'s.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default where
 //! planned: `nac.npy`, the total d_PQ, `n_atom × 3` in C order, and
@@ -23,7 +24,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mcscf::nac::{combine, csf_term, numerator};
+use fb_mcscf::nevpt2::nac::coupling;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -47,12 +48,11 @@ pub struct Nevpt2NacStep;
 /// d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2
 /// ```
 ///
-/// each piece a derivative pass's one-electron, metric and three-center
-/// terms (`fb_mcscf::nac::numerator`), d^CAS and d^PT2 with their basis
-/// motion's CSF term
-/// (`csf_term`); the total by `[nac] mult_ediff` and `use_etfs`
-/// (`combine` over the pass's sum h_PQ + (E_Q − E_P) (d^CAS + d^PT2)
-/// without their CSF terms, and the CSF terms' sum); with `[nac] pieces`
+/// by [`fb_mcscf::nevpt2::nac::coupling`]: each piece a derivative pass's
+/// one-electron, metric and three-center terms, d^CAS and d^PT2 with their
+/// basis motion's CSF term; the total by `[nac] mult_ediff` and `use_etfs`
+/// over the pass's sum h_PQ + (E_Q − E_P) (d^CAS + d^PT2) without their
+/// CSF terms, and the CSF terms' sum; with `[nac] pieces`
 /// h_PQ, d^CAS, d^PT2 and the CSF terms apart; H_eff's spectrum, the gaps
 /// and the three solves' residuals, which `nac.json` records.
 pub struct Nevpt2NacOutput {
@@ -199,10 +199,8 @@ impl Step<MainBus> for Nevpt2NacStep {
         })
     }
 
-    /// `fb_mcscf::nac`'s `numerator` at each of `casscf_df_gradient`'s
-    /// passes and
-    /// `csf_term` at each piece's basis motion, inside the host pool;
-    /// then the pieces and the total by the options.
+    /// [`fb_mcscf::nevpt2::nac::coupling`] over `casscf_df_gradient`'s
+    /// passes and each piece's basis motion, inside the host pool.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`, or without `nevpt2_response`'s
@@ -226,34 +224,24 @@ impl Step<MainBus> for Nevpt2NacStep {
                 "nevpt2_nac: nevpt2_response holds no QD coupling",
             ));
         };
-        let len = out.total.len();
         let ediff = k.report.ediff;
         let stage = scope!("one-electron terms");
-        let sets = (&shared.basis, aux, &shared.molecule);
-        let (cas_motion, pt2_motion) = k.motion.split_at(k.motion.len() / 2);
+        let passes: &[_] = match out.pieces.is_empty() {
+            true => &[pass.pass(0)],
+            false => &[pass.pass(0), pass.pass(1), pass.pass(2)],
+        };
+        let into = (&mut out.total[..], &mut out.numerator[..], &mut out.csf[..]);
+        let options = (out.record.mult_ediff, out.record.use_etfs);
         shared.host_pool().install(|| {
-            numerator(sets, pass.pass(0), &mut out.numerator);
-            csf_term(sets.0, cas_motion, &mut out.csf);
-            csf_term(sets.0, pt2_motion, &mut out.total);
-            if !out.pieces.is_empty() {
-                let (h, rest) = out.pieces.split_at_mut(len);
-                let (cas, pt2) = rest.split_at_mut(len);
-                h.copy_from_slice(&out.numerator);
-                numerator(sets, pass.pass(1), cas);
-                numerator(sets, pass.pass(2), pt2);
-                for i in 0..len {
-                    out.numerator[i] += ediff * (cas[i] + pt2[i]);
-                    cas[i] += out.csf[i];
-                    pt2[i] += out.total[i];
-                }
-            }
+            coupling(
+                (&shared.basis, aux, &shared.molecule),
+                passes,
+                k.motion.split_at(k.motion.len() / 2),
+                (ediff, options),
+                (into.0, into.1, into.2, &mut out.pieces[..]),
+            );
         });
         drop(stage);
-        for (csf, pt2) in out.csf.iter_mut().zip(&out.total[..]) {
-            *csf += pt2;
-        }
-        let options = (out.record.mult_ediff, out.record.use_etfs);
-        combine(&mut out.total, (&out.numerator, &out.csf), ediff, options);
         out.eigenvalues.copy_from_slice(eigenvalues);
         out.eigenvectors.copy_from_slice(&k.eigenvectors);
         if !out.weights.is_empty() {
