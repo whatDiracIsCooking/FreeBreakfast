@@ -3,3 +3,4 @@
 //! card: the process model").
 
 mod conventional_refusal;
+mod eri_host;

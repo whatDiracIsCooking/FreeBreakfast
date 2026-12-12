@@ -73,7 +73,6 @@ const METHOD_CRATES: [&str; 6] = [
 const KEPT: &[(&str, u32)] = &[
     ("casscf_dw_hessian_device", 3661),
     ("df_cubic_device", 3811),
-    ("eri_host", 3608),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
