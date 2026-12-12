@@ -193,7 +193,10 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/ccsd/gradient/sum.rs`); moving the body to its crate is the fix",
+        "its sum is `fb_integrals_host::df_gradient`'s (#3668); its frozen-core water, ammonium \
+         and carbon monoxide are measured too small to pay (~4 s); fixture cost: an fb-integrals \
+         harness over committed D_rel, W and Γ3 stores, 1.5 and 4.5 MiB for the ammonium and \
+         carbon monoxide (#3823)",
     ),
     (
         "casscf_gradient_device",
