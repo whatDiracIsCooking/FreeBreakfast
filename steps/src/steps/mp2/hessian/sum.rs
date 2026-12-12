@@ -19,7 +19,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::r_moment_gradient::moment_gradient;
+use fb_integrals_host::df_hessian;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
-use crate::steps::hessian::{ORIGIN, harmonic_layout, rows, sum_rule};
+use crate::steps::hessian::{ORIGIN, harmonic_layout, rows};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
@@ -348,36 +348,27 @@ fn analyse(
 }
 
 /// The three parts' sum into `out`, the parts under `[hessian] terms`,
-/// its asymmetry, its symmetrized form, its sum rule and the gradient's
-/// largest component: the step's work before the harmonic analysis.
+/// its asymmetry, its symmetrized form, its sum rule
+/// ([`df_hessian::sum`], [`df_hessian::symmetrize`],
+/// [`df_hessian::sum_rule`]) and the gradient's largest component: the
+/// step's work before the harmonic analysis.
 fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
     let _sum = scope!("sum and symmetrize");
     let x = 3 * view.shared().dims.n_atom;
     let explicit = view.read(Mp2DfHessianStep);
     let amplitudes = view.read(Mp2HessianAmplitudesStep);
     let response = view.read(Mp2HessianResponseStep);
-    let parts = [explicit.total(), amplitudes.rows(), response.total()];
-    for (i, h) in out.total.iter_mut().enumerate() {
-        *h = parts.iter().map(|p| p[i]).sum();
-    }
-    if let Some(terms) = out.terms.as_mut() {
-        for (term, part) in terms.chunks_exact_mut(x * x).zip(parts) {
-            term.copy_from_slice(part);
-        }
-    }
-    // The asymmetry, then the symmetrized form: each pair's mean, the same
-    // sum on both sides.
-    out.asymmetry = 0.0;
-    for r in 0..x {
-        for c in r + 1..x {
-            let (a, b) = (out.total[r * x + c], out.total[c * x + r]);
-            out.asymmetry = out.asymmetry.max((a - b).abs());
-            let mean = 0.5 * (a + b);
-            out.total[r * x + c] = mean;
-            out.total[c * x + r] = mean;
-        }
-    }
-    out.sum_rule = sum_rule(&out.total, x);
+    df_hessian::sum(
+        [
+            &[explicit.total()],
+            &[amplitudes.rows()],
+            &[response.total()],
+        ],
+        &mut out.total,
+        out.terms.as_deref_mut(),
+    );
+    out.asymmetry = df_hessian::symmetrize(&mut out.total, x);
+    out.sum_rule = df_hessian::sum_rule(&out.total, x);
     out.gradient_max_abs = view
         .read(Mp2GradientStep)
         .total()
@@ -386,37 +377,19 @@ fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep
 }
 
 /// The dipole derivative and the polarizability into `out` (the step's
-/// doc): `D_rel = D + P_AO`, the dipole integrals' derivative at it on the
-/// host pool, the nuclei's charges and `mp2_hessian_response`'s field
-/// part.
+/// doc): [`df_hessian::relaxed_dipole`] at the SCF's D and the response's
+/// P_AO with `mp2_hessian_response`'s field part.
 fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
     let shared = view.shared();
     let (scf, relaxed) = (view.read(ScfStep), view.read(Mp2ResponseStep));
-    let response = view.read(Mp2HessianResponseStep);
-    for ((d, s), p) in out.d_rel.iter_mut().zip(scf.d()).zip(relaxed.p_ao()) {
-        *d = s + p;
-    }
-    let explicit = shared
-        .host_pool()
-        .install(|| moment_gradient(&shared.basis, ORIGIN, 1, &out.d_rel));
-    let atoms = shared.molecule.atoms();
-    for (i, d) in out.dipole_derivative.iter_mut().enumerate() {
-        let (coordinate, c) = (i / DIPOLE, i % DIPOLE);
-        let nucleus = if coordinate % 3 == c {
-            f64::from(fb_basis::molecule::nuclear_charge(&atoms[coordinate / 3]))
-        } else {
-            0.0
-        };
-        *d = nucleus - explicit[i] - response.field()[i];
-    }
-    // The field's own rows of the response part: α = −H(F_d, F_c),
-    // symmetrized.
-    let x = 3 * shared.dims.n_atom;
-    let h = |d: usize, c: usize| response.field()[DIPOLE * (x + d) + c];
-    for (i, alpha) in out.polarizability.iter_mut().enumerate() {
-        let (c, d) = (i / DIPOLE, i % DIPOLE);
-        *alpha = -0.5 * (h(d, c) + h(c, d));
-    }
+    df_hessian::relaxed_dipole(
+        (&shared.basis, &shared.molecule),
+        shared.host_pool(),
+        (scf.d(), relaxed.p_ao(), &mut out.d_rel),
+        ORIGIN,
+        view.read(Mp2HessianResponseStep).field(),
+        (&mut out.dipole_derivative, &mut out.polarizability),
+    );
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").

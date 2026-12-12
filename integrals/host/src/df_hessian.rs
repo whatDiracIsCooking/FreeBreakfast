@@ -25,6 +25,8 @@
 //!   symmetrized form; [`sum_rule`], the translational sum rule.
 //! - [`moment_derivative`]: the host part of the derivative of the
 //!   moments of an order by the nuclei, beside the response's term.
+//! - [`relaxed_dipole`]: the dipole derivative and the polarizability at
+//!   a relaxed density, beside a response part's field columns.
 //!
 //! The metric's term at a W is [`metric_hessian`]'s one call.
 
@@ -32,7 +34,7 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
+use fb_basis::molecule::{Molecule, nuclear_charge, nuclear_repulsion_hessian};
 use fb_core::{eq, le};
 
 use crate::df_metric_hessian::metric_hessian;
@@ -379,6 +381,63 @@ pub fn moment_derivative(
         for (coordinate, s) in overlap.iter().enumerate() {
             into[nc * coordinate + component] += s;
         }
+    }
+}
+
+/// The relaxed density's dipole derivative and polarizability (the DF-MP2
+/// Hessian's, `docs/mp2_hessian.md`, "The dipole derivative", "The
+/// polarizability"): `D_rel = D + P_AO` into `d_rel`, `n_ao²`, from the
+/// SCF's `d` and the response's `p_ao`; then at `x = 3 A + k`, about
+/// `origin`,
+///
+/// ```text
+/// ∂μ_c/∂x = Z_A δ_kc − Σ D_rel ∂μ_c/∂x − field(x, F_c)
+/// α_cd    = −½ (field(F_d, F_c) + field(F_c, F_d))
+/// ```
+///
+/// into `dipole_derivative`, `3 n_atom × 3` at `3 x + c`, and
+/// `polarizability`, `3 × 3` at `3 c + d`, from the response part's field
+/// columns `field`, `(3 n_atom + 3) × 3` at `3 y + c`, its last three rows
+/// the field's own: the dipole integrals' derivative at D_rel inside
+/// `pool`, beside [`moment_derivative`], the closed shell's.
+#[debug_requires(eq!(d.len(), d_rel.len()), "d is n_ao × n_ao, as d_rel")]
+#[debug_requires(eq!(p_ao.len(), d_rel.len()), "p_ao is n_ao × n_ao, as d_rel")]
+#[debug_requires(
+    eq!(dipole_derivative.len(), 9 * molecule.natoms() as usize),
+    "dipole_derivative is 3 n_atom × 3"
+)]
+#[debug_requires(
+    eq!(field.len(), dipole_derivative.len() + 9),
+    "field is (3 n_atom + 3) × 3"
+)]
+#[debug_requires(eq!(polarizability.len(), 9), "polarizability is 3 × 3")]
+pub fn relaxed_dipole(
+    (basis, molecule): (&BasisSet, &Molecule),
+    pool: &HostPool,
+    (d, p_ao, d_rel): (&[f64], &[f64], &mut [f64]),
+    origin: [f64; 3],
+    field: &[f64],
+    (dipole_derivative, polarizability): (&mut [f64], &mut [f64]),
+) {
+    for ((r, s), p) in d_rel.iter_mut().zip(d).zip(p_ao) {
+        *r = s + p;
+    }
+    let explicit = pool.install(|| moment_gradient(basis, origin, 1, d_rel));
+    let atoms = molecule.atoms();
+    for (i, derivative) in dipole_derivative.iter_mut().enumerate() {
+        let (coordinate, c) = (i / 3, i % 3);
+        let nucleus = if coordinate % 3 == c {
+            f64::from(nuclear_charge(&atoms[coordinate / 3]))
+        } else {
+            0.0
+        };
+        *derivative = nucleus - explicit[i] - field[i];
+    }
+    let x = dipole_derivative.len() / 3;
+    let h = |d: usize, c: usize| field[3 * (x + d) + c];
+    for (i, alpha) in polarizability.iter_mut().enumerate() {
+        let (c, d) = (i / 3, i % 3);
+        *alpha = -0.5 * (h(d, c) + h(c, d));
     }
 }
 
