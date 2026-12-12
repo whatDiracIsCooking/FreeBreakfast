@@ -30,6 +30,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative;
+use fb_mcscf::df_hessian::Field;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::root_rotation;
@@ -38,11 +39,11 @@ use fb_mcscf::third_derivative::{self, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::cp::SaSpans;
-use super::field::Field;
 use super::tenants::core_first;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
+use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 
@@ -364,7 +365,8 @@ impl Sa<'_> {
             return Ok(());
         };
         let (n, m) = (shared.dims.n_ao, shared.dims.n_ao);
-        let h_f = self.field.integrals(shared, held, (&c, n, m))?;
+        let at = (&shared.basis, shared.host_pool(), ORIGIN);
+        let h_f = self.field.integrals(at, held, (&c, n, m))?;
         let into = &mut self.h_lxf[..DIPOLE * size];
         self.terms.lxf(held, &mut op, h_f, Some(&rhs), into)?;
         for (at, e) in lxf.iter_mut().enumerate() {

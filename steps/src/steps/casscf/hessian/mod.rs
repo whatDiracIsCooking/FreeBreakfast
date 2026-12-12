@@ -43,7 +43,6 @@ mod cp;
 mod cp_body;
 pub mod df;
 mod dynamic;
-mod field;
 mod files;
 mod hessian_files;
 pub mod response;
@@ -52,10 +51,9 @@ mod sa_response;
 pub mod sum;
 mod tenants;
 mod total;
-mod walk;
 mod woodbury;
 
-pub(crate) use field::stack_columns;
+pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};

@@ -11,6 +11,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::df_hessian::HessianStacks;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
@@ -256,6 +257,38 @@ impl Step<MainBus> for CasscfDfHessianStep {
 /// Root I's one-hot weights into `out`: `[hessian] root`'s (or
 /// `[gradient] root`'s, whichever `casscf_response` solved), 1 alone for
 /// one root.
+impl CasscfDfHessianOutput {
+    /// The stacks the derivative's runs write and the fold reads, as
+    /// `fb_mcscf::df_hessian`'s [`Targets`](fb_mcscf::df_hessian::Targets)
+    /// takes them.
+    pub(super) fn stacks(&mut self) -> HessianStacks<'_> {
+        let [orbital, ci, theta] = &mut self.root_rhs;
+        let [f, o, c, t] = &mut self.roots;
+        HessianStacks {
+            fock: &mut self.fock,
+            rhs_orbital: &mut self.rhs_orbital,
+            rhs_ci: &mut self.rhs_ci,
+            rhs_theta: &mut self.rhs_theta,
+            hamiltonian: &mut self.hamiltonian,
+            root_rhs: [orbital, ci, theta],
+            roots: [f, o, c, t],
+            n_roots: self.one_hot.len(),
+            walked: self.walked,
+            z_g_x: &mut self.z_g_x,
+            energy_x: &mut self.energy_x,
+            field_connection: &mut self.field_connection,
+        }
+    }
+
+    /// D, `n_ao²`, and the field's connection to be written, as a state
+    /// average's [`Field::relaxed`](fb_mcscf::df_hessian::Field::relaxed)
+    /// takes them.
+    pub(super) fn field_into(&mut self) -> (&[f64], &mut [f64]) {
+        let d = &self.densities[..self.densities.len() / 2];
+        (d, &mut self.field_connection)
+    }
+}
+
 pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
     let at = if out.one_hot.len() > 1 {
         root(&shared.config)
