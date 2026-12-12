@@ -1,0 +1,26 @@
+[package]
+name = "fb-localization"
+description = "localization/gpu: the orbital localization over fb-localization-sys' safe launches; pm, the Pipek-Mezey block driver: one block of orbitals localized over Mulliken or a caller's populations, its tenants the caller's step scratch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# A crate of its own beside its sys crate, as integrals/gpu is beside
+# integrals/sys: it forbids `unsafe`, which the sys crate's FFI needs
+# (doc_check/tests/workspace_graph.rs).
+[dependencies]
+# The driver's contracts on the lengths its launches trust.
+contracts.workspace = true
+# The basis whose atoms own the populations' functions.
+fb-basis.workspace = true
+# gpu0's guarded BLAS, its stream, slices and the lease's tenants.
+fb-core-gpu.workspace = true
+# The error value and the contracts' value checks.
+fb-core.workspace = true
+# The Pipek-Mezey launches: the populations, the sweep, L and the schedule.
+fb-localization-sys.workspace = true
+# The sweeps' debug line and the converged line.
+log.workspace = true

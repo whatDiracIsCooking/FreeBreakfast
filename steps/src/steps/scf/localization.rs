@@ -87,34 +87,25 @@
 //! |---|---|---|---|---|
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, where the step writes the SCF's virtuals and their ε after them, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same, each canonical virtual's `t_val` and each LIVVO's populations by atom and l ([`Livvo`]) | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs', P's and G's eigensolves, `[V'; V'_IAO]` and their block's over `n_ao + m` rows, with Y's and the sorted `[L; L_IAO]`'s pinned ends ([`livvo`]) |
 
-use contracts::requires;
-use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core::le;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId};
+use fb_core_gpu::device::part;
 use fb_core_gpu::device::syevd_lwork;
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::turn_read;
-use fb_localization_sys::{
-    Angles, pm_functional, pm_identity, pm_populations, pm_schedule, pm_sweep,
-};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_record};
+use crate::steps::{Entry, GPU0, StepKind, read_record};
 
-mod blocks;
 mod iao;
 pub mod livvo;
 pub mod options;
 mod record;
 
-pub(crate) use blocks::{Block, BlockInfo, BlockSpans, block_layout};
-use blocks::{blocks, check_dims};
+use fb_localization::{Block, block_layout, blocks, check_blocks, localize_over};
 use iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use livvo::{Livvo, livvo_layout, livvo_output, localize_virtuals};
 
@@ -185,225 +176,6 @@ impl LocalizationOutput {
     }
 }
 
-/// Localize one block of C, and write its sorted columns
-/// into `c_host` (`n × m`), and their `⟨i|F|i⟩` into `energies` (`m`)
-/// where it is given: the module doc's
-/// loop, on gpu0's guarded stream.
-///
-/// # Errors
-/// An enqueue's or a copy's failure; `MaxIterationsExceeded` when
-/// `max_sweeps` sweeps have not converged.
-#[requires(
-    le!(block.n * block.m, c_host.len()),
-    "localize_block: c_host holds n × m"
-)]
-#[debug_requires(
-    energies.as_ref().is_none_or(|e| e.len() >= block.m),
-    "localize_block: energies holds m"
-)]
-#[requires(
-    le!(block.n * block.m, block.c.len()),
-    "localize_block: c holds n × m"
-)]
-#[requires(le!(block.m, block.epsilon.len()), "localize_block: epsilon holds m")]
-pub(crate) fn localize_block<S, I>(
-    gpu: &GpuResources,
-    shared: &Shared,
-    scratch: &Lease<'_>,
-    spans: BlockSpans,
-    block: &Block<'_, S, I>,
-    c_host: &mut [f64],
-    energies: Option<&mut [f64]>,
-) -> Result<BlockInfo>
-where
-    S: DeviceSlice<f64>,
-    I: DeviceSlice<f64>,
-{
-    let over: Option<(&I, &BasisSet)> = None;
-    localize_over(gpu, shared, scratch, spans, block, over, c_host, energies)
-}
-
-/// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
-/// m`, a function per MINAO function of its basis) where it is given, the
-/// IBOs (`iao`'s module doc), and over Mulliken's where it is not.
-#[allow(clippy::too_many_arguments, reason = "localize_block's, and the IAOs")]
-#[requires(le!(block.n * block.m, c_host.len()), "localize_over: c_host holds n × m")]
-#[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]
-#[requires(le!(block.m, block.epsilon.len()), "localize_over: epsilon holds m")]
-fn localize_over<S, I, D>(
-    gpu: &GpuResources,
-    shared: &Shared,
-    scratch: &Lease<'_>,
-    spans: BlockSpans,
-    block: &Block<'_, S, I>,
-    over: Option<(&D, &BasisSet)>,
-    c_host: &mut [f64],
-    mut energies: Option<&mut [f64]>,
-) -> Result<BlockInfo>
-where
-    S: DeviceSlice<f64>,
-    I: DeviceSlice<f64>,
-    D: DeviceSlice<f64>,
-{
-    let (n, m, n_atom) = (block.n, block.m, shared.dims.n_atom);
-    let options = block.options;
-    let exponent = options.exponent();
-    // In range: check_dims refused an n m, an m² n_atom past i32.
-    let (ni, mi) = (n as i32, m as i32);
-    let dev = |span| scratch.device(GPU0, span);
-    let (c_b, eps) = (part(block.c, 0, n * m), part(block.epsilon, 0, m));
-    let (mut w, mut pops, mut pops_pong) = (dev(spans.w), dev(spans.pops), dev(spans.pops_pong));
-    let (mut u, mut u_pong, mut v) = (dev(spans.u), dev(spans.u_pong), dev(spans.v));
-    let (mut cos, mut sin) = (dev(spans.cos), dev(spans.sin));
-    let mut partner = scratch.device(GPU0, spans.partner);
-    let mut offsets_dev = scratch.device(GPU0, spans.offsets);
-    let (mut scalars, mut t) = (dev(spans.scalars), dev(spans.t));
-
-    // The atoms' function offsets in the populations' basis, straight into
-    // their pinned end: atom A's start at its first shell's, the end at ld.
-    let (basis, ld) = over.map_or((&shared.basis, n), |(_, b)| (b, b.nao_sphe() as usize));
-    let mut h_offsets = scratch.pinned(GPU0, spans.h_offsets);
-    let n_shells = basis.nshells();
-    for (a, o) in h_offsets.iter_mut().enumerate() {
-        // In range: a is at most n_atom, a u32, and the offsets at most n.
-        let shell = if a < n_atom {
-            basis.atom_shell_offset(a as u32)
-        } else {
-            n_shells
-        };
-        *o = if shell < n_shells {
-            basis.ao_offset_sphe(shell) as i32
-        } else {
-            ld as i32
-        };
-    }
-    // Each `Pending` is dropped: its pinned end is a tenant of the lease,
-    // carved until the lease drops after the wrapper's step-end sync.
-    let (schedule, uploaded) = pm_schedule(
-        gpu.stream(),
-        m,
-        scratch.pinned(GPU0, spans.h_schedule),
-        scratch.device(GPU0, spans.schedule),
-    )?;
-    drop(uploaded);
-    let offsets = (h_offsets, &mut offsets_dev);
-    if let Some((c_iao, _)) = over {
-        // Over the orthonormal IAOs, C_IAO is its own W.
-        let c_iao = part(c_iao, 0, ld * m);
-        let (stream, (h, d)) = (gpu.stream(), offsets);
-        drop(pm_populations(
-            stream, m, ld, &c_iao, &c_iao, h, d, &mut pops,
-        )?);
-    } else {
-        // W = S C_b.
-        gpu.gemm(
-            OP_N, OP_N, ni, mi, ni, 1.0, block.s, ni, &c_b, ni, 0.0, &mut w, ni,
-        )?;
-        let (stream, (h, d)) = (gpu.stream(), offsets);
-        drop(pm_populations(stream, m, n, &c_b, &w, h, d, &mut pops)?);
-    }
-    pm_identity(gpu.stream(), m, &mut u)?;
-
-    let (mut h_scalars, mut h_t) = (
-        scratch.pinned(GPU0, spans.h_scalars),
-        scratch.pinned(GPU0, spans.h_t),
-    );
-    let (mut before, mut last, mut sweeps) = (0.0, 0.0, 0);
-    loop {
-        if sweeps > 0 {
-            pm_sweep(
-                gpu.stream(),
-                exponent,
-                n_atom,
-                &schedule,
-                options.rotation_gain_threshold,
-                (&mut pops, &mut pops_pong),
-                (&mut u, &mut u_pong),
-                Angles {
-                    cos: &mut cos,
-                    sin: &mut sin,
-                    partner: &mut partner,
-                },
-            )?;
-        }
-        // L, T = C_b U, and G = Uᵀ (diag(ε_b) U) behind L.
-        pm_functional(
-            gpu.stream(),
-            exponent,
-            n_atom,
-            m,
-            &pops,
-            &mut part_mut(&mut scalars, 0, 1),
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, ni, mi, mi, 1.0, &c_b, ni, &u, mi, 0.0, &mut t, ni,
-        )?;
-        gpu.dgmm(LEFT, mi, mi, &u, mi, &eps, &mut v, mi)?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            mi,
-            1.0,
-            &u,
-            mi,
-            &v,
-            mi,
-            0.0,
-            &mut part_mut(&mut scalars, 1, m * m),
-            mi,
-        )?;
-        // The turn's read, after its last enqueue: both copies joined, one
-        // wait.
-        let on = gpu.stream();
-        let (read_scalars, read_t) = (on.download(h_scalars, &scalars)?, on.download(h_t, &t)?);
-        (h_scalars, h_t) = turn_read!(read_scalars.join(read_t)?)?;
-        let l = h_scalars[0];
-        if sweeps == 0 {
-            (before, last) = (l, l);
-            if m < 2 {
-                break;
-            }
-        } else {
-            let change = (l - last).abs();
-            last = l;
-            log::debug!("localization: sweep {sweeps:3}  L = {l:.12}  dL = {change:.3e}");
-            if change < options.functional_tolerance {
-                break;
-            }
-            if sweeps == options.max_sweeps {
-                return Err(Error::max_iterations_exceeded(format!(
-                    "localization: L still moved {change:e} in sweep {sweeps}"
-                )));
-            }
-        }
-        sweeps += 1;
-    }
-
-    // The last turn's columns, stably sorted by ⟨i|F|i⟩ = G_ii.
-    let mut order = scratch.pinned(GPU0, spans.h_order);
-    for (j, o) in order.iter_mut().enumerate() {
-        // In range: j < m, which fits an i32.
-        *o = j as i32;
-    }
-    let key = |j: i32| h_scalars[1 + j as usize * (m + 1)];
-    order.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
-    for (j, &from) in order.iter().enumerate() {
-        if let Some(energies) = energies.as_deref_mut() {
-            energies[j] = key(from);
-        }
-        let from = from as usize;
-        c_host[j * n..(j + 1) * n].copy_from_slice(&h_t[from * n..(from + 1) * n]);
-    }
-    log::info!("localization: converged in {sweeps} sweeps, L = {last:.12} (from {before:.12})");
-    Ok(BlockInfo {
-        before,
-        after: last,
-        sweeps,
-    })
-}
-
 impl Step<MainBus> for LocalizationStep {
     const NAME: &'static str = "localization";
     type Output = LocalizationOutput;
@@ -420,7 +192,7 @@ impl Step<MainBus> for LocalizationStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<LocalizationOutput> {
         let dims = &shared.dims;
-        check_dims(dims)?;
+        check_blocks(dims.n_ao, dims.n_atom, (dims.n_beta, dims.n_alpha))?;
         if shared.options::<Self>().load {
             // The record parses, at setup.
             read_record::<Self, Record>(shared, RECORD)?;
@@ -436,7 +208,7 @@ impl Step<MainBus> for LocalizationStep {
             lwork = syevd_lwork([k, m, m - k], |r| shared.syevd_lwork(budget, r))?;
             iao_layout(&mut dev, &mut pin, (n, m, k), lwork);
         }
-        for (b0, b1) in blocks(dims) {
+        for (b0, b1) in blocks(dims.n_beta, dims.n_alpha) {
             block_layout(&mut dev, &mut pin, n, dims.n_atom, b1 - b0);
         }
         let livvo = match (&minimal, options.livvo) {
@@ -474,6 +246,7 @@ impl Step<MainBus> for LocalizationStep {
     ) -> Status {
         let shared = view.shared();
         let options = shared.options::<Self>();
+        let pm = options.pm();
         let dims = &shared.dims;
         let n = dims.n_ao;
         let overlap = view.read(OverlapStep);
@@ -504,18 +277,18 @@ impl Step<MainBus> for LocalizationStep {
             }
             None => None,
         };
-        for (b0, b1) in blocks(dims) {
+        for (b0, b1) in blocks(dims.n_beta, dims.n_alpha) {
             let m = b1 - b0;
             let spans = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
             let c_iao = (iao.as_ref().filter(|_| ibo))
                 .map(|(_, c, min, k)| (part(c, k * b0, k * m), &min.basis));
             let info = localize_over(
                 gpu,
-                shared,
+                &shared.basis,
                 scratch,
                 spans,
                 &Block {
-                    options,
+                    options: &pm,
                     s: overlap.s(),
                     c: &part(scf.c_device(), n * b0, n * m),
                     epsilon: &part(scf.epsilon_device(), b0, m),
@@ -536,7 +309,7 @@ impl Step<MainBus> for LocalizationStep {
             let (c, epsilon) = (scf.c_device(), scf.epsilon_device());
             let (s, k) = (overlap.s(), dims.n_alpha);
             let block = Block {
-                options,
+                options: &pm,
                 s,
                 c,
                 epsilon,
@@ -686,6 +459,7 @@ pub(crate) mod tests {
     use super::iao::IaoSpans;
     use super::livvo::{LivvoSpans, MOMENTA};
     use super::*;
+    use fb_localization::{BlockInfo, BlockSpans};
     use std::path::{Path, PathBuf};
 
     use fb_core_gpu::budget::{Backing, DeviceBuf, Span};
@@ -885,11 +659,11 @@ pub(crate) mod tests {
             };
             let info = localize_over(
                 gpu,
-                shared,
+                &shared.basis,
                 scratch,
                 spans,
                 &Block {
-                    options: shared.options::<LocalizationStep>(),
+                    options: &shared.options::<LocalizationStep>().pm(),
                     s: if ibo { overlap.s() } else { &out.s },
                     c: &part(&input, 0, n * m),
                     epsilon: &part(&input, n * cols, m),
@@ -905,7 +679,7 @@ pub(crate) mod tests {
                 (livvo_spans, &mut out.livvo, &c_iao)
             {
                 let block = Block {
-                    options: shared.options::<LocalizationStep>(),
+                    options: &shared.options::<LocalizationStep>().pm(),
                     s: overlap.s(),
                     c: &part(&input, 0, n * n),
                     epsilon: &part(&input, n * n, n),

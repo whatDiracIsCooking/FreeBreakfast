@@ -30,9 +30,7 @@ const STEPS: &str = "steps/src/steps";
 const CAP: usize = 400;
 
 /// The files over [`CAP`] today, from the repository root, each with its
-/// length then as its ceiling. `scf/localization.rs` is an exception kept:
-/// its `localize_block` is the Pipek-Mezey loop, and the crate it would
-/// move to is not agreed. It may only shrink.
+/// length then as its ceiling. It may only shrink.
 const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/cubic.rs", 521),
     ("steps/src/steps/hessian/sum.rs", 523),
@@ -42,7 +40,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/mp2/hessian/df.rs", 453),
     ("steps/src/steps/mp2/hessian/response.rs", 411),
     ("steps/src/steps/mp2/hessian/sum.rs", 498),
-    ("steps/src/steps/scf/localization.rs", 607),
     ("steps/src/steps/scf/mod.rs", 686),
     ("steps/src/steps/scf/stability.rs", 459),
 ];

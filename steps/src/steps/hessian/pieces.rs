@@ -9,8 +9,8 @@ use fb_core_gpu::turn_read;
 use crate::bus::Shared;
 use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::options::LocalizationTable;
-use crate::steps::scf::localization::{Block, BlockSpans, localize_block};
 use crate::steps::{GPU0, OP_N, OP_T};
+use fb_localization::{Block, BlockSpans, localize_block};
 
 /// gpu0's scratch for the cross terms' localized orbitals: the
 /// localization's block ([`block_layout`] at `n_occ`), `C_loc` as it
@@ -55,12 +55,12 @@ pub(crate) fn localize<'l>(
     // In range: the localization's check and the ERI's sizing hold n o and
     // o² within i32.
     let (ni, oi) = (n as i32, o as i32);
-    let mut options = LocalizationTable::default();
+    let mut options = LocalizationTable::default().pm();
     (options.max_sweeps, options.functional_tolerance) = (1000, 1e-8);
     let mut h_c = scratch.pinned(GPU0, spans.h_c);
     localize_block(
         gpu,
-        shared,
+        &shared.basis,
         scratch,
         spans.block,
         &Block {

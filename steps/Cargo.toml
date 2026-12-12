@@ -35,6 +35,8 @@ fb-recipes.workspace = true
 fb-integrals-sys.workspace = true
 # The ERI step's Output, the EriManager: B's build and a J/K pass.
 fb-integrals.workspace = true
+# The localization step's and the DF-RHF Hessian's block driver.
+fb-localization.workspace = true
 # The localization step's launches: the populations, the sweep, L.
 fb-localization-sys.workspace = true
 # The mp2 step's pair phase, its sizing and the pair energies' sum, and the

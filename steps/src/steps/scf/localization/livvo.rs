@@ -60,8 +60,9 @@ use fb_localization_sys::FB_PM_MAX_OCCUPIED;
 use contracts::requires;
 
 use super::iao::Minimal;
-use super::options::LocalizationTable;
-use super::{Block, BlockSpans, LocalizationOutput, block_layout, localize_over};
+use fb_localization::{Block, BlockSpans, block_layout, localize_over};
+
+use super::LocalizationOutput;
 use crate::bus::Shared;
 use crate::steps::{GPU0, LEFT, OP_N, OP_T};
 
@@ -322,15 +323,15 @@ where
         *t = (0..v).map(|l| h_y[a + r * l].powi(2)).sum();
     }
 
-    let options = LocalizationTable {
-        exponent: Some(4),
-        ..block.options.clone()
+    let options = fb_localization::Options {
+        exponent: 4,
+        ..*block.options
     };
     let mut h_c = scratch.pinned(GPU0, spans.h_c);
     let orbitals = &mut out.orbitals;
     let info = localize_over(
         gpu,
-        shared,
+        &shared.basis,
         scratch,
         spans.block,
         &Block {

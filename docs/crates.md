@@ -71,7 +71,7 @@ new crate's rows go in the area of the crates beside it.
 | [`crates/core.md`](crates/core.md) | `fb_core_gpu`, `fb_core`, `fb_kernel_abi`, `fb_recipes`, `fb_device_check` |
 | [`crates/basis.md`](crates/basis.md) | `fb_basis`, `fb_io`, `fb_stamps`, `fb_tools_stamps` |
 | [`crates/integrals.md`](crates/integrals.md) | `fb_integrals_sys`, `fb_integrals_host`, `fb_integrals` |
-| [`crates/scf.md`](crates/scf.md) | `fb_orbital_opt`, `fb_scf`, `fb_localization_sys` |
+| [`crates/scf.md`](crates/scf.md) | `fb_orbital_opt`, `fb_scf`, `fb_localization_sys`, `fb_localization` |
 | [`crates/mp2.md`](crates/mp2.md) | `fb_mp2` |
 | [`crates/cc.md`](crates/cc.md) | `fb_cc` |
 | [`crates/mcscf.md`](crates/mcscf.md) | `fb_ci`, `fb_mcscf` |
