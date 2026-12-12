@@ -42,22 +42,10 @@
 //! 1e-10 puts (1 + 8 + 8 + 1) 1e-10 / (12 h) = 3e-8 into the difference,
 //! and its truncation, h⁴ E⁽⁵⁾ / 30, is under 1e-10 at this h.
 //!
-//! **With dynamic weights** (`docs/nevpt2_gradient.md`, "Dynamic
-//! weights"): #3310's `h2co_skew_ccpvdz_sa3_dw` (`fb-mcscf`'s
-//! `dw_qd_nevpt2/dw_qd_nevpt2.json`, the skew H₂CO SA3, CAS(4,3), cc-pVDZ /
-//! cc-pVDZ-JKFIT) from the reference's own config at β = 3 and β = 10,
-//! every QD state, SC and PC: the CASSCF's roots and each state's energy
-//! the reference's at 1e-7 hartree, d · ∇E_K against the reference's
-//! five-point value within max(1e-6, twice its error estimate) (each
-//! energy converged to about 1e-10 over h = 2.5e-4, its estimate at most
-//! 4.1e-7), the rigid sums, the Z-vector and the gate as above. Its number
-//! is a sum `fb-steps`' bodies form (`nevpt2_response`'s dynamic path and
-//! `casscf_gradient`'s sum), so the cases are chain runs here (#3629's
-//! decision 1). **The control**, at β = 10: each state again with q and u
-//! dropped (`fb_steps::DYNAMIC_CORRECTIONS_OFF`, which sets the layer's
-//! doc-hidden switch), the gate reported, not refused, since that
-//! Lagrangian is not stationary; each misses the reference past its bar,
-//! by construction: the fixed-weight formula at the converged weights.
+//! **With dynamic weights**, #3310's `h2co_skew_ccpvdz_sa3_dw` at β = 3
+//! and β = 10 and the control that drops q and u are `fb-mcscf`'s
+//! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! `h2co_skew_ccpvdz`, #3795).
 //!
 //! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
 //! doublet's one root and SA3 are `fb-mcscf`'s
@@ -79,14 +67,10 @@ use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{
-    CasscfGradientStep, CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, Nevpt2ResponseStep,
-    Nevpt2Step, run,
-};
+use fb_steps::{CasscfGradientStep, CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
 
 use common::fd;
 
@@ -463,195 +447,4 @@ fn frozen_core_states_are_the_differences() {
         println!("{FROZEN} frozen {contraction}: the guard moved {moved_by:.1e}");
     }
     println!("{FROZEN} frozen: worst |d| {:.2e} at {}", worst.0, worst.1);
-}
-
-/// #3310's dynamically weighted reference, `fb-mcscf`'s
-/// `dw_qd_nevpt2/dw_qd_nevpt2.json` (its data README's row), and its case
-/// at `beta`.
-fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/dw_qd_nevpt2/dw_qd_nevpt2.json");
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let case = (json["cases"].as_array().unwrap().iter())
-        .find(|c| c["beta"].as_f64() == Some(beta))
-        .cloned()
-        .expect("the reference's case at beta");
-    (json, case)
-}
-
-/// A differenced reference's atoms, bohr.
-fn reference_positions(json: &serde_json::Value) -> Vec<[f64; 3]> {
-    (json["atoms"].as_array().unwrap().iter())
-        .map(|a| {
-            let r = doubles(&a[1]);
-            [r[0], r[1], r[2]]
-        })
-        .collect()
-}
-
-/// A differenced reference's config for `case` (its SC config, which
-/// converges the CASSCF), at `contraction` and with `[gradient] root = k`, its
-/// geometry written under `dir`, `extra` after it; reading the CASSCF from
-/// `input` and writing into `output`.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
-fn reference_config(
-    (json, case): (&serde_json::Value, &serde_json::Value),
-    (contraction, k): (&str, usize),
-    dir: &Path,
-    (input, output): (Option<&Path>, &Path),
-) -> Config {
-    std::fs::create_dir_all(dir).unwrap();
-    let lines: Vec<String> = (json["atoms"].as_array().unwrap().iter())
-        .zip(reference_positions(json))
-        .map(|(a, r)| {
-            let r = r.map(|x| format!("{:.15}", x / BOHR_PER_ANGSTROM));
-            format!("{} {}", a[0].as_str().unwrap(), r.join(" "))
-        })
-        .collect();
-    let xyz = format!("{}\n\n{}\n", lines.len(), lines.join("\n"));
-    std::fs::write(dir.join("molecule.xyz"), xyz).unwrap();
-    let text = case["configs"]["sc"].as_str().unwrap().replace(
-        "contraction = \"sc\"",
-        &format!("contraction = \"{contraction}\""),
-    );
-    let mut config = Config::parse(&format!("{text}\n[gradient]\nroot = {k}\n"), dir).unwrap();
-    if input.is_some() {
-        config.options_mut::<CasscfStep>().load = true;
-    }
-    config.options_mut::<CasscfStep>().write = Some(true);
-    config.input = input.map(Path::to_path_buf);
-    config.output = Some(output.to_path_buf());
-    config
-}
-
-/// Every state of a differenced reference's `case`, `name` naming it, SC
-/// then PC, from the config (the module's "With dynamic weights"): the
-/// run ([`state_gradient`]), the CASSCF's roots and the state's energy against the reference's at [`ENERGY_BAR`], d · ∇E_K
-/// against the reference's within max([`GRADIENT_BAR`], twice its error
-/// estimate), and the rigid sums ([`rigid`]). The output of the first run,
-/// which converges the CASSCF.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds; the first state's
-// run converges it and every other loads it.
-fn states_reach_the_differences(
-    name: &str,
-    (json, case): (serde_json::Value, serde_json::Value),
-) -> PathBuf {
-    let direction = doubles(&json["direction"]);
-    let positions = reference_positions(&json);
-    let base = common::fresh_output(name);
-    let mut casscf: Option<PathBuf> = None;
-    let mut worst = (0.0_f64, String::new());
-    for contraction in ["sc", "pc"] {
-        let energies = doubles(&case[contraction]["energies"]);
-        for (k, want) in case[contraction]["gradient"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
-            let label = format!("{name} {contraction} state {k}");
-            let output = base.join(format!("{contraction}_{k}"));
-            let config = reference_config(
-                (&json, &case),
-                (contraction, k),
-                &base.join("geometry"),
-                (casscf.as_deref(), &output),
-            );
-            let (roots, energy, g) = state_gradient(&label, config);
-            if casscf.is_none() {
-                let want = doubles(&case["casscf_energies"]);
-                println!("{name}: the CASSCF's roots {roots:?} against {want:?}");
-                for (g, w) in roots.iter().zip(&want) {
-                    assert!(
-                        (g - w).abs() <= ENERGY_BAR,
-                        "{name}: a root at {g}, not {w}"
-                    );
-                }
-                casscf = Some(output);
-            }
-            let miss = (energy - energies[k]).abs();
-            println!(
-                "{label}: E {energy:.10} against {:.10}, |d| {miss:.1e}",
-                energies[k]
-            );
-            assert!(miss <= ENERGY_BAR, "{label}: E off by {miss:e}");
-            let got: f64 = g.iter().zip(&direction).map(|(a, b)| a * b).sum();
-            let bar = GRADIENT_BAR.max(2.0 * want["error_estimate"].as_f64().unwrap());
-            let reference = want["directional"].as_f64().unwrap();
-            directional(&label, (got, reference, bar), &mut worst);
-            rigid(&label, &positions, &g);
-        }
-    }
-    println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
-    casscf.expect("the first run's output")
-}
-
-/// Sets [`DYNAMIC_CORRECTIONS_OFF`] while it lives, and clears it when
-/// dropped, a panic's unwinding among them.
-struct CorrectionsOff;
-
-impl CorrectionsOff {
-    fn set() -> CorrectionsOff {
-        DYNAMIC_CORRECTIONS_OFF.store(true, Ordering::Relaxed);
-        CorrectionsOff
-    }
-}
-
-impl Drop for CorrectionsOff {
-    fn drop(&mut self) {
-        DYNAMIC_CORRECTIONS_OFF.store(false, Ordering::Relaxed);
-    }
-}
-
-/// #3310's skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn dynamically_weighted_states_at_beta_3_are_the_differences() {
-    states_reach_the_differences("qd_nevpt2_dw_gradient_3", dw_case(3.0));
-}
-
-/// At β = 10: every QD state, SC and PC; then the control, q and u
-/// dropped (`fb_steps::DYNAMIC_CORRECTIONS_OFF`, the layer's switch) over
-/// the CASSCF the first run converged, each state's d · ∇E_K missing the
-/// reference by more than its bar (the module's "With dynamic weights").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses() {
-    let casscf = states_reach_the_differences("qd_nevpt2_dw_gradient_10", dw_case(10.0));
-    let (json, case) = dw_case(10.0);
-    let direction = doubles(&json["direction"]);
-    let base = common::fresh_output("qd_nevpt2_dw_gradient_control");
-    let _off = CorrectionsOff::set();
-    for contraction in ["sc", "pc"] {
-        for (k, want) in case[contraction]["gradient"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
-            let label = format!("the control, β = 10 {contraction} state {k}");
-            let output = base.join(format!("{contraction}_{k}"));
-            let config = reference_config(
-                (&json, &case),
-                (contraction, k),
-                &base.join("geometry"),
-                (Some(&casscf), &output),
-            );
-            let ran = run(config, Backing::Real).expect("the control's run");
-            let gate = ran.plan.output(Nevpt2ResponseStep).asymmetry();
-            let g = ran.plan.output(CasscfGradientStep).total().to_vec();
-            println!("{label}: the gate's blocks {gate:?}, past 1e-8 unrefused");
-            let got: f64 = g.iter().zip(&direction).map(|(a, b)| a * b).sum();
-            let bar = GRADIENT_BAR.max(2.0 * want["error_estimate"].as_f64().unwrap());
-            let miss = (got - want["directional"].as_f64().unwrap()).abs();
-            println!("{label}: |d| {miss:.3e} against the bar {bar:.1e}");
-            assert!(
-                miss > bar,
-                "{label}: q and u dropped, it is within {miss:e}"
-            );
-        }
-    }
 }

@@ -40,6 +40,15 @@
 //! runs [`run`] and [`qd`] as they are: nothing in the equations changes,
 //! and every stage is over the system's α and β string sets, which
 //! `System::scf` takes apart from an ROHF row's N_α and N_β.
+//!
+//! **At dynamic weights** (#3795, a [`Reference::Casscf`] at `beta`), the
+//! QD state's third stage takes first, as `nevpt2_response`'s dynamic path
+//! sequences them, G and the roots' Z-vectors ([`roots_solve`]): each
+//! root's orbital gradient g_r at its own RDMs (`rdm12` at e_r, then
+//! `fock::build`), then `dynamic_response::Tenants::solve` on H̃ at G; and
+//! each state's Lagrangian is `qd_lagrangian_dynamic` over them, its mix
+//! ρ + q + u. [`qd_without_q_and_u`] is the steps' control: the same with
+//! `Tenants::without_q_and_u` set, q and u dropped.
 
 use std::ops::DerefMut;
 
@@ -52,6 +61,8 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
@@ -64,7 +75,7 @@ use fb_mcscf::nevpt2::{sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::solve;
-use fb_mcscf::zvector::{response_tolerance_for, rotating_pairs};
+use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
 use crate::common::water::{self, BATCH, Contraction, TOLERANCE};
@@ -111,27 +122,55 @@ pub fn run(ask: Ask) -> Gradient {
         ),
         "a one-root CASSCF"
     );
-    let plan = super::plan(ask, GradientS);
-    let answer = plan.output(GradientS).answer.clone();
+    let plan = super::plan(ask, GradientS::<false>);
+    let answer = plan.output(GradientS::<false>).answer.clone();
     answer.expect("the run's gradient")
 }
 
 /// `ask`'s QD-NEVPT2 gradients on gpu0 (the module's "A QD state"): its
 /// one variant's, of every state K of H_eff in ascending order, over a
-/// [`Reference::Casscf`] of two or more roots at fixed weights.
+/// [`Reference::Casscf`] of two or more roots at fixed weights, or at
+/// dynamic ones (the module's "At dynamic weights").
 ///
 /// # Panics
 /// If `ask` holds other than one variant, is not QD, or its reference is
-/// another, of one root, or dynamically weighted.
+/// another or of one root.
 pub fn qd(ask: Ask) -> Vec<Gradient> {
+    qd_states::<false>(ask)
+}
+
+/// [`qd`] at dynamic weights with q and u dropped
+/// (`Tenants::without_q_and_u`, the steps' control): the fixed-weight
+/// formula's mix at the converged weights, its gate reported, not refused.
+///
+/// # Panics
+/// As [`qd`]'s, and if `ask`'s reference is at fixed weights.
+pub fn qd_without_q_and_u(ask: Ask) -> Vec<Gradient> {
+    assert!(
+        matches!(&ask.reference, Reference::Casscf { beta: Some(_), .. }),
+        "a dynamically weighted state average"
+    );
+    qd_states::<true>(ask)
+}
+
+/// [`qd`]'s run, q and u dropped at `WITHOUT_Q_AND_U`.
+fn qd_states<const WITHOUT_Q_AND_U: bool>(ask: Ask) -> Vec<Gradient> {
     assert_eq!(ask.variants.len(), 1, "one variant a run");
     assert!(ask.qd, "a QD state's Lagrangian");
     assert!(
-        matches!(&ask.reference, Reference::Casscf { roots, beta: None, .. } if *roots > 1),
-        "a state average at fixed weights"
+        matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
+        "a state average"
     );
-    let plan = super::plan(ask, GradientS);
-    plan.output(GradientS).states.clone()
+    let plan = super::plan(ask, GradientS::<WITHOUT_Q_AND_U>);
+    plan.output(GradientS::<WITHOUT_Q_AND_U>).states.clone()
+}
+
+/// The reference's `dynamic_weights_beta` of a QD run, none otherwise.
+fn beta(s: &Shared) -> Option<f64> {
+    match &s.ask.reference {
+        Reference::Casscf { beta, .. } if s.ask.qd => *beta,
+        _ => None,
+    }
 }
 
 /// The functional's shape at the variant: every orbital an AO's, its
@@ -205,11 +244,12 @@ struct PointBufs {
 }
 
 /// What [`point`] hands the Lagrangian: h and B over every orbital on
-/// gpu0, the strings, g and H's diagonal over the packed pairs on the
-/// host, and H̃.
+/// gpu0, E_core and the active-space integrals, the strings, g and H's
+/// diagonal over the packed pairs on the host, and H̃.
 struct At<'p, 'a, 't> {
     h_mo: Part<'p, f64>,
     b_mo: Part<'p, f64>,
+    space: (f64, &'p ActiveSpaceInto<'p>),
     sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     gradient: Vec<f64>,
     diagonal: Vec<f64>,
@@ -247,6 +287,24 @@ struct Layouts {
     solve: solve::Spans,
     response: Response,
     lagrangian: nevpt2_lagrangian::Spans,
+    /// At dynamic weights, the roots' Z-vectors'.
+    dynamic: Option<dynamic_response::Spans>,
+}
+
+/// At dynamic weights, the roots' buffers on gpu0 (the module's "At
+/// dynamic weights"): a root's γ and Γ, `rdm12`'s scratch, `fock::build`'s
+/// matrices and scratch, G (`count` a root), the roots' z_o (`count` a
+/// root) and z_c (`roots · dim` a root).
+struct RootsBufs {
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    rdm: DeviceBuf<f64>,
+    /// F^I, F^A, F and g over the packed pairs.
+    matrices: [DeviceBuf<f64>; 4],
+    fock: DeviceBuf<f64>,
+    gradients: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
 }
 
 /// The step's buffers, its layouts and its answer.
@@ -273,13 +331,16 @@ pub(super) struct Out {
     /// answers.
     qd_end: Option<PinnedBuf<f64>>,
     states: Vec<Gradient>,
+    /// At dynamic weights, the roots' buffers.
+    roots: Option<RootsBufs>,
 }
 
-/// The gradient's step: the module's five stages.
+/// The gradient's step: the module's five stages, of a dynamically
+/// weighted QD run with q and u dropped at `WITHOUT_Q_AND_U`.
 #[derive(Clone, Copy)]
-pub(super) struct GradientS;
+pub(super) struct GradientS<const WITHOUT_Q_AND_U: bool>;
 
-impl Step<Run> for GradientS {
+impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
     const NAME: &'static str = "nevpt2_gradient";
     type Output = Out;
     type Reads = (EriS,);
@@ -353,6 +414,8 @@ impl Step<Run> for GradientS {
         );
         let v = s.ask.variants[0];
         let lagrangian = lagrangian_spans(s, v, (&mut device, &mut pinned))?;
+        let dynamic =
+            beta(s).map(|_| dynamic_response::Spans::new(&mut device, &mut pinned, count, roots));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let staging = [
@@ -403,10 +466,21 @@ impl Step<Run> for GradientS {
                 solve,
                 response,
                 lagrangian,
+                dynamic,
             }),
             answer: None,
             qd_end: Some(budget.pinned(0, if s.ask.qd { q * m * m } else { 1 })),
             states: Vec::new(),
+            roots: beta(s).map(|_| RootsBufs {
+                gamma: dev(a * a),
+                gamma2: dev(a4),
+                rdm: dev(rdm::scratch_len(a, dim)),
+                matrices: [m * m, m * m, m * m, count].map(dev),
+                fock: dev(fock::scratch_len(n, m, a)),
+                gradients: dev(count * roots),
+                z_o: dev(count * roots),
+                z_c: dev(roots * dim * roots),
+            }),
         })
     }
 
@@ -427,6 +501,7 @@ impl Step<Run> for GradientS {
             solve: solve_spans,
             response,
             lagrangian: lagrangian_spans,
+            dynamic,
         } = out.layouts.take().expect("laid out once");
         let mut t = tables.carve(lease, (&s.alpha, &s.beta));
         let ends = (&mut out.strings, &mut out.staging);
@@ -439,7 +514,11 @@ impl Step<Run> for GradientS {
         let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
         let vectors = part(&out.vectors, 0, roots * dim);
         let mut tenants = lagrangian_spans.carve(lease);
+        tenants.without_q_and_u = WITHOUT_Q_AND_U;
         if s.ask.qd {
+            let mut dynamic = (dynamic.map(|d| d.carve(lease)))
+                .zip(out.roots.as_mut())
+                .zip(beta(s));
             let walk_info = (&mut out.host_info, &mut out.info);
             let ends = (&mut out.staging, &mut out.slab[..]);
             let states = point(
@@ -459,6 +538,7 @@ impl Step<Run> for GradientS {
                         &mut tenants,
                         ((c, h, vectors), (&energies, &weights)),
                         (&mut out.adjoint, &mut out.qd_end, walk_info),
+                        dynamic.as_mut(),
                     )
                 },
             )?;
@@ -705,6 +785,7 @@ fn point<'a, T>(
         At {
             h_mo: part(&b.h_mo, 0, m * m),
             b_mo: part(&b.b_mo, 0, q * m * m),
+            space: (e_core, &into),
             sets: (&t.sets.0, &t.sets.1),
             gradient,
             diagonal,
@@ -841,17 +922,102 @@ where
     })
 }
 
+/// At dynamic weights, G and the roots' Z-vectors (the module's "At
+/// dynamic weights"), as `nevpt2_response`'s `Roots::solve` sequences
+/// them: root r's g_r at its own RDMs over `sets` from `vectors` (`rdm12`
+/// at e_r, then `fock::build` at the CASSCF's `c` and the AO core
+/// Hamiltonian `h` over the point's `space`, its energy through `end`),
+/// into `b`'s G, then `dynamic_response::Tenants::solve` on `relaxed` at G,
+/// H's diagonal over the pairs `diagonal`, to [`TOLERANCE`]; the roots' Θ
+/// and each solve's true residual.
+#[allow(
+    clippy::type_complexity,
+    reason = "the point's fields, as the calls take them"
+)]
+fn roots_solve(
+    s: &Shared,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    ((c, h), (sets, vectors), space): (
+        (Part<'_, f64>, Part<'_, f64>),
+        ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), Part<'_, f64>),
+        (f64, &ActiveSpaceInto<'_>),
+    ),
+    (relaxed, diagonal): (&mut RelaxedHessian<'_, '_>, &[f64]),
+    (tenants, b): (&mut dynamic_response::Tenants<'_>, &mut RootsBufs),
+    end: &mut Option<PinnedBuf<f64>>,
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let y = &s.ask.system;
+    let (n, nc, a, roots, dim) = (s.dims.n_ao, y.n_core, y.n_act, s.roots, s.dim());
+    let count = diagonal.len();
+    let [inactive, active, generalized, gradient] = &mut b.matrices;
+    let mut matrices = Matrices {
+        inactive: part_mut(inactive, 0, n * n),
+        active: part_mut(active, 0, n * n),
+        generalized: part_mut(generalized, 0, n * n),
+        gradient: part_mut(gradient, 0, count),
+    };
+    let len = b.rdm.len();
+    for r in 0..roots {
+        let one_hot: Vec<f64> = (0..roots).map(|t| f64::from(u8::from(t == r))).collect();
+        rdm::rdm12(
+            held.gpu(0),
+            sets,
+            CiLayout::Full,
+            &one_hot,
+            &part(&vectors, 0, roots * dim),
+            &mut part_mut(&mut b.gamma, 0, a * a),
+            &mut part_mut(&mut b.gamma2, 0, a.pow(4)),
+            &mut part_mut(&mut b.rdm, 0, len),
+        )?;
+        let host = end.take().expect("the host end is home");
+        let (_, host) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (h, c, n),
+            (nc, a),
+            space,
+            (part(&b.gamma, 0, a * a), part(&b.gamma2, 0, a.pow(4))),
+            (&mut b.fock, host),
+            &mut matrices,
+        )?;
+        *end = Some(host);
+        let into = &mut part_mut(&mut b.gradients, r * count, count);
+        (held.gpu(0).stream()).copy_device(into, &matrices.gradient)?;
+    }
+    let mut theta = vec![0.0; roots * roots * (roots - 1) / 2];
+    let solved = tenants.solve(
+        held,
+        relaxed,
+        (&part(&b.gradients, 0, count * roots), diagonal),
+        TOLERANCE,
+        (
+            &mut part_mut(&mut b.z_o, 0, count * roots),
+            &mut part_mut(&mut b.z_c, 0, roots * dim * roots),
+        ),
+        &mut theta,
+    )?;
+    Ok((theta, solved.iter().map(|r| r.residual).collect()))
+}
+
 /// Stage 3 of a QD run (the module's "A QD state"), at the point `at` over
 /// the roots `vectors` at `weights` with their CASSCF `energies`: the
 /// forward ([`forward`]), H_eff's eigenpairs, then each state's
 /// `qd_lagrangian` at its W, its sums h̄, Λ and X down through `end` from
 /// `adjoint`, and its mix, ζ's pair matrix (ζ_sr at `r + n s`, r < s) and Θ
 /// every pair r < s (0 at a pair of equal weights) as the pass takes them.
+/// With `dynamic`, the roots' tenants and buffers at β, G and the roots'
+/// Z-vectors first ([`roots_solve`]) and each state's
+/// `qd_lagrangian_dynamic` over them.
 #[allow(
     clippy::type_complexity,
     reason = "the sums' tenants, their host end and the walk's flags"
 )]
 #[allow(clippy::too_many_lines, reason = "the forward, then each state")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, the walk and the weights"
+)]
 fn qd_lagrangians(
     s: &Shared,
     v: Variant,
@@ -867,6 +1033,7 @@ fn qd_lagrangians(
         &mut Option<PinnedBuf<f64>>,
         (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
     ),
+    dynamic: Option<&mut ((dynamic_response::Tenants<'_>, &mut RootsBufs), f64)>,
 ) -> Result<Vec<Multipliers>> {
     let f = functional(s, v);
     let (m, q, dim, n) = (s.dims.n_ao, s.dims.n_aux, s.dim(), s.roots);
@@ -878,12 +1045,37 @@ fn qd_lagrangians(
     let At {
         h_mo,
         b_mo,
+        space,
         sets,
         diagonal,
         relaxed,
         ..
     } = at;
     let roots = part(&vectors, 0, n * dim);
+    let mut solved = None;
+    if let Some(((roots_tenants, b), beta)) = dynamic {
+        let point = ((c, h), (sets, roots), space);
+        let at = (&mut *relaxed, &diagonal[..]);
+        let (theta, residuals) = roots_solve(
+            s,
+            (manager, held),
+            point,
+            at,
+            (&mut *roots_tenants, &mut **b),
+            end,
+        )?;
+        println!("{contraction:?}: the roots' Z-vectors at {residuals:?}");
+        solved = Some((&**b, theta, DynamicWeights::new(*beta)?));
+    }
+    let dynamic = solved.as_ref().map(|(b, theta, weights)| Dynamic {
+        weights: (*weights, energies),
+        gradients: part(&b.gradients, 0, b.gradients.len()),
+        z: (
+            part(&b.z_o, 0, b.z_o.len()),
+            part(&b.z_c, 0, b.z_c.len()),
+            &theta[..],
+        ),
+    });
     let totals = tenants.qd_forward(
         held.gpu(0),
         (h_mo, b_mo),
@@ -904,39 +1096,70 @@ fn qd_lagrangians(
         let rotated = rotating.iter().filter(|&&r| r).count();
         let (mut theta, mut zeta) = (vec![0.0; rotated], vec![0.0; n * (n - 1) / 2]);
         let [h_bar, lambda, x] = &mut *adjoint;
-        let got = tenants.qd_lagrangian(
-            manager,
-            (&s.dims, &s.basis),
-            held,
-            (c, h, h_mo, b_mo),
-            (sets, roots),
-            (weights, energies, &w),
-            |gpu, built, bars, lambda, handoff, host, scratch| {
-                let flags = (&mut *host_info, &mut *info);
-                let (f, w) = (&f, &w[..]);
-                water::qd_walk_at(
-                    0.0,
-                    contraction,
-                    gpu,
-                    f,
-                    w,
-                    built,
-                    bars,
-                    lambda,
-                    handoff,
-                    host,
-                    scratch,
-                    flags,
-                )
-            },
-            (&mut *relaxed, &diagonal, TOLERANCE),
-            (
-                &mut part_mut(h_bar, 0, m * m),
-                &mut part_mut(lambda, 0, q * m * m),
-                &mut part_mut(x, 0, m * m),
-            ),
-            (&mut zc, &mut z_o, &mut z_c, &mut theta, &mut zeta),
-        )?;
+        // The walk, spelled at each call so that its closure takes the
+        // Lagrangian's higher-ranked signature.
+        macro_rules! walk {
+            () => {
+                |gpu, built, bars, lambda, handoff, host, scratch| {
+                    let flags = (&mut *host_info, &mut *info);
+                    let (f, w) = (&f, &w[..]);
+                    water::qd_walk_at(
+                        0.0,
+                        contraction,
+                        gpu,
+                        f,
+                        w,
+                        built,
+                        bars,
+                        lambda,
+                        handoff,
+                        host,
+                        scratch,
+                        flags,
+                    )
+                }
+            };
+        }
+        let sums = (
+            &mut part_mut(h_bar, 0, m * m),
+            &mut part_mut(lambda, 0, q * m * m),
+            &mut part_mut(x, 0, m * m),
+        );
+        let into = (
+            &mut zc[..],
+            &mut z_o[..],
+            &mut z_c[..],
+            &mut theta[..],
+            &mut zeta[..],
+        );
+        let solve = (&mut *relaxed, &diagonal[..], TOLERANCE);
+        let got = match &dynamic {
+            Some(d) => tenants.qd_lagrangian_dynamic(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (c, h, h_mo, b_mo),
+                (sets, roots),
+                (weights, energies, &w),
+                walk!(),
+                solve,
+                sums,
+                into,
+                d,
+            )?,
+            None => tenants.qd_lagrangian(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (c, h, h_mo, b_mo),
+                (sets, roots),
+                (weights, energies, &w),
+                walk!(),
+                solve,
+                sums,
+                into,
+            )?,
+        };
         let mut pairs = vec![0.0; n * n];
         let mut every = vec![0.0; n * (n - 1) / 2];
         let (mut at, mut taken) = (0, 0);
