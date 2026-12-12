@@ -75,7 +75,6 @@ const KEPT: &[(&str, u32)] = &[
     ("df_cubic_device", 3811),
     ("eri_device", 3638),
     ("eri_host", 3608),
-    ("mp2_hessian_device", 3634),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
@@ -126,6 +125,11 @@ const STAYS: &[(&str, &str)] = &[
     (
         "mp2_hessian_amplitudes_device",
         "the refactor's MP2 Hessian chain test (2026-12-08)",
+    ),
+    (
+        "mp2_hessian_device",
+        "its number is fb-steps' own body's (`steps/src/steps/mp2/hessian/`, its parts and \
+         sum); moving the body to its crate is the fix (#3825)",
     ),
     (
         "mp2_hessian_response_device",
