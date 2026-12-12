@@ -180,8 +180,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "open_localization_device",
-        "its number is fb-steps' own body's (`steps/src/steps/scf/localization/`); moving the \
-         body to its crate is the fix",
+        "measured too small to pay (~2.2 s); fixture cost: a new fb-localization generator for \
+         the two open shells' C and ε (it takes no fb-scf edge, so fb-scf's rows cannot serve) \
+         and a harness over the blocks, the IAOs and the LIVVOs (#3869)",
     ),
     (
         "ccsd_device",
