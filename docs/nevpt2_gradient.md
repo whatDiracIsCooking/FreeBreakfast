@@ -623,8 +623,8 @@ diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); its
 `Output` holds h_PQ's (Z, z), extra adjoint, ρ^PQ, ζ and Θ where a state's
 are, and beside them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P
 and basis-motion matrices. With `pieces = false` it adds d^CAS's and
-d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P, so
-`casscf_df_gradient` runs the QD state's one pass unchanged, over h_PQ +
+d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P
+(`fb_mcscf::nevpt2::nac::sum_pieces`), so `casscf_df_gradient` runs the QD state's one pass unchanged, over h_PQ +
 (E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
 it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
 at each piece's. `nevpt2_nac` sums each pass by `casscf_nac`'s host terms,
@@ -691,8 +691,9 @@ mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
 `weights` and the three mixes. Each miss against #3310's five-point
 value, the bar max(1e-6, twice its error estimate), 1e-6 on every row, at
 the sign s_P s_Q read off d^NEV + d^CAS;
-`steps/tests/device/qd_nevpt2_nac_device.rs`'s dynamic cases, one CUDA run
-on an RTX A6000:
+measured by `steps/tests/device/qd_nevpt2_nac_device.rs`'s dynamic cases
+through the step, one CUDA run on an RTX A6000, before #3859 moved them
+to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
 
 | #3310's case, β | Contraction | Pair | d · h_PQ against the reference | d · (d^NEV + d^CAS) |
 |---|---|---|---|---|

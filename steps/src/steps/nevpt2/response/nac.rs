@@ -17,7 +17,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
-use fb_mcscf::nevpt2::nac::pair;
+use fb_mcscf::nevpt2::nac::{pair, sum_pieces};
 use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
@@ -293,19 +293,11 @@ pub(super) fn solve<'a>(
     if k.pieces {
         return Ok(());
     }
-    // One pass: h_PQ's functional plus (E_Q − E_P) times d^CAS's and
-    // d^PT2's, their u in the mix.
-    let scale = pq.ediff;
-    for (o, ci) in k.z_o.iter().zip(&k.z_c) {
-        end = turn_read!(on.download(end, &part(o, 0, count))?)?;
-        (z_o.iter_mut().zip(&end[..count])).for_each(|(z, p)| *z += scale * p);
-        end = turn_read!(on.download(end, &part(ci, 0, rows))?)?;
-        (z_c.iter_mut().zip(&end[..rows])).for_each(|(z, p)| *z += scale * p);
-    }
-    for ((theta, pairs), u) in k.theta.iter().zip(&k.pairs).zip(&k.u) {
-        (qd.theta.iter_mut().zip(&theta[..])).for_each(|(t, p)| *t += scale * p);
-        (qd.pairs.iter_mut().zip(&pairs[..])).for_each(|(z, p)| *z += scale * p);
-        (qd.mix.iter_mut().zip(&u[..])).for_each(|(v, u)| *v += scale * u);
-    }
+    // One pass: h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's.
+    let device = |p: usize| (part(&k.z_o[p], 0, count), part(&k.z_c[p], 0, rows));
+    let host = |p: usize| (&k.theta[p][..], &k.pairs[p][..], &k.u[p][..]);
+    let pieces = [0, 1].map(|p| (device(p), host(p)));
+    let into = (&mut qd.theta[..], &mut qd.pairs[..], &mut qd.mix[..]);
+    sum_pieces(held.gpu(GPU0), pq.ediff, pieces, end, ((z_o, z_c), into))?;
     Ok(())
 }

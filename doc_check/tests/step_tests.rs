@@ -97,12 +97,6 @@ const STAYS: &[(&str, &str)] = &[
         "examples",
         "the end-to-end level: every example through the binary",
     ),
-    (
-        "qd_nevpt2_nac_device",
-        "its fixed-weight coupling is the H₈ ring's SC chain run, the rest fb-mcscf's \
-         nevpt2_coupling_device (#3754); its dynamically weighted and open-shell cases convert \
-         there once the harness's dynamic (#3795) and open-shell (#3796) arms land",
-    ),
     ("runs_device", "the guards of fb-steps' own run directories"),
     (
         "scf_limits_device",

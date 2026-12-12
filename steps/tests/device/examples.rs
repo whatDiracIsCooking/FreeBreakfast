@@ -1079,7 +1079,7 @@ fn qd_nevpt2_gradient_example() {
 /// and `nac.npy` its pieces' sum h_PQ / ΔE + d^CAS + d^PT2 within 1e-12 of
 /// the largest term (the total is formed as (h_PQ + ΔE (d^CAS + d^PT2)) / ΔE
 /// plus the CSF terms: a reassociation). The values are
-/// `qd_nevpt2_nac_device.rs`'s to check.
+/// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_nac_example() {
@@ -1194,7 +1194,7 @@ fn qd_nevpt2_dw_gradient_example() {
 /// to 0 at 1e-12, the three solves' residuals under `[casscf]
 /// response_tolerance`'s default 1e-10, and four pieces of water's three
 /// atoms; `nac.npy` water's atoms by axes. The values are
-/// `qd_nevpt2_nac_device.rs`'s to check.
+/// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_dw_nac_example() {
