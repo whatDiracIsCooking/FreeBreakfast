@@ -1346,6 +1346,63 @@ pub fn pieces(
     })
 }
 
+/// The QD-NEVPT2 coupling d_PQ on the host from `casscf_df_gradient`'s
+/// passes (`docs/nevpt2_gradient.md`, "The coupling"), `n_atom × 3` at
+/// `3 A + k`: each pass's terms by [`crate::nac::numerator`] over `sets`
+/// (the orbital basis, the aux basis and the molecule), each piece's CSF
+/// term by [`crate::nac::csf_term`] at its basis-motion matrix (d^CAS's,
+/// then d^PT2's, `n_ao²` each), and the total by [`crate::nac::combine`]
+/// at E_Q − E_P `ediff` and `options` (`mult_ediff`, `use_etfs`).
+///
+/// With one pass, the summed functional's h_PQ + (E_Q − E_P) (d^CAS +
+/// d^PT2), it is `numerator`. With three, h_PQ's, d^CAS's and d^PT2's
+/// (`[nac] pieces`), `pieces` gets h_PQ, d^CAS and d^PT2, the last two with
+/// their CSF terms, and `numerator` their sum as the one pass's. `csf` gets
+/// both CSF terms' sum and `total` the coupling. The integrals' rayon tasks
+/// run in the pool this is called in.
+#[debug_requires(
+    (passes.len() == 1 && pieces.is_empty()) || (passes.len() == 3 && pieces.len() == 3 * total.len()),
+    "one pass, or three with the three pieces"
+)]
+#[debug_requires(
+    eq!(numerator.len(), total.len()) && eq!(csf.len(), total.len())
+        && eq!(motion.0.len(), motion.1.len()),
+    "the numerator, the CSF terms and the total n_atom × 3, a matrix a piece"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each pass's four arrays, as casscf_df_gradient's output hands them"
+)]
+pub fn coupling(
+    sets: (&BasisSet, &BasisSet, &fb_basis::molecule::Molecule),
+    passes: &[(&[f64], &[f64], &[f64], &[f64])],
+    motion: (&[f64], &[f64]),
+    (ediff, options): (f64, (bool, bool)),
+    (total, numerator, csf, pieces): (&mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+) {
+    let len = total.len();
+    crate::nac::numerator(sets, passes[0], numerator);
+    crate::nac::csf_term(sets.0, motion.0, csf);
+    // d^PT2's CSF term in the total, until the combine.
+    crate::nac::csf_term(sets.0, motion.1, total);
+    if !pieces.is_empty() {
+        let (h, rest) = pieces.split_at_mut(len);
+        let (cas, pt2) = rest.split_at_mut(len);
+        h.copy_from_slice(numerator);
+        crate::nac::numerator(sets, passes[1], cas);
+        crate::nac::numerator(sets, passes[2], pt2);
+        for i in 0..len {
+            numerator[i] += ediff * (cas[i] + pt2[i]);
+            cas[i] += csf[i];
+            pt2[i] += total[i];
+        }
+    }
+    for (c, pt2) in csf.iter_mut().zip(&total[..]) {
+        *c += pt2;
+    }
+    crate::nac::combine(total, (numerator, csf), ediff, options);
+}
+
 #[cfg(test)]
 mod tests {
     use fb_core::error_handling::ErrorKind;
