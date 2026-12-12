@@ -112,9 +112,9 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// response phase share `[mp2] mem_per_gpu`, the phase cut from what the
 /// batch leaves; unset, the limit is the 2 GiB default, lowered where the
 /// device cap refuses the plan ([`run`]), raised to one atom's and the
-/// phase's least ([`ResponsePhase::least_bytes`]). Of the
+/// phase's least ([`ResponsePhase::least_bytes`](fb_mp2::ResponsePhase::least_bytes)). Of the
 /// batches that fit, s is the one whose phases take the fewest
-/// [`tasks`](ResponsePhase::tasks) over every batch, the wider on a tie:
+/// [`tasks`](fb_mp2::ResponsePhase::tasks) over every batch, the wider on a tie:
 /// a task recomputes every row of the zeroth-order amplitudes, which its
 /// pass's perturbations share, while the rest of the phase's work goes
 /// with the perturbations whatever the batch, so a batch too wide for
@@ -129,7 +129,7 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 ///    rotated stack from [`EriManager::lambda`] over Γ with its indices
 ///    exchanged against `C U^x_act`, and F̃^x's two blocks on the host,
 ///    each symmetrised as the phase requires;
-/// 3. the response phase ([`ResponsePhase::run_share`]) on every GPU, its
+/// 3. the response phase ([`ResponsePhase::run_share`](fb_mp2::ResponsePhase::run_share)) on every GPU, its
 ///    tasks dealt as `mp2_density`'s blocks are, P^(x) added in block
 ///    order;
 /// 4. for each coordinate, `m^x Γ` on gpu0 (two gemms over M¹'s rows on A
