@@ -99,8 +99,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "qd_nevpt2_nac_device",
-        "its number is fb-steps' own body's (`steps/src/steps/nevpt2/nac.rs` over \
-         `fb_mcscf::nac`'s terms since #3657); moving the body to its crate is the fix",
+        "its fixed-weight coupling is the H₈ ring's SC chain run, the rest fb-mcscf's \
+         nevpt2_coupling_device (#3754); its dynamically weighted and open-shell cases convert \
+         there once the harness's dynamic (#3795) and open-shell (#3796) arms land",
     ),
     ("runs_device", "the guards of fb-steps' own run directories"),
     (

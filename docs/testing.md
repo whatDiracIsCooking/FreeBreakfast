@@ -1809,18 +1809,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   factors streamed and in column blocks;
   `two_gpus_of_one_card_give_one_gpus_derivative_jk`, the placements whose
   runs are dealt to the GPUs, is its family's representative.
-- `fb-steps`' `h6_coupling_is_the_brute_force_sc_and_pc`
-  (`tests/device/qd_nevpt2_nac_device.rs`), the QD-NEVPT2 coupling of
-  H₆ 6-31G SA-2 from the config, SC and PC, against the carried brute
-  force (#3724).
-- `fb-steps`' `weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc`
-  (`tests/device/qd_nevpt2_nac_device.rs`), the same over skew H₂CO
+- `fb-mcscf`'s `h6_coupling_is_the_brute_force_sc_and_pc`
+  (`tests/device/nevpt2_coupling_device.rs`), the QD-NEVPT2 coupling of
+  H₆ 6-31G SA-2 from `scf.json`'s row, SC and PC, against the carried
+  brute force (#3724, #3754).
+- `fb-mcscf`'s `weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc`
+  (`tests/device/nevpt2_coupling_device.rs`), the same over skew H₂CO
   cc-pVDZ SA-3 at 0.4/0.4/0.2, every pair, against the carried
-  differences (#3724).
-- `fb-steps`' `the_options_total_is_the_tables_over_the_pieces`
-  (`tests/device/qd_nevpt2_nac_device.rs`), the ring's pair (0, 1) at
+  differences (#3724, #3754).
+- `fb-mcscf`'s `the_options_total_is_the_tables_over_the_pieces`
+  (`tests/device/nevpt2_coupling_device.rs`), the ring's pair (0, 1) at
   the three non-default `[nac] mult_ediff` and `use_etfs`;
-  `h8_ring_sc_coupling_is_the_brute_force_and_the_differences` is its
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its
   family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
