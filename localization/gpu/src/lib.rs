@@ -410,3 +410,43 @@ where
         sweeps,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::{FB_PM_MAX_OCCUPIED, blocks, check_blocks};
+
+    /// A closed shell's one block, an open shell's two, and no empty one.
+    #[test]
+    fn the_blocks_are_the_doubly_and_singly_occupied_runs() {
+        assert_eq!(blocks(5, 5).collect::<Vec<_>>(), [(0, 5)]);
+        assert_eq!(blocks(4, 6).collect::<Vec<_>>(), [(0, 4), (4, 6)]);
+        assert_eq!(blocks(0, 1).collect::<Vec<_>>(), [(0, 1)]);
+    }
+
+    /// No occupied orbital, and a block past the kernels' count or the
+    /// products' i32, are refused `Unsupported`, naming the block; water's
+    /// blocks are not.
+    #[test]
+    fn what_the_driver_cannot_localize_is_refused() {
+        check_blocks(24, 3, (5, 5)).unwrap();
+        let none = check_blocks(24, 3, (0, 0)).unwrap_err();
+        assert_eq!(none.kind, ErrorKind::Unsupported);
+        assert!(
+            none.message.contains("no occupied orbital"),
+            "{}",
+            none.message
+        );
+        let wide = FB_PM_MAX_OCCUPIED as usize + 1;
+        let past = check_blocks(2 * wide, 3, (wide, wide)).unwrap_err();
+        assert_eq!(past.kind, ErrorKind::Unsupported);
+        assert!(
+            past.message.contains(&format!("a block of {wide}")),
+            "{}",
+            past.message
+        );
+        let long = check_blocks(1 << 31, 1, (2, 2)).unwrap_err();
+        assert_eq!(long.kind, ErrorKind::Unsupported);
+    }
+}

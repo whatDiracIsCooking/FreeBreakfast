@@ -51,6 +51,10 @@ fb-integrals-host = { floor = 99.5 }
 fb-integrals-sys = { floor = 98.7 }
 fb-io = { floor = 98.6 }
 fb-kernel-abi = { floor = 99.3 }
+# First measured: 218/222 at 1f71ea6fd with its unit tests (the RTX 3080,
+# 2026-12-12), tier 4 narrowed to fb-localization and fb-steps, whose
+# localization and Hessian cases are its callers'.
+fb-localization = { floor = 98.1 }
 fb-localization-sys = { floor = 98.4 }
 fb-mcscf = { floor = 97.4 }
 fb-mp2 = { floor = 99.0 }
