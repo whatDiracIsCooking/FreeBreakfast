@@ -11,7 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
-use fb_mcscf::df_hessian::{HessianStacks, Targets, Which, matrices as matrices_of};
+use fb_mcscf::df_hessian::{self, HessianStacks, Targets, Which, combine, fold_run, mix_rdms};
 use fb_mcscf::exy::Connection;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::Pieces;
@@ -177,13 +177,8 @@ pub(super) fn compute(
         .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &from2)?)?;
     let (mut h_gamma, mut h_gamma2) = turn_read!(reads)?;
     if let (Some(rt), Some(v)) = (&mut rt, mix) {
-        dynamic::mix_rdms(
-            &mut rt.h_rdms,
-            held,
-            &sets_t,
-            v,
-            (&mut h_gamma, &mut h_gamma2),
-        )?;
+        let into = (&mut h_gamma[..], &mut h_gamma2[..]);
+        mix_rdms(&mut rt.h_rdms, held, &sets_t, v, into)?;
     }
     // M¹ and every coordinate's S^x: hessian_shell's store, or built
     // here past its host cap, where it holds M¹ alone.
@@ -231,7 +226,7 @@ pub(super) fn compute(
     let sets_m: Vec<_> = (sets_t.iter_mut())
         .map(|p| {
             (
-                matrices_of(&mut p.matrices, (m, count)),
+                df_hessian::matrices(&mut p.matrices, (m, count)),
                 &p.gamma,
                 &p.gamma2,
             )
@@ -279,7 +274,7 @@ pub(super) fn compute(
                 &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
             )?;
             if let Which::OneHot(s) = which {
-                dynamic::fold_run(targets.out(), *s, &(x0..x1), weights, folds);
+                fold_run(targets.out(), *s, &(x0..x1), weights, folds);
             }
         }
     }
@@ -287,13 +282,14 @@ pub(super) fn compute(
     // The field's columns and of one root its connection (`field`'s),
     // with dynamic weights each root's folded as its run ends.
     let mut field = t.field.carve(scratch);
-    let fold = |out: &mut HessianStacks<'_>, s, x: &_| dynamic::fold_run(out, s, x, weights, folds);
+    let fold = |out: &mut HessianStacks<'_>, s, x: &_| fold_run(out, s, x, weights, folds);
     let on = (&mut run, &mut sigma, sets, &runs[..]);
     let at = (basis, pool, crate::steps::hessian::ORIGIN, n_atom);
     field.stacks(at, held, &mut targets, on, &h_sx, (&c, n, m), fold)?;
     if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
-        dynamic::combine(out, shared, (r, casscf.energies()), g)?;
+        let at = (&shared.molecule, dynamic::weights(shared)?);
+        combine(&mut out.stacks(), at, (r, casscf.energies()), g);
     }
     let CasscfDfHessianOutput {
         terms,

@@ -499,7 +499,9 @@ state average's root, its tenants and its passes after the walk, is
 weights add to `casscf_hessian_response`'s terms, the mix's, is its `Mix`
 (#3790); where the derivative's runs write, its `Targets` over the
 step's `HessianStacks`, and the field's columns and connection, its `Field`
-(#3791).
+(#3791); the dynamic weights' fold of each root's run, their
+combination and the mix's RDMs, its `fold_run`, `combine` and
+`mix_rdms` (#3685).
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which `casscf_df_hessian` requests
