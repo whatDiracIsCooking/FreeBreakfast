@@ -35,6 +35,11 @@
 //! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
 //! them to `casscf_df_gradient`. Its tenants are [`lagrangian_spans`]' QD
 //! arm, `Spans::qd` over the QD walks' scratch.
+//!
+//! **An open shell** (`docs/nevpt2_gradient.md`, "Open shells"; #3796)
+//! runs [`run`] and [`qd`] as they are: nothing in the equations changes,
+//! and every stage is over the system's α and β string sets, which
+//! `System::scf` takes apart from an ROHF row's N_α and N_β.
 
 use std::ops::DerefMut;
 
@@ -517,6 +522,7 @@ impl Step<Run> for GradientS {
         )?;
         let mut answer = multipliers.report;
         answer.total = sum(s, &passed);
+        answer.roots = energies;
         out.answer = Some(answer);
         Ok(())
     }
