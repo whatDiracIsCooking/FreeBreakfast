@@ -1,27 +1,17 @@
 //! The QD-NEVPT2 derivative coupling on a card (tier 4,
 //! `docs/nevpt2_gradient.md`, "The coupling", "Steps"): `[nac] states =
-//! [P, Q]` beside `[nevpt2] quasi_degenerate` from the config, SC and PC
-//! at fixed weights, every pair P < Q of three of `fb-mcscf`'s carried
-//! cases (the data README's "`qd_nevpt2_nac/`"), each against the oracles
-//! it carries: `brute_force/`'s Richardson values of the whole coupling
-//! and of d^PT2 alone along its three directions (and, on the ring, over
-//! all 24 Cartesian components), and `coupling/`'s of h_PQ and of the
-//! zeroth-order coupling d^NEV + d^CAS along its three directions.
-//!
-//! - **`h8_ring_sto3g_sa3`**, the one case both oracles carry: every piece
-//!   of every pair, `pieces = false` against the pieces' total, SC's
-//!   `nac.json` read back. In the push gate.
-//! - **`h6_631g_sa2`** (`brute_force/` alone) and
-//!   **`h2co_skew_ccpvdz_sa3_weighted`** (`coupling/` alone, 0.4/0.4/0.2):
-//!   every pair's pieces, SC and PC. Slow: each returns at once under
-//!   `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
-//! - **The options** (the page's table, "The coupling"): the ring's pair
-//!   (0, 1), SC, at the three non-default (`mult_ediff`, `use_etfs`),
-//!   `pieces = true`: the total against the table over the same run's
-//!   pieces, ΔE = E_Q − E_P its H_eff gap and csf its CSF terms, at 1e-12,
-//!   the same arithmetic in another order; at (true, false) also ΔE times
-//!   `brute_force/`'s whole coupling within |ΔE| times its bar. This holds
-//!   the step's record, not a crate number. Slow.
+//! [P, Q]` beside `[nevpt2] quasi_degenerate` from the config, the chain
+//! run of each kind of coupling. At fixed weights it is
+//! **`h8_ring_sto3g_sa3`** (`fb-mcscf`'s carried case, the data README's
+//! "`qd_nevpt2_nac/`"), SC, every pair P < Q against both oracles it
+//! carries: `brute_force/`'s Richardson values of the whole coupling and
+//! of d^PT2 alone along its three directions and over all 24 Cartesian
+//! components, and `coupling/`'s of h_PQ and of the zeroth-order coupling
+//! d^NEV + d^CAS along its three directions; `pieces = false` against the
+//! pieces' total, and `nac.json` read back. Every other fixed-weight case,
+//! the ring's PC, H₆, the weighted skew H₂CO and the options, is
+//! `fb-mcscf`'s `nevpt2_coupling_device` over the same crate functions
+//! (#3754).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):
@@ -29,8 +19,7 @@
 //!   bar)**: the oracle is a difference of energies or overlaps each
 //!   converged to about 1e-10; its Richardson error is the reference's own
 //!   bar (the ring's widest, 7.2e-6, is `d_nev`'s on pair (1, 2), which
-//!   this test does not compare alone; `zeroth`'s, 5.2e-7 on SC, is; the
-//!   weighted H₂CO's PC `zeroth`, 3.9e-6, is the widest compared).
+//!   this test does not compare alone; `zeroth`'s, 5.2e-7 on SC, is).
 //! - **Up to the sign s_P s_Q** (the README's "The phase rule"): d_PQ and
 //!   h_PQ change sign with the CI phases as R carries them, and nothing
 //!   fixes this tree's against the reference's. The sign is read once a
@@ -107,8 +96,6 @@ use fb_steps::{CasscfStep, Config, Nevpt2NacStep, run};
 const BAR: f64 = 1e-6;
 /// `pieces = false` against the pieces' total.
 const SUM_BAR: f64 = 1e-8;
-/// An option's total against the table over the same run's pieces.
-const OPTIONS_BAR: f64 = 1e-12;
 /// The CASSCF roots against the reference's, hartree.
 const ENERGY_BAR: f64 = 1e-7;
 /// The case both oracles carry.
@@ -133,8 +120,7 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 }
 
 /// `case`'s fragment with `extra` after its `[nevpt2]` table, writing
-/// into `output`, and with `input` the CASSCF loaded from it; the active
-/// orbitals [`active`]'s.
+/// into `output`, and with `input` the CASSCF loaded from it.
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // CASSCF it reads is the reference's, which none holds.
 fn config(case: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
@@ -143,43 +129,25 @@ fn config(case: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> C
     let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
     config.options_mut::<CasscfStep>().load = input.is_some();
     config.options_mut::<CasscfStep>().write = Some(true);
-    config.options_mut::<CasscfStep>().active = active(case).to_vec();
     config.input = input.map(Path::to_path_buf);
     config.output = Some(output.to_path_buf());
     config
 }
 
-/// `case`'s active orbitals, empty for the fragment's frontier ones.
-/// `h6_631g_sa2`'s frontier orbitals reach a second SA-CASSCF, 5.4e-3
-/// hartree above the case's in root 0; `[2, 3, 5]` reach the case's, as
-/// `fb-mcscf`'s `nevpt2_qd_device` H₆ case names them.
-fn active(case: &str) -> &'static [usize] {
-    if case == "h6_631g_sa2" {
-        &[2, 3, 5]
-    } else {
-        &[]
-    }
-}
-
-/// The `[nevpt2]` contraction and `[nac]` table of pair (`p`, `q`), with
-/// `pieces` and `options`' (`mult_ediff`, `use_etfs`).
-fn nac(contraction: &str, (p, q): (u64, u64), pieces: bool, options: (bool, bool)) -> String {
-    let (mult_ediff, use_etfs) = options;
-    format!(
-        "contraction = \"{contraction}\"\n[nac]\nstates = [{p}, {q}]\npieces = {pieces}\n\
-         mult_ediff = {mult_ediff}\nuse_etfs = {use_etfs}\n"
-    )
+/// The `[nevpt2]` contraction and `[nac]` table of pair (`p`, `q`) at
+/// `pieces`.
+fn nac(contraction: &str, (p, q): (u64, u64), pieces: bool) -> String {
+    format!("contraction = \"{contraction}\"\n[nac]\nstates = [{p}, {q}]\npieces = {pieces}\n")
 }
 
 /// One coupling's run: its CASSCF roots, H_eff's eigenvalues, the total,
-/// the CSF terms, with `pieces` h_PQ, d^CAS and d^PT2, each solve's
+/// with `pieces` h_PQ, d^CAS and d^PT2, each solve's
 /// residual held to `[casscf] response_tolerance`.
 struct Coupling {
     roots: Vec<f64>,
     /// H_eff's eigenvalues.
     eigenvalues: Vec<f64>,
     total: Vec<f64>,
-    csf: Vec<f64>,
     pieces: Option<[Vec<f64>; 3]>,
 }
 
@@ -199,7 +167,6 @@ fn coupling(label: &str, config: Config) -> Coupling {
         roots,
         eigenvalues: out.spectrum().0.to_vec(),
         total: out.total().to_vec(),
-        csf: out.csf().to_vec(),
         pieces: out.pieces().map(|p| p.map(<[f64]>::to_vec)),
     }
 }
@@ -297,12 +264,12 @@ fn against_the_differences(
 }
 
 /// Every pair of `case` at `contraction`, `pieces = true`, against the
-/// oracles it carries; with `summed` `pieces = false` against that total,
-/// and of `round_trip` the first pair's `nac.json` loaded back. The first
-/// run's CASSCF roots are held to the reference's.
+/// oracles it carries; `pieces = false` against that total, and the first
+/// pair's `nac.json` loaded back. The first run's CASSCF roots are held to
+/// the reference's.
 // FULL CHAIN: the case's geometry has no committed run directory; the
 // first run converges the CASSCF and every other loads it.
-fn every_pair(case: &str, contraction: &str, (summed, round_trip): (bool, bool)) {
+fn every_pair(case: &str, contraction: &str) {
     let (brute, zeroth) = (reference(case, "brute_force"), reference(case, "coupling"));
     let some = zeroth
         .as_ref()
@@ -318,7 +285,7 @@ fn every_pair(case: &str, contraction: &str, (summed, round_trip): (bool, bool))
         let (p, q) = (pair[0].as_u64().unwrap(), pair[1].as_u64().unwrap());
         let label = format!("{case} {contraction} <{p}|d{q}>");
         let output = base.join(format!("{p}{q}"));
-        let text = nac(contraction, (p, q), true, (false, false));
+        let text = nac(contraction, (p, q), true);
         let got = coupling(&label, config(case, &text, (casscf.as_deref(), &output)));
         if casscf.is_none() {
             roots_are(case, &got.roots, &want_roots);
@@ -350,23 +317,21 @@ fn every_pair(case: &str, contraction: &str, (summed, round_trip): (bool, bool))
             within(term, sign * g, *w, *e);
         }
 
-        if summed {
-            // pieces = false: one pass over the summed functional.
-            let text = nac(contraction, (p, q), false, (false, false));
-            let output = base.join(format!("{p}{q}_summed"));
-            let summed = coupling(
-                &format!("{label} summed"),
-                config(case, &text, (casscf.as_deref(), &output)),
-            );
-            let largest = got.total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-            let off = (summed.total.iter().zip(&got.total))
-                .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-            println!("{label}: pieces = false off by {off:.2e} of {largest:.3e}");
-            assert!(off <= SUM_BAR, "{label}: pieces = false off by {off:e}");
-        }
+        // pieces = false: one pass over the summed functional.
+        let text = nac(contraction, (p, q), false);
+        let output = base.join(format!("{p}{q}_summed"));
+        let summed = coupling(
+            &format!("{label} summed"),
+            config(case, &text, (casscf.as_deref(), &output)),
+        );
+        let largest = got.total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let off =
+            (summed.total.iter().zip(&got.total)).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        println!("{label}: pieces = false off by {off:.2e} of {largest:.3e}");
+        assert!(off <= SUM_BAR, "{label}: pieces = false off by {off:e}");
 
-        if round_trip && at == 0 {
-            let text = nac(contraction, (p, q), true, (false, false));
+        if at == 0 {
+            let text = nac(contraction, (p, q), true);
             let output = base.join(format!("{p}{q}_load"));
             let mut again = config(case, &text, (Some(&base.join(format!("{p}{q}"))), &output));
             again.options_mut::<Nevpt2NacStep>().load = true;
@@ -385,99 +350,7 @@ fn every_pair(case: &str, contraction: &str, (summed, round_trip): (bool, bool))
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sc_coupling_is_the_brute_force_and_the_differences() {
-    every_pair(RING, "sc", (true, true));
-}
-
-/// PC: every pair against both oracles and `pieces = false` at 1e-8.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn h8_ring_pc_coupling_is_the_brute_force_and_the_differences() {
-    every_pair(RING, "pc", (true, false));
-}
-
-/// H₆ 6-31G SA-2, SC and PC: the whole coupling and d^PT2 against
-/// `brute_force/` along its three directions. Slow.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn h6_coupling_is_the_brute_force_sc_and_pc() {
-    if common::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    every_pair("h6_631g_sa2", "sc", (false, false));
-    every_pair("h6_631g_sa2", "pc", (false, false));
-}
-
-/// Skew H₂CO cc-pVDZ SA-3 at 0.4/0.4/0.2, SC and PC: every pair's h_PQ and
-/// d^NEV + d^CAS against `coupling/` along its three directions. Slow.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc() {
-    if common::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    every_pair("h2co_skew_ccpvdz_sa3_weighted", "sc", (false, false));
-    every_pair("h2co_skew_ccpvdz_sa3_weighted", "pc", (false, false));
-}
-
-/// The ring's pair (0, 1), SC, at each non-default (`mult_ediff`,
-/// `use_etfs`): the total against the page's table over the same run's
-/// pieces at 1e-12; at (true, false) also ΔE times `brute_force/`'s whole
-/// coupling, every Cartesian component, within |ΔE| times its bar. Slow.
-// FULL CHAIN: the ring has no committed run directory; the first run
-// converges the CASSCF and the others load it.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_options_total_is_the_tables_over_the_pieces() {
-    if common::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let brute = reference(RING, "brute_force").unwrap();
-    let full = &brute["full"]["sc"]["total"];
-    let base = common::fresh_output("qd_nevpt2_nac_options");
-    let mut casscf: Option<PathBuf> = None;
-    for options in [(false, true), (true, false), (true, true)] {
-        let label = format!("{RING} sc <0|d1> at (mult_ediff, use_etfs) = {options:?}");
-        let output = base.join(format!("{}{}", options.0, options.1));
-        let text = nac("sc", (0, 1), true, options);
-        let got = coupling(&label, config(RING, &text, (casscf.as_deref(), &output)));
-        casscf.get_or_insert(output);
-        let [h, cas, pt2] = got.pieces.clone().expect("pieces = true");
-        let ediff = got.eigenvalues[1] - got.eigenvalues[0];
-        let table = |c: usize| {
-            let csf = if options.1 { got.csf[c] } else { 0.0 };
-            if options.0 {
-                h[c] + ediff * (cas[c] + pt2[c] - csf)
-            } else {
-                h[c] / ediff + cas[c] + pt2[c] - csf
-            }
-        };
-        let off = (0..got.total.len()).fold(0.0_f64, |m, c| m.max((got.total[c] - table(c)).abs()));
-        println!("{label}: the table over the pieces off by {off:.1e}");
-        assert!(off <= OPTIONS_BAR, "{label}: the table off by {off:e}");
-
-        if options == (true, false) {
-            let want = |c: usize, key: &str| full[c][key][0].as_f64().unwrap();
-            let fit: f64 = (0..got.total.len())
-                .map(|c| got.total[c] * want(c, "richardson"))
-                .sum();
-            let sign = fit.signum();
-            for c in 0..got.total.len() {
-                let bar = ediff.abs() * BAR.max(2.0 * want(c, "error_bar"));
-                let (g, w) = (sign * got.total[c], ediff * want(c, "richardson"));
-                let miss = (g - w).abs();
-                println!(
-                    "{label} component {c}: {g:.10} against ΔE d {w:.10}, |d| {miss:.1e} (bar {bar:.1e})"
-                );
-                assert!(
-                    miss <= bar,
-                    "{label} component {c}: |d| = {miss:e} past {bar:e}"
-                );
-            }
-        }
-    }
+    every_pair(RING, "sc");
 }
 
 /// #3310's dynamically weighted reference, `fb-mcscf`'s
