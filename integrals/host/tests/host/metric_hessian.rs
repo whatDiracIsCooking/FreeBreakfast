@@ -27,7 +27,7 @@
 //! `metric_gradient`: the same primitives, summed in another order, so
 //! within 1e-12 of the largest entry.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -1,5 +1,5 @@
 """PySCF's overlap half derivative for fb-integrals-host's
-`tests/overlap_half_gradient.rs`.
+`tests/host/overlap_half_gradient.rs`.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 

@@ -19,7 +19,7 @@
 //! asserts at the same bar and finds far from zero. **The thread count**
 //! changes no bit.
 
-mod common;
+use crate::common;
 
 use common::{basis, data, random_symmetric, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;

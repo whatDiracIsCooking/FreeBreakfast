@@ -7,7 +7,7 @@
 //! ([`moment_gradient`]) at h = 1e-4 bohr along two seeded random unit
 //! directions v of all the atoms at once: `Σ_y H[x, y, c] v_y` against
 //! `(8 (G(+h v) − G(−h v)) − (G(+2h v) − G(−2h v))) / 12h`, the stencil
-//! `tests/one_electron_hessian.rs` takes. Its truncation is `h⁴ G⁽⁵⁾ /
+//! `tests/host/one_electron_hessian.rs` takes. Its truncation is `h⁴ G⁽⁵⁾ /
 //! 30`. A one-centre pair's term is a polynomial of degree at most the
 //! order in its centre, whose fifth derivative is zero; a two-centre
 //! pair's carries `exp(−μ R²)`, μ the pair's reduced exponent and R the
@@ -28,7 +28,7 @@
 //! u max |G|`.
 //!
 //! **Symmetric** under `(A k) ↔ (B l)` to 1e-13 of the largest element,
-//! `tests/one_electron_hessian.rs`' bar; by construction it is to the bit.
+//! `tests/host/one_electron_hessian.rs`' bar; by construction it is to the bit.
 //!
 //! **The translation identity**, exact at every order: moving every atom
 //! by t is moving the origin by −t, so `Σ_B H[(A k), (B l), c(e)] = e_l
@@ -36,7 +36,7 @@
 //! `e − 1_l` is zero, within 1e-12 of `max |H|`. **The thread count**
 //! changes no bit.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
@@ -48,7 +48,7 @@ use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::r_moment_hessian::moment_hessian;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 
-/// The origin, bohr: `tests/r_moment_gradient.rs`'s.
+/// The origin, bohr: `tests/host/r_moment_gradient.rs`'s.
 const ORIGIN: [f64; 3] = [0.7, -0.4, 0.25];
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

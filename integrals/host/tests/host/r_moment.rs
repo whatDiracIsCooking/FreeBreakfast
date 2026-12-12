@@ -9,9 +9,9 @@
 //! expansion of those about O in the lower orders and the overlap, within
 //! 1e-12 of their largest element (rounding of a sum of at most 8 terms);
 //! and the thread count changing no bit. Their nuclear derivative is
-//! `tests/r_moment_gradient.rs`'.
+//! `tests/host/r_moment_gradient.rs`'.
 
-mod common;
+use crate::common;
 
 use common::{BAR, basis, data, same_bits_on_one_and_eight_threads};
 use fb_core::primitives::{binomial, lower_index};

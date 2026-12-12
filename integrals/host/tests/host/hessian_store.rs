@@ -54,7 +54,7 @@
 //! from every pair, within `4 max |M|` times the dropped pairs' summed
 //! bound (the module's "V's kept pairs"), an estimate.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::ops::Range;

@@ -1,4 +1,4 @@
-"""PySCF's plane-wave integrals for fb-integrals-host's `tests/plane_wave.rs`.
+"""PySCF's plane-wave integrals for fb-integrals-host's `tests/host/plane_wave.rs`.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 

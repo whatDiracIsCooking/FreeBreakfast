@@ -1,5 +1,5 @@
 """PySCF's spherical four-index ERI, `int2e_sph`, or its combination `G`,
-as rows of the packed lower triangle, for `tests/conventional.rs`: the
+as rows of the packed lower triangle, for `tests/device/conventional.rs`: the
 references `conventional_eri_class` and `conventional_eri_pass` are held
 to (docs/conventional_eri.md, "The packing", "The tensors", "The
 layout").

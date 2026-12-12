@@ -7,7 +7,7 @@ them. A file named in a section below lies in that section's directory.
 
 ## The overlap's reference data (`s_overlap/`)
 
-PySCF's spherical AO overlap S for the three fixtures `tests/overlap.rs`
+PySCF's spherical AO overlap S for the three fixtures `tests/host/overlap.rs`
 compares against, so the tests need no PySCF. Copied from
 `cpp-final:experimental/rust/s_overlap/data` (byte for byte, but for `reference.py`'s
 paths).
@@ -57,7 +57,7 @@ uv run --group tools python \
 ## The kinetic energy's reference data (`t_kinetic/`)
 
 PySCF's spherical AO kinetic-energy matrix T for the three fixtures
-`tests/kinetic.rs` compares against, so the tests need no PySCF.
+`tests/host/kinetic.rs` compares against, so the tests need no PySCF.
 
 | File | What |
 |---|---|
@@ -98,7 +98,7 @@ uv run --group tools python \
 ## The nuclear attraction's reference data (`v_potential_en/`)
 
 PySCF's spherical AO nuclear-attraction matrix V (`int1e_nuc`, point
-nuclei) for the three fixtures `tests/potential_en.rs` compares against, so
+nuclei) for the three fixtures `tests/host/potential_en.rs` compares against, so
 the tests need no PySCF.
 
 | File | What |
@@ -138,7 +138,7 @@ uv run --group tools python \
 ## The metric's reference data (`df_metric/`)
 
 PySCF's spherical Coulomb metric (P|Q), `int2c2e`, for the two fixtures
-`tests/metric.rs` compares against, so the tests need no PySCF.
+`tests/host/metric.rs` compares against, so the tests need no PySCF.
 
 | File | What |
 |---|---|
@@ -189,7 +189,7 @@ PySCF's spherical moment integrals at orders 1 to 3 about a non-zero origin,
 `int1e_r`, `int1e_rr` and `int1e_rrr` under `set_common_orig`, and the
 dipole's nuclear derivative about the same origin contracted with the matrix
 `1 / (m + n + 1)`, from `int1e_irp`, for the three fixtures
-`tests/r_moment.rs` (the moments) and `tests/r_moment_gradient.rs` (the
+`tests/host/r_moment.rs` (the moments) and `tests/host/r_moment_gradient.rs` (the
 derivative, at order 1) compare against, so the tests need no PySCF.
 
 | File | What |
@@ -218,7 +218,7 @@ OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/znh2.xy
 
 PySCF's `G[a][A, k] = Σ_{m on A} Σ_n a_mn ⟨∂m/∂A_k | n⟩`, libcint's
 `−int1e_ipovlp` contracted over the bra's AOs as PySCF's `_nac_csf` does,
-for `tests/overlap_half_gradient.rs`, so the test needs no PySCF.
+for `tests/host/overlap_half_gradient.rs`, so the test needs no PySCF.
 
 | File | What |
 |---|---|
@@ -245,7 +245,7 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py \
 
 PySCF's `<m| cos(s·r) |n>` and `<m| sin(s·r) |n>` from `ft_aopair`, the
 integral of `m n exp(−i G·r)` at `G = s` (so the sin part is minus its
-imaginary part), for `tests/plane_wave.rs`, so the test needs no PySCF.
+imaginary part), for `tests/host/plane_wave.rs`, so the test needs no PySCF.
 
 | File | What |
 |---|---|
@@ -279,12 +279,12 @@ and the revision; never edit one by hand.
 
 | File | Read by |
 |---|---|
-| `gradients_fd.json` | `tests/gradients.rs`: S, T, V and the metric's gradients |
-| `one_electron_hessian_fd.json` | `tests/one_electron_hessian.rs`: S, T and V's Hessians |
-| `metric_hessian_fd.json` | `tests/metric_hessian.rs`: the metric's Hessian |
-| `r_moment_gradient_fd.json` | `tests/r_moment_gradient.rs`: the moments' gradient at orders 2 and 3, the difference of the contracted moments |
-| `df_metric_cubic_fd.json` | `tests/df_metric_cubic.rs`: the metric's third derivative, the difference of its Hessian |
-| `r_moment_hessian_fd.json` | `tests/r_moment_hessian.rs`: the moments' Hessian at orders 1 to 3, the difference of their gradient |
+| `gradients_fd.json` | `tests/host/gradients.rs`: S, T, V and the metric's gradients |
+| `one_electron_hessian_fd.json` | `tests/host/one_electron_hessian.rs`: S, T and V's Hessians |
+| `metric_hessian_fd.json` | `tests/host/metric_hessian.rs`: the metric's Hessian |
+| `r_moment_gradient_fd.json` | `tests/host/r_moment_gradient.rs`: the moments' gradient at orders 2 and 3, the difference of the contracted moments |
+| `df_metric_cubic_fd.json` | `tests/host/df_metric_cubic.rs`: the metric's third derivative, the difference of its Hessian |
+| `r_moment_hessian_fd.json` | `tests/host/r_moment_hessian.rs`: the moments' Hessian at orders 1 to 3, the difference of their gradient |
 
 ### A new reference
 
@@ -304,5 +304,5 @@ tests read these files here; never the reverse.
 
 | File | Read by | Written by |
 |---|---|---|
-| `gradient.json` | `tests/gradient.rs` (the one-electron terms); fb-integrals' `tests/gradient_device.rs` (Coulomb and exchange); fb-steps' `tests/device/gradient_device.rs` (the total): PySCF's `df.grad.rhf` total and terms of its `df_rhf` cases | `tools/emit/gradient_reference.py`: `UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/emit/gradient_reference.py`, moved here from `steps/tests/data/` unedited (#3647) |
-| `orbitals.json`, `<stem>_{c,epsilon}.npy`, `<stem>.xyz` | The same tests of this crate and fb-integrals: the tree's own converged DF-RHF C and ε, one row of the generator's `CASES` a case (a later case adds a row), each `gradient.json`'s `df_rhf` case of the same name, at its run directory's geometry (the `.xyz`, a copy); held by `tests/gradient.rs`'s guard `Cᵀ S C = 1` and fb-integrals' `tests/gradient_device.rs`'s staleness guard F C = S C ε in the tree's integrals | `orbitals_reference.py`: `OMP_NUM_THREADS=6 uv run --frozen --group tools python integrals/host/tests/data/orbitals_reference.py [--case NAME ...]`; it takes fb-steps' run directory `steps/tests/data/runs/<name>/`'s `orbitals.npy` and `orbital_energies.npy` as they are (1e-12 Eh, a commutator of 1e-10, guarded by fb-steps' `runs_device`), asserting C^T S C = 1 in the tree's overlap and PySCF's DF Fock matrix over the same fit satisfies F C = S C ε within 1e-8 before writing; `orbitals.json` records each case's source, run record, provenance and the checks' values |
+| `gradient.json` | `tests/host/gradient.rs` (the one-electron terms); fb-integrals' `tests/device/gradient_device.rs` (Coulomb and exchange); fb-steps' `tests/device/gradient_device.rs` (the total): PySCF's `df.grad.rhf` total and terms of its `df_rhf` cases | `tools/emit/gradient_reference.py`: `UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/emit/gradient_reference.py`, moved here from `steps/tests/data/` unedited (#3647) |
+| `orbitals.json`, `<stem>_{c,epsilon}.npy`, `<stem>.xyz` | The same tests of this crate and fb-integrals: the tree's own converged DF-RHF C and ε, one row of the generator's `CASES` a case (a later case adds a row), each `gradient.json`'s `df_rhf` case of the same name, at its run directory's geometry (the `.xyz`, a copy); held by `tests/host/gradient.rs`'s guard `Cᵀ S C = 1` and fb-integrals' `tests/device/gradient_device.rs`'s staleness guard F C = S C ε in the tree's integrals | `orbitals_reference.py`: `OMP_NUM_THREADS=6 uv run --frozen --group tools python integrals/host/tests/data/orbitals_reference.py [--case NAME ...]`; it takes fb-steps' run directory `steps/tests/data/runs/<name>/`'s `orbitals.npy` and `orbital_energies.npy` as they are (1e-12 Eh, a commutator of 1e-10, guarded by fb-steps' `runs_device`), asserting C^T S C = 1 in the tree's overlap and PySCF's DF Fock matrix over the same fit satisfies F C = S C ε within 1e-8 before writing; `orbitals.json` records each case's source, run record, provenance and the checks' values |

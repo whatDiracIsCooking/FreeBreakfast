@@ -6,7 +6,7 @@
 //! shells. The packed lower triangle is compared with the reference's, at
 //! the bar, `1e-12 max |M_ref|`.
 
-mod common;
+use crate::common;
 
 use common::{aux_basis, compare, data, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::df_metric::{metric, metric_via_cartesian};

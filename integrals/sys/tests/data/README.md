@@ -4,7 +4,7 @@
 
 One class, (p d | d), of the fully spherical packed (μν|P) of water
 (`examples/water.xyz`) in cc-pVDZ against cc-pVDZ-JKFIT, with the
-inputs it was computed from, for `tests/three_center_spherical.rs`: the
+inputs it was computed from, for `tests/device/three_center_spherical.rs`: the
 output of the prototype `experimental/rust/df_batched/single_gpu_spherical`'s own
 `ssperi3` library (`fbx_ssperi3_packed_class`), the same kernel text as
 `fb_three_center_spherical_class` launches, on the same input bits.
@@ -41,7 +41,7 @@ change to the kernels (a `deps/FelizJueves` bump) wants it written again.
 
 PySCF's spherical four-index ERI, `int2e_sph`, and its combination
 `G = A − ½ X`, `X[(mn), (ls)] = ½ ((ml|ns) + (ms|nl))`, as rows of the
-packed lower triangle, for `tests/conventional.rs`, which holds
+packed lower triangle, for `tests/device/conventional.rs`, which holds
 `conventional_eri_class`'s row batches and `conventional_eri_pass`'s `G`
 to them at 1e-10 of the largest element. Row `r` of the triangle is its `r + 1` elements
 `A[r, 0..=r]`, `A[pidx(m, n), pidx(l, s)] = (mn|ls)`,

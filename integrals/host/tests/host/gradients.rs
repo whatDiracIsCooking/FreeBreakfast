@@ -21,7 +21,7 @@
 //! roundoff, and a change to the integral that moves it further is a
 //! change the reference has not seen.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

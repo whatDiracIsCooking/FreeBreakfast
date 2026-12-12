@@ -1,5 +1,5 @@
 """PySCF's spherical AO moment integrals at orders 1 to 3 and the dipole's
-nuclear derivative, for fb-integrals-host's `tests/r_moment.rs`.
+nuclear derivative, for fb-integrals-host's `tests/host/r_moment.rs`.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
@@ -44,7 +44,7 @@ from pyscf import gto
 
 HERE = Path(__file__).resolve().parent
 # The origin, bohr: off every axis and off every atom, so each binomial term
-# of the moment enters. `tests/r_moment.rs`'s ORIGIN.
+# of the moment enters. `tests/host/r_moment.rs`'s ORIGIN.
 ORIGIN = (0.7, -0.4, 0.25)
 INTORS = {1: "int1e_r", 2: "int1e_rr", 3: "int1e_rrr"}
 STEP = 1e-4
