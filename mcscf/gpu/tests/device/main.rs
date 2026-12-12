@@ -9,6 +9,7 @@ mod nevpt2_reference;
 mod adjoint_xy_device;
 mod canonical_device;
 mod casci_device;
+mod casscf_hessian_roots_device;
 mod derivative_device;
 mod dw_solve_device;
 mod dynamic_response_device;

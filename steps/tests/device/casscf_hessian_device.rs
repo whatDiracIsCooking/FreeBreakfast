@@ -35,43 +35,19 @@
 //!   Its round trip: a second run loads the CASSCF and the three steps
 //!   from the first's files, and the loaded response's and Hessian's
 //!   `Output`s are the writer's bitwise.
-//! - **A state average's root**, at (0.7, 0.3) and (0.5, 0.3, 0.2),
-//!   `[hessian] root` beside `[casscf]` through `plan`, which plans
-//!   `casscf_response`: `casscf_df_hessian`'s E_xy at the Lagrangian,
-//!   z's part folded into the explicit pass, with the host's terms at its
-//!   D, W and W_PQ, against the fixture's `exy + exy_z` within 1e-7
-//!   hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar); F^\[x\] at the
-//!   root's one-hot weights, the right-hand sides at the average's
-//!   (`rhs_orb`, `rhs_ci`, `rhs_theta`) and at the root's one-hot weights
-//!   (`root_rhs_*`) against the fixture's within 1e-9 of each array's
-//!   largest (`derivative`'s bar, no solve in them), the MO-basis arrays
-//!   turned into the run's canonical orbitals, which are the fixture's up
-//!   to a turn within each of the core, active and virtual blocks, and the
-//!   CI ones by each root's sign against the fixture's. The same plan
-//!   ends at `casscf_hessian_response`: λ^x, Θ among it, in the same
-//!   gauge against the fixture's `lambda_*` within 1e-7 of each block's
-//!   largest, and the root's three response terms against `lxl_lambda`,
-//!   `root_hessian_lambda` and `third` within 1e-7 hartree/bohr²
-//!   (`df_sacasscf_hessian_gpu.cpp`'s bars), and every CP column's
-//!   unreduced residual under `[casscf] response_tolerance`. Then
-//!   `casscf_hessian`: the total against the fixture's
-//!   `hessian` and each written part (`exy` against `exy + exy_z`,
-//!   `lxlambda_lambda`, `root_hessian`, `third`) against its array within
-//!   1e-7 hartree/bohr², the asymmetry under 1e-8, the sum rule under 1e-7
-//!   and z's true residual under the response tolerance. One root of each
-//!   average is the fast tier's, the rest slow.
-//! - **A pair of equal weights** (`docs/casscf_hessian.md`, "Root
-//!   rotations"): at (0.5, 0.5) and three equal weights every check above,
-//!   Θ empty, and the eliminated pairs' term, the written part
-//!   `rotation`, against the fixture's `rot` within 1e-7 hartree/bohr²,
-//!   zero at distinct weights; at three equal weights the total less that
-//!   term misses `relaxed_fd` by more than 1e-2, the control (0.48 in the
-//!   prototype). (0.4, 0.4, 0.2), whose case carries only the totals: the
-//!   total against `hessian` within 1e-7 and against `relaxed_fd` within
-//!   1e-6, the asymmetry, the sum rule and every CP column's unreduced
-//!   residual under the response tolerance. One root of each is the fast
-//!   tier's, the rest slow. The dipole derivative at these weights is the
-//!   next item's.
+//! - **A partly equal average's root**, (0.4, 0.4, 0.2), `[hessian] root`
+//!   beside `[casscf]` through `plan`, which plans `casscf_response`: its
+//!   case carries the totals alone, no z, so it is a chain run here: the
+//!   total against `hessian` within 1e-7 hartree/bohr² and against
+//!   `relaxed_fd` within 1e-6, the asymmetry under 1e-8, the sum rule under
+//!   1e-7, every CP column's unreduced residual under the response
+//!   tolerance, the field block the sum of its five terms and the dipole
+//!   derivative against `casscf_dipole_derivative.json`'s
+//!   `h2o_631g_sa3_mixed`. Root 0 is the fast tier's, roots 1 and 2 slow.
+//!   The averages whose cases carry z, (0.7, 0.3), (0.5, 0.3, 0.2), (0.5,
+//!   0.5) and three equal, are `fb-mcscf`'s `casscf_hessian_roots_device`,
+//!   composed from the three steps' crate functions at the fixture's
+//!   orbitals, roots and z.
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
 //!   "The dipole derivative"), on the stretched water's run above: the
 //!   field's F^\[F\] against h^F γ at the run's orbitals and
@@ -92,29 +68,6 @@
 //!   bar: the dipole derivative's error and the modes' turn by the
 //!   Hessian's 1e-7), and a loaded step's, formed again from the
 //!   `dipole_derivative` it read, bitwise the writer's.
-//! - **The dipole derivative of a state average's root at any fixed
-//!   weights**, on the state averages' runs above: every stack and Λ
-//!   carries the field's three columns last, the coordinates' ahead of
-//!   them checked as above, λ^F's unreduced residuals under the response
-//!   tolerance with the rest; at (0.5, 0.3, 0.2) every root's relaxed
-//!   dipole Σ_A Z_A R_Ac − Σ D r_c at `casscf_df_hessian`'s D against
-//!   `casscf_dipole_relaxed.json`'s `h2o_631g_sa3_unequal` within twice
-//!   its error estimate plus 1e-7 e, which shows E_xF takes the
-//!   Lagrangian's relaxed D, and the dipole derivative against
-//!   `casscf_dipole_derivative.json`'s within twice each element's
-//!   estimate plus 1e-7 e, its sum over the atoms per axis under 1e-7 e,
-//!   the field block the sum of its five terms by name (`rotation` zero
-//!   at distinct weights), and an intensity a frequency. Root 2 is the
-//!   fast tier's, roots 0 and 1 slow. At a pair of equal weights
-//!   (`docs/casscf_hessian.md`, "Root rotations") the field block's
-//!   `rotation` is the eliminated pairs' 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s):
-//!   (0.4, 0.4, 0.2)'s every root against `h2o_631g_sa3_mixed` and three
-//!   equal weights' against `h2o_631g_sa3` within the same bars, the
-//!   latter's dipole derivative less that term missing the reference by
-//!   more than ten bars, 1e-6 e, the control (3.0 e for roots 1 and 2 in
-//!   the prototype); (0.4, 0.4, 0.2)'s root 0 and three equal's root 1 the
-//!   fast tier's, the rest slow. H₂CO SA-2's both roots, slow, against
-//!   `h2co_ccpvdz_sa2`, an equal pair.
 //! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
 //!   state-specific and both roots of SA-2 (an equal pair), against the
 //!   committed difference of PySCF's gradient within twice its recorded
@@ -932,20 +885,6 @@ fn field_matches_its_definitions(
     println!("the two slots differ by {worst:.2e} at most");
 }
 
-/// A state average's root's E_xy with its z part against the fixture's
-/// `exy + exy_z`, hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar).
-const SA_EXY_BAR: f64 = 1e-7;
-/// The right-hand sides and F^\[x\] against the fixture's, of each array's
-/// largest element (`derivative`'s bar: no solve of this tree's in them).
-const RHS_BAR: f64 = 1e-9;
-
-/// λ^x against the fixture's, of each block's largest element (the
-/// fixture's own solve tolerance, `df_sacasscf_hessian_gpu.cpp`'s bar).
-const LAMBDA_BAR: f64 = 1e-7;
-/// A state average's root's response terms against the fixture's,
-/// hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bars).
-const TERMS_BAR: f64 = 1e-7;
-
 /// The fixture's case `name`.
 fn sa_case(name: &str) -> serde_json::Value {
     let text = std::fs::read_to_string(mcscf_data("casscf_hessian.json")).unwrap();
@@ -1025,385 +964,6 @@ fn sa_config(case: &serde_json::Value, root: usize) -> Config {
     config
 }
 
-/// `case`'s root `root` through `plan` with `[hessian]`, every step: its
-/// E_xy with its z part against `exy + exy_z`, its right-hand sides at the
-/// average's and the root's one-hot weights and F^\[x\], λ^x and the
-/// response terms against the fixture's, and the total, its parts, its
-/// asymmetry and its sum rule.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
-fn sa_root_matches_the_fixture(name: &str, root: usize) {
-    let _card = common::hold_the_card();
-    let case = sa_case(name);
-    let run = fb_steps::run(sa_config(&case, root), Backing::Real).expect("the run");
-    let plan = &run.plan;
-    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
-    assert!(names.contains(&"casscf_response"), "planned: {names:?}");
-    let shared = plan.bus().shared();
-    let out = plan.output(CasscfDfHessianStep);
-    let n3 = 3 * shared.dims.n_atom;
-    let weights: Vec<f64> = (case["weights"].as_array().unwrap().iter())
-        .map(|w| w.as_f64().unwrap())
-        .collect();
-    let nr = weights.len();
-    let mut one_hot = vec![0.0; nr];
-    one_hot[root] = 1.0;
-    assert_eq!(out.one_hot(), one_hot, "the root's one-hot weights");
-    let arrays = &case["roots"][root]["arrays"];
-
-    // E_xy at the Lagrangian: the seven device pieces and the host's.
-    let aux = shared.aux.as_ref().unwrap();
-    let charges = point_charges(&shared.molecule);
-    let (d, w) = (out.d(), out.energy_weighted());
-    let host = [
-        kinetic_hessian(&shared.basis, d),
-        potential_en_hessian(&shared.basis, &charges, d),
-        overlap_hessian(&shared.basis, w)
-            .iter()
-            .map(|v| -v)
-            .collect(),
-        metric_hessian(aux, out.w()),
-        nuclear_repulsion_hessian(&shared.molecule),
-    ];
-    let pieces: Vec<&[f64]> = out.terms().map(|(_, t)| t).collect();
-    let exy: Vec<f64> = (0..n3 * n3)
-        .map(|at| {
-            pieces.iter().map(|t| t[at]).sum::<f64>() + host.iter().map(|h| h[at]).sum::<f64>()
-        })
-        .collect();
-    let (f_exy, f_z) = (fixture_array(arrays, "exy"), fixture_array(arrays, "exy_z"));
-    // The fixture's (x, y) at x + n3 y; ours at x n3 + y.
-    let want: Vec<f64> = (0..n3 * n3)
-        .map(|at| {
-            let from = at / n3 + n3 * (at % n3);
-            f_exy[from] + f_z[from]
-        })
-        .collect();
-    let off = gap(&exy, &want);
-    println!(
-        "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} hartree/bohr² \
-         (bar {SA_EXY_BAR:.0e})",
-        largest(&want)
-    );
-
-    // The stacks, as `fb-mcscf`'s derivative test compares them, in the
-    // run's MO gauge: its canonical orbitals are the fixture's up to a turn
-    // within the core, the active and the virtual blocks, O = C_runᵀ S C,
-    // and an MO-basis array X is O X Oᵀ there.
-    let (m, nc, a) = (13, 3, 4);
-    let dir = shared.config.output.as_ref().unwrap();
-    let ran = fb_io::npy::read_npy(&dir.join("casscf_orbitals.npy"))
-        .unwrap()
-        .data;
-    let packed_s = fb_integrals_host::s_overlap::overlap(&shared.basis);
-    let tree = [0, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12];
-    let c = fixture_array(&case["arrays"], "c");
-    let block = |p: usize| usize::from(p >= nc) + usize::from(p >= nc + a);
-    let mut o = vec![0.0; m * m];
-    for p in 0..m {
-        for q in 0..m {
-            let mut dot = 0.0;
-            for mu in 0..m {
-                for (nu, &from) in tree.iter().enumerate() {
-                    let (hi, lo) = (mu.max(nu), mu.min(nu));
-                    dot += ran[mu + m * p] * packed_s[hi * (hi + 1) / 2 + lo] * c[from + m * q];
-                }
-            }
-            if block(p) != block(q) {
-                assert!(
-                    dot.abs() < 1e-6,
-                    "orbitals {p} and {q} share no block: {dot}"
-                );
-            }
-            o[p + m * q] = dot;
-        }
-    }
-    let turn = |full: &[f64]| -> Vec<f64> {
-        // (p, q, x) at p + m (q + m x).
-        let mut out = vec![0.0; full.len()];
-        for x in 0..full.len() / (m * m) {
-            let at = |p: usize, q: usize| p + m * (q + m * x);
-            for p in 0..m {
-                for q in 0..m {
-                    out[at(p, q)] = (0..m)
-                        .flat_map(|r| (0..m).map(move |t| (r, t)))
-                        .map(|(r, t)| o[p + m * r] * full[at(r, t)] * o[q + m * t])
-                        .sum();
-                }
-            }
-        }
-        out
-    };
-    // The roots are the fixture's up to a sign each, t_r, with the active
-    // orbitals unturned (a turn there would move the determinants' phases).
-    for t in nc..nc + a {
-        assert!(o[t + m * t] > 0.99, "active orbital {t} is the fixture's");
-    }
-    let ci_ran = fb_io::npy::read_npy(&dir.join("casscf_ci.npy"))
-        .unwrap()
-        .data;
-    let ci_fixture = fixture_array(&case["arrays"], "ci");
-    let dim = ci_fixture.len() / nr;
-    let t: Vec<f64> = (0..nr)
-        .map(|r| {
-            let at = r * dim..(r + 1) * dim;
-            let dot: f64 = ci_ran[at.clone()]
-                .iter()
-                .zip(&ci_fixture[at])
-                .map(|(x, y)| x * y)
-                .sum();
-            assert!(
-                dot.abs() > 0.99,
-                "root {r} is the fixture's up to a sign: {dot}"
-            );
-            dot.signum()
-        })
-        .collect();
-    // A CI covector, `dim × nroots` a coordinate, is linear in its root.
-    let signed =
-        |ci: &[f64]| -> Vec<f64> { (0..ci.len()).map(|at| ci[at] * t[at / dim % nr]).collect() };
-    // The orbital rows' packed order (`fb_mcscf::orbital_pairs`): a
-    // coordinate's pairs p > q of two blocks, q outer and p ascending.
-    let packed = |full: &[f64]| -> Vec<f64> {
-        let mut out = Vec::new();
-        for x in 0..n3 {
-            for q in 0..m {
-                for p in (q + 1..m).filter(|&p| block(p) != block(q)) {
-                    out.push(full[p + m * (q + m * x)]);
-                }
-            }
-        }
-        out
-    };
-    let t = &t;
-    let thetas = |theta: &[f64], at: &[f64]| -> Vec<f64> {
-        // Θ holds the pairs of distinct weights, the case's literals.
-        let rotating: Vec<(usize, usize)> = (0..nr)
-            .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
-            .filter(|&(r, s)| at[r] != at[s])
-            .collect();
-        (0..n3)
-            .flat_map(|x| {
-                (rotating.iter()).map(move |&(r, s)| theta[s + nr * (r + nr * x)] * t[r] * t[s])
-            })
-            .collect()
-    };
-    let f_x = fixture_array(arrays, "fock_x");
-    // (x, p, q) at x + n3 (p + m q), as `fb-mcscf`'s derivative test reads
-    // it, then turned.
-    let fock_fixture: Vec<f64> = (0..n3 * m * m)
-        .map(|at| f_x[at / (m * m) + n3 * (at % (m * m))])
-        .collect();
-    let fock_want = turn(&fock_fixture);
-    let [root_orb, root_ci, root_theta] = out.root_rhs();
-    let checks: [(&str, &[f64], Vec<f64>); 6] = [
-        ("fock_x", out.fock(), fock_want),
-        (
-            "rhs_orb",
-            out.rhs_orbital(),
-            packed(&turn(&fixture_array(&case["arrays"], "rhs_orb"))),
-        ),
-        (
-            "rhs_ci",
-            out.rhs_ci(),
-            signed(&fixture_array(&case["arrays"], "rhs_ci")),
-        ),
-        (
-            "rhs_theta",
-            out.rhs_theta(),
-            fixture_optional(&case["arrays"], "rhs_theta")
-                .map_or_else(Vec::new, |f| thetas(&f, &weights)),
-        ),
-        (
-            "root_rhs_orb",
-            root_orb,
-            packed(&turn(&fixture_array(arrays, "root_rhs_orb"))),
-        ),
-        (
-            "root_rhs_ci",
-            root_ci,
-            signed(&fixture_array(arrays, "root_rhs_ci")),
-        ),
-    ];
-    let root_theta = (fixture_optional(arrays, "root_rhs_theta"))
-        .map(|f| ("root_rhs_theta", root_theta, thetas(&f, &one_hot)));
-    let mut worst = Vec::new();
-    // The coordinates' columns, ahead of the field's where it runs.
-    let head = |got: &[f64], want: &[f64]| gap(&got[..want.len().min(got.len())], want);
-    for (what, got, want) in checks.iter().chain(&root_theta) {
-        let (off, top) = (head(got, want), largest(want));
-        println!(
-            "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {RHS_BAR:.0e} relative)"
-        );
-        worst.push((what, off, top, RHS_BAR));
-    }
-
-    // `casscf_hessian_response`: λ^x in the run's gauge, as the stacks,
-    // each block of each array's largest, and the three terms absolute.
-    let response = plan.output(CasscfHessianResponseStep);
-    let (lambda_o, lambda_c, lambda_theta) = response.lambda();
-    let lambdas: [(&str, &[f64], Vec<f64>); 3] = [
-        (
-            "lambda_orb",
-            lambda_o,
-            packed(&turn(&fixture_array(&case["arrays"], "lambda_orb"))),
-        ),
-        (
-            "lambda_ci",
-            lambda_c,
-            signed(&fixture_array(&case["arrays"], "lambda_ci")),
-        ),
-        (
-            "lambda_theta",
-            lambda_theta,
-            fixture_optional(&case["arrays"], "lambda_theta")
-                .map_or_else(Vec::new, |f| thetas(&f, &weights)),
-        ),
-    ];
-    for (what, got, want) in &lambdas {
-        let (off, top) = (head(got, want), largest(want));
-        println!(
-            "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {LAMBDA_BAR:.0e} relative)"
-        );
-        worst.push((what, off, top, LAMBDA_BAR));
-    }
-    // Every column's unreduced residual under the tolerance ("The bound on
-    // the response tolerance").
-    let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
-    println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
-    for (x, r) in response.residuals().iter().enumerate() {
-        assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
-    }
-    // The field's three columns last at any fixed weights.
-    let fields = 3;
-    assert_eq!(response.residuals().len(), n3 + fields, "the CP columns");
-    assert_eq!(out.fock().len(), (n3 + fields) * m * m, "F^[x]'s columns");
-    let mut terms = Vec::new();
-    // `rot` is zero where no pair holding the root has equal weights.
-    let fixture = ["lxl_lambda", "root_hessian_lambda", "third", "rot"];
-    let square_or_zero = |key: &str| -> Vec<f64> {
-        fixture_optional(arrays, key).map_or_else(
-            || vec![0.0; n3 * n3],
-            |f| (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect(),
-        )
-    };
-    for ((term, got), key) in response.terms().zip(fixture) {
-        let want = square_or_zero(key);
-        let off = gap(got, &want);
-        println!(
-            "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} hartree/bohr² \
-             (bar {TERMS_BAR:.0e})",
-            largest(&want)
-        );
-        terms.push((term, off));
-    }
-    assert_eq!(terms.len(), 4, "the four response terms");
-    assert!(off <= SA_EXY_BAR, "E_xy + its z part is off by {off:e}");
-    for (what, off, top, bar) in worst {
-        assert!(off <= bar * top, "{what} is off by {off:e}");
-    }
-    for (term, off) in terms {
-        assert!(off <= TERMS_BAR, "{term} is off by {off:e}");
-    }
-    drop((out, response));
-
-    // `casscf_hessian`: the total and its parts by name against the
-    // fixture's, its asymmetry and its sum rule.
-    let hessian = plan.output(CasscfHessianStep);
-    assert_eq!(hessian.root(), (root, &weights[..]), "the root and weights");
-    let (z_residual, z_products) = hessian.z().expect("a state average's z record");
-    println!("{name} root {root}: z residual {z_residual:.2e}, {z_products} products");
-    assert!(
-        z_residual <= RESPONSE_TOLERANCE,
-        "z's residual {z_residual:e}"
-    );
-    let square =
-        |f: &[f64]| -> Vec<f64> { (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect() };
-    let mut parts = Vec::from([(
-        "total",
-        hessian.total(),
-        square(&fixture_array(arrays, "hessian")),
-    )]);
-    let fixture_parts = [
-        ("exy", want.clone()),
-        (
-            "lxlambda_lambda",
-            square(&fixture_array(arrays, "lxl_lambda")),
-        ),
-        (
-            "root_hessian",
-            square(&fixture_array(arrays, "root_hessian_lambda")),
-        ),
-        ("third", square(&fixture_array(arrays, "third"))),
-        ("rotation", square_or_zero("rot")),
-    ];
-    let written: Vec<(&str, &[f64])> = hessian.terms().collect();
-    assert_eq!(
-        written.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
-        fixture_parts.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
-        "the parts by name"
-    );
-    for ((term, got), (_, want)) in written.into_iter().zip(fixture_parts) {
-        parts.push((term, got, want));
-    }
-    for (what, got, want) in &parts {
-        let off = gap(got, want);
-        println!(
-            "{name} root {root}: {what} {off:.3e} of max {:.4e} hartree/bohr² (bar \
-             {TOTAL_BAR:.0e})",
-            largest(want)
-        );
-    }
-    let (asymmetry, sum_rule) = (hessian.asymmetry(), hessian.sum_rule());
-    println!("{name} root {root}: asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
-    for (what, got, want) in &parts {
-        let off = gap(got, want);
-        assert!(off <= TOTAL_BAR, "{what} is off by {off:e}");
-    }
-    assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
-    assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
-    // The dipole derivative at any fixed weights, its field block the sum
-    // of its five terms.
-    let response = plan.output(CasscfHessianResponseStep);
-    field_block_is_its_terms(&response, n3, &weights);
-    if dipole_case("casscf_dipole_relaxed.json", name).is_some() {
-        let d = plan.output(CasscfDfHessianStep).d().to_vec();
-        relaxed_dipole_matches(plan, (name, root), &d);
-    }
-    if dipole_case("casscf_dipole_derivative.json", name).is_some() {
-        dipole_derivative_matches(name, root, hessian.dipole_derivative());
-    }
-    assert_eq!(
-        hessian.intensities().len(),
-        hessian.frequencies().len(),
-        "an intensity a frequency"
-    );
-    // The control: at three equal weights the total less the eliminated
-    // pairs' term misses the difference by construction, and so does the
-    // dipole derivative less the field's.
-    if name == "h2o_631g_sa3" {
-        dipole_control_misses(name, root, &response, hessian.dipole_derivative());
-        let fd = square(&fixture_array(arrays, "relaxed_fd"));
-        let rotation = (hessian.terms().find(|(n, _)| *n == "rotation")).expect("the term");
-        let less: Vec<f64> = (hessian.total().iter())
-            .zip(rotation.1)
-            .map(|(t, r)| t - r)
-            .collect();
-        let off = gap(&less, &fd);
-        println!("{name} root {root}: without the rotation term {off:.3e} off `relaxed_fd`");
-        assert!(off > CONTROL_BAR, "the control misses by only {off:e}");
-    }
-}
-
-/// The total less the eliminated pairs' term against `relaxed_fd` at
-/// three equal weights: more than this, hartree/bohr² (the prototype's
-/// 5.2e-2 and 0.48).
-const CONTROL_BAR: f64 = 1e-2;
-/// The dipole derivative less the field's eliminated pairs' term against
-/// the reference at three equal weights: more than ten times
-/// [`DIPOLE_BAR`], e (the prototype's 6.8e-2 and 3.0).
-const DIPOLE_CONTROL_BAR: f64 = 10.0 * DIPOLE_BAR;
-
 /// A state average's field block (`n3 × 3`) against the sum of its five
 /// terms by name, exactly, and its `rotation` zero where no pair of
 /// `weights` is equal.
@@ -1435,26 +995,6 @@ fn field_block_is_its_terms(
     }
 }
 
-/// The control at three equal weights: `got`, root `root`'s dipole
-/// derivative, less the field's eliminated pairs' term misses case
-/// `name`'s reference by more than [`DIPOLE_CONTROL_BAR`]. `dμ = Z δ −
-/// (… + rotation)`, so less the term is `dμ + rotation`.
-fn dipole_control_misses(
-    name: &str,
-    root: usize,
-    response: &fb_steps::CasscfHessianResponseOutput,
-    got: &[f64],
-) {
-    let (_, rotation) = (response.field_terms().last()).expect("the rotation term");
-    let less: Vec<f64> = got.iter().zip(rotation).map(|(d, r)| d + r).collect();
-    let want = flat_rows(&dipole_reference(name, root)["dipole_derivative"]);
-    let off = gap(&less, &want);
-    println!("{name} root {root}: dμ/dx without the field's rotation term {off:.3e} off");
-    assert!(
-        off > DIPOLE_CONTROL_BAR,
-        "the dipole control misses by only {off:e}"
-    );
-}
 /// A state average's total against the fixture's difference of its
 /// analytic gradient, hartree/bohr² (the fixture's bar).
 const FD_BAR: f64 = 1e-6;
@@ -1514,48 +1054,22 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
     );
 }
 
-/// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,
-/// 0.2)'s third: the fast tier's (the module's list).
+/// (0.4, 0.4, 0.2)'s root 0, the partly equal average whose case carries
+/// no z: the fast tier's (the module's list). The averages with z are
+/// `fb-mcscf`'s `casscf_hessian_roots_device`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_state_averages_root_matches_the_fixture() {
-    sa_root_matches_the_fixture("h2o_631g_sa2_unequal", 1);
-    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 2);
-}
-
-/// One root of each average with a pair of equal weights, (0.5, 0.5)'s
-/// first, three equal's second with the control and (0.4, 0.4, 0.2)'s
-/// first: the fast tier's (the module's list).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn an_equal_pairs_root_matches_the_fixture() {
-    sa_root_matches_the_fixture("h2o_631g_sa2", 0);
-    sa_root_matches_the_fixture("h2o_631g_sa3", 1);
+fn a_partly_equal_averages_total_matches_the_fixture() {
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 0);
 }
 
-/// The equal pairs' averages' other roots, slow.
+/// (0.4, 0.4, 0.2)'s other roots, slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn every_equal_pairs_root_matches_the_fixture() {
+fn every_partly_equal_averages_total_matches_the_fixture() {
     if fast_tests() {
         return;
     }
-    sa_root_matches_the_fixture("h2o_631g_sa2", 1);
-    sa_root_matches_the_fixture("h2o_631g_sa3", 0);
-    sa_root_matches_the_fixture("h2o_631g_sa3", 2);
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 1);
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 2);
-}
-
-/// The averages' other roots, slow.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn every_state_averages_root_matches_the_fixture() {
-    if fast_tests() {
-        return;
-    }
-    sa_root_matches_the_fixture("h2o_631g_sa2_unequal", 0);
-    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 0);
-    sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 1);
 }
