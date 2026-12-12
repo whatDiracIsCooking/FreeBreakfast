@@ -105,6 +105,22 @@
 //! each at most 4.2e-7), with the same bars on the roots, the state's
 //! energy, the rigid sums, the Z-vector and the gate. Converted from
 //! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
+//!
+//! **At dynamic weights** (#3795, `docs/nevpt2_gradient.md`, "Dynamic
+//! weights"): #3310's `h2co_skew_ccpvdz_sa3_dw` (`dw_qd_nevpt2/`, the skew
+//! H₂CO SA3, CAS(4,3), from `h2co_skew_ccpvdz`, the reference's geometry)
+//! at β = 3 and β = 10, every QD state, SC and PC, over the harness's
+//! dynamic arm (the roots' G and Z-vectors, then `qd_lagrangian_dynamic`):
+//! the CASSCF's roots and each state's energy the reference's at 1e-7
+//! hartree, d · ∇E_K against the reference's five-point value within
+//! max(1e-6, twice its error estimate) (each energy converged to about
+//! 1e-10 over h = 2.5e-4, its estimate at most 4.1e-7), the rigid sums,
+//! the Z-vector and the gate as above. **The control**, at β = 10: each
+//! state again with q and u dropped (`gradient::qd_without_q_and_u`), the
+//! gate reported, not refused, since that Lagrangian is not stationary;
+//! each misses the reference past its bar, by construction: the
+//! fixed-weight formula at the converged weights. Converted from
+//! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
 
 #![allow(
     clippy::disallowed_methods,
@@ -1084,12 +1100,7 @@ fn doublet_reaches_the_differences(variant: &str) {
         .find(|c| c["variant"].as_str() == Some(variant))
         .expect("the reference's case");
     let direction = doubles(&json["direction"]);
-    let positions: Vec<[f64; 3]> = (json["atoms"].as_array().unwrap().iter())
-        .map(|a| {
-            let r = doubles(&a[1]);
-            [r[0], r[1], r[2]]
-        })
-        .collect();
+    let positions = differenced_atoms(&json);
     let size = |key: &str| json[key].as_u64().expect("a size") as usize;
     let nelecas = doubles(&json["nelecas"]).iter().sum::<f64>() as usize;
     let weights = doubles(&case["weights"]);
@@ -1127,43 +1138,75 @@ fn doublet_reaches_the_differences(variant: &str) {
                 let miss = (g - w).abs();
                 assert!(miss <= ENERGY_BAR, "{label}: a CASSCF root at {g}, not {w}");
             }
-            println!(
-                "{label}: residual {:.3e} in {} products, gate {:?}",
-                got.residual, got.products, got.asymmetry
-            );
-            assert!(
-                got.residual <= TOLERANCE,
-                "{label}: residual {:e}",
-                got.residual
-            );
-            for (b, block) in got.asymmetry.iter().enumerate() {
-                assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
-            }
             let energy = match variant == "qd" {
                 true => got.eigenvalues[k],
                 false => got.roots[0] + got.e_corr,
             };
-            let miss = (energy - energies[k]).abs();
-            println!(
-                "{label}: E {energy:.10} against {:.10}, |d| {miss:.1e}",
-                energies[k]
+            let at = (&direction[..], &positions[..]);
+            state_holds(
+                &label,
+                got,
+                (energy, energies[k]),
+                reference,
+                at,
+                &mut worst,
             );
-            assert!(miss <= ENERGY_BAR, "{label}: E off by {miss:e}");
-            let value: f64 = got.total.iter().zip(&direction).map(|(a, b)| a * b).sum();
-            let difference = reference["directional"].as_f64().unwrap();
-            let bar = GRADIENT_BAR.max(2.0 * reference["error_estimate"].as_f64().unwrap());
-            let miss = (value - difference).abs();
-            println!(
-                "{label}: {value:.10} against {difference:.10}, |d| {miss:.1e} (bar {bar:.1e})"
-            );
-            assert!(miss <= bar, "{label}: |d| = {miss:e}");
-            if miss > worst.0 {
-                worst = (miss, label.clone());
-            }
-            rigid(&label, &positions, &got.total);
         }
     }
     println!("{name} {variant}: worst |d| {:.2e} at {}", worst.0, worst.1);
+}
+
+/// A differenced reference's atoms' positions, bohr, from its `atoms`'
+/// `[symbol, [x, y, z]]` pairs.
+fn differenced_atoms(json: &serde_json::Value) -> Vec<[f64; 3]> {
+    (json["atoms"].as_array().unwrap().iter())
+        .map(|a| {
+            let r = doubles(&a[1]);
+            [r[0], r[1], r[2]]
+        })
+        .collect()
+}
+
+/// One state's gradient `got` against a differenced reference's value
+/// `reference`, `label` naming it: the Z-vector's residual at
+/// [`TOLERANCE`] and the gate at [`GATE`], its `energy` against `want` at
+/// [`ENERGY_BAR`], d · ∇E along `direction` against the reference's
+/// `directional` within max([`GRADIENT_BAR`], twice its
+/// `error_estimate`), the worst miss so far in `worst`, and the rigid sums
+/// at the atoms' `positions` ([`rigid`]).
+fn state_holds(
+    label: &str,
+    got: &gradient::Gradient,
+    (energy, want): (f64, f64),
+    reference: &serde_json::Value,
+    (direction, positions): (&[f64], &[[f64; 3]]),
+    worst: &mut (f64, String),
+) {
+    println!(
+        "{label}: residual {:.3e} in {} products, gate {:?}",
+        got.residual, got.products, got.asymmetry
+    );
+    assert!(
+        got.residual <= TOLERANCE,
+        "{label}: residual {:e}",
+        got.residual
+    );
+    for (b, block) in got.asymmetry.iter().enumerate() {
+        assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
+    }
+    let miss = (energy - want).abs();
+    println!("{label}: E {energy:.10} against {want:.10}, |d| {miss:.1e}");
+    assert!(miss <= ENERGY_BAR, "{label}: E off by {miss:e}");
+    let value: f64 = got.total.iter().zip(direction).map(|(a, b)| a * b).sum();
+    let difference = reference["directional"].as_f64().unwrap();
+    let bar = GRADIENT_BAR.max(2.0 * reference["error_estimate"].as_f64().unwrap());
+    let miss = (value - difference).abs();
+    println!("{label}: {value:.10} against {difference:.10}, |d| {miss:.1e} (bar {bar:.1e})");
+    assert!(miss <= bar, "{label}: |d| = {miss:e}");
+    if miss > worst.0 {
+        *worst = (miss, label.to_owned());
+    }
+    rigid(label, positions, &got.total);
 }
 
 /// #3761's open-shell doublet, the skew water cation's CAS(5,4) at N_α =
@@ -1181,4 +1224,131 @@ fn doublet_one_root_sc_and_pc_are_the_differences() {
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_states_are_the_differences() {
     doublet_reaches_the_differences("qd");
+}
+
+/// #3310's dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
+/// (the data README's row), and its case at `beta`.
+fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
+    let json = nevpt2_reference::json("dw_qd_nevpt2/dw_qd_nevpt2.json");
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["beta"].as_f64() == Some(beta))
+        .cloned()
+        .expect("the reference's case at beta");
+    (json, case)
+}
+
+/// Every QD state of the dynamically weighted reference's `case` at
+/// `contraction`, from `scf.json`'s `h2co_skew_ccpvdz` (the reference's
+/// geometry) over its frontier space at the case's β: [`gradient::qd`], or
+/// with `control` [`gradient::qd_without_q_and_u`].
+fn dw_states(
+    (json, case): (&serde_json::Value, &serde_json::Value),
+    contraction: &str,
+    control: bool,
+) -> Vec<gradient::Gradient> {
+    let size = |key: &str| json[key].as_u64().expect("a size") as usize;
+    let ask = Ask {
+        system: System::scf("h2co_skew_ccpvdz", (size("ncas"), size("nelecas"))),
+        reference: Reference::Casscf {
+            roots: size("nroots"),
+            weights: Vec::new(),
+            beta: case["beta"].as_f64(),
+        },
+        variants: vec![Variant {
+            pc: contraction == "pc",
+            frozen: 0,
+        }],
+        qd: true,
+    };
+    match control {
+        false => gradient::qd(ask),
+        true => gradient::qd_without_q_and_u(ask),
+    }
+}
+
+/// The dynamically weighted reference's case at `beta`, `name` naming it,
+/// SC then PC (`docs/nevpt2_gradient.md`, "Dynamic weights"): every QD
+/// state's gradient ([`dw_states`]), the CASSCF's roots against the
+/// reference's at [`ENERGY_BAR`], then the state against the reference's
+/// five-point value ([`state_holds`]). A directional value
+/// is even in each root's CI phase, so the reference's unfixed R0 signs
+/// (#3761) do not reach it.
+fn dw_states_reach_the_differences(name: &str, beta: f64) {
+    let (json, case) = dw_case(beta);
+    let direction = doubles(&json["direction"]);
+    let positions = differenced_atoms(&json);
+    let want_roots = doubles(&case["casscf_energies"]);
+    let mut worst = (0.0_f64, String::new());
+    for contraction in ["sc", "pc"] {
+        let energies = doubles(&case[contraction]["energies"]);
+        let states = dw_states((&json, &case), contraction, false);
+        assert_eq!(states.len(), energies.len(), "{name}: a gradient a state");
+        for (k, (got, want)) in states
+            .iter()
+            .zip(case[contraction]["gradient"].as_array().unwrap())
+            .enumerate()
+        {
+            let label = format!("{name} {contraction} state {k}");
+            if k == 0 {
+                println!(
+                    "{name}: the CASSCF's roots {:?} against {want_roots:?}",
+                    got.roots
+                );
+                for (g, w) in got.roots.iter().zip(&want_roots) {
+                    let miss = (g - w).abs();
+                    assert!(miss <= ENERGY_BAR, "{name}: a root at {g}, not {w}");
+                }
+            }
+            let at = (&direction[..], &positions[..]);
+            state_holds(
+                &label,
+                got,
+                (got.eigenvalues[k], energies[k]),
+                want,
+                at,
+                &mut worst,
+            );
+        }
+    }
+    println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
+}
+
+/// #3310's skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dynamically_weighted_states_at_beta_3_are_the_differences() {
+    dw_states_reach_the_differences("qd_nevpt2_dw_gradient_3", 3.0);
+}
+
+/// At β = 10: every QD state, SC and PC; then the control, q and u
+/// dropped ([`gradient::qd_without_q_and_u`]), each state's d · ∇E_K
+/// missing the reference by more than its bar, its gate reported, not
+/// refused, since that Lagrangian is not stationary: the fixed-weight
+/// formula at the converged weights.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses() {
+    dw_states_reach_the_differences("qd_nevpt2_dw_gradient_10", 10.0);
+    let (json, case) = dw_case(10.0);
+    let direction = doubles(&json["direction"]);
+    for contraction in ["sc", "pc"] {
+        let states = dw_states((&json, &case), contraction, true);
+        let wants = case[contraction]["gradient"].as_array().unwrap();
+        assert_eq!(states.len(), wants.len(), "the control: a gradient a state");
+        for (k, (got, want)) in states.iter().zip(wants).enumerate() {
+            let label = format!("the control, β = 10 {contraction} state {k}");
+            println!(
+                "{label}: the gate's blocks {:?}, past 1e-8 unrefused",
+                got.asymmetry
+            );
+            let value: f64 = got.total.iter().zip(&direction).map(|(a, b)| a * b).sum();
+            let bar = GRADIENT_BAR.max(2.0 * want["error_estimate"].as_f64().unwrap());
+            let miss = (value - want["directional"].as_f64().unwrap()).abs();
+            println!("{label}: |d| {miss:.3e} against the bar {bar:.1e}");
+            assert!(
+                miss > bar,
+                "{label}: q and u dropped, it is within {miss:e}"
+            );
+        }
+    }
 }
