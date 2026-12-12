@@ -4,6 +4,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Error;
+use fb_mcscf::df_hessian::DYNAMIC_TERMS;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
@@ -12,7 +13,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
-use super::mix::DYNAMIC_TERMS;
 use super::response::CasscfHessianResponseStep;
 use super::{CasscfDfHessianOutput, TERMS, stack_columns};
 use crate::bus::{Config, Dims};
