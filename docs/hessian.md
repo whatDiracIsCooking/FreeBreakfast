@@ -813,7 +813,7 @@ M¹'s gathered matrices are bitwise the ones `one_electron_derivative`
 and `metric_derivative_into` build, each block the same arithmetic; V's
 are to the rounding of its three parts' sum, taken in the solid
 harmonics here and in the Cartesian blocks there. Those direct builds
-stay, what the gathers are held to (`integrals/host/tests/hessian_store.rs`).
+stay, what the gathers are held to (`integrals/host/tests/host/hessian_store.rs`).
 
 **The gradient's steps read it** where the plan holds it, each an
 optional read, `Option<HessianShellStep>` ([`step.tmp.md`](step.tmp.md),
@@ -886,7 +886,7 @@ contractions are the contracted forms' driver, one task per atom folded
 in the atoms' order: bitwise on any thread count too. The contracted
 `overlap_hessian`, `kinetic_hessian` and `potential_en_hessian` stay,
 what the store's contractions are held to
-(`integrals/host/tests/hessian_store.rs`).
+(`integrals/host/tests/host/hessian_store.rs`).
 
 **Loads.** A run that loads the SCF still builds the store, which
 reads none of it; `[hessian_shell] load` reads the seven stores instead
@@ -1613,14 +1613,14 @@ fit but exchange, whose term is thirty times smaller.
 
 | Piece | Where |
 |---|---|
-| d²S, d²T, d²V and d²(P\|Q) contracted, each from a spherical M, on the crate's pool, by translational invariance over the bra-bra block (each task writes its own atom's rows, so `per_atom` is not generalised) | `fb-integrals-host`, `s_overlap_hessian.rs`, `t_kinetic_hessian.rs`, `v_potential_en_hessian.rs`, `df_metric_hessian.rs` (#2144, #2145); its cases `integrals/host/tests/one_electron_hessian.rs` and `metric_hessian.rs` |
+| d²S, d²T, d²V and d²(P\|Q) contracted, each from a spherical M, on the crate's pool, by translational invariance over the bra-bra block (each task writes its own atom's rows, so `per_atom` is not generalised) | `fb-integrals-host`, `s_overlap_hessian.rs`, `t_kinetic_hessian.rs`, `v_potential_en_hessian.rs`, `df_metric_hessian.rs` (#2144, #2145); its cases `integrals/host/tests/host/one_electron_hessian.rs` and `metric_hessian.rs` |
 | V_nn's second derivative, beside its gradient, which moved there from `one_electron_gradient` | `fb-basis`, `basis/src/molecule.rs` (#2144) |
 | S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145); by shell pair beside the SCF and gathered, `hessian_store.rs` and `df_metric_hessian.rs`'s `metric_first_*` (#2586) |
 | `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `integrals/gpu/tests/device/jk_many_device.rs` |
 | `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/device/three_center_hessian.rs` and `three_center_derivative.rs` |
 | The lockstep PCG, carved once a run and solving batch after batch | `fb-recipes`, `fb_recipes::pcg`, beside `davidson` and `diis` (#2148, #2873) |
 | `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/device/one_electron_hessian_device.rs` |
-| The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/hessian_store.rs`, `steps/tests/host/steps_host.rs` and `steps/tests/device/hessian_shell_device.rs` |
+| The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/host/hessian_store.rs`, `steps/tests/host/steps_host.rs` and `steps/tests/device/hessian_shell_device.rs` |
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/device/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/device/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
@@ -1628,7 +1628,7 @@ fit but exchange, whose term is thirty times smaller.
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/device/hessian_device.rs` and `steps/tests/device/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/device/hessian_device.rs` (#2160) |
-| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian/sum.rs`, and `fb-recipes`' `harmonic.rs`, its cases in `steps/tests/device/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
+| The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/host/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian/sum.rs`, and `fb-recipes`' `harmonic.rs`, its cases in `steps/tests/device/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
 | The quadrupole's and the octupole's derivatives, `[scf.response] moment_derivatives` | `fb-steps`, `hessian/sum.rs` and `bus.rs`, its case in `steps/tests/device/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole

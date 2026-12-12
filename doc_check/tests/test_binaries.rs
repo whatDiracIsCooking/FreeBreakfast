@@ -34,6 +34,20 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "integrals/host",
+        &[("host", "the host cases, a module per former file")],
+    ),
+    (
+        "integrals/sys",
+        &[
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            ("host", "the host cases, a module per former file"),
+        ],
+    ),
+    (
         "mcscf/gpu",
         &[
             (
