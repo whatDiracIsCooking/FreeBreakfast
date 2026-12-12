@@ -1,19 +1,24 @@
 //! `casscf_hessian_response`'s scratch ([`CpTenants`]), with a state
 //! average's root's own past it ([`SaSpans`]), its batch of CP columns
-//! ([`cp_columns`]) and one root's response ([`one_root`]), in a module of their own beside the step,
-//! which would pass its length's cap with them.
+//! ([`cp_columns`]), one root's response ([`one_root`]) and a state
+//! average's field block into the `Output` ([`field_block`]), in a module
+//! of their own beside the step, which would pass its length's cap with
+//! them.
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::DeviceStringSet;
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
-use fb_mcscf::df_hessian::{FieldSpans, MixSpans};
+use fb_mcscf::derivative::Point;
+use fb_mcscf::df_hessian::{MixSpans, Sa, SaSpans};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
-use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
+use fb_mcscf::{fock, hessian};
 
 use super::files::CasscfHessianResponseOutput;
 use super::tenants::{atoms, layout_weights};
@@ -70,49 +75,6 @@ pub(super) struct CpTenants {
     pub(super) dynamic: Option<woodbury::Spans>,
     /// The mix's, with dynamic weights; none at fixed.
     pub(super) mix: Option<MixSpans>,
-}
-
-/// A state average's root's tenants past [`CpTenants`]' own
-/// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
-/// derivative integrals' walk ([`derivative::Spans`]), the operator at z
-/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), each in
-/// runs of at most the derivative's atoms, and the eliminated pairs'
-/// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
-/// of the operator's layout, the columns in and their covectors out;
-/// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
-/// z_o's and z_c's reads, z in the operator's layout, a block's host end
-/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ (`nroots²`
-/// a column, the field's three past the coordinates') and θ^x (`nroots²`
-/// a coordinate) and every root's term (`(3 n_atom)²` a root, after it the
-/// field's `3 n_atom × 3` in its room); h^F's and the field's terms'.
-pub(super) struct SaSpans {
-    pub(super) walk: derivative::Spans,
-    pub(super) op: third_derivative::Spans,
-    pub(super) terms: sa_terms::Spans,
-    pub(super) rotation: root_rotation::Spans,
-    pub(super) m1: Span<f64>,
-    pub(super) z: Span<f64>,
-    pub(super) v: Span<f64>,
-    pub(super) y: Span<f64>,
-    pub(super) h_m1: Span<f64>,
-    pub(super) h_sx: Span<f64>,
-    pub(super) h_hx: Span<f64>,
-    pub(super) h_vx: Span<f64>,
-    pub(super) h_z_o: Span<f64>,
-    pub(super) h_z_c: Span<f64>,
-    pub(super) h_z: Span<f64>,
-    pub(super) h_io: Span<f64>,
-    pub(super) h_lxl: Span<f64>,
-    pub(super) h_coupling: Span<f64>,
-    pub(super) h_theta: Span<f64>,
-    pub(super) h_term: Span<f64>,
-    /// h^F's ([`FieldSpans::new`]).
-    pub(super) field: FieldSpans,
-    /// L_λF, three columns of the operator's layout, and the field's
-    /// terms' host ends past the coordinates': λ^x · ∇²E_I λ^y, `n_x²`,
-    /// then L_xλ λ^y and λ^x · T(·, λ^y, z), `3 n_atom × n_x` each.
-    pub(super) h_lxf: Span<f64>,
-    pub(super) h_squares: Span<f64>,
 }
 
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
@@ -173,59 +135,15 @@ pub(super) fn cp_layout(
     let dynamic = dynamic
         .then(|| woodbury::Spans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
     let root = if roots > 1 {
-        let (n3, orbitals) = (3 * dims.n_atom, (m, nc, a));
-        let theta = rotating_pairs(weights).filter(|&p| p).count();
-        let size = count + dim * roots + theta;
-        // The field's three columns past the coordinates'.
-        let nx = n3 + DIPOLE;
-        let walk = derivative::Spans::new(
+        Some(SaSpans::new(
             (&mut device, &mut pinned),
             &dims.eri,
-            &sigmas.0,
-            orbitals,
-            (roots, most),
-        );
-        let op = third_derivative::Spans::new(
-            (&mut device, &mut pinned),
-            &dims.eri,
-            (&sets.0, &sets.1),
-            orbitals,
-            roots,
-        )?;
-        let terms = sa_terms::Spans::new(
-            (&mut device, &mut pinned),
-            &dims.eri,
-            orbitals,
+            (n, (m, nc, a)),
+            (sets, &sigmas.0),
             (dim, weights),
-            (most, most),
-        )?;
-        let rotation =
-            root_rotation::Spans::new((&mut device, &mut pinned), (&sets.0, &sets.1), orbitals)?;
-        Some(SaSpans {
-            walk,
-            op,
-            terms,
-            rotation,
-            m1: device.span(3 * q * q),
-            z: device.span(size),
-            v: device.span(k * size),
-            y: device.span(k * size),
-            h_m1: pinned.span(3 * q * q),
-            h_sx: pinned.span(n3 * n * n),
-            h_hx: pinned.span(n3 * n * n),
-            h_vx: pinned.span(n3 * n * n),
-            h_z_o: pinned.span(count),
-            h_z_c: pinned.span(dim * roots),
-            h_z: pinned.span(size),
-            h_io: pinned.span(k * size),
-            h_lxl: pinned.span(n3 * size),
-            h_coupling: pinned.span(nx * roots * roots),
-            h_theta: pinned.span(n3 * roots * roots),
-            h_term: pinned.span(n3 * n3 * roots),
-            field: FieldSpans::new((&mut device, &mut pinned), (n, m), (false, false)),
-            h_lxf: pinned.span(DIPOLE * size),
-            h_squares: pinned.span((n3 + 2 * nx) * nx),
-        })
+            (k, most, dims.n_atom),
+            count,
+        )?)
     } else {
         None
     };
@@ -325,4 +243,33 @@ pub(super) fn one_root(
     for (at, e) in out.field.iter_mut().enumerate() {
         *e = product(at / DIPOLE, n3 + at % DIPOLE);
     }
+}
+
+/// A state average's field block into `out` (`fb_mcscf::df_hessian::Sa`'s
+/// [`rotation_field`](Sa::rotation_field), then [`split`](Sa::split) of
+/// `squares` over Λ's `nx` columns past the `n3` coordinates), `at` the
+/// roots' energies, root I and the stacks' H̃^x.
+///
+/// # Errors
+/// The rotation's.
+pub(super) fn field_block(
+    (sa, held): (&mut Sa<'_>, &mut Held<'_>),
+    (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
+    (energies, root, hamiltonian): (&[f64], usize, &[f64]),
+    (squares, n3, nx): (&[f64], usize, usize),
+    out: &mut CasscfHessianResponseOutput,
+) -> Status {
+    let into = (
+        hamiltonian,
+        &out.lambda_orbital[..],
+        &mut out.field_terms[..],
+    );
+    sa.rotation_field(held, (sets, point), (energies, root, n3), into)?;
+    let into = (
+        &mut out.terms[..],
+        &mut out.field_terms[..],
+        &mut out.field[..],
+    );
+    Sa::split(squares, (n3, nx), into);
+    Ok(())
 }

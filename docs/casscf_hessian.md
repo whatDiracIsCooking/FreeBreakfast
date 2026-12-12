@@ -501,7 +501,9 @@ weights add to `casscf_hessian_response`'s terms, the mix's, is its `Mix`
 step's `HessianStacks`, and the field's columns and connection, its `Field`
 (#3791); the dynamic weights' fold of each root's run, their
 combination and the mix's RDMs, its `fold_run`, `combine` and
-`mix_rdms` (#3685).
+`mix_rdms` (#3685). `casscf_hessian_response`'s body is the step's sequence
+of calls; a state average's root past the CP columns, its four response
+terms and its field block, is `fb_mcscf::df_hessian`'s `Sa` (#3686).
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which `casscf_df_hessian` requests
