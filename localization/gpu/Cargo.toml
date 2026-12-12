@@ -26,3 +26,7 @@ fb-integrals-host.workspace = true
 fb-localization-sys.workspace = true
 # The sweeps' debug line and the converged line.
 log.workspace = true
+
+[dev-dependencies]
+# MINAO by name and a geometry, for the refusals' unit tests.
+fb-io.workspace = true

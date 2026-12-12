@@ -30,6 +30,11 @@
 //! molecule ([`iao::Minimal`]), the IAOs of the occupied orbitals and
 //! their coefficients over them, whose populations the IBOs localize.
 //!
+//! **The localized intrinsic valence virtual orbitals** ([`livvo`]): the
+//! IAOs' span past the occupied columns, diagonalizing F there, localized
+//! over the IAOs' populations at exponent 4, with each canonical virtual's
+//! valence character and each LIVVO's populations by atom and l.
+//!
 //! **One crate, not a module of its sys crate** (`docs/testing.md`,
 //! "Selection: the workspace graph is the selection graph"): it forbids
 //! `unsafe`, which the sys crate's FFI needs.
@@ -50,6 +55,7 @@ macro_rules! solver_flag {
 }
 
 pub mod iao;
+pub mod livvo;
 
 use contracts::requires;
 use fb_basis::BasisSet;

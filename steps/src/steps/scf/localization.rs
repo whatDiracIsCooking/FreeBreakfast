@@ -105,8 +105,9 @@ pub mod options;
 mod record;
 
 use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
+use fb_localization::livvo::livvo_layout;
 use fb_localization::{Block, block_layout, blocks, check_blocks, localize_over};
-use livvo::{Livvo, livvo_layout, livvo_output, localize_virtuals};
+use livvo::{Livvo, livvo_output, localize_virtuals};
 
 use record::{LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record};
 use record::{livvo_molden, molden, record, set_record, virtuals};
@@ -471,9 +472,9 @@ pub(crate) mod tests {
         reason = "a test's host data, outside any step's body"
     )]
 
-    use super::livvo::{LivvoSpans, MOMENTA};
     use super::*;
     use fb_localization::iao::IaoSpans;
+    use fb_localization::livvo::{LivvoSpans, MOMENTA};
     use fb_localization::{BlockInfo, BlockSpans};
     use std::path::{Path, PathBuf};
 
