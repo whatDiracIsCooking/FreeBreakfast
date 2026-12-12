@@ -34,7 +34,6 @@ const CAP: usize = 400;
 /// its `localize_block` is the Pipek-Mezey loop, and the crate it would
 /// move to is not agreed. It may only shrink.
 const CEILINGS: &[(&str, usize)] = &[
-    ("steps/src/steps/cubic.rs", 521),
     ("steps/src/steps/hessian/sum.rs", 523),
     ("steps/src/steps/hessian_response.rs", 1281),
     ("steps/src/steps/mp2/gradient/response.rs", 469),

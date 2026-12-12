@@ -153,8 +153,9 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "cubic_device",
-        "its number is fb-steps' own body's (`steps/src/steps/cubic.rs` and \
-         `cubic_response.rs`); moving the body to its crate is the fix (#3814, #3815, #3816)",
+        "measured too small to pay (~0 s: its cases past the chain run are slow cases); \
+         fixture cost: a probe composing every group's crate call on committed fixtures and \
+         `cubic_reference.json` moved (#3846)",
     ),
     (
         "cubic_response_device",
