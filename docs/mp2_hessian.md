@@ -736,6 +736,7 @@ What the tables say:
 | The cross terms over a store and its partner | `fb-integrals`, `integrals/gpu/src/df_eri/hessian.rs` | #2629 |
 | The store against the derivative integrals with one orbital index open | `fb-integrals`, `integrals/gpu/src/df_eri/lambda_derivative.rs` | #2630 |
 | `mp2_hessian_amplitudes` | `fb-steps`, `steps/src/steps/mp2/hessian/amplitudes.rs` | #2631 |
+| The orbital response U^x, F̃^x's blocks, the first-order Y, a coordinate's fit and the response phase's run, which both parts call | `fb-mp2`, `mp2/gpu/src/hessian.rs` (`fb_mp2::hessian`), moved from `steps/src/steps/mp2/hessian/{mod,amplitudes}.rs` | #3827 |
 | `mp2_df_hessian` | `fb-steps`, `steps/src/steps/mp2/hessian/df.rs` | #2632 |
 | `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2/hessian/response.rs` | #2633 |
 | `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2/hessian/sum.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |

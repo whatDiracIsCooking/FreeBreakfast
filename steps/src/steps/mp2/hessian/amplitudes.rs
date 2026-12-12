@@ -27,20 +27,18 @@
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{
-    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
-};
-use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::device::{ForkStream, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_mp2::ResponsePhase;
-
-use super::{
-    Sizing, carry_back, dim, first_order_y, fock_block, orbital_response, shares_len, sizing,
+use fb_mp2::hessian::{
+    OnGpu, carry_back, first_order_y, fit_coordinate, fock_block, orbital_response, respond,
 };
+
+use super::{Sizing, dim, sizing};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
@@ -50,7 +48,7 @@ use crate::steps::metric::MetricStep;
 use crate::steps::mp2::gradient::Mp2DensityStep;
 use crate::steps::mp2::{Mp2PairsStep, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
 
 /// The metric factor's triangle.
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
@@ -329,221 +327,6 @@ fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> 
     t
 }
 
-/// A pinned host end, home while no copy holds it.
-type Home<'a> = Option<PinnedScratch<'a, f64>>;
-
-/// A coordinate's fit on gpu0 (`docs/mp2_hessian.md`, "The Hessian"):
-/// `store`, Γ^(x) on the host, left as `L⁻ᵀ Γ^(x)`, and in `omega`,
-/// `n_aux × n_aux`, the weight
-///
-/// ```text
-/// Ω^(x) = ½ (X + Xᵀ),  X = L⁻ᵀ (P Bᵀ − 2 Γ B̃^xᵀ) L⁻¹,  P = 2 m^x Γ − 2 R
-/// ```
-///
-/// the fit of the store `[Γ^(x), R, Γ]` against `[−4 B, 2 B, −2 B̃^x]`
-/// with its six blocks of solves folded to two of `n_aux` columns on the
-/// product and one on Γ^(x), since B and Γ are every coordinate's. P
-/// comes in `h_p`, the host end of `p`, which then holds Γ^(x) for its
-/// solve; B and Γ go up once a batch (`constants`), into the first two
-/// thirds of the batch's first-order `B_ia` room, B̃^x into the last.
-///
-/// **Its stages**, under the caller's `fit`: `upload`, `product`, `trsm`
-/// (the weight's two solves, then Γ^(x) up and its solve), `download` and
-/// `weight`, each ended over gpu0's stream.
-///
-/// # Errors
-/// A copy's, a gemm's or a trsm's failure.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the fit's device rooms and host ends spelled out"
-)]
-fn fit_coordinate<'a>(
-    gpu: &GpuResources,
-    (dq, dav): (i32, i32),
-    (l, p, slab, y): (
-        &DeviceScratch<'a, f64>,
-        &mut DeviceScratch<'a, f64>,
-        &mut DeviceScratch<'a, f64>,
-        &mut DeviceScratch<'a, f64>,
-    ),
-    (h_p, h_slab, h_y): (&mut Home<'a>, &mut Home<'a>, &mut Home<'a>),
-    constants: Option<(&[f64], &[f64])>,
-    b_tilde: &[f64],
-    store: &mut [f64],
-    omega: &mut [f64],
-) -> Status {
-    let qav = store.len();
-    let q = omega.len().isqrt();
-    let stage = scope!(trace, "upload");
-    let up = |host: &[f64], at: usize, slab: &mut DeviceScratch<'a, f64>, h_slab: &mut Home<'a>| {
-        let mut h: PinnedScratch<'a, f64> = h_slab.take().expect("the slab's host end is home");
-        h[..qav].copy_from_slice(host);
-        let pending = gpu.stream().upload(&mut part_mut(slab, at, qav), h)?;
-        *h_slab = Some(turn_read!(pending)?);
-        Status::Ok(())
-    };
-    if let Some((b, gamma)) = constants {
-        up(b, 0, slab, h_slab)?;
-        up(gamma, qav, slab, h_slab)?;
-    }
-    up(b_tilde, 2 * qav, slab, h_slab)?;
-    let h = h_p.take().expect("P's host end is home");
-    *h_p = Some(turn_read!(gpu.stream().upload(&mut *p, h)?)?);
-    stage.end([gpu.stream()])?;
-    // Y = P Bᵀ − 2 Γ B̃^xᵀ.
-    let stage = scope!(trace, "product");
-    gpu.gemm(
-        OP_N,
-        OP_T,
-        dq,
-        dq,
-        dav,
-        1.0,
-        &*p,
-        dq,
-        &part(&*slab, 0, qav),
-        dq,
-        0.0,
-        &mut *y,
-        dq,
-    )?;
-    gpu.gemm(
-        OP_N,
-        OP_T,
-        dq,
-        dq,
-        dav,
-        -2.0,
-        &part(&*slab, qav, qav),
-        dq,
-        &part(&*slab, 2 * qav, qav),
-        dq,
-        1.0,
-        &mut *y,
-        dq,
-    )?;
-    stage.end([gpu.stream()])?;
-    // X = L⁻ᵀ Y L⁻¹, then L⁻ᵀ Γ^(x) in P's room.
-    let stage = scope!(trace, "trsm");
-    fb_recipes::trsm(
-        gpu, LEFT, LOWER, OP_T, NON_UNIT, dq, dq, 1.0, l, dq, &mut *y, dq,
-    )?;
-    fb_recipes::trsm(
-        gpu, RIGHT, LOWER, OP_N, NON_UNIT, dq, dq, 1.0, l, dq, &mut *y, dq,
-    )?;
-    let mut h = h_p.take().expect("P's host end is home");
-    h[..qav].copy_from_slice(store);
-    *h_p = Some(turn_read!(gpu.stream().upload(&mut *p, h)?)?);
-    fb_recipes::trsm(
-        gpu, LEFT, LOWER, OP_T, NON_UNIT, dq, dav, 1.0, l, dq, &mut *p, dq,
-    )?;
-    stage.end([gpu.stream()])?;
-    let stage = scope!(trace, "download");
-    let h = turn_read!(
-        gpu.stream()
-            .download(h_p.take().expect("P's host end is home"), &*p)?
-    )?;
-    store.copy_from_slice(&h[..qav]);
-    *h_p = Some(h);
-    let x = turn_read!(
-        gpu.stream()
-            .download(h_y.take().expect("Y's host end is home"), &*y)?
-    )?;
-    stage.end([gpu.stream()])?;
-    let stage = scope!(trace, "weight");
-    for (col, out) in omega.chunks_mut(q).enumerate() {
-        for (row, w) in out.iter_mut().enumerate() {
-            *w = 0.5 * (x[row + q * col] + x[col + q * row]);
-        }
-    }
-    *h_y = Some(x);
-    drop(stage);
-    Ok(())
-}
-
-/// One GPU's carved tenants of the phase.
-struct OnGpu<'a> {
-    scratch: DeviceScratch<'a, f64>,
-    eps: DeviceScratch<'a, f64>,
-    fock: DeviceScratch<'a, f64>,
-    staging: Option<PinnedScratch<'a, f64>>,
-    landing: Option<PinnedScratch<'a, f64>>,
-    h_fock: Option<PinnedScratch<'a, f64>>,
-}
-
-/// The response phase of `k` perturbations on every GPU (the struct's
-/// step 3): their `B̃` in `b_x`, `k` of `n_aux n_act n_vir`, and F̃'s
-/// active then virtual blocks in `fock`, `k` of each; R into `gamma_x` and
-/// P^(x)_ij and P^(x)_ab added into `p_ij` and `p_ab`, `k` of each, from
-/// the blocks' shares in `shares`, its head the phase's.
-///
-/// # Errors
-/// The phase's or a copy's failure; a GPU with no ring stream.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the phase's inputs and results spelled out"
-)]
-fn respond(
-    held: &mut Held<'_>,
-    streams: &StepStreams,
-    ons: &mut [OnGpu<'_>],
-    phase: &ResponsePhase,
-    (a, v): (usize, usize),
-    (b_ia, b_x): (&[f64], &[f64]),
-    fock: &[f64],
-    (gamma_x, shares): (&mut [f64], &mut [f64]),
-    (p_ij, p_ab): (&mut [f64], &mut [f64]),
-) -> Status {
-    let k = b_x.len() / b_ia.len().max(1);
-    let (h_oo, h_vv) = fock.split_at(k * a * a);
-    let shares = &mut shares[..shares_len(phase, k)];
-    {
-        let gpus = held.all_gpus();
-        let n_gpus = gpus.len();
-        let dealt = phase.deal(n_gpus, gamma_x, shares);
-        let work: Vec<_> = gpus
-            .into_iter()
-            .zip(streams.gpus())
-            .zip(ons.iter_mut())
-            .zip(dealt)
-            .collect();
-        fan_out(work, |(((gpu, its), on), mut tasks)| {
-            let g = gpu.gpu();
-            let ring = (its.streams().first()).ok_or_else(|| {
-                Error::config("the mp2_hessian_amplitudes step has a ring stream a GPU")
-            })?;
-            let mut h = on.h_fock.take().expect("the Fock blocks' host end is home");
-            h[..h_oo.len()].copy_from_slice(h_oo);
-            h[h_oo.len()..h_oo.len() + h_vv.len()].copy_from_slice(h_vv);
-            let len = h_oo.len() + h_vv.len();
-            let up = gpu
-                .stream()
-                .upload(&mut part_mut(&mut on.fock, 0, len), h)?;
-            on.h_fock = Some(turn_read!(up)?);
-            let (staging, landing) = phase.run_share(
-                (g, n_gpus),
-                gpu,
-                ring,
-                on.staging.take().expect("the staging is home"),
-                on.landing.take().expect("the landing is home"),
-                b_ia,
-                b_x,
-                &part(&on.eps, 0, a),
-                &part(&on.eps, a, v),
-                &part(&on.fock, 0, h_oo.len()),
-                &part(&on.fock, h_oo.len(), h_vv.len()),
-                &mut on.scratch,
-                &mut tasks,
-            )?;
-            on.staging = Some(staging);
-            on.landing = Some(landing);
-            Ok(())
-        })?;
-    }
-    phase.add(shares, p_ij, p_ab);
-    Ok(())
-}
-
 impl Step<MainBus> for Mp2HessianAmplitudesStep {
     const NAME: &'static str = "mp2_hessian_amplitudes";
     /// The ring stream a GPU's share of the response phase moves blocks up
@@ -718,6 +501,13 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         let manager = manager.fitted()?;
         let (c, eps) = (scf.c(), scf.epsilon());
         let c_device = scf.c_device();
+        let rings: Vec<&ForkStream> = (streams.gpus().iter())
+            .map(|its| {
+                (its.streams().first()).ok_or_else(|| {
+                    Error::config("the mp2_hessian_amplitudes step has a ring stream a GPU")
+                })
+            })
+            .collect::<Result<_>>()?;
         let c_act = part(c_device, n * nf, n * a);
         let c_vir = part(c_device, n * o, n * v);
         let (b_ia, gamma) = (pairs.b(), density.gamma());
@@ -954,8 +744,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             // 3. The response phase on every GPU.
             let stage = scope!("response phase");
             respond(
-                held,
-                streams,
+                (&mut held.all_gpus(), &rings),
                 &mut ons,
                 &phase,
                 (a, v),
@@ -1032,7 +821,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                 let stage = scope!("first-order Y");
                 first_order_y(
                     manager,
-                    shared,
+                    (&shared.dims.eri, &shared.basis),
                     held,
                     (c, c_act, c_vir),
                     (q, a, v),
@@ -1171,8 +960,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             );
         }
         respond(
-            held,
-            streams,
+            (&mut held.all_gpus(), &rings),
             &mut ons,
             &sizing.phases[2],
             (a, v),
@@ -1187,7 +975,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         for component in 0..DIPOLE {
             first_order_y(
                 manager,
-                shared,
+                (&shared.dims.eri, &shared.basis),
                 held,
                 (c, c_act, c_vir),
                 (q, a, v),
