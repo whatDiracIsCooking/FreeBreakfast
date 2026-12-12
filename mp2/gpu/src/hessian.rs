@@ -32,6 +32,12 @@ use fb_integrals_host::pool::HostPool;
 
 use crate::ResponsePhase;
 
+mod response;
+
+pub use response::{
+    ResponseBuffers, ResponseInputs, ResponseTenants, response_part, response_tenants,
+};
+
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
