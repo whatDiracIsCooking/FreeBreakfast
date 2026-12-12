@@ -61,6 +61,35 @@
 //! - **The diagonal's Sr and Srs under a frozen core at 1e-12**, against
 //!   the run unfrozen over the same SA-CASSCF, in the same plan: they
 //!   carry no core index, so freezing changes none of their arithmetic.
+//!
+//! And a QD state's nuclear gradient (#3684), `nevpt2_reference`'s
+//! [`gradient::qd`] harness: the SA-CASSCF converged in the test from
+//! `scf.json`'s rows, the QD forward, H_eff's eigenpairs
+//! (`nevpt2::qd::heff`), each state's `qd_lagrangian`, the derivative pass
+//! and the host sum, every state of `qd_nevpt2_gradient/`'s
+//! `h6_631g_sa2` (from `h6_631g`, over `[2, 3, 5]`, which reach the case's
+//! SA-CASSCF), `h2co_ccpvdz_sa2_weighted` (from `h2co_ccpvdz`, 0.7/0.3),
+//! `h2co_skew_ccpvdz_sa3` (from `h2co_skew_ccpvdz`) and
+//! `h8_ring_sto3g_sa3` (from `h8_ring_sto3g`), SC and PC, against each
+//! case's directional Richardson values. Converted from `fb-steps`'
+//! `qd_nevpt2_gradient_device.rs`, which keeps the H₈ ring's chain run.
+//! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
+//! bars"):
+//!
+//! - **Every directional value within max(1e-6, twice the reference's
+//!   error bar)** hartree/bohr: the oracle is a difference of energies
+//!   each converged to about 1e-10, whose Richardson error is the
+//!   reference's own bar, at most 1e-7.
+//! - **The translational and the rotational sums under 1e-8**: the energy
+//!   is invariant to a rigid motion, so each sum is the derivative pass's
+//!   rounding and the Z-vector's 1e-10 through ‖∂g‖.
+//! - **The Z-vector's true residual at or under `[casscf]
+//!   response_tolerance`** and **the gate's six blocks under 1e-8**, as
+//!   the single state's.
+//! - **The CASSCF's roots and the state's energy, H_eff's K-th
+//!   eigenvalue, against the case's reference at 1e-7 hartree**,
+//!   `qd_nevpt2/`'s golden's own bar: the functional the Lagrangian
+//!   differentiates is the one the reference differenced.
 
 #![allow(
     clippy::disallowed_methods,
@@ -72,6 +101,7 @@ use crate::nevpt2_reference;
 
 use std::path::{Path, PathBuf};
 
+use crate::common::water::TOLERANCE;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
@@ -82,7 +112,7 @@ use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{
     Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
 };
-use nevpt2_reference::{Ask, Reference, System, Variant};
+use nevpt2_reference::{Ask, Reference, System, Variant, gradient};
 
 /// Every case of `qd_nevpt2/`, the skew water cation's SA-3 doublet and
 /// methylene's SA-3 triplet the open shells.
@@ -861,4 +891,164 @@ fn a_frozen_core_leaves_the_diagonals_sr_and_srs() {
             }
         }
     }
+}
+
+/// A directional value's least bar against the Richardson references,
+/// hartree/bohr (the module's "The bars").
+const GRADIENT_BAR: f64 = 1e-6;
+/// The translational and rotational sums' bar.
+const RIGID_BAR: f64 = 1e-8;
+/// The gate's bar.
+const GATE: f64 = 1e-8;
+
+/// The doubles of a JSON array, flattened.
+fn doubles(value: &serde_json::Value) -> Vec<f64> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().flat_map(doubles).collect(),
+        x => Vec::from([x.as_f64().unwrap()]),
+    }
+}
+
+/// `g`'s translational sums and its torque Σ_A R_A × g_A about the origin
+/// at `positions` (bohr), each held to [`RIGID_BAR`].
+fn rigid(label: &str, positions: &[[f64; 3]], g: &[f64]) {
+    for axis in 0..3 {
+        let sum: f64 = g.iter().skip(axis).step_by(3).sum();
+        assert!(
+            sum.abs() <= RIGID_BAR,
+            "{label}: axis {axis} sums to {sum:e}"
+        );
+    }
+    let mut torque = [0.0_f64; 3];
+    for (r, f) in positions.iter().zip(g.as_chunks::<3>().0) {
+        torque[0] += r[1] * f[2] - r[2] * f[1];
+        torque[1] += r[2] * f[0] - r[0] * f[2];
+        torque[2] += r[0] * f[1] - r[1] * f[0];
+    }
+    println!("{label}: Σ R × g = {torque:?}");
+    for (axis, t) in torque.iter().enumerate() {
+        assert!(t.abs() <= RIGID_BAR, "{label}: torque {axis} is {t:e}");
+    }
+}
+
+/// Every QD state of `qd_nevpt2_gradient/`'s case `name` from `scf.json`'s
+/// row `row`, over the orbitals `active` where given, at each of the
+/// case's contractions: the CASSCF's roots and each state's energy against
+/// the reference's at [`ENERGY_BAR`], the Z-vector's residual at
+/// [`TOLERANCE`] and the gate at [`GATE`], each directional value against
+/// the case's Richardson value at max([`GRADIENT_BAR`], twice its error
+/// bar), and the gradient's rigid sums ([`rigid`]).
+fn every_state_reaches_the_richardson_values(name: &str, row: &str, active: Option<&[usize]>) {
+    let json = nevpt2_reference::json(&format!("qd_nevpt2_gradient/{name}.json"));
+    let size = |key: &str| json[key].as_u64().expect("a size") as usize;
+    let directions: Vec<Vec<f64>> = (json["directions"].as_array().unwrap().iter())
+        .map(doubles)
+        .collect();
+    let weights = doubles(&json["weights"]);
+    let positions: Vec<[f64; 3]> = (json["atoms"].as_array().unwrap().iter())
+        .map(|a| {
+            let r = doubles(&a["coord"]);
+            [r[0], r[1], r[2]]
+        })
+        .collect();
+    let mut worst = (0.0_f64, String::new());
+    for scheme in json["schemes"].as_array().unwrap() {
+        let contraction = scheme.as_str().unwrap();
+        let mut system = System::scf(row, (size("ncas"), size("nelecas")));
+        if let Some(active) = active {
+            system = system.active(active);
+        }
+        let states = gradient::qd(Ask {
+            system,
+            reference: Reference::Casscf {
+                roots: weights.len(),
+                weights: weights.clone(),
+                beta: None,
+            },
+            variants: vec![Variant {
+                pc: contraction == "pc",
+                frozen: 0,
+            }],
+            qd: true,
+        });
+        let want = doubles(&json["reference"]["casscf_energies"]);
+        let eigenvalues = doubles(&json["reference"][format!("{contraction}_energies")]);
+        for (k, got) in states.iter().enumerate() {
+            let label = format!("{name} {contraction} state {k}");
+            if k == 0 {
+                println!(
+                    "{name}: the CASSCF's roots {:?} against {want:?}",
+                    got.roots
+                );
+                for (g, w) in got.roots.iter().zip(&want) {
+                    let miss = (g - w).abs();
+                    assert!(miss <= ENERGY_BAR, "{name}: a CASSCF root at {g}, not {w}");
+                }
+            }
+            println!(
+                "{label}: residual {:.3e} in {} products, gate {:?}",
+                got.residual, got.products, got.asymmetry
+            );
+            assert!(
+                got.residual <= TOLERANCE,
+                "{label}: residual {:e}",
+                got.residual
+            );
+            for (b, block) in got.asymmetry.iter().enumerate() {
+                assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
+            }
+            let energy = got.eigenvalues[k];
+            let miss = (energy - eigenvalues[k]).abs();
+            println!(
+                "{label}: E {energy:.10} against {:.10}, |d| {miss:.1e}",
+                eigenvalues[k]
+            );
+            assert!(miss <= ENERGY_BAR, "{label}: E off by {miss:e}");
+            let reference = &json["directional"][contraction][k];
+            for (d, u) in directions.iter().enumerate() {
+                let value: f64 = got.total.iter().zip(u).map(|(a, b)| a * b).sum();
+                let richardson = reference["richardson"][d].as_f64().unwrap();
+                let bar = GRADIENT_BAR.max(2.0 * reference["error_bar"][d].as_f64().unwrap());
+                let miss = (value - richardson).abs();
+                println!(
+                    "{label} direction {d}: {value:.10} against {richardson:.10}, |d| {miss:.1e} \
+                     (bar {bar:.1e})"
+                );
+                assert!(miss <= bar, "{label} direction {d}: |d| = {miss:e}");
+                if miss > worst.0 {
+                    worst = (miss, format!("{label} direction {d}"));
+                }
+            }
+            rigid(&label, &positions, &got.total);
+        }
+    }
+    println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
+}
+
+/// H₆ in 6-31G, two roots at equal weights.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h6_sa2_states_are_the_richardson_values() {
+    every_state_reaches_the_richardson_values("h6_631g_sa2", "h6_631g", Some(&[2, 3, 5]));
+}
+
+/// Formaldehyde in cc-pVDZ, two roots at 0.7/0.3: the pair rotates.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
+    every_state_reaches_the_richardson_values("h2co_ccpvdz_sa2_weighted", "h2co_ccpvdz", None);
+}
+
+/// Skewed formaldehyde in cc-pVDZ, three roots at equal weights.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn skew_formaldehyde_sa3_states_are_the_richardson_values() {
+    every_state_reaches_the_richardson_values("h2co_skew_ccpvdz_sa3", "h2co_skew_ccpvdz", None);
+}
+
+/// The H₈ ring in STO-3G, three roots at equal weights, one core orbital.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h8_ring_sa3_states_are_the_richardson_values() {
+    every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3", "h8_ring_sto3g", None);
 }

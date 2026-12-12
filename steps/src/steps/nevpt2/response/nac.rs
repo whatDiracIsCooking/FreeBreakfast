@@ -18,13 +18,14 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::pair;
+use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::coupling::{Coupling, CouplingReport};
 use super::dynamic::{Weighted, lagrangian};
 use super::files::Nevpt2ResponseOutput;
-use super::qd::{heff, set};
+use super::qd::set;
 use super::walks::{density, forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;

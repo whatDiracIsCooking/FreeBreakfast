@@ -43,6 +43,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
+use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
@@ -427,14 +428,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 
                     // The state form: H_eff = E δ + ½ (C + Cᵀ), its
                     // eigenvectors, each state's W and the gate there.
-                    let mut h_eff = vec![0.0; n * n];
-                    for i in 0..n {
-                        for j in 0..n {
-                            h_eff[i + n * j] = 0.5 * (couplings[i * n + j] + couplings[j * n + i]);
-                        }
-                        h_eff[i + n * i] += p.energies[i];
-                    }
-                    let (eigenvalues, eigenvectors) = jacobi(&h_eff, n);
+                    let (eigenvalues, eigenvectors) = heff(&p.energies, &couplings);
                     let mut states = Vec::new();
                     let mut gap = 0.0;
                     for k in 0..n {
@@ -488,66 +482,6 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     ) -> Status {
         Ok(())
     }
-}
-
-/// The eigenvalues ascending and the eigenvectors (column k at `k n`,
-/// each signed so its largest component is positive) of the symmetric
-/// `n × n` `a`, by Jacobi rotations on the host: a test's own small
-/// H_eff, as `nevpt2::state`'s step leaves it.
-fn jacobi(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut a = a.to_vec();
-    let mut v: Vec<f64> = (0..n * n)
-        .map(|k| f64::from(u8::from(k % (n + 1) == 0)))
-        .collect();
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|i| (0..n).map(move |j| (i, j)))
-            .filter(|(i, j)| i != j)
-            .map(|(i, j)| a[i + n * j].powi(2))
-            .sum();
-        if off < 1e-30 {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = a[p + n * q];
-                if apq.abs() < 1e-300 {
-                    continue;
-                }
-                let theta = 0.5 * (a[q + n * q] - a[p + n * p]) / apq;
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let t = if theta == 0.0 { 1.0 } else { t };
-                let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
-                for k in 0..n {
-                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
-                    a[k + n * p] = c * akp - s * akq;
-                    a[k + n * q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
-                    a[p + n * k] = c * apk - s * aqk;
-                    a[q + n * k] = s * apk + c * aqk;
-                }
-                for k in 0..n {
-                    let (vkp, vkq) = (v[k + n * p], v[k + n * q]);
-                    v[k + n * p] = c * vkp - s * vkq;
-                    v[k + n * q] = s * vkp + c * vkq;
-                }
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| a[i + n * i].total_cmp(&a[j + n * j]));
-    let values = order.iter().map(|&i| a[i + n * i]).collect();
-    let mut vectors = Vec::with_capacity(n * n);
-    for &i in &order {
-        let col = &v[i * n..(i + 1) * n];
-        let big = col
-            .iter()
-            .fold(0.0_f64, |b, x| if x.abs() > b.abs() { *x } else { b });
-        vectors.extend(col.iter().map(|x| x * big.signum()));
-    }
-    (values, vectors)
 }
 
 /// The plan, built once for the binary: three SA solves and a one-root

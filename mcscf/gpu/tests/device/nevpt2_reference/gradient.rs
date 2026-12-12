@@ -25,16 +25,25 @@
 //!    one-electron terms at D and W, its two-electron term at the pass's
 //!    W_PQ, and their total, as `casscf_gradient` sums them.
 //!
-//! A QD state is another arm of [`lagrangian`] (`qd_lagrangian` at the
-//! state's W) and of [`lagrangian_spans`] (the QD layout and walk), the
-//! other stages as they are: the multipliers carry its mix, pairs and Θ.
+//! **A QD state** at fixed weights ([`qd`], #3684) runs the same stages
+//! but the third, which is [`qd_lagrangians`]: over a state average's
+//! roots, the point at the weights, E\[W\]'s elements forward
+//! (`lagrangian::Tenants::qd_forward` over `nevpt2::qd`'s SC or PC call at
+//! the energy's floor, 0), H_eff's eigenpairs (`nevpt2::qd::heff`), then
+//! per state K its W (`lagrangian::state`) and `qd_lagrangian` at it over
+//! the QD walk backwards (`common::water::qd_walk_at`), its mix ρ, ζ's pair
+//! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
+//! them to `casscf_df_gradient`. Its tenants are [`lagrangian_spans`]' QD
+//! arm, `Spans::qd` over the QD walks' scratch.
+
+use std::ops::DerefMut;
 
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
@@ -43,11 +52,14 @@ use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::{lagrangian as nevpt2_lagrangian, pc_adjoint, sc_adjoint};
+use fb_mcscf::nevpt2::qd::heff;
+use fb_mcscf::nevpt2::qd_adjoint::QdBuilt;
+use fb_mcscf::nevpt2::{lagrangian as nevpt2_lagrangian, pc, pc_adjoint, qd as qd_calls};
+use fb_mcscf::nevpt2::{sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::solve;
-use fb_mcscf::zvector::response_tolerance_for;
+use fb_mcscf::zvector::{response_tolerance_for, rotating_pairs};
 
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
 use crate::common::water::{self, BATCH, Contraction, TOLERANCE};
@@ -67,6 +79,11 @@ pub struct Gradient {
     pub products: usize,
     /// The gate's six blocks, `Lagrangian::asymmetry`'s order.
     pub asymmetry: [f64; 6],
+    /// The reference's roots' energies, hartree.
+    pub roots: Vec<f64>,
+    /// Of a QD state, H_eff's eigenvalues ascending, hartree; empty
+    /// otherwise.
+    pub eigenvalues: Vec<f64>,
 }
 
 /// `ask`'s nuclear gradient on gpu0: its one variant's, over a one-root
@@ -94,6 +111,24 @@ pub fn run(ask: Ask) -> Gradient {
     answer.expect("the run's gradient")
 }
 
+/// `ask`'s QD-NEVPT2 gradients on gpu0 (the module's "A QD state"): its
+/// one variant's, of every state K of H_eff in ascending order, over a
+/// [`Reference::Casscf`] of two or more roots at fixed weights.
+///
+/// # Panics
+/// If `ask` holds other than one variant, is not QD, or its reference is
+/// another, of one root, or dynamically weighted.
+pub fn qd(ask: Ask) -> Vec<Gradient> {
+    assert_eq!(ask.variants.len(), 1, "one variant a run");
+    assert!(ask.qd, "a QD state's Lagrangian");
+    assert!(
+        matches!(&ask.reference, Reference::Casscf { roots, beta: None, .. } if *roots > 1),
+        "a state average at fixed weights"
+    );
+    let plan = super::plan(ask, GradientS);
+    plan.output(GradientS).states.clone()
+}
+
 /// The functional's shape at the variant: every orbital an AO's, its
 /// lowest `frozen` core orbitals frozen and the rest the walk's
 /// correlated core.
@@ -114,13 +149,31 @@ fn functional(s: &Shared, v: Variant) -> Functional {
 
 /// The Lagrangian's tenants at the variant, after what `device` and
 /// `pinned` hold: the state-specific layout, its walk's scratch the
-/// contraction's whole walk backwards.
+/// contraction's whole walk backwards; of a QD run `Spans::qd`, its walk's
+/// scratch the more of the QD walk backwards and the forward elements'.
 fn lagrangian_spans(
     s: &Shared,
     v: Variant,
     (device, pinned): (&mut Layout, &mut Layout),
 ) -> Result<nevpt2_lagrangian::Spans> {
     let f = functional(s, v);
+    if s.ask.qd {
+        let (c, roots) = (&f.counts, s.roots);
+        let (back, forward) = match v.pc {
+            false => (
+                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(c, BATCH)?,
+                sc::class_energies_scratch(c, BATCH)?,
+            ),
+            true => (
+                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(c, roots, BATCH, s.lwork)?,
+                pc::class_energies_scratch(c, BATCH, s.lwork)?,
+            ),
+        };
+        let walk = (back.0.max(forward.0), back.1.max(forward.1));
+        let sets = (&s.alpha, &s.beta);
+        let at = (&s.dims, roots);
+        return nevpt2_lagrangian::Spans::qd(device, pinned, &f, sets, at, walk);
+    }
     let walk = match v.pc {
         false => sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?,
         true => pc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH, s.lwork)?,
@@ -210,6 +263,11 @@ pub(super) struct Out {
     slab: Vec<f64>,
     layouts: Option<Layouts>,
     answer: Option<Gradient>,
+    /// Of a QD run, the host end each state's h̄, Λ and X come down
+    /// through, `n_aux n_mo²` (one double otherwise), and the states'
+    /// answers.
+    qd_end: Option<PinnedBuf<f64>>,
+    states: Vec<Gradient>,
 }
 
 /// The gradient's step: the module's five stages.
@@ -342,6 +400,8 @@ impl Step<Run> for GradientS {
                 lagrangian,
             }),
             answer: None,
+            qd_end: Some(budget.pinned(0, if s.ask.qd { q * m * m } else { 1 })),
+            states: Vec::new(),
         })
     }
 
@@ -374,6 +434,48 @@ impl Step<Run> for GradientS {
         let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
         let vectors = part(&out.vectors, 0, roots * dim);
         let mut tenants = lagrangian_spans.carve(lease);
+        if s.ask.qd {
+            let walk_info = (&mut out.host_info, &mut out.info);
+            let ends = (&mut out.staging, &mut out.slab[..]);
+            let states = point(
+                s,
+                (manager, held),
+                &mut out.point,
+                (&mut t, response.carve(lease)),
+                (h, c, vectors),
+                (&energies, &weights),
+                ends,
+                |held, at| {
+                    qd_lagrangians(
+                        s,
+                        v,
+                        (manager, held),
+                        at,
+                        &mut tenants,
+                        ((c, h, vectors), (&energies, &weights)),
+                        (&mut out.adjoint, &mut out.qd_end, walk_info),
+                    )
+                },
+            )?;
+            let mut pass_tenants = pass_spans.carve(lease)?;
+            for multipliers in states {
+                let passed = pass(
+                    s,
+                    (manager, held),
+                    &mut pass_tenants,
+                    ((c, vectors, &weights), (&t.sets.0, &t.sets.1)),
+                    &out.point,
+                    &multipliers,
+                    (&mut out.z_o, &mut out.z_c, &mut out.d, &mut out.w),
+                    &mut out.staging,
+                )?;
+                let mut answer = multipliers.report;
+                answer.total = sum(s, &passed);
+                answer.roots.clone_from(&energies);
+                out.states.push(answer);
+            }
+            return Ok(());
+        }
         let walk_info = (&mut out.host_info, &mut out.info);
         let ends = (&mut out.staging, &mut out.slab[..]);
         let multipliers = point(
@@ -670,8 +772,201 @@ fn lagrangian(
             residual: got.residual,
             products: got.products,
             asymmetry: got.asymmetry,
+            roots: Vec::new(),
+            eigenvalues: Vec::new(),
         },
     })
+}
+
+/// E\[W\]'s elements' totals `C_MN` at `M n + N`, `contraction`'s QD
+/// walk forward over `built`'s pairs at the energy's floor, 0, as
+/// `nevpt2_response` runs it: the qd_forward's walk.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as qd_forward hands them"
+)]
+fn forward<H>(
+    contraction: Contraction,
+    gpu: &GpuResources,
+    f: &Functional,
+    built: &QdBuilt<'_>,
+    (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<Vec<f64>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let blocks = built.blocks();
+    let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
+    Ok(match contraction {
+        Contraction::Sc => {
+            let got = qd_calls::sc_effective_hamiltonian(
+                gpu,
+                &f.counts,
+                &blocks,
+                &pairs,
+                &[],
+                BATCH,
+                host,
+                scratch,
+            )?;
+            (got.iter())
+                .map(|e| e.as_ref().map_or(0.0, |e| e.total))
+                .collect()
+        }
+        Contraction::Pc => {
+            let got = qd_calls::pc_effective_hamiltonian(
+                gpu,
+                &f.counts,
+                &blocks,
+                &pairs,
+                &[],
+                BATCH,
+                0.0,
+                host,
+                host_info,
+                scratch,
+                info,
+            )?;
+            (got.iter())
+                .map(|e| e.as_ref().map_or(0.0, |e| e.total))
+                .collect()
+        }
+    })
+}
+
+/// Stage 3 of a QD run (the module's "A QD state"), at the point `at` over
+/// the roots `vectors` at `weights` with their CASSCF `energies`: the
+/// forward ([`forward`]), H_eff's eigenpairs, then each state's
+/// `qd_lagrangian` at its W, its sums h̄, Λ and X down through `end` from
+/// `adjoint`, and its mix, ζ's pair matrix (ζ_sr at `r + n s`, r < s) and Θ
+/// every pair r < s (0 at a pair of equal weights) as the pass takes them.
+#[allow(
+    clippy::type_complexity,
+    reason = "the sums' tenants, their host end and the walk's flags"
+)]
+#[allow(clippy::too_many_lines, reason = "the forward, then each state")]
+fn qd_lagrangians(
+    s: &Shared,
+    v: Variant,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    at: At<'_, '_, '_>,
+    tenants: &mut nevpt2_lagrangian::Tenants<'_>,
+    ((c, h, vectors), (energies, weights)): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (&[f64], &[f64]),
+    ),
+    (adjoint, end, (host_info, info)): (
+        &mut [DeviceBuf<f64>; 3],
+        &mut Option<PinnedBuf<f64>>,
+        (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+    ),
+) -> Result<Vec<Multipliers>> {
+    let f = functional(s, v);
+    let (m, q, dim, n) = (s.dims.n_ao, s.dims.n_aux, s.dim(), s.roots);
+    let count = at.gradient.len();
+    let contraction = match v.pc {
+        false => Contraction::Sc,
+        true => Contraction::Pc,
+    };
+    let At {
+        h_mo,
+        b_mo,
+        sets,
+        diagonal,
+        relaxed,
+        ..
+    } = at;
+    let roots = part(&vectors, 0, n * dim);
+    let totals = tenants.qd_forward(
+        held.gpu(0),
+        (h_mo, b_mo),
+        (sets, roots),
+        weights,
+        |gpu, built, host, scratch| {
+            let flags = (&mut *host_info, &mut *info);
+            forward(contraction, gpu, &f, built, (host, scratch), flags)
+        },
+    )?;
+    let (eigenvalues, eigenvectors) = heff(energies, &totals);
+    println!("{contraction:?}: H_eff's eigenvalues {eigenvalues:?}");
+    let rotating: Vec<bool> = rotating_pairs(weights).collect();
+    let mut states = Vec::new();
+    for k in 0..n {
+        let (w, _) = nevpt2_lagrangian::state(&eigenvalues, &eigenvectors, k)?;
+        let (mut zc, mut z_o, mut z_c) = (vec![0.0; m * m], vec![0.0; count], vec![0.0; n * dim]);
+        let rotated = rotating.iter().filter(|&&r| r).count();
+        let (mut theta, mut zeta) = (vec![0.0; rotated], vec![0.0; n * (n - 1) / 2]);
+        let [h_bar, lambda, x] = &mut *adjoint;
+        let got = tenants.qd_lagrangian(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (c, h, h_mo, b_mo),
+            (sets, roots),
+            (weights, energies, &w),
+            |gpu, built, bars, lambda, handoff, host, scratch| {
+                let flags = (&mut *host_info, &mut *info);
+                let (f, w) = (&f, &w[..]);
+                water::qd_walk_at(
+                    0.0,
+                    contraction,
+                    gpu,
+                    f,
+                    w,
+                    built,
+                    bars,
+                    lambda,
+                    handoff,
+                    host,
+                    scratch,
+                    flags,
+                )
+            },
+            (&mut *relaxed, &diagonal, TOLERANCE),
+            (
+                &mut part_mut(h_bar, 0, m * m),
+                &mut part_mut(lambda, 0, q * m * m),
+                &mut part_mut(x, 0, m * m),
+            ),
+            (&mut zc, &mut z_o, &mut z_c, &mut theta, &mut zeta),
+        )?;
+        let mut pairs = vec![0.0; n * n];
+        let mut every = vec![0.0; n * (n - 1) / 2];
+        let (mut at, mut taken) = (0, 0);
+        for r in 0..n {
+            for t in r + 1..n {
+                pairs[r + n * t] = zeta[at];
+                if rotating[at] {
+                    every[at] = theta[taken];
+                    taken += 1;
+                }
+                at += 1;
+            }
+        }
+        let e_rho: f64 = (0..n).map(|r| w[r + n * r] * energies[r]).sum();
+        states.push(Multipliers {
+            mix: got.mix,
+            pairs: Some(pairs),
+            z_o,
+            z_c,
+            theta: every,
+            h_bar: download(held, end, h_bar, m * m)?,
+            lambda: download(held, end, lambda, q * m * m)?,
+            x: download(held, end, x, m * m)?,
+            report: Gradient {
+                total: Vec::new(),
+                e_corr: eigenvalues[k] - e_rho,
+                zc,
+                residual: got.residual,
+                products: got.products,
+                asymmetry: got.asymmetry,
+                roots: Vec::new(),
+                eigenvalues: eigenvalues.clone(),
+            },
+        });
+    }
+    Ok(states)
 }
 
 /// Stage 4, the derivative pass at the multipliers `mult` over the
