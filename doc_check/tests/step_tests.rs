@@ -86,9 +86,11 @@ const KEPT: &[(&str, u32)] = &[
 const STAYS: &[(&str, &str)] = &[
     (
         "hessian_device",
-        "its number is fb-steps' own body's (`steps/src/steps/hessian/sum.rs`, with \
-         `one_electron_hessian.rs` and `hessian_response.rs`); moving the body to its crate is \
-         the fix",
+        "measured too small to pay (~1.6 s: the skew H₂CO 1.0 s and the frequencies 0.6 s in \
+         the gate, the cc-pVTZ water and ZnH₂ slow cases); fixture cost: an fb-scf probe \
+         composing `EriManager::rhf_hessian`, `fb_integrals_host::df_hessian` and \
+         `fb_scf::hessian_response`, two `orbitals_reference.py` rows and three references \
+         moved (#3807)",
     ),
     (
         "examples",
