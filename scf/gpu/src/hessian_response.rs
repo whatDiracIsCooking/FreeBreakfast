@@ -33,7 +33,6 @@ use std::ops::Range;
 
 use contracts::requires;
 use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Status;
 use fb_core::fits_i32;
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
@@ -43,7 +42,6 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
-use fb_integrals_host::hessian_store::HessianLayout;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
@@ -127,19 +125,10 @@ impl ResponseTenants<'_> {
     }
 }
 
-/// Where [`mo_stacks`] takes each run of atoms' S^x, T^x and V^x from
-/// (`docs/hessian.md`, "The one-electron store").
-#[derive(Clone, Copy)]
-pub enum FirstDerivatives<'a> {
-    /// Gathered from `hessian_shell`'s store: its layout and its stores of
-    /// the overlap's, the kinetic energy's and the nuclear attraction's
-    /// first derivatives, in that order.
-    Stored(&'a HessianLayout, [&'a [f64]; 3]),
-    /// Built a run at a time by `one_electron_derivative`'s contracted
-    /// forms, the nuclear attraction's over the molecule's point charges:
-    /// past the host cap, where the store holds M¹ alone.
-    Built(&'a Molecule),
-}
+/// Where [`mo_stacks`] takes each run of atoms' S^x, T^x and V^x from:
+/// `fb-integrals`' (`docs/hessian.md`, "The one-electron store"), which
+/// the cubic's E1 reads too.
+pub use fb_integrals::df_eri::FirstDerivatives;
 
 /// Phase 1, the MO stacks: inside the one [`EriManager::jk_derivative`]
 /// of the run over the `n_atom` atoms, at most `atoms` a run, each run's

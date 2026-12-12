@@ -101,12 +101,8 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, PinnedScratch, 
 use fb_core_gpu::device::{part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriManager, ResidentScratch};
+use fb_integrals::df_eri::{CubicE1Buffers, EriManager, FirstDerivatives, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, potential_en_derivative_into,
-};
-use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -441,7 +437,8 @@ impl Step<MainBus> for CubicResponseStep {
 
     /// The module header's groups: the left factors and the MO stacks on
     /// gpu0, E0's MO products, E0's fit terms a run of atoms at a time,
-    /// then E1's derivative J/K and one-electron terms.
+    /// then E1's derivative J/K and one-electron terms,
+    /// [`EriManager::rhf_cubic_e1`].
     ///
     /// # Errors
     /// The manager's calls', a copy's, a gemm's or a trsm's failure.
@@ -882,121 +879,35 @@ impl Step<MainBus> for CubicResponseStep {
         }
         drop(fit);
 
-        // E1: 4 ⟨L_x, V^z_y⟩ for every block of V, then 4 ⟨L_x, h^z L_y⟩.
-        let jk = scope!(info, "E1's derivative J/K");
+        // E1: `fb-integrals`' derivative J/K and one-electron terms.
         out.e1.fill(0.0);
-        {
-            let e1 = &mut out.e1;
-            let mut records = ResidentScratch::new(scratch, (0, 0));
-            manager.jk_derivative_first_order(
-                &dims.eri,
-                (basis, aux),
-                held,
-                &mut records,
-                0..dims.n_atom,
-                (part(&lall, 0, no * x), c_o, o),
-                s,
-                |gpu, atoms, lefts, got| {
-                    let cols = 3 * atoms.len() * lefts.len();
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        xi,
-                        cols as i32,
-                        noi,
-                        4.0,
-                        &part(&lall, 0, no * x),
-                        noi,
-                        &got,
-                        noi,
-                        0.0,
-                        &mut part_mut(&mut a1, 0, x * cols),
-                        xi,
-                    )?;
-                    let h = stage.take().expect("the staging is home");
-                    let h = turn_read!(gpu.stream().download(h, &part(&a1, 0, x * cols))?)?;
-                    let wz = 3 * atoms.len();
-                    for (yl, y) in lefts.clone().enumerate() {
-                        for zl in 0..wz {
-                            let z = 3 * atoms.start + zl;
-                            for xx in 0..x {
-                                e1[(z * x + xx) * x + y] += h[xx + x * (zl + wz * yl)];
-                            }
-                        }
-                    }
-                    stage = Some(h);
-                    log::debug!(
-                        "step 'cubic_response': E1's derivative J/K: run {atoms:?}, left factors \
-                         {lefts:?} carried"
-                    );
-                    fb_core::log::flush();
-                    Ok(())
-                },
-            )?;
-            passes += 1;
-        }
-        drop(jk);
-        let one = scope!(info, "E1's one-electron terms");
-        let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
-        let layout = store.layout();
-        let pool = shared.host_pool();
-        for run in (0..dims.n_atom)
-            .step_by(s)
-            .map(|a| a..(a + s).min(dims.n_atom))
-        {
-            let wz = 3 * run.len();
-            let stack = wz * n * n;
-            let mut h = stage.take().expect("the staging is home");
-            // h^x = T^x + V^x: T into the staging's head, V after it.
-            {
-                let (t_x, v_x) = h[..2 * stack].split_at_mut(stack);
-                pool.install(|| {
-                    if let Some(charges) = &charges {
-                        kinetic_derivative_into(basis, run.clone(), t_x);
-                        potential_en_derivative_into(basis, charges, run.clone(), v_x);
-                    } else {
-                        layout.gather_invariant(store.kinetic_first(), run.clone(), t_x);
-                        layout.gather_potential_en(store.potential_first(), run.clone(), v_x);
-                    }
-                });
-                for (t, v) in t_x.iter_mut().zip(v_x.iter()) {
-                    *t += *v;
-                }
-            }
-            let gpu = held.gpu(GPU0);
-            h = turn_read!(gpu.stream().upload(&mut part_mut(&mut hx, 0, stack), h)?)?;
-            let gpu = held.gpu(GPU0);
-            for zl in 0..wz {
-                let z = 3 * run.start + zl;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    oi * xi,
-                    ni,
-                    1.0,
-                    &part(&hx, n * n * zl, n * n),
-                    ni,
-                    &lall,
-                    ni,
-                    0.0,
-                    &mut hl,
-                    ni,
-                )?;
-                gpu.gemm(
-                    OP_T, OP_N, xi, xi, noi, 4.0, &lall, noi, &hl, noi, 0.0, &mut e1h, xi,
-                )?;
-                h = turn_read!(gpu.stream().download(h, &e1h)?)?;
-                for y in 0..x {
-                    for xx in 0..x {
-                        out.e1[(z * x + xx) * x + y] += h[xx + x * y];
-                    }
-                }
-            }
-            stage = Some(h);
-        }
-        drop(one);
-        sum_splits(x, &mut out.e1);
+        let derivatives = if holds_first_derivatives(shared) {
+            let stores = [
+                store.overlap_first(),
+                store.kinetic_first(),
+                store.potential_first(),
+            ];
+            FirstDerivatives::Stored(store.layout(), stores)
+        } else {
+            FirstDerivatives::Built(&shared.molecule)
+        };
+        manager.rhf_cubic_e1(
+            &dims.eri,
+            (basis, aux, shared.host_pool()),
+            (held, &mut ResidentScratch::new(scratch, (0, 0))),
+            ((dims.n_atom, o), s),
+            (part(&lall, 0, no * x), c_o),
+            derivatives,
+            CubicE1Buffers {
+                products: &mut a1,
+                h: &mut hx,
+                hl: &mut hl,
+                e1h: &mut e1h,
+            },
+            &mut stage,
+            &mut out.e1,
+        )?;
+        passes += 1;
         out.passes = passes;
         Ok(())
     }
