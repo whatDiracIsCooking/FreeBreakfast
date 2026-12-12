@@ -528,8 +528,9 @@ hessian_shell ─┬─ one_electron_cubic
   B it took.
 - **`cubic`**, on gpu0 under its lock: the four groups' sum, its largest
   asymmetry under index permutation and its largest sum over the atoms on
-  an index, then the symmetrized tensor; the cubic force constants in the
-  Hessian's normal modes, one transform (#2806): the `hessian` step's
+  an index, then the symmetrized tensor (`fb_recipes::harmonic::cubic`'s
+  `symmetrize` and `sum_rule`, #3816); the cubic force constants in the
+  Hessian's normal modes, one transform (#2806, `to_modes` since #3816): the `hessian` step's
   harmonic analysis run again on its total, which hands over the
   internal modes `L = M^(−1/2) V` beside the frequencies, then three
   gemms over the tensor.

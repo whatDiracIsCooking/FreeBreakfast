@@ -449,5 +449,6 @@ fn rigid_basis(masses: &[f64], positions: &[Double3], q: &mut [f64]) -> usize {
     k
 }
 
+pub mod cubic;
 #[cfg(test)]
 mod tests;

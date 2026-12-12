@@ -35,10 +35,10 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{scope, turn_read};
+use fb_core_gpu::scope;
 use fb_recipes::harmonic::Harmonic;
+use fb_recipes::harmonic::cubic::{ModeSpans, sum_rule, symmetrize, to_modes};
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -47,7 +47,7 @@ use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_record};
+use crate::steps::{Entry, GPU0, StepKind, read_record};
 
 mod record;
 
@@ -125,41 +125,17 @@ struct Record {
     sum_rule: f64,
 }
 
-/// The transform's tenants of gpu0's scratch, at `m = 3 n_atom` modes, the
-/// most there are: on the device the tensor, L, the two half-transformed
-/// stacks and Φ; pinned, V's landing, the tensor's and L's staging and Φ's.
-struct Transform {
-    e: Span<f64>,
-    l: Span<f64>,
-    t1: Span<f64>,
-    t2: Span<f64>,
-    phi: Span<f64>,
-    h_v: Span<f64>,
-    h_e: Span<f64>,
-    h_l: Span<f64>,
-    h_phi: Span<f64>,
-}
-
 /// The step's scratch on gpu0: the harmonic analysis's at syevd's
-/// `lwork`, then the transform's. One layout for `mem_budget`'s
+/// `lwork`, its pinned landing of V and its modes L, `(3 n_atom)²` each,
+/// then the transform's ([`ModeSpans`]). One layout for `mem_budget`'s
 /// declaration and the body's carving.
-fn layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, Transform) {
+fn layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, [Span<f64>; 2], ModeSpans) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
     let x = 3 * dims.n_atom;
-    let (x2, x3) = (x * x, x * x * x);
-    let transform = Transform {
-        e: device.span(x3),
-        l: device.span(x2),
-        t1: device.span(x3),
-        t2: device.span(x3),
-        phi: device.span(x3),
-        h_v: pinned.span(x2),
-        h_e: pinned.span(x3),
-        h_l: pinned.span(x2),
-        h_phi: pinned.span(x3),
-    };
-    (device, pinned, harmonic, transform)
+    let landing = [pinned.span(x * x), pinned.span(x * x)];
+    let modes = ModeSpans::new(&mut device, &mut pinned, dims.n_atom);
+    (device, pinned, harmonic, landing, modes)
 }
 
 impl Step<MainBus> for CubicStep {
@@ -211,7 +187,7 @@ impl Step<MainBus> for CubicStep {
             )));
         };
         let lwork = shared.syevd_lwork(budget, x)?;
-        let (device, pinned, _, _) = layout(&shared.dims, lwork);
+        let (device, pinned, ..) = layout(&shared.dims, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
@@ -311,56 +287,9 @@ fn sum_groups(out: &mut CubicOutput, view: &View<'_, MainBus, CubicStep>) {
     out.sum_rule = sum_rule(&out.total, x);
 }
 
-/// Each orbit of `e`, `x³` at `(a x + b) x + c`, under the permutations of
-/// its indices set to its six orderings' mean, the same sum in every
-/// element; returns the largest spread within an orbit, `max − min`.
-fn symmetrize(e: &mut [f64], x: usize) -> f64 {
-    let at = |a: usize, b: usize, c: usize| (a * x + b) * x + c;
-    let mut asymmetry = 0.0_f64;
-    for a in 0..x {
-        for b in a..x {
-            for c in b..x {
-                let orbit = [
-                    at(a, b, c),
-                    at(a, c, b),
-                    at(b, a, c),
-                    at(b, c, a),
-                    at(c, a, b),
-                    at(c, b, a),
-                ];
-                let values = orbit.map(|i| e[i]);
-                let (lo, hi) = values
-                    .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| {
-                        (l.min(v), h.max(v))
-                    });
-                asymmetry = asymmetry.max(hi - lo);
-                let mean = values.iter().sum::<f64>() / 6.0;
-                for i in orbit {
-                    e[i] = mean;
-                }
-            }
-        }
-    }
-    asymmetry
-}
-
-/// The largest `|Σ_A e[3 A + k][y][z]|` of `e`, `x³`.
-fn sum_rule(e: &[f64], x: usize) -> f64 {
-    let mut largest = 0.0_f64;
-    for k in 0..3 {
-        for yz in 0..x * x {
-            let sum: f64 = (k..x).step_by(3).map(|r| e[r * x * x + yz]).sum();
-            largest = largest.max(sum.abs());
-        }
-    }
-    largest
-}
-
 /// The harmonic analysis of the `hessian` step's total on gpu0, with its
-/// internal modes L, then `Φ = Σ L L L E` by three gemms: `T1 = Lᵀ E` over
-/// the last index, `T2 = T1 L` over the first, and per mode j of the
-/// first index `Φ_j = T2_j L` over the middle one; one read of Φ.
+/// internal modes L, then `Φ = Σ L L L E` by `fb_recipes`'
+/// [`to_modes`].
 ///
 /// # Errors
 /// The analysis's; an enqueue's or the read's.
@@ -375,8 +304,8 @@ fn normal_modes(
     let x = 3 * shared.dims.n_atom;
     let gpu = held.gpu(GPU0);
     let lwork = gpu.syevd_lwork(x)?;
-    let (_, _, harmonic, spans) = layout(&shared.dims, lwork);
-    let mut h_l = scratch.pinned(GPU0, spans.h_l);
+    let (_, _, harmonic, [h_v, h_l], modes) = layout(&shared.dims, lwork);
+    let mut h_l = scratch.pinned(GPU0, h_l);
     let vibrations = harmonic.analyse(
         gpu,
         scratch,
@@ -384,7 +313,7 @@ fn normal_modes(
         hessian.total(),
         &mut out.frequencies,
         None,
-        Some((spans.h_v, &mut h_l[..])),
+        Some((h_v, &mut h_l[..])),
     )?;
     let m = vibrations.modes;
     out.n_modes = m;
@@ -392,83 +321,13 @@ fn normal_modes(
     if m == 0 {
         return Ok(());
     }
-    let mut h_e = scratch.pinned(GPU0, spans.h_e);
-    h_e.copy_from_slice(&out.total);
-    let (mut e, mut l) = (scratch.device(GPU0, spans.e), scratch.device(GPU0, spans.l));
-    let (mut t1, mut t2, mut phi) = (
-        scratch.device(GPU0, spans.t1),
-        scratch.device(GPU0, spans.t2),
-        scratch.device(GPU0, spans.phi),
-    );
-    // Dropped: each staging is a tenant of the lease, carved until the
-    // step-end sync, and nothing rewrites it.
-    drop(gpu.stream().upload(&mut e, h_e)?);
-    drop(gpu.stream().upload(&mut l, h_l)?);
-    // In range: `mem_budget` refused an x³ past i32, and m is at most x.
-    let (xi, mi) = (x as i32, m as i32);
-    let l_xm = &part(&l, 0, x * m);
-    // T1[i + m (a x + b)] = Σ_z L_zi E_abz.
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        mi,
-        xi * xi,
-        xi,
-        1.0,
-        l_xm,
-        xi,
-        &e,
-        xi,
-        0.0,
-        &mut part_mut(&mut t1, 0, m * x * x),
-        mi,
-    )?;
-    // T2[(i + m b) + m x j] = Σ_a T1[i + m b + m x a] L_aj.
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        mi * xi,
-        mi,
-        xi,
-        1.0,
-        &part(&t1, 0, m * x * x),
-        mi * xi,
-        l_xm,
-        xi,
-        0.0,
-        &mut part_mut(&mut t2, 0, m * x * m),
-        mi * xi,
-    )?;
-    // Φ[i + m k + m² j] = Σ_b T2[i + m b + m x j] L_bk.
-    for j in 0..m {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mi,
-            mi,
-            xi,
-            1.0,
-            &part(&t2, m * x * j, m * x),
-            mi,
-            l_xm,
-            xi,
-            0.0,
-            &mut part_mut(&mut phi, m * m * j, m * m),
-            mi,
-        )?;
-    }
-    let read = gpu
-        .stream()
-        .download(scratch.pinned(GPU0, spans.h_phi), &part(&phi, 0, m * m * m))?;
-    let h_phi = turn_read!(read)?;
-    for i in 0..m {
-        for j in 0..m {
-            for k in 0..m {
-                out.phi[(i * m + j) * m + k] = h_phi[i + m * k + m * m * j];
-            }
-        }
-    }
-    Ok(())
+    to_modes(
+        gpu,
+        (scratch, modes),
+        (&out.total, h_l),
+        (x, m),
+        &mut out.phi,
+    )
 }
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
@@ -515,48 +374,6 @@ mod tests {
         clippy::disallowed_macros,
         reason = "a test's host data, outside any step's body"
     )]
-
-    use super::{sum_rule, symmetrize};
-
-    /// Symmetrizing sets each orbit to its mean, exactly symmetric, and
-    /// reports the largest spread within an orbit; the sum rule sums the
-    /// first index over the atoms.
-    #[test]
-    fn symmetrizing_takes_each_orbits_mean_and_reports_its_spread() {
-        let x = 6;
-        let mut e: Vec<f64> = (0..x * x * x).map(|i| (i % 7) as f64).collect();
-        let at = |a: usize, b: usize, c: usize| (a * x + b) * x + c;
-        let orbit = [
-            at(0, 1, 2),
-            at(0, 2, 1),
-            at(1, 0, 2),
-            at(1, 2, 0),
-            at(2, 0, 1),
-            at(2, 1, 0),
-        ];
-        let values = orbit.map(|i| e[i]);
-        let mean = values.iter().sum::<f64>() / 6.0;
-        let spread = values.iter().fold(0.0_f64, |m, v| m.max(*v))
-            - values.iter().fold(f64::INFINITY, |m, v| m.min(*v));
-        let asymmetry = symmetrize(&mut e, x);
-        assert!(asymmetry >= spread);
-        for i in orbit {
-            assert_eq!(e[i], mean);
-        }
-        for a in 0..x {
-            for b in 0..x {
-                for c in 0..x {
-                    assert_eq!(e[at(a, b, c)].to_bits(), e[at(c, a, b)].to_bits());
-                    assert_eq!(e[at(a, b, c)].to_bits(), e[at(b, a, c)].to_bits());
-                }
-            }
-        }
-        let mut z = vec![0.0; x * x * x];
-        z[at(4, 1, 5)] = 0.25;
-        assert_eq!(sum_rule(&z, x), 0.25);
-        z[at(1, 1, 5)] = -0.25;
-        assert_eq!(sum_rule(&z, x), 0.0);
-    }
 
     /// `[scf]` with `[cubic]`'s plan, dry (`docs/cubic.md`, "Config",
     /// "Steps"): the Hessian's steps then `one_electron_cubic`, `df_cubic`,
