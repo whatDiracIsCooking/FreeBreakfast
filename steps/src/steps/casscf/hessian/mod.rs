@@ -49,7 +49,6 @@ pub mod response;
 pub mod sum;
 mod tenants;
 mod total;
-mod woodbury;
 
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 

@@ -10,6 +10,7 @@ use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::derivative::Point;
+use fb_mcscf::df_hessian::g_lambda;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
 use fb_mcscf::hessian_response::{Columns, RESPONSE_TERMS};
@@ -24,7 +25,6 @@ use super::df::CasscfDfHessianStep;
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::response::CasscfHessianResponseStep;
 use super::tenants::{atoms, every_first};
-use super::woodbury;
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
@@ -133,7 +133,9 @@ pub(super) fn compute(
     let z = view.read_optional(CasscfResponseStep);
     // With dynamic weights the roots' g_r and z_r up for Woodbury's term.
     let woodbury = match (t.dynamic.take(), dynamic, &z) {
-        (Some(spans), Some(weights), Some(z)) => Some(spans.carve(scratch, held, z, weights)?),
+        (Some(spans), Some(weights), Some(z)) => {
+            Some(spans.carve(scratch, held, z.roots(), weights)?)
+        }
         _ => None,
     };
     let woodbury = woodbury
@@ -239,7 +241,7 @@ pub(super) fn compute(
             root_rotation::mixing(weights, &out.lambda_theta[..n3 * pairs])?;
             if let Some(z) = &z {
                 let g = z.roots()[3];
-                woodbury::g_lambda(g, &out.lambda_orbital, count, &mut out.g_lambda);
+                g_lambda(g, &out.lambda_orbital, count, &mut out.g_lambda);
             }
         } else if let Some(sa) = &mut sa {
             let mut relaxed = relaxed.at_weights(at);

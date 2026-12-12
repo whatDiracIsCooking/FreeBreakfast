@@ -14,15 +14,15 @@ use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mcscf::derivative::Point;
-use fb_mcscf::df_hessian::{MixSpans, Sa, SaSpans};
+use fb_mcscf::df_hessian::{MixSpans, Sa, SaSpans, WoodburySpans};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{fock, hessian};
 
 use super::files::CasscfHessianResponseOutput;
+use super::stack_columns;
 use super::tenants::{atoms, layout_weights};
-use super::{stack_columns, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
@@ -40,7 +40,7 @@ use crate::steps::selection::{Space, StringSpans};
 /// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
 /// host ends, the sigma's staging and H's host (its diagonal at its
 /// head), then theirs; at a state average's root, [`SaSpans`] past them,
-/// and with dynamic weights the Woodbury step's ([`woodbury::Spans`]) and
+/// and with dynamic weights the Woodbury step's ([`WoodburySpans`]) and
 /// the mix's ([`MixSpans`]).
 pub(super) struct CpTenants {
     pub(super) device: Layout,
@@ -72,7 +72,7 @@ pub(super) struct CpTenants {
     /// A state average's root's own; none for one root.
     pub(super) root: Option<SaSpans>,
     /// The Woodbury step's, with dynamic weights; none at fixed.
-    pub(super) dynamic: Option<woodbury::Spans>,
+    pub(super) dynamic: Option<WoodburySpans>,
     /// The mix's, with dynamic weights; none at fixed.
     pub(super) mix: Option<MixSpans>,
 }
@@ -80,7 +80,7 @@ pub(super) struct CpTenants {
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past
 /// one root [`SaSpans`], its walk in runs of at most `most` atoms, and
-/// with `dynamic` weights [`woodbury::Spans`] and [`MixSpans`].
+/// with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -132,8 +132,8 @@ pub(super) fn cp_layout(
             (stack_columns(dims.n_atom), roots),
         )
     });
-    let dynamic = dynamic
-        .then(|| woodbury::Spans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
+    let dynamic =
+        dynamic.then(|| WoodburySpans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
     let root = if roots > 1 {
         Some(SaSpans::new(
             (&mut device, &mut pinned),

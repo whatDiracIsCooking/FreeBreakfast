@@ -212,7 +212,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// orbital part ([`root_rotation::Tenants::coupling`],
     /// [`root_rotation::term`]); the response their sum, L_xλ Λ with its transpose. With dynamic
     /// weights the block solve's operator is `A + G W′ Gᵀ`, by Woodbury over
-    /// `casscf_response`'s roots' g_r and z_r (the `woodbury` module's), and
+    /// `casscf_response`'s roots' g_r and z_r (`fb_mcscf::df_hessian::Woodbury`'s), and
     /// each root's g_s·λ^x is formed; the terms are at the mix v and the
     /// dynamic z, L_xλ over the mix's right-hand sides and root I's Hessian
     /// Σ_s v_s ∇²E_s, a one-hot pass a root over Λ and z, and H′ and H″

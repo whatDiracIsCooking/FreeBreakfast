@@ -11,7 +11,9 @@
 //! RDMs ([`fold_run`], [`combine`], [`mix_rdms`], #3685); and in
 //! `casscf_hessian_response` a state average's root past the CP columns,
 //! its four response terms and its field block ([`SaSpans`], [`Sa`],
-//! [`FIELD_TERMS`], #3686). The step
+//! [`FIELD_TERMS`], #3686), and with dynamic weights its CP solve's
+//! Woodbury term from λ₀^x and each root's g_s·λ^x ([`WoodburySpans`],
+//! [`Woodbury`], [`g_lambda`], #3687). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls
 //! them in sequence.
 
@@ -23,6 +25,7 @@ mod mix;
 mod root;
 mod sa;
 mod walk;
+mod woodbury;
 
 pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
@@ -30,6 +33,7 @@ pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use root::{PointRdms, Root, RootSpans, matrices};
 pub use sa::{FIELD_TERMS, Sa, SaSpans};
 pub use walk::{HessianStacks, Targets, Which};
+pub use woodbury::{Woodbury, WoodburySpans, g_lambda};
 
 /// gpu0, where the root's passes run and the mix's tenants sit.
 const GPU0: usize = 0;
