@@ -517,14 +517,16 @@ def test_the_frozen_core_energies_are_on_the_energy_goldens_states():
 
 
 # A case whose fragment went with its last fb-steps reader: `h2co_ccpvdz`'s
-# gradient is fb-mcscf's, from scf.json's row (#3792).
-NO_FRAGMENT = {"h2co_ccpvdz"}
+# gradient is fb-mcscf's, from scf.json's row (#3792), and so are
+# `h6_631g_sa2`'s and `h2co_skew_ccpvdz_sa3_weighted`'s QD gradients and
+# couplings (#3684, #3754).
+NO_FRAGMENT = {"h2co_ccpvdz", "h6_631g_sa2", "h2co_skew_ccpvdz_sa3_weighted"}
 
 
 def fragment_cases() -> list[tuple[str, dict, bool]]:
     single = load("nevpt2_gradient/nevpt2_gradient.json")["cases"]
     return [(c["name"], c, False) for c in single if c["name"] not in NO_FRAGMENT] + [
-        (n, qd(n), True) for n in QD_CASES
+        (n, qd(n), True) for n in QD_CASES if n not in NO_FRAGMENT
     ]
 
 
