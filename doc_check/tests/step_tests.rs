@@ -71,7 +71,7 @@ const METHOD_CRATES: [&str; 6] = [
 /// (`docs/testing.md`, "The move list", its issues as split since). It
 /// may only shrink.
 const KEPT: &[(&str, u32)] = &[
-    ("casscf_dw_hessian_device", 3691),
+    ("casscf_dw_hessian_device", 3883),
     ("df_cubic_device", 3818),
 ];
 
