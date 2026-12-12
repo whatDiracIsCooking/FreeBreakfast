@@ -493,6 +493,29 @@ crates among those it selects, by `devtools/test.py`'s selector).
 | fb-cc and fb-steps | fb-cc fb-steps | 705 | 353 | 352 |
 | fb-scf and its dependents | fb-scf fb-steps | 705 | 372 | 333 |
 
+**Re-measured at the milestone's close** (2026-12-12, #3609): four push
+gates on the RTX 3080 (CUDA, `FREE_BREAKFAST_FAST_TESTS=1`, the card's
+lock held, `--no-cache`, `-j 6`, the box's 1-minute load under 2.1
+throughout). Each push was one scratch commit touching one file, read
+first through `--dry-run`:
+
+| Push | Selects | Test run | Build | Slowest binaries |
+|---|---|---|---|---|
+| docs only | none (`fb-doc-check`, CI's) | - | - | - |
+| steps only | fb-steps | 202 s | 34 s | fb-steps' device 176 s, host 15 s |
+| an `fb-cc` change | fb-cc, fb-steps | 192 s | 7 s | fb-steps' device 156 s, host 15 s |
+| an `fb-mcscf` change | fb-mcscf, fb-steps | 505 s | 27 s | fb-mcscf's device 328 s, fb-steps' device 145 s |
+
+Against the 300 s budget, the steps-only and `fb-cc` pushes are under it
+and an `fb-mcscf` push is not. fb-mcscf's own device binary is over the
+budget on its own, its NEVPT2 files about 260 s of its 328 s (#3895).
+Before the milestone, fb-steps' selection ran 779 s at opt-level 0 and
+539 s at 1 (#3610), and a method PR's push 480 to 1080 s. The opt-level
+bought 240 s of that 779. The fold (#3613) took 123 binaries to 6, which
+removed the 74 s of process start and listing and all but 9 links of
+fb-steps' test build. The moves and conversions took fb-steps' test
+seconds from 705 to about 200.
+
 For #3613: the run took 779 s against 705 s of libtest's `finished in`
 over 123 binaries, so process start and listing are 74 s (9%), 0.6 s a
 binary. `fb-steps`' test build (`cargo test --no-run -p fb-steps`)
