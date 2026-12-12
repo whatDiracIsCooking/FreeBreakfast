@@ -2,21 +2,6 @@
 //! the bus names every `Output` and a step's writes are private to its
 //! module.
 
-/// A solver's flag read: its download's `Pending` (joined with the
-/// results the flag vouches for) synced, after the step's last enqueue,
-/// which waits for no part of the step still to come; the host copies, or
-/// the sync's failure.
-macro_rules! solver_flag {
-    ($e:expr) => {{
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let host = $e.sync();
-        host
-    }};
-}
-
 pub mod casci;
 pub mod casscf;
 pub mod ccsd;
@@ -52,7 +37,7 @@ use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, LockId, ManagerId, staging, triangle_len};
-use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use fb_core_gpu::device::wwr_blas_operation;
 use fb_core_gpu::flow::Step;
 use serde::de::DeserializeOwned;
 
@@ -69,8 +54,6 @@ pub(crate) const GPU0: usize = 0;
 pub(crate) const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 /// BLAS's transposed operand.
 pub(crate) const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-/// `dgmm`'s diagonal on the left: `diag(x) A`.
-pub(crate) const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
 
 /// `[eri]`'s aux basis, which step `S` reads.
 ///

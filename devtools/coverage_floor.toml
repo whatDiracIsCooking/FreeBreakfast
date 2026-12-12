@@ -55,7 +55,8 @@ fb-kernel-abi = { floor = 99.3 }
 # 2026-12-12), tier 4 narrowed to fb-localization and fb-steps, whose
 # localization and Hessian cases are its callers'. #3836 moved the IAOs in:
 # 443/458 at 79d4e05eb (the RTX 3080, 2026-12-12, the same narrowing).
-fb-localization = { floor = 96.7, reason = "#3836 moved the IAOs in, whose defensive refusals (a MINAO function of no norm, an IAO eigensolve's flag, more occupied orbitals than MINAO's functions) no case reaches: 443/458 at 79d4e05eb" }
+# #3837 moved LIVVO in: 581/614 at 60fab8592, before its unit test.
+fb-localization = { floor = 95.0, reason = "#3837 moved LIVVO in, whose refusals (a product past i32, a MINAO shell past f) and the IAOs' defensive ones no chain case reaches: 581/614 at 60fab8592; its unit test reaches 8 more lines (a product past i32, more occupied orbitals than MINAO's functions), so 95.0, the least, holds under the 589/614 they count" }
 fb-localization-sys = { floor = 98.4 }
 fb-mcscf = { floor = 97.4 }
 fb-mp2 = { floor = 99.0 }
