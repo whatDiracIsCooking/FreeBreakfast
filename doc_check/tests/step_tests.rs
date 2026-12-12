@@ -197,7 +197,10 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "casscf_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
+        "its sum is `fb_integrals_host::df_gradient`'s (#3668), which fb-mcscf's gradient cases \
+         compose (#3682); its triplet, SA-2 formaldehyde and stretched water are measured too \
+         small to pay (under 3.0 s, the triplet and the stretched water slow cases); fixture \
+         cost: a ROHF start row and a state-averaged response harness in fb-mcscf (#3812)",
     ),
     (
         "casscf_dw_gradient_device",
