@@ -24,7 +24,8 @@ use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
-use crate::steps::selection::{Space, StringSpans};
+use crate::steps::selection::Space;
+use fb_ci::strings::StringSpans;
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
 /// and the body's carving: [`gradient::Spans`]' first (a state average's

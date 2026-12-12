@@ -9,7 +9,8 @@
 //! layout of a CI vector over an α and a β set: the allowed class pairs'
 //! blocks. [`DeviceStringSet`] is the one device copy of a set's strings
 //! and lists, which every GPU consumer of the set reads in place; for
-//! `N_α = N_β` one set serves both spins.
+//! `N_α = N_β` one set serves both spins. [`StringSpans`] lays the two
+//! copies out as tenants of a step's scratch on gpu0 and carves them.
 //!
 //! **A string is a `u64` bit pattern**, bit k set for orbital k occupied,
 //! so n is at most 64. **Lexical order is ascending integer order**: the
@@ -61,7 +62,7 @@
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::DeviceScratch;
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, HostSlice, Part, Pending, Stream, part};
 
 use crate::fb_ci_space;
@@ -937,4 +938,63 @@ fn put_i32(words: &mut [u64], at: usize, value: i32) {
     let shift = 32 * (at % 2);
     let word = &mut words[at / 2];
     *word = (*word & !(0xffff_ffff_u64 << shift)) | (u64::from(value.cast_unsigned()) << shift);
+}
+
+/// A space's strings on gpu0 as tenants of a step's scratch: the α set's
+/// device copy, and the β's unless the step shares the α copy for both
+/// (`N_α = N_β`), each with its staging, one layout for `mem_budget`'s
+/// declaration and the body's carving.
+pub struct StringSpans {
+    device: (Span<u64>, Option<Span<u64>>),
+    staging: (Span<u64>, Option<Span<u64>>),
+}
+
+impl StringSpans {
+    /// The copies of `sets` after what `device` and `pinned` hold; the β
+    /// set's own copy where `two`.
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        sets: &(StringSet, StringSet),
+        two: bool,
+    ) -> StringSpans {
+        let (a, b) = sets;
+        StringSpans {
+            device: (
+                device.span(DeviceStringSet::staging_len(a)),
+                two.then(|| device.span(DeviceStringSet::staging_len(b))),
+            ),
+            staging: (
+                pinned.span(DeviceStringSet::staging_len(a)),
+                two.then(|| pinned.span(DeviceStringSet::staging_len(b))),
+            ),
+        }
+    }
+
+    /// The copies carved from `scratch` on gpu0 and their uploads of
+    /// `sets` enqueued on `stream`, each dropped: its host end is a tenant
+    /// of the lease, and what reads the copy is on the same stream.
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    pub fn carve<'a>(
+        self,
+        stream: &Stream,
+        sets: &(StringSet, StringSet),
+        scratch: &'a Lease<'_>,
+    ) -> Result<(DeviceStringSet<'a>, Option<DeviceStringSet<'a>>)> {
+        /// The scratch's GPU.
+        const GPU0: usize = 0;
+        let mut alpha = DeviceStringSet::new(scratch.device(GPU0, self.device.0), &sets.0);
+        drop(alpha.upload(stream, &sets.0, scratch.pinned(GPU0, self.staging.0))?);
+        let beta = match (self.device.1, self.staging.1) {
+            (Some(on), Some(staging)) => {
+                let mut beta = DeviceStringSet::new(scratch.device(GPU0, on), &sets.1);
+                drop(beta.upload(stream, &sets.1, scratch.pinned(GPU0, staging))?);
+                Some(beta)
+            }
+            _ => None,
+        };
+        Ok((alpha, beta))
+    }
 }

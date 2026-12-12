@@ -17,12 +17,8 @@
 //! electrons, as PySCF's `mcscf.CASCI(mf, ncas, (n_α, n_β))` over its ROHF
 //! has them.
 
-use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream, part, part_mut};
-
-use crate::steps::GPU0;
 
 /// An active space's shape and the SCF orbital each of C's columns takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,63 +164,6 @@ impl Space {
             j += run;
         }
         Ok(())
-    }
-}
-
-/// A space's strings on gpu0 as tenants of a step's scratch: the α set's
-/// device copy, and the β's unless the step shares the α copy for both
-/// (`N_α = N_β`), each with its staging, one layout for `mem_budget`'s
-/// declaration and the body's carving.
-pub(crate) struct StringSpans {
-    device: (Span<u64>, Option<Span<u64>>),
-    staging: (Span<u64>, Option<Span<u64>>),
-}
-
-impl StringSpans {
-    /// The copies of `sets` after what `device` and `pinned` hold; the β
-    /// set's own copy where `two`.
-    pub(crate) fn new(
-        device: &mut Layout,
-        pinned: &mut Layout,
-        sets: &(StringSet, StringSet),
-        two: bool,
-    ) -> StringSpans {
-        let (a, b) = sets;
-        StringSpans {
-            device: (
-                device.span(DeviceStringSet::staging_len(a)),
-                two.then(|| device.span(DeviceStringSet::staging_len(b))),
-            ),
-            staging: (
-                pinned.span(DeviceStringSet::staging_len(a)),
-                two.then(|| pinned.span(DeviceStringSet::staging_len(b))),
-            ),
-        }
-    }
-
-    /// The copies carved from `scratch` on gpu0 and their uploads of
-    /// `sets` enqueued on `stream`, each dropped: its host end is a tenant
-    /// of the lease, and what reads the copy is on the same stream.
-    ///
-    /// # Errors
-    /// An enqueue's failure.
-    pub(crate) fn carve<'a>(
-        self,
-        stream: &Stream,
-        sets: &(StringSet, StringSet),
-        scratch: &'a Lease<'_>,
-    ) -> Result<(DeviceStringSet<'a>, Option<DeviceStringSet<'a>>)> {
-        let mut alpha = DeviceStringSet::new(scratch.device(GPU0, self.device.0), &sets.0);
-        drop(alpha.upload(stream, &sets.0, scratch.pinned(GPU0, self.staging.0))?);
-        let beta = match (self.device.1, self.staging.1) {
-            (Some(on), Some(staging)) => {
-                let mut beta = DeviceStringSet::new(scratch.device(GPU0, on), &sets.1);
-                drop(beta.upload(stream, &sets.1, scratch.pinned(GPU0, staging))?);
-                Some(beta)
-            }
-            _ => None,
-        };
-        Ok((alpha, beta))
     }
 }
 

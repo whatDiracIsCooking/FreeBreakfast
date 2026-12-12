@@ -11,7 +11,7 @@ use fb_mcscf::solve;
 use super::options::{CasscfStart, dim};
 use super::{CasscfOutput, CasscfStep};
 use crate::bus::Shared;
-use crate::steps::selection::StringSpans;
+use fb_ci::strings::StringSpans;
 
 /// The start from `input`'s files: the orbitals' and the CI's host ends
 /// and device copies.

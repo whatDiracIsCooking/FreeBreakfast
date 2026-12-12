@@ -12,7 +12,8 @@ use super::options::Contraction;
 use crate::bus::{Config, Dims, Shared};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::selection::{Space, StringSpans};
+use crate::steps::selection::Space;
+use fb_ci::strings::StringSpans;
 
 /// The reference's space and roots: `[casci]`'s where the config writes
 /// it, else `[casscf]`'s (`docs/nevpt2.md`, "The two references").

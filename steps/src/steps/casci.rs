@@ -28,8 +28,9 @@ use crate::steps::casscf::options::ORBITALS;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::selection::{Space, StringSpans};
+use crate::steps::selection::Space;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu, read_file};
+use fb_ci::strings::StringSpans;
 pub use options::KeepReference;
 use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 

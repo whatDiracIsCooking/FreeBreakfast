@@ -26,8 +26,9 @@ use fb_mcscf::relaxed_hessian::Response;
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::Nevpt2Step;
-use crate::steps::selection::{Space, StringSpans};
+use crate::steps::selection::Space;
 use crate::steps::{GPU0, OP_N, OP_T};
+use fb_ci::strings::StringSpans;
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards:
 /// the whole walk's where it is under this, else the widest batch under
