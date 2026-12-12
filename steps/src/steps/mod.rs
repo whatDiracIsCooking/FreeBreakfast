@@ -71,8 +71,6 @@ pub(crate) const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 pub(crate) const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// `dgmm`'s diagonal on the left: `diag(x) A`.
 pub(crate) const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-/// `dgmm`'s diagonal on the right: `A diag(x)`.
-pub(crate) const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// `[eri]`'s aux basis, which step `S` reads.
 ///

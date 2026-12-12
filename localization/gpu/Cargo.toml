@@ -1,6 +1,6 @@
 [package]
 name = "fb-localization"
-description = "localization/gpu: the orbital localization over fb-localization-sys' safe launches; pm, the Pipek-Mezey block driver: one block of orbitals localized over Mulliken or a caller's populations, its tenants the caller's step scratch"
+description = "localization/gpu: the orbital localization over fb-localization-sys' safe launches; the Pipek-Mezey block driver, one block of orbitals localized over Mulliken or a caller's populations, and iao, the intrinsic atomic orbitals, their tenants the caller's step scratch"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -20,6 +20,8 @@ fb-basis.workspace = true
 fb-core-gpu.workspace = true
 # The error value and the contracts' value checks.
 fb-core.workspace = true
+# MINAO's overlap beside the basis on the host pool (`iao`).
+fb-integrals-host.workspace = true
 # The Pipek-Mezey launches: the populations, the sweep, L and the schedule.
 fb-localization-sys.workspace = true
 # The sweeps' debug line and the converged line.

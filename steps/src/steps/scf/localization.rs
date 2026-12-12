@@ -89,8 +89,8 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId};
-use fb_core_gpu::device::part;
 use fb_core_gpu::device::syevd_lwork;
+use fb_core_gpu::device::{GpuResources, PartMut, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -100,13 +100,12 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, read_record};
 
-mod iao;
 pub mod livvo;
 pub mod options;
 mod record;
 
+use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use fb_localization::{Block, block_layout, blocks, check_blocks, localize_over};
-use iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use livvo::{Livvo, livvo_layout, livvo_output, localize_virtuals};
 
 use record::{LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record};
@@ -176,6 +175,22 @@ impl LocalizationOutput {
     }
 }
 
+/// MINAO over the run's molecule, beside its basis ([`Minimal::new`]),
+/// read by name from the compiled-in table.
+///
+/// # Errors
+/// MINAO's resolution's, and [`Minimal::new`]'s refusals.
+fn place_minimal(shared: &Shared) -> Result<Minimal> {
+    let stamp = fb_io::basis::resolve_basis("minao")?;
+    Minimal::new(stamp, &shared.molecule, &shared.basis, shared.dims.n_alpha)
+}
+
+/// The IAOs' inverse square roots, `fb_recipes::inverse_sqrt` at the
+/// orthogonalizer's floor, as [`intrinsic_atomic_orbitals`] takes them.
+fn inverse_sqrt(gpu: &GpuResources, values: &mut PartMut<'_, f64>) -> Status {
+    fb_recipes::inverse_sqrt(gpu, values, fb_scf::EIGENVALUE_FLOOR)
+}
+
 impl Step<MainBus> for LocalizationStep {
     const NAME: &'static str = "localization";
     type Output = LocalizationOutput;
@@ -200,7 +215,7 @@ impl Step<MainBus> for LocalizationStep {
         let n = dims.n_ao;
         let options = shared.options::<Self>();
         let ibo = options.mode == options::LocalizationMode::Ibo || options.livvo;
-        let minimal = ibo.then(|| Minimal::place(shared)).transpose()?;
+        let minimal = ibo.then(|| place_minimal(shared)).transpose()?;
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
         let mut lwork = 0;
         if let Some(minimal) = &minimal {
@@ -264,8 +279,8 @@ impl Step<MainBus> for LocalizationStep {
                 let spans = iao_layout(&mut dev, &mut pin, (n, m, k), lwork);
                 let (c, s) = (part(scf.c_device(), 0, n * k), overlap.s());
                 let (a, c_iao) = intrinsic_atomic_orbitals(
-                    gpu,
-                    shared,
+                    (gpu, &inverse_sqrt),
+                    shared.host_pool(),
                     scratch,
                     spans,
                     minimal,
@@ -456,9 +471,9 @@ pub(crate) mod tests {
         reason = "a test's host data, outside any step's body"
     )]
 
-    use super::iao::IaoSpans;
     use super::livvo::{LivvoSpans, MOMENTA};
     use super::*;
+    use fb_localization::iao::IaoSpans;
     use fb_localization::{BlockInfo, BlockSpans};
     use std::path::{Path, PathBuf};
 
@@ -557,7 +572,7 @@ pub(crate) mod tests {
             let (n, m) = (dims.n_ao, dims.n_beta);
             let options = shared.options::<LocalizationStep>();
             let ibo = options.mode == options::LocalizationMode::Ibo || options.livvo;
-            let minimal = ibo.then(|| Minimal::place(shared)).transpose()?;
+            let minimal = ibo.then(|| place_minimal(shared)).transpose()?;
             let mm = minimal.as_ref().map_or(0, Minimal::n);
             let lwork = syevd_lwork([m, mm, mm.saturating_sub(m)], |r| {
                 shared.syevd_lwork(budget, r)
@@ -644,8 +659,8 @@ pub(crate) mod tests {
                     let x = view.read(OrthogonalizerStep);
                     let (s, c) = ((overlap.s(), x.x()), part(&input, 0, n * m));
                     let (a, c_iao) = intrinsic_atomic_orbitals(
-                        gpu,
-                        shared,
+                        (gpu, &inverse_sqrt),
+                        shared.host_pool(),
                         scratch,
                         spans,
                         minimal,

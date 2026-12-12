@@ -389,6 +389,7 @@ dependencies = [
  "fb-basis",
  "fb-core",
  "fb-core-gpu",
+ "fb-integrals-host",
  "fb-localization-sys",
  "log",
 ]

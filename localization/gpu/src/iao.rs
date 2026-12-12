@@ -20,7 +20,7 @@
 //! paper's "twice multiplying with S^-1/2", which also serves a basis too
 //! near singular for a Cholesky solve; `S2⁻¹ B` is `R (R B)` over
 //! `R = S2^-1/2`, by the same eigensolve and floor
-//! ([`EIGENVALUE_FLOOR`]). Both `orth`s are Löwdin's, the same root of the
+//! (the caller's, `fb_scf::EIGENVALUE_FLOOR` in the step's call). Both `orth`s are Löwdin's, the same root of the
 //! small metric (`k × k`, then `m × m`): a symmetric orthogonalization
 //! depends on its columns' scale, so **MINAO's functions are normalized
 //! first** (`S12 D` and `D S2 D`, `D = diag(S2)^-1/2`), on the host: the
@@ -37,36 +37,55 @@
 //! populations `Q^A_ij = Σ_{r ∈ A} C_IAO,ri C_IAO,rj` are the Mulliken
 //! ones over an orthonormal basis, IAO `r` owned by its MINAO function's
 //! atom: the Pipek-Mezey launches over `C_IAO` itself as both `C` and `W`
-//! localize them unchanged (`localize_block`), and `C U` is written back.
+//! localize them unchanged ([`localize_over`](crate::localize_over)), and
+//! `C U` is written back.
+//!
+//! **What the caller hands in.** MINAO resolved by name (the step's
+//! `fb_io::basis::resolve_basis("minao")`), the host pool the overlap runs
+//! on, and the eigenvalues' inverse square root above the floor
+//! (`fb_recipes::inverse_sqrt` at `fb_scf::EIGENVALUE_FLOOR`): this crate
+//! takes no edge to `fb-io`, `fb-recipes` or `fb-scf`.
 
-use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::{BasisSet, BasisStamp};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, PartMut, part_mut};
+use fb_integrals_host::pool::HostPool;
 
-use crate::bus::Shared;
-use crate::steps::{GPU0, OP_N, OP_T, RIGHT};
-use fb_scf::EIGENVALUE_FLOOR;
+use crate::{GPU0, OP_N, OP_T, RIGHT};
+
+/// The eigenvalues' inverse square roots in place, those at or under the
+/// caller's floor zero: `fb_recipes::inverse_sqrt` at the floor, as the
+/// step hands it in.
+pub type InverseSqrt<'f> = &'f dyn Fn(&GpuResources, &mut PartMut<'_, f64>) -> Status;
 
 /// MINAO placed over the run's atoms, and the basis and MINAO side by
 /// side for their overlap: built in `mem_budget`, held in the `Output`.
-pub(crate) struct Minimal {
-    pub(crate) basis: BasisSet,
+pub struct Minimal {
+    /// MINAO over the molecule.
+    pub basis: BasisSet,
     union: BasisSet,
 }
 
 impl Minimal {
-    /// MINAO over `shared`'s molecule, primitive-normalized as the run's
-    /// basis is.
+    /// MINAO (`stamp`, as read by name) over `molecule`,
+    /// primitive-normalized as the run's `basis` is, beside it for their
+    /// overlap, at `n_alpha` occupied orbitals.
     ///
     /// # Errors
     /// `Unsupported`, under `mode = "ibo"` or `livvo`, naming the first element MINAO does not carry
     /// (potassium, and everything past krypton), or with more occupied
-    /// orbitals than MINAO functions.
-    pub(crate) fn place(shared: &Shared) -> Result<Minimal> {
-        let stamp = fb_io::basis::resolve_basis("minao")?.primitive_normalized();
-        for atom in shared.molecule.atoms() {
+    /// orbitals than MINAO functions; `stamp`'s placement's.
+    pub fn new(
+        stamp: BasisStamp,
+        molecule: &Molecule,
+        basis: &BasisSet,
+        n_alpha: usize,
+    ) -> Result<Minimal> {
+        let stamp = stamp.primitive_normalized();
+        for atom in molecule.atoms() {
             let z = fb_basis::molecule::nuclear_charge(atom);
             if stamp.shells_for(z).is_none() {
                 return Err(Error::unsupported(format!(
@@ -76,22 +95,25 @@ impl Minimal {
                 )));
             }
         }
-        let basis = stamp.place(&shared.molecule)?;
-        let m = basis.nao_sphe() as usize;
-        if shared.dims.n_alpha > m {
+        let minao = stamp.place(molecule)?;
+        let m = minao.nao_sphe() as usize;
+        if n_alpha > m {
             return Err(Error::unsupported(format!(
-                "[scf.localization] (mode = \"ibo\" or livvo): {} occupied orbitals, more than MINAO's \
-                 {m} functions span",
-                shared.dims.n_alpha
+                "[scf.localization] (mode = \"ibo\" or livvo): {n_alpha} occupied orbitals, more than MINAO's \
+                 {m} functions span"
             )));
         }
-        let shells = shared.basis.shells().iter().chain(basis.shells());
+        let shells = basis.shells().iter().chain(minao.shells());
         let union = BasisSet::new(shells.cloned().collect());
-        Ok(Minimal { basis, union })
+        Ok(Minimal {
+            basis: minao,
+            union,
+        })
     }
 
     /// MINAO's functions, `m`.
-    pub(crate) fn n(&self) -> usize {
+    #[must_use]
+    pub fn n(&self) -> usize {
         self.basis.nao_sphe() as usize
     }
 }
@@ -99,7 +121,7 @@ impl Minimal {
 /// The IAOs' tenants at `n` AOs, `m` MINAO functions, `k` occupied
 /// columns and `lwork`, the eigensolve's work at `k` and `m`, appended to
 /// `dev` and `pin` after the blocks'.
-pub(crate) struct IaoSpans {
+pub struct IaoSpans {
     /// The IAOs, `n × m`.
     iao: Span<f64>,
     /// `C_IAO`, `m × k`.
@@ -134,7 +156,7 @@ pub(crate) struct IaoSpans {
 const SOLVES: usize = 3;
 
 /// The IAO layout (the module doc's), appended to `dev` and `pin`.
-pub(crate) fn iao_layout(
+pub fn iao_layout(
     dev: &mut Layout,
     pin: &mut Layout,
     (n, m, k): (usize, usize, usize),
@@ -185,7 +207,13 @@ impl Eigen<'_> {
     /// `root = M^-1/2` of the `r × r` symmetric `M` in `vectors`, its
     /// eigenvalues at or under the floor dropped; the solver's flag into
     /// `info[solve]`.
-    fn inverse_root(&mut self, gpu: &GpuResources, r: usize, solve: usize) -> Status {
+    fn inverse_root(
+        &mut self,
+        gpu: &GpuResources,
+        inverse_sqrt: InverseSqrt<'_>,
+        r: usize,
+        solve: usize,
+    ) -> Status {
         let ri = r as i32;
         let (mut vectors, mut values) = (
             part_mut(&mut self.vectors, 0, r * r),
@@ -193,7 +221,7 @@ impl Eigen<'_> {
         );
         let mut info = part_mut(&mut self.info, solve, 1);
         gpu.syevd(r, &mut vectors, &mut values, &mut self.work, &mut info)?;
-        fb_recipes::inverse_sqrt(gpu, &mut values, EIGENVALUE_FLOOR)?;
+        inverse_sqrt(gpu, &mut values)?;
         let mut scaled = part_mut(&mut self.scaled, 0, r * r);
         gpu.dgmm(RIGHT, ri, ri, &vectors, ri, &values, &mut scaled, ri)?;
         let mut root = part_mut(&mut self.root, 0, r * r);
@@ -207,7 +235,7 @@ impl Eigen<'_> {
     #[allow(clippy::too_many_arguments, reason = "the operands and their scratch")]
     fn lowdin(
         &mut self,
-        gpu: &GpuResources,
+        (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
         (n, r): (usize, usize),
         s: &impl DeviceSlice<f64>,
         x: &mut impl DeviceSliceMut<f64>,
@@ -221,7 +249,7 @@ impl Eigen<'_> {
         gpu.gemm(
             OP_T, OP_N, ri, ri, ni, 1.0, &*x, ni, &*sx, ni, 0.0, &mut m, ri,
         )?;
-        self.inverse_root(gpu, r, solve)?;
+        self.inverse_root(gpu, inverse_sqrt, r, solve)?;
         let root = part_mut(&mut self.root, 0, r * r);
         gpu.gemm(
             OP_N, OP_N, ni, ri, ri, 1.0, &*x, ni, &root, ri, 0.0, out, ni,
@@ -232,16 +260,18 @@ impl Eigen<'_> {
 
 /// The IAOs of the `k` occupied columns `c` (`n × k`), `n × m`, and
 /// `C_IAO = IAOᵀ S c` (`m × k`), returned in that order, on gpu0's stream: the module
-/// doc's construction over the overlap `s` and the orthogonalizer's `x`.
+/// doc's construction over the overlap `s` and the orthogonalizer's `x`,
+/// MINAO's overlap on `pool`, each inverse root's eigenvalues through
+/// `inverse_sqrt`.
 ///
 /// # Errors
 /// An enqueue's or a copy's failure; `Numerical` for a MINAO function of
 /// no norm, or an eigensolve that did not converge.
 #[allow(clippy::too_many_arguments, reason = "the construction's operands")]
 #[allow(clippy::too_many_lines, reason = "one construction, gemm by gemm")]
-pub(crate) fn intrinsic_atomic_orbitals<'l>(
-    gpu: &GpuResources,
-    shared: &Shared,
+pub fn intrinsic_atomic_orbitals<'l>(
+    (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
+    pool: &HostPool,
     scratch: &'l Lease<'_>,
     spans: IaoSpans,
     minimal: &Minimal,
@@ -256,7 +286,7 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
     // S12 and S2, MINAO's functions normalized, from the overlap of the
     // two bases side by side: S12's (μ, r) is the triangle's (n + r, μ).
     let mut triangle = scratch.pinned(GPU0, spans.h_triangle);
-    shared.host_pool().install(|| {
+    pool.install(|| {
         fb_integrals_host::s_overlap::overlap_into(&minimal.union, &mut triangle);
     });
     let norm = |r: usize| triangle[lower_index(n + r, n + r)];
@@ -297,7 +327,7 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
     // R = S2^-1/2.
     let mut r2 = dev(spans.r2);
     gpu.stream().copy_device(&mut eigen.vectors, &s2)?;
-    eigen.inverse_root(gpu, m, 0)?;
+    eigen.inverse_root(gpu, inverse_sqrt, m, 0)?;
     gpu.stream().copy_device(&mut r2, &eigen.root)?;
 
     // P12 = X (X S12).
@@ -342,7 +372,15 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
     gpu.gemm(
         OP_N, OP_N, ni, ki, ni, 1.0, x, ni, &sc, ni, 0.0, &mut tilde, ni,
     )?;
-    eigen.lowdin(gpu, (n, k), s, &mut tilde, &mut sc, &mut narrow, 1)?;
+    eigen.lowdin(
+        (gpu, inverse_sqrt),
+        (n, k),
+        s,
+        &mut tilde,
+        &mut sc,
+        &mut narrow,
+        1,
+    )?;
 
     // A = P12 − C E − C~ F + 2 C O F.
     let (mut f, mut o, mut of) = (dev(spans.f), dev(spans.o), dev(spans.of));
@@ -370,7 +408,15 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
     // The IAOs, A orthonormalized under S, and C_IAO = IAOᵀ (S C), S C
     // still in sc.
     let mut iao = dev(spans.iao);
-    eigen.lowdin(gpu, (n, m), s, &mut a, &mut wide, &mut iao, 2)?;
+    eigen.lowdin(
+        (gpu, inverse_sqrt),
+        (n, m),
+        s,
+        &mut a,
+        &mut wide,
+        &mut iao,
+        2,
+    )?;
     let mut c_iao = dev(spans.c_iao);
     gpu.gemm(
         OP_T, OP_N, mi, ki, ni, 1.0, &iao, ni, &sc, ni, 0.0, &mut c_iao, mi,
