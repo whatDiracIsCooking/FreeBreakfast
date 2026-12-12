@@ -27,12 +27,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::df_metric_hessian::metric_hessian;
-use fb_integrals_host::r_moment_gradient::moment_gradient;
-use fb_integrals_host::s_overlap_hessian::overlap_hessian;
-use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
-use fb_integrals_host::v_potential_en::point_charges;
-use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+use fb_integrals_host::df_hessian::whole_terms;
+use fb_mcscf::df_hessian::{self, total};
 
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianOutput;
@@ -45,7 +41,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::root;
 use crate::steps::hessian::sum::HessianStep;
-use crate::steps::hessian::{ORIGIN, harmonic_layout, sum_rule};
+use crate::steps::hessian::{ORIGIN, harmonic_layout};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
@@ -233,10 +229,10 @@ fn analyse(
 
 /// The parts' sum into `out`, the parts under `[hessian] terms`, its
 /// asymmetry, its symmetrized form and its sum rule: the step's work
-/// before the harmonic analysis. The total is E_xy and the response,
-/// `casscf_hessian_response`'s whole of a state average's root too; the
-/// parts are one root's three, or a state average's E_xy and the
-/// response's four terms by name.
+/// before the harmonic analysis. The host terms at `casscf_df_hessian`'s
+/// D, W and W_PQ are [`whole_terms`]', the rest
+/// [`fb_mcscf::df_hessian::total`]'s over them, its pieces and
+/// `casscf_hessian_response`'s response.
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.
@@ -248,88 +244,50 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
         view.read(CasscfDfHessianStep),
         view.read(CasscfHessianResponseStep),
     );
-    let (basis, charges) = (&shared.basis, point_charges(&shared.molecule));
     let stage = scope!("one-electron terms");
-    let (one_electron, overlap, metric) = shared.host_pool().install(|| {
-        let mut one = kinetic_hessian(basis, df.d());
-        let potential = potential_en_hessian(basis, &charges, df.d());
-        one.iter_mut().zip(&potential).for_each(|(t, v)| *t += v);
-        (
-            one,
-            overlap_hessian(basis, df.energy_weighted()),
-            metric_hessian(aux, df.w()),
-        )
-    });
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the five host terms, 3 n_atom × 3 n_atom each: the four arrays the integral \
+                  functions returned here before, as the DF-RHF Hessian's terms; budgeting them \
+                  would move the dry goldens this move keeps"
+    )]
+    let mut host = vec![0.0; 5 * x * x];
+    {
+        let mut parts = host.chunks_exact_mut(x * x);
+        let terms = std::array::from_fn(|_| parts.next().unwrap_or_default());
+        whole_terms(
+            (&shared.basis, aux, &shared.molecule),
+            shared.host_pool(),
+            (df.d(), df.energy_weighted()),
+            &[df.w()],
+            terms,
+        );
+    }
     drop(stage);
     let _sum = scope!("sum and symmetrize");
-    let nuclear = fb_basis::molecule::nuclear_repulsion_hessian(&shared.molecule);
-    let pieces: Vec<(&str, &[f64])> = df.terms().collect();
-    let piece = |name: &str, i: usize| -> f64 {
-        (pieces.iter().find(|(n, _)| *n == name)).map_or(0.0, |(_, p)| p[i])
-    };
-    let part = |t: usize, i: usize| match t {
-        0 => {
-            one_electron[i]
-                + metric[i]
-                + nuclear[i]
-                + [
-                    "three_center",
-                    "coulomb_cross",
-                    "exchange_cross",
-                    "active_cross",
-                ]
-                .iter()
-                .map(|name| piece(name, i))
-                .sum::<f64>()
-        }
-        1 => {
-            -overlap[i]
-                + ["connection_second", "connection_fock", "connection_twice"]
-                    .iter()
-                    .map(|name| piece(name, i))
-                    .sum::<f64>()
-        }
-        _ => response.response()[i],
-    };
-    for (i, h) in out.total.iter_mut().enumerate() {
-        *h = (0..TERMS.len()).map(|t| part(t, i)).sum();
-    }
-    // A state average's parts by name: E_xy's two, then the response's.
-    let names = out.names;
+    let mut host = host.chunks_exact(x * x);
+    let host = std::array::from_fn(|_| host.next().unwrap_or_default());
+    let mut pieces = df.terms().map(|(_, p)| p);
+    let pieces = std::array::from_fn(|_| pieces.next().unwrap_or_default());
     let response_terms: Vec<(&str, &[f64])> = response.terms().collect();
-    let named = |t: usize, i: usize| match names[t] {
-        "explicit" | "connection" | "response" => part(t, i),
-        "exy" => part(0, i) + part(1, i),
-        name => (response_terms.iter().find(|(n, _)| *n == name)).map_or(0.0, |(_, p)| p[i]),
-    };
-    if let Some(terms) = out.terms.as_mut() {
-        for (t, term) in terms.chunks_exact_mut(x * x).enumerate() {
-            for (i, v) in term.iter_mut().enumerate() {
-                *v = named(t, i);
-            }
-        }
-    }
-    // The asymmetry, then the symmetrized form: each pair's mean, the same
-    // sum on both sides.
-    out.asymmetry = 0.0;
-    for r in 0..x {
-        for c in r + 1..x {
-            let (a, b) = (out.total[r * x + c], out.total[c * x + r]);
-            out.asymmetry = out.asymmetry.max((a - b).abs());
-            let mean = 0.5 * (a + b);
-            out.total[r * x + c] = mean;
-            out.total[c * x + r] = mean;
-        }
-    }
-    out.sum_rule = sum_rule(&out.total, x);
+    let names = out.names;
+    let table = out.terms.as_deref_mut().map(|t| (names, t));
+    (out.asymmetry, out.sum_rule) = total(
+        x,
+        host,
+        pieces,
+        (response.response(), &response_terms),
+        &mut out.total,
+        table,
+    );
     Ok(())
 }
 
 /// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
-/// the dipole integrals' derivative at `casscf_df_hessian`'s D^AO on the
-/// host pool (at a state average the Lagrangian's relaxed D, so with z's
-/// part in, with dynamic weights the mix v's), its field connection,
-/// `casscf_hessian_response`'s field block and the nuclei's charges.
+/// [`fb_mcscf::df_hessian::dipole_derivative`] at `casscf_df_hessian`'s
+/// D^AO (at a state average the Lagrangian's relaxed D, so with z's part
+/// in, with dynamic weights the mix v's), its field connection and
+/// `casscf_hessian_response`'s field block.
 fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
     let shared = view.shared();
     let (df, response) = (
@@ -337,20 +295,13 @@ fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, Cas
         view.read(CasscfHessianResponseStep),
     );
     let _dipole = scope!("dipole derivative");
-    let explicit = shared
-        .host_pool()
-        .install(|| moment_gradient(&shared.basis, ORIGIN, 1, df.d()));
-    let atoms = shared.molecule.atoms();
-    let (connection, field) = (df.field_connection(), response.field());
-    for (i, d) in out.dipole_derivative.iter_mut().enumerate() {
-        let (coordinate, c) = (i / DIPOLE, i % DIPOLE);
-        let nucleus = if coordinate % 3 == c {
-            f64::from(fb_basis::molecule::nuclear_charge(&atoms[coordinate / 3]))
-        } else {
-            0.0
-        };
-        *d = nucleus - (explicit[i] + connection[i] + field[i]);
-    }
+    df_hessian::dipole_derivative(
+        (&shared.basis, &shared.molecule),
+        shared.host_pool(),
+        (df.d(), ORIGIN),
+        (df.field_connection(), response.field()),
+        &mut out.dipole_derivative,
+    );
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").
