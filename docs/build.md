@@ -50,6 +50,24 @@ one-crate edit's relink costs what it did. Only `opt-level` moves:
 contract is on, and since Rust neither contracts nor reassociates at any
 opt-level, no tolerance moves with it.
 
+The profile's debug info is the default, full (`debug = 2`), and nothing
+names a linker. On x86-64 Linux rustc already links with its bundled
+`rust-lld` (each test binary's `.comment` reads `Linker: LLD`). Nothing
+else was set because none of the alternatives was clearly faster (#3694).
+Measured on the RTX 3080's box under its lock, `-j 6`, uncached, from a
+fresh target directory and after a one-line edit of `fb-scf` and of
+`fb-steps`, the 37 links of `cargo test --no-run -p fb-steps` (9 after an
+edit) summed 2 to 8 s under every setting: about 2 % of a fresh build's
+job-seconds. The builds' wall clocks moved within their noise. The
+settings tried were `line-tables-only`, `split-debuginfo = "unpacked"`
+and `line-tables-only` with the dependencies at `debug = 0`. Their one
+real effect is on disk: fb-steps' test binaries are 1.7 GiB at full, of
+which 1.3 GiB is debug info, and 0.8 GiB at `line-tables-only`. At
+`line-tables-only` a contract's panic still names its file and line, but
+the backtrace's frames lose their paths (`symmetrize` in place of
+`fb_integrals_host::df_hessian::symmetrize`). A link's high share in
+PR 3643's timings was the load of that box, not the link.
+
 Tier 3, everything that needs neither card nor library, builds with no
 CMake step at all. Its crates are not listed by hand: `devtools/test.py
 link-free`, from the repository root, finds them in the graph and runs
