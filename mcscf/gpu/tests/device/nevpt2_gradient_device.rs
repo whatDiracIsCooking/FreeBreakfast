@@ -1,12 +1,15 @@
-//! The NEVPT2 nuclear gradient (tier 4, #3663): `nevpt2_reference`'s
+//! The NEVPT2 nuclear gradient (tier 4, #3663, #3792): `nevpt2_reference`'s
 //! [`gradient`] harness, from a DF-CASSCF converged in the test from the
 //! tree's own DF-SCF (`scf.json`'s rows, no SCF in the plan), through the
 //! single-state Lagrangian, the derivative pass and the host sum, against
-//! `nevpt2_gradient/nevpt2_gradient.json`'s Richardson values
-//! (`tools/emit/nevpt2_gradient_reference.py`): `h2o_skew_ccpvdz`, the
-//! skewed water in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`
-//! of `h2o_skew_ccpvdz`'s row, SC and PC. `fb-steps`' `nevpt2_gradient_device`
-//! keeps the chain run through the config.
+//! `nevpt2_gradient/`'s Richardson values
+//! (`tools/emit/nevpt2_gradient_reference.py`), SC and PC:
+//! `nevpt2_gradient.json`'s `h2o_skew_ccpvdz`, the skewed water in
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`, and its
+//! `h2co_ccpvdz`, formaldehyde at its C₂ᵥ geometry, CAS(6,6) over
+//! `[5, 6, 7, 8, 9, 10]`; and `nevpt2_gradient_frozen_core.json`'s water
+//! with its O 1s frozen. `fb-steps`' `nevpt2_gradient_device` keeps the
+//! chain run through the config and the round trip.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
@@ -41,16 +44,20 @@ const TRANSLATION_BAR: f64 = 1e-8;
 const GATE: f64 = 1e-8;
 
 /// Case `name` of `nevpt2_gradient/<file>` from `scf.json`'s row of the
-/// same name, at `contraction`: the gradient against the case's
+/// same name, at `contraction` and with the case's `frozen_core` (0
+/// where it has none) frozen: the gradient against the case's
 /// Richardson value of the contraction's energy, every component at
 /// [`GRADIENT_BAR`], its sum over atoms at [`TRANSLATION_BAR`], the
-/// Z-vector's residual at [`TOLERANCE`] and the gate at [`GATE`].
+/// Z-vector's residual at [`TOLERANCE`] and the gate at [`GATE`]. With a
+/// frozen core, z^c's frozen–correlated block is not zero: the pairs past
+/// the frozen orbitals are divided too.
 fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
     let doc = json(&format!("nevpt2_gradient/{file}"));
     let case = (doc["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
         .expect("the case");
     let size = |key: &str| case[key].as_u64().expect("a size") as usize;
+    let frozen = case["frozen_core"].as_u64().unwrap_or(0) as usize;
     let active: Vec<usize> = (case["active"].as_array().expect("active").iter())
         .map(|i| i.as_u64().expect("an index") as usize)
         .collect();
@@ -70,7 +77,7 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
         },
         variants: vec![Variant {
             pc: contraction == "pc",
-            frozen: 0,
+            frozen,
         }],
         qd: false,
     });
@@ -125,6 +132,18 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
             "{name} {contraction}: axis {axis} sums to {sum:e}"
         );
     }
+    if frozen > 0 {
+        let (n, nc) = (got.zc.len().isqrt(), size("ncore"));
+        let block = (0..frozen)
+            .flat_map(|i| (frozen..nc).map(move |j| (i, j)))
+            .map(|(i, j)| got.zc[i + j * n].abs())
+            .fold(0.0, f64::max);
+        println!("{name} {contraction}: z^c's frozen–correlated block reaches {block:.3e}");
+        assert!(
+            block > 0.0,
+            "{name} {contraction}: z^c skips the frozen pairs"
+        );
+    }
 }
 
 /// Skewed water's SC and PC gradients.
@@ -133,5 +152,29 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
 fn water_sc_and_pc_gradients_are_the_richardson_values() {
     for contraction in ["sc", "pc"] {
         reaches_the_richardson_values("nevpt2_gradient.json", "h2o_skew_ccpvdz", contraction);
+    }
+}
+
+/// Formaldehyde's SC and PC gradients, CAS(6,6) at its C₂ᵥ geometry.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values("nevpt2_gradient.json", "h2co_ccpvdz", contraction);
+    }
+}
+
+/// Skewed water's SC and PC gradients with its O 1s frozen (`frozen_core
+/// = 1`, what `true` resolves to), against
+/// `nevpt2_gradient_frozen_core.json`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values(
+            "nevpt2_gradient_frozen_core.json",
+            "h2o_skew_ccpvdz",
+            contraction,
+        );
     }
 }

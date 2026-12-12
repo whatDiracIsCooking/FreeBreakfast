@@ -218,12 +218,6 @@ const STAYS: &[(&str, &str)] = &[
         "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/{sum,nac}.rs`); moving the body to its crate is the fix",
     ),
     (
-        "nevpt2_gradient_device",
-        "its water's gradients are fb-mcscf's `nevpt2_gradient_device` over \
-         `nevpt2_reference::gradient` (#3663); its formaldehyde and frozen-core cases convert there \
-         in #3792, which drops this entry",
-    ),
-    (
         "qd_nevpt2_gradient_device",
         "its fixed-weight states' gradients are fb-mcscf's `nevpt2_qd_device` over \
          `nevpt2_reference::gradient::qd` (#3684), the H8 ring its one chain run; its frozen-core, \
