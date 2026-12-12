@@ -53,8 +53,9 @@ fb-io = { floor = 98.6 }
 fb-kernel-abi = { floor = 99.3 }
 # First measured: 218/222 at 1f71ea6fd with its unit tests (the RTX 3080,
 # 2026-12-12), tier 4 narrowed to fb-localization and fb-steps, whose
-# localization and Hessian cases are its callers'.
-fb-localization = { floor = 98.1 }
+# localization and Hessian cases are its callers'. #3836 moved the IAOs in:
+# 443/458 at 79d4e05eb (the RTX 3080, 2026-12-12, the same narrowing).
+fb-localization = { floor = 96.7, reason = "#3836 moved the IAOs in, whose defensive refusals (a MINAO function of no norm, an IAO eigensolve's flag, more occupied orbitals than MINAO's functions) no case reaches: 443/458 at 79d4e05eb" }
 fb-localization-sys = { floor = 98.4 }
 fb-mcscf = { floor = 97.4 }
 fb-mp2 = { floor = 99.0 }

@@ -26,11 +26,30 @@
 //! `C_b` diagonalizes the Fock matrix within the block. The callers are
 //! `fb-steps`' `localization` step and the DF-RHF Hessian's cross terms.
 //!
+//! **The intrinsic atomic orbitals** ([`iao`]): MINAO placed over the
+//! molecule ([`iao::Minimal`]), the IAOs of the occupied orbitals and
+//! their coefficients over them, whose populations the IBOs localize.
+//!
 //! **One crate, not a module of its sys crate** (`docs/testing.md`,
 //! "Selection: the workspace graph is the selection graph"): it forbids
 //! `unsafe`, which the sys crate's FFI needs.
 
 #![forbid(unsafe_code)]
+
+/// A solver's flag read: its download's `Pending` synced, after the
+/// body's last enqueue (`docs/gpu_layer.md`, "The runtime").
+macro_rules! solver_flag {
+    ($e:expr) => {{
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a body reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let host = $e.sync();
+        host
+    }};
+}
+
+pub mod iao;
 
 use contracts::requires;
 use fb_basis::BasisSet;
@@ -54,6 +73,8 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// `dgmm`'s diagonal on the left: `diag(x) A`.
 const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+/// `dgmm`'s diagonal on the right: `A diag(x)`.
+const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// What a block's loop is run with: the caller's table's keys, each
 /// documented with its default on `fb_steps::LocalizationTable`.

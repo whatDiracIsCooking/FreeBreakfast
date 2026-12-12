@@ -59,7 +59,7 @@ use fb_localization_sys::FB_PM_MAX_OCCUPIED;
 
 use contracts::requires;
 
-use super::iao::Minimal;
+use fb_localization::iao::Minimal;
 use fb_localization::{Block, BlockSpans, block_layout, localize_over};
 
 use super::LocalizationOutput;
@@ -215,7 +215,7 @@ pub(super) fn livvo_output(
 }
 
 /// The LIVVOs of `block`'s occupied columns into `out`: the module doc's
-/// VVOs from the `iao` and `c_iao` [`intrinsic_atomic_orbitals`](super::iao::intrinsic_atomic_orbitals)
+/// VVOs from the `iao` and `c_iao` [`intrinsic_atomic_orbitals`](fb_localization::iao::intrinsic_atomic_orbitals)
 /// built over `minimal`, then their sweeps, on gpu0's guarded stream.
 /// `block.c` and `block.epsilon` are the SCF's every column and energy,
 /// `block.m` the occupied count `k`; nothing runs for no LIVVO, every
