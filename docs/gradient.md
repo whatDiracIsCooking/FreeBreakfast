@@ -940,7 +940,7 @@ pass one's, which stream: on water three rows there and ten in pass
 two, many batches of its 116 rows in both; a J/K width of one row leaves
 a buffer that holds no batch of the widest aux shell. The whole gradient is held to the prototype's PySCF references
 at its bars, 1e-8 a term and 1e-9 the sum over atoms: the one-electron
-terms in `fb-integrals-host` (`integrals/host/tests/gradient.rs`), Coulomb
+terms in `fb-integrals-host` (`integrals/host/tests/host/gradient.rs`), Coulomb
 and exchange in `fb-integrals` (`integrals/gpu/tests/device/gradient_device.rs`),
 each at the run directories' committed orbitals, and the total, the
 `gradient` step's own sum, in `steps/tests/device/gradient_device.rs`.

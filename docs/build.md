@@ -171,7 +171,7 @@ critical line flushed before `abort`, the buffered tail flushed at exit) is
 what survives the process ending.
 
 The mmd wrappers' refusals and the library's load check are
-`integrals/sys/tests/mmd.rs`. S, T and V have no kernel here: the host
+`integrals/sys/tests/host/mmd.rs`. S, T and V have no kernel here: the host
 crates form them, and the forked overlap, kinetic and nuclear-attraction
 launchers left with their tests, as the metric's, the spherical-aux packed
 three-center one's and the undressed bound's did (#2027). The steps' calls

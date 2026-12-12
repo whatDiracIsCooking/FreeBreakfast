@@ -1353,8 +1353,9 @@ card OOMed it. So:
   planted self-check, built only under its feature. A child re-run passes
   its case's whole path. `doc_check/tests/test_binaries.rs` lists each held
   crate's binaries and why each is apart, so a new top-level file under
-  its `tests/` fails; `fb-steps`, `fb-mcscf`, `fb-integrals` and
-  `fb-recipes` are held.
+  its `tests/` fails; `fb-steps`, `fb-mcscf`, `fb-integrals`,
+  `fb-integrals-sys`, `fb-integrals-host` (link-free, its one binary
+  `tests/host/`) and `fb-recipes` are held.
 - **Threads within a case are the case's own.** A tier-4 test's plan
   starts its executor and host pool itself, and they are joined when the
   plan drops
@@ -1473,16 +1474,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `h2co_dynamic_weights_reach_the_reference`
   (`tests/device/dw_solve_device.rs`), the dynamically weighted loop on H₂CO at
   β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
-  `casscf_examples` (`tests/examples.rs`), whose `casscf_dw.toml` runs
+  `casscf_examples` (`tests/device/examples.rs`), whose `casscf_dw.toml` runs
   the dynamic weights through the binary, is its fast representative.
 - `fb-steps`' `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`
-  (`tests/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
+  (`tests/device/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
   the DF-ROHF of CH₂'s triplet in cc-pVDZ, the chain to the CASSCF's
   gradient against PySCF's `df.grad.casscf`;
   `h2o_gradient_matches_pyscfs_df_casscf` there is its fast
   representative.
 - `fb-steps`' `the_stretched_water_root_matches_the_fixture`
-  (`tests/casscf_gradient_device.rs`), `[casscf]` with `[gradient] root =
+  (`tests/device/casscf_gradient_device.rs`), `[casscf]` with `[gradient] root =
   1` over three roots at (0.5, 0.3, 0.2) in 6-31G, started from
   `casscf_stretched.json`'s orbitals and CI, against its exact gradient;
   `formaldehyde_sa2_roots_match_pyscfs_sacasscf` there is its fast
@@ -1498,58 +1499,58 @@ item's case its first name after the crate, which `fb-doc-check`'s
   difference; `skew_formaldehyde_sa3_coupling_densities_match_pyscf`
   there is its fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_3_matches_the_difference`
-  (`tests/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
+  (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[gradient]` over the skew H₂CO's two roots, each root a run
   from `dw_casscf_derivatives.json`'s orbitals and CI, against its outer
   loop's difference; `examples.rs`' `casscf_dw_gradient_example` is its
   fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_matches_the_difference_and_u_matters`
-  (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside each
+  (`tests/device/casscf_dw_gradient_device.rs`), the same at β = 10, beside each
   root's u = 0 control; `examples.rs`' `casscf_dw_gradient_example` is its
   fast representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_3_matches_the_difference`
-  (`tests/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
+  (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run
   from `dw_casscf_derivatives.json`'s orbitals and CI, against its overlap
   difference; `examples.rs`' `casscf_dw_nac_example` is its fast
   representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_10_matches_the_difference_and_u_matters`
-  (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
+  (`tests/device/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
   u = 0 control; `examples.rs`' `casscf_dw_nac_example` is its fast
   representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient`
-  (`tests/casscf_dw_hessian_device.rs`), `casscf_df_hessian` at
+  (`tests/device/casscf_dw_hessian_device.rs`), `casscf_df_hessian` at
   `[casscf] dynamic_weights_beta = 3` over the skew H₂CO's two roots, each
   root a run from `dw_casscf_derivatives.json`'s orbitals and CI, its
   gradient through z against `dw_casscf_hessian.json`'s;
   `a_state_averages_root_matches_the_fixture`
-  (`tests/casscf_hessian_device.rs`) is its fast representative.
+  (`tests/device/casscf_hessian_device.rs`) is its fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient`
-  (`tests/casscf_dw_hessian_device.rs`), the same at β = 10;
+  (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10;
   `a_state_averages_root_matches_the_fixture` is its fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
-  (`tests/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
+  (`tests/device/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
   resident and walked a root at a time under a cap on the derivative
   stacks; `dynamic.rs`' `the_stacks_walk_a_root_at_a_time_past_the_cap`
   is its fast representative.
 - `fb-steps`' `every_state_averages_root_matches_the_fixture`
-  (`tests/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
+  (`tests/device/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
   roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2) averages;
   `a_state_averages_root_matches_the_fixture`, one root of each, is its
   fast representative.
 - `fb-steps`' `formaldehyde_hessian_along_the_direction_matches_pyscfs_difference`
-  (`tests/casscf_hessian_device.rs`), `[casscf]` with `[hessian]` over
+  (`tests/device/casscf_hessian_device.rs`), `[casscf]` with `[hessian]` over
   H₂CO CAS(4,3) cc-pVDZ from `casscf_hessian_directional.json`'s
   orbitals and CI, H·d against its difference of PySCF's gradient;
   `the_stretched_waters_hessian_matches_the_fixture` there is its fast
   representative.
 - `fb-steps`' `every_equal_pairs_root_matches_the_fixture`
-  (`tests/casscf_hessian_device.rs`), the other roots of the stretched
+  (`tests/device/casscf_hessian_device.rs`), the other roots of the stretched
   water's (0.5, 0.5), three equal and (0.4, 0.4, 0.2) averages, the pairs
   of equal weights' term among them; `an_equal_pairs_root_matches_the_fixture`,
   one root of each, is its fast representative.
 - `fb-steps`' `formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference`
-  (`tests/casscf_hessian_device.rs`), the same H·d at both roots of
+  (`tests/device/casscf_hessian_device.rs`), the same H·d at both roots of
   H₂CO's SA-2, a pair of equal weights;
   `an_equal_pairs_root_matches_the_fixture` there is its fast
   representative.
@@ -1568,7 +1569,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   path's recorded energies, a full SCF run each;
   `waters_energy_matches_the_old_paths` is its family's representative.
 - `fb-steps`' `the_default_threshold_keeps_benzenes_energy`
-  (`tests/schwarz_device.rs`), benzene's DF-RHF at the default `[eri]
+  (`tests/device/schwarz_device.rs`), benzene's DF-RHF at the default `[eri]
   schwarz_threshold` against 0 on the step layer, two full SCF runs;
   `eri_device.rs`'s
   `the_screen_zeroes_only_columns_under_the_threshold_on_benzene` is its
@@ -1580,7 +1581,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz` is
   its family's representative.
 - `fb-steps`' `gly10s_check_converges_at_the_defaults`
-  (`tests/stability_device.rs`), gly10's stability check at the
+  (`tests/device/stability_device.rs`), gly10's stability check at the
   `[scf.stability]` defaults, about 15 s of SCF and Davidson; water's
   `waters_lowest_eigenvalues_match_pyscf` is its family's representative.
 - `fb-integrals`' `matches_the_difference_and_sums_to_zero_at_g_and_l_8`
@@ -1602,7 +1603,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `matches_the_difference_of_the_hessian_is_symmetric_and_sums_to_zero`,
   the water's, is its family's representative.
 - `fb-steps`' `the_skew_water_in_cc_pvtz_matches_pyscf`
-  (`tests/hessian_device.rs`), `[scf]` with `[hessian]` on the skew water
+  (`tests/device/hessian_device.rs`), `[scf]` with `[hessian]` on the skew water
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
   chain over the larger sets; `the_skew_water_in_cc_pvdz_matches_pyscf` is
   its family's representative.
@@ -1613,7 +1614,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   l = 7 and 8 in the fitting set; `water_in_cc_pvdz_matches_pyscf` is its
   family's representative.
 - `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_matches_pyscf`
-  (`tests/hessian_device.rs`), `[scf]` with `[hessian]` on the same ZnH2
+  (`tests/device/hessian_device.rs`), `[scf]` with `[hessian]` on the same ZnH2
   against PySCF's `df.hessian.rhf`, the whole chain over its sets;
   `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
   representative.
@@ -1624,14 +1625,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `water_first_order_slices_match_the_hessians_difference_at_any_run_width`
   is its family's representative.
 - `fb-steps`' `the_skew_formaldehyde_in_cc_pvtz_matches_the_hessians_difference`
-  (`tests/cubic_device.rs`), `[scf]` with `[cubic]` on the skew
+  (`tests/device/cubic_device.rs`), `[scf]` with `[cubic]` on the skew
   formaldehyde in cc-pVTZ / cc-pVTZ-JKFIT against #2796's Richardson
   difference of the Hessian along three directions, the whole chain over
   f orbital and g aux shells; `the_skew_water_matches_the_hessians_difference`
   is its family's representative, and `examples.rs`' `cubic_example`, the
   example's chain through the binary, its end-to-end level's
   representative.
-- `fb-steps`' `the_default_screen_keeps_the_cubic` (`tests/cubic_device.rs`),
+- `fb-steps`' `the_default_screen_keeps_the_cubic` (`tests/device/cubic_device.rs`),
   the stretched water dimer's cubic at the default `[eri]
   schwarz_threshold` against the unscreened one, two cubics and two
   Hessians of eighteen coordinates; the same file's
@@ -1658,7 +1659,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `fb-steps`' `the_conventional_slabs_round_trip` is its family's
   representative.
 - `fb-integrals-sys`' `the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows`
-  (`tests/conventional.rs`), water's g rows in cc-pVQZ against PySCF;
+  (`tests/device/conventional.rs`), water's g rows in cc-pVQZ against PySCF;
   `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several`
   is its family's representative.
 - `fb-integrals`' `narrowest_and_split_passes_agree_with_the_widest_fused_one`
@@ -1691,17 +1692,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
   family's representative.
 - `fb-steps`' `znh2s_g_orbital_energy_matches_pyscf`
-  (`tests/chain_device.rs`), the skew ZnH2's DF-RHF energy in cc-pVTZ /
+  (`tests/device/chain_device.rs`), the skew ZnH2's DF-RHF energy in cc-pVTZ /
   cc-pVTZ-acCD-6-6 against PySCF's;
   `the_water_dications_energy_matches_pyscfs` is its family's
   representative.
 - `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_holds`
-  (`tests/runs_device.rs`), the same ZnH2's committed run directory
+  (`tests/device/runs_device.rs`), the same ZnH2's committed run directory
   against its fixtures, about 19 s of gradient and Hessian in the gate's
   debug build; `the_skew_water_in_cc_pvdz_holds` is its family's
   representative.
 - `fb-integrals-host`' `the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz`
-  (`tests/one_electron_hessian.rs`), V's second derivative in cc-pVTZ
+  (`tests/host/one_electron_hessian.rs`), V's second derivative in cc-pVTZ
   against its gradient's committed difference;
   `the_potential_hessian_is_the_gradients_central_difference` is its
   family's representative.
@@ -1717,72 +1718,72 @@ item's case its first name after the crate, which `fb-doc-check`'s
   fused one; `the_pass_matches_the_energys_difference_on_a_skew_water` is
   its family's representative.
 - `fb-steps`' `several_gpus_give_benzenes_energy_on_one`
-  (`tests/chain_device.rs`), benzene's loop on every list of GPUs the card
+  (`tests/device/chain_device.rs`), benzene's loop on every list of GPUs the card
   gives and at forced batches against one GPU's;
   `rohf_device.rs`' `the_water_cation_on_two_gpus_and_replayed_holds_its_energy`
   is its family's representative.
 - `fb-steps`' `a_bar_under_the_floor_switches_at_the_cap`
-  (`tests/chain_device.rs`), benzene's mixed loop switching at the cap,
+  (`tests/device/chain_device.rs`), benzene's mixed loop switching at the cap,
   against its fp64 loop; `the_mixed_loop_gives_the_fp64_loops_energy` is
   its family's representative.
 - `fb-steps`' `ediis_converges_to_the_default_loops_energy`
-  (`tests/chain_device.rs`), water's and benzene's `"ediis+cdiis"` loops,
+  (`tests/device/chain_device.rs`), water's and benzene's `"ediis+cdiis"` loops,
   alone and with fp32 copies, against the default loop's;
   `ediis_finds_stretched_f2s_lower_solution` is its family's
   representative.
 - `fb-steps`' `gdm_converges_to_the_default_loops_energy`
-  (`tests/chain_device.rs`), water's and benzene's GDM loops against the
+  (`tests/device/chain_device.rs`), water's and benzene's GDM loops against the
   default loop's; `diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2`
   is its family's representative.
 - `fb-steps`' `trah_converges_to_the_default_loops_energy`
-  (`tests/chain_device.rs`), water's and benzene's TRAH loops against the
+  (`tests/device/chain_device.rs`), water's and benzene's TRAH loops against the
   default loop's; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
   is its family's representative.
 - `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part`
-  (`tests/mp2_df_hessian_device.rs`), `[mp2]` with `[hessian]`'s
+  (`tests/device/mp2_df_hessian_device.rs`), `[mp2]` with `[hessian]`'s
   chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
   `waters_explicit_part_matches_the_dense_script` is its family's
   representative.
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part`
-  (`tests/mp2_hessian_amplitudes_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at one atom a batch with the
+  (`tests/device/mp2_hessian_amplitudes_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at one atom a batch with the
   least `[mp2]` and `[eri] mem_per_gpu` and on two logical GPUs of one
   card against the plain run;
   `waters_first_order_density_and_amplitudes_part_match_the_references` is
   its family's representative.
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_response_part`
-  (`tests/mp2_hessian_response_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at the least `[eri] mem_per_gpu`
+  (`tests/device/mp2_hessian_response_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
   `waters_response_part_matches_the_dense_script_and_sums_symmetric` is its
   family's representative.
 - `fb-steps`' `ammoniums_hessian_matches_the_reference`
-  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over the
+  (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over the
   skew ammonium from its SCF; `waters_hessian_matches_the_reference` is
   its family's representative, and `examples.rs`' `mp2_hessian_example`,
   the example's chain through the binary, its end-to-end level's
   representative.
 - `fb-steps`' `carbon_monoxides_hessian_matches_the_reference`
-  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over
+  (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over
   carbon monoxide in cc-pVTZ, its f shells through every derivative call;
   `waters_hessian_matches_the_reference` is its family's representative.
 - `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_hessian`
-  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
+  (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   three times, at the least `[eri]` and `[mp2] mem_per_gpu` and on two
   logical GPUs of one card against the plain run;
   `waters_hessian_matches_the_reference` is its family's representative.
 - `fb-steps`' `a_loaded_hessian_response_gives_the_same_hessian`
-  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
+  (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, the second loading `hessian_response` from the first's files;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its
   family's representative.
 - `fb-steps`' `the_default_triangle_gives_the_mo_store_s_hessian`
-  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
+  (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, its CPHF over the explicit orbital Hessian, the default, and
   over the MO store;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its
   family's representative.
 - `fb-integrals-host`' `the_metric_cubic_is_the_hessians_central_difference`
-  (`tests/df_metric_cubic.rs`), the metric's third derivative of the skew
+  (`tests/host/df_metric_cubic.rs`), the metric's third derivative of the skew
   ZnH2 in cc-pVTZ-acCD-6-6, aux shells through l = 8, against its
   Hessian's committed difference, and its symmetry and sums over the
   atoms, about 7 s in the nightly's debug build (#2693);
