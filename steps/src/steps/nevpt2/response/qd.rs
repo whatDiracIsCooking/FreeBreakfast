@@ -2,7 +2,7 @@
 //! functional and its Lagrangian"): [`solve`], the QD walks forward
 //! ([`forward`]) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
 //! energy's floor, 0, H_eff's eigenpairs from the forward's elements
-//! ([`heff`]), the state's part of the `Output` ([`set`]) and of its record.
+//! (`fb_mcscf::nevpt2::qd::heff`), the state's part of the `Output` ([`set`]) and of its record.
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
@@ -14,9 +14,9 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
+use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
-use fb_recipes::davidson::{ascending, jacobi};
 
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{Budget, HeapSlab};
@@ -44,7 +44,7 @@ pub(super) type Coupling<'s, 'i> = (
 /// QD state `k`'s Lagrangian into `out`; of a QD coupling, `nac::solve`'s
 /// three Z-vectors in its place, the weights its (`docs/nevpt2_gradient.md`,
 /// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
-/// H_eff's eigenpairs ([`heff`]) and W = u_k u_kᵀ ([`state`]), then
+/// H_eff's eigenpairs (`fb_mcscf::nevpt2::qd::heff`) and W = u_k u_kᵀ ([`state`]), then
 /// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
 /// dynamic weights the `dynamic` roots' G and Z-vectors first,
 /// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
@@ -164,36 +164,6 @@ pub(super) fn solve<'a>(
         &elements,
     );
     Ok(())
-}
-
-/// H_eff = E δ + ½ (C + Cᵀ) over the roots' CASSCF `energies` and the
-/// forward's `totals` (`M n + N`), and its eigenpairs: the eigenvalues
-/// ascending, the eigenvectors column k at `k n`, each signed so its
-/// largest-magnitude component is positive, as the energy step's
-/// (`fb_mcscf::nevpt2::state::QdResults`).
-pub(super) fn heff(energies: &[f64], totals: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let n = energies.len();
-    let mut a: Vec<f64> = (0..n * n)
-        .map(|at| {
-            let (i, j) = (at % n, at / n);
-            let diagonal = if i == j { energies[i] } else { 0.0 };
-            diagonal + 0.5 * (totals[i * n + j] + totals[j * n + i])
-        })
-        .collect();
-    let mut vectors: Vec<f64> = (0..n * n).map(|_| 0.0).collect();
-    jacobi(&mut a, &mut vectors, n);
-    let order = ascending(&a, n);
-    let values = order.iter().map(|&k| a[k + n * k]).collect();
-    let sorted = (order.iter())
-        .flat_map(|&k| {
-            let u = &vectors[k * n..(k + 1) * n];
-            let big = u
-                .iter()
-                .fold(0.0_f64, |b, x| if x.abs() > b.abs() { *x } else { b });
-            u.iter().map(move |x| x * big.signum())
-        })
-        .collect();
-    (values, sorted)
 }
 
 /// The state's part of `out` and its report from the Lagrangian's answer

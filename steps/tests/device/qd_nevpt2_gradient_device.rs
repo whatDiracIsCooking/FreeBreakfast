@@ -2,14 +2,13 @@
 //! `docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian",
 //! "Steps"): `[gradient] root = K` beside `[nevpt2] quasi_degenerate`
 //! from the config, SC and PC at fixed weights, every QD state of
-//! `fb-mcscf`'s carried `qd_nevpt2_gradient/` cases (the data README's
-//! "`qd_nevpt2_gradient/`") `h6_631g_sa2` (two roots, equal weights),
-//! `h2co_ccpvdz_sa2_weighted` (two roots at 0.7/0.3, a rotating pair),
-//! `h2co_skew_ccpvdz_sa3` (three roots, equal) and `h8_ring_sto3g_sa3`
-//! (three roots, equal, one core orbital), each against the case's
-//! directional Richardson values. The other four carried cases are not
-//! gated (the issue's acceptance): the layer's stationarity and these
-//! four's coverage of equal and unequal weights hold them.
+//! `fb-mcscf`'s carried `qd_nevpt2_gradient/` case (the data README's
+//! "`qd_nevpt2_gradient/`") `h8_ring_sto3g_sa3` (three roots, equal, one
+//! core orbital) against its directional Richardson values: the fixed
+//! weights' one chain run. `h6_631g_sa2`, `h2co_ccpvdz_sa2_weighted` and
+//! `h2co_skew_ccpvdz_sa3`, and this ring's numbers, are `fb-mcscf`'s
+//! (`tests/device/nevpt2_qd_device.rs`, from the crate's functions over
+//! committed SCF orbitals, #3684).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
@@ -76,12 +75,7 @@
 //! from its files by every other state and contraction; **its roots'
 //! energies are the reference's at 1e-7 hartree** first, since a state
 //! average has more than one stationary point and the gradient is only
-//! the reference's at the reference's. `h6_631g_sa2`'s fragment starts from
-//! the RHF's frontier orbitals, as the case does, whose third active
-//! orbital this tree's RHF orders after another virtual 0.03 hartree
-//! from it: from those `[casscf]` reaches a second SA-CASSCF, 5.4e-3
-//! hartree above the case's in root 0, so its test names the orbitals,
-//! `active = [2, 3, 5]`, which reach the case's.
+//! the reference's at the reference's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -212,8 +206,8 @@ fn directional(label: &str, (got, want, bar): (f64, f64, f64), worst: &mut (f64,
     }
 }
 
-/// Every QD state of case `name`, at each of its contractions, with the
-/// orbitals `active` where given: the run from the config
+/// Every QD state of case `name`, at each of its contractions: the run
+/// from the config
 /// ([`state_gradient`]), the CASSCF's roots and the state's energy
 /// against the reference's at [`ENERGY_BAR`], each directional value
 /// against the case's Richardson value at max([`GRADIENT_BAR`], twice its
@@ -221,7 +215,7 @@ fn directional(label: &str, (got, want, bar): (f64, f64, f64), worst: &mut (f64,
 // FULL CHAIN: the cases' geometries have no committed run directory, and
 // the CASSCF each reads is the gradient's reference, which none holds; the
 // first state's run converges it and every other loads it.
-fn every_state_reaches_the_richardson_values(name: &str, active: Option<&[usize]>) {
+fn every_state_reaches_the_richardson_values(name: &str) {
     let json = case(name);
     let directions: Vec<Vec<f64>> = (json["directions"].as_array().unwrap().iter())
         .map(doubles)
@@ -240,9 +234,6 @@ fn every_state_reaches_the_richardson_values(name: &str, active: Option<&[usize]
             let extra = format!("contraction = \"{contraction}\"\n[gradient]\nroot = {k}\n");
             let mut config = config(name, &extra, (casscf.as_deref(), &output));
             config.options_mut::<CasscfStep>().write = Some(true);
-            if let Some(active) = active {
-                config.options_mut::<CasscfStep>().active = active.to_vec();
-            }
             let (got, energy, g) = state_gradient(&label, config);
             if casscf.is_none() {
                 let want = doubles(&json["reference"]["casscf_energies"]);
@@ -275,32 +266,13 @@ fn every_state_reaches_the_richardson_values(name: &str, active: Option<&[usize]
     println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
 }
 
-/// H₆ in 6-31G, two roots at equal weights.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn h6_sa2_states_are_the_richardson_values() {
-    every_state_reaches_the_richardson_values("h6_631g_sa2", Some(&[2, 3, 5]));
-}
-
-/// Formaldehyde in cc-pVDZ, two roots at 0.7/0.3: the pair rotates.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
-    every_state_reaches_the_richardson_values("h2co_ccpvdz_sa2_weighted", None);
-}
-
-/// Skewed formaldehyde in cc-pVDZ, three roots at equal weights.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn skew_formaldehyde_sa3_states_are_the_richardson_values() {
-    every_state_reaches_the_richardson_values("h2co_skew_ccpvdz_sa3", None);
-}
-
 /// The H₈ ring in STO-3G, three roots at equal weights, one core orbital.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixed-weight QD gradient's one chain run (#3684); its
+// numbers are `fb-mcscf`'s.
 fn h8_ring_sa3_states_are_the_richardson_values() {
-    every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3", None);
+    every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3");
 }
 
 /// This file's name, its references' `tests/data/<TEST>_fd.json`.

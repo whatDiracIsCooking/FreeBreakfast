@@ -134,6 +134,23 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
+    # The QD-NEVPT2 gradient's fixed-weight systems (#3684):
+    # `qd_nevpt2_gradient/`'s H6 in 6-31G and H2CO in cc-pVDZ, the copies
+    # their geometries.
+    "h6_631g": {
+        "xyz": "h6_631g_sa2.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "6-31g",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
+    "h2co_ccpvdz": {
+        "xyz": "h2co_ccpvdz.xyz",
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
     # The open-shell QD-NEVPT2's systems (#3710): `qd_nevpt2/`'s skew
     # water cation and methylene triplet in STO-3G, the copy the former's
     # geometry, the latter `ch2_ccpvdz`'s.

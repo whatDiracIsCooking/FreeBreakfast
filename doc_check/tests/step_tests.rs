@@ -225,7 +225,10 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "qd_nevpt2_gradient_device",
-        "its number is fb-steps' own body's (`steps/src/steps/casscf/gradient/sum.rs`); moving the body to its crate is the fix",
+        "its fixed-weight states' gradients are fb-mcscf's `nevpt2_qd_device` over \
+         `nevpt2_reference::gradient::qd` (#3684), the H8 ring its one chain run; its frozen-core, \
+         dynamically weighted and open-shell cases convert in #3794, #3795 and #3796, the last of \
+         which drops this entry",
     ),
     (
         "casscf_hessian_device",

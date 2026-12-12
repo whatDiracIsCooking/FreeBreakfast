@@ -4,9 +4,9 @@
   "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<xyz>\"\ncharge = <charge>\nmultiplicity = <multiplicity>\n[basis]\nname = \"<basis>\"\n[eri]\naux_basis = \"<aux_basis>\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
   "card": "NVIDIA RTX A6000",
   "backend": "CUDA",
-  "rev": "efe03c4e",
+  "rev": "d264301b",
   "profile": "dev",
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "bars": {
     "orthonormal": 1e-10,
     "stationary": 1e-08
@@ -310,6 +310,66 @@
       "checks": {
         "roothaan": 3.566569262147823e-11,
         "orthonormal": 3.4861002973229915e-14
+      }
+    },
+    "h6_631g": {
+      "xyz": "h6_631g_sa2.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "6-31g",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_h6_631g_c.npy",
+      "epsilon": "scf_h6_631g_epsilon.npy",
+      "nao": 12,
+      "n_alpha": 3,
+      "n_beta": 3,
+      "scf": {
+        "converged": true,
+        "energy": -3.2060745972408142,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 6,
+        "iterations": 14,
+        "jk_passes": 14,
+        "macro_iterations": 0,
+        "n_alpha": 3,
+        "n_beta": 3,
+        "residual": 4.549406952836898e-11
+      },
+      "checks": {
+        "roothaan": 2.55619483913172e-12,
+        "orthonormal": 3.6637359812630166e-15
+      }
+    },
+    "h2co_ccpvdz": {
+      "xyz": "h2co_ccpvdz.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "c": "scf_h2co_ccpvdz_c.npy",
+      "epsilon": "scf_h2co_ccpvdz_epsilon.npy",
+      "nao": 38,
+      "n_alpha": 8,
+      "n_beta": 8,
+      "scf": {
+        "converged": true,
+        "energy": -113.87625484013314,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 12,
+        "iterations": 19,
+        "jk_passes": 19,
+        "macro_iterations": 0,
+        "n_alpha": 8,
+        "n_beta": 8,
+        "residual": 3.334902514351284e-11
+      },
+      "checks": {
+        "roothaan": 6.117772954894463e-12,
+        "orthonormal": 1.7763568394002505e-14
       }
     }
   }
