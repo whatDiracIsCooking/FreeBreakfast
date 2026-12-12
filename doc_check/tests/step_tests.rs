@@ -223,11 +223,12 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "casscf_hessian_device",
-        "its one-root number is fb-steps' own body's (`steps/src/steps/casscf/hessian/body.rs`); \
-         its stretched water's total is the state-specific chain run; its E_xy with the run \
-         width is measured too small to pay (~3.1 s, the formaldehyde directionals slow cases); \
-         fixture cost: an fb-mcscf harness replaying the step's body at the fixture's orbitals \
-         (#3875); its roots' cases are #3690's",
+        "its totals, one root's and a state average's root's, are fb-steps' own body's \
+         (`steps/src/steps/casscf/hessian/{body,cp_body,tenants}.rs`; moving it is #3886), \
+         each piece already held in fb-mcscf's tests on the same fixture; its stretched water's \
+         total is the state-specific chain run; its E_xy with the run width is measured too \
+         small to pay (~3.1 s, the formaldehyde directionals slow cases); fixture cost: an \
+         fb-mcscf harness replaying the step's body at the fixture's orbitals (#3875)",
     ),
 ];
 
