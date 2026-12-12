@@ -60,16 +60,9 @@
 //! by construction: the fixed-weight formula at the converged weights.
 //!
 //! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
-//! `h2o_skew_cation_sto3g_sa3` (`fb-mcscf`'s
-//! `nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`, the skew
-//! water cation, a doublet, CAS(5,4) at N_α = 3, N_β = 2 from the DF-ROHF,
-//! STO-3G / cc-pVDZ-JKFIT) from the reference's own config: its one root's
-//! SC and PC gradients (`ss`, a state-specific gradient, here beside the QD
-//! ones since it shares their reference and their check), and every QD
-//! state of its SA3 at equal weights (`qd`), each against the five-point
-//! difference of this tree's own energy as the dynamically weighted cases
-//! are (each estimate at most 4.2e-7), the same bars. Its number is the
-//! same sum of `fb-steps`' bodies, so these are chain runs too.
+//! doublet's one root and SA3 are `fb-mcscf`'s
+//! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! `water_cation_skew_sto3g`, #3796).
 //!
 //! The CASSCF of a case is converged once, by the first run, and loaded
 //! from its files by every other state and contraction; **its roots'
@@ -487,21 +480,6 @@ fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
     (json, case)
 }
 
-/// The open-shell doublet's reference (#3761), `fb-mcscf`'s
-/// `nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json` (its data
-/// README's row), and its case `variant`, `ss` or `qd`.
-fn open_shell_case(variant: &str) -> (serde_json::Value, serde_json::Value) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let case = (json["cases"].as_array().unwrap().iter())
-        .find(|c| c["variant"].as_str() == Some(variant))
-        .cloned()
-        .expect("the reference's case");
-    (json, case)
-}
-
 /// A differenced reference's atoms, bohr.
 fn reference_positions(json: &serde_json::Value) -> Vec<[f64; 3]> {
     (json["atoms"].as_array().unwrap().iter())
@@ -549,9 +527,8 @@ fn reference_config(
 }
 
 /// Every state of a differenced reference's `case`, `name` naming it, SC
-/// then PC, from the config (the module's "With dynamic weights" and
-/// "Open shells"): the run ([`state_gradient`]), the CASSCF's roots and
-/// the state's energy against the reference's at [`ENERGY_BAR`], d · ∇E_K
+/// then PC, from the config (the module's "With dynamic weights"): the
+/// run ([`state_gradient`]), the CASSCF's roots and the state's energy against the reference's at [`ENERGY_BAR`], d · ∇E_K
 /// against the reference's within max([`GRADIENT_BAR`], twice its error
 /// estimate), and the rigid sums ([`rigid`]). The output of the first run,
 /// which converges the CASSCF.
@@ -677,21 +654,4 @@ fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_mi
             );
         }
     }
-}
-
-/// #3761's open-shell doublet, the skew water cation's CAS(5,4) at N_α =
-/// 3, N_β = 2 from its ROHF: its one root's SC and PC gradients
-/// (`ss`).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn doublet_one_root_sc_and_pc_are_the_differences() {
-    states_reach_the_differences("nevpt2_gradient_open_shell_ss", open_shell_case("ss"));
-}
-
-/// The same doublet's SA3 at equal weights: every QD state, SC and PC
-/// (`qd`).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn doublet_sa3_states_are_the_differences() {
-    states_reach_the_differences("nevpt2_gradient_open_shell_qd", open_shell_case("qd"));
 }

@@ -90,6 +90,21 @@
 //!   eigenvalue, against the case's reference at 1e-7 hartree**,
 //!   `qd_nevpt2/`'s golden's own bar: the functional the Lagrangian
 //!   differentiates is the one the reference differenced.
+//!
+//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"; #3796):
+//! #3761's `h2o_skew_cation_sto3g_sa3`
+//! (`nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`, the
+//! skew water cation, a doublet, CAS(5,4) at N_α = 3, N_β = 2, STO-3G /
+//! cc-pVDZ-JKFIT) from `scf.json`'s `water_cation_skew_sto3g`, its
+//! DF-ROHF at the same geometry: its one root's SC and PC gradients
+//! ([`gradient::run`], `ss`, a state-specific gradient, here beside the QD
+//! ones since it shares their reference and their check), and every QD
+//! state of its SA3 at equal weights ([`gradient::qd`], `qd`), each
+//! against the five-point difference of this tree's own energy along the
+//! reference's one direction, within max(1e-6, twice its error estimate,
+//! each at most 4.2e-7), with the same bars on the roots, the state's
+//! energy, the rigid sums, the Z-vector and the gate. Converted from
+//! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
 
 #![allow(
     clippy::disallowed_methods,
@@ -1051,4 +1066,119 @@ fn skew_formaldehyde_sa3_states_are_the_richardson_values() {
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sa3_states_are_the_richardson_values() {
     every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3", "h8_ring_sto3g", None);
+}
+
+/// The open-shell doublet's `variant` (`ss` or `qd`) of
+/// `nevpt2_gradient_open_shell.json` from `scf.json`'s
+/// `water_cation_skew_sto3g` (the module's "Open shells"), SC then PC:
+/// every state's run ([`gradient::run`] at one root, [`gradient::qd`]
+/// over the SA3), the CASSCF's roots and the state's energy against the
+/// reference's at [`ENERGY_BAR`], the Z-vector's residual at
+/// [`TOLERANCE`] and the gate at [`GATE`], d · ∇E_K against the
+/// reference's within max([`GRADIENT_BAR`], twice its error estimate),
+/// and the rigid sums ([`rigid`]).
+fn doublet_reaches_the_differences(variant: &str) {
+    let name = "h2o_skew_cation_sto3g_sa3";
+    let json = nevpt2_reference::json("nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"].as_str() == Some(variant))
+        .expect("the reference's case");
+    let direction = doubles(&json["direction"]);
+    let positions: Vec<[f64; 3]> = (json["atoms"].as_array().unwrap().iter())
+        .map(|a| {
+            let r = doubles(&a[1]);
+            [r[0], r[1], r[2]]
+        })
+        .collect();
+    let size = |key: &str| json[key].as_u64().expect("a size") as usize;
+    let nelecas = doubles(&json["nelecas"]).iter().sum::<f64>() as usize;
+    let weights = doubles(&case["weights"]);
+    let want = doubles(&case["casscf_energies"]);
+    let mut worst = (0.0_f64, String::new());
+    for contraction in ["sc", "pc"] {
+        let ask = Ask {
+            system: System::scf("water_cation_skew_sto3g", (size("ncas"), nelecas)),
+            reference: Reference::Casscf {
+                roots: weights.len(),
+                weights: weights.clone(),
+                beta: None,
+            },
+            variants: vec![Variant {
+                pc: contraction == "pc",
+                frozen: 0,
+            }],
+            qd: variant == "qd",
+        };
+        let states = match variant == "qd" {
+            true => gradient::qd(ask),
+            false => vec![gradient::run(ask)],
+        };
+        let energies = doubles(&case[contraction]["energies"]);
+        let references = case[contraction]["gradient"].as_array().unwrap();
+        assert_eq!(states.len(), references.len(), "{name}: one state a value");
+        for (k, (got, reference)) in states.iter().zip(references).enumerate() {
+            let label = format!("{name} {variant} {contraction} state {k}");
+            println!(
+                "{label}: the CASSCF's roots {:?} against {want:?}",
+                got.roots
+            );
+            assert_eq!(got.roots.len(), want.len(), "{label}: the roots");
+            for (g, w) in got.roots.iter().zip(&want) {
+                let miss = (g - w).abs();
+                assert!(miss <= ENERGY_BAR, "{label}: a CASSCF root at {g}, not {w}");
+            }
+            println!(
+                "{label}: residual {:.3e} in {} products, gate {:?}",
+                got.residual, got.products, got.asymmetry
+            );
+            assert!(
+                got.residual <= TOLERANCE,
+                "{label}: residual {:e}",
+                got.residual
+            );
+            for (b, block) in got.asymmetry.iter().enumerate() {
+                assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
+            }
+            let energy = match variant == "qd" {
+                true => got.eigenvalues[k],
+                false => got.roots[0] + got.e_corr,
+            };
+            let miss = (energy - energies[k]).abs();
+            println!(
+                "{label}: E {energy:.10} against {:.10}, |d| {miss:.1e}",
+                energies[k]
+            );
+            assert!(miss <= ENERGY_BAR, "{label}: E off by {miss:e}");
+            let value: f64 = got.total.iter().zip(&direction).map(|(a, b)| a * b).sum();
+            let difference = reference["directional"].as_f64().unwrap();
+            let bar = GRADIENT_BAR.max(2.0 * reference["error_estimate"].as_f64().unwrap());
+            let miss = (value - difference).abs();
+            println!(
+                "{label}: {value:.10} against {difference:.10}, |d| {miss:.1e} (bar {bar:.1e})"
+            );
+            assert!(miss <= bar, "{label}: |d| = {miss:e}");
+            if miss > worst.0 {
+                worst = (miss, label.clone());
+            }
+            rigid(&label, &positions, &got.total);
+        }
+    }
+    println!("{name} {variant}: worst |d| {:.2e} at {}", worst.0, worst.1);
+}
+
+/// #3761's open-shell doublet, the skew water cation's CAS(5,4) at N_α =
+/// 3, N_β = 2 from its ROHF: its one root's SC and PC gradients
+/// (`ss`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_one_root_sc_and_pc_are_the_differences() {
+    doublet_reaches_the_differences("ss");
+}
+
+/// The same doublet's SA3 at equal weights: every QD state, SC and PC
+/// (`qd`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_sa3_states_are_the_differences() {
+    doublet_reaches_the_differences("qd");
 }
