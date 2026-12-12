@@ -384,9 +384,10 @@ launches.
   SCF (`casscf_gradient` over `casscf`). A run whose subject is a facility
   of the wrapper (logical GPUs, forced batches, a ring of one, the
   executor's width, a replay, the allocation record, the step's stage
-  report, its host-wait count, a device or host cap the budget reads), a
-  round trip (`common::round_trip`'s, or a case's own through the step's
-  files) and a refusal are not counted, nor a `*_host` file's plans, which run no card.
+  report, its host-wait count, a device or host cap the budget reads, a
+  store batched under that cap), a round trip (`common::round_trip`'s, or
+  a case's own through the step's files) and a refusal are not counted,
+  nor a `*_host` file's plans, which run no card.
 - **A direct call** is a call into `fb-scf`, `fb-mp2`, `fb-cc`,
   `fb-mcscf`, `fb-ci` or `fb-integrals` other than a budget read (a least,
   a length, a fit, a pass's width), which is a step's budget test.

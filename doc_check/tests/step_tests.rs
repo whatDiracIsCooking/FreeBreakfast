@@ -77,7 +77,6 @@ const KEPT: &[(&str, u32)] = &[
     ("eri_device", 3638),
     ("eri_host", 3608),
     ("mp2_hessian_device", 3634),
-    ("one_electron_cubic_device", 3632),
 ];
 
 /// The files that stay chain tests by decision, each with why: a chain run
@@ -606,7 +605,7 @@ fn target(text: &str, code: &str) -> String {
 /// batches, a ring of one, logical GPUs, the executor's width, a replay,
 /// the allocation record, the step's own round trip through its files, its
 /// stage report, its host-wait count, a device or host cap the budget
-/// reads), by the case's text or its name.
+/// reads, a store batched under that cap), by the case's text or its name.
 fn wrapper(text: &str, name: &str) -> bool {
     let b = text.as_bytes();
     let assigns = |word: &str, then: &[u8]| {
@@ -650,6 +649,7 @@ fn wrapper(text: &str, name: &str) -> bool {
             "waits_only",
             "device_cap",
             "past_the_cap",
+            "batched_store",
         ]
         .iter()
         .any(|p| name.contains(p))
@@ -922,7 +922,11 @@ fn a_planted_offender_fails() {
             "l",
             &(config("casscf") + "    let c = bus.ledger().caps();\n" + plan),
         )
-        + &case("the_response_past_the_cap", &(config("casscf") + plan));
+        + &case("the_response_past_the_cap", &(config("casscf") + plan))
+        + &case(
+            "the_batched_store_gives_the_whole_stores_terms",
+            &(config("casscf") + plan),
+        );
 
     // Within the rule: one chain run, a reference load, a budget read,
     // two targets, a `*_host` file's plans, a refusal.

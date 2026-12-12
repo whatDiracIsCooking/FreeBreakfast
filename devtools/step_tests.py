@@ -158,7 +158,7 @@ REFUSED = re.compile(
 # "The steps' tests"): forced batches, a ring of one, logical GPUs, the
 # executor's width, a replay, the allocation record, the step's own round
 # trip through its files, its stage report, its host-wait count, a device
-# or host cap the budget reads.
+# or host cap the budget reads, a store batched under that cap.
 WRAPPER = re.compile(
     r"\bdevices\s*=\s*\[|\bring\s*=|host_task_threads|\.replay\(|mem_per_gpu"
     r"|AllocationRecord|live_bytes|sync_stages|\.caps\(\)"
@@ -167,7 +167,7 @@ WRAPPER = re.compile(
 WRAPPER_NAME = re.compile(
     r"logical_gpus|two_gpus|^tier5_|forced_batches|rings?_of_one|worker_count|replay"
     r"|least_grant|a_batch|narrowest_batches|allocation_record|leak"
-    r"|round_trip|stages|host_wait|waits_only|device_cap|past_the_cap"
+    r"|round_trip|stages|host_wait|waits_only|device_cap|past_the_cap|batched_store"
 )
 SLOW = re.compile(r"\bfast_tests\(\)|FREE_BREAKFAST_FAST_TESTS")
 OUTPUT = re.compile(r"\boutput(?:::<\s*(\w+)Step\s*>\s*\(|\(\s*(\w+)Step\b)")
