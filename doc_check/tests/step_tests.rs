@@ -123,16 +123,21 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "mp2_hessian_amplitudes_device",
-        "the refactor's MP2 Hessian chain test (2026-12-08)",
+        "measured too small to pay (~1.8 s: its reference case; the rest compare chain runs); \
+         fixture cost: a generator row type committing U^x and an fb-mp2 harness replaying the \
+         amplitudes part's crate calls (#3873)",
     ),
     (
         "mp2_hessian_device",
-        "its number is fb-steps' own body's (`steps/src/steps/mp2/hessian/`, its parts and \
-         sum); moving the body to its crate is the fix (#3825)",
+        "measured too small to pay (~2.2 s: the frozen-core water; the ammonium and CO are slow \
+         cases, the all-electron water the target's chain run); fixture cost: a generator row \
+         type committing U^x and an fb-mp2 harness composing the three parts (#3873)",
     ),
     (
         "mp2_hessian_response_device",
-        "the refactor's MP2 Hessian chain test (2026-12-08)",
+        "measured too small to pay (~2.3 s: its reference case; the rest compare chain runs); \
+         fixture cost: a generator row type committing U^x and an fb-mp2 harness replaying the \
+         response part's crate calls (#3873)",
     ),
     (
         "mp2_df_hessian_device",
