@@ -18,6 +18,10 @@ thread count and under a timeout:
 - **The timeout.** A child past its `seconds` is killed, and the case
   fails naming it (`subprocess.TimeoutExpired`), rather than holding the
   night. The wait for the lock is not counted.
+- **The case's own clock**, pytest-timeout's (pyproject.toml's
+  `timeout`, a SIGALRM timer): stopped while the rerun waits its turn, and
+  once it has the lock, at least the child's `seconds` and GRACE, so the
+  child's timeout is the one that fires and names the command.
 
 Not a test module (its name has no `test_`); the reference tests import
 it from their own directory.
@@ -27,9 +31,11 @@ from __future__ import annotations
 
 import fcntl
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +45,8 @@ ROOT = Path(__file__).resolve().parents[2]
 THREADS = 8
 POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 LOCK = Path(tempfile.gettempdir()) / "free-breakfast-generator-rerun.lock"
+# The case's own seconds after its child: reading two files and comparing.
+GRACE = 120.0
 
 
 def env() -> dict[str, str]:
@@ -49,9 +57,16 @@ def env() -> dict[str, str]:
 def rerun(*args: str, seconds: float, **kwargs) -> subprocess.CompletedProcess:
     """`python <args>` from the repository root, once no other rerun holds
     LOCK, at THREADS a pool, and killed past `seconds`; check=True, so a
-    failure or a timeout fails the caller."""
+    failure or a timeout fails the caller. The case's own timer, when one
+    runs, stops for the wait and then covers `seconds` and GRACE."""
+    # pytest-timeout's timer, in the main thread alone (where its signal
+    # lands): stopped for the wait, then given the child's time.
+    timed = threading.current_thread() is threading.main_thread()
+    left = signal.setitimer(signal.ITIMER_REAL, 0)[0] if timed else 0.0
     with LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if left:
+            signal.setitimer(signal.ITIMER_REAL, max(left, seconds + GRACE))
         return subprocess.run(
             [sys.executable, *map(str, args)],
             check=True,

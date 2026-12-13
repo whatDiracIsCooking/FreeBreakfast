@@ -1003,7 +1003,29 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    not whatever the primary checkout has. Everything below is that run.
 3. **Run the whole pytest suite**, `slow` included, with no
    `FREE_BREAKFAST_FAST_TESTS`. Its PySCF generator reruns take turns,
-   each bounded and timed ("The generator reruns", below).
+   each bounded and timed ("The generator reruns", below). A hung case
+   fails the night by name, never eats it (#3900):
+   - **Each case has a timeout of its own**, `pyproject.toml`'s
+     `timeout`, pytest-timeout's: 1,200 s, about twice the slowest case
+     that is no generator rerun (`test_emit_defaults.py`'s 511 s, the
+     night of 2026-12-09). A case past it fails as any case does, in
+     the JUnit report and the record, and is named on the summary line
+     (`pytest-timeout=`) and in the issue.
+   - **Each case's started and finished line** goes to the log as it
+     happens, `pytest: started <node id>` and `pytest: finished <outcome>
+     <seconds>s <node id>` (`devtools/pytest_plugins/case_lines.py`), so
+     a run killed from outside still shows its cases in flight. Both
+     plugins are named by `-p`: a virtualenv without one fails the phase
+     rather than running the cases unbounded.
+   - **The phase has a deadline**, 3 hours (`PYTEST_DEADLINE`), a
+     backstop over the generator reruns' own timeouts in turn: past it
+     the phase's process group is killed and the phase's status is 124.
+     The night goes on, and whether the phase met its deadline or was
+     killed from outside (a SIGKILL, 128 + 9), each case started and
+     never finished is named on the summary line
+     (`pytest-unfinished=`), in the issue, and in the record as a
+     `fail` case, the record's pytest cases read from the lines when
+     pytest wrote no report.
 4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
    `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
    ("Slow cases", below): tiers 1 to 3, then every crate's
@@ -1053,8 +1075,10 @@ which is 0 unless wwr saw no device; the `cargo tier 4 skipped:` lines
 printed just above the summary name each. `cross-backend=` is the other
 backend's compile, `pass`, `FAIL` or `skip` (its reason on the
 `cross-backend … SKIPPED` line of the log). `mode=nightly` names the log
-(`nightly_stale.py` rebuilds its path from it). The exit status is the first
-failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
+(`nightly_stale.py` rebuilds its path from it). `pytest-timeout=` and
+`pytest-unfinished=`, after `stamp=`, name the pytest cases that timed
+out and those in flight when the phase ended (step 3), and are left out
+when there are none. The exit status is the first failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
 
@@ -1088,7 +1112,10 @@ weekly run or to a hand check:
   cores busy (1,450% CPU measured).
 - **A timeout of its own**, about three times the longer of its times
   below; past it the child is killed and the case fails, naming the
-  command. The wait for the lock is not counted.
+  command. The wait for the lock is not counted, nor in the case's own
+  timeout (step 3, above): the runner stops that clock while it waits,
+  and once it has the lock gives it at least the child's timeout and two
+  minutes, so the child's is the one that fires.
 
 The reruns' times, one after the other through the runner at four
 threads a pool (this box, 2026-12-13, load 4 to 17 beside other
