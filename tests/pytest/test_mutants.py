@@ -302,8 +302,11 @@ def test_the_leg_records_each_link_free_crate_and_fails_on_a_broken_baseline(
     rounds = {"fb-core": "Success", "fb-io": "Failure"}
     ran: list[list[str]] = []
 
-    def run_crate(crate: str, out: Path, log: Path, env: dict) -> int:
-        ran.append(mutants.round_command(crate, out))
+    def run_logged(cmd: list[str], env: dict, log: Path) -> int:
+        # The weekly runs the round's command itself, under its deadline.
+        crate, out = cmd[3], Path(cmd[cmd.index("-o") + 1])
+        assert cmd == mutants.round_command(crate, out)
+        ran.append(cmd)
         made = _round(tmp_path / "made" / crate, baseline=rounds[crate])
         out.parent.mkdir(parents=True, exist_ok=True)
         made.rename(out)
@@ -314,7 +317,7 @@ def test_the_leg_records_each_link_free_crate_and_fails_on_a_broken_baseline(
     monkeypatch.setattr(gates, "link_free_crates", lambda: list(rounds))
     monkeypatch.setattr(gates, "load_metrics", lambda: recorder)
     monkeypatch.setattr(gates, "load_mutants", lambda: mutants)
-    monkeypatch.setattr(mutants, "run_crate", run_crate)
+    monkeypatch.setattr(gates, "run_logged", run_logged)
     monkeypatch.setattr(mutants, "_targets", lambda package, root: _TARGETS)
     cfg = {"PRIMARY_ROOT": str(tmp_path), "METRICS_WORKTREE": "m", "METRICS_HOST": ""}
     got = gates.weekly_mutants("weekly", cfg, tmp_path / "weekly.log")

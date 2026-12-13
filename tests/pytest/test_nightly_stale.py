@@ -1,4 +1,5 @@
-"""devtools/nightly_stale.py, the nightly's dead man's switch (#1127), over
+"""devtools/nightly_stale.py, the nightly's and the weekly's dead man's switch
+(#1127, #3912), over
 stubbed summary.log files, and with stub systemctl/systemd-escape for the
 host's timer report. Nothing here reads this box's own reports or systemd."""
 
@@ -7,6 +8,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -37,17 +39,27 @@ def _night(verdict: str, stamp: str, extra: str = "") -> str:
     )
 
 
+def _week(verdict: str, stamp: str, extra: str = "") -> str:
+    return (
+        f"test.py weekly {verdict}  rev=abc1234  preset=default  mode=weekly"
+        f"  stamp={stamp}{extra}  memcheck=446/0/0  mutants=5/1/0/2"
+    )
+
+
+WEEK_FRESH = "20261108-060000"  # 30 h before NOW
+WEEK_STALE = "20261031-060000"  # 9.25 d before NOW
+
 PR = "test.py pr PASS  rev=abc1234  preset=default  stamp=20261109-110000"
 
 
 def _reports(tmp_path: Path, *lines: str) -> Path:
     reports = tmp_path / "reports"
-    reports.mkdir()
+    reports.mkdir(parents=True)
     (reports / "summary.log").write_text("".join(f"{x}\n" for x in lines))
     return reports
 
 
-def _never(primary: Path) -> bool:
+def _never(primary: Path, gate: str = "nightly") -> bool:
     raise AssertionError("the timer is asked only when no night is on record")
 
 
@@ -93,14 +105,14 @@ def test_a_failed_checkout_line_counts(tmp_path: Path) -> None:
 
 def test_none_at_all_without_a_timer_skips(tmp_path: Path) -> None:
     reports = tmp_path / "reports"  # no summary.log at all
-    level, text = _check(reports, installed=lambda p: False)
+    level, text = _check(reports, installed=lambda p, g: False)
     assert level == "skip"
     assert "no nightly expected here" in text
 
 
 def test_none_at_all_with_a_timer_warns(tmp_path: Path) -> None:
     reports = _reports(tmp_path, PR)
-    level, text = _check(reports, installed=lambda p: True)
+    level, text = _check(reports, installed=lambda p, g: True)
     assert level == "warn"
     assert "no nightly has run here" in text
 
@@ -112,8 +124,8 @@ def test_only_rev_and_reduced_lines_count_as_none(tmp_path: Path) -> None:
         _night("PASS", FRESH, "  run=reduced"),
         _night("FAIL(rc=1)", FRESH, "  ref=abc  run=reduced"),
     )
-    assert _check(reports, installed=lambda p: False)[0] == "skip"
-    assert _check(reports, installed=lambda p: True)[0] == "warn"
+    assert _check(reports, installed=lambda p, g: False)[0] == "skip"
+    assert _check(reports, installed=lambda p, g: True)[0] == "warn"
 
 
 def test_rev_and_reduced_lines_are_passed_over(tmp_path: Path) -> None:
@@ -186,7 +198,8 @@ def _cfg(tmp_path: Path, hours: str) -> dict[str, str]:
 def test_the_gates_warn_in_one_line(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    _reports(tmp_path, _night("PASS", STALE))
+    now = time.strftime("%Y%m%d-%H%M%S")
+    _reports(tmp_path, _night("PASS", STALE), _week("PASS", now))
     gates.nightly_warning(_cfg(tmp_path, "36"), "push")
     out = capsys.readouterr()
     assert out.out == ""
@@ -194,10 +207,23 @@ def test_the_gates_warn_in_one_line(
     assert out.err.count("\n") == 1
 
 
+def test_the_gates_warn_of_a_weekly_that_never_ran_beside_the_nightly(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    # #3912: the nightly ran each night, the weekly never.
+    _reports(tmp_path, _night("PASS", time.strftime("%Y%m%d-%H%M%S")))
+    gates.nightly_warning(_cfg(tmp_path, "36"), "push")
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err.startswith("push: WARNING weekly: no weekly has run here")
+    assert out.err.count("\n") == 1
+
+
 def test_the_gates_say_nothing_when_fresh(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    _reports(tmp_path, _night("PASS", time.strftime("%Y%m%d-%H%M%S")))
+    now = time.strftime("%Y%m%d-%H%M%S")
+    _reports(tmp_path, _night("PASS", now), _week("PASS", now))
     gates.nightly_warning(_cfg(tmp_path, "36"), "pr")
     assert capsys.readouterr() == ("", "")
 
@@ -306,3 +332,214 @@ def test_the_command_line_prints_tab_separated_levels(
     assert stale.main(["--reports", str(reports), "--hours", "0"]) == 0
     level, _, text = capsys.readouterr().out.partition("\t")
     assert level == "warn" and text.startswith("the last nightly ran")
+
+
+# --- the weekly (#3912) ----------------------------------------------------------
+
+
+def _weekly(reports: Path, installed=_never):
+    return stale.check(
+        reports,
+        stale.WEEKLY_HOURS,
+        reports.parent,
+        now=NOW,
+        installed=installed,
+        gate="weekly",
+    )
+
+
+def test_a_fresh_week_is_ok_and_a_night_is_no_week(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, _week("PASS", WEEK_FRESH), _night("PASS", FRESH))
+    level, text = _weekly(reports)
+    assert level == "ok"
+    assert text.startswith("the last weekly passed 30h ago")
+    # And the nightly's verdict reads no weekly line.
+    assert _check(reports)[1].startswith("the last nightly passed 10h ago")
+
+
+def test_a_week_older_than_eight_days_warns(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, _week("PASS", WEEK_STALE), _night("PASS", FRESH))
+    level, text = _weekly(reports)
+    assert level == "warn"
+    assert "the last weekly ran 9.2d ago" in text and "over 192 h" in text
+    assert stale.WEEKLY_HOURS == 8 * 24
+
+
+def test_a_failed_week_warns(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, _week("FAIL(rc=124)", WEEK_FRESH, "  deadline=miri"))
+    level, text = _weekly(reports)
+    assert level == "warn" and text.startswith("the last weekly FAILED, 30h ago")
+
+
+def test_the_weeks_log_mtime_beats_its_stamp(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, _week("PASS", WEEK_STALE))
+    log = reports / f"weekly-{WEEK_STALE}-abc1234-default.log"
+    log.write_text("")
+    os.utime(log, (NOW - 7200, NOW - 7200))
+    assert _weekly(reports)[0] == "ok"
+
+
+def test_no_week_beside_a_nightly_on_record_warns(tmp_path: Path) -> None:
+    # The box of #3912, read from the container: nightly lines every night,
+    # no weekly line, and no systemd to ask.
+    reports = _reports(tmp_path, _night("PASS", STALE), _night("PASS", FRESH), PR)
+    level, text = _weekly(reports, installed=lambda p, g: False)
+    assert level == "warn"
+    assert "no weekly has run here, and the nightly does" in text
+    assert "free-breakfast-weekly@.service has the commands" in text
+    # A --rev or reduced weekly by hand is not the timer's.
+    reports = _reports(
+        tmp_path / "x", _night("PASS", FRESH), _week("PASS", WEEK_FRESH, "  ref=HEAD")
+    )
+    assert _weekly(reports, installed=lambda p, g: False)[0] == "warn"
+
+
+def test_no_week_beside_an_installed_nightly_timer_warns(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, PR)
+    level, text = _weekly(reports, installed=lambda p, g: g == "nightly")
+    assert level == "warn" and "no weekly has run here, and the nightly does" in text
+
+
+def test_no_week_with_its_timer_installed_warns(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, PR)
+    level, text = _weekly(reports, installed=lambda p, g: g == "weekly")
+    assert level == "warn" and "no weekly has run here (the timer is installed" in text
+
+
+def test_no_week_on_a_box_that_runs_no_timer_skips(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, PR)
+    level, text = _weekly(reports, installed=lambda p, g: False)
+    assert level == "skip" and "no weekly expected here" in text
+
+
+def test_the_weekly_unit_is_the_shipped_one() -> None:
+    for kind in ("service", "timer"):
+        path = _ROOT / "devtools" / "systemd" / f"{stale.WEEKLY_UNIT}@.{kind}"
+        assert path.is_file()
+
+
+def _stub_two_timers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nightly: str, weekly: str
+) -> Path:
+    """systemd-escape, and a systemctl whose nightly timer answers `nightly`
+    and weekly timer `weekly` (LoadState lines). Returns the stub dir."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "systemd-escape").write_text('#!/bin/sh\necho "x-y"\n')
+    (bin_ / "systemctl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f"  *{stale.UNIT}@*.timer*) printf 'LoadState={nightly}\\n"
+        "ActiveState=active\\n' ;;\n"
+        f"  *{stale.WEEKLY_UNIT}@*.timer*) printf 'LoadState={weekly}\\n"
+        "ActiveState=active\\n' ;;\n"
+        "  *.service*) printf 'Result=success\\n' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    return bin_
+
+
+def test_systemd_report_a_weekly_timer_missing_beside_the_nightlys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_two_timers(tmp_path, monkeypatch, "loaded", "not-found")
+    [(level, text)] = stale.systemd_report(tmp_path, "weekly")
+    assert level == "warn"
+    assert text.startswith(f"timer {stale.WEEKLY_UNIT}@x-y.timer not installed")
+    assert "beside the nightly's" in text
+    assert stale.timer_installed(tmp_path, "nightly")
+    assert not stale.timer_installed(tmp_path, "weekly")
+
+
+def test_systemd_report_both_timers_or_neither(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_two_timers(tmp_path, monkeypatch, "loaded", "loaded")
+    [(level, text)] = stale.systemd_report(tmp_path, "weekly")
+    assert level == "ok" and text.startswith(f"timer {stale.WEEKLY_UNIT}@x-y.timer")
+    monkeypatch.undo()
+    _stub_two_timers(tmp_path / "n", monkeypatch, "not-found", "not-found")
+    assert stale.systemd_report(tmp_path, "weekly") == [
+        ("note", f"timer {stale.WEEKLY_UNIT}@x-y.timer not installed")
+    ]
+
+
+def test_the_command_line_judges_the_weekly(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    reports = _reports(tmp_path, _week("PASS", WEEK_STALE))
+    assert stale.main(["--reports", str(reports), "--gate", "weekly"]) == 0
+    level, _, text = capsys.readouterr().out.partition("\t")
+    assert level == "warn" and "over 192 h" in text
+
+
+# --- doctor.sh's weekly section, over a throwaway repository --------------------
+
+
+def _doctor_weekly(tmp_path: Path, stub_bin: Path, lines: list[str]) -> str:
+    """doctor's `weekly` section in a throwaway repository whose
+    summary.log holds `lines`, with `stub_bin` first on PATH."""
+    repo = tmp_path / "repo"
+    (repo / "devtools").mkdir(parents=True)
+    for name in ("doctor.sh", "lib.sh", "config.sh", "nightly_stale.py"):
+        (repo / "devtools" / name).write_bytes((_ROOT / "devtools" / name).read_bytes())
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
+    }
+    env |= {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    env.pop("SLOW_TIER_REPORTS", None)
+    git = ["git", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q", "-b", "main"], env=env, check=True)
+    subprocess.run([*git, "add", "-A"], env=env, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], env=env, check=True)
+    cfg = gates.read_config(
+        env={k: v for k, v in env.items() if k != "SLOW_TIER_REPORTS"}
+    )
+    reports = repo / cfg["SLOW_TIER_REPORTS"]
+    reports.mkdir(parents=True)
+    (reports / "summary.log").write_text("".join(f"{x}\n" for x in lines))
+    proc = subprocess.run(
+        ["bash", str(repo / "devtools" / "doctor.sh")],
+        cwd=repo,
+        env={**env, "PATH": f"{stub_bin}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.split("\nweekly\n", 1)[1].split("\nrust\n", 1)[0]
+
+
+def test_doctor_warns_of_a_weekly_timer_missing_beside_the_nightlys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The host of #3912: the nightly's timer installed and running nightly,
+    # the weekly's never installed, so no weekly line.
+    stub = _stub_two_timers(tmp_path, monkeypatch, "loaded", "not-found")
+    now = time.strftime("%Y%m%d-%H%M%S")
+    section = _doctor_weekly(tmp_path, stub, [_night("PASS", now)])
+    warns = [ln for ln in section.splitlines() if "[warn]" in ln]
+    assert len(warns) == 2, section
+    assert "weekly: no weekly has run here, and the nightly does" in warns[0]
+    assert f"weekly: timer {stale.WEEKLY_UNIT}@x-y.timer not installed" in warns[1]
+
+
+def test_doctor_is_quiet_of_a_fresh_week_with_both_timers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = _stub_two_timers(tmp_path, monkeypatch, "loaded", "loaded")
+    now = time.strftime("%Y%m%d-%H%M%S")
+    section = _doctor_weekly(tmp_path, stub, [_night("PASS", now), _week("PASS", now)])
+    assert "[warn]" not in section, section
+    assert "weekly: the last weekly passed" in section, section

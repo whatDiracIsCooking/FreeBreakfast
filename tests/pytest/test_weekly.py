@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -186,6 +187,17 @@ if "planted_oob" in args:
         sys.exit(1 if wraps else 0)
     sys.exit(0)
 errors = int(os.environ.get("FAKE_MEMCHECK_ERRORS", "0"))
+if os.environ.get("FAKE_HANG") and "--doc" not in args:
+    # A case that never ends, with a child of its own in its group.
+    import subprocess, time
+    child = subprocess.Popen(["sleep", "60"])
+    with open(os.environ["FAKE_HANG"], "w") as f:
+        f.write(str(child.pid))
+    print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
+    print("test device::tests::quick ... ok")
+    sys.stdout.write("test device::tests::hangs ... ")
+    sys.stdout.flush()
+    time.sleep(60)
 if "--doc" in args:
     print("   Doc-tests fb_core_gpu")
     print("test core/gpu/src/lib.rs - Stream (line 3) ... ok")
@@ -1028,6 +1040,7 @@ def _week(
     miri_result=None,
     asan_result=None,
     props_result=None,
+    legs: dict | None = None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
@@ -1043,6 +1056,9 @@ def _week(
     # The mutant round is test_mutants.py's; here it is a result.
     mutants_result = mutants_result or gates.MutantsLeg(0, [5, 1, 0, 2], [], None)
     monkeypatch.setattr(gates, "weekly_mutants", lambda *a: mutants_result)
+    # A leg a test runs for real rather than as a result.
+    for name, fn in (legs or {}).items():
+        monkeypatch.setattr(gates, name, fn)
     args = gates.parse(
         ["weekly", "--in-checkout", "--report", str(tmp_path), "--issue-title", "[t]"]
     )
@@ -1219,3 +1235,169 @@ def test_the_units_verify(tmp_path: Path) -> None:
         line for line in proc.stderr.splitlines() if "free-breakfast-weekly" in line
     ]
     assert proc.returncode == 0 and not ours, proc.stderr
+
+
+# --- each leg under its deadline (#3912) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        (
+            "     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)\n"
+            "test a::done ... ok\ntest a::stuck ... ",
+            "fb_core unittests src/lib.rs: a::stuck",
+        ),
+        # Miri: a warning between the name and its outcome.
+        (
+            "     Running tests/p.rs (/t/deps/p-0123abcd)\n"
+            "test a::warned ... warning: x\nmore\nok\ntest a::next ... warning: y\n",
+            "p tests/p.rs: a::next",
+        ),
+        (
+            "     Running tests/p.rs (/t/deps/p-0123abcd)\nrunning 4 tests\n",
+            "p tests/p.rs (no case named: more than one test thread)",
+        ),
+        (
+            "     Running tests/p.rs (/t/deps/p-0123abcd)\ntest a ... ok\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored\n   Compiling fb-io v0\n",
+            "`cargo test`, its last line: Compiling fb-io v0",
+        ),
+    ],
+)
+def test_what_was_running_at_the_deadline_is_named(text: str, named: str) -> None:
+    assert gates.still_running(["cargo", "test"], text) == named
+
+
+def test_a_hung_memcheck_case_is_killed_at_the_legs_deadline_and_named(
+    leg: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pid_file = tmp_path / "child.pid"
+    monkeypatch.setenv("FAKE_HANG", str(pid_file))
+    log = tmp_path / "w.log"
+    with gates.leg_deadline("memcheck", 3.0) as deadline:
+        got = gates.weekly_memcheck("weekly", _CFG, "default", "4", log)
+    assert got.rc == gates.DEADLINE_RC
+    assert deadline.running == "fb_core_gpu unittests src/lib.rs: device::tests::hangs"
+    # Killed with its process group, the case's own child among it.
+    assert _gone(int(pid_file.read_text()))
+    said = (
+        "weekly: memcheck: past its deadline of 3 s, killed; still running"
+        " fb_core_gpu unittests src/lib.rs: device::tests::hangs"
+    )
+    assert said in capsys.readouterr().err
+    assert said in log.read_text()
+    # Nothing after it was started: not the doc-tests, not a listing.
+    calls = leg.read_text().splitlines()
+    assert not any("--doc" in c or "--list" in c for c in calls), calls
+    assert "--- not run: the memcheck leg is past its deadline ---" in log.read_text()
+
+
+def _gone(pid: int) -> bool:
+    """Whether `pid` has died (a zombie no one has reaped yet counts) within
+    five seconds."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_the_deadline_counts_the_commands_not_the_wait_between(tmp_path: Path) -> None:
+    log = tmp_path / "w.log"
+    quick = [sys.executable, "-c", "import time; time.sleep(0.3)"]
+    with gates.leg_deadline("properties", 2.0) as deadline:
+        assert gates.run_captured(quick, None, log)[0] == 0
+        time.sleep(2.0)  # the card lock's wait: no command, not counted
+        assert gates.run_captured(quick, None, log)[0] == 0
+    assert deadline.running is None
+    assert 0.6 <= deadline.spent < 2.0
+
+
+def test_outside_a_leg_a_command_runs_unbounded() -> None:
+    assert gates._LEG is None
+    rc, lines = gates.run_captured(
+        [sys.executable, "-c", "print('a'); print('b')"], None, Path(os.devnull)
+    )
+    assert (rc, lines) == (0, ["a", "b"])
+
+
+def test_every_leg_has_a_deadline_inside_the_services_backstop() -> None:
+    legs = ["memcheck", "asan", "properties", "miri", "mutants"]
+    assert list(gates.WEEKLY_DEADLINES) == legs
+    unit = (_UNITS / "free-breakfast-weekly@.service").read_text()
+    backstop = int(unit.split("TimeoutStartSec=", 1)[1].split("h", 1)[0]) * 3600
+    assert sum(gates.WEEKLY_DEADLINES.values()) < backstop
+
+
+def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hang = (
+        "import sys, time\n"
+        "print('     Running tests/x.rs (/t/deps/x-0123abcd)')\n"
+        "sys.stdout.write('test a::stuck ... '); sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+
+    def miri(tag: str, jobs: str, log: Path):
+        rc, _ = gates.run_captured([sys.executable, "-c", hang], None, log)
+        # The leg makes what it will of the kill: the week fails it at 124.
+        return gates.MiriLeg(1 if rc else 0, [0, 0, 0], [], [])
+
+    monkeypatch.setitem(gates.WEEKLY_DEADLINES, "miri", 2.0)
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg, legs={"weekly_miri": miri})
+    assert rc == gates.DEADLINE_RC
+    assert "test.py weekly FAIL(rc=124)" in summary and "deadline=miri" in summary
+    body = gh.bodies[-1]
+    assert "miri (rc=124: past its deadline of 2 s, still running" in body
+    assert "still running at its deadline: x tests/x.rs: a::stuck" in body
+
+
+def test_a_hung_git_call_fails_the_checkout_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "git").write_text("#!/bin/sh\nsleep 60\n")
+    (bindir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(gates, "GIT_DEADLINE", 1.0)
+    with pytest.raises(
+        gates.NightlyError,
+        match="git fetch --quiet origin: past its deadline of 1 s, killed",
+    ):
+        gates._git(tmp_path, "fetch", "--quiet", "origin")
+
+
+def test_the_dry_run_names_each_legs_deadline(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert gates.main(["weekly", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "each leg under its deadline" in out
+    assert (
+        "memcheck 10800 s, asan 5400 s, properties 3600 s, miri 5400 s, mutants 25200 s"
+        in out
+    )
+
+
+def test_a_daemon_holding_the_pipe_does_not_hold_the_command(tmp_path: Path) -> None:
+    # sccache's server, started by a build, may inherit its stdout.
+    script = "import subprocess; subprocess.Popen(['sleep', '5']); print('built')"
+    start = time.monotonic()
+    with gates.leg_deadline("asan", 60.0) as deadline:
+        rc, lines = gates.run_captured(
+            [sys.executable, "-c", script], None, tmp_path / "l"
+        )
+    assert (rc, lines) == (0, ["built"])
+    assert deadline.running is None and time.monotonic() - start < 4
