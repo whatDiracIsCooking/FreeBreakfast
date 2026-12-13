@@ -67,6 +67,11 @@
 //! comparison holds that zero. No brute-force d^PT2: the reference carries
 //! none, so d^PT2 is held by its antisymmetry alone.
 //!
+//! Slow (`docs/testing.md`, "Slow cases"): β = 10, the β → 0 limit and the
+//! doublet at SC beside PC each return at once under
+//! `FREE_BREAKFAST_FAST_TESTS`; β = 3 and the doublet at PC alone are the
+//! gate's (#3911).
+//!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):
 //! - **Every compared value within max(1e-6, twice the reference's error
@@ -593,20 +598,29 @@ fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {
     dw_pairs_reach_the_differences(3.0);
 }
 
-/// The same at β = 10.
+/// The same at β = 10. Slow: β = 3's is the gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_pairs_at_beta_10_are_the_differences() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     dw_pairs_reach_the_differences(10.0);
 }
 
 /// The β → 0 limit (the module's "At dynamic weights"): at β = 1e-6, SC,
 /// every pair's pieces and total the fixed-weight couplings' at equal
 /// weights within 1e-8, up to one sign a pair, each run converging its own
-/// CASSCF.
+/// CASSCF. Slow: β = 3's dynamic arm and the ring's fixed weights are the
+/// gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_beta_to_zero_every_piece_is_the_fixed_weight_couplings() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (json, case) = dw_case(3.0);
     let want = doubles(&case["casscf_energies"]);
     let roots = json["nroots"].as_u64().expect("a size") as usize;
@@ -641,10 +655,29 @@ fn at_beta_to_zero_every_piece_is_the_fixed_weight_couplings() {
 /// #3761's open-shell doublet, the skew water cation's SA3 CAS(5,4) at
 /// N_α = 3, N_β = 2 from `scf.json`'s `water_cation_skew_sto3g`, SC then
 /// PC (the module's "Open shells"): every pair P < Q against the
-/// reference's differences, and (Q, P) its negative, every piece.
+/// reference's differences, and (Q, P) its negative, every piece. Slow:
+/// [`doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`] is the
+/// gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_pairs_are_the_differences_and_antisymmetric() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    doublet_pairs(&["sc", "pc"]);
+}
+
+/// The same doublet's pairs at PC alone.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc() {
+    doublet_pairs(&["pc"]);
+}
+
+/// The doublet's pairs at each of `contractions`, against the reference's
+/// differences and antisymmetric (the module's "Open shells").
+fn doublet_pairs(contractions: &[&str]) {
     let json = nevpt2_reference::json("nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
     let case = (json["cases"].as_array().unwrap().iter())
         .find(|c| c["variant"].as_str() == Some("qd"))
@@ -654,7 +687,7 @@ fn doublet_sa3_pairs_are_the_differences_and_antisymmetric() {
     let nelecas = doubles(&json["nelecas"]).iter().sum::<f64>() as usize;
     let weights = doubles(&case["weights"]);
     let want = doubles(&case["casscf_energies"]);
-    for contraction in ["sc", "pc"] {
+    for &contraction in contractions {
         let label = format!("doublet {contraction}");
         let system = System::scf("water_cation_skew_sto3g", (ncas, nelecas));
         let ask = qd_ask(system, (weights.len(), weights.clone(), None), contraction);

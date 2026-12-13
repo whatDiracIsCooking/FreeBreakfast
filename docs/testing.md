@@ -2022,6 +2022,44 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `formaldehyde_sc_and_pc_gradients_are_the_richardson_values`, which
   solves from that point under the solve's convergence, is its fast
   representative.
+- `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_10_are_the_differences`
+  (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
+  QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 10, every pair, SC and
+  PC, against #3310's differences (#3911);
+  `dynamically_weighted_pairs_at_beta_3_are_the_differences`, the same
+  pieces and checks at β = 3, is its fast representative.
+- `fb-mcscf`'s `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`
+  (`tests/device/nevpt2_coupling_device.rs`), the same coupling at
+  β = 1e-6 against the fixed weights', SC, two CASSCF solves (#3911);
+  `dynamically_weighted_pairs_at_beta_3_are_the_differences`, the dynamic
+  arm at SC and PC, is its fast representative.
+- `fb-mcscf`'s `doublet_sa3_pairs_are_the_differences_and_antisymmetric`
+  (`tests/device/nevpt2_coupling_device.rs`), the open-shell doublet's
+  coupling, every pair and its reverse, SC beside PC (#3911);
+  `doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`, PC's
+  alone, is its fast representative.
+- `fb-mcscf`'s
+  `dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses`
+  (`tests/device/nevpt2_qd_device.rs`), every dynamically weighted QD
+  state of the skew H₂CO SA3 at β = 10, SC and PC, then again with q and
+  u dropped, past its bar (#3911);
+  `dynamically_weighted_states_at_beta_3_are_the_differences`, the same
+  states and checks at β = 3, is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_sa3_states_are_the_richardson_values`
+  (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
+  skew H₂CO cc-pVDZ SA3 at equal weights, SC and PC (#3911);
+  `h8_ring_sa3_states_are_the_richardson_values`, the same path over the
+  H₈ ring's SA3 at equal weights, is its fast representative.
+- `fb-mcscf`'s `doublet_sa3_states_are_the_differences`
+  (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
+  open-shell doublet's SA3, SC beside PC (#3911);
+  `doublet_sa3_states_are_the_differences_pc`, PC's alone, is its fast
+  representative.
+- `fb-mcscf`'s `frozen_core_states_are_the_differences`
+  (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
+  skew H₂CO SA3 with its C and O 1s frozen, SC beside PC (#3911);
+  `frozen_core_states_are_the_differences_pc`, PC's alone, is its fast
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
