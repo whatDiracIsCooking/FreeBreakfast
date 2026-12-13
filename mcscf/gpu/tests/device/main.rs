@@ -55,6 +55,7 @@ mod relaxed_hessian_device;
 mod root_rotation_device;
 mod rotation;
 mod rotation_device;
+mod sa_points_device;
 mod sa_terms_device;
 mod sa_terms_one_root_device;
 mod solve_device;

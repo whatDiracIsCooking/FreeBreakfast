@@ -1271,9 +1271,10 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
 /// The state-averaged water (#3329; #3532 and #3533 read it): at
 /// `casscf_fock.json`'s geometry, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
 /// all-electron, a state average over `weights` converged in the test by
-/// `fb_mcscf::solve` from [`Water`]'s mixed orbitals to ‖g‖ < 1e-8, the
-/// roots `fb_ci`'s solver's; then the core and the virtuals canonicalized
-/// over f^SA = F^I + F^A(γ_SA) by `fb_mcscf::canonical`, explicitly, as
+/// `fb_mcscf::solve` to ‖g‖ < 1e-8, the roots `fb_ci`'s solver's, from
+/// the committed point [`SA_POINTS`] names for the weights (#3899), or
+/// from [`Water`]'s mixed orbitals ([`Sa::full_solve`]); then the core
+/// and the virtuals canonicalized over f^SA = F^I + F^A(γ_SA) by `fb_mcscf::canonical`, explicitly, as
 /// #3507 found the inactive multipliers need; then h, B, the active space,
 /// the Fock at γ_SA, its gradient, H and H̃ at the weights there, handed
 /// to the test's closure as an [`SaPoint`].
@@ -1285,6 +1286,11 @@ pub struct Sa {
     /// The dynamic weights the solve sets the weights by, when
     /// [`Sa::dynamic`] gives them (#3727).
     dynamic: Option<DynamicWeights>,
+    /// Whether the solve starts from [`Water`]'s mixed orbitals, set by
+    /// [`Sa::full_solve`], in place of the committed point.
+    from_one_root: bool,
+    /// The committed point's roots, the solve's CI guess.
+    guess: DeviceBuf<f64>,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -1314,8 +1320,8 @@ pub struct Sa {
 /// the roots side by side, with their strings; on the host the weights,
 /// the roots' energies (E_core included), γ_SA (`n_act²`), f^SA (`n_mo²`,
 /// column-major), the SA gradient and H's diagonal over the packed pairs,
-/// and C, h and B; H̃ at the weights; a spare sigma, the staging and the
-/// active space's scratch.
+/// and C, h and B, and the solve's C; H̃ at the weights; a spare sigma,
+/// the staging and the active space's scratch.
 pub struct SaPoint<'p, 'a, 't> {
     pub c: Part<'p, f64>,
     pub h_mo: Part<'p, f64>,
@@ -1325,6 +1331,9 @@ pub struct SaPoint<'p, 'a, 't> {
     pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub weights: &'p [f64],
     pub energies: Vec<f64>,
+    /// The solve's C before the canonicalization (`n_ao × n_mo`), what
+    /// [`SA_POINTS`]' files hold.
+    pub c_solved: Vec<f64>,
     pub gamma_sa: Vec<f64>,
     pub f_sa: Vec<f64>,
     pub gradient: Vec<f64>,
@@ -1357,8 +1366,31 @@ pub struct SaPoint<'p, 'a, 't> {
 /// diagnosis run at a 1e-11 tolerance, so no floor sits above 1e-11. 1e-8
 /// is reached near 115, and 200 leaves 85 iterations, a factor of 3e4 in
 /// |g| at that rate, for a run-to-run spread of where a run stands.
+///
+/// From its committed start ([`SA_POINTS`]) a solve is at |g| near
+/// [`SA_POINT_TOL_GRAD`] at once, and runs a macro iteration or two.
 const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
+
+/// The SA solve's committed starts (#3899): each point's file stem under
+/// `tests/data/`, its weights and its dynamic weights' β (Eh⁻¹, 0 for
+/// fixed weights). `<stem>_c.npy` is the solve's C before the
+/// canonicalization (`n_ao × n_mo`), `<stem>_ci.npy` its roots (`dim ×
+/// roots`), each solved from [`Water`]'s mixed orbitals to
+/// [`SA_POINT_TOL_GRAD`] by `sa_points_device.rs`'s generator, under
+/// `common::fd`'s guard. The solve is still run from them, to its own
+/// tolerance, so a stale file shows in its iterations or fails its assert.
+pub const SA_POINTS: [(&str, &[f64], f64); 4] = [
+    ("sa_water_sa2", &[0.5, 0.5], 0.0),
+    ("sa_water_sa3", &[1.0 / 3.0; 3], 0.0),
+    ("sa_water_sa3_unequal", &[0.5, 0.3, 0.2], 0.0),
+    ("sa_water_sa3_beta3", &[1.0 / 3.0; 3], 3.0),
+];
+
+/// The committed points' gradient tolerance, which [`SA_CONV_TOL_GRAD`]'s
+/// note puts above the solve's floor: a thousand times under the cases'
+/// 1e-8, so they stop inheriting the solve's run-to-run spread (#3744).
+pub const SA_POINT_TOL_GRAD: f64 = 1e-11;
 
 impl Sa {
     /// The point's tenants at `weights` after what `device` and `pinned`
@@ -1413,6 +1445,8 @@ impl Sa {
             weights: weights.to_vec(),
             conv_tol_grad: SA_CONV_TOL_GRAD,
             dynamic: None,
+            from_one_root: false,
+            guess: dev(nr * dim),
             c: dev(n * m),
             h: dev(n * n),
             h_mo: dev(m * m),
@@ -1457,6 +1491,51 @@ impl Sa {
         self
     }
 
+    /// The solve started from [`Water`]'s mixed one-root orbitals and the
+    /// CI solver's own guesses, in place of the committed point: the full
+    /// solve, a hundred-odd macro iterations at the equal-weight SA3.
+    #[must_use]
+    pub fn full_solve(mut self) -> Sa {
+        self.from_one_root = true;
+        self
+    }
+
+    /// The committed start at the weights and β ([`SA_POINTS`]): its C
+    /// (`c_len`) and its roots (`roots_len`).
+    fn committed(&self, (c_len, roots_len): (usize, usize)) -> (Vec<f64>, Vec<f64>) {
+        let beta = self.dynamic.map_or(0.0, DynamicWeights::beta);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let (stem, ..) = SA_POINTS
+            .iter()
+            .find(|(_, w, b)| {
+                w.len() == self.weights.len()
+                    && w.iter().zip(&self.weights).all(|(&x, &y)| near(x, y))
+                    && near(*b, beta)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "no committed SA point at weights {:?} and β {beta}: add its row to \
+                     SA_POINTS and write it with `{}=1 cargo test --locked -p fb-mcscf \
+                     --test device -- --include-ignored --exact \
+                     sa_points_device::writes_the_sa_points --test-threads=1`",
+                    self.weights,
+                    fd::WRITE
+                )
+            });
+        let read = |suffix: &str, len: usize| {
+            let path = data().join(format!("{stem}_{suffix}.npy"));
+            let array = fb_io::npy::read_npy(&path).expect("a committed SA point");
+            assert_eq!(
+                array.data.len(),
+                len,
+                "{} holds the point's extent",
+                path.display()
+            );
+            array.data
+        };
+        (read("c", c_len), read("ci", roots_len))
+    }
+
     /// The state-averaged point (the type's doc), then `then` over it.
     #[allow(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
@@ -1484,7 +1563,19 @@ impl Sa {
         }
         self.strings = Some(strings);
         let mut staging = self.staging.take().expect("the staging is home");
-        for (host, device) in [(&w.c[..], &mut self.c), (&w.h[..], &mut self.h)] {
+        let committed = (!self.from_one_root).then(|| self.committed((n * m, nr * dim)));
+        let (c0, ci0) = match &committed {
+            Some((c, ci)) => (&c[..], &ci[..]),
+            None => (&w.c[..], &[][..]),
+        };
+        for (host, device) in [
+            (c0, &mut self.c),
+            (&w.h[..], &mut self.h),
+            (ci0, &mut self.guess),
+        ] {
+            if host.is_empty() {
+                continue;
+            }
             staging[..host.len()].copy_from_slice(host);
             staging = held
                 .gpu(0)
@@ -1492,8 +1583,10 @@ impl Sa {
                 .upload(&mut part_mut(device, 0, host.len()), staging)?
                 .sync()?;
         }
+        let guess = committed.is_some().then(|| part(&self.guess, 0, nr * dim));
 
-        // The state average, converged from the mixed orbitals.
+        // The state average, converged from the committed point or the
+        // mixed orbitals.
         let options = fb_mcscf::solve::Options {
             conv_tol_grad: self.conv_tol_grad,
             max_cycle: SA_MAX_CYCLE,
@@ -1509,10 +1602,12 @@ impl Sa {
             (&mut t.sigma, &mut t.response),
             (&t.sets.0, &t.sets.1),
             (&given, &options),
-            None,
+            guess,
             (&mut self.c, &mut self.roots),
         )?;
         println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
+        let (c_solved, back) = read(held, &self.c, n * m, staging)?;
+        staging = back;
         let energies = solution.roots.energies.clone();
         if let Some(dynamic) = self.dynamic {
             self.weights = dynamic.weights(&energies);
@@ -1690,6 +1785,7 @@ impl Sa {
                 sets: (&t.sets.0, &t.sets.1),
                 weights: &self.weights,
                 energies: energies.clone(),
+                c_solved,
                 gamma_sa,
                 f_sa,
                 gradient: g,
