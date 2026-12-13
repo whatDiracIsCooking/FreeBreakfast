@@ -2,7 +2,7 @@
 
 We design a feature as a DAG of steps before we write it as code. A node is
 a step: one config table, the `Output` it owns, its `mem_budget` and its
-`compute` ([`step.tmp.md`](step.tmp.md), "What a step is"). An edge is an `Output` one step produces and another reads. The
+`compute` ([`step.md`](step.md), "What a step is"). An edge is an `Output` one step produces and another reads. The
 executor runs the DAG twice, once to budget and once to compute; the steps
 only compute.
 
@@ -42,7 +42,7 @@ whatever room the DAG leaves.
 The layer is `fb-core-gpu`'s `flow` module, over its `budget` and `device`;
 its streams, locks and handles are [`gpu_layer.md`](gpu_layer.md)'s, "The runtime".
 
-**A step is [`step.tmp.md`](step.tmp.md)'s**: what it is ("What a step
+**A step is [`step.md`](step.md)'s**: what it is ("What a step
 is"), its trait, item by item, `compute`, `load` and `write` among them
 ("The trait, item by item"), the declaration that is the edge ("The
 unchanged items"), and the wrapper every body is entered and left by,
@@ -72,7 +72,7 @@ every step's `Output` with no dependency cycle; the method code a step calls
 stays in its module's crate.
 
 - **The config is one table per step, and its tables are the request**
-  ([`step.tmp.md`](step.tmp.md), "Tables"). `[molecule]` and `[basis]`
+  ([`step.md`](step.md), "Tables"). `[molecule]` and `[basis]`
   are the system; a method table, `[scf]` or `[mp2]`, requests its
   method's energy, the top of the chain they form the run's method;
   `[scf.localization]` the localization of the SCF's occupied orbitals and
@@ -109,7 +109,7 @@ stays in its module's crate.
   step, a table for a step the plan does not hold, a property the run's
   method does not implement and a property with no method table are each
   refused at the table's line (`InvalidConfig`;
-  [`step.tmp.md`](step.tmp.md), "The four rules"). Setup
+  [`step.md`](step.md), "The four rules"). Setup
   checks each optional table set, at one point, before anything is
   allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[scf.localization]`
   out of range, or `[gradient]` beside an open shell, is
@@ -987,11 +987,11 @@ documents.
 
 | Word | Means |
 |---|---|
-| **step** | One node of the outer graph: a type with `mem_budget`, `compute`, `load` and `write`, one config table and one slot; it computes or it loads its files ([`step.tmp.md`](step.tmp.md), "What a step is") |
+| **step** | One node of the outer graph: a type with `mem_budget`, `compute`, `load` and `write`, one config table and one slot; it computes or it loads its files ([`step.md`](step.md), "What a step is") |
 | **load** | Not built yet: a step filling its `Output` from its files in a previous run's `input` directory in place of its work, by its table's `load` ([`step_files.md`](step_files.md), "Loading") |
 | **inner task** | A unit of a step's own work inside its body: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
 | **node** | A node of the outer graph; one per step, plus budget mode's final node |
-| **wrapper** | The one generic function around every step's body: it makes the device current, takes the step's locks, calls `compute` or `load`, then `write`, syncs, and releases ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks") |
+| **wrapper** | The one generic function around every step's body: it makes the device current, takes the step's locks, calls `compute` or `load`, then `write`, syncs, and releases ([`step.md`](step.md), "The wrapper and the locks") |
 | **`Output`** | What a step leaves on the MainBus: what other steps read, or what carries over a replay |
 | **MainBus** | The one shared object: the config, `Dims`, the caps and counters, each GPU's `GpuResources`, and one slot per step |
 | **slot** | A step's `RwLock<Option<Output>>` on the MainBus. Used only in this sense |
@@ -1119,9 +1119,10 @@ semaphore holds no worker ("Steps on rustflow"). An all-GPU
 step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: one scoped
 thread per GPU for the length of the fan-out, each making its device
 current, joined before it returns, run inline for one GPU. Its threads block their
-worker without corunning, which is safe under the semaphores; their move
-onto a scoped task group of the executor is a later milestone's
-([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"). It is the one
+worker without corunning, which is safe under the semaphores, and they
+stay scoped threads: no step's inner work is a graph of the executor, and
+no step waits by corun ([`step.md`](step.md), "The wrapper and the
+locks"). It is the one
 place a step spawns, and the host integrals' rayon pool, called from a
 step, is the other pool beside the executor. Outside the layer, the host-only
 stamp generator `tools/stamps` runs each element's serial atomic SCF on scoped
@@ -1320,7 +1321,7 @@ pass.
 ## Granularity
 
 A step is the smallest unit with its own budget and no host sync inside its
-body ([`step.tmp.md`](step.tmp.md), "What a step is", which says why a
+body ([`step.md`](step.md), "What a step is", which says why a
 computation that waits on the host for part of itself is two steps). A
 launch is below the line: a launch wrapper allocates nothing and syncs
 nothing. The named exceptions are each an `allow` at its call: a step

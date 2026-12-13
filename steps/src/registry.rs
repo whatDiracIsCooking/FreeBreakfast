@@ -1,10 +1,10 @@
-//! The registry of steps (`docs/step.tmp.md`, "The registry"): one step
+//! The registry of steps (`docs/step.md`, "The registry"): one step
 //! list, the [`steps!`] invocation below naming every step type once, and
 //! from it one row a step, [`STEPS`], holding what the layer knows of each
 //! type by name: its `NAME`, its [`Entry::TABLE`], its [`Entry::KIND`], the
 //! names it reads and its report. [`Entry`] is the `fb-steps` trait every
 //! step implements beside `fb_core_gpu::flow::Step`, the items that name
-//! the config, so `core/` stays self-contained (`docs/step.tmp.md`, "The
+//! the config, so `core/` stays self-contained (`docs/step.md`, "The
 //! trait, item by item").
 //!
 //! A step in the list cannot be without its files or its report, both
@@ -18,11 +18,11 @@
 //! nothing by its default.
 //!
 //! The two multipoles types share their name, table, slot and file
-//! (`docs/step.tmp.md`, "The four rules", the listed exception until the
-//! third milestone): the registry holds both rows, and a lookup takes the
+//! (`docs/step.md`, "The four rules", the listed exception until the
+//! property traits are built): the registry holds both rows, and a lookup takes the
 //! one the plan holds, told apart by the steps each reads.
 //!
-//! **The tables** (`docs/step.tmp.md`, "Options"). Each step's table is
+//! **The tables** (`docs/step.md`, "Options"). Each step's table is
 //! its [`Entry::Options`], a [`Table`]; the config parses a document's
 //! top-level table through the row whose `TABLE` names it, into
 //! [`Tables`], and a table no row and no field of [`Config`] names is
@@ -47,7 +47,7 @@ use crate::steps::{
     one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
 
-/// What a step is to a run (`docs/step.tmp.md`, "Targets and
+/// What a step is to a run (`docs/step.md`, "Targets and
 /// intermediates"): the constant closure planning and the write default
 /// will read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,14 +66,14 @@ pub enum StepKind {
 }
 
 /// The `fb-steps` trait of a step: the items that name the config, beside
-/// `fb_core_gpu::flow::Step`'s, which name none (`docs/step.tmp.md`, "The
+/// `fb_core_gpu::flow::Step`'s, which name none (`docs/step.md`, "The
 /// trait, item by item"). Its files have no default, so a step without
 /// them does not compile into the list or into [`plan`](crate::plan); its
 /// report says nothing by default. Public in a private module, so no crate
 /// outside names it, but a test outside reads a step's options by its type
 /// ([`Config::options`]).
 pub trait Entry: Step<MainBus> {
-    /// The step's table as a type (`docs/step.tmp.md`, "Options"): its
+    /// The step's table as a type (`docs/step.md`, "Options"): its
     /// fields the table's keys, its `Default` the absent table;
     /// [`StepTable`] for a step whose table holds `load` and `write`
     /// alone.
@@ -88,7 +88,7 @@ pub trait Entry: Step<MainBus> {
     const TABLE: &'static str = Self::NAME;
 
     /// The step's files under `config` (`docs/step_files.md`, "Files";
-    /// `docs/step.tmp.md`, "The file list"), each its name, its shape
+    /// `docs/step.md`, "The file list"), each its name, its shape
     /// and the part of the `Output` it holds ([`File`]): what it writes
     /// into `output` at its end and what its load reads from `input`, an
     /// array's shape from the dimensions, the set the config's where it
@@ -100,7 +100,7 @@ pub trait Entry: Step<MainBus> {
     fn files(config: &Config, dims: &Dims) -> Vec<File<Self::Output>>;
 
     /// The optional reads the step asks for from its own options, by
-    /// name (`docs/step.tmp.md`, "Reads and the optional read"), which the
+    /// name (`docs/step.md`, "Reads and the optional read"), which the
     /// closure then plans ([`closure`]); none by default. Each is an
     /// optional read of the step's `Reads`.
     fn requests(_shared: &Shared) -> Vec<&'static str> {
@@ -122,7 +122,7 @@ pub trait Entry: Step<MainBus> {
 }
 
 /// What every step's table has, which the registry reads of a step's
-/// [`Entry::Options`] (`docs/step.tmp.md`, "Options"): a serde type
+/// [`Entry::Options`] (`docs/step.md`, "Options"): a serde type
 /// refusing an unknown key, whose `Default` is the absent table.
 pub trait Table: DeserializeOwned + Default + Clone + std::fmt::Debug + Send + Sync {
     /// `load`: whether the step reads its files from `input` in place of
@@ -220,7 +220,7 @@ impl Tables {
     /// span. Each table whose `TABLE` is `row`'s dotted once
     /// (`[scf.stability]` under `[scf]`) is a key of `value`, which `row`'s
     /// `Options` would refuse: it is lifted out first and parsed as its own
-    /// step's, at its own span (`docs/step.tmp.md`, "The spelling").
+    /// step's, at its own span (`docs/step.md`, "The spelling").
     ///
     /// # Errors
     /// The row's parse refusal, serde's, its span within `value`, a
@@ -419,7 +419,7 @@ pub(crate) fn of<S: Entry>() -> &'static Row {
 }
 
 /// The plan of the requested steps `requested`, in the step list's order
-/// (`docs/step.tmp.md`, "Planning is one pass"): the requests and,
+/// (`docs/step.md`, "Planning is one pass"): the requests and,
 /// repeatedly, every required read of a planned step and each optional
 /// read a planned step requests ([`Entry::requests`]). An optional read
 /// no planned step requests is not planned.
@@ -607,7 +607,7 @@ mod tests {
         assert!(!shared.options::<OverlapStep>().load);
     }
 
-    /// The kinds of `docs/step.tmp.md`, "Targets and intermediates": the
+    /// The kinds of `docs/step.md`, "Targets and intermediates": the
     /// energies, the properties' targets and the bound steps by name, every
     /// other step an intermediate.
     #[test]

@@ -376,7 +376,7 @@ batch on the device, and no size refused for them.
 The DF-MP2 Hessian reads the first-order matrices whole
 ([`mp2_hessian.md`](mp2_hessian.md), "The first-order response"), so its
 steps that read `hessian_response` request them of it, kept parts of its
-request type ([`step.tmp.md`](step.tmp.md), "Demands and requests"), and
+request type ([`step.md`](step.md), "Demands and requests"), and
 it keeps them too: S^x and F^(x) carried a second time, against C, from the
 derivative J/K's AO stacks; G(D^x) at the total first-order density
 `D^x = D_U^x − D_S^x`, one more `build_jk` a batch over the left factors
@@ -631,7 +631,7 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   default under `[hessian]` where the host holds it, the triangle being
   built from the store, "The explicit orbital Hessian"). Nothing is planned again: the key is
   a plain boolean, true by default, and a default may refuse
-  ([`step.tmp.md`](step.tmp.md), "Planning is one pass"). A device
+  ([`step.md`](step.md), "Planning is one pass"). A device
   cap's refusal is not the store's: it reaches the user as it is,
   naming the device cap.
 
@@ -653,9 +653,9 @@ refuses it. An optional `[hessian]` table, the `hessian` step's:
 | `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
 
 `cross_pair_threshold` is read by `df_hessian`, the one key of
-`[hessian]` another step reads, until the third milestone redraws that
-step and moves it to `[df_hessian]` ([`step.tmp.md`](step.tmp.md), "A
-key lives with its step").
+`[hessian]` another step reads; its move to `[df_hessian]`, with that
+step redrawn, is not built ([`step.md`](step.md), "A key lives with its
+step").
 
 The CPHF's keys are `hessian_response`'s, in `[scf.response]`, the step
 being bound to the SCF's solution. The table tunes and plans nothing: it
@@ -664,7 +664,7 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
+| `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.md`](step.md), "Demands and requests") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
@@ -714,7 +714,7 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   (the default) or `explicit_orbital_hessian`, or `[mo_store]` writing
   or loading it. `df_gradient` and `hessian_response` read it as
   `Option<MoStoreStep>`, an optional read
-  ([`step.tmp.md`](step.tmp.md), "Reads and the optional read"): an edge
+  ([`step.md`](step.md), "Reads and the optional read"): an edge
   where it is planned and nothing where it is not. Where it is,
   `df_gradient` takes A and u from its occupied block and runs no pass
   one ([`gradient.md`](gradient.md), "Steps").
@@ -816,7 +816,7 @@ harmonics here and in the Cartesian blocks there. Those direct builds
 stay, what the gathers are held to (`integrals/host/tests/host/hessian_store.rs`).
 
 **The gradient's steps read it** where the plan holds it, each an
-optional read, `Option<HessianShellStep>` ([`step.tmp.md`](step.tmp.md),
+optional read, `Option<HessianShellStep>` ([`step.md`](step.md),
 "Reads and the optional read"): `one_electron_gradient` contracts S's,
 T's and V's first derivatives with W and D
 (`HessianLayout::contract_invariant_first`,

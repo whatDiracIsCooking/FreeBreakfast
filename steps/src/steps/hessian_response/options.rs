@@ -16,7 +16,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 /// response ([`HessianResponseStep`](crate::HessianResponseStep)), every
 /// key at its default when absent (`docs/hessian.md`, "Config"). The
 /// response is bound to the SCF's solution, so its table is dotted under
-/// `[scf]` (`docs/step.tmp.md`, "A key lives with its step"); it is an
+/// `[scf]` (`docs/step.md`, "A key lives with its step"); it is an
 /// intermediate, so the table tunes and plans nothing: it is read where
 /// `[hessian]` or `[cubic]` plans the response, under the SCF or MP2,, and refused where nothing does. A key out of range is
 /// `InvalidConfig` naming it; an unknown key is refused as parsing refuses

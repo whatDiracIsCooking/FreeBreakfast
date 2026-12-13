@@ -2,14 +2,16 @@
 
 **This page is the step's home.** It was written before its code, as the
 contract the refactor's second milestone (config and `Step`) was built
-against, and states what a step is now that milestone has landed, and how
-to write one. At the refactor's close-out, after its fourth milestone, the
-page is renamed `docs/step.md`. Each item carries its state:
+against, and states what a step is as built, and how to write one. Each
+item carries its state:
 
 - **built**: the item is on main as described, with the PR or issue that
   built it.
-- **a later milestone's**: the item is not built, and the page is its
-  specification; the item names the milestone that builds it.
+- **not built**: the item is not on main, and the page is its
+  specification; the item names what is missing. The property traits and
+  the moves that wait on them ("Targets and intermediates") are such
+  items: the milestone that was to build them stopped short of them
+  (GitHub milestone 63), and they may still be built.
 
 The four pages that described the step before it cite it rather than
 restate it: [`design.md`](design.md), "A step's design", for the questions
@@ -19,7 +21,7 @@ every feature answers; [`programming_model.md`](programming_model.md),
 of a load; and [`testing.md`](testing.md), "The steps' tests", for the
 facilities the steps' tests use. Each rule this page states has a row in
 [`rules/steps.md`](rules/steps.md), "The step contract", with its check, or marked
-unenforced naming the milestone that builds the rule's feature
+unenforced naming the feature the rule waits for
 ([`rules.md`](rules.md), "Enforced at birth").
 
 It is written for someone adding a step or converting one: the definition,
@@ -62,8 +64,8 @@ one step.
 - **Not a method.** A method is a means of computing properties: it names
   which properties exist for it and the step each one ends at, and holds
   no data. Everything a run computes lives in step `Output`s. The property
-  traits are the third milestone's and no subject of this page; a step
-  needs only two facts of them, given under "Targets and intermediates".
+  traits are not built and no subject of this page; a step needs only two
+  facts of a method, given under "Targets and intermediates".
 - **Not a kernel, a launch or a recipe.** Those are below the line: they
   allocate nothing and sync nothing
   ([`gpu_layer.md`](gpu_layer.md), "The runtime").
@@ -105,7 +107,7 @@ built, or declined with a reason. A blank is not an answer.
 | Disk beside compute | Can its files be written while downstream steps run? Declined for every step: the write stays in the step ("compute, load and write") | Nothing: no step answers otherwise | The wrapper, which writes before it releases |
 | More cards | If it runs on gpu0 alone, is that the algorithm or the first implementation? | `Step::placement`, and the reason in the step's doc comment where it is gpu0 for now | Review |
 | Lower precision | If it iterates, can early turns run in fp32, and what floor forces the switch? The mixed-precision J/K pass is the model | A key of the step's table and the switch rule in the method crate's doc comment | The mixed run against the fp64 one at the step's bar |
-| An inner graph | What are the stages of its multi-GPU work? Flat per-GPU work with no stages is `fan_out`. Work with stages (broadcast, per-GPU, reduce) is a graph its manager owns and runs by corun, one named task per GPU; the tasks take no lock, the step holds them all ("The wrapper and the locks"). Heavy host work stays on the rayon pool: a host stage shares the executor's width with the blocked per-GPU tasks | The manager's graph, or the `fan_out` call | One GPU against many at the bar; the trace's named tasks |
+| An inner graph | What are the stages of its multi-GPU work? Per-GPU work is `fan_out`, one scoped thread per GPU. Work with stages (broadcast, per-GPU, reduce) is its manager's own code around a fan-out, in order on the step's task: no step's inner work is a graph of the executor, and nothing waits by corun ("The wrapper and the locks"). The fan-out's threads take no lock: the step holds them all. Heavy host work stays on the rayon pool | The `fan_out` call, in the body or its manager's | One GPU against many at the bar; the fan-out's scopes, each tagged with its GPU (`ScopeTime::gpu`) |
 
 Two rules keep the second table honest:
 
@@ -148,8 +150,8 @@ Two facts of a method are all a step needs:
   property.** `[gradient]` requests the gradient of the run's method, and
   the method says which step that is. There is one step type a property,
   generic over the method, with one bus slot and one file set, which holds
-  because a run plans the properties of one method. That is the third
-  milestone's. **Until its property traits exist, a flat property table
+  because a run plans the properties of one method. That is not built.
+  **Until the property traits exist, a flat property table
   maps to its target step in one function**, a `match` on the run's
   method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
   under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
@@ -239,7 +241,7 @@ load = true
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
   alone. Not built: `Mp2MultipolesStep` still writes the SCF's moments
-  beside them, and the third milestone's property impls drop them.
+  beside them, until the property impls, not built either, drop them.
 - **ROHF is an option of `[scf]`, not a method.** The SCF is one solver,
   one table, one step and one slot; the molecule's multiplicity picks the
   closed or the open shell, with no key. A property that does not support
@@ -285,7 +287,7 @@ That is four refusals, each with its own message:
 A config with no step's table at all requests nothing and is refused as
 the last row is.
 
-**Rule 1's listed exceptions**, each until the third milestone:
+**Rule 1's listed exceptions**, each until the property traits are built:
 
 - **A flat property table under MP2, the CASSCF or NEVPT2 requests a
   step that has a table of its own.** `[gradient]`, `[hessian]` and
@@ -317,8 +319,8 @@ the last row is.
 refusal moves out of `plan`'s list into each step that needs the fitted
 tensor's derivatives, in its `mem_budget`, with one message shape
 ([`conventional_eri.md`](conventional_eri.md), "What refuses the mode").
-The open-shell refusals stay in `fb-steps`' `bus` module until the third
-milestone, whose property impls take them. Built (#2922): `df_gradient`,
+The open-shell refusals stay in `fb-steps`' `bus` module until the
+property impls, not built, take them. Built (#2922): `df_gradient`,
 `df_hessian`, `hessian_response` and `mp2_df_gradient` each return
 `Config::refuse_conventional`'s one message first, and beside the mode
 `hessian_response` asks for no MO store, which holds the fitted tensor's
@@ -334,7 +336,7 @@ step reads sits in that step's table, and rule 4 refuses the table where
 the step is not planned.
 
 `[hessian]` was the case: the sum step's table, it carried keys for
-three steps before the milestone, which moved them:
+three steps before the refactor's second milestone, which moved them:
 
 | Key of `[hessian]` before | Read by | Where it goes |
 |---|---|---|
@@ -343,7 +345,7 @@ three steps before the milestone, which moved them:
 | `moment_derivatives` | The response and the sum | `[scf.response]`; the sum reads the response's `Output` |
 | `first_order_fock` | Set by the cubic run for the response | No key: the cubic's kept-parts request ("Demands and requests") |
 | `one_electron_bytes` | `hessian_shell`, whose store it caps | `[hessian_shell]` |
-| `cross_pair_threshold` | `df_hessian` | Stays in `[hessian]` until the third milestone redraws its step: the one listed exception |
+| `cross_pair_threshold` | `df_hessian` | Stays in `[hessian]`, the one listed exception: its move to `[df_hessian]`, with the step redrawn, is not built |
 | `terms`, `load`, `write` | The sum step | Stay in `[hessian]` |
 
 - **The response's table is `[scf.response]`**, the `TABLE` of the step
@@ -399,8 +401,8 @@ A step implements two traits, split by what each may name, and no more.
 what it is handed and what it promises, and each PR that built one
 amended the page with what it settled: the optional read's
 (`View::read_optional`, "Reads and the optional read"), `demands` and the
-request's ("Demands and requests"), `Options`' ("Options"). A later
-milestone's item is settled the same way.
+request's ("Demands and requests"), `Options`' ("Options"). An item not
+yet built is settled the same way.
 
 | Item | Trait | What it is | State |
 |---|---|---|---|
@@ -426,7 +428,8 @@ milestone's item is settled the same way.
 ### The unchanged items
 
 `NAME`, `Output`, `Reads`, `STREAMS`, `slot`, `placement` and `mem_budget`
-kept the meaning they had before the milestone. What holds of them:
+kept the meaning they had before the refactor's second milestone. What
+holds of them:
 
 - **A `Step` is a unit struct named by value.**
 - **The declaration is the edge.** `View::read` compiles only for a step
@@ -931,26 +934,34 @@ is refused in budget mode.
 - **The executor is `host_task_threads + G` workers wide**, G the run's
   GPUs. A device sync still blocks the worker it runs on, so each GPU's
   waiting step needs a worker beside the host tasks'.
-- **No blocking GPU mutex in a step that waits by corun.** A worker that
-  waits by corun may run another ready task on its own stack; if that
-  task blocked on a mutex held further down the same stack, the thread
-  would never return. With the locks as semaphores no task blocks on
-  one. A graph's tasks, a manager's per-GPU work among them, take no
-  lock: the step holds them for the whole step.
+- **No step waits by corun.** Every step is one task of the plan's
+  `Taskflow`, and no step's inner work, a manager's per-GPU work among
+  it, is a graph of the executor: nothing in the workspace coruns or
+  opens a graph inside a task. A worker that waited by corun could run
+  another ready task on its own stack, below the locks its step holds,
+  and a task that then blocked on one of them would never return.
 
-**`fan_out` stays on scoped threads** until the fourth milestone: one
-scoped thread per GPU, joined before it returns, the one place the layer
-spawns. It is safe under the semaphores, since it blocks its worker
-without corunning. Its body moves onto a scoped task group of the
-executor in the fourth milestone, with rustflow issue 474's borrowing
-form; its name and signature stay, so no call site changes.
+**An all-GPU step's inner work runs on `fan_out`'s scoped threads**: one
+scoped thread per GPU, each making its own device current, joined before
+`fan_out` returns, and run inline for one GPU. It is the step layer's one
+spawn, and its `std::thread::scope` the one `clippy::disallowed_methods`
+exception of `fb_core_gpu::flow`
+([`programming_model.md`](programming_model.md), "Capabilities are
+enforced by lints"). It is safe under the semaphores: the threads take
+no lock, since the step's task holds every lock it declared for the
+whole step, and the worker that fans out blocks on the join without
+corunning, so it runs nothing else meanwhile. Staged work, a broadcast,
+the per-GPU passes and a reduce onto gpu0, is the manager's own code
+around a fan-out, in order on the step's task. The fan-out stays on
+scoped threads; it does not move onto the executor.
 
 ## The step's side and the method crate's
 
 State: the rule and the SCF's wrapper built, and the bodies the first
-milestone (GitHub milestone 61) moved; every other body's move is the
-third milestone's. One step per file built (#2901, #2902, #2903), the
-400-line cap and the copied-helper check built (#2867).
+milestone (GitHub milestone 61) moved; every other body's move, the
+cubic's bodies to `fb-scf` among them, is not built. One step per file
+built (#2901, #2902, #2903), the 400-line cap and the copied-helper
+check built (#2867).
 
 **A step file holds only the wrapper:** `Options`, `Output`, the file
 list, the kind, `mem_budget`, `demands`, and a `compute` that calls one
@@ -1001,8 +1012,8 @@ constants are private copies in each crate.
 ## What the steps crate tests
 
 State: the split built as a rule; the first milestone (61) moved the
-first numerics tests, and the third moves the rest, with the source
-check that holds it.
+first numerics tests. Moving the rest, with the source check that holds
+the split, is not built.
 
 **`steps/` tests the step as a wrapper:**
 

@@ -2336,7 +2336,7 @@ fn no_run_writes_into_the_tree() {
 }
 
 /// The retired `calculation` key is refused as the binary reads it, at
-/// its line, naming the tables that replace its value (`docs/step.tmp.md`,
+/// its line, naming the tables that replace its value (`docs/step.md`,
 /// "Tables").
 #[test]
 fn the_calculation_key_is_refused() {

@@ -27,7 +27,7 @@
 //! only for a step in it, so a read with no edge behind it cannot be
 //! written. An optional read, `Option<S>` in `Reads` ([`Reading`]), is an
 //! edge where `S` is planned and nothing where it is not, and
-//! [`View::read_optional`] says which (`docs/step.tmp.md`, "Reads and the
+//! [`View::read_optional`] says which (`docs/step.md`, "Reads and the
 //! optional read").
 //!
 //! **The locks are semaphores on the step's task.** Each lock a step's
@@ -48,7 +48,7 @@
 //! the step writes, [`Step::write`], timed apart
 //! ([`StepTime::write`]); join every stream the step has into its GPU's
 //! stream and synchronize that one, once per GPU, failed or not, and only
-//! then release the locks (`docs/step.tmp.md`, "The wrapper and the
+//! then release the locks (`docs/step.md`, "The wrapper and the
 //! locks"). So a finished node is finished device work and complete
 //! files, and the DAG's edges order everything between steps.
 //!
@@ -368,7 +368,7 @@ impl<O> Deref for Read<'_, O> {
 /// tightened. The planner folds the planned readers' requests of a
 /// producer with [`Request::fold`], from the `Default`, the request of no
 /// reader; `()` is the request of a step with nothing to ask
-/// (`docs/step.tmp.md`, "Demands and requests").
+/// (`docs/step.md`, "Demands and requests").
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;
@@ -431,7 +431,7 @@ impl Request for () {
 /// value: `view.read(EriStep)`.
 ///
 /// Its load and its write are items with no default, so a step without
-/// them does not compile (`docs/step.tmp.md`, "compute, load and write"):
+/// them does not compile (`docs/step.md`, "compute, load and write"):
 ///
 /// ```compile_fail,E0046
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
@@ -471,7 +471,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// What the step's readers may ask of it beyond bytes, folded over the
     /// planned readers by the type's [`Request::fold`] and read in
     /// `mem_budget` from [`Budget::request`]: `()` for a step with nothing
-    /// to ask (`docs/step.tmp.md`, "Demands and requests").
+    /// to ask (`docs/step.md`, "Demands and requests").
     type Request: Request;
 
     /// The streams of its own the step has on each GPU it spans.
@@ -513,7 +513,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// has no `Budget`, so it allocates nothing budgeted; `scratch` is a
     /// borrow, so it keeps none of it; and it has no bus, so it takes no
     /// lock. The wrapper calls it, or [`Step::load`] in its place, never
-    /// both (`docs/step.tmp.md`, "compute, load and write").
+    /// both (`docs/step.md`, "compute, load and write").
     ///
     /// # Errors
     /// The step's failure: the steps that read it are then skipped.
@@ -578,7 +578,7 @@ impl<B: Bus> ReadSet<B> for () {
 /// One element of a step's `Reads`: a step `S`, a required read, which
 /// [`View::read`] reads and the plan refuses without `S`; or `Option<S>`,
 /// an optional one, which [`View::read_optional`] reads, an edge where
-/// `S` is planned and nothing where it is not (`docs/step.tmp.md`, "Reads
+/// `S` is planned and nothing where it is not (`docs/step.md`, "Reads
 /// and the optional read").
 ///
 /// A step is a required read by the blanket impl here. `Option<S>` is an

@@ -1,5 +1,5 @@
 //! Two rules of the register (`docs/rules.md`) that a scan of the steps'
-//! sources holds (`docs/step.tmp.md`, "The step's side and the method
+//! sources holds (`docs/step.md`, "The step's side and the method
 //! crate's"):
 //!
 //! - **A step's file stays short**, as a ratchet: a file under

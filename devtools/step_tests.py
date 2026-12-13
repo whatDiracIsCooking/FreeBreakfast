@@ -54,7 +54,7 @@ def _test_py():
     return module
 
 
-# The crates a step's test may not call (step.tmp.md, "What the steps crate
+# The crates a step's test may not call (step.md, "What the steps crate
 # tests"): every method crate and the integrals it wraps. fb-core-gpu and
 # fb-io are the wrapper's own, fb-basis and fb-integrals-host the host
 # references' builders, fb-recipes the shared solvers a test hands a probe.

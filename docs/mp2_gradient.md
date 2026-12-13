@@ -293,7 +293,7 @@ buffer; the host gathers them by pair (`DensityPhase::gather`) and adds
 them in `mp2`'s one order (`fb_mp2::sum`), whatever the GPU count.
 
 `mp2` is planned with `[mp2]` here too, and reads `mp2_density`
-optionally ([`step.tmp.md`](step.tmp.md), "Reads and the optional
+optionally ([`step.md`](step.md), "Reads and the optional
 read"): where `mp2_density` walked the pairs, `mp2` copies the pair
 energies and their sums from its `Output` and walks none, its report
 saying so; where `mp2_density` loaded, which reads no energy, `mp2`
@@ -342,7 +342,7 @@ Setup refuses what `[mp2]` and `[scf]` with `[gradient]` refuse, a
 the key, and a `load` or `write` in `[gradient]`, `InvalidConfig` at
 that table's line. `[mp2] response_tolerance`, where the key was, is
 refused by name at its line, saying it is `[mp2_response] tolerance`
-now ([`step.tmp.md`](step.tmp.md), "A key lives with its step"). Each of the five steps has its `[<step>]` table of `load`
+now ([`step.md`](step.md), "A key lives with its step"). Each of the five steps has its `[<step>]` table of `load`
 and `write`; `mp2_gradient` writes `gradient.npy` and `gradient.json` as
 the RHF gradient does ([`gradient.md`](gradient.md), "What a run
 writes"), with the response's residual beside the SCF's as

@@ -100,7 +100,7 @@ SLOW_BAR = 1.5
 # time (#3897).
 BINARY_BUDGET = 150.0
 # A method crate's test binary's budget (#3911): its numerics against a
-# reference live in it (docs/step.tmp.md, "What the steps crate tests"), and
+# reference live in it (docs/step.md, "What the steps crate tests"), and
 # a push that selects it selects fb-steps too. Two-thirds of the push gate's
 # 300 s, leaving 100 s for the share of fb-steps #3898 runs beside it. It
 # holds fb-mcscf's device binary, 185 s of the 2026-12-13 night as "Slow

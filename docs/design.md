@@ -130,7 +130,7 @@ and blocks and the extended space the sigma and the RDMs run over, the
 pairs over the active subspaces, the refusals, the config, the
 references and the bars, and the issue that builds each piece.
 
-[`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
+[`step.md`](step.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by
 item with each item's state, the wrapper and the locks, the step's side
 against its method crate's, what the steps crate tests, and the steps of
@@ -146,7 +146,7 @@ per area under `docs/crates/`, and
 hand. The root `README.md` is the front page over all of them.
 
 A new feature is a step, or part of one
-([`step.tmp.md`](step.tmp.md), "What a step is"), and
+([`step.md`](step.md), "What a step is"), and
 "A step's design" below is each question as a step answers it. The
 sections after it give each question at length. Porting a C++ module is a
 feature whose answers the C++ counterpart mostly fixes; the last section
@@ -169,7 +169,7 @@ and why.
 ## A step's design
 
 What a step is, and whether a feature is one at all, is
-[`step.tmp.md`](step.tmp.md)'s, "What a step is"; its design questions
+[`step.md`](step.md)'s, "What a step is"; its design questions
 are that page's, "The design questions", with the exploit rows every step
 answers. The table below is each question of this page as a step answers
 it.
@@ -183,16 +183,16 @@ it.
 | What it depends on, and what depends on it | Which `Output`s it reads and which steps will read its own, which decides `Output` against scratch. A product with state of its own that several steps call into is a manager, with a lock its callers declare ([`programming_model.md`](programming_model.md), "The EriManager"). In the workspace: the method code stays in its module's crate, and `fb-steps` holds the step | `Step::Reads`; the lock's `LockId`; `Cargo.toml` | `Dag::build` refuses a read of a step the config left out, a step added twice and a cycle; the workspace-graph test |
 | What already exists | As below, "What already exists": a library call bound on `GpuResources`, a recipe that takes the guard, a kernel's binding in its library's crate, a host integral's `_into` form | `Cargo.toml` | Review |
 | What it says about itself | Usually nothing: the wrapper times it, records its locks, and names it on any error ([`diagnostics.md`](diagnostics.md), "What a step says"). A width of one, slow convergence, at `warn`; its result at `info` | The log lines in `mem_budget` and `compute`, each naming the step | A test that expects a failure asserts on the `Error` value |
-| What it writes | Its files, by [`step_files.md`](step_files.md)'s rule: what its `Output` holds and a load cannot rebuild, written at its own end, blocking it, each under a temporary name then renamed, under its table's `write`, into the config's `output`, a fresh directory made once budget mode is done; and its load, which reads them from `input` in place of its work under `load`, filling the same buffers. The run's record is beside them: `budget.txt` and copies of the config and the xyz file, written as the directory is made, and `timing.json` after execute ([`diagnostics.md`](diagnostics.md), "What a step says") | Its `impl Entry` beside its `impl Step`, the file list, which `plan` requires; its `load` and `write` ([`step.tmp.md`](step.tmp.md), "compute, load and write", "The file list"); `Run::write` the record alone | The step's round trip through `common::round_trip`: its `Output` loaded from a run's files equal to that run's bitwise where read, one downstream product at its bar, the missing and wrong-shaped file refused at setup ([`step_files.md`](step_files.md), "The round-trip tests"); `steps/tests/device/write_device.rs` the record and a chain of three runs; `steps/tests/host/write_host.rs` the run directories with no device |
+| What it writes | Its files, by [`step_files.md`](step_files.md)'s rule: what its `Output` holds and a load cannot rebuild, written at its own end, blocking it, each under a temporary name then renamed, under its table's `write`, into the config's `output`, a fresh directory made once budget mode is done; and its load, which reads them from `input` in place of its work under `load`, filling the same buffers. The run's record is beside them: `budget.txt` and copies of the config and the xyz file, written as the directory is made, and `timing.json` after execute ([`diagnostics.md`](diagnostics.md), "What a step says") | Its `impl Entry` beside its `impl Step`, the file list, which `plan` requires; its `load` and `write` ([`step.md`](step.md), "compute, load and write", "The file list"); `Run::write` the record alone | The step's round trip through `common::round_trip`: its `Output` loaded from a run's files equal to that run's bitwise where read, one downstream product at its bar, the missing and wrong-shaped file refused at setup ([`step_files.md`](step_files.md), "The round-trip tests"); `steps/tests/device/write_device.rs` the record and a chain of three runs; `steps/tests/host/write_host.rs` the run directories with no device |
 | What it documents | As below, "What it documents": the equations, the config keys of its table, each with default and unit | The doc comments of the step and its `Output`, the items rustdoc gives a page (`fb-steps`' step modules are private, so a module header is on no page), and its options type | `missing_docs`, the doctests |
 
 **A step's contract with the wrapper** is the part no table row holds,
-and is [`step.tmp.md`](step.tmp.md)'s, "The wrapper and the locks":
+and is [`step.md`](step.md)'s, "The wrapper and the locks":
 the body enqueues and the wrapper syncs, at the named exceptions alone
 ("What a step is"). A step relies on nothing its scratch held on entry,
 which the NaN fill tests, and on nothing a replay did not carry in an
 `Output`. Its file holds the wrapper alone, one step a file under 400
-lines ([`step.tmp.md`](step.tmp.md), "The step's side and the method
+lines ([`step.md`](step.md), "The step's side and the method
 crate's").
 
 ## What it computes
@@ -203,7 +203,7 @@ the same approximation, and the bar, fixed by analysis before the code
 exists and never loosened to pass.
 
 **Recorded.** The boundary is the step's `Reads` and `Output`
-([`step.tmp.md`](step.tmp.md), "The trait, item by item"); the
+([`step.md`](step.md), "The trait, item by item"); the
 reference, its version and the command that produced it are committed with
 the golden ([`testing.md`](testing.md), "Reference data").
 
@@ -276,7 +276,7 @@ the body `compute` calls.
 their producers, and the steps that will read its own, which is what
 decides whether a buffer is scratch or an `Output`. A computation that
 must wait on the host for part of itself splits there
-([`step.tmp.md`](step.tmp.md), "What a step is"). In
+([`step.md`](step.md), "What a step is"). In
 the workspace: which crates the feature uses and which will use it, and
 whether it is a crate at all. A crate boundary needs a reason, one of a
 different link footprint (link-free against linking, or a `links` key), a
@@ -381,7 +381,7 @@ run's `input`.
 `plan` adds only a step that implements it, and its files have no
 default, so a step without files does not compile. The write and the
 load are its `write` and `load`, the generic ones over the list but for
-what they cannot do ([`step.tmp.md`](step.tmp.md), "The file list").
+what they cannot do ([`step.md`](step.md), "The file list").
 `Run::write` writes the run's record alone, `timing.json`.
 
 **Checks.** The step's round trip through `common::round_trip`, and the

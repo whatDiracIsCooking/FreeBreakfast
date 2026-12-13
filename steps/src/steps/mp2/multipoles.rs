@@ -39,7 +39,7 @@ use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, 
 /// method picks the type: under `[mp2]` this one, whose read of
 /// `mp2_response` plans the relaxed density's chain, `mp2_density`,
 /// `mp2_lagrangian` and `mp2_response`, beside the MP2 energy alone too
-/// (`docs/step.tmp.md`, "The spelling"). What it holds is [`MultipolesStep`]'s and a second record's
+/// (`docs/step.md`, "The spelling"). What it holds is [`MultipolesStep`]'s and a second record's
 /// three parts.
 #[derive(Clone, Copy)]
 pub struct Mp2MultipolesStep;

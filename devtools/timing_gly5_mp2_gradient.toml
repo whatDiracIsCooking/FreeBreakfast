@@ -1,5 +1,5 @@
 # gly5's DF-MP2 gradient chain for devtools/timing.py, the once-a-milestone
-# timing check (docs/step.tmp.md, "What done means for a PR of the
+# timing check (docs/step.md, "What done means for a PR of the
 # refactor"): five glycines in cc-pVDZ over cc-pVDZ-JKFIT, the core frozen,
 # as docs/mp2_gradient.md's "What a run measured" has them. Not an example:
 # examples/ is run by fb-steps' tests, and this is a minutes-long chain on a

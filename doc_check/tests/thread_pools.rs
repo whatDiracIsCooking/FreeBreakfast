@@ -5,13 +5,16 @@
 //! [`POOL_CRATES`] package through any edge, but rayon and the pool crates
 //! below it through [`RAYON_MEMBER`]'s own edge to rayon, and rustflow and
 //! the pool crates below it through [`RUSTFLOW_MEMBER`]'s own edge to
-//! rustflow.
+//! rustflow. And it fails [`RUSTFLOW_MEMBER`]'s code naming any of
+//! rustflow's inner-graph API ([`INNER_GRAPH`]): no step waits by corun
+//! (`docs/step.md`, "The wrapper and the locks").
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
 
 #![forbid(unsafe_code)]
 
 use fb_doc_check::graph::{Graph, read_graph};
+use fb_doc_check::{code_only, line_of, words, workspace_sources};
 
 /// The crates that bring a thread pool or an executor of their own, as
 /// `(package, why it is on the list)`. A run's threads are rustflow's
@@ -220,5 +223,75 @@ fn a_pool_crate_anywhere_below_a_member_fails() {
     assert!(
         failures[2].contains("fb-b -> some-io -> tokio"),
         "{failures:#?}"
+    );
+}
+
+/// rustflow's API for a graph inside a task, or a wait by corun: a worker
+/// that waits by corun may run another ready step on its own stack, below
+/// the locks its step holds. Every step is one task of the plan's
+/// `Taskflow`, and an all-GPU step's inner work is `fan_out`'s scoped
+/// threads, so the step layer names none of these (`docs/step.md`, "The
+/// wrapper and the locks").
+const INNER_GRAPH: &[&str] = &[
+    "corun",
+    "corun_all",
+    "corun_until",
+    "try_corun",
+    "scope_graph",
+    "ScopeGraph",
+    "Subflow",
+    "TaskGroup",
+    "Runtime",
+    "NonpreemptiveRuntime",
+];
+
+/// Each identifier of [`INNER_GRAPH`] in the code of the sources under
+/// `dir`, as `path:line: name`; comments and string literals are not code.
+fn inner_graphs(sources: &[(String, String)], dir: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in sources.iter().filter(|(p, _)| p.starts_with(dir)) {
+        let code = code_only(text);
+        for (at, w) in words(&code) {
+            if INNER_GRAPH.contains(&w) {
+                found.push(format!("{path}:{}: {w}", line_of(&code, at)));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn no_step_waits_by_corun() {
+    let found = inner_graphs(&workspace_sources(), "core/gpu/");
+    assert!(
+        found.is_empty(),
+        "{RUSTFLOW_MEMBER} names rustflow's inner-graph API; every step is one task \
+         and its inner work is fan_out's (docs/step.md, \"The wrapper and the locks\"):\n{}",
+        found.join("\n")
+    );
+}
+
+/// A planted corun and a planted subflow are found at their lines; the
+/// same names in a comment or a string, a source outside the directory,
+/// and a longer identifier (`GpuRuntime`) are not.
+#[test]
+fn a_planted_corun_is_found() {
+    let sources = vec![
+        (
+            "core/gpu/src/flow/x.rs".to_string(),
+            "// rt.corun(g)\nfn a(rt: &R) {\n    rt.corun(g);\n    let s = \"Subflow\";\n}\nfn b(f: &Subflow) -> GpuRuntime {}\n"
+                .to_string(),
+        ),
+        (
+            "steps/src/x.rs".to_string(),
+            "fn c(rt: &R) { rt.corun(g); }\n".to_string(),
+        ),
+    ];
+    assert_eq!(
+        inner_graphs(&sources, "core/gpu/"),
+        [
+            "core/gpu/src/flow/x.rs:3: corun",
+            "core/gpu/src/flow/x.rs:6: Subflow"
+        ]
     );
 }

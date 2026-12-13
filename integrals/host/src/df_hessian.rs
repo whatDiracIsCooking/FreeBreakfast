@@ -1,6 +1,6 @@
 //! The DF Hessian's host terms and their sum, which every DF Hessian step
 //! forms the same way from its own densities, its passes and its response
-//! part (`docs/hessian.md`, "The equations", "Steps"; `docs/step.tmp.md`,
+//! part (`docs/hessian.md`, "The equations", "Steps"; `docs/step.md`,
 //! "The step's side and the method crate's": a helper is written once):
 //!
 //! ```text

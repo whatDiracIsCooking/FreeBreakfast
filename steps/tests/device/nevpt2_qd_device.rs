@@ -1,5 +1,5 @@
 //! `[nevpt2] quasi_degenerate` on a card (tier 4), the step as a wrapper
-//! (`docs/step.tmp.md`, "What the steps crate tests"): one chain run
+//! (`docs/step.md`, "What the steps crate tests"): one chain run
 //! through [`fb_steps::run`], from the run's own DF-RHF to the SA-CASSCF
 //! and the step, on `fb-mcscf`'s `qd_nevpt2/h8_ring_sto3g_sa3_polished`
 //! (SC- and PC-QD-NEVPT2 over a polished DF SA-CASSCF, cc-pVDZ-JKFIT and

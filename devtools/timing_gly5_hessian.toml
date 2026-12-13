@@ -1,5 +1,5 @@
 # gly5's DF-RHF Hessian chain for devtools/timing.py, the once-a-milestone
-# timing check (docs/step.tmp.md, "What done means for a PR of the
+# timing check (docs/step.md, "What done means for a PR of the
 # refactor"): five glycines in cc-pVDZ over cc-pVDZ-JKFIT, every key at
 # its default, as docs/hessian.md's gly5 rows have them. Not an example:
 # examples/ is run by fb-steps' tests, and this is a minutes-long chain on a

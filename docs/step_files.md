@@ -10,7 +10,7 @@ the config keys that ask for either. Each rule it states has a row in
 A step computes or loads its files from a previous run, and either way
 ends with its `Output` filled for every reader and the files it writes
 complete; its file list, its `compute`, `load` and `write`, and which the
-wrapper calls, are [`step.tmp.md`](step.tmp.md)'s ("What a step is",
+wrapper calls, are [`step.md`](step.md)'s ("What a step is",
 "compute, load and write", "The file list"). That gives granular testing
 (load a step's upstream, test the step) and a checkpoint (a run's output
 is an input for the next). This page is what each step's files are, and
@@ -19,7 +19,7 @@ the rules a write and a load keep.
 Every step implements both, with no exceptions and no list of loadable
 steps. Each step's table takes the same two booleans, `load` and `write`.
 There are no write levels, only each step's default, which follows its
-kind ([`step.tmp.md`](step.tmp.md), "Targets and intermediates").
+kind ([`step.md`](step.md), "Targets and intermediates").
 
 ## Config
 
@@ -34,7 +34,7 @@ kind ([`step.tmp.md`](step.tmp.md), "Targets and intermediates").
 
 - **The tables are the request; there is no `calculation` key**, and one
   is refused by name at its line, naming the tables that replace its value
-  (`docs/step.tmp.md`, "Tables"). A method table, `[scf]` or `[mp2]`,
+  (`docs/step.md`, "Tables"). A method table, `[scf]` or `[mp2]`,
   requests its method's energy, the top of the chain they form the run's
   method; `[gradient]`, `[hessian]`, `[cubic]` and `[multipoles]` request
   the property of the run's method, under `[mp2]` MP2's (`[multipoles]`
@@ -54,7 +54,7 @@ kind ([`step.tmp.md`](step.tmp.md), "Targets and intermediates").
   `[df_hessian]`,
   `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
   `[mp2_lagrangian]` and `[mo_store]` hold `load` and `write` alone,
-  each its step's `Options` (`docs/step.tmp.md`, "Options").
+  each its step's `Options` (`docs/step.md`, "Options").
 - **In a run with a method, a table only tunes**: an intermediate's table,
   and a method table below the run's method, set options, `load` and
   `write` and plan nothing. A table for a step the plan does not hold is a
@@ -101,7 +101,7 @@ type = "orbitals"        # reads run1/orbitals.npy
 
 ## What is written
 
-- **`write` defaults by the step's kind** (`docs/step.tmp.md`, "Targets
+- **`write` defaults by the step's kind** (`docs/step.md`, "Targets
   and intermediates"): true for a method's energy wherever it is planned
   (`scf`, under `[mp2]` too, `mp2`, `ccsd` and `eom`), for a property's target
   (`gradient`, `hessian`, `cubic`, `multipoles`, `mp2_gradient`,
@@ -279,7 +279,7 @@ load.
   only then: the orthogonalizer's X, an open shell's Fock matrix, the
   guess's D from orbitals. A JSON record is built from the `Output` and
   the dimensions, never handed from the body to the write.
-- **By the step's `write`, after its body** ([`step.tmp.md`](step.tmp.md),
+- **By the step's `write`, after its body** ([`step.md`](step.md),
   "compute, load and write"): the wrapper calls it where the step writes
   and its `compute` or `load` did not fail, so a failed step writes
   nothing. A step declares its files as one list (`Entry::files`, a

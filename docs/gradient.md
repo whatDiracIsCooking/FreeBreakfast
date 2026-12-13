@@ -809,7 +809,7 @@ Three steps of `fb-steps`, after the SCF:
   on every GPU, and the fitted pairs' store, W and the three-center
   terms heap slabs of its `Output`. It reads `mo_store` optionally,
   `Option<MoStoreStep>` ([`hessian.md`](hessian.md), "Steps";
-  [`step.tmp.md`](step.tmp.md), "Reads and the optional read"): where
+  [`step.md`](step.md), "Reads and the optional read"): where
   the plan holds it (a Hessian's, by default) the pass takes A and u
   from its occupied block and runs no pass one ("The passes"); where it
   does not (a gradient alone, or a Hessian with `[scf.response]

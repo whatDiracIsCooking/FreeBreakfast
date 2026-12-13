@@ -315,7 +315,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 | `eom_left` | Reads `ccsd`, `eom` and `mo_store`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root | L1 and L2 a root, the left ω, the largest `\|L_j·R_k\|`, j ≠ k | #3490 |
 | `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
 
-By [`step.tmp.md`](step.tmp.md), "The four rules": the step `eom` is
+By [`step.md`](step.md), "The four rules": the step `eom` is
 named as its table, `[eom]`, with no `TABLE` exception (rule 1);
 `eom_left` and `eom_transition` are intermediates with tables of their
 own, `[eom_left]` and `[eom_transition]`, which only tune, `load` and

@@ -660,8 +660,8 @@ impl<B: Bus> Plan<B> {
         // all or none in rank order, before its body, and gives back after
         // it, so after the wrapper's step-end sync: the executor parks a
         // step whose lock is held, no worker waits on a lock, and the
-        // wrapper's take of the lock is never contended. A graph a step
-        // coruns never blocks a worker on a lock its own stack holds.
+        // wrapper's take of the lock is never contended. No step waits by
+        // corun, so no worker runs a step below a lock its own stack holds.
         let one = || Arc::new(Semaphore::new(1));
         let gpus: Vec<Arc<Semaphore>> = (0..ledger.gpus()).map(|_| one()).collect();
         let managers: [Arc<Semaphore>; MANAGERS] = std::array::from_fn(|_| one());

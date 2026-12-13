@@ -1,13 +1,13 @@
 //! Two rules of the register (`docs/rules/steps.md`, "The step contract") that a
 //! scan of the steps' sources holds:
 //!
-//! - **No step tests whether it loads** (`docs/step.tmp.md`, "compute, load
+//! - **No step tests whether it loads** (`docs/step.md`, "compute, load
 //!   and write"): the wrapper picks `compute` or `load`, so no step file
 //!   names `Shared::loads`, `Config::loads` or `shared.loads(`; the one
 //!   reader of them, setup's check of a load and the generic load, is
 //!   `steps/src/files.rs`, outside the steps' directory.
 //! - **A step's files are walked by the generic load and write**
-//!   (`docs/step.tmp.md`, "The file list"): no step file reads or writes a
+//!   (`docs/step.md`, "The file list"): no step file reads or writes a
 //!   file of its own, an array through `fb_io::npy` or a record through
 //!   `write_json` or `std::fs`. The steps' shared readers in
 //!   `steps/src/steps/mod.rs` are no step's, and the `eri` step's slabs,
