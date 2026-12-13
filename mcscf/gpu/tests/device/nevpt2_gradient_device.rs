@@ -42,6 +42,34 @@ const GRADIENT_BAR: f64 = 1e-6;
 const TRANSLATION_BAR: f64 = 1e-8;
 /// The gate's bar.
 const GATE: f64 = 1e-8;
+/// The CASSCF's energy from its start against from its committed point.
+/// Both solves stop under the harness's |g| < 1e-9, and the one-root E is
+/// stationary in the orbitals and the CI, so the two differ at second
+/// order, under |g|² over twice the Hessian's lowest eigenvalue: 1e-18
+/// over any eigenvalue above 1e-8 is under 1e-10, and the energy's ulps
+/// at E −114 are 1.4e-14.
+const POINT_BAR: f64 = 1e-10;
+
+/// The CASSCF of a `nevpt2_gradient/` case, its one root from `scf.json`'s
+/// row of the case's name over the case's active orbitals, with no
+/// variant.
+fn ask(case: &serde_json::Value) -> Ask {
+    let size = |key: &str| case[key].as_u64().expect("a size") as usize;
+    let active: Vec<usize> = (case["active"].as_array().expect("active").iter())
+        .map(|i| i.as_u64().expect("an index") as usize)
+        .collect();
+    let name = case["name"].as_str().expect("a name");
+    Ask {
+        system: System::scf(name, (size("ncas"), size("nelecas"))).active(&active),
+        reference: Reference::Casscf {
+            roots: 1,
+            weights: vec![1.0],
+            beta: None,
+        },
+        variants: Vec::new(),
+        qd: false,
+    }
+}
 
 /// Case `name` of `nevpt2_gradient/<file>` from `scf.json`'s row of the
 /// same name, at `contraction` and with the case's `frozen_core` (0
@@ -58,28 +86,18 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
         .expect("the case");
     let size = |key: &str| case[key].as_u64().expect("a size") as usize;
     let frozen = case["frozen_core"].as_u64().unwrap_or(0) as usize;
-    let active: Vec<usize> = (case["active"].as_array().expect("active").iter())
-        .map(|i| i.as_u64().expect("an index") as usize)
-        .collect();
     let want: Vec<f64> = (case["gradients"][contraction]["richardson"]
         .as_array()
         .unwrap()
         .iter())
     .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
     .collect();
-    let system = System::scf(name, (size("ncas"), size("nelecas"))).active(&active);
     let got = gradient::run(Ask {
-        system,
-        reference: Reference::Casscf {
-            roots: 1,
-            weights: vec![1.0],
-            beta: None,
-        },
         variants: vec![Variant {
             pc: contraction == "pc",
             frozen,
         }],
-        qd: false,
+        ..ask(case)
     });
     println!(
         "{name} {contraction}: E_corr {:.12}, residual {:.3e} in {} products, gate {:?}",
@@ -177,4 +195,39 @@ fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
             contraction,
         );
     }
+}
+
+/// The slow case (#3904): formaldehyde's CAS(6,6), the harness's slowest
+/// solve, from `scf.json`'s orbitals in full ([`System::full_solve`]) and
+/// from its committed point, each to the harness's tolerance under the
+/// solve's own convergence; the two energies agree to [`POINT_BAR`]. Every
+/// case over a committed point solves from it under that convergence, so
+/// `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its
+/// fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_s_casscf_reaches_its_committed_point() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let doc = json("nevpt2_gradient/nevpt2_gradient.json");
+    let case = (doc["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2co_ccpvdz")
+        .expect("the case");
+    let full = ask(case);
+    let full = nevpt2_reference::run(Ask {
+        system: full.system.full_solve(),
+        ..full
+    });
+    let committed = nevpt2_reference::run(ask(case));
+    let off = (full.energies[0] - committed.energies[0]).abs();
+    println!(
+        "h2co_ccpvdz: E {:.12} from the start, {:.12} from the committed point, off by {off:.1e}",
+        full.energies[0], committed.energies[0]
+    );
+    assert!(
+        off <= POINT_BAR,
+        "the full solve's E is {off:e} off the committed point's (bar {POINT_BAR:e})"
+    );
 }

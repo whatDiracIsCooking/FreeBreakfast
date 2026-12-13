@@ -2010,6 +2010,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`,
   which solves from that point under its convergence assert, is its fast
   representative.
+- `fb-mcscf`'s `formaldehyde_s_casscf_reaches_its_committed_point`
+  (`tests/device/nevpt2_gradient_device.rs`), the NEVPT2 harness's
+  CAS(6,6) of formaldehyde, its slowest CASSCF, solved in full from
+  `scf.json`'s orbitals against the committed point every harness case
+  starts its solve from (#3904);
+  `formaldehyde_sc_and_pc_gradients_are_the_richardson_values`, which
+  solves from that point under the solve's convergence, is its fast
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

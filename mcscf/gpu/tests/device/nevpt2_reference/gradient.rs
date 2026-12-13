@@ -421,6 +421,8 @@ pub(super) struct Out {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     vectors: DeviceBuf<f64>,
+    /// The CASSCF's CI guess, its committed point's roots.
+    guess: DeviceBuf<f64>,
     point: PointBufs,
     /// The sums' h̄, Λ and X.
     adjoint: [DeviceBuf<f64>; 3],
@@ -606,6 +608,7 @@ fn laid_out(s: &Shared, budget: &Budget<'_>, coupling: bool) -> Result<Out> {
         c: dev(n * n),
         h: dev(n * n),
         vectors: dev(roots * dim),
+        guess: dev(roots * dim),
         point: PointBufs {
             h_mo: dev(m * m),
             b_mo: dev(q * m * m),
@@ -685,7 +688,12 @@ fn body(
     super::start(s, held, &mut t, ends, (&mut out.h, &mut out.c))?;
 
     let h = part(&out.h, 0, n * n);
-    let at = (&mut out.c, &mut out.vectors);
+    let at = (
+        &mut out.c,
+        &mut out.vectors,
+        &mut out.guess,
+        &mut out.staging,
+    );
     let (energies, weights) = casscf(s, manager, held, (solve_spans, lease), &mut t, h, at)?;
 
     let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
