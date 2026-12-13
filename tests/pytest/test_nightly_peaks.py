@@ -234,6 +234,41 @@ def test_slow_cases_passes_over_a_case_the_tree_no_longer_defines(
     assert "0 gate-set case(s) over 1.5 s" in capsys.readouterr().out
 
 
+def _heavy(count: int, seconds: float) -> list[dict]:
+    """`count` gate-set cases of `seconds` each in one binary, each a
+    function this checkout defines (the check passes over one it does not)
+    and the "Slow cases" list does not name."""
+    doc = (gates.REPO_ROOT / "docs" / "testing.md").read_text()
+    slow = gates.load_metrics().slow_case_list(doc)[0]
+    defined = sorted(gates.tree_functions() - slow)[:count]
+    return [
+        {
+            "name": f"fb-steps tests/device/main.rs::{fn}",
+            "binary": "cargo fb-steps tests/device/main.rs",
+            "status": "pass",
+            "seconds": seconds,
+        }
+        for fn in defined
+    ]
+
+
+def test_slow_cases_names_a_binary_over_its_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A binary whose gate-set cases sum over 150 s, none of them over the
+    bar, exits 1 and is named with its sum; one under is not (#3897)."""
+    assert _slow_cases(tmp_path, _record(cases=_heavy(110, 1.4))) == 1
+    out = capsys.readouterr().out
+    assert "0 gate-set case(s) over 1.5 s" in out
+    assert "1 test binary(ies) whose gate-set cases sum over 150 s" in out
+    assert "  154.00s  cargo fb-steps tests/device/main.rs" in out
+    assert out.count("     1.40s  fb-steps tests/device/main.rs::") == 5
+    assert _slow_cases(tmp_path, _record(cases=_heavy(100, 1.4))) == 0
+    out = capsys.readouterr().out
+    assert "0 test binary(ies) whose gate-set cases sum over 150 s" in out
+    assert "cargo fb-steps tests/device/main.rs" not in out
+
+
 def test_slow_report_counts_the_cases_it_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,3 +280,5 @@ def test_slow_report_counts_the_cases_it_names(
     assert gates.slow_report(_record(), "nightly", log) == 1
     assert "2.50s  fb-steps tests/scf_device.rs::a_new_slow_case" in log.read_text()
     assert gates.slow_report(_record(cases=[]), "nightly", log) == 0
+    assert gates.slow_report(_record(cases=_heavy(110, 1.4)), "nightly", log) == 1
+    assert "154.00s  cargo fb-steps tests/device/main.rs" in log.read_text()

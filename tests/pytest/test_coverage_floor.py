@@ -391,8 +391,8 @@ def test_a_record_at_its_floors_passes_the_night(
 def test_a_slow_case_fails_the_night_and_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A gate-set case over the bar fails the night (#2615), the record
-    written first."""
+    """A gate-set case over the bar, or a binary over its budget, fails the
+    night (#2615, #3897), the record written first."""
     rc, filed = _night(
         monkeypatch,
         tmp_path,
@@ -401,7 +401,9 @@ def test_a_slow_case_fails_the_night_and_is_named(
         slow=2,
     )
     assert rc == 1 and filed["passed"] is False
-    assert filed["failed"] == ["slow cases: 2 gate-set case(s) over the bar"]
+    assert filed["failed"] == [
+        "slow cases: 2 gate-set case(s) over the bar or binary(ies) over the budget"
+    ]
     assert "test.py nightly FAIL(rc=1)" in filed["summary"]
     assert "metrics=aaaaaaaaaaaa" in filed["summary"]
 

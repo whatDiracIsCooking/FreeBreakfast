@@ -141,8 +141,10 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
 slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   host's latest nightly record on `metrics`: every gate-set cargo case (one
   the "Slow cases" list does not name as nightly-only) timed over the bar,
-  1.5 s, that the list does not name as its family's representative. Exit
-  1 when it names any, 2 when no record carries case times.
+  1.5 s, that the list does not name as its family's representative, and
+  every test binary whose gate-set cases sum over its budget, 150 s, with
+  its slowest cases. Exit 1 when it names any, 2 when no record carries
+  case times.
 
 link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   the workspace members that build without any native library (found from
@@ -2885,7 +2887,10 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         recorded = True
         report_peaks(record, tag, log)
         if slow := slow_report(record, tag, log):
-            failed.append(f"slow cases: {slow} gate-set case(s) over the bar")
+            failed.append(
+                f"slow cases: {slow} gate-set case(s) over the bar"
+                " or binary(ies) over the budget"
+            )
             rc = rc or 1
     except (metrics.MetricsError, NightlyError, OSError, ValueError, SyntaxError) as e:
         say(f"{tag}: metrics: FAILED to record the run: {e}", err=True, log=log)
@@ -2979,9 +2984,40 @@ def slow_lines(record: dict, bar: float) -> list[str]:
     ]
 
 
+def budget_lines(record: dict) -> tuple[int, list[str]]:
+    """The binary budget's check over `record` (metrics.over_budget, against
+    this checkout's docs/testing.md and the functions it defines): how many
+    binaries' gate-set cases sum over BINARY_BUDGET, and the lines naming
+    each with its sum, then its slowest cases."""
+    metrics = load_metrics()
+    text = (REPO_ROOT / "docs" / "testing.md").read_text()
+    over = metrics.over_budget(
+        record, text, metrics.BINARY_BUDGET, defined=tree_functions()
+    )
+    lines = []
+    for b in over:
+        lines.append(f"{b['seconds']:8.2f}s  {b['binary']}")
+        lines += [f"  {c['seconds']:8.2f}s  {c['name']}" for c in b["cases"]]
+    return len(over), lines
+
+
+def budget_report(record: dict, tag: str, log: Path | None = None) -> int:
+    """The binary budget's check, printed; how many binaries it names."""
+    count, lines = budget_lines(record)
+    say(
+        f"{tag}: binary budget: {count} test binary(ies) whose gate-set cases"
+        f" sum over {load_metrics().BINARY_BUDGET:g} s",
+        log=log,
+    )
+    for line in lines:
+        say(f"{tag}:   {line}", log=log)
+    return count
+
+
 def slow_report(record: dict, tag: str, log: Path) -> int:
-    """The night's slow-case check, printed; how many cases it names, each
-    of which fails the night (docs/testing.md, "Slow cases")."""
+    """The night's slow-case check, printed: the cases over the bar and the
+    binaries over their budget; how many it names, each of which fails the
+    night (docs/testing.md, "Slow cases")."""
     lines = slow_lines(record, load_metrics().SLOW_BAR)
     say(
         f"{tag}: slow cases: {len(lines)} gate-set case(s) over"
@@ -2990,13 +3026,14 @@ def slow_report(record: dict, tag: str, log: Path) -> int:
     )
     for line in lines:
         say(f"{tag}:   {line}", log=log)
-    return len(lines)
+    return len(lines) + budget_report(record, tag, log)
 
 
 def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The slow-case check over this host's latest nightly record: every
     gate-set cargo case over the bar that is not its family's
-    representative (docs/testing.md, "Slow cases"). Exit 1 when it names
+    representative, and every test binary whose gate-set cases sum over
+    its budget (docs/testing.md, "Slow cases"). Exit 1 when it names
     any, 2 when no record of this host carries case times."""
     tag = "slow-cases"
     metrics = load_metrics()
@@ -3019,7 +3056,8 @@ def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     )
     for line in lines:
         say(f"{tag}:   {line}")
-    return 1 if lines else 0
+    over = budget_report(record, tag)
+    return 1 if lines or over else 0
 
 
 def nightly_coverage(
@@ -5047,7 +5085,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     slow = gates.add_parser(
         "slow-cases",
-        help="the latest nightly's gate-set cases over the bar, not representatives",
+        help="the latest nightly's gate-set cases over the bar, not"
+        " representatives, and binaries over their budget",
     )
     slow.add_argument(
         "--bar",

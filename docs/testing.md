@@ -559,8 +559,9 @@ table:
   another agent's compile slows it, neither of which is the tests'. A run
   past 300 s is a warning that names the budget and the slowest test
   binaries, never a failure: a wall-clock bar flakes on a shared box, and
-  a flaky local gate is passed with `--no-verify`. The hard check is the
-  per-case bar's, on the nightly's recorded times (below). It runs tier 4
+  a flaky local gate is passed with `--no-verify`. The hard checks are
+  the per-case bar's and the per-binary budget's, on the nightly's
+  recorded times (below). It runs tier 4
   alone, and selection decides how much of it a push spends; tiers 1 to 3
   are CI's, off the card.
 - **Debug and release are two runs, not one redundant one.** The PR gate
@@ -1031,8 +1032,9 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    not written, fails the night, and each number under its floor is a
    line of the night's issue.
 7. **Record the run** (see "Metrics"), pass or fail, and print the
-   record's peaks and the slow-case check's list ("Slow cases") to the
-   log. A case on the list fails the night, the record written first.
+   record's peaks and the slow-case check's lists ("Slow cases") to the
+   log. A case or a binary on them fails the night, the record written
+   first.
 8. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
 
@@ -1846,6 +1848,20 @@ moves behind `fast_tests` and joins this list, becomes its family's
 representative here, or gets faster. `#[ignore]` is
 not used for this: tier 4 passes `--include-ignored`, so it would run
 every slow case beside the device ones.
+
+**A test binary has a budget too: 150 s of its gate-set cases** (#3897;
+`BINARY_BUDGET` in `devtools/metrics.py`), half the push gate's 300 s
+("Gates"), so a crate cannot grow past the gate one case under the bar
+at a time. A binary's share is the sum of the seconds the same record
+gives its gate-set cases, its families' representatives among them
+(the gates run them) and the cases this checkout no longer defines
+not. `devtools/test.py slow-cases` names each binary over its budget
+with its sum and its five slowest gate-set cases, greatest sum first,
+and exits 1 when there is one; the night prints the same after the
+cases over the bar, and **a binary over its budget fails the night**.
+It is cut by moving cases behind `fast_tests`, as above, or by making
+them faster; the times are the nightly's, so its debug build is what
+the budget measures, not the push gate's clock.
 
 ## Selection: the workspace graph is the selection graph
 

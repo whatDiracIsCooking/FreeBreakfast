@@ -18,9 +18,9 @@ and make_record puts them together, with the cargo cases test.py reads from
 cargo test's own output (each timed by libtest, under case_runner.py), the
 run's peaks (device_memory samples each card), and tier 4's build and test
 run (test.py's cargo_tier4), under the documented field names; append
-writes it. over_bar reads a record back against
+writes it. over_bar and over_budget read a record back against
 docs/testing.md's "Slow cases" list (slow_case_list), test.py slow-cases's
-check.
+check: a case over the bar, a binary over its budget.
 The nightly (#985) and the push gate (#3611, test.py's push_record) are
 its callers. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
@@ -94,6 +94,13 @@ FIELDS = (
 # case is nightly-only unless its family's representative (docs/testing.md,
 # "What runs when").
 SLOW_BAR = 1.5
+# A test binary's share of the gate: the seconds of its gate-set cases, past
+# which the binary is over its budget (docs/testing.md, "Slow cases"), so a
+# crate cannot grow past the push gate's 300 s one case under the bar at a
+# time (#3897).
+BINARY_BUDGET = 150.0
+# How many of an over-budget binary's slowest cases the check names.
+BUDGET_CASES = 5
 
 # A crate's kill matrix (devtools/mutants.py), in mutants/YYYY-MM.jsonl: its
 # own schema, held to docs/testing.md's table ("The mutant round") as FIELDS
@@ -523,6 +530,45 @@ def over_bar(record: dict, testing_md: str, bar: float = SLOW_BAR) -> list[dict]
         and case["name"].rsplit("::", 1)[-1] not in slow | representatives
     ]
     return sorted(out, key=lambda c: -c["seconds"])
+
+
+def over_budget(
+    record: dict,
+    testing_md: str,
+    budget: float = BINARY_BUDGET,
+    defined: set[str] | None = None,
+) -> list[dict]:
+    """The record's cargo test binaries whose gate-set cases sum over
+    `budget` seconds, the greatest sum first: each one's `binary`, its
+    `seconds` and its BUDGET_CASES slowest gate-set `cases`, slowest first.
+    A gate-set case is one the "Slow cases" list does not name as
+    nightly-only (timing_binaries' `gate`), its family's representative
+    included: the gates run it. With `defined`, a case whose function name
+    is not in it (renamed or removed since the record) counts nothing. A
+    case with no time counts 0 s."""
+    slow = slow_case_list(testing_md)[0]
+    binaries: dict[str, list[dict]] = {}
+    for case in record.get("cases", []):
+        binary = str(case.get("binary", ""))
+        fn = case["name"].rsplit("::", 1)[-1]
+        if (
+            not binary.startswith("cargo ")
+            or fn in slow
+            or (defined is not None and fn not in defined)
+        ):
+            continue
+        seconds = case.get("seconds")
+        seconds = seconds if isinstance(seconds, (int, float)) else 0.0
+        binaries.setdefault(binary, []).append({**case, "seconds": seconds})
+    out = []
+    for binary, cases in binaries.items():
+        total = sum(c["seconds"] for c in cases)
+        if total > budget:
+            cases.sort(key=lambda c: -c["seconds"])
+            out.append(
+                {"binary": binary, "seconds": total, "cases": cases[:BUDGET_CASES]}
+            )
+    return sorted(out, key=lambda b: -b["seconds"])
 
 
 def latest_record(worktree: Path, host: str | None = None) -> dict | None:
