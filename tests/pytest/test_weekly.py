@@ -9,6 +9,7 @@ here builds, needs a GPU, or files a real issue."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -424,7 +425,13 @@ def miri(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("FAKE_CARGO_LOG", str(calls))
     monkeypatch.setenv("FB_RUST_NIGHTLY", "nightly-2000-01-01")
     monkeypatch.setattr(gates, "link_free_crates", lambda: ["fb-core", "fb-doc-check"])
-    monkeypatch.setattr(gates, "MIRI_LEFT_OUT", {"fb-doc-check": "too slow"})
+    # fb-core's root holds unsafe, fb-doc-check's forbids it.
+    core = tmp_path / "core.rs"
+    core.write_text("//! The core.\n\npub mod log;\n")
+    doc = tmp_path / "doc.rs"
+    doc.write_text("//! The checks.\n\n#![forbid(unsafe_code)]\n")
+    roots = {"fb-core": [core], "fb-doc-check": [doc]}
+    monkeypatch.setattr(gates, "crate_roots", lambda: roots)
     return calls
 
 
@@ -495,7 +502,9 @@ def test_the_miri_leg_runs_the_link_free_binaries_after_the_self_check(
         " -- miri: re-runs its own binary" in out
     )
     assert "not run doc-tests fb_core: core/host/src/lib.rs - pack (line 3)" in out
-    assert "not run rules tests/rules.rs: rules_hold -- too slow" in out
+    assert (
+        f"not run rules tests/rules.rs: rules_hold -- {gates.MIRI_FORBIDS_WHY}" in out
+    )
 
 
 def test_the_miri_leg_runs_the_budgets_host_only_cases_linking_nothing(
@@ -575,59 +584,103 @@ def test_no_miri_refuses_the_leg(
     assert gates.weekly_miri("weekly", "4", tmp_path / "w.log").rc == 2
 
 
-def test_a_miri_crate_with_flags_of_its_own_runs_alone_with_them_added(
-    miri: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize(
+    ("roots", "forbids"),
+    [
+        (["//! A crate.\n#![forbid(unsafe_code)]\n"], True),
+        (["#![warn(missing_docs)]\n#![forbid(missing_docs, unsafe_code)]\n"], True),
+        # A library that forbids it beside a binary that does not.
+        (["#![forbid(unsafe_code)]\n", "fn main() {}\n"], False),
+        (["#![deny(unsafe_code)]\n"], False),
+        (["// #![forbid(unsafe_code)]\n"], False),
+        (["//! Every crate root has `#![forbid(unsafe_code)]`.\n"], False),
+        (["#![forbid(unsafe_op_in_unsafe_fn)]\n"], False),
+        ([], False),
+    ],
+)
+def test_a_crate_forbids_unsafe_only_when_every_root_does(
+    tmp_path: Path, roots: list[str], forbids: bool
 ) -> None:
-    monkeypatch.setattr(
-        gates, "link_free_crates", lambda: ["fb-core", "fb-doc-check", "fb-ints"]
-    )
-    monkeypatch.setattr(
-        gates, "MIRI_OWN_FLAGS", {"fb-ints": ("-Zmiri-tree-borrows", "why")}
-    )
-    got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
-    assert got.rc == 0
-    calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
-    runs = [c for c in calls if "--list" not in c and "fb-core-gpu" not in c]
-    # The shared run without it, then its own with its flags added.
-    assert "-p fb-core " in runs[1] and "fb-ints" not in runs[1]
-    assert runs[1].endswith(f"MIRIFLAGS={gates.MIRI_FLAGS} FB_RUST_DOC_ONLY=")
-    assert "--no-fail-fast -p fb-ints --lib --bins --tests" in runs[2]
-    assert f"MIRIFLAGS={gates.MIRI_FLAGS} -Zmiri-tree-borrows " in runs[2]
-    assert "fb-ints with -Zmiri-tree-borrows: why" in capsys.readouterr().out
-    # Its doc-tests are listed as the others' are.
-    docs = [c for c in miri.read_text().splitlines() if "--doc" in c]
-    assert "-p fb-ints" in docs[0]
+    paths = []
+    for i, text in enumerate(roots):
+        paths.append(tmp_path / f"root{i}.rs")
+        paths[-1].write_text(text)
+    assert gates.forbids_unsafe(paths) is forbids
 
 
-def test_each_crate_the_miri_leg_runs_with_its_own_flags_says_why() -> None:
-    # A crate under its own flags is in the leg, not left out, and its
-    # reason names the upstream report it waits on; a renamed member would
-    # leave a stale entry that flags nothing.
-    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
-    names = {
-        tomllib.loads((_ROOT / m / "Cargo.toml").read_text())["package"]["name"]
-        for m in members
+def test_miri_runs_each_link_free_crate_whose_roots_may_hold_unsafe(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "free.rs").write_text("#![forbid(unsafe_code)]\n")
+    (tmp_path / "held.rs").write_text("pub mod log;\n")
+    roots = {
+        "fb-free": [tmp_path / "free.rs"],
+        "fb-held": [tmp_path / "held.rs"],
+        "fb-mixed": [tmp_path / "free.rs", tmp_path / "held.rs"],
     }
-    for crate, (flags, why) in gates.MIRI_OWN_FLAGS.items():
-        assert crate in names and crate not in gates.MIRI_LEFT_OUT, crate
-        assert flags.startswith("-Zmiri-"), flags
-        assert "https://github.com/" in why, why
+    # A crate the metadata did not report is run, never dropped unread.
+    crates = ["fb-free", "fb-held", "fb-mixed", "fb-unknown"]
+    assert gates.miri_crates(crates, roots) == ["fb-held", "fb-mixed", "fb-unknown"]
 
 
-def test_each_crate_the_miri_leg_leaves_out_is_a_member_with_its_reason() -> None:
-    # A crate brought into the leg leaves the table; a renamed or removed
-    # member would otherwise leave a stale entry that excludes nothing.
-    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
-    names = {
-        tomllib.loads((_ROOT / m / "Cargo.toml").read_text())["package"]["name"]
-        for m in members
+def test_a_crates_roots_are_its_library_and_binary_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    meta = {
+        "workspace_members": ["a 0.1.0", "t 0.1.0"],
+        "packages": [
+            {
+                "id": "a 0.1.0",
+                "name": "fb-a",
+                "targets": [
+                    {"kind": ["lib"], "src_path": "/w/a/src/lib.rs"},
+                    {"kind": ["bin"], "src_path": "/w/a/src/main.rs"},
+                    {"kind": ["test"], "src_path": "/w/a/tests/t.rs"},
+                    {"kind": ["custom-build"], "src_path": "/w/a/build.rs"},
+                    {"kind": ["bench"], "src_path": "/w/a/benches/b.rs"},
+                ],
+            },
+            {
+                "id": "t 0.1.0",
+                "name": "fb-t",
+                "targets": [{"kind": ["bin"], "src_path": "/w/t/src/main.rs"}],
+            },
+            {"id": "dep 1.0.0", "name": "dep", "targets": []},
+        ],
     }
-    for crate, why in gates.MIRI_LEFT_OUT.items():
-        assert crate in names, crate
-        assert why.startswith("not in the Miri subset: "), why
+    seen: list[tuple[str, ...]] = []
+
+    def query(*args: str) -> str:
+        seen.append(args)
+        return json.dumps(meta)
+
+    monkeypatch.setattr(gates, "cargo_query", query)
+    assert gates.crate_roots() == {
+        "fb-a": [Path("/w/a/src/lib.rs"), Path("/w/a/src/main.rs")],
+        "fb-t": [Path("/w/t/src/main.rs")],
+    }
+    assert seen == [("metadata", "--format-version", "1", "--no-deps")]
+
+
+def test_the_miri_leg_runs_the_crates_that_hold_the_trees_unsafe() -> None:
+    # Held to the workspace, read without cargo: the self-check's crate and
+    # each crate that links whose cases the leg runs hold unsafe at a root,
+    # so the leg runs them; a crate listed for unsafe in
+    # docs/programming_model.md that stopped holding it would leave these
+    # entries checking nothing.
+    members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
+    roots = {}
+    for d in members:
+        manifest = tomllib.loads((_ROOT / d / "Cargo.toml").read_text())
+        src = _ROOT / d / "src"
+        roots[manifest["package"]["name"]] = [
+            p for p in (src / "lib.rs", src / "main.rs") if p.exists()
+        ]
+    for crate in [gates.MIRI_PLANTED_CRATE, *gates.MIRI_LINKED]:
+        assert not gates.forbids_unsafe(roots[crate]), crate
+    assert gates.miri_crates([gates.MIRI_PLANTED_CRATE], roots) == [
+        gates.MIRI_PLANTED_CRATE
+    ]
 
 
 # --- the property leg over a stand-in cargo ---------------------------------
@@ -1386,7 +1439,7 @@ def test_the_dry_run_names_each_legs_deadline(
     out = capsys.readouterr().out
     assert "each leg under its deadline" in out
     assert (
-        "memcheck 10800 s, asan 5400 s, properties 3600 s, miri 5400 s, mutants 25200 s"
+        "memcheck 10800 s, asan 5400 s, properties 3600 s, miri 1800 s, mutants 25200 s"
         in out
     )
 
