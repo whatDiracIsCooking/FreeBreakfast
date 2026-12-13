@@ -73,6 +73,11 @@
 //! `h8_ring_sto3g_sa3` (from `h8_ring_sto3g`), SC and PC, against each
 //! case's directional Richardson values. Converted from `fb-steps`'
 //! `qd_nevpt2_gradient_device.rs`, which keeps the H₈ ring's chain run.
+//! The skew SA3's and β = 10's below are slow (`docs/testing.md`, "Slow
+//! cases"): each returns at once under `FREE_BREAKFAST_FAST_TESTS`, the
+//! ring's SA3 and β = 3's the gate's; so are the open-shell doublet's SA3
+//! and the frozen core's at SC beside PC, their `_pc` cases the gate's
+//! (#3911).
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
 //!
@@ -153,7 +158,7 @@ use std::path::{Path, PathBuf};
 use crate::common::water::TOLERANCE;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, Part, Stream, fast_tests, part, syevd_lwork};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc;
@@ -1088,10 +1093,15 @@ fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
     every_state_reaches_the_richardson_values("h2co_ccpvdz_sa2_weighted", "h2co_ccpvdz", None);
 }
 
-/// Skewed formaldehyde in cc-pVDZ, three roots at equal weights.
+/// Skewed formaldehyde in cc-pVDZ, three roots at equal weights. Slow:
+/// the H₈ ring's SA3 is the gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_states_are_the_richardson_values() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     every_state_reaches_the_richardson_values("h2co_skew_ccpvdz_sa3", "h2co_skew_ccpvdz", None);
 }
 
@@ -1104,14 +1114,14 @@ fn h8_ring_sa3_states_are_the_richardson_values() {
 
 /// The open-shell doublet's `variant` (`ss` or `qd`) of
 /// `nevpt2_gradient_open_shell.json` from `scf.json`'s
-/// `water_cation_skew_sto3g` (the module's "Open shells"), SC then PC:
-/// every state's run ([`gradient::run`] at one root, [`gradient::qd`]
+/// `water_cation_skew_sto3g` (the module's "Open shells"), at each of
+/// `contractions` in turn: every state's run ([`gradient::run`] at one root, [`gradient::qd`]
 /// over the SA3), the CASSCF's roots and the state's energy against the
 /// reference's at [`ENERGY_BAR`], the Z-vector's residual at
 /// [`TOLERANCE`] and the gate at [`GATE`], d · ∇E_K against the
 /// reference's within max([`GRADIENT_BAR`], twice its error estimate),
 /// and the rigid sums ([`rigid`]).
-fn doublet_reaches_the_differences(variant: &str) {
+fn doublet_reaches_the_differences(variant: &str, contractions: &[&str]) {
     let name = "h2o_skew_cation_sto3g_sa3";
     let json = nevpt2_reference::json("nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json");
     let case = (json["cases"].as_array().unwrap().iter())
@@ -1124,7 +1134,7 @@ fn doublet_reaches_the_differences(variant: &str) {
     let weights = doubles(&case["weights"]);
     let want = doubles(&case["casscf_energies"]);
     let mut worst = (0.0_f64, String::new());
-    for contraction in ["sc", "pc"] {
+    for &contraction in contractions {
         let ask = Ask {
             system: System::scf("water_cation_skew_sto3g", (size("ncas"), nelecas)),
             reference: Reference::Casscf {
@@ -1233,15 +1243,27 @@ fn state_holds(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_one_root_sc_and_pc_are_the_differences() {
-    doublet_reaches_the_differences("ss");
+    doublet_reaches_the_differences("ss", &["sc", "pc"]);
 }
 
 /// The same doublet's SA3 at equal weights: every QD state, SC and PC
-/// (`qd`).
+/// (`qd`). Slow: [`doublet_sa3_states_are_the_differences_pc`] is the
+/// gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_states_are_the_differences() {
-    doublet_reaches_the_differences("qd");
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    doublet_reaches_the_differences("qd", &["sc", "pc"]);
+}
+
+/// The same at PC alone.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_sa3_states_are_the_differences_pc() {
+    doublet_reaches_the_differences("qd", &["pc"]);
 }
 
 /// #3310's dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
@@ -1342,10 +1364,14 @@ fn dynamically_weighted_states_at_beta_3_are_the_differences() {
 /// dropped ([`gradient::qd_without_q_and_u`]), each state's d · ∇E_K
 /// missing the reference by more than its bar, its gate reported, not
 /// refused, since that Lagrangian is not stationary: the fixed-weight
-/// formula at the converged weights.
+/// formula at the converged weights. Slow: β = 3's is the gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     dw_states_reach_the_differences("qd_nevpt2_dw_gradient_10", 10.0);
     let (json, case) = dw_case(10.0);
     let direction = doubles(&json["direction"]);
@@ -1381,10 +1407,28 @@ const GUARD_BAR: f64 = 1e-8;
 /// Skewed formaldehyde's SA3 with its C and O 1s frozen, every QD state,
 /// SC and PC: the carried frozen-core eigenvalues, the guard, d · ∇E_K
 /// against the generated difference and the rigid sums (the module's
-/// "With a frozen core").
+/// "With a frozen core"). Slow:
+/// [`frozen_core_states_are_the_differences_pc`] is the gate's (#3911).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn frozen_core_states_are_the_differences() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    frozen_core_states(&["sc", "pc"]);
+}
+
+/// The same at PC alone.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn frozen_core_states_are_the_differences_pc() {
+    frozen_core_states(&["pc"]);
+}
+
+/// The frozen-core case's states at each of `contractions` (the module's
+/// "With a frozen core").
+fn frozen_core_states(contractions: &[&str]) {
     let carried = nevpt2_reference::json("qd_nevpt2_gradient/qd_nevpt2_frozen_core.json");
     let golden = (carried["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == "h2co_skew_ccpvdz_sa3")
@@ -1404,7 +1448,7 @@ fn frozen_core_states_are_the_differences() {
         })
         .collect();
     let mut worst = (0.0_f64, String::new());
-    for contraction in ["sc", "pc"] {
+    for &contraction in contractions {
         let states = gradient::qd(Ask {
             system: System::scf("h2co_skew_ccpvdz", (3, 4)),
             reference: Reference::Casscf {
