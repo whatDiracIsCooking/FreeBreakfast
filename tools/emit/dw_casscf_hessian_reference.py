@@ -143,10 +143,13 @@ def reference_point(source: dict, record: dict, x0: np.ndarray):
 
 
 def gradients(solver, point) -> np.ndarray:
-    """Every root's analytic dynamically weighted gradient, [root, 3 n]."""
+    """Every root's analytic dynamically weighted gradient, [root, 3 n]: the
+    coordinates' components of the prototype's perturbations, whose three
+    field components follow them (51ad783cc) and are not this file's."""
     a = point.hessian(np.diag(solver.weights(point)))
+    n = point.geom.n
     return np.array(
-        [proto.relaxed_gradient(solver, point, r, a)[0] for r in range(NROOTS)]
+        [proto.relaxed_gradient(solver, point, r, a)[0][:n] for r in range(NROOTS)]
     )
 
 
