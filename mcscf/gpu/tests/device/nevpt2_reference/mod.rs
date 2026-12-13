@@ -689,6 +689,7 @@ fn casscf<'a, 'l: 'a>(
         dynamic_weights: beta.map(DynamicWeights::new).transpose()?,
     };
     let mut tenants = spans.carve(lease);
+    let started = std::time::Instant::now();
     let solution = tenants.solve(
         manager,
         (&s.dims, &s.basis),
@@ -700,6 +701,7 @@ fn casscf<'a, 'l: 'a>(
         None,
         (c, vectors),
     )?;
+    println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
     let mut orbital_energies = vec![0.0; s.dims.n_ao];
     tenants.canonicalize(held, c, &mut orbital_energies)?;
     Ok((solution.roots.energies, solution.weights))

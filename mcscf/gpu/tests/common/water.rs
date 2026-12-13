@@ -691,6 +691,7 @@ impl Cas {
             .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, back)?
             .sync()?;
         let mut solving = ci.carve(lease);
+        let started = std::time::Instant::now();
         let roots = solving.solve(
             held,
             &t.sigma,
@@ -699,6 +700,7 @@ impl Cas {
             None,
             &mut part_mut(&mut self.vector, 0, dim),
         )?;
+        println!("the CASCI solve: {:.2} s", started.elapsed().as_secs_f64());
         let energies = roots.energies.clone();
 
         // Its RDMs, the Fock and g, and H.
@@ -1498,6 +1500,7 @@ impl Sa {
             dynamic_weights: self.dynamic,
             ..fb_mcscf::solve::Options::default()
         };
+        let started = std::time::Instant::now();
         let solution = solve.carve(lease).solve(
             manager,
             (&s.dims, &s.basis),
@@ -1509,6 +1512,7 @@ impl Sa {
             None,
             (&mut self.c, &mut self.roots),
         )?;
+        println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
         let energies = solution.roots.energies.clone();
         if let Some(dynamic) = self.dynamic {
             self.weights = dynamic.weights(&energies);

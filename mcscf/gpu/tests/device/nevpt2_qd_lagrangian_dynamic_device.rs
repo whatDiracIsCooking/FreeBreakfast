@@ -34,6 +34,11 @@
 //!   one), q and u under 1e-10, and the mix, Z, z, Θ, ζ, z^c, h̄, Λ and X
 //!   within 1e-10 of their largest element of
 //!   `Tenants::qd_lagrangian`'s at fixed weights.
+//!
+//! One plan a contraction, each built once for the binary. Each check's
+//! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
+//! plan, the nightly's (#3895; `docs/testing.md`, "Slow cases"); the
+//! orientation reads no contraction, and PC's plan holds it.
 
 #![allow(
     clippy::disallowed_macros,
@@ -45,7 +50,7 @@ use std::sync::OnceLock;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -78,8 +83,6 @@ const ORIENTATION: f64 = 1e-8;
 const DISTINCT: f64 = 1e-3;
 /// q and u at β = 3 are this far from 0, so the sums test something.
 const MOVED: f64 = 1e-6;
-
-const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 
 /// A seeded symmetric `n × n` W of trace 1, column-major.
 fn seeded_w(seed: u64, n: usize) -> Vec<f64> {
@@ -165,26 +168,30 @@ fn download(
     Ok(got)
 }
 
-impl Step<Run<ProbeOutput, ()>> for Probe {
+impl Step<Run<ProbeOutput, Contraction>> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Contraction>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<()>) -> Placement {
+    fn placement(_: &Shared<Contraction>) -> Placement {
         Placement::AllGpus
     }
 
-    fn demands(s: &Shared<()>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+    fn demands(
+        s: &Shared<Contraction>,
+        _: usize,
+        on: &mut Demands<'_, Run<ProbeOutput, Contraction>, Self>,
+    ) {
         let (device, pinned) = Cas::demands(s);
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Contraction>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let f = s.functional();
         let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
         let nr = SA3.len();
@@ -227,7 +234,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        view: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -359,119 +366,118 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             )?;
             println!("the orientation's u: {:?}", got.orientation);
 
-            for contraction in CONTRACTIONS {
-                let mut three: [Outputs; 3] = Default::default();
-                for (slot, beta) in [None, Some(BETA_TO_ZERO), Some(BETA)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let (mut zc, mut z_o, mut z_c, mut theta, mut zeta) = (
-                        vec![0.0; mm],
-                        vec![0.0; count],
-                        vec![0.0; nr * dim],
-                        vec![0.0; rotating],
-                        vec![0.0; nr * (nr - 1) / 2],
-                    );
-                    let b = &mut *bufs;
-                    let (host_info, info) = (&mut b.host_info, &mut b.info);
-                    // The walk, spelled at each call so that its closure
-                    // takes `qd_lagrangian`'s signature.
-                    macro_rules! walk {
-                        () => {
-                            |gpu, qd, bars, lambda, handoff, host, scratch| {
-                                water::qd_walk_at(
-                                    SA_PC_FLOOR,
-                                    contraction,
-                                    gpu,
-                                    &f,
-                                    &w,
-                                    qd,
-                                    bars,
-                                    lambda,
-                                    handoff,
-                                    host,
-                                    scratch,
-                                    (host_info, info),
-                                )
-                            }
-                        };
-                    }
-                    let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
-                    let sums = (
-                        &mut part_mut(&mut b.h_bar, 0, mm),
-                        &mut part_mut(&mut b.lambda, 0, q * mm),
-                        &mut part_mut(&mut b.x, 0, mm),
-                    );
-                    let outputs = (
-                        &mut zc[..],
-                        &mut z_o[..],
-                        &mut z_c[..],
-                        &mut theta[..],
-                        &mut zeta[..],
-                    );
-                    let got = match beta {
-                        None => tenants.qd_lagrangian(
-                            manager,
-                            (&s.dims, &s.basis),
-                            held,
-                            point,
-                            (p.sets, p.roots),
-                            (&weights, &energies, &w),
-                            walk!(),
-                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                            sums,
-                            outputs,
-                        )?,
-                        Some(beta) => tenants.qd_lagrangian_dynamic(
-                            manager,
-                            (&s.dims, &s.basis),
-                            held,
-                            point,
-                            (p.sets, p.roots),
-                            (&weights, &energies, &w),
-                            walk!(),
-                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                            sums,
-                            outputs,
-                            &Dynamic {
-                                weights: (DynamicWeights::new(beta)?, &energies),
-                                gradients: part(&b.gradients, 0, count * nr),
-                                z: (
-                                    part(&b.z_o, 0, count * nr),
-                                    part(&b.z_c, 0, nr * nr * dim),
-                                    &root_theta,
-                                ),
-                            },
-                        )?,
-                    };
-                    println!(
-                        "{contraction:?} at β {beta:?}: mix {:?}, q {:?}, u {:?}, residual {:.1e}, \
-                         gate {:?}",
-                        got.mix, got.q, got.u, got.residual, got.asymmetry
-                    );
-                    three[slot] = Outputs {
-                        mix: got.mix,
-                        q: got.q,
-                        u: got.u,
-                        z_o,
-                        z_c,
-                        theta,
-                        zeta,
-                        zc,
-                        h_bar: download(held, &bufs.h_bar, mm, &mut bufs.host)?,
-                        lambda: download(held, &bufs.lambda, q * mm, &mut bufs.host)?,
-                        x: download(held, &bufs.x, mm, &mut bufs.host)?,
-                        asymmetry: got.asymmetry,
+            let contraction = s.extra;
+            let mut three: [Outputs; 3] = Default::default();
+            for (slot, beta) in [None, Some(BETA_TO_ZERO), Some(BETA)]
+                .into_iter()
+                .enumerate()
+            {
+                let (mut zc, mut z_o, mut z_c, mut theta, mut zeta) = (
+                    vec![0.0; mm],
+                    vec![0.0; count],
+                    vec![0.0; nr * dim],
+                    vec![0.0; rotating],
+                    vec![0.0; nr * (nr - 1) / 2],
+                );
+                let b = &mut *bufs;
+                let (host_info, info) = (&mut b.host_info, &mut b.info);
+                // The walk, spelled at each call so that its closure
+                // takes `qd_lagrangian`'s signature.
+                macro_rules! walk {
+                    () => {
+                        |gpu, qd, bars, lambda, handoff, host, scratch| {
+                            water::qd_walk_at(
+                                SA_PC_FLOOR,
+                                contraction,
+                                gpu,
+                                &f,
+                                &w,
+                                qd,
+                                bars,
+                                lambda,
+                                handoff,
+                                host,
+                                scratch,
+                                (host_info, info),
+                            )
+                        }
                     };
                 }
-                got.runs.push((contraction, three));
+                let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
+                let sums = (
+                    &mut part_mut(&mut b.h_bar, 0, mm),
+                    &mut part_mut(&mut b.lambda, 0, q * mm),
+                    &mut part_mut(&mut b.x, 0, mm),
+                );
+                let outputs = (
+                    &mut zc[..],
+                    &mut z_o[..],
+                    &mut z_c[..],
+                    &mut theta[..],
+                    &mut zeta[..],
+                );
+                let got = match beta {
+                    None => tenants.qd_lagrangian(
+                        manager,
+                        (&s.dims, &s.basis),
+                        held,
+                        point,
+                        (p.sets, p.roots),
+                        (&weights, &energies, &w),
+                        walk!(),
+                        (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                        sums,
+                        outputs,
+                    )?,
+                    Some(beta) => tenants.qd_lagrangian_dynamic(
+                        manager,
+                        (&s.dims, &s.basis),
+                        held,
+                        point,
+                        (p.sets, p.roots),
+                        (&weights, &energies, &w),
+                        walk!(),
+                        (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                        sums,
+                        outputs,
+                        &Dynamic {
+                            weights: (DynamicWeights::new(beta)?, &energies),
+                            gradients: part(&b.gradients, 0, count * nr),
+                            z: (
+                                part(&b.z_o, 0, count * nr),
+                                part(&b.z_c, 0, nr * nr * dim),
+                                &root_theta,
+                            ),
+                        },
+                    )?,
+                };
+                println!(
+                    "{contraction:?} at β {beta:?}: mix {:?}, q {:?}, u {:?}, residual {:.1e}, \
+                     gate {:?}",
+                    got.mix, got.q, got.u, got.residual, got.asymmetry
+                );
+                three[slot] = Outputs {
+                    mix: got.mix,
+                    q: got.q,
+                    u: got.u,
+                    z_o,
+                    z_c,
+                    theta,
+                    zeta,
+                    zc,
+                    h_bar: download(held, &bufs.h_bar, mm, &mut bufs.host)?,
+                    lambda: download(held, &bufs.lambda, q * mm, &mut bufs.host)?,
+                    x: download(held, &bufs.x, mm, &mut bufs.host)?,
+                    asymmetry: got.asymmetry,
+                };
             }
+            got.runs.push((contraction, three));
             Ok(())
         })
     }
     fn load(
         _: &mut Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -480,7 +486,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
     fn write(
         _: &Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -489,10 +495,12 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
 }
 
-/// The probe's plan, run once for the file's tests.
-fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
-    static PLAN: OnceLock<Plan<Run<ProbeOutput, ()>>> = OnceLock::new();
-    PLAN.get_or_init(|| water::run(Probe, ()))
+/// The probe's plan at `contraction`, run once for the file's tests.
+fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Contraction>> {
+    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Contraction>>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
+    let at = usize::from(contraction == Contraction::Pc);
+    PLANS[at].get_or_init(|| water::run(Probe, contraction))
 }
 
 /// max |a − b| over max |b|.
@@ -510,11 +518,10 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
-    let got = &plan().output(Probe).got;
-    assert_eq!(got.runs.len(), CONTRACTIONS.len());
+/// q's and u's sums at β = 3 (the module's doc) at `contraction`.
+fn sums(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    assert_eq!(got.runs.len(), 1);
     for (contraction, [fixed, _, moved]) in &got.runs {
         let (q, u) = (moved.q.iter().sum::<f64>(), moved.u.iter().sum::<f64>());
         let largest = |x: &[f64]| x.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
@@ -542,11 +549,10 @@ fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
     }
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
-    let got = &plan().output(Probe).got;
-    assert_eq!(got.runs.len(), CONTRACTIONS.len());
+/// β → 0 against the fixed weights (the module's doc) at `contraction`.
+fn beta_to_zero(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    assert_eq!(got.runs.len(), 1);
     for (contraction, [fixed, small, _]) in &got.runs {
         let qu = small
             .q
@@ -581,7 +587,7 @@ fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_transposed_solves_u_is_the_casscf_gradients() {
-    let [reference, transposed, cp] = &plan().output(Probe).got.orientation;
+    let [reference, transposed, cp] = &plan(Contraction::Pc).output(Probe).got.orientation;
     let (got, other) = (off(transposed, reference), off(cp, reference));
     println!("u off dynamic_response's by {got:.1e} transposed, {other:.1e} in the CP orientation");
     assert!(
@@ -592,4 +598,45 @@ fn the_transposed_solves_u_is_the_casscf_gradients() {
         other > DISTINCT,
         "the CP orientation's u is off by only {other:e}"
     );
+}
+
+// Each `_pc` case below is the gate's; its `_sc_and_pc` twin adds SC's
+// plan, the SA solve and the roots' Z-vectors again with SC's calls, and
+// is the nightly's, the `_pc` case its fast representative
+// (`docs/testing.md`, "Slow cases").
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn q_and_u_each_sum_to_zero_at_beta_3_pc() {
+    sums(Contraction::Pc);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        sums(contraction);
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc() {
+    beta_to_zero(Contraction::Pc);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        beta_to_zero(contraction);
+    }
 }

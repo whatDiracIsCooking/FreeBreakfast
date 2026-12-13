@@ -2,7 +2,9 @@
 //! pass (tier 4, #3570; `docs/nevpt2_gradient.md`, "The coupling": bra P,
 //! ket Q, d_PQ = −d_QP and h_PQ = h_QP; "The bars": every piece at 1e-10
 //! of its norm), SC and PC, held on the nuclear gradients, not on the
-//! multipliers.
+//! multipliers; and d^CAS's and d^PT2's solves at each pair P < Q, the
+//! same calls' results (#3895 folded them in from `nevpt2_nac_device.rs`,
+//! which solved the same point for them).
 //!
 //! The point is `common::water`'s state-averaged water at SA3 of equal
 //! weights (1/3 each), #3332's and #3569's: R from the QD energy there
@@ -33,6 +35,28 @@
 //! its multipliers and P. What is left is the device's reduction order
 //! between two runs of the same call, round-off at each solve's own
 //! tolerance and the pass's sums, far under 1e-10 of a piece's norm.
+//!
+//! **The solves**, [`solves`], `nevpt2_nac_device.rs`'s
+//! `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_*`
+//! cases, at each pair P < Q of the same run:
+//!
+//! - each solve's unreduced residual under its tolerance,
+//!   `fb_mcscf::nac::tolerance` of the root gap ([`ROOT_GAP`]'s floor);
+//! - d^PT2's pair coefficients all zero and its orbital right-hand side
+//!   `D^PT2_pq − D^PT2_qp` at each packed pair, D^PT2 read back, within
+//!   [`RHS`] of its largest: no T term, and no CI or rotation rows (the
+//!   call hands the solve zeros there);
+//! - at PC, at R the identity's columns, d^CAS's Z, z, Θ and basis-motion
+//!   matrix against `fb_mcscf::nac::Tenants::combination` at the pair's
+//!   one-pair T, `T_PQ = ½ = −T_QP`, at the same tolerance, within
+//!   [`SAME`] of each one's largest: the same call, which holds T^PQ's bra
+//!   P and ket Q to the CASSCF coupling's. d^CAS reads no contraction, so
+//!   one contraction's run holds it.
+//!
+//! One plan a contraction, each built once for the binary and read by
+//! both checks. PC's cases are the gate's; the `_sc_and_pc` ones add SC's
+//! plan, a second SA solve and every pair again, and are the nightly's
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -40,22 +64,24 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nevpt2::integrals::mo_blocks_least;
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::nevpt2::nac::{
-    self, pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
+    self, Pieces, pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{Batch, class_energies_scratch};
 use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
+use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
@@ -72,20 +98,40 @@ const SA3: [f64; 3] = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
 const SA_TOLERANCE: f64 = 2e-8;
 /// The coupled QD states, P < Q; each is run as (P, Q) and as (Q, P).
 const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
-const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 /// d_PQ + d_QP and h_PQ − h_QP, of the piece's largest norm over the
 /// pairs (`docs/nevpt2_gradient.md`, "The bars"). Measured (CUDA, RTX
 /// A6000): at most 8.2e-14, SC and PC.
 const BAR: f64 = 1e-10;
 /// The pieces' names, in [`Got::pieces`]' order.
 const NAMES: [&str; 4] = ["h", "d^NEV", "d^CAS", "d^PT2"];
+/// d^PT2's right-hand side against D^PT2's antisymmetric part, of its
+/// largest: one `geam` of the same numbers.
+const RHS: f64 = 1e-14;
+/// d^CAS at the identity's R against the one-pair combination, of each
+/// output's largest: the same call on the same T.
+const SAME: f64 = 1e-12;
+/// The floor the root gap's tolerance scales from.
+const ROOT_GAP: f64 = 1e-2;
 
-/// One (contraction, ordered pair)'s nuclear gradients: h_PQ, d^NEV,
-/// d^CAS and d^PT2, each `n_atom × 3`.
+/// One piece's outputs read back: Z, z, Θ and the basis-motion matrix.
+type Outputs = [Vec<f64>; 4];
+
+/// One ordered pair's nuclear gradients: h_PQ, d^NEV, d^CAS and d^PT2,
+/// each `n_atom × 3`; and at P < Q its solves.
 struct Got {
-    contraction: Contraction,
     states: (usize, usize),
     pieces: [Vec<f64>; 4],
+    solves: Option<Solves>,
+}
+
+/// d^CAS's and d^PT2's solves at a pair P < Q: [`nac::pieces`]' results;
+/// d^PT2's right-hand side, and D^PT2's antisymmetric part packed; and at
+/// PC, d^CAS's outputs at the identity's R beside the one-pair
+/// combination's (d^CAS reads no contraction).
+struct Solves {
+    pieces: Pieces,
+    rhs: (Vec<f64>, Vec<f64>),
+    identity: Option<(Outputs, Outputs)>,
 }
 
 /// One piece's multipliers and basis motion on gpu0.
@@ -99,11 +145,11 @@ struct ProbeOutput {
     pass: Pass,
     sa: Sa,
     spans: Option<Spans>,
-    energy: [Option<qd_state::Spans>; 2],
+    energy: Option<qd_state::Spans>,
     nac: Option<fb_mcscf::nac::Spans>,
     d_pt2: DeviceBuf<f64>,
-    /// d^CAS's and d^PT2's.
-    into: [Into; 2],
+    /// d^CAS's, d^PT2's and the one-pair combination's.
+    into: [Into; 3],
     /// h_PQ's h̄, Λ and X.
     sums: [DeviceBuf<f64>; 3],
     info: DeviceBuf<i32>,
@@ -135,7 +181,7 @@ fn download(
 
 /// The walks' scratch beside each other: the diagonal kets', the
 /// density's and the numerator's QD walk backwards, `(device, pinned)`.
-fn walks(s: &Shared<()>) -> Result<(usize, usize)> {
+fn walks(s: &Shared<Contraction>) -> Result<(usize, usize)> {
     let c = s.functional().counts;
     let all = [
         class_energies_scratch(&c, Batch::Width(0))?,
@@ -173,21 +219,25 @@ fn matrices(weights: &[f64], zeta: &[f64], theta: &[f64]) -> (Vec<f64>, Vec<f64>
     (pairs, full)
 }
 
-impl Step<Run<ProbeOutput, ()>> for Probe {
+impl Step<Run<ProbeOutput, Contraction>> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Contraction>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<()>) -> Placement {
+    fn placement(_: &Shared<Contraction>) -> Placement {
         Placement::AllGpus
     }
 
-    fn demands(s: &Shared<()>, gpus: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+    fn demands(
+        s: &Shared<Contraction>,
+        gpus: usize,
+        on: &mut Demands<'_, Run<ProbeOutput, Contraction>, Self>,
+    ) {
         let calls = [
             Cas::demands(s),
             mo_blocks_least(&s.dims, &s.functional().counts),
@@ -199,7 +249,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Contraction>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let f = s.functional();
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, f.n_mo(), w.n_act, w.n_core, s.dims.n_aux);
@@ -216,20 +266,16 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             (&s.dims, nr),
             walks(s)?,
         )?;
-        let mut energy = Vec::new();
-        for pc in [false, true] {
-            let spans = qd_state::Spans::new(
-                &mut device,
-                &mut pinned,
-                &s.dims,
-                (0, nc, a),
-                (dim, nr),
-                pc,
-                |o| s.lwork(o),
-            )?
-            .quasi_degenerate(&mut device, &mut pinned, |o| s.lwork(o))?;
-            energy.push(Some(spans));
-        }
+        let energy = qd_state::Spans::new(
+            &mut device,
+            &mut pinned,
+            &s.dims,
+            (0, nc, a),
+            (dim, nr),
+            s.extra == Contraction::Pc,
+            |o| s.lwork(o),
+        )?
+        .quasi_degenerate(&mut device, &mut pinned, |o| s.lwork(o))?;
         let nac = fb_mcscf::nac::Spans::new(&mut device, &mut pinned, (n, m, nc, a), (nr, dim))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -243,13 +289,13 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             pass,
             sa,
             spans: Some(spans),
-            energy: energy.try_into().unwrap_or_else(|_| unreachable!()),
+            energy: Some(energy),
             nac: Some(nac),
             d_pt2: budget.device(0, m * m),
-            into: [into(), into()],
+            into: [into(), into(), into()],
             sums: [m * m, q * m * m, m * m].map(|len| budget.device(0, len)),
             info: budget.device::<i32>(0, 1),
-            host: Some(budget.pinned(0, (q * m * m).max(n * n).max(nr * dim))),
+            host: Some(budget.pinned(0, (q * m * m).max(n * n).max(nr * dim).max(count))),
             host_info: Some(budget.pinned::<i32>(0, 1)),
             got: Vec::new(),
         })
@@ -258,7 +304,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        view: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -269,6 +315,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, f.n_mo(), w.n_act, w.n_core, s.dims.n_aux);
         let (dim, count) = (s.dim(), s.count());
+        let packing = Pairs::new(m, nc, a)?;
         let mut lagrange = out.pass.carve(lease)?;
         let mut tenants = out.spans.take().expect("laid out once").carve(lease);
         let mut combining = out.nac.take().expect("laid out once").carve(lease);
@@ -285,10 +332,15 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             got,
             ..
         } = out;
-        sa.run(s, manager, held, lease, |held, mut p: SaPoint<'_, '_, '_>| {
-            let nr = p.weights.len();
-            pass.point(s, manager, held, &mut p)?;
-            for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
+        sa.run(
+            s,
+            manager,
+            held,
+            lease,
+            |held, mut p: SaPoint<'_, '_, '_>| {
+                let nr = p.weights.len();
+                pass.point(s, manager, held, &mut p)?;
+                let contraction = s.extra;
                 // R from the QD energy at the point.
                 let (mut heff, mut eigenvalues, mut r) =
                     (vec![0.0; nr * nr], vec![0.0; nr], vec![0.0; nr * nr]);
@@ -308,7 +360,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                         vectors: p.roots,
                         e_nuc: w.e_nuc,
                     };
-                    let spans = energy[k].take().expect("laid out once");
+                    let spans = energy.take().expect("laid out once");
                     spans.carve(lease).quasi_degenerate(
                         &reference,
                         held,
@@ -419,7 +471,14 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                             match contraction {
                                 Contraction::Sc => {
                                     let kets: Vec<_> = sc_effective_hamiltonian(
-                                        gpu, counts, &blocks, &diagonal, &[], batch, end, scratch,
+                                        gpu,
+                                        counts,
+                                        &blocks,
+                                        &diagonal,
+                                        &[],
+                                        batch,
+                                        end,
+                                        scratch,
                                     )?
                                     .into_iter()
                                     .flatten()
@@ -453,9 +512,14 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                             }
                         },
                     )?;
+                    let at_solves = bra < ket;
+                    let d = match at_solves {
+                        true => download(held, d_pt2, m * m, host)?,
+                        false => Vec::new(),
+                    };
 
                     // d^CAS and d^PT2: their multipliers, then a pass each.
-                    let [cas, pt2] = &mut *into;
+                    let [cas, pt2, one] = &mut *into;
                     let mut thetas = [vec![0.0; nr * (nr - 1) / 2], vec![0.0; nr * (nr - 1) / 2]];
                     let got_pieces = {
                         let [cas_theta, pt2_theta] = &mut thetas;
@@ -487,6 +551,10 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                             ],
                         )?
                     };
+                    let rhs = match at_solves {
+                        true => download(held, &combining.rhs(), count, host)?,
+                        false => Vec::new(),
+                    };
                     let mut through = Vec::new();
                     for ((piece, theta), combined) in [&*cas, &*pt2]
                         .into_iter()
@@ -512,8 +580,8 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     let d_nev = h.iter().map(|x| x / pair.ediff).collect();
                     println!(
                         "{label}: E_Q − E_P {:.6e}, ω {}, h_PQ's Z-vector {:.2e} in {} products; \
-                         d^CAS {:.2e} in {}, d^PT2 {:.2e} in {}; the numerator {:.1} s, one pass \
-                         {:.1} s, the pair {:.1} s",
+                     d^CAS {:.2e} in {}, d^PT2 {:.2e} in {}; the numerator {:.1} s, one pass \
+                     {:.1} s, the pair {:.1} s",
                         pair.ediff,
                         numerator.lagrangian.omega,
                         numerator.lagrangian.residual,
@@ -526,20 +594,113 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                         one_pass.as_secs_f64(),
                         started.elapsed().as_secs_f64()
                     );
+
+                    // At P < Q: d^PT2's right-hand side against D^PT2's
+                    // antisymmetric part, and at PC, at the identity's R,
+                    // d^CAS against the one-pair combination: the same call.
+                    let solves = match at_solves {
+                        false => None,
+                        true => {
+                            let mut want = vec![0.0; count];
+                            for qq in 0..m {
+                                for pp in qq + 1..m {
+                                    if let Some(at) = packing.position(pp, qq) {
+                                        want[at] = d[pp + m * qq] - d[qq + m * pp];
+                                    }
+                                }
+                            }
+                            let mut identity = None;
+                            if contraction == Contraction::Pc {
+                                let unit: Vec<f64> = (0..nr * nr)
+                                    .map(|at| f64::from(u8::from(at % nr == at / nr)))
+                                    .collect();
+                                let at_unit = nac::pair(&eigenvalues, &unit, (bra, ket), false)?;
+                                let mut thetas =
+                                    [vec![0.0; nr * (nr - 1) / 2], vec![0.0; nr * (nr - 1) / 2]];
+                                let [cas_theta, pt2_theta] = &mut thetas;
+                                let (e_core, space) = pass.space(s);
+                                let unit_pieces = nac::pieces(
+                                    &mut combining,
+                                    manager,
+                                    (&s.dims, &s.basis),
+                                    held,
+                                    (p.h_ao, p.c, m),
+                                    (nc, a),
+                                    (e_core, &space),
+                                    ((p.sets, p.roots), &p.energies),
+                                    (&at_unit, part(d_pt2, 0, m * m)),
+                                    (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                                    [
+                                        (
+                                            &mut part_mut(&mut cas.z_o, 0, count),
+                                            &mut part_mut(&mut cas.z_c, 0, nr * dim),
+                                            cas_theta,
+                                            &mut part_mut(&mut cas.motion, 0, n * n),
+                                        ),
+                                        (
+                                            &mut part_mut(&mut pt2.z_o, 0, count),
+                                            &mut part_mut(&mut pt2.z_c, 0, nr * dim),
+                                            pt2_theta,
+                                            &mut part_mut(&mut pt2.motion, 0, n * n),
+                                        ),
+                                    ],
+                                )?;
+                                let from_pieces = [
+                                    download(held, &cas.z_o, count, host)?,
+                                    download(held, &cas.z_c, nr * dim, host)?,
+                                    thetas[0].clone(),
+                                    download(held, &cas.motion, n * n, host)?,
+                                ];
+                                let mut t = vec![0.0; nr * nr];
+                                t[bra + nr * ket] = 0.5;
+                                t[ket + nr * bra] = -0.5;
+                                let mut theta = vec![0.0; nr * (nr - 1) / 2];
+                                combining.combination(
+                                    manager,
+                                    (&s.dims, &s.basis),
+                                    held,
+                                    (p.h_ao, p.c, m),
+                                    (nc, a),
+                                    (e_core, &space),
+                                    ((p.sets, p.roots), &p.energies),
+                                    (&t, None),
+                                    (&mut *p.relaxed, &p.diagonal, unit_pieces.tolerance),
+                                    (
+                                        &mut part_mut(&mut one.z_o, 0, count),
+                                        &mut part_mut(&mut one.z_c, 0, nr * dim),
+                                        &mut theta,
+                                    ),
+                                    &mut part_mut(&mut one.motion, 0, n * n),
+                                )?;
+                                let direct = [
+                                    download(held, &one.z_o, count, host)?,
+                                    download(held, &one.z_c, nr * dim, host)?,
+                                    theta,
+                                    download(held, &one.motion, n * n, host)?,
+                                ];
+                                identity = Some((from_pieces, direct));
+                            }
+                            Some(Solves {
+                                pieces: got_pieces,
+                                rhs: (rhs, want),
+                                identity,
+                            })
+                        }
+                    };
                     got.push(Got {
-                        contraction,
                         states: (bra, ket),
                         pieces: [h, d_nev, d_cas, d_pt2_nuclear],
+                        solves,
                     });
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         Ok(())
     }
     fn load(
         _: &mut Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -548,7 +709,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
     fn write(
         _: &Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -562,61 +723,167 @@ fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_sc_and_pc() {
-    let plan = water::run(Probe, ());
-    let got = &plan.output(Probe).got;
-    assert_eq!(got.len(), CONTRACTIONS.len() * PAIRS.len() * 2);
-    let find = |contraction: Contraction, states: (usize, usize)| {
+/// The plan at `contraction`, built once for the binary: the SA3 point's
+/// solve and every ordered pair's pieces are the cost, and both checks
+/// read them.
+fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Contraction>> {
+    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Contraction>>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
+    let at = match contraction {
+        Contraction::Sc => 0,
+        Contraction::Pc => 1,
+    };
+    PLANS[at].get_or_init(|| water::run(Probe, contraction))
+}
+
+/// Each piece at (P, Q) against minus (or, h, plus) its (Q, P), within
+/// [`BAR`] of its scale (the module's doc).
+fn antisymmetric(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    assert_eq!(got.len(), PAIRS.len() * 2);
+    let find = |states: (usize, usize)| {
         got.iter()
-            .find(|g| g.contraction == contraction && g.states == states)
+            .find(|g| g.states == states)
             .expect("every ordered pair ran")
     };
     let mut failed = Vec::new();
-    for contraction in CONTRACTIONS {
-        // Each piece's scale: its largest norm over the three pairs.
-        let scale: Vec<f64> = (0..NAMES.len())
-            .map(|k| {
-                PAIRS
-                    .iter()
-                    .map(|&states| norm(&find(contraction, states).pieces[k]))
-                    .fold(0.0, f64::max)
-            })
-            .collect();
-        for (bra, ket) in PAIRS {
-            let (pq, qp) = (find(contraction, (bra, ket)), find(contraction, (ket, bra)));
-            for (k, name) in NAMES.into_iter().enumerate() {
-                // h is symmetric in P and Q; every other piece antisymmetric.
-                let sign = if k == 0 { -1.0 } else { 1.0 };
-                let (x, y) = (&pq.pieces[k], &qp.pieces[k]);
-                let off: Vec<f64> = x.iter().zip(y).map(|(x, y)| x + sign * y).collect();
-                let off = norm(&off);
-                println!(
-                    "{contraction:?} ({bra}, {ket}): ‖{name}_PQ {} {name}_QP‖ {off:.2e}, ‖{name}_PQ‖ \
-                     {:.3e}, the scale {:.3e}: {:.2e}",
-                    if k == 0 { "−" } else { "+" },
-                    norm(x),
-                    scale[k],
+    // Each piece's scale: its largest norm over the three pairs.
+    let scale: Vec<f64> = (0..NAMES.len())
+        .map(|k| {
+            PAIRS
+                .iter()
+                .map(|&states| norm(&find(states).pieces[k]))
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    for (bra, ket) in PAIRS {
+        let (pq, qp) = (find((bra, ket)), find((ket, bra)));
+        for (k, name) in NAMES.into_iter().enumerate() {
+            // h is symmetric in P and Q; every other piece antisymmetric.
+            let sign = if k == 0 { -1.0 } else { 1.0 };
+            let (x, y) = (&pq.pieces[k], &qp.pieces[k]);
+            let off: Vec<f64> = x.iter().zip(y).map(|(x, y)| x + sign * y).collect();
+            let off = norm(&off);
+            println!(
+                "{contraction:?} ({bra}, {ket}): ‖{name}_PQ {} {name}_QP‖ {off:.2e}, ‖{name}_PQ‖ \
+                 {:.3e}, the scale {:.3e}: {:.2e}",
+                if k == 0 { "−" } else { "+" },
+                norm(x),
+                scale[k],
+                off / scale[k]
+            );
+            if off.is_nan() || off > BAR * scale[k] {
+                failed.push(format!(
+                    "{contraction:?} ({bra}, {ket}) {name}: {:.3e}",
                     off / scale[k]
-                );
-                if off.is_nan() || off > BAR * scale[k] {
-                    failed.push(format!(
-                        "{contraction:?} ({bra}, {ket}) {name}: {:.3e}",
-                        off / scale[k]
-                    ));
-                }
+                ));
             }
         }
-        for (k, name) in NAMES.into_iter().enumerate() {
-            assert!(
-                scale[k] > 0.0,
-                "{contraction:?}: every pair's {name} is zero"
-            );
-        }
+    }
+    for (k, name) in NAMES.into_iter().enumerate() {
+        assert!(
+            scale[k] > 0.0,
+            "{contraction:?}: every pair's {name} is zero"
+        );
     }
     assert!(
         failed.is_empty(),
         "pieces at (P, Q) and (Q, P) apart past {BAR:e} of their scale: {failed:?}"
     );
+}
+
+/// The largest |x|.
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// d^CAS's and d^PT2's solves at each pair P < Q (the module's doc,
+/// "The solves"), `nevpt2_nac_device.rs`'s cases.
+pub(crate) fn solves(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let solved: Vec<_> = got
+        .iter()
+        .filter_map(|g| g.solves.as_ref().map(|x| (g.states, x)))
+        .collect();
+    assert_eq!(solved.len(), PAIRS.len());
+    for ((bra, ket), g) in solved {
+        let label = format!("{contraction:?} ({bra}, {ket})");
+        let p = &g.pieces;
+        assert!(
+            p.root_gap.is_finite() && p.root_gap > 0.0,
+            "{label}: the root gap"
+        );
+        assert_eq!(
+            p.tolerance,
+            fb_mcscf::nac::tolerance(TOLERANCE, p.root_gap),
+            "{label}: the tolerance"
+        );
+        assert!(p.tolerance >= TOLERANCE * ROOT_GAP, "{label}");
+        assert!(p.cas.residual <= p.tolerance, "{label}: d^CAS's residual");
+        assert!(p.pt2.residual <= p.tolerance, "{label}: d^PT2's residual");
+        assert!(
+            p.cas.pairs.iter().any(|x| *x != 0.0),
+            "{label}: d^CAS's T^PQ couples a pair"
+        );
+        assert!(
+            p.pt2.pairs.iter().all(|x| *x == 0.0),
+            "{label}: d^PT2 has no T term"
+        );
+        let (rhs, want) = &g.rhs;
+        let off = rhs
+            .iter()
+            .zip(want)
+            .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
+        println!(
+            "{label}: d^PT2's right-hand side off D^PT2's antisymmetric part {off:.2e} (max {:.2e})",
+            largest(want)
+        );
+        assert!(largest(want) > 0.0, "{label}: D^PT2 is not zero");
+        assert!(
+            off <= RHS * largest(want),
+            "{label}: d^PT2's right-hand side"
+        );
+        assert_eq!(
+            g.identity.is_some(),
+            contraction == Contraction::Pc,
+            "{label}: the identity's R is PC's"
+        );
+        if let Some((pieces, direct)) = &g.identity {
+            for (k, (x, y)) in pieces.iter().zip(direct).enumerate() {
+                let off = x
+                    .iter()
+                    .zip(y)
+                    .fold(0.0_f64, |l, (u, v)| l.max((u - v).abs()));
+                println!(
+                    "{label}: at the identity's R, output {k} off the one-pair combination's {off:.2e} \
+                     (max {:.2e})",
+                    largest(y)
+                );
+                assert!(
+                    off <= SAME * largest(y),
+                    "{label}: output {k} at the identity's R"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc() {
+    antisymmetric(Contraction::Pc);
+}
+
+/// SC beside PC: SC's plan is a second SA3 solve and every pair again, so
+/// the nightly's; the PC case above is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        antisymmetric(contraction);
+    }
 }
