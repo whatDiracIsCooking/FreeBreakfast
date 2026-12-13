@@ -23,6 +23,18 @@ For each process it starts it does two things:
   with wait4, whose rusage carries the process's peak resident set and
   that of every child it reaped, and appends one JSON line, `{"binary",
   "maxrss_kib"}`, to the file FB_CASE_RUNNER_LOG names, when it is set.
+- **holds it to a deadline** (DEADLINE, #3900). libtest prints a case's
+  line when it ends, so a hung binary is otherwise silent. The binary's
+  output passes through the runner, which reads off each case that ended;
+  past DEADLINE the binary's process group (its own) is killed, and the
+  runner names each case still running: with one test thread, the case
+  whose `test <name> ... ` line has no outcome yet; with more, every case
+  the binary lists (`--list`, with the run's filters) that did not end.
+  Each is printed as libtest would a failure, `test <name> ... FAILED`,
+  so the night records it as failed, and beside it `case_runner.py:
+  <binary>: past its deadline of N s, killed; still running <name>`,
+  which test.py reads back (CARGO_UNFINISHED). The runner's status is
+  then DEADLINE_RC.
 
 The binary's exit status is the runner's (128 + N for a signal N).
 Standard library only, like test.py.
@@ -33,13 +45,27 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 LOG_VAR = "FB_CASE_RUNNER_LOG"
 DOCTEST_VAR = "RUSTDOC_DOCTEST_BIN_PATH"
 TIMED = ["-Z", "unstable-options", "--report-time"]
+# A test binary's deadline: about five times the slowest binary of the
+# last finished night (fb-steps' stability_device, 1,356 s, 2026-12-09),
+# room for a binary whose cases came since and are untimed. A backstop:
+# a case's own slowness is the slow-case check's ("Slow cases").
+DEADLINE = 7200.0
+# The runner's status for a binary killed at DEADLINE, as timeout(1)'s.
+DEADLINE_RC = 124
+# libtest's outcome on a case's line, and a case's line with none yet.
+ENDED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (?:ok|FAILED|ignored)")
+STARTED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. $")
+LISTED = re.compile(r"^(.+): test$")
 
 
 def binary_name(exe: str) -> str:
@@ -64,27 +90,99 @@ def command(argv: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, 
     return [exe, *args], env
 
 
+def relay(fd: int, deadline: float) -> tuple[bool, set[str], str]:
+    """The binary's output from `fd` to the runner's stdout as it comes,
+    until it closes or `deadline` (a monotonic time) passes: whether it
+    closed in time, the cases whose line ended, and the unfinished tail."""
+    ended: set[str] = set()
+    buf = b""
+    out = sys.stdout.buffer
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            return False, ended, buf.decode(errors="replace")
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return True, ended, buf.decode(errors="replace")
+        out.write(chunk)
+        out.flush()
+        buf += chunk
+        *lines, buf = buf.split(b"\n")
+        for line in lines:
+            if m := ENDED.match(line.decode(errors="replace")):
+                ended.add(m.group(1))
+
+
+def still_running(argv: list[str], ended: set[str], tail: str) -> list[str]:
+    """The cases of a binary killed at its deadline that had not ended: the
+    one its unfinished line names (one test thread), else every case its
+    `--list` names, with the run's own filters, that did not end."""
+    if m := STARTED.match(tail):
+        return [m.group(1)]
+    exe, *args = argv
+    try:
+        listed = subprocess.run(
+            [exe, *args, "--list"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    names = [m.group(1) for x in listed.splitlines() if (m := LISTED.match(x))]
+    return [n for n in names if n not in ended]
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print("case_runner.py: no executable given", file=sys.stderr)
         return 2
     log = os.environ.get(LOG_VAR)
     cmd, env = command(argv, dict(os.environ))
+    read, write = os.pipe()
     pid = os.fork()
     if pid == 0:
         try:
+            # A process group of its own, so the deadline takes its
+            # children with it.
+            os.setpgid(0, 0)
+            os.close(read)
+            os.dup2(write, 1)
             os.execve(cmd[0], cmd, env)
         except OSError as e:
             print(f"case_runner.py: cannot run {cmd[0]}: {e}", file=sys.stderr)
         os._exit(127)
+    os.close(write)
     # A signal sent to the runner reaches the binary it stands for.
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda s, _f: os.kill(pid, s))
+    closed, ended, tail = relay(read, time.monotonic() + DEADLINE)
+    running: list[str] = []
+    if not closed:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if "/deps/" in cmd[0]:
+            running = still_running(argv, ended, tail)
+    os.close(read)
     _, status, usage = os.wait4(pid, 0)
     if log:
         line = {"binary": binary_name(cmd[0]), "maxrss_kib": usage.ru_maxrss}
         with open(log, "a") as f:
             f.write(json.dumps(line) + "\n")
+    if not closed:
+        name = binary_name(cmd[0])
+        said = f"case_runner.py: {name}: past its deadline of {DEADLINE:g} s, killed"
+        if tail:
+            print(flush=True)
+        if not running:
+            print(f"{said}; no case named", flush=True)
+        for case in running:
+            print(f"test {case} ... FAILED", flush=True)
+            print(f"{said}; still running {case}", flush=True)
+        return DEADLINE_RC
     code = os.waitstatus_to_exitcode(status)
     return 128 - code if code < 0 else code
 

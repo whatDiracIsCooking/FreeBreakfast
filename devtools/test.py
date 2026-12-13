@@ -632,6 +632,41 @@ def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
     return PytestLines(finished, unfinished)
 
 
+# case_runner.py's word on a test binary killed at its deadline, one line
+# per case still running (docs/testing.md, "The nightly").
+CARGO_UNFINISHED = re.compile(
+    r"^case_runner\.py: (?P<binary>\S+): past its deadline of (?P<deadline>[0-9.]+) s,"
+    r" killed; still running (?P<case>.+)$"
+)
+
+
+def cargo_unfinished_report(tag: str, log: Path, offset: int) -> tuple[str, list[str]]:
+    """The cargo half's cases still running when case_runner.py killed their
+    binary at its deadline, from `log` after byte `offset`: the summary
+    line's `cargo-unfinished=` field and one failure each for the issue,
+    each printed. Each is also a `fail` case of the record, from the
+    `FAILED` line the runner prints for it."""
+    try:
+        with log.open("rb") as f:
+            f.seek(offset)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        text = ""
+    found = {
+        f"{m['binary']}::{m['case']}": m["deadline"]
+        for x in text.splitlines()
+        if (m := CARGO_UNFINISHED.match(x))
+    }
+    names = list(found)
+    failed = [
+        f"cargo: {n} still running at its binary's {d} s deadline"
+        for n, d in found.items()
+    ]
+    for f in failed:
+        say(f"{tag}: {f}", log=log)
+    return (f"  cargo-unfinished={','.join(names)}" if names else ""), failed
+
+
 def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[str]]:
     """The night's word on its pytest cases that timed out or never
     finished: the summary line's fields, and one failure each for the
@@ -2919,7 +2954,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " link-free crates, cargo doc over every member), then tier 4 of every"
         f" crate (the tests under the {backend} card lock); slow cases"
         " included; each test binary under devtools/case_runner.py (case"
-        " times, peak RSS), the cards' memory sampled while tier 4's tests run",
+        " times, peak RSS, a deadline naming the cases a hung binary still"
+        " runs), the cards' memory sampled while tier 4's tests run",
         f"3. cross-backend: devtools/cross-backend-check.sh for"
         f" {'HIP' if backend.upper() == 'CUDA' else 'CUDA'}, the kernel libraries"
         " compiled for the backend the card is not; exit 2 (could not run) a"
@@ -2972,7 +3008,9 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     lines = pytest_lines(log, mark)
     pytest_field, pytest_failed = pytest_report(tag, lines, log)
     peaks = Peaks(backend, results / "rss.jsonl", metrics)
+    cmark = log.stat().st_size if log.is_file() else 0
     cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks)
+    cargo_field, cargo_failed = cargo_unfinished_report(tag, log, cmark)
     rc = prc or cargo.rc
     if prc:
         failed.append(
@@ -2987,6 +3025,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     failed += pytest_failed
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
+    failed += cargo_failed
     cross_rc, cross_field, cross_case = nightly_cross_backend(tag, backend, jobs, log)
     rc = rc or cross_rc
     if cross_rc:
@@ -3004,7 +3043,13 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"test.py nightly {verdict}  rev={rev}  preset={preset}  mode=nightly"
         f"  stamp={stamp}{run_fields(args)}"
     )
-    summary += pytest_field + cargo_summary(cargo, tag, log) + cross_field + cov_field
+    summary += (
+        pytest_field
+        + cargo_summary(cargo, tag, log)
+        + cargo_field
+        + cross_field
+        + cov_field
+    )
     try:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(

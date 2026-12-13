@@ -1037,7 +1037,17 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    named with its reason just above it; and every case either `cargo test`
    reported goes into the record (see "Metrics"), timed, with the run's
    peak RSS and each card's peak memory. Its failure fails the
-   night.
+   night. **Each test binary has a deadline**, two hours, about five
+   times the slowest binary of the last finished night (`fb-steps`'
+   `stability_device`, 1,356 s on 2026-12-09), kept by
+   `devtools/case_runner.py`, which runs each (#3900): libtest prints a
+   case's line when it ends, so a hung binary says nothing. Past it the
+   binary's process group is killed and the runner names each case
+   still running (with one test thread, the case whose line has no
+   outcome yet; with more, every case the binary lists that did not
+   end), each as a libtest failure, so a `fail` case of the record,
+   and named on the summary line (`cargo-unfinished=<binary>::<case>`)
+   and in the issue.
 5. **Compile the other backend**, `devtools/cross-backend-check.sh` with
    `CROSS_CHECK_BACKEND` the backend the night's card is not (HIP on the
    CUDA night), whatever the cargo half's result: the kernel libraries
@@ -1077,7 +1087,9 @@ backend's compile, `pass`, `FAIL` or `skip` (its reason on the
 `cross-backend … SKIPPED` line of the log). `mode=nightly` names the log
 (`nightly_stale.py` rebuilds its path from it). `pytest-timeout=` and
 `pytest-unfinished=`, after `stamp=`, name the pytest cases that timed
-out and those in flight when the phase ended (step 3), and are left out
+out and those in flight when the phase ended (step 3), and
+`cargo-unfinished=`, after `cargo-skipped=`, the cargo cases still
+running when their binary met its deadline (step 4); each is left out
 when there are none. The exit status is the first failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
