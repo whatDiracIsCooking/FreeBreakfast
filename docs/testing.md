@@ -1132,15 +1132,21 @@ weekly run or to a hand check:
   timeout (step 3, above): the runner stops that clock while it waits,
   and once it has the lock gives it at least the child's timeout and two
   minutes, so the child's is the one that fires.
-- **One thread a pool in the workers.** The nightly's pytest runs with
-  each of the runner's pools at one (`devtools/test.py`'s
-  `python_half`), and a rerun's child sets its own eight. A case that
-  runs PySCF in its worker rather than in a rerun, as
-  `test_rasci_reference.py`'s FCI cases do, otherwise takes every core
-  a pool (70 threads on the box's 24 cores), and beside a rerun the two
-  oversubscribe each other: on the night of 2026-12-13 those cases took
-  107 to 167 s against under a second alone, and the CASSCF gradient's
-  rerun, beside them, missed its 480 s, 186 s alone (#3910). The workers
+- **One thread a pool in the workers.** Every pytest process runs with
+  each of the runner's pools at one, however it is launched (CI's job,
+  the nightly, a by-hand `-n 8`, no xdist): `pyproject.toml`'s addopts
+  loads `devtools/pytest_plugins/worker_pools.py`, which sets them
+  before any conftest or test module imports numpy or PySCF, and xdist's
+  workers inherit them (#3916). A rerun's child sets its own eight. A
+  plugin beside the one config, not a conftest under `tests/pytest/`,
+  which stays config-free. A case that runs PySCF in its worker rather
+  than in a rerun, as `test_rasci_reference.py`'s FCI cases do,
+  otherwise takes every core a pool (70 threads on the box's 24 cores),
+  and beside a rerun the two oversubscribe each other: on the night of
+  2026-12-13 those cases took 107 to 167 s against under a second alone,
+  and the CASSCF gradient's rerun, beside them, missed its 480 s, 186 s
+  alone (#3910); under a by-hand `-n 8`, beside each other, 112 to
+  173 s (#3916). The workers
   are the suite's parallelism: eight at one core and the one rerun's
   fifteen fit the box.
 

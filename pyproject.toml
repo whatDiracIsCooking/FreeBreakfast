@@ -15,7 +15,9 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-    "pytest>=8.0",
+    # 8.4 is the first that puts `pythonpath` on sys.path before it imports
+    # addopts' `-p worker_pools` (below); 8.3 fails the import.
+    "pytest>=8.4",
     # Parallel test execution. devtools/config.sh's JOBS is this plugin's -n
     # flag; drop the dependency and set JOBS= empty if the suite is small
     # enough not to need it.
@@ -96,6 +98,12 @@ tools = [
 # from that directory -- so the config stays here in pyproject and tests/pytest/
 # is kept config-free.
 testpaths = ["tests/pytest"]
+# Every pytest process's thread pools at one, before numpy or PySCF loads
+# (devtools/pytest_plugins/worker_pools.py, #3916): a plugin beside this
+# config, not a conftest under tests/pytest/, so the config stays here.
+# pytest puts `pythonpath` on sys.path before it imports a `-p` plugin.
+pythonpath = ["devtools/pytest_plugins"]
+addopts = "-p worker_pools"
 # Each case's own timeout, pytest-timeout's (docs/testing.md, "The
 # nightly"): twice the slowest case that is no generator rerun (#3900).
 # A generator rerun's clock stops while it waits its turn and runs past

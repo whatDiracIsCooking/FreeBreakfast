@@ -709,19 +709,11 @@ def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
     cmd += ["-q", "-rs", "-p", "no:cacheprovider", "-p", "case_lines", "-p", "timeout"]
     cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
     path = os.environ.get("PYTHONPATH")
-    # Each worker's thread pools at one, by the runner's POOLS (#3910;
-    # docs/testing.md, "The generator reruns"): the workers are the
-    # suite's parallelism, and a case running PySCF in its worker, at
-    # every core a pool, took 180 times its time beside a generator rerun
-    # and the rerun four times its own. A rerun's child sets its own.
-    spec = importlib.util.spec_from_file_location(
-        "fbf_rerun", REPO_ROOT / "tests" / "pytest" / "rerun.py"
-    )
-    rerun = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rerun)
+    # Each worker's thread pools are at one by pyproject.toml's own
+    # `-p worker_pools`, as in any launch (#3916; docs/testing.md, "The
+    # generator reruns").
     env = dict(
         os.environ,
-        **dict.fromkeys(rerun.POOLS, "1"),
         PYTHONPATH=os.pathsep.join([str(PYTEST_PLUGINS), *([path] if path else [])]),
     )
     return run_phase("pytest", cmd, log, env=env, deadline=PYTEST_DEADLINE)
