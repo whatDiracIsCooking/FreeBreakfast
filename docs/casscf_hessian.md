@@ -655,7 +655,7 @@ row is its Acceptance.
 | The prototype's Hessian against the Richardson difference (h = 1e-3, 2e-3 bohr) of its own analytic gradient | 1e-7 hartree/bohr² | the gradient's 1e-10 over h, with the difference's residual truncation, [`mp2_hessian.md`](mp2_hessian.md)'s bar for the same construction | #3094 |
 | The prototype's asymmetry; its sum over atoms per axis | 1e-10 of max \|H\|; 1e-8 | the terms' rounding and the λ derivatives' differences; translational invariance | #3094 |
 | Equal weights without the eliminated term; dynamic weights with W′ = W″ = 0 | miss by more than 1e-2; by more than ten times the bar | the term is what the case tests | #3094, #3111 |
-| The fixed-weight references regenerate; their `hessian` against `relaxed_fd` | 1e-8 of each array's largest; 1e-6 | the solves at 1e-10; the fixture's bar | #3095 |
+| The fixed-weight references regenerate; their `hessian` against `relaxed_fd` | 1e-8 of each root's Hessian's largest, `relaxed_fd` through its `hessian` (the generator's 1e-7); 1e-6 | the polish at 1e-12 over the SA Hessian's least eigenvalue (`test_casscf_hessian_reference.py`'s `REGENERATION`); the fixture's bar | #3095, #3907 |
 | `fock_x`, the CP right-hand sides; the explicit pass's pieces; `exy` and its connection terms | 1e-9 of the largest; 1e-9; 1e-8 hartree/bohr² | the fit's solves at the JKFIT conditioning, no CASSCF solve in them | #3097, #3098, #3103 |
 | λ^x against the fixture; the Θ rows against a hand elimination | 1e-7 of each block's largest; 1e-9 | the fixture's own solve tolerance | #3099 |
 | T(·, ·, z), I^x z, root rotations, L_xy's z part | 1e-7 hartree/bohr² each | `df_sacasscf_hessian_gpu.cpp`'s bars | #3100, #3104, #3105, #3106, #3266, #3109, #3302, #3299 |
