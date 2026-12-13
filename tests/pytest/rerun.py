@@ -40,8 +40,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each pool's threads: the generators' own (each module docstring's
-# command), which wrote the committed files. At four the CASSCF Hessian's
-# rerun misses its 1e-8 bar by threaded rounding (1.3e-8); at eight, 9.8e-9.
+# command), which wrote the committed files, and the count docs/testing.md's
+# times and timeouts are set at. A test's bar covers the threads' rounding
+# by its analysis, at any count (the CASSCF Hessian's at 1, 4 and 8, #3907).
 THREADS = 8
 POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 LOCK = Path(tempfile.gettempdir()) / "free-breakfast-generator-rerun.lock"
