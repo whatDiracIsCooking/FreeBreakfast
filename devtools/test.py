@@ -110,9 +110,9 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   (core/host/tests/planted_ub.rs, built by fb-core's planted-ub feature
   alone, must fail with undefined behaviour reported) and then `cargo
   +$FB_RUST_NIGHTLY miri test` over the test binaries of every link-free
-  crate but those MIRI_LEFT_OUT names, in target/miri, each crate
-  MIRI_OWN_FLAGS names in a run of its own with its flags added (Tree
-  Borrows for fb-integrals-host, #2471), then, built with
+  crate with a crate root that does not forbid unsafe_code (fb-core), in
+  target/miri, each crate whose every root forbids it left out and its
+  cases listed (#3922), then, built with
   FB_RUST_DOC_ONLY=1, the host-only cases of the crates that link
   MIRI_LINKED names (fb-core-gpu's budget). Every case Miri did not run is
   listed with its reason. Then the mutant round: cargo mutants
@@ -4146,34 +4146,18 @@ MIRI_FINDING = re.compile(
     r"(?:^|^test .* \.\.\. )(error: (?:Undefined Behavior|unsupported operation"
     r"|memory leaked|deadlock|the main thread terminated).*)$"
 )
-# The link-free crates the leg leaves out whole, each with why. Every case
-# left out is listed, with its reason, by each run; a case left out within a
-# crate carries `#[cfg_attr(miri, ignore = "miri: …")]`, which libtest
-# prints with its reason: one over 60 s interpreted, or one that spawns a
-# process. Timed case by case 2026-12-03 (docs/testing.md, "The weekly
-# run", #2449); each left-out crate forbids unsafe_code.
-MIRI_LEFT_OUT: dict[str, str] = {
-    "fb-tools-stamps": "not in the Miri subset: each case runs one of its"
-    " binaries as a child, which Miri cannot spawn",
-}
-# The link-free crates the leg runs on their own, each with the flags it
-# adds to MIRI_FLAGS and why. fb-integrals-host reaches rayon, whose
-# crossbeam-epoch 0.9.21 (the latest release, 2026-12-03) breaks Stacked
-# Borrows in `<Local as IsElement<Local>>::element_of`: it reborrows the
-# whole `Local` through a pointer cast from a reference to its first
-# field. The crate's maintainers hold it compatible with Tree Borrows
-# alone (crossbeam-rs/crossbeam#545, #993), so the crate runs under Tree
-# Borrows, which still reports a use after free, an out-of-bounds or an
-# uninitialised read in the tree's code (none, since the crate forbids
-# unsafe_code) and in its dependencies'. Leaks are ignored there: rayon's
-# global pool outlives main, which Miri otherwise stops at exit (#2471).
-MIRI_OWN_FLAGS: dict[str, tuple[str, str]] = {
-    "fb-integrals-host": (
-        "-Zmiri-tree-borrows -Zmiri-ignore-leaks",
-        "crossbeam-epoch breaks Stacked Borrows under rayon,"
-        " https://github.com/crossbeam-rs/crossbeam/issues/545 (#2471)",
-    ),
-}
+# Which link-free crates the leg runs (docs/testing.md, "Sanitizers"):
+# Miri is there for the tree's own `unsafe`, so it runs a crate whose
+# source may hold some, one with a crate root (a library's or a binary's,
+# by cargo's metadata) that does not forbid `unsafe_code`. Every other
+# crate forbids it at each root (docs/programming_model.md, "Capabilities
+# are enforced by lints"; doc_check/tests/unsafe_code.rs and rustc hold
+# that), so its cases hold no `unsafe` of the tree's and all Miri could
+# find there is in a dependency, for an hour of scanning the tree's
+# sources interpreted (#3922). Each such crate is left out whole, every
+# case of it listed with MIRI_FORBIDS_WHY.
+MIRI_FORBID = re.compile(r"^#!\[forbid\([^)\]]*\bunsafe_code\b[^)\]]*\)\]", re.M)
+MIRI_FORBIDS_WHY = "not in the Miri subset: every root of its crate forbids unsafe_code"
 # The crates that link whose host-only cases the leg runs where they are,
 # each as the test selections that reach them (#2448): Miri never links and
 # stops only at a foreign call, so they are built with FB_RUST_DOC_ONLY=1,
@@ -4187,6 +4171,32 @@ MIRI_LINKED_WHY = (
     "not in the Miri subset: the crate links, and Miri runs its"
     " budget's host-only cases alone"
 )
+
+
+def crate_roots() -> dict[str, list[Path]]:
+    """Each workspace member's crate roots: the source file of each of its
+    library, binary and proc-macro targets, by cargo's metadata."""
+    meta = json.loads(cargo_query("metadata", "--format-version", "1", "--no-deps"))
+    ids = set(meta["workspace_members"])
+    kinds = {"lib", "rlib", "bin", "proc-macro"}
+    return {
+        p["name"]: [Path(t["src_path"]) for t in p["targets"] if kinds & set(t["kind"])]
+        for p in meta["packages"]
+        if p["id"] in ids
+    }
+
+
+def forbids_unsafe(roots: list[Path]) -> bool:
+    """Whether every crate root in `roots` forbids `unsafe_code` by an
+    inner attribute on a line of its own; False for no root at all."""
+    return bool(roots) and all(MIRI_FORBID.search(r.read_text()) for r in roots)
+
+
+def miri_crates(crates: list[str], roots: dict[str, list[Path]]) -> list[str]:
+    """The crates of `crates` the Miri leg runs: each whose roots do not
+    all forbid `unsafe_code` (MIRI_FORBID). A crate with no known root is
+    run, so a crate the metadata misses is never dropped unread."""
+    return [c for c in crates if c not in roots or not forbids_unsafe(roots[c])]
 
 
 class MiriLeg(NamedTuple):
@@ -4272,14 +4282,14 @@ def miri_planted_verdict(rc: int, lines: list[str]) -> str | None:
 
 
 def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
-    """The Miri leg: every link-free crate's test binaries -- the
-    libraries', binaries' and tests/ targets', not the doc-tests -- under
+    """The Miri leg: the test binaries of every link-free crate miri_crates
+    keeps -- the libraries', binaries' and tests/ targets', not the
+    doc-tests -- under
     `cargo miri test` on the pinned nightly toolchain, in MIRI_TARGET, with
     no card, the slow cases returning at once (FREE_BREAKFAST_FAST_TESTS)
     and each property test at MIRI_PROPTEST_CASES. First the self-check:
     the planted case (MIRI_PLANTED_TEST) must fail with undefined behaviour
-    reported, or the leg is refused. Each crate MIRI_OWN_FLAGS names runs
-    on its own, its flags added to MIRI_FLAGS. Then the host-only cases of
+    reported, or the leg is refused. Then the host-only cases of
     the crates that link MIRI_LINKED names, built with FB_RUST_DOC_ONLY=1.
     Every case Miri did not run is listed with its reason."""
     fail = MiriLeg(1, [0, 0, 0], [], [])
@@ -4289,18 +4299,16 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
         return fail._replace(rc=2)
     try:
         every = link_free_crates()
-    except (CargoError, ValueError, KeyError) as e:
+        crates = miri_crates(every, crate_roots())
+    except (CargoError, ValueError, KeyError, OSError) as e:
         say(f"{tag}: miri: cannot list the link-free crates: {e}", err=True)
         return fail
-    crates = [c for c in every if c not in MIRI_LEFT_OUT]
-    left_out = [c for c in every if c in MIRI_LEFT_OUT]
+    left_out = [c for c in every if c not in crates]
     say(f"{tag}: miri over {len(crates)} crate(s): {' '.join(crates)}", log=log)
     say(f"{tag}: miri on {nightly}, MIRIFLAGS={MIRI_FLAGS}", log=log)
     env = miri_env()
     jflag = ["-j", jobs] if jobs else []
     selected = [a for c in crates for a in ("-p", c)]
-    shared = [a for c in crates if c not in MIRI_OWN_FLAGS for a in ("-p", c)]
-    own = [c for c in crates if c in MIRI_OWN_FLAGS]
     targets = ["--lib", "--bins", "--tests"]
     planted = miri_cmd(
         nightly,
@@ -4315,19 +4323,8 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     say(f"{tag}:   self-check: the planted read failed the run, as it must")
     start = time.monotonic()
     # No `-p` at all would be the whole workspace, so no crates, no run.
-    cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *shared, *targets)
-    rc, lines = run_captured(cmd, env, log) if shared else (0, [])
-    # The crates with flags of their own, each its own run.
-    for crate in own:
-        flags, why = MIRI_OWN_FLAGS[crate]
-        say(f"{tag}:   {crate} with {flags}: {why}", log=log)
-        orc, more = run_captured(
-            miri_cmd(nightly, *jflag, "--no-fail-fast", "-p", crate, *targets),
-            dict(env, MIRIFLAGS=f"{MIRI_FLAGS} {flags}"),
-            log,
-        )
-        rc = rc or orc
-        lines += more
+    cmd = miri_cmd(nightly, *jflag, "--no-fail-fast", *selected, *targets)
+    rc, lines = run_captured(cmd, env, log) if selected else (0, [])
     # The crates that link, linking nothing: Miri stops only at a call.
     linked_env = dict(env, FB_RUST_DOC_ONLY="1")
     for crate, selections in MIRI_LINKED.items():
@@ -4348,7 +4345,7 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     # target filter: `--lib` refuses a crate that has only binaries.
     listings = [
         ([*selected, "--doc"], "doc-test: not interpreted by the Miri leg"),
-        *((["-p", c], MIRI_LEFT_OUT[c]) for c in left_out),
+        *((["-p", c], MIRI_FORBIDS_WHY) for c in left_out),
     ]
     for sel, why in listings:
         lrc, listed = cargo_listing(sel, [], cargo_env(), log)
@@ -4499,15 +4496,16 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
 # Each weekly leg's deadline (#3912): the seconds its commands may run,
 # summed over the leg, its builds included; a wait on the card lock is no
 # command and is not counted. About three times each leg's measured time
-# ("The weekly run": memcheck 29 min, ASan 5, the properties 2, Miri 13,
-# the mutant round 3 h 20), room for a cold build; together 14 h, inside
+# ("The weekly run": memcheck 29 min, ASan 5, the properties 2, Miri 8 over
+# the crates that hold unsafe (#3922), the mutant round 3 h 20), room for a
+# cold build; together 13 h, inside
 # the service's 16 h TimeoutStartSec, so a hung leg is named before the
 # backstop kills the week unread.
 WEEKLY_DEADLINES: dict[str, float] = {
     "memcheck": 3 * 3600.0,
     "asan": 1.5 * 3600.0,
     "properties": 3600.0,
-    "miri": 1.5 * 3600.0,
+    "miri": 1800.0,
     "mutants": 7 * 3600.0,
 }
 
@@ -4664,7 +4662,6 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     order. Nothing is fetched or run."""
     preset = args.preset or "default"
     skips = ", ".join([*MEMCHECK_LEFT_OUT, *MEMCHECK_SKIPS]) or "nothing else"
-    miri_skips = ", ".join(MIRI_LEFT_OUT) or "no crate"
     asan_skips = ", ".join([*ASAN_LEFT_OUT, *ASAN_SKIPS]) or "nothing else"
     return [
         f"{args.rev} checked out clean in {cfg['WEEKLY_WORKTREE']}, then its"
@@ -4693,14 +4690,15 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f"4. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
         f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
         f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
-        f" {MIRI_PLANTED_TEST}, which must fail), then every link-free"
-        " crate's test binaries, then with FB_RUST_DOC_ONLY=1 "
+        f" {MIRI_PLANTED_TEST}, which must fail), then the test binaries of"
+        " every link-free crate with a root that does not forbid unsafe_code,"
+        " then with FB_RUST_DOC_ONLY=1 "
         + "; ".join(
             f"{crate} " + ", ".join(" ".join(sel) for sel in sels)
             for crate, sels in MIRI_LINKED.items()
         ),
-        f"   left out: doc-tests, cfg_attr(miri, ignore) cases, {miri_skips};"
-        " each listed",
+        "   left out: doc-tests, cfg_attr(miri, ignore) cases, each link-free"
+        " crate whose every root forbids unsafe_code; each listed",
         "5. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"

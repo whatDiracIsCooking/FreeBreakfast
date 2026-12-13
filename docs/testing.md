@@ -2916,9 +2916,27 @@ neither on a schedule. Here they are weekly ("What runs when", above):
   cross FFI, so every wwr call is out of its reach, and that is the right
   division: Miri for the budget's and the device wrappers' host-side unsafe code, ASan for the C++ side,
   compute-sanitizer for the device. Miri runs over the link-free crates
-  and the budget's host-only cases (the weekly's Miri leg, below), so it
-  reaches the budget's unsafe code and not yet the device wrappers'; "The
-  weekly run", below, says what it does not reach.
+  whose source may hold `unsafe` and the budget's host-only cases (the
+  weekly's Miri leg, below), so it reaches the budget's unsafe code and
+  not yet the device wrappers'; "The weekly run", below, says what it does
+  not reach.
+- **Miri runs a crate only where the tree's `unsafe` may be** (#3922): a
+  link-free crate is in its leg when one of its crate roots, the source
+  file of a library or binary target by `cargo metadata`, does not forbid
+  `unsafe_code`. Every crate off the list in
+  [`programming_model.md`](programming_model.md) ("Capabilities are
+  enforced by lints") forbids it at each root, which rustc and
+  `doc_check/tests/unsafe_code.rs` hold, so its cases hold none of the
+  tree's `unsafe`, and all Miri could find there is in a dependency's,
+  which is the dependency's maintainers' to check. Such a crate's cases
+  mostly read the tree or compute, which the interpreter makes an hour
+  long (`fb-doc-check`'s scan of every helper outlasted the whole leg's
+  deadline), so it is left out whole and each of its cases is listed with
+  why. The rule is read from the workspace, never kept as a list: a crate
+  that gains a listed module drops its root's forbid and joins the leg,
+  and one that loses its last `unsafe` leaves it. A `tests/` target is
+  no root, and one holding `unsafe` of its own in a crate left out would
+  not be interpreted; none does.
 
 ### The weekly run
 
@@ -3007,14 +3025,13 @@ the card lock is the gates', so the two runs take the card in turn.
    +$FB_RUST_NIGHTLY miri test` (the toolchain the image names, else
    `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`) over the libraries',
    binaries' and `tests/` targets' test binaries of every link-free crate
-   but those `MIRI_LEFT_OUT` names, in `target/miri`, with
+   with a root that does not forbid `unsafe_code` ("Sanitizers", above;
+   `fb-core` today), in `target/miri`, with
    `MIRIFLAGS=-Zmiri-disable-isolation -Zmiri-deterministic-floats`
    (the cases write files and read the clock and the environment; Miri's
    default noise on transcendental functions fails a case that pins a
    result exactly, which is no undefined behaviour), `PROPTEST_CASES=16`
-   and `FREE_BREAKFAST_FAST_TESTS`; each crate `MIRI_OWN_FLAGS` names runs
-   on its own with its flags added, `fb-integrals-host` under Tree Borrows
-   (below). First its self-check: `fb-core`'s
+   and `FREE_BREAKFAST_FAST_TESTS`. First its self-check: `fb-core`'s
    `tests/planted_ub.rs` reads a byte of a vector's capacity that was never
    written, built only by the `planted-ub` feature, which no gate passes;
    the leg is refused unless Miri reports it as undefined behaviour and
@@ -3052,9 +3069,9 @@ the card lock is the gates', so the two runs take the card in turn.
    still running, is a failing case in its body.
 
 **Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h,
-ASan 1.5 h, the properties 1 h, Miri 1.5 h and the mutant round 7 h,
+ASan 1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h,
 about three times each leg's measured time (below) with room for a cold
-build, 14 h together, inside the service's 16-hour `TimeoutStartSec`, so
+build, 13 h together, inside the service's 16-hour `TimeoutStartSec`, so
 a hung leg is named before that backstop kills the week unread. A
 deadline is the leg's commands' own seconds, its builds, self-checks,
 runs and listings summed; a wait on the card lock is no command and is
@@ -3067,7 +3084,7 @@ take one test thread, and Miri reports one CPU, so libtest names a case
 before it runs it), else the binary alone (the properties' threads),
 else, in a build, between binaries or in the mutant round, the command
 and its last line:
-`weekly: miri: past its deadline of 5400 s, killed; still running <binary>: <case>`.
+`weekly: miri: past its deadline of 1800 s, killed; still running <binary>: <case>`.
 No later command of the leg starts, the leg fails with status 124
 whatever it made of the kill, the summary line carries
 `deadline=<leg>,…`, and the issue names what was running. The next leg
@@ -3135,7 +3152,7 @@ cost seconds: they touch no device ([`documentation.md`](documentation.md),
 "Code: rustdoc"), so memcheck sees no CUDA call
 in them, and the run is the proof that a doc-test which ever does is
 wrapped. The week is then about four hours, the 29 minutes beside the
-ASan leg's five, the property leg's two, the Miri leg's 13 (#2449) and the
+ASan leg's five, the property leg's two, the Miri leg's eight (#3922) and the
 mutant round's three hours and twenty: inside the service's 16-hour
 `TimeoutStartSec` and done long before the next night's 02:30 timer,
 with the card held for some 35 minutes of it.
@@ -3150,66 +3167,29 @@ in two runs), after its two self-checks; `fb-core-gpu`'s 98 cases took
 `ASAN_SKIPS` are empty, and the leg leaves out only the doc-tests and the
 `tier5_` cases.
 
-**What Miri reaches.** Timed on this box (2026-12-03, one crate a
-process, with the leg's flags): `fb-core` runs whole in 10 s, `fb-basis`
-in 100 s and `fb-kernel-abi` in 9 s, so the three are the leg, 116 s
-with its build and self-check (87 cases run, 16 ignored under Miri). Since
-then `fb-core`'s property files run under it whole (#2451): `fb-core` took
-215 s, 204 s of it `pack_properties`' five cases at `PROPTEST_CASES=16`
-(about 40 to 65 s each drawing property), so the leg is about five
-minutes, inside the week, and no property is ignored under Miri. The
-other link-free crates were timed case by case (#2449, this box,
-2026-12-03, each case its own `cargo miri test --exact` under the leg's
-flags, capped at 60 s, every case past the cap timed again at 120 s with
-seven in flight): a case over 60 s interpreted is
-`#[cfg_attr(miri, ignore = "miri: over 60 s interpreted …")]` with what
-it does, and one that runs `cargo` or a script as a child is ignored with
-why, so `fb-io`, `fb-stamps`, `fb-doc-check` and `fb-device-check` joined
-the leg. Ignored
-under Miri: `fb-io`'s 14 cases that read every compiled-in basis set (63 s
-to past 120 s each), `fb-stamps`' 8 atomic SCFs and acCD contractions
-(past 120 s), `fb-doc-check`'s 41 scans of the tree's sources (60 s to
-past 120 s) and 8 cases that run `cargo` (its graph, `cargo metadata` or
-`cargo tree`), `fb-device-check`'s two scans (`no_header_the_bindings_read_names_a_launch_shape`
-72 s, `launch_wrappers_only_enqueue` past 120 s) and three cases that
-run `devtools/rust-bindings.py`, and `fb-kernel-abi`'s `cargo tree` case
-(`tests/test_support.rs`, #2443, which stopped the leg until marked); the
-rest of each, 46, 21, 98 and 3 cases, run. The whole leg, its
-self-check, seven crates' test binaries and the listing of what it did
-not run, then took 764 s, 13 minutes, single process with nothing beside
-it (260 cases run, 89 ignored under Miri, no finding), so the week is about four hours
-and eight minutes. One crate stays out by name (`MIRI_LEFT_OUT`), each
-case listed by every run: `fb-tools-stamps`, whose 11 cases each run one of its binaries as a child,
-which Miri cannot spawn (`posix_spawnattr_init` is a foreign call), so
-none would run. It forbids `unsafe_code`, so all Miri could find there
-is undefined behaviour in a dependency's `unsafe`.
-
-**`fb-integrals-host` runs under Tree Borrows** (#2471), the one entry of
-`MIRI_OWN_FLAGS`, in a run of its own with `-Zmiri-tree-borrows
--Zmiri-ignore-leaks` added. Every case of it that reaches rayon stops
-under Stacked Borrows in crossbeam-epoch 0.9.21, the latest release
-(2026-12-03): `<Local as IsElement<Local>>::element_of` casts a
-reference to `Local`'s first field, whose tag covers those 8 bytes, to a
-pointer to the whole `Local` and reborrows it. Its maintainers hold the
-crate compatible with Tree Borrows and not with Stacked Borrows
-([crossbeam-rs/crossbeam#545](https://github.com/crossbeam-rs/crossbeam/issues/545),
-[#993](https://github.com/crossbeam-rs/crossbeam/issues/993)), and no
-release fixes it, so the crate's cases run under the model it is written
-to: Tree Borrows still reports a use after free, an out-of-bounds or an
-uninitialised read, and an aliasing violation of its own rules. Leaks are
-ignored there alone: rayon's global pool outlives `main`, which Miri
-otherwise stops at exit. The crate forbids `unsafe_code`, so what Miri
-can find there is in a dependency. Its cases were timed one a process
-under those flags (2026-12-03, 120 s cap, eight in flight): the five
-closed-form and `l_max` cases take about 2 s each, and `cc-pVTZ`'s
-potential Hessian returns at once under `FREE_BREAKFAST_FAST_TESTS`; the
-other 43, its Gaussian integrals over every pair of momenta through i
-and over whole molecules, its gradients, Hessians and thread-count
-cases, and the Boys function against quadrature, are each past 60 s
-(past 120 s for the nine library cases; the 34 `tests/` cases timed out
-at 60 s in #2449 before reaching rayon) and ignored under Miri. Its run
-in the leg, by `weekly_miri` narrowed to it, took 17 s (6 cases run, 43
-ignored, 15 doc-tests listed, no finding). Within the leg, the cases that re-run their own
+**What Miri reaches.** The leg runs `fb-core`, the one link-free crate
+with a root that does not forbid `unsafe_code` ("Sanitizers", above), and
+`fb-core-gpu`'s budget's host-only cases. Until #3922 it ran every
+link-free crate but `fb-tools-stamps`, each case over 60 s interpreted
+ignored under Miri by hand (#2449, 764 s on 2026-12-03); the first timer
+week (2026-12-13) showed why a hand-kept ignore cannot hold it: a scan of
+the tree's sources added to `fb-doc-check` without the mark,
+`copied_helpers`' `a_helper_is_written_once`, ran from 15:34 until the
+leg's deadline killed it 81 minutes later, and the crates after it never
+ran. Those crates forbid `unsafe_code` at every root, so their cases hold
+none of the tree's `unsafe`: `fb-basis`, `fb-device-check`,
+`fb-doc-check`, `fb-integrals-host` (and with it the Tree Borrows run
+that rayon's crossbeam-epoch needed, #2471), `fb-io`, `fb-kernel-abi`,
+`fb-stamps` and `fb-tools-stamps` are left out whole, every case of them
+listed. Timed in the container (2026-12-13, beside the weekly's mutant
+round, `-j 6`), the leg's commands one by one: the self-check 11 s;
+`fb-core`'s test binaries 279 s, 264 s of it `pack_properties`' six cases
+at `PROPTEST_CASES=16`, every other binary under 5 s; the budget's unit
+cases 48 s (30 run, 5 ignored) and `budget_properties` 84 s; 422 s in
+all. The whole leg by `weekly_miri`, its listings included, then took
+453 s (63 cases run, 12 ignored under Miri or for want of a card, 691 not
+run and listed, no finding), so its deadline is 30 minutes, four times
+that. Within the leg, the cases that re-run their own
 binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
 `fb_core::log`'s `gettid`, through the cases that install the logger
 (#2447), and not the rest:
