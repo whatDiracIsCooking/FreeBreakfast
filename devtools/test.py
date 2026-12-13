@@ -142,9 +142,10 @@ slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   host's latest nightly record on `metrics`: every gate-set cargo case (one
   the "Slow cases" list does not name as nightly-only) timed over the bar,
   1.5 s, that the list does not name as its family's representative, and
-  every test binary whose gate-set cases sum over its budget, 150 s, with
-  its slowest cases. Exit 1 when it names any, 2 when no record carries
-  case times.
+  every test binary whose gate-set cases sum over its budget, 150 s, or
+  200 s for a method crate's (fb-scf, fb-mp2, fb-cc, fb-mcscf, fb-ci),
+  with its sum, its budget and its slowest cases. Exit 1 when it names
+  any, 2 when no record carries case times.
 
 link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   the workspace members that build without any native library (found from
@@ -3223,16 +3224,15 @@ def slow_lines(record: dict, bar: float) -> list[str]:
 def budget_lines(record: dict) -> tuple[int, list[str]]:
     """The binary budget's check over `record` (metrics.over_budget, against
     this checkout's docs/testing.md and the functions it defines): how many
-    binaries' gate-set cases sum over BINARY_BUDGET, and the lines naming
-    each with its sum, then its slowest cases."""
+    binaries' gate-set cases sum over their own budget (binary_budget), and
+    the lines naming each with its sum and its budget, then its slowest
+    cases."""
     metrics = load_metrics()
     text = (REPO_ROOT / "docs" / "testing.md").read_text()
-    over = metrics.over_budget(
-        record, text, metrics.BINARY_BUDGET, defined=tree_functions()
-    )
+    over = metrics.over_budget(record, text, defined=tree_functions())
     lines = []
     for b in over:
-        lines.append(f"{b['seconds']:8.2f}s  {b['binary']}")
+        lines.append(f"{b['seconds']:8.2f}s over {b['budget']:g} s  {b['binary']}")
         lines += [f"  {c['seconds']:8.2f}s  {c['name']}" for c in b["cases"]]
     return len(over), lines
 
@@ -3240,9 +3240,11 @@ def budget_lines(record: dict) -> tuple[int, list[str]]:
 def budget_report(record: dict, tag: str, log: Path | None = None) -> int:
     """The binary budget's check, printed; how many binaries it names."""
     count, lines = budget_lines(record)
+    metrics = load_metrics()
     say(
         f"{tag}: binary budget: {count} test binary(ies) whose gate-set cases"
-        f" sum over {load_metrics().BINARY_BUDGET:g} s",
+        f" sum over their budget ({metrics.BINARY_BUDGET:g} s,"
+        f" {metrics.METHOD_BINARY_BUDGET:g} s a method crate's)",
         log=log,
     )
     for line in lines:

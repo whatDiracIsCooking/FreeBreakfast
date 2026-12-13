@@ -234,17 +234,17 @@ def test_slow_cases_passes_over_a_case_the_tree_no_longer_defines(
     assert "0 gate-set case(s) over 1.5 s" in capsys.readouterr().out
 
 
-def _heavy(count: int, seconds: float) -> list[dict]:
-    """`count` gate-set cases of `seconds` each in one binary, each a
-    function this checkout defines (the check passes over one it does not)
-    and the "Slow cases" list does not name."""
+def _heavy(count: int, seconds: float, package: str = "fb-steps") -> list[dict]:
+    """`count` gate-set cases of `seconds` each in one binary of `package`,
+    each a function this checkout defines (the check passes over one it
+    does not) and the "Slow cases" list does not name."""
     doc = (gates.REPO_ROOT / "docs" / "testing.md").read_text()
     slow = gates.load_metrics().slow_case_list(doc)[0]
     defined = sorted(gates.tree_functions() - slow)[:count]
     return [
         {
-            "name": f"fb-steps tests/device/main.rs::{fn}",
-            "binary": "cargo fb-steps tests/device/main.rs",
+            "name": f"{package} tests/device/main.rs::{fn}",
+            "binary": f"cargo {package} tests/device/main.rs",
             "status": "pass",
             "seconds": seconds,
         }
@@ -260,13 +260,29 @@ def test_slow_cases_names_a_binary_over_its_budget(
     assert _slow_cases(tmp_path, _record(cases=_heavy(110, 1.4))) == 1
     out = capsys.readouterr().out
     assert "0 gate-set case(s) over 1.5 s" in out
-    assert "1 test binary(ies) whose gate-set cases sum over 150 s" in out
-    assert "  154.00s  cargo fb-steps tests/device/main.rs" in out
+    assert "1 test binary(ies) whose gate-set cases sum over their budget" in out
+    assert "  154.00s over 150 s  cargo fb-steps tests/device/main.rs" in out
     assert out.count("     1.40s  fb-steps tests/device/main.rs::") == 5
     assert _slow_cases(tmp_path, _record(cases=_heavy(100, 1.4))) == 0
     out = capsys.readouterr().out
-    assert "0 test binary(ies) whose gate-set cases sum over 150 s" in out
+    assert "0 test binary(ies) whose gate-set cases sum over their budget" in out
+    assert "(150 s, 200 s a method crate's)" in out
     assert "cargo fb-steps tests/device/main.rs" not in out
+
+
+def test_slow_cases_holds_a_method_crates_binary_to_its_own_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """fb-mcscf's binary at 180 s is within its 200 s and at 210 s is named
+    with it; fb-steps' at 160 s is over its 150 s (#3911)."""
+    assert _slow_cases(tmp_path, _record(cases=_heavy(120, 1.5, "fb-mcscf"))) == 0
+    assert "cargo fb-mcscf" not in capsys.readouterr().out
+    assert _slow_cases(tmp_path, _record(cases=_heavy(140, 1.5, "fb-mcscf"))) == 1
+    out = capsys.readouterr().out
+    assert "  210.00s over 200 s  cargo fb-mcscf tests/device/main.rs" in out
+    assert _slow_cases(tmp_path, _record(cases=_heavy(128, 1.25, "fb-steps"))) == 1
+    out = capsys.readouterr().out
+    assert "  160.00s over 150 s  cargo fb-steps tests/device/main.rs" in out
 
 
 def test_slow_report_counts_the_cases_it_names(
@@ -281,4 +297,6 @@ def test_slow_report_counts_the_cases_it_names(
     assert "2.50s  fb-steps tests/scf_device.rs::a_new_slow_case" in log.read_text()
     assert gates.slow_report(_record(cases=[]), "nightly", log) == 0
     assert gates.slow_report(_record(cases=_heavy(110, 1.4)), "nightly", log) == 1
-    assert "154.00s  cargo fb-steps tests/device/main.rs" in log.read_text()
+    assert "154.00s over 150 s  cargo fb-steps tests/device/main.rs" in (
+        log.read_text()
+    )
