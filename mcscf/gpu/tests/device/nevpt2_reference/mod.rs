@@ -53,7 +53,7 @@ use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
 use fb_mcscf::nevpt2::state::{self, QdResults, Results};
 use fb_mcscf::{casci, solve};
 
-use crate::common::Tables;
+use crate::common::{Tables, fd};
 
 pub mod gradient;
 
@@ -64,6 +64,27 @@ const RING: usize = 2;
 const CONV_TOL: f64 = 1e-12;
 const CONV_TOL_GRAD: f64 = 1e-9;
 const MAX_CYCLE: usize = 200;
+
+/// The CASSCFs' committed starts (#3904), under `tests/data/`: each
+/// reference's `<stem>_c.npy`, the solve's C before the canonicalization
+/// (`n_ao × n_ao`), and `<stem>_ci.npy`, its roots (`dim × roots`), the
+/// stem [`Ask::point`]'s. A case's CASSCF starts from them and is solved
+/// again to [`CONV_TOL`] and [`CONV_TOL_GRAD`], so a stale point shows in
+/// its iterations or fails the solve. Each is written by the case that
+/// reads it, run under `common::fd`'s guard: solved from the system's
+/// start to [`POINT_TOL_GRAD`] ([`POINTS_COMMAND`]).
+const POINTS: &str = "nevpt2_points";
+
+/// The committed points' gradient tolerance: a hundred times under
+/// [`CONV_TOL_GRAD`], so a case's solve from one stops at once.
+const POINT_TOL_GRAD: f64 = 1e-11;
+
+/// The command that writes every point: the harness's cases, slow ones
+/// included, under `common::fd`'s guard.
+const POINTS_COMMAND: &str = "FB_WRITE_FD_REFERENCES=1 FREE_BREAKFAST_FAST_TESTS=0 cargo test \
+     --locked -p fb-mcscf --test device -- --include-ignored nevpt2_device:: \
+     nevpt2_qd_device:: nevpt2_coupling_device:: nevpt2_gradient_device:: \
+     nevpt2_open_shell_device:: --test-threads=1";
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -83,6 +104,14 @@ pub fn npy(dir: &str, name: &str) -> Vec<f64> {
 /// A molecule, its sets, and the start C, `n × n` column-major in the
 /// space's order: core, active, the rest.
 pub struct System {
+    /// Where it came from, `start_<case>` or `scf_<row>`: the first part
+    /// of its committed points' names ([`Ask::point`]).
+    name: String,
+    /// The orbitals [`System::active`] named, empty when it named none.
+    active: Vec<usize>,
+    /// Whether a CASSCF over it starts from the start C, set by
+    /// [`System::full_solve`], in place of its committed point.
+    full_solve: bool,
     molecule: Molecule,
     basis: String,
     c: Vec<f64>,
@@ -107,6 +136,9 @@ impl System {
             .expect("the start")
             .data;
         System {
+            name: format!("start_{name}"),
+            active: Vec::new(),
+            full_solve: false,
             molecule: Molecule::new(atoms, 0, 1),
             basis,
             c,
@@ -139,6 +171,9 @@ impl System {
         let (na, nb) = (int("n_alpha") as usize, int("n_beta") as usize);
         let n_core = (na + nb - nelecas) / 2;
         System {
+            name: format!("scf_{row}"),
+            active: Vec::new(),
+            full_solve: false,
             molecule,
             basis: r["basis"].as_str().expect("a basis").to_owned(),
             c,
@@ -163,6 +198,16 @@ impl System {
         self.c = order
             .flat_map(|j| self.c[n * j..n * (j + 1)].to_vec())
             .collect();
+        self.active = active.to_vec();
+        self
+    }
+
+    /// The system with a CASSCF over it solved from its start C and the
+    /// CI solver's own guesses, in place of its committed point: the full
+    /// solve.
+    #[must_use]
+    pub fn full_solve(mut self) -> System {
+        self.full_solve = true;
         self
     }
 }
@@ -246,6 +291,39 @@ impl Ask {
             Reference::Casci => 1,
             Reference::Casscf { roots, .. } => *roots,
         }
+    }
+
+    /// The stem of a [`Reference::Casscf`]'s committed point under
+    /// [`POINTS`] (#3904): the system's name, its core, active orbitals
+    /// and electrons of each spin, the orbitals [`System::active`] named,
+    /// and the weights to four places, or the roots and β.
+    fn point(&self) -> String {
+        let y = &self.system;
+        let short = |x: f64| {
+            let x = format!("{x:.4}");
+            x.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        let joined = |xs: Vec<String>| xs.join("-");
+        let mut stem = format!(
+            "{}_core{}_cas{}_{}a{}b",
+            y.name, y.n_core, y.n_act, y.electrons.0, y.electrons.1
+        );
+        if !y.active.is_empty() {
+            let active = y.active.iter().map(usize::to_string).collect();
+            stem += &format!("_orbitals{}", joined(active));
+        }
+        match &self.reference {
+            Reference::Casscf {
+                roots,
+                beta: Some(beta),
+                ..
+            } => stem += &format!("_roots{roots}_beta{}", short(*beta)),
+            Reference::Casscf { weights, .. } => {
+                stem += &format!("_w{}", joined(weights.iter().map(|&w| short(w)).collect()));
+            }
+            Reference::Casci => unreachable!("a CASCI solves no orbitals"),
+        }
+        stem
     }
 }
 
@@ -409,6 +487,8 @@ struct Out {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     vectors: DeviceBuf<f64>,
+    /// A CASSCF's CI guess, its committed point's roots.
+    guess: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
     tables: Option<Tables>,
@@ -507,7 +587,8 @@ impl Step<Run> for Nevpt2S {
             c: budget.device(0, n * n),
             h: budget.device(0, n * n),
             vectors: budget.device(0, dim * roots),
-            staging: Some(budget.pinned(0, n * n)),
+            guess: budget.device(0, dim * roots),
+            staging: Some(budget.pinned(0, (n * n).max(dim * roots))),
             strings: Some(budget.pinned(0, strings)),
             tables: Some(tables),
             body: Some(body),
@@ -534,7 +615,12 @@ impl Step<Run> for Nevpt2S {
 
         let (energies, weights) = match out.body.take().expect("laid out once") {
             Body::Casscf(spans) => {
-                let at = (&mut out.c, &mut out.vectors);
+                let at = (
+                    &mut out.c,
+                    &mut out.vectors,
+                    &mut out.guess,
+                    &mut out.staging,
+                );
                 casscf(
                     s,
                     manager,
@@ -667,9 +753,13 @@ fn start(
 }
 
 /// [`Reference::Casscf`] as the `[casscf]` step runs it: `fb_mcscf::solve`
-/// from the start in `c` at the reference's weights (or β), its roots into
-/// `vectors`, then its canonicalization of `c`; the roots' energies and
-/// the weights.
+/// at the reference's weights (or β) from its committed point ([`POINTS`]:
+/// C into `c`, the roots into `guess` as the CI's guess), or, under
+/// `common::fd`'s guard or [`System::full_solve`], from the start already
+/// in `c`, its roots into `vectors`, then its canonicalization of `c`; the
+/// roots' energies and the weights. Under the guard it solves to
+/// [`POINT_TOL_GRAD`] and writes the point. `staging` holds `n_ao²` and the
+/// roots.
 fn casscf<'a, 'l: 'a>(
     s: &Shared,
     manager: &EriManager,
@@ -677,14 +767,41 @@ fn casscf<'a, 'l: 'a>(
     (spans, lease): (solve::Spans, &'a Lease<'l>),
     t: &mut crate::common::Carved<'a>,
     h: fb_core_gpu::device::Part<'_, f64>,
-    (c, vectors): (&mut DeviceBuf<f64>, &mut DeviceBuf<f64>),
+    (c, vectors, guess, staging): Buffers<'_>,
 ) -> Result<(Vec<f64>, Vec<f64>)> {
     let Reference::Casscf { weights, beta, .. } = &s.ask.reference else {
         unreachable!("a CASSCF's tenants for a CASSCF")
     };
+    let (n, roots_len) = (s.dims.n_ao, s.dim() * s.roots);
+    let writing = fd::writing();
+    let stem = s.ask.point();
+    let path = |suffix: &str| data().join(POINTS).join(format!("{stem}_{suffix}.npy"));
+    let committed = !(writing || s.ask.system.full_solve);
+    if committed {
+        let mut end = staging.take().expect("the staging is home");
+        for (suffix, len, device) in [("c", n * n, &mut *c), ("ci", roots_len, &mut *guess)] {
+            let host = fb_io::npy::read_npy(&path(suffix)).unwrap_or_else(|e| {
+                panic!("{stem}: {e}; write the harness's points with `{POINTS_COMMAND}`")
+            });
+            assert_eq!(
+                host.data.len(),
+                len,
+                "{stem}_{suffix}.npy holds the point's extent"
+            );
+            end[..len].copy_from_slice(&host.data);
+            end = (held.gpu(0).stream())
+                .upload(&mut part_mut(device, 0, len), end)?
+                .sync()?;
+        }
+        *staging = Some(end);
+    }
     let options = solve::Options {
         conv_tol: CONV_TOL,
-        conv_tol_grad: CONV_TOL_GRAD,
+        conv_tol_grad: if writing {
+            POINT_TOL_GRAD
+        } else {
+            CONV_TOL_GRAD
+        },
         max_cycle: MAX_CYCLE,
         dynamic_weights: beta.map(DynamicWeights::new).transpose()?,
     };
@@ -698,14 +815,42 @@ fn casscf<'a, 'l: 'a>(
         (&mut t.sigma, &mut t.response),
         (&t.sets.0, &t.sets.1),
         (weights, &options),
-        None,
+        committed.then(|| part(guess, 0, roots_len)),
         (c, vectors),
     )?;
-    println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
-    let mut orbital_energies = vec![0.0; s.dims.n_ao];
+    println!(
+        "the CASSCF solve: {:.2} s, {stem} from {}, |g| {:.1e} in {} macro iterations",
+        started.elapsed().as_secs_f64(),
+        if committed { "its point" } else { "the start" },
+        solution.gradient_norm,
+        solution.iterations.len()
+    );
+    if writing {
+        std::fs::create_dir_all(data().join(POINTS)).expect("the points' directory");
+        let mut end = staging.take().expect("the staging is home");
+        for (suffix, shape, device) in [("c", [n, n], &*c), ("ci", [s.dim(), s.roots], &*vectors)] {
+            let len = shape[0] * shape[1];
+            end = (held.gpu(0).stream())
+                .download(end, &part(device, 0, len))?
+                .sync()?;
+            fb_io::npy::write_npy(&path(suffix), &shape, &end[..len]).unwrap();
+            println!("wrote {}", path(suffix).display());
+        }
+        *staging = Some(end);
+    }
+    let mut orbital_energies = vec![0.0; n];
     tenants.canonicalize(held, c, &mut orbital_energies)?;
     Ok((solution.roots.energies, solution.weights))
 }
+
+/// [`casscf`]'s buffers on gpu0: C, the roots, the CI's guess (each root's
+/// block) and the staging.
+type Buffers<'b> = (
+    &'b mut DeviceBuf<f64>,
+    &'b mut DeviceBuf<f64>,
+    &'b mut DeviceBuf<f64>,
+    &'b mut Option<PinnedBuf<f64>>,
+);
 
 /// `ask`'s plan on gpu0, budgeted and run: the reference's roots and
 /// weights and each variant's answer.
