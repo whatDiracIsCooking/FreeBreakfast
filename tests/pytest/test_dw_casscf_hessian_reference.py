@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -116,15 +115,11 @@ def test_the_generator_reproduces_the_file(tmp_path):
     """The generator rerun (tens of minutes at eight threads) against the
     committed file: the energies, weights and each H_I . d."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / "dw_casscf_hessian_reference.py"),
-            "--out",
-            str(tmp_path),
-        ],
-        check=True,
-        cwd=ROOT,
+    rerun(
+        EMIT / "dw_casscf_hessian_reference.py",
+        "--out",
+        tmp_path,
+        seconds=1800,
     )
     fresh = json.loads((tmp_path / "dw_casscf_hessian.json").read_text())
     found = {"energy": 0.0, "hessian": 0.0}

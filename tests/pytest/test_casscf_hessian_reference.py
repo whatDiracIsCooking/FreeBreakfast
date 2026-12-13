@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -223,19 +222,15 @@ def test_the_generator_reproduces_the_files(tmp_path):
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     import numpy
 
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / GENERATOR),
-            "--out",
-            str(tmp_path),
-            "--part",
-            "hessian",
-            "--part",
-            "directional",
-        ],
-        check=True,
-        cwd=ROOT,
+    rerun(
+        EMIT / GENERATOR,
+        "--out",
+        tmp_path,
+        "--part",
+        "hessian",
+        "--part",
+        "directional",
+        seconds=750,
     )
     worst = 0.0
     fresh = json.loads((tmp_path / "casscf_hessian.json").read_text())

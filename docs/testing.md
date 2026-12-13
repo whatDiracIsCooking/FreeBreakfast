@@ -1002,7 +1002,8 @@ issue and timer the nightly's pattern ("Sanitizers", below).
 2. **Run that checkout's own `test.py`**, so what runs is the code under test,
    not whatever the primary checkout has. Everything below is that run.
 3. **Run the whole pytest suite**, `slow` included, with no
-   `FREE_BREAKFAST_FAST_TESTS`.
+   `FREE_BREAKFAST_FAST_TESTS`. Its PySCF generator reruns take turns,
+   each bounded and timed ("The generator reruns", below).
 4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
    `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
    ("Slow cases", below): tiers 1 to 3, then every crate's
@@ -1056,6 +1057,71 @@ backend's compile, `pass`, `FAIL` or `skip` (its reason on the
 failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
+
+### The generator reruns
+
+A PySCF reference's test reruns its generator and holds the fresh file
+to the committed one (the casscf, NEVPT2, RASSCF and dipole references
+under `mcscf/gpu/tests/data/`). Their home is the nightly: the PySCF
+cases' home is the box's virtualenv ("Gates"), and each costs seconds to
+minutes alone. They stop the night only when they run unbounded, which
+is what held the nights from 2026-12-10 for ten hours and more (#3900):
+a generator's small matrices with every core's BLAS and OpenMP threads,
+several of them at once under pytest's eight workers. One rerun, the
+Hessian part's first case, takes 15 s at eight threads; unbounded alone
+it did not finish in 300 s, and eight unbounded at once did not finish
+in 340 s.
+
+So each runs through `tests/pytest/rerun.py`, and none moves to the
+weekly run or to a hand check:
+
+- **One at a time.** The reruns of a pytest run take turns on a lock in
+  the temporary directory, whatever the worker count.
+- **Eight threads a pool**, `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and
+  `MKL_NUM_THREADS` alike: the generators' own (each module docstring's
+  command), at which the committed files were written. A rerun at
+  another count agrees to threaded rounding only, and that is not always
+  within its bar: at four, `test_casscf_hessian_reference.py`'s arrays
+  missed their 1e-8 by 1.3e-8; at eight they met it, 9.8e-9. A
+  generator carries up to three OpenBLAS copies (numpy's, scipy's and
+  PySCF's), each its own pool, so a rerun keeps up to about fifteen
+  cores busy (1,450% CPU measured).
+- **A timeout of its own**, about three times the longer of its times
+  below; past it the child is killed and the case fails, naming the
+  command. The wait for the lock is not counted.
+
+The reruns' times, one after the other through the runner at four
+threads a pool (this box, 2026-12-13, load 4 to 17 beside other
+sessions, `-p no:xdist`), and the timeouts set from them and from each
+generator's own time alone at eight threads where it was longer (the
+CASSCF Hessian's 237 s, the gradient's two generators' 155 s, the
+dynamically weighted Hessian's 580 s, the frozen core's 135 s and the
+RASSCF guard's 338 s, that one on a box at load 30):
+
+| Test module | Generator (its part) | Seconds | Timeout |
+|---|---|---|---|
+| `test_dw_casscf_derivative_reference.py` | `dw_casscf_derivative_reference.py` | 881 | 2,700 |
+| `test_dw_casscf_hessian_reference.py` | `dw_casscf_hessian_reference.py` | 513 | 1,800 |
+| `test_casscf_dipole_derivative_reference.py` | `casscf_dipole_derivative_reference.py`, three cases | 472 | 1,500 |
+| `test_casscf_hessian_reference.py` | `casscf_stretched_reference.py`, `--part hessian --part directional` | 225 | 750 |
+| `test_casscf_gradient_reference.py` | `casscf_gradient_reference.py`, then `casscf_stretched_reference.py --part gradient` | 138 | 480 |
+| `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 123 | 400 |
+| `test_nevpt2_gradient_reference.py` | `nevpt2_gradient_reference.py`, the frozen core | 59 | 420 |
+| `test_rasscf_reference.py` | `rasscf_reference.py --check-guard` | 38 | 1,050 |
+| `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 13, 17 | 60 each |
+| `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 15, 15 | 60 each |
+| `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 9 | 60 |
+| `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 5 | 60 |
+
+Together 2,524 s at four threads a pool, 42 minutes, at 5.6 cores on
+average (233 CPU-minutes); a timeout under a minute is a minute. All but the four NEVPT2 and
+QD-NEVPT2 cases are `slow`, and all need the `tools` group, so CI skips
+every one.
+
+`tests/pytest/test_rerun.py` holds the runner to this, and fails a PySCF
+test module that starts a process of its own. A generator regenerates
+its committed file by its module docstring's command, by hand; the
+rerun is that command into a scratch directory.
 
 ### How to tell it ran
 

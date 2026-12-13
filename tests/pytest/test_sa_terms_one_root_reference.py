@@ -12,11 +12,10 @@ estimate under a tenth of the device test's 1e-7 hartree/bohr^2.
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -85,15 +84,11 @@ def test_the_generator_writes_the_committed_reference(tmp_path):
     singlets gives them) and every difference."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     out = tmp_path / "sa_terms_one_root.json"
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / "casscf_hessian_prototype.py"),
-            "--z-terms",
-            str(out),
-        ],
-        check=True,
-        cwd=ROOT,
+    rerun(
+        EMIT / "casscf_hessian_prototype.py",
+        "--z-terms",
+        out,
+        seconds=60,
     )
     fresh = json.loads(out.read_text())
     worst = 0.0

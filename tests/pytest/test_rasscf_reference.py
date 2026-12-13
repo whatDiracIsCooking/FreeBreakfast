@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = ROOT / "tools" / "emit" / "rasscf_reference.py"
@@ -183,10 +182,10 @@ def test_the_guard_refuses_the_planted_saddle():
     [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural orbitals,
     which the guard refuses naming the relaxed Hessian's least eigenvalue."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
-    run = subprocess.run(
-        [sys.executable, str(GENERATOR), "--check-guard"],
-        check=True,
-        cwd=ROOT,
+    run = rerun(
+        GENERATOR,
+        "--check-guard",
+        seconds=1050,
         capture_output=True,
         text=True,
     )

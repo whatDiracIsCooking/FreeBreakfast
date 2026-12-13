@@ -33,12 +33,11 @@ import hashlib
 import json
 import re
 import struct
-import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -403,7 +402,7 @@ def test_the_generator_reproduces_the_frozen_core_reference(tmp_path):
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("pyblock2", reason="needs the `tools` dependency group")
     out = tmp_path / "frozen_core.json"
-    subprocess.run([sys.executable, str(EMIT), "--out", str(out)], check=True, cwd=ROOT)
+    rerun(EMIT, "--out", out, seconds=420)
     new = {c["name"]: c for c in json.loads(out.read_text())["cases"]}
     for old in load(GENERATED)["cases"]:
         case = new[old["name"]]

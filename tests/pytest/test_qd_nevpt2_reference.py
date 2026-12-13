@@ -14,11 +14,10 @@ from __future__ import annotations
 import ast
 import json
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "qd_nevpt2"
@@ -214,11 +213,7 @@ def test_the_generator_reproduces_the_smallest_case(tmp_path):
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
-    subprocess.run(
-        [sys.executable, str(EMIT), "--only", SMALLEST, "--out", str(tmp_path)],
-        check=True,
-        cwd=ROOT,
-    )
+    rerun(EMIT, "--only", SMALLEST, "--out", tmp_path, seconds=60)
     worst = 0.0
     for key in ANSWERS:
         old = numpy.load(DATA / SMALLEST / f"{key}.npy")
@@ -260,11 +255,7 @@ def test_the_generator_reproduces_the_smaller_open_shell_case(tmp_path):
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
-    subprocess.run(
-        [sys.executable, str(EMIT), "--only", OPEN_SMALLER, "--out", str(tmp_path)],
-        check=True,
-        cwd=ROOT,
-    )
+    rerun(EMIT, "--only", OPEN_SMALLER, "--out", tmp_path, seconds=60)
     worst = 0.0
     for key in ANSWERS:
         old = numpy.load(DATA / OPEN_SMALLER / f"{key}.npy")
