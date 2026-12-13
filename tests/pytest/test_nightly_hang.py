@@ -3,13 +3,17 @@ nightly"; #3900): each case's own timeout, its started and finished lines
 (devtools/pytest_plugins/case_lines.py), and the phase's deadline, after
 which the night still writes its summary line, its record and its issue,
 naming the cases in flight. Each night here is nightly_run over a planted
-suite of seconds-long cases, the cargo half and the rest stood in for."""
+suite of seconds-long cases, the cargo half and the rest stood in for;
+the cargo half's own, case_runner.py's per-binary deadline, over a
+stand-in libtest binary."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -109,11 +113,17 @@ class _Metrics:
 
 
 def _night(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, suite: Path, jobs: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suite: Path | None,
+    jobs: str = "",
+    cargo=None,
 ) -> tuple[int, dict]:
-    """nightly_run with its real pytest phase over `suite` (JOBS `jobs`) and
-    the rest stood in for; its exit status, and what it wrote: the summary
-    line, the issue's body, the record and the log."""
+    """nightly_run with its real pytest phase over `suite` (JOBS `jobs`;
+    none when `suite` is None) and its cargo half `cargo`, called as
+    nightly_cargo is (a pass of nothing when None), the rest stood in for;
+    its exit status, and what it wrote: the summary line, the issue's
+    body, the record and the log."""
     kept: dict = {}
 
     def file_issue(title, passed, night, body, log, tag) -> str:
@@ -121,13 +131,18 @@ def _night(
         kept["body"] = body()
         return "issue=#2976" if not passed else ""
 
-    monkeypatch.chdir(suite)
+    if suite is None:
+        monkeypatch.setattr(gates, "python_half", lambda *a, **k: 0)
+    else:
+        monkeypatch.chdir(suite)
     monkeypatch.setattr(gates, "find_pytest", lambda cfg: PYTEST)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
     monkeypatch.setattr(gates, "load_metrics", lambda: _Metrics(kept))
     monkeypatch.setattr(gates, "_git", lambda *a: "0" * 40)
     monkeypatch.setattr(
-        gates, "nightly_cargo", lambda *a: SimpleNamespace(rc=0, cases=[], stats={})
+        gates,
+        "nightly_cargo",
+        cargo or (lambda *a: SimpleNamespace(rc=0, cases=[], stats={})),
     )
     monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=1/0/0")
     monkeypatch.setattr(
@@ -299,3 +314,111 @@ def test_the_lines_are_read_to_pytests_own_sections(tmp_path: Path) -> None:
         "t.py::test_b": ("failed", 1.0),
     }
     assert lines.unfinished == []
+
+
+# --- the cargo half: case_runner.py's per-binary deadline ---------------------
+
+# A stand-in libtest binary: `--list` lists its two cases; a run prints the
+# first's line, then, as libtest does with one test thread, the second's
+# name before it runs, and hangs on a child process (its pid written down).
+# With `--test-threads=4` it prints no name before the hang, as libtest's
+# parallel run does not.
+_LIBTEST = """
+import os, subprocess, sys, time
+from pathlib import Path
+if "--list" in sys.argv:
+    print("tests::quick: test")
+    print("tests::hangs: test")
+    print()
+    print("2 tests, 0 benchmarks")
+    sys.exit(0)
+print()
+print("running 2 tests")
+print("test tests::quick ... ok <0.001s>", flush=True)
+if "--test-threads=1" in sys.argv:
+    print("test tests::hangs ... ", end="", flush=True)
+child = subprocess.Popen(["sleep", "600"])
+Path(sys.argv[0]).with_name("child.pid").write_text(str(child.pid))
+child.wait()
+"""
+_EXE = "target/debug/deps/plant-0123456789abcdef"
+
+
+def _libtest(root: Path) -> Path:
+    exe = root / _EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text(f"#!{sys.executable}\n{_LIBTEST}")
+    exe.chmod(0o755)
+    return exe
+
+
+def _runner(exe: Path, threads: int, log: Path) -> subprocess.CompletedProcess:
+    """case_runner.py over `exe`, its deadline two seconds."""
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(_ROOT / 'devtools')!r})\n"
+        "import case_runner\n"
+        "case_runner.DEADLINE = 2.0\n"
+        "sys.exit(case_runner.main(sys.argv[1:]))\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", script, str(exe), f"--test-threads={threads}"],
+        env=dict(os.environ, FB_CASE_RUNNER_LOG=str(log)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_hung_binary_is_killed_at_its_deadline_naming_the_case(
+    tmp_path: Path, threads: int
+) -> None:
+    """The runner kills a binary past its deadline, its child with it, and
+    names the case still running: from its unfinished line with one test
+    thread, from the binary's list less the cases that ended with more. The
+    case is a libtest failure, its peak RSS still logged."""
+    exe = _libtest(tmp_path)
+    rss = tmp_path / "rss.jsonl"
+    began = time.monotonic()
+    run = _runner(exe, threads, rss)
+    assert time.monotonic() - began < 30
+    assert run.returncode == 124
+    out = run.stdout.splitlines()
+    assert "test tests::quick ... ok <0.001s>" in out
+    assert "test tests::hangs ... FAILED" in out
+    named = [m for x in out if (m := gates.CARGO_UNFINISHED.match(x))]
+    assert [(m["binary"], m["case"]) for m in named] == [("plant", "tests::hangs")]
+    assert gates.TEST_OUTCOME.match("test tests::hangs ... FAILED")
+    assert [json.loads(x)["binary"] for x in rss.read_text().splitlines()] == ["plant"]
+    child = int((exe.parent / "child.pid").read_text())
+    assert not Path(f"/proc/{child}").exists() or _zombie(child)
+
+
+def test_a_hung_cargo_case_is_named_by_the_night(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Acceptance 5 of #3900: the cargo half's hung case, its binary killed
+    at its deadline by the runner, is named on the summary line and in the
+    issue, and is a `fail` case of the record."""
+    exe = _libtest(tmp_path)
+
+    def cargo(tag, cfg, preset, jobs, log, peaks):
+        run = _runner(exe, 1, tmp_path / "rss.jsonl")
+        text = f"     Running unittests src/lib.rs ({exe})\n" + run.stdout
+        with log.open("a") as f:
+            f.write(text)
+        return SimpleNamespace(
+            rc=101, cases=gates.cargo_cases(text.splitlines()), stats={}
+        )
+
+    rc, kept = _night(monkeypatch, tmp_path, None, cargo=cargo)
+    assert rc == 101
+    assert "cargo-unfinished=plant::tests::hangs" in kept["summary"]
+    assert (
+        "cargo: plant::tests::hangs still running at its binary's 2 s deadline"
+        in (kept["body"])
+    )
+    assert _status(kept["record"])["? src/lib.rs::tests::hangs"] == "fail"
+    assert "`? src/lib.rs::tests::hangs`" in kept["body"]
