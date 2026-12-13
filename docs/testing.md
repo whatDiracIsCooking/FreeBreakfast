@@ -1885,6 +1885,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
   at β → 0 against the fixed weights, SC beside PC;
   `at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc`, PC's alone, is
   its fast representative.
+- `fb-mcscf`'s `the_equal_weight_sa3_reaches_its_committed_point`
+  (`tests/device/sa_points_device.rs`), `common::water`'s equal-weight
+  SA3 solved in full from the mixed one-root orbitals, a hundred-odd
+  macro iterations, against the committed point every gate case starts
+  its solve from (#3899);
+  `nevpt2_nac_antisymmetry_device.rs`'s
+  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`,
+  which solves from that point under its convergence assert, is its fast
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
