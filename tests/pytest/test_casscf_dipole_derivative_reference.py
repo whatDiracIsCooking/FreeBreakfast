@@ -18,12 +18,10 @@ intensity K |L_q . d mu / dx|^2 in km/mol.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -152,19 +150,12 @@ def test_the_generator_reproduces_the_file(tmp_path):
     for byte."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     only = [arg for name in RERUN for arg in ("--only", name)]
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / "casscf_dipole_derivative_reference.py"),
-            *only,
-            "--out",
-            str(tmp_path),
-        ],
-        check=True,
-        cwd=ROOT,
-        # The generator's own setting: unbounded, its small matrices' BLAS
-        # threads swamp the box (#3396).
-        env={**os.environ, "OMP_NUM_THREADS": "8"},
+    rerun(
+        EMIT / "casscf_dipole_derivative_reference.py",
+        *only,
+        "--out",
+        tmp_path,
+        seconds=1500,
     )
     fresh = json.loads((tmp_path / "casscf_dipole_derivative.json").read_text())
     committed = [c for c in DOC["cases"] if c["name"] in RERUN]

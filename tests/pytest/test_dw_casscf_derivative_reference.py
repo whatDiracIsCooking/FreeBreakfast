@@ -16,11 +16,10 @@ from __future__ import annotations
 import ast
 import json
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -141,15 +140,11 @@ def test_the_generator_reproduces_the_file(tmp_path):
     file: the R0 energies and weights, each directional gradient and
     coupling."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / "dw_casscf_derivative_reference.py"),
-            "--out",
-            str(tmp_path),
-        ],
-        check=True,
-        cwd=ROOT,
+    rerun(
+        EMIT / "dw_casscf_derivative_reference.py",
+        "--out",
+        tmp_path,
+        seconds=2700,
     )
     fresh = json.loads((tmp_path / "dw_casscf_derivatives.json").read_text())
     found = {"energy": 0.0, "derivative": 0.0}

@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -176,11 +175,7 @@ def test_the_generators_reproduce_the_files(tmp_path):
         ("casscf_gradient_reference.py", out, []),
         ("casscf_stretched_reference.py", tmp_path, ["--part", "gradient"]),
     ]:
-        subprocess.run(
-            [sys.executable, str(EMIT / script), "--out", str(target), *extra],
-            check=True,
-            cwd=ROOT,
-        )
+        rerun(EMIT / script, "--out", target, *extra, seconds=480)
     found = {"energy": 0.0, "gradient": 0.0, "z": 0.0}
     fresh = json.loads(out.read_text())
     for old, new in zip(GRADIENT["cases"], fresh["cases"], strict=True):
@@ -206,8 +201,8 @@ def test_the_generators_reproduce_the_files(tmp_path):
         for key, file in old["arrays"].items():
             if "_z_" in key:
                 committed = numpy.load(DATA / file)
-                rerun = numpy.load(tmp_path / new["arrays"][key])
-                miss = numpy.abs(numpy.abs(committed) - numpy.abs(rerun)).max()
+                regenerated = numpy.load(tmp_path / new["arrays"][key])
+                miss = numpy.abs(numpy.abs(committed) - numpy.abs(regenerated)).max()
                 found["z"] = max(found["z"], float(miss))
     print(f"regeneration's largest differences: {found}")
     assert found["energy"] < ENERGY_BAR

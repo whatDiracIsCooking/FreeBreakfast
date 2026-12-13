@@ -13,12 +13,10 @@ estimate |dipole - coarse| / 15 is under 1e-7 e.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -92,19 +90,12 @@ def test_the_generator_reproduces_the_file(tmp_path):
     """The generator rerun (seconds at eight threads) against the committed
     file: the energies to 1e-9 hartree, each dipole to 1e-7 e."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
-    subprocess.run(
-        [
-            sys.executable,
-            str(EMIT / "casscf_dipole_derivative_reference.py"),
-            "--relaxed",
-            "--out",
-            str(tmp_path),
-        ],
-        check=True,
-        cwd=ROOT,
-        # The generator's own setting: unbounded, its small matrices' BLAS
-        # threads swamp the box.
-        env={**os.environ, "OMP_NUM_THREADS": "8"},
+    rerun(
+        EMIT / "casscf_dipole_derivative_reference.py",
+        "--relaxed",
+        "--out",
+        tmp_path,
+        seconds=60,
     )
     fresh = json.loads((tmp_path / "casscf_dipole_relaxed.json").read_text())
     found = {"energy": 0.0, "dipole": 0.0}
