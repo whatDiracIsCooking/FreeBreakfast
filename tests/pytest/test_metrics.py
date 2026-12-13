@@ -417,6 +417,37 @@ def test_over_bar_names_each_gate_set_case_over_the_bar_but_representatives() ->
     assert metrics.over_bar({"cases": []}, _SLOW_DOC) == []
 
 
+def test_over_budget_names_each_binary_whose_gate_set_cases_sum_over_it() -> None:
+    """A binary's share is its gate-set cases' sum, representatives in and
+    nightly-only cases out; under the budget, or with its cases no longer
+    defined, it is not named (#3897)."""
+    big = "cargo fb-x tests/device/main.rs"
+    record = {
+        "cases": [
+            *(_case(f"fb-x tests/device/main.rs::c{i}", 1.4, big) for i in range(100)),
+            _case("fb-x tests/device/main.rs::fast_one", 20.0, big),  # counted
+            _case("fb-x tests/device/main.rs::slow_one", 500.0, big),  # not
+            _case("fb-x tests/device/main.rs::untimed", None, big),
+            _case("fb-x src/lib.rs::tests::quick", 1.0),
+            _case("x.py::test_slow", 500.0, binary="pytest"),
+        ]
+    }
+    over = metrics.over_budget(record, _SLOW_DOC)
+    assert [b["binary"] for b in over] == [big]
+    assert over[0]["seconds"] == pytest.approx(160.0)
+    assert [c["seconds"] for c in over[0]["cases"]] == [20.0, 1.4, 1.4, 1.4, 1.4]
+    assert len(over[0]["cases"]) == metrics.BUDGET_CASES
+    assert metrics.over_budget(record, _SLOW_DOC, budget=160.0) == []
+    gone = {f"c{i}" for i in range(100)}
+    assert metrics.over_budget(record, _SLOW_DOC, defined={"fast_one"}) == []
+    assert metrics.over_budget(record, _SLOW_DOC, defined=gone | {"fast_one"})
+    assert metrics.over_budget({"cases": []}, _SLOW_DOC) == []
+
+
+def test_the_binary_budget_is_half_the_push_gates() -> None:
+    assert metrics.BINARY_BUDGET == 150.0 == metrics.GATE_BUDGET / 2
+
+
 def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
     runs.mkdir()
