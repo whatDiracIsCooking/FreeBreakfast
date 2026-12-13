@@ -1826,6 +1826,65 @@ item's case its first name after the crate, which `fb-doc-check`'s
   the three non-default `[nac] mult_ediff` and `use_etfs`;
   `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its
   family's representative.
+- `fb-mcscf`'s
+  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_sc_and_pc`
+  (`tests/device/nevpt2_nac_antisymmetry_device.rs`), the QD-NEVPT2
+  coupling's pieces at every ordered pair of the SA3 water, SC beside PC,
+  SC's plan a second SA solve and every pair again (#3895);
+  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`,
+  PC's alone, is its fast representative.
+- `fb-mcscf`'s
+  `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_sc_and_pc`
+  (`tests/device/nevpt2_nac_device.rs`), d^CAS's and d^PT2's solves at
+  each pair of the same run, SC beside PC, over
+  `nevpt2_nac_antisymmetry_device.rs`'s plans;
+  `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc`,
+  PC's alone, is its fast representative.
+- `fb-mcscf`'s
+  `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc`
+  (`tests/device/nevpt2_qd_coupling_device.rs`), h_PQ's Lagrangian against
+  its committed differences at the SA3 water, SC beside PC, the point's SA
+  solve again;
+  `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`,
+  PC's alone, is its fast representative.
+- `fb-mcscf`'s
+  `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_stationarity_device.rs`), the QD
+  Lagrangian against its committed differences at the water's SA2 and SA3,
+  SC beside PC, both SA solves again;
+  `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`,
+  PC's alone, is its fast representative.
+- `fb-mcscf`'s `the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_device.rs`), the QD Z-vector's
+  residual at the water's SA2 and SA3, SC beside PC, SC's plan both SA
+  solves and a one-root point again;
+  `the_qd_zvectors_residual_is_under_the_tolerance_pc`, PC's alone, is its
+  fast representative.
+- `fb-mcscf`'s `the_outputs_are_linear_in_w_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_device.rs`), the same plans' outputs
+  linear in W, SC beside PC; `the_outputs_are_linear_in_w_pc`, PC's alone,
+  is its fast representative.
+- `fb-mcscf`'s `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_device.rs`), the same plans at one
+  root against the single-state Lagrangian, its outputs and its gate, SC
+  beside PC; `at_one_root_it_is_the_single_state_lagrangian_pc`, PC's
+  alone, is its fast representative.
+- `fb-mcscf`'s `the_gate_holds_at_every_qd_state_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_device.rs`), the same plans' gate at
+  every QD state, SC beside PC; `the_gate_holds_at_every_qd_state_pc`,
+  PC's alone, is its fast representative.
+- `fb-mcscf`'s `q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the dynamic
+  weights' q and u at β = 3 on the water's (0.5, 0.3, 0.2), SC beside PC,
+  SC's plan the SA solve and the roots' Z-vectors again;
+  `q_and_u_each_sum_to_zero_at_beta_3_pc`, PC's alone, is its fast
+  representative.
+- `fb-mcscf`'s
+  `at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the same plans
+  at β → 0 against the fixed weights, SC beside PC;
+  `at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc`, PC's alone, is
+  its fast representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

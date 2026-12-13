@@ -60,6 +60,10 @@
 //! [`nac::numerator`] there leaves the multipliers and the sums
 //! `Tenants::qd_lagrangian` leaves at the state's W, each at 1e-10 of its
 //! norm.
+//!
+//! PC's case (`_pc`) is the gate's; the `_sc_and_pc` case runs SC beside
+//! it, the point's SA solve again, and is the nightly's (#3895;
+//! `docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -71,7 +75,7 @@ use std::collections::BTreeMap;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::integrals::mo_blocks_least;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
@@ -113,7 +117,7 @@ const SA3: [f64; 3] = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
 const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
 /// The QD state h_PP is taken at.
 const STATE: usize = 0;
-const CONTRACTIONS: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
+static CONTRACTIONS: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
 /// L's terms, L first ([`QdTerms::all`]).
 type All = [f64; 7];
@@ -161,8 +165,9 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The bus's extra: the stencil's step, under the generator.
-type Step_ = Option<f64>;
+/// The bus's extra: the stencil's step, under the generator, and the
+/// contractions the probe runs, of [`CONTRACTIONS`].
+type Step_ = (Option<f64>, &'static [(Contraction, &'static str)]);
 
 /// The head `len` of `device` down through `staging`.
 fn download(
@@ -517,7 +522,8 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
             let c0 = p.host_c.to_vec();
             let roots = download(held, &p.roots, nr * dim, &mut bufs.host)?;
             let sign = signs(&roots, dim);
-            for (k, (contraction, key)) in CONTRACTIONS.into_iter().enumerate() {
+            for &(contraction, key) in s.extra.1 {
+                let k = usize::from(contraction == Contraction::Pc);
                 // R from the QD energy at the point, signed.
                 let (mut heff, mut eigenvalues, mut r) =
                     (vec![0.0; nr * nr], vec![0.0; nr], vec![0.0; nr * nr]);
@@ -695,7 +701,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     }
                     let mut stencil = Vec::new();
                     let mut counts = vec![dropped];
-                    if let Some(h) = s.extra {
+                    if let Some(h) = s.extra.0 {
                         for along in &directions {
                             let mut at = [[0.0; 7]; 4];
                             for (slot, o) in [-2.0, -1.0, 1.0, 2.0].into_iter().enumerate() {
@@ -752,12 +758,11 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
     }
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc() {
-    let plan = water::run(Probe, None);
+/// The checks over `contractions`' run (the module's doc).
+fn stationary(contractions: &'static [(Contraction, &'static str)]) {
+    let plan = water::run(Probe, (None, contractions));
     let got = &plan.output(Probe).got;
-    assert_eq!(got.len(), CONTRACTIONS.len() * PAIRS.len());
+    assert_eq!(got.len(), contractions.len() * PAIRS.len());
     for g in got {
         let (outputs, w) = g.same;
         println!(
@@ -799,6 +804,24 @@ fn h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_
     }
 }
 
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc() {
+    stationary(&CONTRACTIONS[1..]);
+}
+
+/// SC beside PC, the nightly's: the point's SA solve again and every
+/// check at both; the PC case above is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    stationary(&CONTRACTIONS);
+}
+
 /// The generator: L's terms at ±h and ±2h along each direction, their
 /// five-point differences, and L and E[W^PQ] at the point, the guard; PC's
 /// dropped counts asserted the point's at every point of every stencil.
@@ -809,7 +832,7 @@ fn writes_the_difference_references() {
         return;
     }
     let h = TAKEN.h;
-    let plan = water::run(Probe, Some(h));
+    let plan = water::run(Probe, (Some(h), &CONTRACTIONS));
     let mut cases = BTreeMap::new();
     for g in &plan.output(Probe).got {
         for (k, counts) in g.dropped.iter().enumerate() {
