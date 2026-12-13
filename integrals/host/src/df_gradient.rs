@@ -1,6 +1,6 @@
 //! The DF gradient's host terms and their sum, which every DF gradient
 //! step forms the same way from its own densities and its pass
-//! (`docs/gradient.md`, "Steps"; `docs/step.tmp.md`, "The step's side
+//! (`docs/gradient.md`, "Steps"; `docs/step.md`, "The step's side
 //! and the method crate's": a helper is written once):
 //!
 //! ```text

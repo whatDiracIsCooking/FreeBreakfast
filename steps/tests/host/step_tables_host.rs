@@ -6,7 +6,7 @@
 //! step and refused, at its line, where it does not, and a table planning
 //! nothing, the DAG the same with or without it; the four refusals of the
 //! tables; and every example's plan as its `calculation` planned it
-//! (`docs/step_files.md`, "Config", "What is written"; `docs/step.tmp.md`,
+//! (`docs/step_files.md`, "Config", "What is written"; `docs/step.md`,
 //! "The four rules").
 
 #![allow(
@@ -513,7 +513,7 @@ fn refusal(tables: &str) -> (ErrorKind, String) {
     (error.kind, error.message)
 }
 
-/// The four refusals of the tables (`docs/step.tmp.md`, "The four rules";
+/// The four refusals of the tables (`docs/step.md`, "The four rules";
 /// `docs/rules/steps.md`, "The step contract", the refusals' row), each
 /// `InvalidConfig` at the table's line, through [`fb_steps::run`], the
 /// binary's call: a table that names no step, refused as the config is

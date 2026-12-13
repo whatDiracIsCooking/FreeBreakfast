@@ -306,7 +306,7 @@ most of their card time:
 
 ## The steps' tests
 
-The steps ([`step.tmp.md`](step.tmp.md), whose "What the steps crate
+The steps ([`step.md`](step.md), whose "What the steps crate
 tests" says what a step's tests cover and where a computation's numbers
 are tested instead) are tested at the same tiers and levels, with
 facilities of their own. Most of `fb-steps`' test targets say their tier in their name:
@@ -349,7 +349,7 @@ guard, whose message is the command that writes it again
 ([`step_files.md`](step_files.md), "The tests' run directories").
 
 **A step's tests cover the wrapper; the numbers are the crate's**
-([`step.tmp.md`](step.tmp.md), "What the steps crate tests"). A test
+([`step.md`](step.md), "What the steps crate tests"). A test
 file that calls a crate's API directly, through a probe step of its own,
 belongs to that crate: the `EriManager`'s device cases are
 `fb-integrals`' `tests/`, and a file holding both splits, as
@@ -2102,7 +2102,7 @@ not.
 `fb-mcscf` and `fb-ci`, the crates a step's test may not call, the
 integrals they wrap aside, `METHOD_CRATES` in `doc_check/tests/step_tests.rs`).
 Numerics against a reference live in the crate that computes them
-([`step.tmp.md`](step.tmp.md), "What the steps crate tests"), so its
+([`step.md`](step.md), "What the steps crate tests"), so its
 device binary carries the method's checks. 200 s is two-thirds of the
 push gate's 300 s, leaving 100 s for the share of `fb-steps` a
 method-crate push runs beside it once #3898 cuts that share to the files

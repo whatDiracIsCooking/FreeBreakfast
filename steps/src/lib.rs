@@ -298,7 +298,7 @@ pub use steps::scf::{ScfOutput, ScfStep};
 
 /// The DAG `bus`'s config asks for: the steps its tables request
 /// closed over `Reads` through the registry of steps
-/// (`docs/step.tmp.md`, "Planning is one pass"): every required read of
+/// (`docs/step.md`, "Planning is one pass"): every required read of
 /// a planned step, and each optional read a planned step's options
 /// request (`hessian_response`'s MO store, `[scf.response]
 /// mo_store_product`, the default, or `explicit_orbital_hessian`), in the
@@ -375,7 +375,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
     dag.build(bus)
 }
 
-/// The steps `config`'s tables request (`docs/step.tmp.md`, "The four
+/// The steps `config`'s tables request (`docs/step.md`, "The four
 /// rules"), and the flat property tables among them, which name their
 /// target by the run's method ([`Config::method`]). With no method table
 /// every table present is a request. With one, the method's energy, each
@@ -386,7 +386,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// the CASSCF alone and to `nevpt2_nac` beside `[nevpt2] quasi_degenerate`, `[hessian]` to `hessian`, `mp2_hessian` or `casscf_hessian`, `[multipoles]` to
 /// [`MultipolesStep`] or [`Mp2MultipolesStep`], which reads the MP2
 /// relaxed density, and `[cubic]` to `cubic` under the SCF, by one
-/// `match` until the third milestone's property traits. Every other
+/// `match` until the property traits are built. Every other
 /// table only tunes.
 ///
 /// # Errors
@@ -586,7 +586,7 @@ impl Run {
 /// file ([`Run::write`]). A dry budget writes nothing.
 ///
 /// Setup, the plan and the budget are made once: a refusal of the budget
-/// is returned, never planned again (`docs/step.tmp.md`, "Planning is one
+/// is returned, never planned again (`docs/step.md`, "Planning is one
 /// pass"). Two of them say on their context what fits. The host cap's
 /// refusal of a plan with the MO store for `[scf.response] mo_store_product`
 /// names the key, the store's bytes and the cap (`docs/hessian.md`, "The
@@ -629,7 +629,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let setup = start.elapsed();
     let start = Instant::now();
     // The final node's refusal of a plan over a cap says what fits, for
-    // the two keys whose default a cap can refuse (`docs/step.tmp.md`,
+    // the two keys whose default a cap can refuse (`docs/step.md`,
     // "Planning is one pass").
     plan.budget(&executor).map_err(|mut error| {
         let bus = plan.bus();

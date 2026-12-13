@@ -8,7 +8,7 @@ pub(crate) const TOLERANCE: f64 = 1e-6;
 
 /// What `hessian_response`'s readers request of it, its
 /// [`Step::Request`](fb_core_gpu::flow::Step::Request)
-/// (`docs/step.tmp.md`, "Demands and requests"): parts of its `Output`
+/// (`docs/step.md`, "Demands and requests"): parts of its `Output`
 /// kept, folded by union, and a ceiling on the CPHF's tolerance, folded by
 /// the tightest.
 ///

@@ -1,4 +1,4 @@
-//! `[nevpt2]` on a card (tier 4), the step as a wrapper (`docs/step.tmp.md`,
+//! `[nevpt2]` on a card (tier 4), the step as a wrapper (`docs/step.md`,
 //! "What the steps crate tests"): one chain run through [`fb_steps::run`],
 //! from the run's own DF-RHF through `[casci]` to `fb-mcscf`'s
 //! `nevpt2/n2_ccpvdz_cas44_df` (N₂ at 1.1 Å in cc-pVDZ, CAS(4,4) over its

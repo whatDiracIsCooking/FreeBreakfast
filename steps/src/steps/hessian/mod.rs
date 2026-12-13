@@ -49,7 +49,7 @@ use sum::HessianStep;
 /// ([`HessianResponseTable`](crate::HessianResponseTable)), and the
 /// one-electron store's bytes `[hessian_shell]`'s
 /// ([`HessianShellTable`](crate::HessianShellTable)): each is refused
-/// here by name, the message saying where it went (`docs/step.tmp.md`,
+/// here by name, the message saying where it went (`docs/step.md`,
 /// "A key lives with its step"). Setup refuses an open shell,
 /// `Unsupported` at the line of `[molecule]`'s spin, and a key out of
 /// range, `InvalidConfig` naming it; an unknown key is refused as parsing
@@ -98,7 +98,7 @@ pub struct HessianTable {
     /// pairs' sum grows with its length and the pair norms do not bound
     /// it (`docs/hessian.md`, "The bars"). `df_hessian` reads it, the one
     /// listed exception to a key living with its reader until the third
-    /// milestone moves it to `[df_hessian]` (`docs/step.tmp.md`, "A key
+    /// milestone moves it to `[df_hessian]` (`docs/step.md`, "A key
     /// lives with its step").
     pub cross_pair_threshold: Option<f64>,
     /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based,

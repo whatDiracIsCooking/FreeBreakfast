@@ -2,7 +2,7 @@
 //! B_ia, its block pairs dealt across every GPU, its `Output` the pair
 //! energies and their sums. Where the plan holds `mp2_density`, whose
 //! walk yields the same pair energies, the step takes them from its
-//! `Output` and walks no pairs (`docs/step.tmp.md`, "Reads and the
+//! `Output` and walks no pairs (`docs/step.md`, "Reads and the
 //! optional read").
 //!
 //! **Their files** are the energy's, `pair_energies.npy` and `mp2.json`
@@ -164,7 +164,7 @@ impl Step<MainBus> for Mp2Step {
     /// their pinned ends; every GPU's lock; the pair energies on the heap.
     /// The same bytes where the plan holds `mp2_density` and the phase
     /// never runs, since the budget does not learn whether it is planned
-    /// (`docs/step.tmp.md`, "Reads and the optional read").
+    /// (`docs/step.md`, "Reads and the optional read").
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` and for a limit that holds no pair

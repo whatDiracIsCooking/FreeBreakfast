@@ -10,7 +10,7 @@ fourth, timing, is new: the C++ tree has no timing infrastructure beyond two
 files that pair `steady_clock` reads by hand.
 
 The unit is a *step*, and the one function around its body, `compute`
-or `load`, and its `write` is the *wrapper* ([`step.tmp.md`](step.tmp.md),
+or `load`, and its `write` is the *wrapper* ([`step.md`](step.md),
 "The wrapper and the locks"). "What a step says", next, is the layer's
 timing, memory, logging and failure; the sections after it are the rules under them.
 
@@ -25,7 +25,7 @@ and release, when the node
 began and ended from the execute's start, the locks the wrapper took in
 the order it took them, and when it held them all and when it began to
 release them. A step's task holds its locks' semaphores before its body
-begins ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"), so a
+begins ([`step.md`](step.md), "The wrapper and the locks"), so a
 step waits for a lock before it begins: two holders of one lock show disjoint spans from `began` to `ended`, and a wait, or an
 overlap, is read off two steps' `began`, `held`, `released` and `ended`.
 `fb_steps::Run` keeps them beside the wall time of setup, of
@@ -45,7 +45,7 @@ each step's `StepTime` with its scopes ("Scopes", below), every time
 integer nanoseconds and each lock by its rank's name; its rustdoc is the
 schema. A step's `run` (`StepTime::run`) is the time inside its body,
 `compute` or `load`, and its `write` the time inside its write, apart from the body's and
-zero for a step that does not write ([`step.tmp.md`](step.tmp.md),
+zero for a step that does not write ([`step.md`](step.md),
 "compute, load and write"); the binary's line of each step's times
 shows both, and `devtools/timing.py` times a step as `run` + `write` +
 `sync`. A step says where its body's time went with `scope!`, which needs
@@ -333,7 +333,7 @@ the fitted passes ([`hessian.md`](hessian.md), "The CPHF's product
 from the MO store"). Given a device cap's refusal under `[mp2]` with `[hessian]` with `[mp2] mem_per_gpu` unset, it returns the refusal
 with the key and the most to set it to on its context
 ([`mp2_hessian.md`](mp2_hessian.md), "Config"). It plans nothing again
-for either ([`step.tmp.md`](step.tmp.md), "Planning is one pass").
+for either ([`step.md`](step.md), "Planning is one pass").
 
 ### Sticky faults
 

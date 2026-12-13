@@ -1712,7 +1712,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
 /// exchange's; `[gradient] terms` stays off, the gradient's own six terms
 /// not formed. Without a calculation, `[hessian]` beside `[scf]` and no
 /// `[gradient]` plans the gradient's steps by closure, as `df_hessian` and
-/// `hessian` read them (`docs/step.tmp.md`, "The four rules").
+/// `hessian` read them (`docs/step.md`, "The four rules").
 #[test]
 fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
     let heap = |name: &str, extra: &str| {

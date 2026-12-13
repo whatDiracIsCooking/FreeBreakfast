@@ -2,7 +2,7 @@
 //! tests holds, as a ratchet:
 //!
 //! - **A step's tests cover the wrapper; the numbers are the crate's**
-//!   (`docs/testing.md`, "The steps' tests"; `docs/step.tmp.md`, "What the
+//!   (`docs/testing.md`, "The steps' tests"; `docs/step.md`, "What the
 //!   steps crate tests"): a file of `steps/tests/` calls no method crate's
 //!   API, bare or through a probe step of its own, and holds one chain run
 //!   per target at its bar. Today's offenders are [`KEPT`], each with the
@@ -55,7 +55,7 @@ use fb_doc_check::{
 /// The steps' tests, from the repository root.
 const TESTS: &str = "steps/tests";
 
-/// The crates a step's test may not call (`docs/step.tmp.md`, "What the
+/// The crates a step's test may not call (`docs/step.md`, "What the
 /// steps crate tests"): every method crate and the integrals it wraps.
 const METHOD_CRATES: [&str; 6] = [
     "fb_scf",

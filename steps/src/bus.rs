@@ -79,7 +79,7 @@ use crate::steps::scf::stability::StabilityOutput;
 
 /// The config file: one table per step, plus the run's molecule, basis
 /// and resources. The tables present are the request, and the plan is
-/// their closure over `Reads` ([`plan`](crate::plan); `docs/step.tmp.md`,
+/// their closure over `Reads` ([`plan`](crate::plan); `docs/step.md`,
 /// "The four rules"); there is no `calculation` key, and one is refused by
 /// name at its line, the message naming the tables that replace its value:
 ///
@@ -522,7 +522,7 @@ impl Config {
     /// method tables present form by `Reads`, optional reads among them
     /// (`[scf]`, `[mp2]`; a dotted
     /// table makes its method's): MP2 wherever `[mp2]` is, which reads the
-    /// SCF; `None` with no method table (`docs/step.tmp.md`, "The four
+    /// SCF; `None` with no method table (`docs/step.md`, "The four
     /// rules").
     pub(crate) fn method(&self) -> Option<&'static registry::Row> {
         let energies: Vec<_> = (STEPS.iter())
@@ -601,7 +601,7 @@ impl Config {
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
     /// table's `write` where spelled, else the default of its kind
-    /// (`docs/step.tmp.md`, "Targets and intermediates"): a method's
+    /// (`docs/step.md`, "Targets and intermediates"): a method's
     /// energy wherever it is planned, the SCF's under `[mp2]` too, a
     /// property's target and a bound step, and an intermediate only where
     /// it is itself the request, its table written in a run with no
@@ -665,7 +665,7 @@ impl Config {
         let (span, mut rest) = (document.span(), toml::de::DeTable::new());
         let mut tables = Tables::default();
         for (key, value) in document.into_inner() {
-            // The run is its tables (`docs/step.tmp.md`, "Tables").
+            // The run is its tables (`docs/step.md`, "Tables").
             if key.get_ref() == "calculation" {
                 let named = match value.get_ref() {
                     toml::de::DeValue::String(v) => CALCULATION.iter().find(|(n, _)| *n == v),
@@ -678,7 +678,7 @@ impl Config {
                 )));
             }
             // A bound step's table is dotted under its method's, and its
-            // name at the top is refused by name (`docs/step.tmp.md`, "The
+            // name at the top is refused by name (`docs/step.md`, "The
             // spelling").
             if let Some(row) = registry::named(key.get_ref()).filter(|r| r.table != r.name) {
                 return Err(Error::config(format!(
@@ -759,7 +759,7 @@ impl Config {
 }
 
 /// Each value the retired `calculation` key took, with the tables that
-/// request its run (`docs/step.tmp.md`, "The four rules"): its refusal
+/// request its run (`docs/step.md`, "The four rules"): its refusal
 /// names them.
 const CALCULATION: [(&str, &str); 10] = [
     ("overlap", "[overlap]"),
@@ -783,7 +783,7 @@ const RETIRED: [(&str, &str, &str); 1] = [(
 )];
 
 /// A key that moved to the table of the step that reads it, by table, with
-/// its new spelling (`docs/step.tmp.md`, "A key lives with its step"): its
+/// its new spelling (`docs/step.md`, "A key lives with its step"): its
 /// refusal names where it went, not an unknown field.
 const MOVED: [(&str, &str, &str); 7] = [
     ("hessian", "tolerance", "[scf.response] tolerance"),
@@ -925,7 +925,7 @@ impl Shared {
         !self.executed.load(Ordering::Relaxed) && self.config.loads(step)
     }
 
-    /// Step `S`'s options (`docs/step.tmp.md`, "Options"): its table as
+    /// Step `S`'s options (`docs/step.md`, "Options"): its table as
     /// the config wrote it, or its defaults where it did not
     /// ([`Config::written`]).
     pub(crate) fn options<S: Entry>(&self) -> &S::Options {
@@ -1299,7 +1299,7 @@ impl Bus for MainBus {
 
 /// `Option<S>` in a step's `Reads` is an optional read of `S`: an edge
 /// where the plan holds `S`, nothing where it does not
-/// (`docs/step.tmp.md`, "Reads and the optional read").
+/// (`docs/step.md`, "Reads and the optional read").
 impl<S: Step<MainBus>> Reading<MainBus> for Option<S> {
     type Step = S;
     const OPTIONAL: bool = true;

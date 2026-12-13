@@ -4,7 +4,7 @@
 each step allocates, as it allocates it, against a cap per kind, and packs
 the steps' scratch by the DAG. A step's `mem_budget` allocates; its body,
 `compute` or `load`, and its `write` are given no `Budget` and allocate nothing
-([`step.tmp.md`](step.tmp.md), "The unchanged items").
+([`step.md`](step.md), "The unchanged items").
 
 ## The budget
 
@@ -312,7 +312,7 @@ records and work lists. A step declares it in `mem_budget`,
 `budget.scratch(gpu, kind, bytes)`, which records a row and charges and
 allocates nothing; the final node packs it, and the body is lent the region,
 and `write` the same region again, nothing carved
-([`step.tmp.md`](step.tmp.md), "compute, load and write").
+([`step.md`](step.md), "compute, load and write").
 
 **Two steps share scratch bytes only if they never run at once**: the
 DAG orders them, one reaching the other, or both declare one lock, a
@@ -321,7 +321,7 @@ device work, so a path is a happens-before on the device as on the host,
 under any schedule. A lock is the same promise without the order: the
 wrapper takes it before the NaN fill and the body and releases it only
 after the step-end sync, on every GPU the step has streams on, failed or
-not ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"), so
+not ([`step.md`](step.md), "The wrapper and the locks"), so
 whichever holder goes first, its device work is finished before the
 next one's begins, and the two may share bytes on every slab, not only
 the locked GPU's. The lock orders its holders and nothing they reach, so
@@ -638,7 +638,7 @@ above has it.
 A step that calls into a manager another step owns needs the manager's
 buffer to hold its call's least batch, and only the reader knows that
 least. **The reader declares it, the planner folds it, the producer reads
-it** ([`step.tmp.md`](step.tmp.md), "Demands and requests").
+it** ([`step.md`](step.md), "Demands and requests").
 
 - **The reader declares** in `Step::demands`, once per step it reads and
   calls into: `Demands::bytes(step, device, pinned)`, the largest least,
@@ -723,7 +723,7 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   [`hessian.md`](hessian.md), "The CPHF's product from the MO store") or
   with `[scf.response] explicit_orbital_hessian`. `df_gradient` and
   `hessian_response` read it optionally, `Option<MoStoreStep>`
-  ([`step.tmp.md`](step.tmp.md), "Reads and the optional read"), so
+  ([`step.md`](step.md), "Reads and the optional read"), so
   where nothing requests it the plan does not hold it. The vir-vir block
   is the large one and only the response reads it, so a gradient alone
   plans no store. The occupied block is the

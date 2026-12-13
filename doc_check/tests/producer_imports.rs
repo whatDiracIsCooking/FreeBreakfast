@@ -1,7 +1,7 @@
 //! One rule of the register (`docs/rules.md`) that a scan of the steps'
 //! sources holds:
 //!
-//! - **A producer imports no downstream module** (`docs/step.tmp.md`,
+//! - **A producer imports no downstream module** (`docs/step.md`,
 //!   "Demands and requests"): `steps/src/steps/eri.rs`'s code outside its
 //!   test modules names no module of `crate::steps` (as `crate::steps::…`
 //!   or `super::…`, alone or in a `{…}` group) that holds a step whose
@@ -144,7 +144,7 @@ fn eri_imports_no_module_of_a_step_that_reads_it() {
     assert!(
         found.is_empty(),
         "steps/src/steps/eri.rs names a module of a step that reads it: {found:?}; the reader \
-         declares its least in `Step::demands` (docs/step.tmp.md, \"Demands and requests\")"
+         declares its least in `Step::demands` (docs/step.md, \"Demands and requests\")"
     );
 }
 

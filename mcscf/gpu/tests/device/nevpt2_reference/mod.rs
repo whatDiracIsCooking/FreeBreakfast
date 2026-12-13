@@ -1,7 +1,7 @@
 //! The NEVPT2 energies' plan, shared by `nevpt2_device.rs` and
 //! `nevpt2_qd_device.rs` (#3606): a reference's roots from committed
 //! orbitals and `fb_mcscf::nevpt2::state` over them, with no SCF in the
-//! plan (`docs/step.tmp.md`, "What the steps crate tests").
+//! plan (`docs/step.md`, "What the steps crate tests").
 //!
 //! A [`System`] is a molecule, its sets and its start C in the space's
 //! order (core, active, the rest): `casscf_start.json`'s for a

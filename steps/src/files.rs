@@ -1,4 +1,4 @@
-//! A step's files as one list (`docs/step.tmp.md`, "The file list"): each
+//! A step's files as one list (`docs/step.md`, "The file list"): each
 //! file's name, its shape and the part of the step's `Output` it holds,
 //! declared once in [`Entry::files`], and the one [`load`] and one
 //! [`write`] that walk it, in place of each step's own. Setup's check of a

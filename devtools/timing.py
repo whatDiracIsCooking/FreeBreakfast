@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The once-a-milestone timing check (docs/step.tmp.md, "What done means for
+"""The once-a-milestone timing check (docs/step.md, "What done means for
 a PR of the refactor"): a chain timed per step from `timing.json` on one
 card, main, the candidate, main again.
 
