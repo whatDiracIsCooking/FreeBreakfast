@@ -68,10 +68,33 @@ SUM_RULE = 1e-7
 ERROR_BAR = 1e-7
 # The coordinate I^x z's difference is along (the generator's).
 LXL_Z_COORDINATE = 4
-# A regeneration's bars: each n x n array to 1e-8 of its largest element
-# (the solves polished to 1e-12, the CP solve direct; 7.6e-9 measured
-# against the C++ tree's copies, relaxed_fd); H . d to the error bar.
+# A regeneration's bars (#3907). Every n x n array but `relaxed_fd`, to
+# 1e-8 of its root's `hessian`'s largest element, in which it is a term: its
+# rounding is absolute, not a share of its own size (`third`'s largest is
+# 5e-3 to 5e-2 of the Hessian's), and the device tests hold each term in
+# hartree/bohr^2. The analysis, first order: every term is evaluated at the
+# solution polished to |g_SA| < POLISH_GRADIENT = 1e-12 (8.3e-13 the
+# largest recorded, the (0.5, 0.5) case's), which leaves the parameters off
+# by at most that over the least SA Hessian eigenvalue, 3.6e-3 (the same
+# case's): 2.3e-10. A term moves by its derivative in lambda, of order 1
+# hartree/bohr^2, times that: 2.3e-10 a run, 4.6e-10 between two, 9e-9 of
+# the smallest Hessian's largest element (0.050). Where the parameters
+# land below the tolerance is the threads' rounding, so no thread count
+# is the reference's: measured at 1, 4 and 8 threads a pool (this box,
+# the `hessian` part, 2026-12-13), 6.9e-10, 1.1e-9 and 5.0e-10.
 REGENERATION = 1e-8
+# Not gated (implied: `relaxed_fd` against the committed one). It is a
+# fourth-order difference, h = 1e-3 bohr, of relaxed gradients each solved
+# to |g_SA| < RELAX_GRADIENT = 1e-11, so a run's own carries up to
+# (3/2) / h |lambda^x|_1 1e-11 (|lambda^x|_1 <= 9.2 here) = 1.4e-7
+# hartree/bohr^2, and between thread counts it moved 2.2e-9, 1.4e-9 and
+# 2.0e-9 (1, 4, 8), and #3907's run at four put an array 1.3e-8 of its
+# own largest off: past 1e-8 of it for no fault. The generator refuses to write a
+# `relaxed_fd` farther than GENERATOR_RELAXED_FD from its own `hessian`,
+# the committed one was written under the same refusal, and `hessian`
+# regenerates to REGENERATION, so the two agree within 2
+# GENERATOR_RELAXED_FD plus that, the analysis's bar: checked by those.
+GENERATOR_RELAXED_FD = 1e-7
 
 
 def npy_header(path: Path) -> dict:
@@ -214,8 +237,9 @@ def test_each_directional_case_has_its_estimates(case):
 def test_the_generator_reproduces_the_files(tmp_path):
     """The Hessian and directional parts rerun (about five minutes at eight
     threads) against the committed files: each root's n x n array (E_xy's
-    terms, the response terms, `third`, `rot`, `hessian`, `relaxed_fd`) to
-    1e-8 of its largest element, each H . d to the error bar. The MO- and
+    terms, the response terms, `third`, `rot`, `hessian`) to REGENERATION
+    of the root's Hessian's largest element, its `relaxed_fd` within
+    GENERATOR_RELAXED_FD of its `hessian`, each H . d to the error bar. The MO- and
     CI-basis arrays are gauge-dependent and not compared: a root's sign,
     the CI complement's basis (the `random_*` vectors), the state-specific
     case's redundant rotations."""
@@ -237,12 +261,14 @@ def test_the_generator_reproduces_the_files(tmp_path):
     for old, new in zip(HESSIAN["cases"], fresh["cases"], strict=True):
         n = 3 * len(old["atoms"])
         for a_root, b_root in zip(old["roots"], new["roots"], strict=True):
+            assert b_root["hessian_vs_relaxed_fd"] < GENERATOR_RELAXED_FD
+            scale = numpy.abs(numpy.load(DATA / a_root["arrays"]["hessian"])).max()
             for key, file in a_root["arrays"].items():
                 a = numpy.load(DATA / file)
-                if a.shape != (n, n):
+                if a.shape != (n, n) or key == "relaxed_fd":
                     continue
                 b = numpy.load(tmp_path / b_root["arrays"][key])
-                worst = max(worst, float(numpy.abs(a - b).max() / numpy.abs(a).max()))
+                worst = max(worst, float(numpy.abs(a - b).max() / scale))
     hd = 0.0
     fresh = json.loads((tmp_path / "casscf_hessian_directional.json").read_text())
     for old, new in zip(DIRECTIONAL["cases"], fresh["cases"], strict=True):

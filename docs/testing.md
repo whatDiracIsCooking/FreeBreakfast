@@ -1115,10 +1115,14 @@ weekly run or to a hand check:
   the temporary directory, whatever the worker count.
 - **Eight threads a pool**, `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and
   `MKL_NUM_THREADS` alike: the generators' own (each module docstring's
-  command), at which the committed files were written. A rerun at
-  another count agrees to threaded rounding only, and that is not always
-  within its bar: at four, `test_casscf_hessian_reference.py`'s arrays
-  missed their 1e-8 by 1.3e-8; at eight they met it, 9.8e-9. A
+  command), at which the committed files were written, and the count
+  the times below are budgeted at. A rerun at another count agrees to
+  threaded rounding only, which each test's bar covers by its analysis,
+  not by the count: `test_casscf_hessian_reference.py`'s arrays once
+  missed 1e-8 of each one's own largest at four threads (1.3e-8) and met
+  it at eight (9.8e-9), and now each is held at 1e-8 of its root's
+  Hessian's largest, its difference `relaxed_fd` through the Hessian,
+  the bar its comment derives, met at one, four and eight (#3907). A
   generator carries up to three OpenBLAS copies (numpy's, scipy's and
   PySCF's), each its own pool, so a rerun keeps up to about fifteen
   cores busy (1,450% CPU measured).
