@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -93,7 +94,7 @@ def test_every_pyscf_test_reruns_its_generator_through_the_runner() -> None:
     offenders = []
     for path in sorted(HERE.glob("test_*.py")):
         text = path.read_text()
-        if 'importorskip("pyscf"' not in text:
+        if path.name == "test_rerun.py" or 'importorskip("pyscf"' not in text:
             continue
         for n, line in enumerate(text.splitlines(), 1):
             if re.search(r"\bsubprocess\.(run|Popen|call|check_\w+)\(", line):
@@ -106,3 +107,41 @@ def test_every_pyscf_test_reruns_its_generator_through_the_runner() -> None:
         if p.name != "test_rerun.py" and "rerun(" in p.read_text()
     ]
     assert len(users) >= 10, users
+
+
+@pytest.mark.timeout(3)
+def test_the_case_clock_stops_while_the_rerun_waits_its_turn(tmp_path: Path) -> None:
+    """The case's own timeout (3 s here) does not run while another rerun
+    holds the lock (5 s): the wait is not the case's time."""
+    ready = tmp_path / "ready"
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, sys, time\n"
+            "f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "open(sys.argv[2], 'w').close(); time.sleep(5)\n",
+            str(rerun.LOCK),
+            str(ready),
+        ]
+    )
+    try:
+        while not ready.exists():
+            time.sleep(0.01)
+        script = tmp_path / "quick.py"
+        script.write_text("pass\n")
+        began = time.monotonic()
+        rerun.rerun(script, seconds=60)
+        assert time.monotonic() - began > 3
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+@pytest.mark.timeout(2)
+def test_the_case_clock_covers_the_childs_seconds(tmp_path: Path) -> None:
+    """Once it has the lock, the case's clock runs at least the child's own
+    timeout: a child of 4 s under `seconds=30` passes a case of 2 s."""
+    script = tmp_path / "child.py"
+    script.write_text("import time\ntime.sleep(4)\n")
+    rerun.rerun(script, seconds=30)

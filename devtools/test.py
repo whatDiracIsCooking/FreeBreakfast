@@ -493,20 +493,55 @@ class Card:
 # --- phases ----------------------------------------------------------------
 
 
-def run_phase(name: str, cmd: list[str], log: Path) -> int:
-    """A header, then the command's output, to stdout and the log; the
-    command's own status."""
+def run_phase(
+    name: str,
+    cmd: list[str],
+    log: Path,
+    env: dict[str, str] | None = None,
+    deadline: float | None = None,
+) -> int:
+    """A header, then the command's output, to stdout and the log, each line
+    as it comes; the command's own status. Past `deadline` seconds the
+    command's whole process group (it is a session of its own) is killed,
+    with a line saying so, and the status is DEADLINE_RC; a command killed
+    by a signal N from outside is 128 + N."""
     say(f"--- {name}: {' '.join(cmd)} ---", log=log)
+    expired = threading.Event()
     with log.open("a") as f:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            start_new_session=deadline is not None,
         )
+
+        def kill() -> None:
+            expired.set()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        timer = threading.Timer(deadline, kill) if deadline is not None else None
+        if timer is not None:
+            timer.daemon = True
+            timer.start()
         assert proc.stdout is not None
         for line in proc.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
             f.write(line)
-    return proc.wait()
+            f.flush()
+        rc = proc.wait()
+        if timer is not None:
+            timer.cancel()
+    if expired.is_set():
+        say(f"--- {name}: past its deadline of {deadline:g} s, killed ---", log=log)
+        return DEADLINE_RC
+    # A command killed by signal N, as the shell reports it: 128 + N.
+    return 128 - rc if rc < 0 else rc
 
 
 def fast_env() -> dict[str, str]:
@@ -521,11 +556,106 @@ def full_env() -> dict[str, str]:
     return env
 
 
+# The nightly's pytest phase's deadline (docs/testing.md, "The nightly"), a
+# backstop: over the generator reruns' own timeouts in turn (9,460 s), so a
+# case's own timeout names it first. Past it the phase is killed and the
+# night goes on, naming the cases in flight from their started lines.
+PYTEST_DEADLINE = 3 * 3600.0
+# A phase killed at its deadline, as timeout(1) reports one.
+DEADLINE_RC = 124
+# The nightly's pytest plugins: case_lines (devtools/pytest_plugins/), the
+# started and finished line of each case, and pytest-timeout, each case's
+# timeout. Named by -p, so a virtualenv without one fails the phase loudly
+# rather than running the cases unbounded.
+PYTEST_PLUGINS = REPO_ROOT / "devtools" / "pytest_plugins"
+PYTEST_LINE = re.compile(
+    r"pytest: (?:(?P<started>started)|finished (?P<outcome>\w+) (?P<seconds>[0-9.]+)s)"
+    r" (?P<node>.+)$"
+)
+PYTEST_SECTIONS = re.compile(r"=+ (?:FAILURES|ERRORS|warnings summary) =+$")
+
+
+class PytestLines(NamedTuple):
+    """What the case lines of one pytest phase say: each finished case's
+    outcome and seconds, by node id, and the cases started and never
+    finished, in the order they started."""
+
+    finished: dict[str, tuple[str, float]]
+    unfinished: list[str]
+
+    def named(self, outcome: str) -> list[str]:
+        return [n for n, (o, _) in self.finished.items() if o == outcome]
+
+    def cases(self) -> list[dict]:
+        """The record's pytest cases from the lines alone, for a phase that
+        wrote no JUnit report: a case in flight is `fail`, untimed."""
+        status = {"passed": "pass", "skipped": "skip"}
+        out = [
+            {
+                "name": n,
+                "binary": "pytest",
+                "status": status.get(o, "fail"),
+                "seconds": s if o != "skipped" else None,
+            }
+            for n, (o, s) in self.finished.items()
+        ]
+        return out + [
+            {"name": n, "binary": "pytest", "status": "fail", "seconds": None}
+            for n in self.unfinished
+        ]
+
+
+def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
+    """The case lines of `log` from byte `offset` (case_lines.py's), up to
+    pytest's end-of-run sections."""
+    finished: dict[str, tuple[str, float]] = {}
+    started: list[str] = []
+    try:
+        with log.open("rb") as f:
+            f.seek(offset)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        # pytest's end-of-run sections can quote a case's own output, a
+        # planted run's lines among them: the run's own lines come before.
+        if PYTEST_SECTIONS.match(line):
+            break
+        m = PYTEST_LINE.match(line)
+        if m is None:
+            continue
+        if m["started"]:
+            started.append(m["node"])
+        else:
+            finished[m["node"]] = (m["outcome"], float(m["seconds"]))
+    unfinished = [n for n in dict.fromkeys(started) if n not in finished]
+    return PytestLines(finished, unfinished)
+
+
+def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[str]]:
+    """The night's word on its pytest cases that timed out or never
+    finished: the summary line's fields, and one failure each for the
+    issue, each printed."""
+    field = ""
+    failed = []
+    if timeouts := lines.named("timeout"):
+        field += f"  pytest-timeout={','.join(timeouts)}"
+        failed += [f"pytest: {n} timed out" for n in timeouts]
+    if lines.unfinished:
+        field += f"  pytest-unfinished={','.join(lines.unfinished)}"
+        failed += [f"pytest: {n} started and never finished" for n in lines.unfinished]
+    for f in failed:
+        say(f"{tag}: {f}", log=log)
+    return field, failed
+
+
 def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
     """The nightly's pytest: the whole suite, JOBS workers, -rs so the skips
     are listed, no .pytest_cache written, and a JUnit report at `junit`
-    (xunit1, which names each case's file). The fast set is CI's `test`
-    job's, and no local gate runs it."""
+    (xunit1, which names each case's file). Each case has its timeout and
+    its started and finished lines (PYTEST_PLUGINS), and the phase its
+    deadline, PYTEST_DEADLINE. The fast set is CI's `test` job's, and no
+    local gate runs it."""
     pytest = find_pytest(cfg)
     if pytest is None:
         say(f"{tag}: no pytest found in {cfg['VENV_PATHS']} or on PATH", err=True)
@@ -538,9 +668,14 @@ def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
     cmd = [pytest]
     if cfg["JOBS"]:
         cmd += ["-n", cfg["JOBS"]]
-    cmd += ["-q", "-rs", "-p", "no:cacheprovider"]
+    cmd += ["-q", "-rs", "-p", "no:cacheprovider", "-p", "case_lines", "-p", "timeout"]
     cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
-    return run_phase("pytest", cmd, log)
+    path = os.environ.get("PYTHONPATH")
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join([str(PYTEST_PLUGINS), *([path] if path else [])]),
+    )
+    return run_phase("pytest", cmd, log, env=env, deadline=PYTEST_DEADLINE)
 
 
 # --- the cargo half --------------------------------------------------------
@@ -2778,7 +2913,8 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " own test.py",
         f"preset={preset}  card={backend}",
         "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)",
-        "1. pytest: the whole suite, slow included",
+        "1. pytest: the whole suite, slow included, each case under its timeout"
+        f" and the phase under its {PYTEST_DEADLINE:g} s deadline",
         "2. cargo half: tiers 1 to 3 (cargo test over the"
         " link-free crates, cargo doc over every member), then tier 4 of every"
         f" crate (the tests under the {backend} card lock); slow cases"
@@ -2831,12 +2967,24 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     results.mkdir(parents=True, exist_ok=True)
+    mark = log.stat().st_size if log.is_file() else 0
     prc = python_half(tag, cfg, log, results / "pytest.xml")
+    lines = pytest_lines(log, mark)
+    pytest_field, pytest_failed = pytest_report(tag, lines, log)
     peaks = Peaks(backend, results / "rss.jsonl", metrics)
     cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks)
     rc = prc or cargo.rc
     if prc:
-        failed.append(f"pytest (rc={prc})")
+        failed.append(
+            f"pytest (rc={prc}"
+            + (
+                f", killed at its {PYTEST_DEADLINE:g} s deadline"
+                if prc == DEADLINE_RC
+                else ""
+            )
+            + ")"
+        )
+    failed += pytest_failed
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
     cross_rc, cross_field, cross_case = nightly_cross_backend(tag, backend, jobs, log)
@@ -2856,7 +3004,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"test.py nightly {verdict}  rev={rev}  preset={preset}  mode=nightly"
         f"  stamp={stamp}{run_fields(args)}"
     )
-    summary += cargo_summary(cargo, tag, log) + cross_field + cov_field
+    summary += pytest_field + cargo_summary(cargo, tag, log) + cross_field + cov_field
     try:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
@@ -2869,7 +3017,9 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             preset=preset,
             gpu=gpu,
             toolchain=tools,
-            cases=run_cases(metrics, results) + cargo.cases + [cross_case],
+            cases=(run_cases(metrics, results) or lines.cases())
+            + cargo.cases
+            + [cross_case],
             result="pass" if rc == 0 else "fail",
             peak_rss=peaks.rss(),
             peak_device=peaks.device(),

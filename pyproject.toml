@@ -20,6 +20,10 @@ dev = [
     # flag; drop the dependency and set JOBS= empty if the suite is small
     # enough not to need it.
     "pytest-xdist>=3.6",
+    # Every case's own timeout (`timeout` below): a hung case fails by name,
+    # in the report, rather than holding the run (docs/testing.md, "The
+    # nightly", #3900).
+    "pytest-timeout>=2.3",
     "ruff>=0.6",
     "pre-commit>=3.7",
     # cmake-format / cmake-lint, for the CMakeLists.txt files, which
@@ -92,6 +96,13 @@ tools = [
 # from that directory -- so the config stays here in pyproject and tests/pytest/
 # is kept config-free.
 testpaths = ["tests/pytest"]
+# Each case's own timeout, pytest-timeout's (docs/testing.md, "The
+# nightly"): twice the slowest case that is no generator rerun (#3900).
+# A generator rerun's clock stops while it waits its turn and runs past
+# its own timeout (tests/pytest/rerun.py). By signal, never by thread: the
+# thread method ends the process with os._exit, leaving a rerun's child.
+timeout = 1200
+timeout_method = "signal"
 markers = [
     # The fast/slow split the whole of devtools/ is built around: the push gate
     # and the iteration loop run `-m "not slow"`; `devtools/test.py nightly`
