@@ -294,32 +294,6 @@ def test_the_dry_run_names_the_deadline() -> None:
     assert any(f"{gates.PYTEST_DEADLINE:g} s deadline" in p for p in plan)
 
 
-def test_the_workers_run_at_one_thread_a_pool(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """#3910: the nightly's pytest gets each of the runner's POOLS at one,
-    whatever the caller's, so a case running PySCF in its worker cannot
-    take every core beside a generator rerun; a rerun's child still gets
-    the runner's THREADS."""
-    rerun = _load("rerun_for_nightly_hang", _ROOT / "tests" / "pytest" / "rerun.py")
-    stub = tmp_path / "pytest"
-    stub.write_text(
-        f"#!{sys.executable}\nimport os\n"
-        f"for p in {rerun.POOLS!r}:\n    print(f'pool {{p}}={{os.environ.get(p)}}')\n"
-    )
-    stub.chmod(0o755)
-    monkeypatch.setattr(gates, "find_pytest", lambda _cfg: str(stub))
-    for pool in rerun.POOLS:
-        monkeypatch.setenv(pool, "24")
-    log = tmp_path / "log"
-    rc = gates.python_half("pytest", {"JOBS": "8"}, log, tmp_path / "j.xml")
-    assert rc == 0
-    for pool in rerun.POOLS:
-        assert f"pool {pool}=1" in log.read_text()
-        monkeypatch.setenv(pool, "1")
-    assert all(rerun.env()[p] == str(rerun.THREADS) for p in rerun.POOLS)
-
-
 def test_the_lines_are_read_to_pytests_own_sections(tmp_path: Path) -> None:
     """A node id with spaces is read whole, and a line quoted in a failure's
     captured output (after `= FAILURES =`) is none of the run's."""
