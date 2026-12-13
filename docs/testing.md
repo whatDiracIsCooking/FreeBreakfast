@@ -2089,8 +2089,24 @@ every slow case beside the device ones.
 at a time. A binary's share is the sum of the seconds the same record
 gives its gate-set cases, its families' representatives among them
 (the gates run them) and the cases this checkout no longer defines
-not. `devtools/test.py slow-cases` names each binary over its budget
-with its sum and its five slowest gate-set cases, greatest sum first,
+not.
+
+**A method crate's test binary has 200 s** (#3911;
+`METHOD_BINARY_BUDGET`, by package name: `fb-scf`, `fb-mp2`, `fb-cc`,
+`fb-mcscf` and `fb-ci`, the crates a step's test may not call, the
+integrals they wrap aside, `METHOD_CRATES` in `doc_check/tests/step_tests.rs`).
+Numerics against a reference live in the crate that computes them
+([`step.tmp.md`](step.tmp.md), "What the steps crate tests"), so its
+device binary carries the method's checks. 200 s is two-thirds of the
+push gate's 300 s, leaving 100 s for the share of `fb-steps` a
+method-crate push runs beside it once #3898 cuts that share to the files
+that drive the crate's steps. It holds `fb-mcscf`'s device binary with
+about 15 s to spare: the 2026-12-13 night's debug seconds sum to 185 s
+over its gate-set cases as this list reads them after #3919, and to 226 s
+as it read them before. Every other binary keeps 150 s.
+
+`devtools/test.py slow-cases` names each binary over its budget
+with its sum, its budget and its five slowest gate-set cases, greatest sum first,
 and exits 1 when there is one; the night prints the same after the
 cases over the bar, and **a binary over its budget fails the night**.
 It is cut by moving cases behind `fast_tests`, as above, or by making

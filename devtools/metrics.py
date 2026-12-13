@@ -99,6 +99,17 @@ SLOW_BAR = 1.5
 # crate cannot grow past the push gate's 300 s one case under the bar at a
 # time (#3897).
 BINARY_BUDGET = 150.0
+# A method crate's test binary's budget (#3911): its numerics against a
+# reference live in it (docs/step.tmp.md, "What the steps crate tests"), and
+# a push that selects it selects fb-steps too. Two-thirds of the push gate's
+# 300 s, leaving 100 s for the share of fb-steps #3898 runs beside it. It
+# holds fb-mcscf's device binary, 185 s of the 2026-12-13 night as "Slow
+# cases" reads it after #3919 (226 s before), with about 15 s to spare. A
+# method crate is one the steps' tests may not call
+# (doc_check/tests/step_tests.rs' METHOD_CRATES, the integrals aside), by
+# package name.
+METHOD_BINARY_BUDGET = 200.0
+METHOD_CRATES = frozenset({"fb-scf", "fb-mp2", "fb-cc", "fb-mcscf", "fb-ci"})
 # How many of an over-budget binary's slowest cases the check names.
 BUDGET_CASES = 5
 
@@ -532,15 +543,26 @@ def over_bar(record: dict, testing_md: str, bar: float = SLOW_BAR) -> list[dict]
     return sorted(out, key=lambda c: -c["seconds"])
 
 
+def binary_budget(binary: str) -> float:
+    """A cargo test binary's budget, by its record's `binary` (`cargo
+    <package> <source>`): METHOD_BINARY_BUDGET for a method crate's,
+    BINARY_BUDGET for every other."""
+    parts = binary.split()
+    package = parts[1] if len(parts) > 1 else ""
+    return METHOD_BINARY_BUDGET if package in METHOD_CRATES else BINARY_BUDGET
+
+
 def over_budget(
     record: dict,
     testing_md: str,
-    budget: float = BINARY_BUDGET,
+    budget: float | None = None,
     defined: set[str] | None = None,
 ) -> list[dict]:
-    """The record's cargo test binaries whose gate-set cases sum over
-    `budget` seconds, the greatest sum first: each one's `binary`, its
-    `seconds` and its BUDGET_CASES slowest gate-set `cases`, slowest first.
+    """The record's cargo test binaries whose gate-set cases sum over their
+    budget (`budget` seconds for every binary when given, else each one's
+    binary_budget), the greatest sum first: each one's `binary`, its
+    `seconds`, its `budget` and its BUDGET_CASES slowest gate-set `cases`,
+    slowest first.
     A gate-set case is one the "Slow cases" list does not name as
     nightly-only (timing_binaries' `gate`), its family's representative
     included: the gates run it. With `defined`, a case whose function name
@@ -563,10 +585,16 @@ def over_budget(
     out = []
     for binary, cases in binaries.items():
         total = sum(c["seconds"] for c in cases)
-        if total > budget:
+        limit = binary_budget(binary) if budget is None else budget
+        if total > limit:
             cases.sort(key=lambda c: -c["seconds"])
             out.append(
-                {"binary": binary, "seconds": total, "cases": cases[:BUDGET_CASES]}
+                {
+                    "binary": binary,
+                    "seconds": total,
+                    "budget": limit,
+                    "cases": cases[:BUDGET_CASES],
+                }
             )
     return sorted(out, key=lambda b: -b["seconds"])
 

@@ -448,6 +448,57 @@ def test_the_binary_budget_is_half_the_push_gates() -> None:
     assert metrics.BINARY_BUDGET == 150.0 == metrics.GATE_BUDGET / 2
 
 
+def _binary(package: str, seconds: float) -> dict:
+    """One test binary of `package` whose gate-set cases sum to `seconds`."""
+    binary = f"cargo {package} tests/device/main.rs"
+    return {
+        "cases": [
+            _case(f"{package} tests/device/main.rs::c{i}", seconds / 10, binary)
+            for i in range(10)
+        ]
+    }
+
+
+def test_a_method_crates_binary_has_its_own_budget() -> None:
+    """A method crate's binary is held to 200 s and every other to 150 s
+    (#3911): fb-mcscf's at 180 s passes and at 210 s fails, and a
+    non-method binary at 160 s still fails."""
+    assert metrics.over_budget(_binary("fb-mcscf", 180.0), _SLOW_DOC) == []
+    over = metrics.over_budget(_binary("fb-mcscf", 210.0), _SLOW_DOC)
+    assert [(b["binary"], b["budget"]) for b in over] == [
+        ("cargo fb-mcscf tests/device/main.rs", 200.0)
+    ]
+    assert over[0]["seconds"] == pytest.approx(210.0)
+    over = metrics.over_budget(_binary("fb-steps", 160.0), _SLOW_DOC)
+    assert [(b["binary"], b["budget"]) for b in over] == [
+        ("cargo fb-steps tests/device/main.rs", 150.0)
+    ]
+    # A budget given holds every binary to it.
+    assert metrics.over_budget(_binary("fb-mcscf", 180.0), _SLOW_DOC, budget=150.0)
+    for package in metrics.METHOD_CRATES:
+        assert metrics.binary_budget(f"cargo {package} tests/a.rs") == 200.0
+    for binary in ("cargo fb-steps tests/device/main.rs", "cargo fb-integrals x", ""):
+        assert metrics.binary_budget(binary) == 150.0
+
+
+def test_the_method_binary_budget_is_two_thirds_of_the_push_gates() -> None:
+    """Two-thirds of the push gate's 300 s, the rest the share of fb-steps a
+    method-crate push runs beside it (#3898, #3911)."""
+    assert metrics.METHOD_BINARY_BUDGET == 200.0 == metrics.GATE_BUDGET * 2 / 3
+    assert metrics.METHOD_BINARY_BUDGET > metrics.BINARY_BUDGET
+
+
+def test_the_method_crates_are_the_ones_a_steps_test_may_not_call() -> None:
+    """METHOD_CRATES is doc_check/tests/step_tests.rs' METHOD_CRATES, the
+    integrals they wrap aside, so a method crate added there is held here
+    too (docs/testing.md, "Slow cases")."""
+    source = (_ROOT / "doc_check" / "tests" / "step_tests.rs").read_text()
+    found = re.search(r"const METHOD_CRATES: \[&str; \d+\] = \[(.*?)\];", source, re.S)
+    assert found, "no METHOD_CRATES in doc_check/tests/step_tests.rs"
+    named = {n.replace("_", "-") for n in re.findall(r'"(\w+)"', found.group(1))}
+    assert metrics.METHOD_CRATES == named - {"fb-integrals"}
+
+
 def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
     runs.mkdir()
