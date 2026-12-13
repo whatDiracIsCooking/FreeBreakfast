@@ -834,6 +834,26 @@ else
   done <<< "$stale"
 fi
 
+# The weekly's dead man's switch, the same check (#3912): its newest line
+# older than eight days, or none where the nightly runs, is a warning, and
+# so, on the host, is a weekly timer missing beside an installed nightly
+# timer -- the gap that let the weekly never run after #2291.
+echo "weekly"
+if ! command -v python3 >/dev/null 2>&1; then
+  note "no python3: cannot check the weekly"
+elif ! stale=$(python3 "$TOP/devtools/nightly_stale.py" --gate weekly \
+                 --reports "$reports" --primary "$PRIMARY" --systemd); then
+  warn "weekly: devtools/nightly_stale.py failed; the weekly is unchecked"
+else
+  while IFS=$'\t' read -r level text; do
+    case "$level" in
+      ok) ok "weekly: $text" ;;
+      warn) warn "weekly: $text" ;;
+      *) note "weekly: $text" ;;
+    esac
+  done <<< "$stale"
+fi
+
 # --- rust -------------------------------------------------------------------
 # The library the crates' device tests link, built by the CMake project
 # (docs/build.md, "Build and test") and found by capi_dir.rs. Its

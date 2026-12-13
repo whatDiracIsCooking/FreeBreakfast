@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Has the nightly run? A dead man's switch (#1127; docs/testing.md "How to
-tell it ran").
+"""Has the nightly run, and the weekly? A dead man's switch (#1127, #3912;
+docs/testing.md "How to tell it ran", "The weekly run").
 
 A passing night makes no noise, and neither does a night that never ran: the
 box off at 02:30, the combined devcontainer down, a broken unit. This reads
@@ -16,6 +16,14 @@ passed over.
   say: the container). A VM or a box that is not meant to run the nightly is
   never nagged.
 
+`--gate weekly` judges the newest `test.py weekly` line the same way, over
+WEEKLY_HOURS (eight days: a week and a day's slack), and with none on
+record it warns where the box runs the nightly, its timer installed or a
+timer night on record (which the container can read), with the weekly's
+timer installed or not: a weekly timer never installed beside the
+nightly's is #3912's gap. With `--systemd` on the host, a weekly timer
+missing beside an installed nightly timer is a warning of its own.
+
 A night's time is its log's mtime (`<mode>-<stamp>-<rev>-<preset>.log`, beside
 summary.log) where the log is there, else its `stamp=` read as local time. The
 mtime is the end of the run and means the same on the host and in the
@@ -25,7 +33,8 @@ container, whose clock zones differ; the stamp is the writer's local time.
 never fail on it. `devtools/doctor.sh` runs this file, which prints the same
 verdict and, with `--systemd`, the host's timer and service state:
 
-  devtools/nightly_stale.py --reports DIR [--hours H] [--primary PATH] [--systemd]
+  devtools/nightly_stale.py --reports DIR [--gate nightly|weekly] [--hours H]
+                            [--primary PATH] [--systemd]
 
 Each output line is `<ok|warn|note>\\t<text>`. Standard library only: it runs
 under a bare python3, inside the push hook.
@@ -45,7 +54,11 @@ from pathlib import Path
 # checkout's path, `systemd-escape --path`ed.
 UNIT = "free-breakfast-nightly"
 DEFAULT_HOURS = 36.0
-_PREFIX = "test.py nightly "
+# The weekly's: its unit, and its staleness, a week and a day.
+WEEKLY_UNIT = "free-breakfast-weekly"
+WEEKLY_HOURS = 8 * 24.0
+UNITS = {"nightly": UNIT, "weekly": WEEKLY_UNIT}
+HOURS = {"nightly": DEFAULT_HOURS, "weekly": WEEKLY_HOURS}
 _FIELD = re.compile(r"(\w[\w-]*)=(\S+)")
 
 
@@ -87,21 +100,23 @@ class Night:
             return None
 
 
-def parse(line: str) -> Night | None:
-    """A summary.log line as a Night, or None for any other gate's line."""
-    if not line.startswith(_PREFIX):
+def parse(line: str, gate: str = "nightly") -> Night | None:
+    """A summary.log line of `gate` as a Night, or None for any other
+    gate's line."""
+    prefix = f"test.py {gate} "
+    if not line.startswith(prefix):
         return None
-    rest = line[len(_PREFIX) :].split(None, 1)
+    rest = line[len(prefix) :].split(None, 1)
     if not rest:
         return None
     tail = rest[1] if len(rest) > 1 else ""
     return Night(line.rstrip("\n"), rest[0], dict(_FIELD.findall(tail)))
 
 
-def newest(text: str) -> Night | None:
-    """The last timer night in summary.log's text (it is append-only, so the
-    last is the newest)."""
-    nights = [n for n in map(parse, text.splitlines()) if n is not None]
+def newest(text: str, gate: str = "nightly") -> Night | None:
+    """The last timer run of `gate` in summary.log's text (it is append-only,
+    so the last is the newest)."""
+    nights = [n for x in text.splitlines() if (n := parse(x, gate)) is not None]
     timer = [n for n in nights if n.timer]
     return timer[-1] if timer else None
 
@@ -124,8 +139,8 @@ def _systemctl(*args: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-def unit_name(primary: Path) -> str | None:
-    """`<UNIT>@<escaped path>`, the instance for this primary checkout."""
+def unit_name(primary: Path, gate: str = "nightly") -> str | None:
+    """`<unit>@<escaped path>`, `gate`'s instance for this primary checkout."""
     if shutil.which("systemd-escape") is None:
         return None
     try:
@@ -138,7 +153,7 @@ def unit_name(primary: Path) -> str | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    return f"{UNIT}@{r.stdout.strip()}" if r.returncode == 0 else None
+    return f"{UNITS[gate]}@{r.stdout.strip()}" if r.returncode == 0 else None
 
 
 def _show(unit: str, *props: str) -> dict[str, str] | None:
@@ -148,10 +163,10 @@ def _show(unit: str, *props: str) -> dict[str, str] | None:
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
 
-def timer_installed(primary: Path) -> bool:
-    """Whether this checkout's timer unit is loaded in the user manager.
-    False where that cannot be asked (the container)."""
-    unit = unit_name(primary)
+def timer_installed(primary: Path, gate: str = "nightly") -> bool:
+    """Whether this checkout's timer unit of `gate` is loaded in the user
+    manager. False where that cannot be asked (the container)."""
+    unit = unit_name(primary, gate)
     if unit is None:
         return False
     shown = _show(f"{unit}.timer", "LoadState")
@@ -169,45 +184,58 @@ def check(
     primary: Path,
     now: float | None = None,
     installed=timer_installed,
+    gate: str = "nightly",
 ) -> tuple[str, str]:
-    """The verdict, `(level, text)`, level one of ok, warn and skip.
-    `installed(primary)` is asked only when no timer night is on record."""
+    """The verdict on `gate`, `(level, text)`, level one of ok, warn and
+    skip. `installed(primary, gate)` is asked only when no timer run of
+    `gate` is on record."""
     now = time.time() if now is None else now
     summary = reports / "summary.log"
     try:
         text = summary.read_text(errors="replace")
     except OSError:
         text = ""
-    night = newest(text)
+    night = newest(text, gate)
     if night is None:
-        if installed(primary):
+        if installed(primary, gate):
             return (
                 "warn",
-                f"no nightly has run here (the timer is installed; {summary})",
+                f"no {gate} has run here (the timer is installed; {summary})",
             )
-        return "skip", f"no nightly expected here (no timer unit, none in {summary})"
+        if gate == "weekly" and (
+            newest(text) is not None or installed(primary, "nightly")
+        ):
+            return "warn", (
+                f"no weekly has run here, and the nightly does ({summary}):"
+                f" is the weekly's timer installed? devtools/systemd/"
+                f"{WEEKLY_UNIT}@.service has the commands"
+            )
+        return "skip", f"no {gate} expected here (no timer unit, none in {summary})"
     when = night.when(reports)
     if when is None:
-        return "warn", f"the newest nightly line has no stamp: {night.line}"
+        return "warn", f"the newest {gate} line has no stamp: {night.line}"
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
     age = now - when
     if not night.passed:
         return (
             "warn",
-            f"the last nightly FAILED, {_age(age)} ago ({stamp}): {night.line}",
+            f"the last {gate} FAILED, {_age(age)} ago ({stamp}): {night.line}",
         )
     if age > hours * 3600:
+        over = f"NIGHTLY_STALE_HOURS={hours:g}" if gate == "nightly" else f"{hours:g} h"
         return "warn", (
-            f"the last nightly ran {_age(age)} ago ({stamp}, PASS), over"
-            f" NIGHTLY_STALE_HOURS={hours:g}: has the timer stopped?"
+            f"the last {gate} ran {_age(age)} ago ({stamp}, PASS), over"
+            f" {over}: has the timer stopped?"
         )
-    return "ok", f"the last nightly passed {_age(age)} ago ({stamp})"
+    return "ok", f"the last {gate} passed {_age(age)} ago ({stamp})"
 
 
-def systemd_report(primary: Path) -> list[tuple[str, str]]:
-    """The host's timer and service state, when the unit is installed: the
-    last trigger, the next, and the last result when it is not success."""
-    unit = unit_name(primary)
+def systemd_report(primary: Path, gate: str = "nightly") -> list[tuple[str, str]]:
+    """The host's timer and service state of `gate`, when the unit is
+    installed: the last trigger, the next, and the last result when it is
+    not success. A weekly timer missing beside an installed nightly timer
+    is a warning."""
+    unit = unit_name(primary, gate)
     timer = None
     if unit is not None:
         timer = _show(
@@ -222,6 +250,14 @@ def systemd_report(primary: Path) -> list[tuple[str, str]]:
             ("note", "no systemd user manager here (the container?): timer unchecked")
         ]
     if timer.get("LoadState") != "loaded":
+        if gate == "weekly" and timer_installed(primary, "nightly"):
+            return [
+                (
+                    "warn",
+                    f"timer {unit}.timer not installed, beside the nightly's:"
+                    f" devtools/systemd/{WEEKLY_UNIT}@.service has the commands",
+                )
+            ]
         return [("note", f"timer {unit}.timer not installed")]
     out: list[tuple[str, str]] = []
     state = timer.get("ActiveState", "?")
@@ -250,15 +286,17 @@ def systemd_report(primary: Path) -> list[tuple[str, str]]:
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="devtools/nightly_stale.py", description=__doc__)
     p.add_argument("--reports", required=True, help="the SLOW_TIER_REPORTS directory")
-    p.add_argument("--hours", type=float, default=DEFAULT_HOURS)
+    p.add_argument("--gate", choices=sorted(UNITS), default="nightly")
+    p.add_argument("--hours", type=float, help="default: the gate's, 36 or 192")
     p.add_argument("--primary", default=".", help="the primary checkout")
     p.add_argument("--systemd", action="store_true", help="also the timer's state")
     args = p.parse_args(argv)
     primary = Path(args.primary).resolve()
-    level, text = check(Path(args.reports), args.hours, primary)
+    hours = HOURS[args.gate] if args.hours is None else args.hours
+    level, text = check(Path(args.reports), hours, primary, gate=args.gate)
     print(f"{'note' if level == 'skip' else level}\t{text}")
     if args.systemd:
-        for level, text in systemd_report(primary):
+        for level, text in systemd_report(primary, args.gate):
             print(f"{level}\t{text}")
     return 0
 

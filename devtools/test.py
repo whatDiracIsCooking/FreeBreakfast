@@ -174,6 +174,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import codecs
 import fcntl
 import hashlib
 import importlib.util
@@ -181,6 +182,7 @@ import json
 import os
 import re
 import resource
+import select
 import shlex
 import shutil
 import signal
@@ -1943,12 +1945,8 @@ def build_library(
     if not (build / "CMakeCache.txt").is_file():
         steps.insert(0, ["cmake", "--preset", preset])
     for cmd in steps:
-        with log.open("a") as f:
-            f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
-            f.flush()
-            rc = subprocess.run(
-                cmd, cwd=REPO_ROOT, stdout=f, stderr=subprocess.STDOUT, check=False
-            ).returncode
+        # run_captured: inside a weekly leg, held to its deadline.
+        rc, _ = run_captured(cmd, None, log, f"--- tier 4: {' '.join(cmd)} ---")
         if rc:
             say(
                 f"{tag}: tier 4 FAILED: {' '.join(cmd)} exited {rc} -- see {log}",
@@ -2579,10 +2577,11 @@ def load_nightly_issue():
 
 
 def nightly_warning(cfg: dict[str, str], tag: str) -> None:
-    """One line when the nightly looks stopped or failed
+    """One line each when the nightly or the weekly looks stopped or failed
     (devtools/nightly_stale.py, which doctor.sh runs too). Never fails the
     gate: any error in the check is swallowed. summary.log is the primary
-    checkout's, where the nightly writes it, from any worktree."""
+    checkout's, where the nightly and the weekly write it, from any
+    worktree."""
     try:
         spec = importlib.util.spec_from_file_location(
             "fbf_nightly_stale", REPO_ROOT / "devtools" / "nightly_stale.py"
@@ -2590,15 +2589,22 @@ def nightly_warning(cfg: dict[str, str], tag: str) -> None:
         stale = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(stale)
         primary = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
-        level, text = stale.check(
-            primary / cfg["SLOW_TIER_REPORTS"],
-            float(cfg["NIGHTLY_STALE_HOURS"]),
-            primary,
-        )
+        reports = primary / cfg["SLOW_TIER_REPORTS"]
+        verdicts = [
+            (
+                "nightly",
+                stale.check(reports, float(cfg["NIGHTLY_STALE_HOURS"]), primary),
+            ),
+            (
+                "weekly",
+                stale.check(reports, stale.WEEKLY_HOURS, primary, gate="weekly"),
+            ),
+        ]
     except Exception:  # noqa: BLE001 -- a warning must never break a gate
         return
-    if level == "warn":
-        say(f"{tag}: WARNING nightly: {text}", err=True)
+    for gate, (level, text) in verdicts:
+        if level == "warn":
+            say(f"{tag}: WARNING {gate}: {text}", err=True)
 
 
 def run_cases(metrics, results: Path) -> list[dict]:
@@ -2663,14 +2669,38 @@ def _git_env() -> dict[str, str]:
     }
 
 
+# Each git call of the nightly's and the weekly's outer half (the fetch,
+# the checkout, the submodules' update) has a deadline (#3912): a fetch
+# that hangs on the network would otherwise hold the run to the service's
+# 16 h TimeoutStartSec with nothing named. Past it the call's process
+# group is killed, and the run fails at its checkout, filing its issue.
+GIT_DEADLINE = 1800.0
+
+
 def _git(cwd: Path, *args: str) -> str:
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         ["git", "-C", str(cwd), *args],
         env=_git_env(),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        check=False,
+        start_new_session=True,
     )
+    try:
+        out, err = proc.communicate(timeout=GIT_DEADLINE)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        raise NightlyError(
+            f"git {' '.join(args)}: past its deadline of {GIT_DEADLINE:g} s, killed"
+        ) from None
+    proc = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     if proc.returncode != 0:
         why = (proc.stderr.strip() or proc.stdout.strip()).splitlines()[-1:]
         raise NightlyError(f"git {' '.join(args)}: {why[0] if why else 'failed'}")
@@ -3585,19 +3615,7 @@ def cargo_listing(
     listing runs no case under the tool. `test` replaces `cargo test
     --locked` (the ASan leg's nightly command)."""
     cmd = [*(test or cargo_cmd("test")), *selected, "--", "--list", *args]
-    with log.open("a") as f:
-        f.write(f"--- weekly listing: {' '.join(cmd)} ---\n")
-        proc = subprocess.run(
-            cmd,
-            cwd=REPO_ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        f.write(proc.stdout)
-    return proc.returncode, proc.stdout.splitlines()
+    return run_captured(cmd, env, log, f"--- weekly listing: {' '.join(cmd)} ---")
 
 
 def weekly_memcheck(
@@ -4439,7 +4457,10 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     for crate in crates:
         start = time.monotonic()
         started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        crc = mutants.run_crate(crate, base / crate, log, env)
+        # The round's command run here, not by mutants.run_crate, so it
+        # is held to the leg's deadline (run_logged).
+        (base / crate).mkdir(parents=True, exist_ok=True)
+        crc = run_logged(mutants.round_command(crate, base / crate), env, log)
         try:
             record = mutants.matrix(
                 base / crate,
@@ -4481,33 +4502,167 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     return MutantsLeg(rc, counts, rows, sha)
 
 
-def run_logged(cmd: list[str], env: dict[str, str], log: Path) -> int:
-    """`cmd`'s output to `log` alone; its status."""
-    with log.open("a") as f:
-        f.write(f"--- {' '.join(cmd)} ---\n")
-        f.flush()
-        return subprocess.run(
-            cmd, cwd=REPO_ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, check=False
-        ).returncode
+# Each weekly leg's deadline (#3912): the seconds its commands may run,
+# summed over the leg, its builds included; a wait on the card lock is no
+# command and is not counted. About three times each leg's measured time
+# ("The weekly run": memcheck 29 min, ASan 5, the properties 2, Miri 13,
+# the mutant round 3 h 20), room for a cold build; together 14 h, inside
+# the service's 16 h TimeoutStartSec, so a hung leg is named before the
+# backstop kills the week unread.
+WEEKLY_DEADLINES: dict[str, float] = {
+    "memcheck": 3 * 3600.0,
+    "asan": 1.5 * 3600.0,
+    "properties": 3600.0,
+    "miri": 1.5 * 3600.0,
+    "mutants": 7 * 3600.0,
+}
+
+
+class LegDeadline:
+    """One weekly leg's deadline while it runs: `seconds` of its commands'
+    own run time, `spent` so far, and `running`, what was running when the
+    deadline killed it (None while it has not). A plain class, as
+    nightly_stale.py's Night."""
+
+    def __init__(self, leg: str, seconds: float) -> None:
+        self.leg = leg
+        self.seconds = seconds
+        self.spent = 0.0
+        self.running: str | None = None
+
+    def left(self) -> float:
+        return self.seconds - self.spent
+
+
+# The leg under way, which run_captured holds each command to; None outside
+# the weekly's legs, where a command runs unbounded as before.
+_LEG: LegDeadline | None = None
+
+
+@contextmanager
+def leg_deadline(leg: str, seconds: float | None = None):
+    """The weekly leg `leg` under its deadline (WEEKLY_DEADLINES, or
+    `seconds`): every run_captured, run_logged, cargo_listing and
+    build_library call inside is held to what is left of it."""
+    global _LEG
+    _LEG = LegDeadline(leg, WEEKLY_DEADLINES[leg] if seconds is None else seconds)
+    try:
+        yield _LEG
+    finally:
+        _LEG = None
+
+
+def still_running(cmd: list[str], text: str) -> str:
+    """What a command killed at its leg's deadline was running, from its
+    output `text`: the test binary and the case whose `test <name> ... `
+    line has no outcome yet (one test thread: libtest prints the name
+    before it runs the case), else the binary alone, else, between
+    binaries or in a build, the command and its last line."""
+    binary = case = None
+    last = ""
+    for line in text.splitlines():
+        if line.strip():
+            last = line.strip()
+        if m := CARGO_RUNNING.match(line):
+            binary, case = cargo_binary(m), None
+        elif CARGO_RESULT.match(line):
+            binary = case = None
+        elif m := TEST_STARTED.match(line):
+            rest = line[m.end() :].lstrip()
+            ended = rest.startswith(("ok", "FAILED", "ignored"))
+            case = None if ended else m.group(1)
+        elif case and line.strip().split(" ", 1)[0] in ("ok", "FAILED", "ignored"):
+            # Miri: a warning came between the name and its outcome.
+            case = None
+    if binary and case:
+        return f"{binary}: {case}"
+    if binary:
+        return f"{binary} (no case named: more than one test thread)"
+    said = shlex.join(cmd)
+    said = said if len(said) <= 200 else said[:199] + "\u2026"
+    return f"`{said}`, its last line: {last or '(none)'}"
 
 
 def run_captured(
-    cmd: list[str], env: dict[str, str], log: Path
+    cmd: list[str],
+    env: dict[str, str] | None,
+    log: Path,
+    header: str | None = None,
 ) -> tuple[int, list[str]]:
-    """`cmd`'s output to `log`, and back as lines; its status."""
+    """`cmd`'s output to `log` as it comes, and back as lines; its status.
+    Inside a weekly leg (leg_deadline) it is held to what is left of the
+    leg's deadline: past it the command's process group (a session of its
+    own) is killed, a line names what was still running (still_running),
+    and the status is DEADLINE_RC; once the deadline has passed, a command
+    is not started, and its status is DEADLINE_RC too."""
+    leg = _LEG
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = ""
+    closed = True
     with log.open("a") as f:
-        f.write(f"--- {' '.join(cmd)} ---\n")
-        proc = subprocess.run(
+        f.write((header or f"--- {' '.join(cmd)} ---") + "\n")
+        f.flush()
+        if leg is not None and (leg.running is not None or leg.left() <= 0):
+            f.write(f"--- not run: the {leg.leg} leg is past its deadline ---\n")
+            return DEADLINE_RC, []
+        start = time.monotonic()
+        proc = subprocess.Popen(
             cmd,
             cwd=REPO_ROOT,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
+            start_new_session=leg is not None,
         )
-        f.write(proc.stdout)
-    return proc.returncode, proc.stdout.splitlines()
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        until = None if leg is None else start + leg.left()
+        while True:
+            wait = 1.0 if until is None else min(1.0, until - time.monotonic())
+            if wait <= 0:
+                closed = False
+                break
+            if not select.select([fd], [], [], wait)[0]:
+                # The command gone and its output read: a daemon it started
+                # (sccache's server) may hold the pipe open, and is not waited
+                # for, as a command writing to the log file is not.
+                if proc.poll() is not None:
+                    break
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            got = decode.decode(chunk)
+            f.write(got)
+            f.flush()
+            text += got
+        if not closed:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        proc.stdout.close()
+        rc = proc.wait()
+        text += decode.decode(b"", final=True)
+        if leg is not None:
+            leg.spent += time.monotonic() - start
+    if not closed:
+        assert leg is not None
+        leg.running = still_running(cmd, text)
+        say(
+            f"weekly: {leg.leg}: past its deadline of {leg.seconds:g} s, killed;"
+            f" still running {leg.running}",
+            err=True,
+            log=log,
+        )
+        return DEADLINE_RC, text.splitlines()
+    return rc, text.splitlines()
+
+
+def run_logged(cmd: list[str], env: dict[str, str] | None, log: Path) -> int:
+    """`cmd`'s output to `log` alone; its status (run_captured's, so held
+    to a weekly leg's deadline the same way)."""
+    return run_captured(cmd, env, log)[0]
 
 
 def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
@@ -4556,6 +4711,10 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
+        "each leg under its deadline, its commands' own seconds (a wait on"
+        " the card lock not counted), past which what was running is killed"
+        " and named: "
+        + ", ".join(f"{leg} {s:g} s" for leg, s in WEEKLY_DEADLINES.items()),
         "6. the week's issue",
     ]
 
@@ -4578,22 +4737,38 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         return 2
     log = report / f"weekly-{stamp}-{rev}-{preset}.log"
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
-    leg = weekly_memcheck(tag, cfg, preset, jobs, log)
-    failed = [f"memcheck (rc={leg.rc})"] if leg.rc else []
+    failed: list[str] = []
+    killed: list[LegDeadline] = []
+
+    def under_deadline(name: str, run: Callable[[], NamedTuple]):
+        """One leg under its deadline (WEEKLY_DEADLINES): a leg it killed
+        fails with DEADLINE_RC, whatever the leg made of its last command,
+        and what was running is named on the summary line and in the
+        issue."""
+        with leg_deadline(name) as deadline:
+            got = run()
+        if deadline.running is not None:
+            killed.append(deadline)
+            got = got._replace(rc=DEADLINE_RC)
+            failed.append(
+                f"{name} (rc={DEADLINE_RC}: past its deadline of"
+                f" {deadline.seconds:g} s, still running {deadline.running})"
+            )
+        elif got.rc:
+            failed.append(f"{name} (rc={got.rc})")
+        return got
+
+    leg = under_deadline(
+        "memcheck", lambda: weekly_memcheck(tag, cfg, preset, jobs, log)
+    )
     # The card in turn: each leg takes it and gives it back.
-    asan = weekly_asan(tag, cfg, preset, jobs, log)
-    if asan.rc:
-        failed.append(f"asan (rc={asan.rc})")
+    asan = under_deadline("asan", lambda: weekly_asan(tag, cfg, preset, jobs, log))
     # The card is free again: the properties, Miri and the round need none.
-    props = weekly_props(tag, cfg, preset, jobs, log)
-    if props.rc:
-        failed.append(f"properties (rc={props.rc})")
-    miri = weekly_miri(tag, jobs, log)
-    if miri.rc:
-        failed.append(f"miri (rc={miri.rc})")
-    mut = weekly_mutants(tag, cfg, log)
-    if mut.rc:
-        failed.append(f"mutants (rc={mut.rc})")
+    props = under_deadline(
+        "properties", lambda: weekly_props(tag, cfg, preset, jobs, log)
+    )
+    miri = under_deadline("miri", lambda: weekly_miri(tag, jobs, log))
+    mut = under_deadline("mutants", lambda: weekly_mutants(tag, cfg, log))
     rc = leg.rc or asan.rc or props.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
@@ -4608,6 +4783,8 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
         f"  mutants={'/'.join(map(str, mut.counts))}"
     )
+    if killed:
+        summary += f"  deadline={','.join(d.leg for d in killed)}"
     if mut.sha:
         summary += f"  metrics={mut.sha[:12]}"
     week = {
@@ -4633,6 +4810,14 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         ]
         cases += [
             {"name": f, "binary": "miri", "status": "fail"} for f in miri.findings
+        ]
+        cases += [
+            {
+                "name": f"still running at its deadline: {d.running}",
+                "binary": d.leg,
+                "status": "fail",
+            }
+            for d in killed
         ]
         return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
 

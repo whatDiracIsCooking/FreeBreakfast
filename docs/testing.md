@@ -2976,7 +2976,52 @@ the card lock is the gates', so the two runs take the card in turn.
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
    binary with memcheck errors, each ASan or LSan report, each failing
-   property, and each Miri finding, is a failing case in its body.
+   property, each Miri finding, and what each leg past its deadline was
+   still running, is a failing case in its body.
+
+**Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h,
+ASan 1.5 h, the properties 1 h, Miri 1.5 h and the mutant round 7 h,
+about three times each leg's measured time (below) with room for a cold
+build, 14 h together, inside the service's 16-hour `TimeoutStartSec`, so
+a hung leg is named before that backstop kills the week unread. A
+deadline is the leg's commands' own seconds, its builds, self-checks,
+runs and listings summed; a wait on the card lock is no command and is
+not counted, so a week that waits out the night's run is not charged for
+it. Each command runs in a process group of its own, its output to the
+log as it comes; past the deadline the group is killed, and the leg's
+line names what was still running: the test binary and the case whose
+`test <name> ... ` line has no outcome yet (memcheck's and ASan's runs
+take one test thread, and Miri reports one CPU, so libtest names a case
+before it runs it), else the binary alone (the properties' threads),
+else, in a build, between binaries or in the mutant round, the command
+and its last line:
+`weekly: miri: past its deadline of 5400 s, killed; still running <binary>: <case>`.
+No later command of the leg starts, the leg fails with status 124
+whatever it made of the kill, the summary line carries
+`deadline=<leg>,…`, and the issue names what was running. The next leg
+runs as usual. The checkout's git calls (the fetch, the checkout, the
+submodules' update), shared with the nightly, are each held to 30 min
+(`GIT_DEADLINE`), past which the run fails at its checkout and files its
+issue. The nightly's #3900 protections, the generator reruns' turns and
+timeouts, pytest-timeout, the pytest phase's deadline and
+`devtools/case_runner.py`, are its inner half's ("The nightly", above):
+the weekly shares only the outer half, `test.py nightly`'s fetch and
+checkout, and runs no pytest and no cargo test under `case_runner.py`, so
+its legs' deadlines are its counterpart.
+
+**A week that has not run is caught** (#3912: the timer was never
+installed after #2291, and for ten days nothing said so). The staleness
+check, `devtools/nightly_stale.py --gate weekly`, reads the newest timer
+`test.py weekly` line of the primary checkout's `summary.log` as the
+nightly's ("How to tell it ran", above): a FAIL, or a PASS older than
+eight days (`WEEKLY_HOURS`, a week and a day's slack), is a warning, and
+so is none at all on a box that runs the nightly, its timer installed or
+a nightly line on record (which the container reads too), whether or not
+the weekly's timer is installed. A box that runs neither is a note.
+`test.py push` and `pr` print it as one `WARNING weekly:` line, and never
+fail on it; `devtools/doctor.sh` reports it under `weekly`, and on the
+host a weekly timer missing beside an installed nightly timer is a
+warning of its own, naming the service file that holds the commands.
 
 It is CUDA only (`--preset default`, the 3080): HIP has no memcheck, and
 the ASan leg follows the week's card. It
@@ -2986,7 +3031,9 @@ memcheck=P/F/I  memcheck-errors=N  unwrapped=N  asan=P/F/I  asan-findings=N
 asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and
-unviable mutants over every crate and `metrics=` its last record's commit.
+unviable mutants over every crate and `metrics=` its last record's commit;
+`deadline=<leg>,…`, before `metrics=`, names each leg killed at its
+deadline, and is left out when there is none.
 Memcheck and ASan write no `metrics` record: a time under either is no timing. `--dry-run` prints
 the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
