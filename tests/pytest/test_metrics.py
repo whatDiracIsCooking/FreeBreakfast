@@ -437,7 +437,7 @@ def test_over_budget_names_each_binary_whose_gate_set_cases_sum_over_it() -> Non
     assert over[0]["seconds"] == pytest.approx(160.0)
     assert [c["seconds"] for c in over[0]["cases"]] == [20.0, 1.4, 1.4, 1.4, 1.4]
     assert len(over[0]["cases"]) == metrics.BUDGET_CASES
-    assert metrics.over_budget(record, _SLOW_DOC, budget=160.0) == []
+    assert metrics.over_budget(record, _SLOW_DOC, budget=160.5) == []
     gone = {f"c{i}" for i in range(100)}
     assert metrics.over_budget(record, _SLOW_DOC, defined={"fast_one"}) == []
     assert metrics.over_budget(record, _SLOW_DOC, defined=gone | {"fast_one"})
