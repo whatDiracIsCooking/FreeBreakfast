@@ -565,6 +565,10 @@ own energy, the only check the open-shell path has (#3335, #3337).
 
 ## Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 
 ```text

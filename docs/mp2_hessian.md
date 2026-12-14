@@ -331,6 +331,10 @@ of PySCF's DF-MP2 relaxed dipole over the same basis and fit
 (`steps/tests/data/mp2_polarizability_reference.py`, "The bars").
 ## Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 After the gradient's chain ([`mp2_gradient.md`](mp2_gradient.md),
 "Steps"), its `mp2` among it, which takes the energy from
 `mp2_density`'s walk and alone writes `mp2.json` and

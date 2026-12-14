@@ -135,9 +135,21 @@ design questions, the config tables as the request, the trait item by
 item with each item's state, the wrapper and the locks, the step's side
 against its method crate's, what the steps crate tests, and the steps of
 writing one. It was written before the refactor's second milestone, which
-was built against it, and is renamed `docs/step.md` when the refactor
-closes. "A step's design" below, and the step's other partial homes, cite
-it rather than restate it.
+was built against it, as `docs/step.tmp.md`, and renamed when it described
+what was built. "A step's design" below, and the step's other partial
+homes, cite it rather than restate it.
+
+[`derivatives.md`](derivatives.md) is what every method's derivatives
+share, and a design of the same kind for the step layer above the
+methods: the property steps, generic structs over the method with one
+registry row an instantiation and one shape of refusal; the density
+contract, its argument types in `fb-integrals` and its two slots; the
+layout of the Hessian and the cubic by the order of the integral
+derivative; and what each method implements with a body of its own, with
+the issue that builds each piece. It was written before the refactor's
+third milestone finished, as `step.md` was before its second, and the
+method pages above keep their mathematics and cite it for what they
+share.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, one file

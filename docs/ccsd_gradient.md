@@ -315,6 +315,10 @@ empty, `exchange` is the store's whole three-center and metric terms.
 
 ## Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 After the SCF, `mo_store` and `ccsd` ([`ccsd.md`](ccsd.md), "Steps"):
 
 ```text

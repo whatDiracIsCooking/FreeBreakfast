@@ -796,6 +796,10 @@ tight tolerances themselves.
 
 ### Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 Three steps of `fb-steps`, after the SCF:
 
 - **`one_electron_gradient`**, a host step: at the converged

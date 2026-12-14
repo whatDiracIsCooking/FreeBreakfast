@@ -482,6 +482,10 @@ writes them, with the field columns' CP record beside the coordinates'.
 
 ## Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
 
 ```text

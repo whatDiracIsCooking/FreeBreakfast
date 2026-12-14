@@ -686,6 +686,10 @@ at its line, `InvalidConfig`, the message saying where it went:
 
 ### Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 Six steps of `fb-steps` after `gradient`'s three:
 
 ```text
