@@ -35,6 +35,7 @@ mod mp2_hessian_response_host;
 mod mp2_host;
 mod multipoles_host;
 mod nevpt2_gradient_host;
+mod nevpt2_hessian_host;
 mod nevpt2_host;
 mod property_traits_host;
 mod scf_files_host;

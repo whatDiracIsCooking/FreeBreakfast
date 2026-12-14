@@ -1,0 +1,249 @@
+//! `[hessian]` beside `[nevpt2]` with no device (tier 3,
+//! `docs/nevpt2_hessian.md`, "Config"): the config's refusals, each an
+//! `Error` value from setup at `[hessian]`'s line, naming its keys.
+//!
+//! - Refused, `InvalidConfig`: a `[casci]` reference; `frozen_core` other
+//!   than `false` or 0; `contraction = "pc"` (until #3365); a state
+//!   average's root without `quasi_degenerate`; `[hessian] root` other
+//!   than 0 without it; with it a `root` past the QD states or other than
+//!   a `[gradient] root` beside it; `coordinates` beside `[casscf]` alone
+//!   or `[scf]`.
+//! - The coordinates' validation: a key not square, of a side other than
+//!   `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
+//!   refused `InvalidConfig` naming what failed; the Cartesians, a rotation
+//!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted.
+//! - Past every refusal the chain, `Unsupported` naming #3363, for a
+//!   one-root SC Hessian and a QD state's, in place of the generic miss.
+
+use std::path::Path;
+
+use crate::common;
+
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::Backing;
+use fb_steps::{Config, Run, run};
+
+/// One root's CAS(4,4) of water.
+const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
+/// Its two roots' state average.
+const SA2: &str = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+/// SC-NEVPT2 of one root.
+const SC: &str = "[nevpt2]\ncontraction = \"sc\"\n";
+/// SC-QD-NEVPT2.
+const QD: &str = "[nevpt2]\ncontraction = \"sc\"\nquasi_degenerate = true\n";
+
+/// The config of `xyz` in `basis` with `tables` after `[eri]`, and its
+/// `[hessian]` line, 1-based.
+fn text_of(xyz: &str, basis: &str, tables: &str) -> (String, usize) {
+    let text = format!(
+        "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
+    );
+    let line = text
+        .lines()
+        .position(|l| l == "[hessian]")
+        .expect("[hessian]")
+        + 1;
+    (text, line)
+}
+
+/// [`text_of`]'s run at setup in `dir`, dry.
+fn dry_in(dir: &Path, (text, _): &(String, usize)) -> Result<Run> {
+    let mut config = Config::parse(text, dir)?;
+    config.output = None;
+    run(config, Backing::Dry)
+}
+
+/// The error of water's run in cc-pVDZ with `tables`, which is refused at
+/// `[hessian]`'s line as `kind`, naming each of `names`.
+fn refused(tables: &str, kind: ErrorKind, names: &[&str]) -> Error {
+    let config = text_of("h2o.xyz", "cc-pvdz", tables);
+    let Err(error) = dry_in(&common::geometry(""), &config) else {
+        panic!("{tables} is refused");
+    };
+    println!("{error}");
+    assert_eq!(error.kind, kind, "{error}");
+    let at = format!("config:{}: ", config.1);
+    assert!(error.message.starts_with(&at), "{at}: {error}");
+    for name in names {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
+    error
+}
+
+/// The chain's refusal: `Unsupported` at `[hessian]`'s line naming #3363,
+/// and not the generic miss's "has no Hessian".
+fn not_built(error: &Error) {
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(error.message.contains("not built (#3363)"), "{error}");
+    assert!(!error.message.contains("has no Hessian"), "{error}");
+}
+
+/// `coordinates = q` as a TOML line.
+fn key(q: &[Vec<f64>]) -> String {
+    let rows: Vec<String> = q
+        .iter()
+        .map(|row| {
+            let r = row.iter().map(|v| match v.is_nan() {
+                true => "nan".to_owned(),
+                false => format!("{v:?}"),
+            });
+            let r: Vec<String> = r.collect();
+            format!("[{}]", r.join(", "))
+        })
+        .collect();
+    format!("coordinates = [{}]\n", rows.join(", "))
+}
+
+/// The identity of side `n`.
+fn identity(n: usize) -> Vec<Vec<f64>> {
+    (0..n)
+        .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
+        .collect()
+}
+
+/// Each refusal of `[hessian]` beside `[nevpt2]` but the coordinates',
+/// `InvalidConfig` at `[hessian]`'s line naming its keys.
+#[test]
+fn each_refusal_names_its_key_at_the_hessians_line() {
+    let casci = "[casci]\nncas = 4\nnelecas = 4\n";
+    let cases: [(String, &[&str]); 10] = [
+        (format!("{casci}{SC}[hessian]\n"), &["[casci]", "[casscf]"]),
+        (
+            format!("{CASSCF}{SC}frozen_core = true\n[hessian]\n"),
+            &["[nevpt2] frozen_core", "all-electron"],
+        ),
+        (
+            format!("{CASSCF}{SC}frozen_core = 1\n[hessian]\n"),
+            &["[nevpt2] frozen_core"],
+        ),
+        (
+            format!("{CASSCF}[nevpt2]\n[hessian]\n"),
+            &["[nevpt2] contraction = \"pc\"", "#3365"],
+        ),
+        (
+            format!("{SA2}{SC}[hessian]\n"),
+            &["[casscf] nroots = 2", "quasi_degenerate"],
+        ),
+        (
+            format!("{SA2}{SC}[hessian]\nroot = 1\n"),
+            &["[casscf] nroots = 2", "quasi_degenerate"],
+        ),
+        (
+            format!("{CASSCF}{SC}[hessian]\nroot = 1\n"),
+            &["[hessian] root = 1", "past the last"],
+        ),
+        (
+            format!("{SA2}{QD}[hessian]\nroot = 2\n"),
+            &["[hessian] root = 2", "past the last"],
+        ),
+        (
+            format!("{SA2}{QD}[gradient]\nroot = 0\n[hessian]\nroot = 1\n"),
+            &["[hessian] root = 1", "[gradient] root = 0"],
+        ),
+        (
+            format!("{CASSCF}[hessian]\n{}", key(&identity(9))),
+            &["[hessian] coordinates", "[nevpt2]"],
+        ),
+    ];
+    for (tables, names) in cases {
+        refused(&tables, ErrorKind::InvalidConfig, names);
+    }
+    let error = refused(
+        &format!("[scf]\n[hessian]\n{}", key(&identity(9))),
+        ErrorKind::InvalidConfig,
+        &["[hessian] coordinates", "[nevpt2]"],
+    );
+    assert!(!error.message.contains("has no Hessian"), "{error}");
+}
+
+/// A key not square, of side 3 (not water's 9), holding a NaN, and a
+/// rotation that is not orthonormal by 1e-6 are each refused naming what
+/// failed; the Cartesians and an exact rotation of them pass to the
+/// chain's refusal.
+#[test]
+fn the_coordinates_are_refused_unless_an_orthonormal_square_of_side_three_n_atom() {
+    let mut short = identity(9);
+    short[4].pop();
+    let mut nan = identity(9);
+    nan[2][7] = f64::NAN;
+    let mut skew = identity(9);
+    skew[1][0] = 1e-6;
+    for (q, names) in [
+        (short, &["not square", "row 4 of 8"][..]),
+        (identity(3), &["of side 3", "3 n_atom = 9"]),
+        (nan, &["[2][7] = NaN", "not finite"]),
+        (skew, &["not orthonormal", "element is 1.000e-6"]),
+    ] {
+        let tables = format!("{CASSCF}{SC}[hessian]\n{}", key(&q));
+        refused(&tables, ErrorKind::InvalidConfig, names);
+    }
+    // A rotation by a quarter turn about z of each atom: exact in binary.
+    let mut turn: Vec<Vec<f64>> = (0..9).map(|_| [0.0; 9].to_vec()).collect();
+    for a in 0..3 {
+        let x = 3 * a;
+        (turn[x][x + 1], turn[x + 1][x], turn[x + 2][x + 2]) = (1.0, -1.0, 1.0);
+    }
+    for q in [identity(9), turn] {
+        let tables = format!("{CASSCF}{SC}[hessian]\n{}", key(&q));
+        not_built(&refused(&tables, ErrorKind::Unsupported, &["[hessian]"]));
+    }
+}
+
+/// `nh3_cs_sto3g`'s symmetry-adapted coordinates, its A′ and A″ rows over
+/// the C_s ammonia, are accepted: setup passes them to the chain's refusal.
+#[test]
+fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_hessian/nh3_cs_sto3g.json");
+    let case: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rows = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let q: Vec<Vec<f64>> = (case["coordinates"]["vectors"].as_array().unwrap().iter())
+        .map(rows)
+        .collect();
+    assert_eq!(q.len(), 12, "ammonia's 3 n_atom");
+    let atoms = case["atoms"].as_array().unwrap();
+    let mut xyz = format!("{}\nnh3_cs_sto3g, Angstrom\n", atoms.len());
+    for atom in atoms {
+        let r: Vec<String> = (rows(&atom["coord"]).into_iter())
+            .map(|x| format!("{:.17e}", x * common::ANGSTROM_PER_BOHR))
+            .collect();
+        xyz += &format!("{} {}\n", atom["symbol"].as_str().unwrap(), r.join(" "));
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nevpt2_hessian_host");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("nh3_cs_sto3g.xyz"), xyz).unwrap();
+    let tables = format!(
+        "[casscf]\nncas = 2\nnelecas = 2\n{SC}[hessian]\n{}",
+        key(&q)
+    );
+    let config = text_of("nh3_cs_sto3g.xyz", "sto-3g", &tables);
+    let Err(error) = dry_in(&dir, &config) else {
+        panic!("the chain is not built");
+    };
+    assert!(
+        error.message.starts_with(&format!("config:{}: ", config.1)),
+        "{error}"
+    );
+    not_built(&error);
+}
+
+/// Past every refusal, a one-root SC Hessian and a QD state's are refused
+/// as not built, naming #3363, beside a `[gradient]` too; the generic
+/// miss's "nevpt2 has no Hessian" is not reached.
+#[test]
+fn the_chain_is_refused_as_not_built_naming_its_issue() {
+    for tables in [
+        format!("{CASSCF}{SC}[hessian]\n"),
+        format!("{CASSCF}{SC}[gradient]\n[hessian]\nterms = true\n"),
+        format!("{SA2}{QD}[hessian]\nroot = 1\n"),
+        format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\n"),
+    ] {
+        not_built(&refused(&tables, ErrorKind::Unsupported, &["[nevpt2]"]));
+    }
+}

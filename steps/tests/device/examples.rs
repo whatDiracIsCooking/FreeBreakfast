@@ -2444,8 +2444,9 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// instead: `input` names a previous run's directory, which must exist;
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
-/// then sets.
-const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
+/// then sets; `[hessian] coordinates`, the NEVPT2 Hessian's, whose chain
+/// is refused as not built until #3363, and whose example #4027 adds.
+const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.coordinates"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

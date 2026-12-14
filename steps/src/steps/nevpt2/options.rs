@@ -31,7 +31,8 @@ use crate::steps::nac::Nac;
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
 /// as parsing refuses them, an unknown `contraction` and an unknown key,
-/// each naming it and its line.
+/// each naming it and its line. `[hessian]` beside it is
+/// [`HessianTable`](crate::HessianTable)'s to refuse.
 ///
 /// ```
 /// use std::path::Path;

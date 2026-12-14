@@ -103,6 +103,13 @@ pub struct HessianTable {
     /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
     /// line, under any other method.
     pub root: Option<usize>,
+    /// Beside `[nevpt2]`, the coordinates the Hessian is taken in, `3 n_atom`
+    /// rows of `3 n_atom`, finite and orthonormal to 1e-10, each a coordinate
+    /// over the Cartesians in the atoms' order (`docs/nevpt2_hessian.md`,
+    /// "Config"). Absent, the Cartesians; refused, `InvalidConfig` at the
+    /// table's line naming the key and what failed, past those or under any
+    /// other method.
+    pub coordinates: Option<Vec<Vec<f64>>>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -123,9 +130,12 @@ impl Table for HessianTable {
     /// Where the config asks for the Hessian: the run's method's own
     /// refusal of the reference first, then an open shell refused,
     /// `Unsupported` at `[molecule]`'s spin line, in the one shape of
-    /// `docs/derivatives.md`, "The refusal"; beside `[casscf]`, the
-    /// CASSCF's refusals (`casscf::hessian`'s `refused`), and beside any
-    /// other method a `root`, `InvalidConfig` naming the key.
+    /// `docs/derivatives.md`, "The refusal"; beside `[nevpt2]`, the
+    /// NEVPT2's refusals (`casscf::hessian`'s `nevpt2_refused`), then the
+    /// coordinates' (`coordinates`), then the chain, `Unsupported` until
+    /// it is built (#3363); beside `[casscf]` alone,
+    /// the CASSCF's (`casscf::hessian`'s `refused`); and beside any other
+    /// method a `root` or `coordinates`, `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<Hessian<Scf>>() {
             return Ok(());
@@ -144,6 +154,19 @@ impl Table for HessianTable {
             )));
         }
         let at = config.tables.at(Hessian::<Scf>::TABLE).unwrap_or_default();
+        if config.written::<crate::Nevpt2Step>() {
+            crate::steps::casscf::hessian::nevpt2_refused(self, config, at)?;
+            coordinates(self, dims, at)?;
+            return Err(Error::unsupported(format!(
+                "{at}: [hessian] beside [nevpt2]: its chain is not built (#3363)"
+            )));
+        }
+        if self.coordinates.is_some() {
+            return Err(Error::config(format!(
+                "{at}: [hessian] coordinates: the coordinates are the NEVPT2 Hessian's, and the \
+                 run's method is not [nevpt2]; remove the key"
+            )));
+        }
         if config.written::<crate::CasscfStep>() {
             return crate::steps::casscf::hessian::refused(self, config, at);
         }
@@ -155,6 +178,40 @@ impl Table for HessianTable {
         }
         Ok(())
     }
+}
+
+/// `[hessian] coordinates`, `table`'s, at `at`, `[hessian]`'s line:
+/// `InvalidConfig` naming the key where it is not square, its side not
+/// `3 n_atom`, an entry not finite, or an element of `Q Qᵀ − 1` past 1e-10,
+/// naming the side or the largest; absent, nothing.
+pub(crate) fn coordinates(table: &HessianTable, dims: &Dims, at: &str) -> Result<()> {
+    let refused = |why: String| Err(Error::config(format!("{at}: [hessian] coordinates {why}")));
+    let q = table.coordinates.as_deref().unwrap_or_default();
+    let (side, n) = (q.len(), 3 * dims.n_atom);
+    if let Some((i, row)) = q.iter().enumerate().find(|(_, row)| row.len() != side) {
+        return refused(format!(
+            "is not square: {side} rows, row {i} of {}",
+            row.len()
+        ));
+    }
+    if table.coordinates.is_some() && side != n {
+        return refused(format!("is of side {side}, not 3 n_atom = {n}"));
+    }
+    let pairs = (0..side).flat_map(|i| (0..side).map(move |j| (i, j)));
+    if let Some((i, j)) = pairs.clone().find(|&(i, j)| !q[i][j].is_finite()) {
+        return refused(format!("[{i}][{j}] = {}, which is not finite", q[i][j]));
+    }
+    let dot = |i: usize, j: usize| -> f64 { q[i].iter().zip(&q[j]).map(|(x, y)| x * y).sum() };
+    let error = |(i, j): (usize, usize)| (dot(i, j) - f64::from(u8::from(i == j))).abs();
+    if let Some((i, j)) = pairs.max_by(|&a, &b| error(a).total_cmp(&error(b)))
+        && error((i, j)) > 1e-10
+    {
+        return refused(format!(
+            "is not orthonormal to 1e-10: its largest |Q Qᵀ − 1| element is {:.3e}, at ({i}, {j})",
+            error((i, j))
+        ));
+    }
+    Ok(())
 }
 
 /// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
