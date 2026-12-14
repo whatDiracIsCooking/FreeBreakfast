@@ -16,11 +16,18 @@
 //! none at all leaves the multipliers' term I^x z alone. **The layout is
 //! the operator's** ([`ThirdDerivative::size`]): the packed pairs, each
 //! root's CI rows as they are (the energy's convention), then a Θ for
-//! each pair that rotates at the average's weights w ([`rotating_pairs`]).
-//! Such a pair takes v's Θ row where v rotates it too, and 0 where v's
-//! weights on it are equal; a pair that rotates under v alone (equal
-//! average weights) has no slot and is dropped, the eliminated pairs'
-//! term ([`root_rotation`](crate::root_rotation)) carrying it.
+//! each pair that rotates at the average's weights w ([`rotating_pairs`]),
+//! or with [`Spans::with_rotations`] at [`Rotations::Every`] for every
+//! pair, the equal pairs' too (`docs/nevpt2_hessian.md`, "The Z terms"):
+//! the operator's own choice ([`ThirdDerivative::with_rotations`]), which
+//! [`Tenants::z_c`]'s dc_r and the right-hand side's Θ rule then follow.
+//! Nothing is inferred from the weights. A pair with a slot takes v's Θ
+//! row where v rotates it too, and 0 where v's weights on it are equal (an
+//! equal pair's rows of E_SA's right-hand side are zero, its third
+//! derivatives along them are not); at [`Rotations::Unequal`] a pair that
+//! rotates under v alone (equal average weights) has no slot and is
+//! dropped, the eliminated pairs' term
+//! ([`root_rotation`](crate::root_rotation)) carrying it.
 //!
 //! **I^x z** is [`ThirdDerivative::apply_integrals`] (the caller's
 //! operator, built at z) over the derivative integrals of
@@ -99,7 +106,7 @@
 //! | `casscf_z_terms`' `lxlambda`: `df_derivatives` at `rhs_weights`, packed, plus `df_integral_derivatives` over the operator | [`Tenants::lxl`]: the caller's stacks at v ([`Rhs`]), packed, plus I^x z |
 //! | `rhs_weights` empty | `rhs` `None`: I^x z alone |
 //! | none: the C++ tree has no CASSCF dipole derivative | [`Tenants::lxf`]: L_λF at h^F, I^F z plus the field's [`Rhs`] |
-//! | Θ packed for every pair when any rotates | Θ for the pairs that rotate at w, [`rotating_pairs`]' rule, as the operator holds them |
+//! | Θ packed for every pair when any rotates | Θ for the pairs that rotate at w, [`rotating_pairs`]' rule, as the operator holds them; at [`Rotations::Every`] ([`Spans::with_rotations`]) every pair's, the C++ `equal_rotations` |
 //! | `casscf_z_terms_footprint`'s L_xλ part | [`Spans::new`]'s layout, [`least`] |
 //! | `lxy`, z_o's: `df_casscf_exy` along K_z | [`Tenants::z_o`], the pieces |
 //! | `lxy`, z_c's: half the difference of `df_casscf_exy` at c ± dc | [`Tenants::z_c`], the transition RDMs and F^\[x\] by the same polarization, for the step's one explicit pass |
@@ -134,7 +141,7 @@ use crate::fock::{self, Matrices};
 use crate::hessian_explicit::{self, Pieces};
 use crate::home;
 use crate::orbital_pairs::Pairs;
-use crate::third_derivative::ThirdDerivative;
+use crate::third_derivative::{Rotations, ThirdDerivative};
 use crate::zvector::rotating_pairs;
 
 /// The GPU the operator and the walk's outputs live on.
@@ -200,6 +207,8 @@ struct Shape {
     size: usize,
     atoms: usize,
     own: usize,
+    /// Which pairs carry Θ in the layout.
+    rotations: Rotations,
 }
 
 /// [`Tenants::lxl`]'s tenants of the caller's step scratch on gpu0: the
@@ -339,9 +348,48 @@ impl Spans {
         (dim, weights): (usize, &[f64]),
         (atoms, own): (usize, usize),
     ) -> Result<Spans> {
+        Spans::with_rotations(
+            (device, pinned),
+            dims,
+            (n_mo, n_core, n_act),
+            (dim, weights),
+            (atoms, own),
+            Rotations::Unequal,
+        )
+    }
+
+    /// [`Self::new`] with Θ at `rotations`' pairs ([`Rotations`]): the
+    /// operator's layout at [`ThirdDerivative::with_rotations`]'s same choice,
+    /// which [`Tenants::lxl`]'s and [`Tenants::lxf`]'s operator, [`Tenants::z_c`]'s
+    /// dc_r and [`Tenants::lxy`] then take. The layout at `(n_mo, n_core, n_act)` orbitals of the manager of
+    /// `dims`, for `n_roots = weights.len()` roots of `dim` determinants
+    /// each in the full layout at the average's `weights`, and runs of at
+    /// most `atoms` atoms, L_xλ's of `own`, after what `device` and
+    /// `pinned` already hold. On gpu0 L_xλ's run's h^x and τ^x (`3 own
+    /// n_mo²` each), B^x (`3 own n_aux n_mo²`) and covectors (`3 own`
+    /// columns of [`ThirdDerivative::size`]); pinned, the covectors' read.
+    /// [`Tenants::z_o`] and [`Tenants::z_c`] walk runs of `atoms`, holding
+    /// none of these: `own` is 0, and the four are empty, for a caller
+    /// that takes neither [`Tenants::lxl`] nor [`Tenants::lxf`].
+    ///
+    /// # Errors
+    /// [`Pairs::new`]'s, for spaces past `n_mo` or pairs past a 32-bit
+    /// index.
+    #[debug_requires(
+        le!(1, atoms) && le!(own, atoms) && le!(1, weights.len()),
+        "a run's atom, L_xλ's run within it, and a root"
+    )]
+    pub fn with_rotations(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (dim, weights): (usize, &[f64]),
+        (atoms, own): (usize, usize),
+        rotations: Rotations,
+    ) -> Result<Spans> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let roots = weights.len();
-        let theta = rotating_pairs(weights).filter(|&p| p).count();
+        let theta = rotations.slots(weights);
         let size = count + dim * roots + theta;
         let (m, q, s) = (n_mo, dims.n_aux, 3 * own);
         Ok(Spans {
@@ -358,6 +406,7 @@ impl Spans {
                 size,
                 atoms,
                 own,
+                rotations,
             },
             h: device.span(s * m * m),
             tau: device.span(s * m * m),
@@ -704,7 +753,8 @@ impl Tenants<'_> {
             }
             let from = &rhs.theta[x * own..][..own];
             let (mut slot, mut at) = (0, 0);
-            for (average, mix) in rotating_pairs(weights).zip(rotating_pairs(rhs.weights)) {
+            let slots = self.shape.rotations.pairs(weights);
+            for (average, mix) in slots.zip(rotating_pairs(rhs.weights)) {
                 if average && mix {
                     theta_rows[slot] += from[at];
                 }
@@ -997,7 +1047,7 @@ impl Tenants<'_> {
         }
         let rotating = (0..nr)
             .flat_map(|low| (low + 1..nr).map(move |high| (low, high)))
-            .zip(rotating_pairs(point.weights))
+            .zip(self.shape.rotations.pairs(point.weights))
             .filter_map(|(pair, rotates)| rotates.then_some(pair));
         for ((low, high), value) in rotating.zip(&z[count + lr..count + lr + theta]) {
             for i in 0..dim {

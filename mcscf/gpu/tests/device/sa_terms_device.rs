@@ -38,6 +38,22 @@
 //!   in the operator's layout (the module's Θ rule), to 1e-10 of the
 //!   largest element: one addition apart.
 //!
+//! **Every pair's rotation** ([`Rotations::Every`] through
+//! `sa_terms::Spans::with_rotations`, #4002), its own plan:
+//!
+//! - **L_xλ with no right-hand side against `lxl_every_*`** at the two
+//!   cases with an equal pair, three equal weights and (0.4, 0.4, 0.2), at
+//!   the fixture's seeded unit z with every pair's Θ drawn: I^x z over
+//!   every coordinate, the equal pairs' Θ rows the new ones, against the
+//!   generator's difference of Z·g's gradient along z at the integrals I^x
+//!   (its `every` part, held to 1e-8 against half its step), to 1e-7
+//!   absolute, the CI rows by their singlet parts.
+//! - **Every against Unequal at (0.5, 0.3, 0.2)**, where every pair
+//!   rotates already: the same layout, and L_xλ at root 0's z with no
+//!   right-hand side and with a synthetic one at root 0's one-hot weights
+//!   (pair (1, 2) not rotating there, so the Θ rule's zero is taken) the
+//!   same to 1e-12 absolute, the one code path over the one layout.
+//!
 //! Measured on the RTX 3080 (CUDA): `lxl_lambda` within 3.0e-11 at every
 //! root, of a largest 0.8; I^F z within 1.5e-12 of its largest element
 //! (the tree's h^F off the generator's by 8.8e-11); linearity within
@@ -78,7 +94,7 @@ use fb_mcscf::derivative::{self, Point, Stacks};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms::{self, Rhs};
-use fb_mcscf::third_derivative::{self, ThirdDerivative};
+use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
@@ -103,6 +119,12 @@ const CASES: [&str; 4] = [
 ];
 /// The ring of the manager's passes.
 const RING: usize = 2;
+/// The cases with an equal pair, at every pair's rotation.
+const EVERY_CASES: [&str; 2] = ["h2o_631g_sa3", "h2o_631g_sa3_mixed"];
+/// The case Every and Unequal agree at, its index in [`CASES`].
+const ALL_ROTATE: usize = 3;
+/// Every against Unequal where they are one layout: the same code path.
+const SAME_BAR: f64 = 1e-12;
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -116,12 +138,12 @@ fn read(file: &str) -> Vec<f64> {
 
 /// The fixture's (orb, ci, theta) of `columns` vectors in the operator's
 /// layout: the packed pairs, each root's d, then Θ_sr for each pair r < s
-/// that rotates at `weights`.
+/// that rotates at `weights`, or with `every` each pair.
 fn pack(
     (orb, ci, theta): (&[f64], &[f64], &[f64]),
     (m, nc, a): (usize, usize, usize),
     dim: usize,
-    weights: &[f64],
+    (weights, every): (&[f64], bool),
     columns: usize,
 ) -> Vec<f64> {
     let o = nc + a;
@@ -137,7 +159,7 @@ fn pack(
         out.extend_from_slice(&ci[col * dim * r..][..dim * r]);
         let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
         for ((low, high), rotates) in pairs.zip(rotating_pairs(weights)) {
-            if rotates {
+            if rotates || every {
                 out.push(theta[col * r * r + high + r * low]);
             }
         }
@@ -166,6 +188,18 @@ struct Case {
     roots: Vec<Root>,
 }
 
+/// A case at every pair's rotation: C (the tree's AO rows), the roots, the
+/// fixture's z and `lxl_every_*` (every coordinate's column) in the
+/// operator's layout at [`Rotations::Every`].
+struct EveryCase {
+    name: String,
+    weights: Vec<f64>,
+    c: Vec<f64>,
+    ci: Vec<f64>,
+    z: Vec<f64>,
+    lxl: Vec<f64>,
+}
+
 struct Shared {
     basis: BasisSet,
     aux: BasisSet,
@@ -178,6 +212,7 @@ struct Shared {
     alpha: StringSet,
     beta: StringSet,
     cases: Vec<Case>,
+    every: Vec<EveryCase>,
 }
 
 struct Run {
@@ -186,6 +221,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<Probe>,
+    every: Slot<Every>,
 }
 
 impl Bus for Run {
@@ -747,7 +783,7 @@ fn field(s: &Shared, c: &[f64]) -> Vec<f64> {
 }
 
 /// The plan on gpu0, budgeted and run.
-fn run() -> Plan<Run> {
+fn run(every_pair: bool) -> Plan<Run> {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),
     )
@@ -800,6 +836,7 @@ fn run() -> Plan<Run> {
                 }
             };
             let three = |arrays: &serde_json::Value, prefix: &str, columns: usize| {
+                let every = false;
                 pack(
                     (
                         &array(arrays, &format!("{prefix}orb")),
@@ -808,7 +845,7 @@ fn run() -> Plan<Run> {
                     ),
                     (m, nc, a),
                     dim,
-                    &weights,
+                    (&weights, every),
                     columns,
                 )
             };
@@ -837,6 +874,43 @@ fn run() -> Plan<Run> {
                 lambda: three(arrays, "lambda_", n3),
                 h_f: array(arrays, "lxf_h"),
                 roots,
+                weights,
+            }
+        })
+        .collect();
+    let every = EVERY_CASES
+        .iter()
+        .map(|name| {
+            let case = all.iter().find(|c| c["name"] == *name).expect("the case");
+            let weights = floats(&case["weights"]);
+            let arrays = &case["arrays"];
+            let file = |key: &str| read(arrays[key].as_str().expect(key));
+            let vector = |prefix: &str, columns| {
+                pack(
+                    (
+                        &file(&format!("{prefix}orb")),
+                        &file(&format!("{prefix}ci")),
+                        &file(&format!("{prefix}theta")),
+                    ),
+                    (m, nc, a),
+                    dim,
+                    (&weights, true),
+                    columns,
+                )
+            };
+            let pyscf = file("c");
+            let mut c = vec![0.0; n * m];
+            for (to, &from) in order.iter().enumerate() {
+                for i in 0..m {
+                    c[to + n * i] = pyscf[from + n * i];
+                }
+            }
+            EveryCase {
+                name: (*name).to_owned(),
+                c,
+                ci: file("ci"),
+                z: vector("every_z_", 1),
+                lxl: vector("lxl_every_", n3),
                 weights,
             }
         })
@@ -881,12 +955,19 @@ fn run() -> Plan<Run> {
             alpha,
             beta,
             cases,
+            every,
         },
         eri: Slot::new(),
         probe: Slot::new(),
+        every: Slot::new(),
     });
     let mut dag = Dag::new();
-    dag.add(EriS).add(ProbeS);
+    dag.add(EriS);
+    if every_pair {
+        dag.add(EveryS);
+    } else {
+        dag.add(ProbeS);
+    }
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -903,7 +984,7 @@ fn largest(x: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
-    let plan = run();
+    let plan = run(false);
     let s = &plan.bus().shared;
     let n3 = 3 * s.molecule.natoms() as usize;
     let probe = plan.output(ProbeS);
@@ -1005,5 +1086,310 @@ fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
                  off by {off:e} of {top:e}"
             );
         }
+    }
+}
+
+/// The Every run's results: each equal-pair case's L_xλ with no right-hand
+/// side, and at [`ALL_ROTATE`] Unequal's and Every's sizes and L_xλ with
+/// none and with the synthetic right-hand side, every coordinate's column
+/// in the operator's layout.
+struct Every {
+    lxl: Vec<Vec<f64>>,
+    sizes: [usize; 2],
+    same: [[Vec<f64>; 2]; 2],
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    z: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    layouts: Option<(
+        derivative::Spans,
+        third_derivative::Spans,
+        [sa_terms::Spans; 2],
+    )>,
+    tables: Option<common::Tables>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+}
+
+/// A right-hand side at root 0's one-hot weights over three roots, its
+/// values a fixed function of their index: Θ for the pairs (0, 1) and
+/// (0, 2), the ones those weights rotate.
+fn synthetic(n3: usize, count: usize, ci: usize) -> Owned {
+    let fill = |len: usize, phase: f64| -> Vec<f64> {
+        (0..len).map(|i| (0.37 * i as f64 + phase).sin()).collect()
+    };
+    let weights = vec![1.0, 0.0, 0.0];
+    let own = rotating_pairs(&weights).filter(|&p| p).count();
+    (
+        fill(n3 * count, 0.1),
+        fill(n3 * ci, 0.2),
+        fill(n3 * own, 0.3),
+        weights,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct EveryS;
+
+impl Step<Run> for EveryS {
+    const NAME: &'static str = "every";
+    type Output = Every;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Every> {
+        &bus.every
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (m, nc, a) = s.orbitals;
+        let calls = [
+            derivative::least(&s.dims, &s.aux, (m, nc, a)),
+            sa_terms::least(&s.dims, &s.aux, m),
+        ];
+        let most = calls
+            .into_iter()
+            .fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriS, most.0, most.1);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Every> {
+        let n = s.dims.n_ao;
+        let (m, nc, a) = s.orbitals;
+        derivative::fits(&s.dims, &s.aux, (m, nc, a), None)?;
+        sa_terms::fits(&s.dims, &s.aux, m, None)?;
+        let count = Pairs::new(m, nc, a)?.count();
+        let dim = ci_dim(s);
+        let atoms = s.molecule.natoms() as usize;
+        // Every case here is three roots: one layout of each, carved once.
+        let weights = [1.0 / 3.0; 3];
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let walk = derivative::Spans::new(
+            (&mut device, &mut pinned),
+            &s.dims,
+            &sizing,
+            (m, nc, a),
+            (3, atoms),
+        );
+        let op = third_derivative::Spans::new(
+            (&mut device, &mut pinned),
+            &s.dims,
+            (&s.alpha, &s.beta),
+            (m, nc, a),
+            3,
+        )?;
+        // The walk a run of one atom at a time. At three roots every pair
+        // has a slot under either choice at (0.5, 0.3, 0.2), so the two
+        // layouts are laid out at the averages they run at.
+        let mut terms = |weights: &[f64], rotations| {
+            sa_terms::Spans::with_rotations(
+                (&mut device, &mut pinned),
+                &s.dims,
+                (m, nc, a),
+                (dim, weights),
+                (1, 1),
+                rotations,
+            )
+        };
+        let unequal = terms(&s.cases[ALL_ROTATE].weights, Rotations::Unequal)?;
+        let every = terms(&weights, Rotations::Every)?;
+        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        let widest = count + dim * 3 + 3;
+        lock_eri_and_every_gpu(budget);
+        Ok(Every {
+            lxl: Vec::new(),
+            sizes: [0; 2],
+            same: Default::default(),
+            c: budget.device(0, n * m),
+            h: budget.device(0, n * n),
+            z: budget.device(0, widest),
+            roots: budget.device(0, dim * 3),
+            layouts: Some((walk, op, [unequal, every])),
+            tables: Some(tables),
+            staging: Some(
+                budget.pinned(
+                    0,
+                    [n * m, n * n, dim * 3, widest]
+                        .into_iter()
+                        .max()
+                        .unwrap_or(0),
+                ),
+            ),
+            strings_staging: Some(budget.pinned(0, strings)),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the two checks, op by op")]
+    fn compute(
+        out: &mut Every,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut tables =
+            (out.tables.take().expect("laid out once")).carve(lease, (&s.alpha, &s.beta));
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (m, nc, a) = s.orbitals;
+        let count = Pairs::new(m, nc, a)?.count();
+        let dim = ci_dim(s);
+        let n3 = 3 * s.molecule.natoms() as usize;
+        let eri = view.read(EriS);
+        let manager = &eri.manager;
+        let m1 = part(&eri.m1, 0, 3 * q * q);
+        let (sx, hx) = one_electron(s);
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [
+            (&mut tables.sets.0, &s.alpha),
+            (&mut tables.sets.1, &s.beta),
+        ] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let (walk, op_spans, [unequal, every]) = out.layouts.take().expect("laid out once");
+        let mut walk = walk.carve(lease);
+        let mut op_tenants = op_spans.carve(lease);
+        let mut terms = [unequal.carve(lease), every.carve(lease)];
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, &s.h, &mut out.h, staging)?;
+        // One L_xλ: the operator at `rotations` and z, then `lxl` through
+        // the terms laid out at the same choice.
+        let mut one = |held: &mut Held<'_>,
+                       out: &mut Every,
+                       (weights, z, rotations): (&[f64], &[f64], Rotations),
+                       rhs: Option<&Owned>|
+         -> Result<(usize, Vec<f64>)> {
+            let size = z.len();
+            let mut op = ThirdDerivative::with_rotations(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&out.c, 0, n * m), part(&out.h, 0, n * n)),
+                (&tables.sets.0, &tables.sets.1),
+                (part(&out.roots, 0, dim * 3), weights),
+                part(&out.z, 0, size),
+                &mut op_tenants,
+                rotations,
+            )?;
+            let at = usize::from(rotations == Rotations::Every);
+            let mut l = vec![f64::NAN; n3 * size];
+            let rhs = rhs.map(as_rhs);
+            terms[at].lxl(
+                manager,
+                (&s.dims, (&s.basis, &s.aux)),
+                held,
+                (&mut walk, &mut op),
+                (&sx, &hx),
+                m1,
+                part(&out.c, 0, n * m),
+                rhs.as_ref(),
+                &mut l,
+            )?;
+            Ok((op.size(), l))
+        };
+        // I^x z at every pair's rotation.
+        for case in &s.every {
+            staging = upload(held, &case.c, &mut out.c, staging)?;
+            staging = upload(held, &case.ci, &mut out.roots, staging)?;
+            staging = upload(held, &case.z, &mut out.z, staging)?;
+            let (size, l) = one(held, out, (&case.weights, &case.z, Rotations::Every), None)?;
+            assert_eq!(size, case.z.len(), "{}: the layout", case.name);
+            out.lxl.push(l);
+        }
+        // Every against Unequal where every pair rotates already.
+        let case = &s.cases[ALL_ROTATE];
+        let z = &case.roots[0].z;
+        let rhs = synthetic(n3, count, dim * 3);
+        staging = upload(held, &case.c, &mut out.c, staging)?;
+        staging = upload(held, &case.ci, &mut out.roots, staging)?;
+        staging = upload(held, z, &mut out.z, staging)?;
+        for (k, rotations) in [Rotations::Unequal, Rotations::Every]
+            .into_iter()
+            .enumerate()
+        {
+            let (size, none) = one(held, out, (&case.weights, z, rotations), None)?;
+            let (_, with) = one(held, out, (&case.weights, z, rotations), Some(&rhs))?;
+            out.sizes[k] = size;
+            out.same[k] = [none, with];
+        }
+        out.staging = Some(staging);
+        Ok(())
+    }
+
+    no_files!();
+}
+
+/// Every pair's rotation, over one run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lxl_at_every_pairs_rotation_is_the_fixtures() {
+    let plan = run(true);
+    let s = &plan.bus().shared;
+    let n3 = 3 * s.molecule.natoms() as usize;
+    let got = plan.output(EveryS);
+    let (m, nc, a) = s.orbitals;
+    let pairs = Pairs::new(m, nc, a).unwrap().count();
+    let ci = ci_dim(s) * 3;
+    assert_eq!(got.lxl.len(), s.every.len(), "every case ran");
+    for (case, l) in s.every.iter().zip(&got.lxl) {
+        let size = case.z.len();
+        // The CI rows by their singlet parts.
+        let mut have = l.clone();
+        for column in have.chunks_exact_mut(size) {
+            let rows = singlet(&s.alpha, &s.beta, &column[pairs..pairs + ci]);
+            column[pairs..pairs + ci].copy_from_slice(&rows);
+        }
+        assert_eq!(have.len(), n3 * size, "{}: every coordinate", case.name);
+        let off = |range: std::ops::Range<usize>| {
+            (have.chunks_exact(size))
+                .zip(case.lxl.chunks_exact(size))
+                .flat_map(|(g, f)| g[range.clone()].iter().zip(&f[range.clone()]))
+                .fold(0.0_f64, |w, (g, f)| w.max((g - f).abs()))
+        };
+        let (whole, theta) = (off(0..size), off(pairs + ci..size));
+        let theta_top = (case.lxl.chunks_exact(size))
+            .flat_map(|f| f[pairs + ci..].iter())
+            .fold(0.0_f64, |l, v| l.max(v.abs()));
+        println!(
+            "{}: L_xλ at every pair off `lxl_every` by {whole:.2e} of max {:.3e}, its Θ rows \
+             by {theta:.2e} of max {theta_top:.3e} (bar {BAR:.0e})",
+            case.name,
+            largest(&case.lxl)
+        );
+        assert!(
+            theta_top > 0.0 && whole <= BAR,
+            "{}: L_xλ off by {whole:e}",
+            case.name
+        );
+    }
+    let name = &s.cases[ALL_ROTATE].name;
+    assert_eq!(got.sizes[0], got.sizes[1], "{name}: one layout");
+    for (k, what) in ["no right-hand side", "the synthetic right-hand side"]
+        .iter()
+        .enumerate()
+    {
+        let (unequal, every) = (&got.same[0][k], &got.same[1][k]);
+        let gap = (unequal.iter())
+            .zip(every)
+            .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
+        println!(
+            "{name} with {what}: Every against Unequal {gap:.1e} of max {:.3e} \
+             (bar {SAME_BAR:.0e})",
+            largest(unequal)
+        );
+        assert!(
+            largest(unequal) > 0.0 && gap <= SAME_BAR,
+            "{name} with {what}: off by {gap:e}"
+        );
     }
 }
