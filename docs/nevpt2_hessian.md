@@ -879,7 +879,9 @@ estimate (#3343, #3372).
 | A dynamically weighted QD state's H·d; a doublet's | #3343's; #3372's | twice the recorded error estimate plus 1e-7 | the difference's error and the solves |
 | The Hessian's asymmetry before symmetrizing | zero | 1e-9 of max \|H\| | the CP and Z-vector residuals through the first-order form |
 | Its sum over atoms per axis | zero | 1e-7 hartree/bohr² | translational invariance at the device bar |
-| In symmetry-adapted coordinates (`nh3_cs_sto3g`), the blocks of different irreps | zero | 1e-9 | the symmetry; SC's refused pairs those the reference lists |
+| In symmetry-adapted coordinates (`nh3_cs_sto3g`), the blocks of different irreps | zero | 1e-9 | the symmetry; SC's refused pairs hold the reference's failing pairs and lie in its A″ × A″ off-diagonal block, the kink at the symmetric geometry (`cpp-final:src/hessian/README.md`'s `RefusesTheSymmetricFixturesKinkBlock`, #816's amended acceptance) |
+| On `nh3_cs_sto3g`, the A″ coordinates' populations: Sijr, Srsi and Sir | the golden's `sc_empty_perturbers`; none in the A′ coordinates | exact counts; 1e-10 of the largest population scale | the empty rule's floor; Sij and Srs are one-function classes there, kept with no guard ([`nevpt2.md`](nevpt2.md), "SC and PC") |
+| ½ ⟨t, HVP t⟩ along one A″ coordinate's physical t, its empty perturbers at the ray's limit | the committed seven-point second difference of E_corr over (h + s ḣ, B + s Ḃ, ĉ) | 1e-7 of the largest class energy | the difference's truncation and rounding |
 | q, u and ẇ | their sums | 1e-12 | W′'s rows and columns |
 | At W′ = W″ = 0 | the fixed-weight Hessian at the converged weights | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
 | With dynamic weights and W′ = W″ = 0, or ẇ dropped from the product | the dynamic reference | misses by more than ten times the bar | the correction is what the case tests |
