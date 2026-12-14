@@ -1,6 +1,6 @@
 //! `[mp2]` with `[gradient]` on a card (tier 4, `docs/mp2_gradient.md`,
 //! "The bars"): the closed-shell DF-MP2 gradient through the calculation's
-//! own plan, `mp2_df_gradient` and `mp2_gradient` after the chain, against
+//! own plan, MP2's `df_gradient` and `mp2_gradient` after the chain, against
 //! the generated Richardson references of `data/mp2_gradient.json`
 //! (`data/mp2_gradient_reference.py`, PySCF's DF-RHF + `DFMP2` energy over
 //! the same fit and the tree's own basis documents).
@@ -41,7 +41,7 @@
 //!   water in STO-3G over cc-pVDZ-JKFIT, the least basis the steps take:
 //!   what a load reads from a file bitwise, the bytes the first run wrote
 //!   read back with no arithmetic between them; `mp2_gradient` after a
-//!   loaded `mp2_df_gradient` at the placement bar, 1e-11 hartree/bohr,
+//!   loaded MP2's `df_gradient` at the placement bar, 1e-11 hartree/bohr,
 //!   since the loading run makes the chain again on the card, whose adds
 //!   differ from the first run's only in their order. Nothing reads
 //!   `mp2_gradient`, so its round trip is its whole test.
@@ -55,12 +55,13 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::Run;
 use fb_steps::{
-    Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep, Mp2DfGradientStep,
+    Config, DfGradient, EriManager, EriStep, GradientTable, MainBus, Mp2, Mp2DensityStep,
     Mp2GradientStep, Mp2Step, plan,
 };
 use serde_json::Value;
@@ -245,7 +246,8 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         let off = common::max_abs_difference(g, &want);
         println!(
             "{what}: pass two's batches of {} rows, {off:.1e} off the plain run",
-            plan.output(Mp2DfGradientStep).aux_batch_width()
+            plan.output(DfGradient::<Mp2>(PhantomData))
+                .aux_batch_width()
         );
         assert!(g.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR, "{what}: {off:e}");
@@ -280,7 +282,7 @@ fn bits(a: &[f64]) -> Vec<u64> {
     a.iter().map(|x| x.to_bits()).collect()
 }
 
-/// Water's `mp2_df_gradient` written, then loaded: the three-center term,
+/// Water's MP2 `df_gradient` written, then loaded: the three-center term,
 /// W, the fitted store and the batch width bitwise; the gradient after it
 /// at [`PLACEMENT_BAR`].
 #[test]
@@ -288,8 +290,8 @@ fn bits(a: &[f64]) -> Vec<u64> {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_mp2_df_gradient_gives_the_same_gradient() {
     let _card = common::hold_the_card();
-    let (ran, loaded) = common::round_trip::<Mp2DfGradientStep>(
-        &format!("{WATER}[mp2]\n[gradient]\n[mp2_df_gradient]\n"),
+    let (ran, loaded) = common::round_trip::<DfGradient<Mp2>>(
+        &format!("{WATER}[mp2]\n[gradient]\n[df_gradient]\n"),
         Backing::Real,
         "mp2_gradient_device_df",
         &[
@@ -300,8 +302,8 @@ fn waters_loaded_mp2_df_gradient_gives_the_same_gradient() {
         ],
     );
     let (a, b) = (
-        ran.plan.output(Mp2DfGradientStep),
-        loaded.plan.output(Mp2DfGradientStep),
+        ran.plan.output(DfGradient::<Mp2>(PhantomData)),
+        loaded.plan.output(DfGradient::<Mp2>(PhantomData)),
     );
     assert_eq!(
         bits(b.three_center()),

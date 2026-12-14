@@ -612,7 +612,7 @@ impl Step<Run> for Probe {
         }
         out.residual = squares.sqrt();
 
-        // The gradient's three-center term, as `mp2_df_gradient` runs it:
+        // The gradient's three-center term, as MP2's `df_gradient` runs it:
         // at the SCF's D and C, P in the MO basis, P_AO and Γ.
         if s.own.gradient {
             let d: Vec<f64> = (0..n * n)

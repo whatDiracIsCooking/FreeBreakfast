@@ -41,8 +41,7 @@ use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
 use crate::steps::casscf::hessian::sum::CasscfHessianOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
 use crate::steps::ccsd::gradient::{
-    CcsdDensityOutput, CcsdDfGradientOutput, CcsdGradientOutput, CcsdLambdaOutput,
-    CcsdResponseOutput,
+    CcsdDensityOutput, CcsdGradientOutput, CcsdLambdaOutput, CcsdResponseOutput,
 };
 use crate::steps::ccsd::{CcsdOutput, CcsdStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
@@ -62,8 +61,7 @@ use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::gradient::{
-    Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
-    Mp2ResponseOutput,
+    Mp2DensityOutput, Mp2GradientOutput, Mp2LagrangianOutput, Mp2ResponseOutput,
 };
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
@@ -384,7 +382,7 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[orthogonalizer]`, `[metric]`, `[one_electron_gradient]`,
 /// `[df_gradient]`, `[one_electron_hessian]`, `[df_hessian]`,
 /// `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`,
-/// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_df_gradient]`,
+/// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`,
 /// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
 /// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`):
 /// its `load` and `write` alone (`docs/step_files.md`, "Config"). None is
@@ -679,6 +677,15 @@ impl Config {
                     line(key.span().start)
                 )));
             }
+            // A folded table is refused by name, giving the property's
+            // (`docs/derivatives.md`, "One registry row an instantiation").
+            if let Some((_, now)) = FOLDED.iter().find(|(t, _)| key.get_ref() == t) {
+                return Err(Error::config(format!(
+                    "{file}:{}: [{}] is now [{now}]",
+                    line(key.span().start),
+                    key.get_ref()
+                )));
+            }
             // A bound step's table is dotted under its method's, and its
             // name at the top is refused by name (`docs/step.md`, "The
             // spelling").
@@ -774,6 +781,14 @@ const CALCULATION: [(&str, &str); 10] = [
     ("mp2", "[mp2]"),
     ("mp2_gradient", "[mp2] and [gradient]"),
     ("mp2_hessian", "[mp2] and [hessian]"),
+];
+
+/// A method's table of a property step that folded into the property's
+/// one table, with that table (`docs/derivatives.md`, "One registry row
+/// an instantiation"): its refusal names where it went.
+const FOLDED: [(&str, &str); 2] = [
+    ("mp2_df_gradient", "df_gradient"),
+    ("ccsd_df_gradient", "df_gradient"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1003,7 +1018,6 @@ pub struct MainBus {
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
-    pub(crate) ccsd_df_gradient: Slot<CcsdDfGradientOutput>,
     pub(crate) ccsd_gradient: Slot<CcsdGradientOutput>,
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
@@ -1021,7 +1035,6 @@ pub struct MainBus {
     pub(crate) mp2_density: Slot<Mp2DensityOutput>,
     pub(crate) mp2_lagrangian: Slot<Mp2LagrangianOutput>,
     pub(crate) mp2_response: Slot<Mp2ResponseOutput>,
-    pub(crate) mp2_df_gradient: Slot<Mp2DfGradientOutput>,
     pub(crate) mp2_gradient: Slot<Mp2GradientOutput>,
     pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
     pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
@@ -1213,7 +1226,6 @@ impl MainBus {
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
-            ccsd_df_gradient: Slot::new(),
             ccsd_gradient: Slot::new(),
             eom: Slot::new(),
             casscf_response: Slot::new(),
@@ -1231,7 +1243,6 @@ impl MainBus {
             mp2_density: Slot::new(),
             mp2_lagrangian: Slot::new(),
             mp2_response: Slot::new(),
-            mp2_df_gradient: Slot::new(),
             mp2_gradient: Slot::new(),
             mo_store: Slot::new(),
             hessian_shell: Slot::new(),

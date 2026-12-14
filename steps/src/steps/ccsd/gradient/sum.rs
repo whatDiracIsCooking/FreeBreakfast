@@ -20,10 +20,11 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
 use serde::Deserialize;
 
-use super::{CcsdDfGradientStep, CcsdLambdaStep, CcsdResponseStep};
+use super::{CcsdLambdaStep, CcsdResponseStep};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::densities::Ccsd;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::gradient::{FILE, RECORD, TERMS, record, terms};
 use crate::steps::mp2::gradient::refuse_beside_terms;
 use crate::steps::one_electron_gradient::OneElectronGradient;
@@ -41,7 +42,7 @@ pub struct CcsdGradientStep;
 /// dE/dR = Σ D_rel,AO dT + Σ D_rel,AO dV − Σ W_AO dS + Σ Γ d(mn|P)/dR + Σ W_PQ d(P|Q)/dR + dV_nn
 /// ```
 ///
-/// D_rel,AO and W_AO `ccsd_response`'s, Γ and W_PQ `ccsd_df_gradient`'s;
+/// D_rel,AO and W_AO `ccsd_response`'s, Γ and W_PQ `df_gradient`'s;
 /// its six terms under `[gradient] terms`, `coulomb` zero and `exchange`
 /// the store's whole; the SCF's final commutator, Λ's last update and the
 /// Z-vector's true residual, which `gradient.json` records beside it.
@@ -108,7 +109,7 @@ impl Step<MainBus> for CcsdGradientStep {
         CcsdLambdaStep,
         CcsdResponseStep,
         OneElectronGradient<Ccsd>,
-        CcsdDfGradientStep,
+        DfGradient<Ccsd>,
     );
     type Request = ();
 
@@ -152,7 +153,7 @@ impl Step<MainBus> for CcsdGradientStep {
         let lambda = view.read(CcsdLambdaStep);
         let response = view.read(CcsdResponseStep);
         let one = view.read(OneElectronGradient::<Ccsd>(PhantomData));
-        let pass = view.read(CcsdDfGradientStep);
+        let pass = view.read(DfGradient::<Ccsd>(PhantomData));
         let stage = scope!("metric terms");
         let (coulomb, exchange) = shared.host_pool().install(|| {
             (

@@ -22,7 +22,7 @@ use fb_integrals::df_eri::EriManager;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::df::DfGradientStep;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
@@ -144,7 +144,7 @@ impl Step<MainBus> for DfHessianStep {
     type Reads = (
         EriStep,
         ScfStep,
-        DfGradientStep,
+        DfGradient<crate::Scf>,
         HessianShellStep,
         OverlapStep,
     );
@@ -254,7 +254,7 @@ impl Step<MainBus> for DfHessianStep {
         let (n, o) = (dims.n_ao, dims.n_beta);
         let aux = aux_basis::<Self>(shared)?;
         let scf = view.read(ScfStep);
-        let pass = view.read(DfGradientStep);
+        let pass = view.read(DfGradient::<crate::Scf>(std::marker::PhantomData));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
         let (_, _, m1, localizing) = df_hessian_layout(shared, GPU0);

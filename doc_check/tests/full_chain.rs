@@ -39,7 +39,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 46] = [
+const MARKERS: [&str; 45] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -54,7 +54,7 @@ const MARKERS: [&str; 46] = [
     ".add(LocalizationStep)",
     ".add(Densities::<",
     ".add(OneElectronGradient::<",
-    ".add(DfGradientStep)",
+    ".add(DfGradient::<",
     ".add(GradientStep)",
     ".add(OneElectronHessianStep)",
     ".add(DfHessianStep)",
@@ -65,7 +65,6 @@ const MARKERS: [&str; 46] = [
     ".add(Mp2DensityStep)",
     ".add(Mp2LagrangianStep)",
     ".add(Mp2ResponseStep)",
-    ".add(Mp2DfGradientStep)",
     ".add(Mp2GradientStep)",
     ".add(MoStoreStep)",
     ".add(Multipoles::<",
@@ -92,12 +91,16 @@ const MARKERS: [&str; 46] = [
 /// struct over the method `fb-steps` declares, added as
 /// `.add(Densities::<Scf>(PhantomData))` (`docs/derivatives.md`, "The
 /// property steps").
-const PROPERTY_STEPS: [&str; 3] = ["Densities", "OneElectronGradient", "Multipoles"];
+const PROPERTY_STEPS: [&str; 4] = [
+    "Densities",
+    "OneElectronGradient",
+    "DfGradient",
+    "Multipoles",
+];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 25] = [
+const STEPS: [&str; 23] = [
     "LocalizationStep",
-    "DfGradientStep",
     "GradientStep",
     "OneElectronHessianStep",
     "DfHessianStep",
@@ -108,7 +111,6 @@ const STEPS: [&str; 25] = [
     "Mp2DensityStep",
     "Mp2LagrangianStep",
     "Mp2ResponseStep",
-    "Mp2DfGradientStep",
     "Mp2GradientStep",
     "MoStoreStep",
     "Mp2DfHessianStep",

@@ -1,16 +1,32 @@
-//! `df_gradient` (`docs/gradient.md`, "Steps"), the [`EriManager`]'s
-//! gradient pass at the SCF's D and occupied C on gpu0, A and u from the
-//! MO store's occupied block where `mo_store` built it.
+//! `df_gradient` (`docs/derivatives.md`, "The property steps", "Two
+//! slots"): the density contract's fitted half and the three-center term,
+//! [`DfGradient<M>`], one impl a method, each with its own `Reads` and
+//! its own file list, all on one slot of one `Output`,
+//! [`DfGradientOutput`], whose fields a method fills where it has them:
 //!
-//! **Its files** (the parent module's "Their files"), off by default:
-//! `three_center_gradient.npy`, `n_atom × 3`; `metric_weight.npy`, W,
-//! `n_aux × n_aux`; `fitted_pairs.npy`, `n_aux × n_occ × n_occ`, the
-//! pairs' store as it is; and `df_gradient.json`, `aux_batch_width`, the
-//! pass's widest aux batch. A write beside `[gradient] terms` is refused
-//! at setup: the first two would hold Coulomb's alone, which a load would
-//! read as the fused ones.
+//! - **`DfGradient<Scf>`** (here, `docs/gradient.md`, "Steps"): the
+//!   [`EriManager`]'s gradient pass at the SCF's D and occupied C on gpu0,
+//!   one exchange factor, A and u from the MO store's occupied block where
+//!   `mo_store` built it.
+//! - **`DfGradient<Mp2>`** (`mp2/gradient/df.rs`,
+//!   `docs/mp2_gradient.md`, "Steps"): two transforms and Γ, then the
+//!   stores-form twin.
+//! - **`DfGradient<Ccsd>`** (`ccsd/gradient/df.rs`,
+//!   `docs/ccsd_gradient.md`, "Steps"): one
+//!   [`EriManager::gradient_stores`] call.
+//!
+//! **The SCF's files** (the parent module's "Their files"), off by
+//! default: `three_center_gradient.npy`, `n_atom × 3`;
+//! `metric_weight.npy`, W, `n_aux × n_aux`; `fitted_pairs.npy`,
+//! `n_aux × n_occ × n_occ`, the pairs' store as it is; and
+//! `df_gradient.json`, `aux_batch_width`, the pass's widest aux batch. A
+//! write beside `[gradient] terms` is refused at setup: the first two
+//! would hold Coulomb's alone, which a load would read as the fused ones.
+//! Each other method's are listed in its module.
 //!
 //! [`EriManager`]: crate::EriManager
+
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
@@ -22,6 +38,7 @@ use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::densities::{Method, Scf};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
@@ -29,32 +46,51 @@ use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 use super::check_record;
 
-/// The `df_gradient` step.
+/// The `df_gradient` step of method `M`, one impl a method.
 #[derive(Clone, Copy)]
-pub struct DfGradientStep;
+pub struct DfGradient<M>(pub PhantomData<M>);
 
-/// The pass's terms on the host: the three-center term `Σ Γ d(mn|P)/dR`,
-/// `n_atom × 3`, and the metric's weight W, `n_aux × n_aux` column-major,
-/// fused or, under `[gradient] terms`, Coulomb's with exchange's apart;
-/// and the store of the fitted occupied pairs the pass writes and reads
-/// back, `n_aux × n_occ²`.
+/// The fitted half on the host: the three-center term `Σ Γ d(mn|P)/dR`,
+/// `n_atom × 3`, and the metric's weight W_PQ, `n_aux × n_aux`
+/// column-major, fused or, under `[gradient] terms`, Coulomb's with
+/// exchange's apart; and the method's store, its partner and its fitted
+/// Coulomb vectors, each where the method has one:
+///
+/// - the SCF's store is the fitted occupied pairs, `n_aux × n_occ²`, pair
+///   `(i, j)` the column `i + n_occ j`, which the Hessian's explicit pass
+///   reads; it has no partner and no vectors;
+/// - MP2's (`docs/mp2_gradient.md`, "The store"): S⁰, then the fitted store S,
+///   `n_aux × n_occ × n_mo`, and its partner T, with the Hessian's kept
+///   sides past them where the plan has `mp2_df_hessian`, and `d`, `d_rel`;
+/// - CCSD's: S⁰, then the fitted store, and its partner B, `n_aux n_mo²`
+///   each, in no file; no vectors.
 pub struct DfGradientOutput {
-    three_center: HeapSlab<f64>,
-    w: HeapSlab<f64>,
-    exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
-    pairs: HeapSlab<f64>,
-    width: usize,
+    pub(crate) three_center: HeapSlab<f64>,
+    pub(crate) w: HeapSlab<f64>,
+    pub(crate) exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
+    /// The store, its first `len` doubles; past them MP2's kept sides.
+    pub(crate) store: HeapSlab<f64>,
+    /// The store's partner in the fit; past its first `len` MP2's
+    /// `L⁻ᵀ T D̄`. Empty under the SCF.
+    pub(crate) partner: HeapSlab<f64>,
+    /// The store's length.
+    pub(crate) len: usize,
+    /// MP2's `d`, empty under the others.
+    pub(crate) d: HeapSlab<f64>,
+    /// MP2's `d_rel`, then `d_rel − d`, empty under the others.
+    pub(crate) d_rel: HeapSlab<f64>,
+    pub(crate) width: usize,
 }
 
 impl DfGradientOutput {
     /// The three-center term over `Γᴶ + Γᴷ`, or over `Γᴶ` alone under
-    /// `[gradient] terms`.
+    /// `[gradient] terms` (CCSD's zero, with no Coulomb pair).
     #[must_use]
     pub fn three_center(&self) -> &[f64] {
         &self.three_center
     }
 
-    /// W: `Wᴶ + Wᴷ`, or `Wᴶ` alone under `[gradient] terms`.
+    /// W_PQ: `Wᴶ + Wᴷ`, or `Wᴶ` alone under `[gradient] terms`.
     #[must_use]
     pub fn w(&self) -> &[f64] {
         &self.w
@@ -65,31 +101,93 @@ impl DfGradientOutput {
         self.exchange.as_ref().map(|(g, w)| (&g[..], &w[..]))
     }
 
-    /// The fitted occupied pairs, `n_aux × n_occ²`, pair `(i, j)` the
-    /// column `i + n_occ j`: what the Hessian's explicit pass reads.
+    /// The SCF's fitted occupied pairs, `n_aux × n_occ²`, pair `(i, j)`
+    /// the column `i + n_occ j`: what the Hessian's explicit pass and the
+    /// cubic read. The store, under the SCF.
     #[must_use]
     pub fn pairs(&self) -> &[f64] {
-        &self.pairs
+        self.store()
     }
+
+    /// The fitted store, its first `len` doubles: MP2's S,
+    /// `n_aux × n_occ × n_mo` column-major, element `(Q, i, p)` at
+    /// `Q + n_aux (i + n_occ p)`, over every occupied orbital i, the
+    /// frozen ones first; empty under a dry budget.
+    #[must_use]
+    pub fn store(&self) -> &[f64] {
+        self.store.get(..self.len).unwrap_or_default()
+    }
+
+    /// What `mp2_df_hessian`'s cross terms read, when the plan has it:
+    /// MP2's `[c, L⁻ᵀ T D̄]`, each laid out as [`Self::store`].
+    pub(crate) fn hessian_sides(&self) -> Option<[&[f64]; 2]> {
+        (self.store.len() > self.len).then(|| {
+            [
+                &self.store[self.len..2 * self.len],
+                &self.partner[..self.len],
+            ]
+        })
+    }
+
+    /// MP2's fitted Coulomb vectors of pass two's pairs, `[d, d_rel − d]`,
+    /// `n_aux` each.
+    pub(crate) fn coulomb_vectors(&self) -> [&[f64]; 2] {
+        [&self.d, &self.d_rel]
+    }
+
+    /// The pass's widest aux batch, in rows: a measurement.
+    #[must_use]
+    pub fn aux_batch_width(&self) -> usize {
+        self.width
+    }
+}
+
+/// The field of each method's record a load reads: the pass's widest aux
+/// batch, in rows.
+#[derive(Deserialize)]
+pub(crate) struct DfRecord {
+    pub(crate) aux_batch_width: usize,
+}
+
+/// The two arrays every method writes after its record, by their names
+/// `[three_center, w]`: the three-center term, `n_atom × 3` in C order,
+/// and W_PQ, `n_aux × n_aux`; a method's store's file follows them.
+pub(crate) fn files_of(
+    [three_center, w]: [&'static str; 2],
+    dims: &Dims,
+) -> [File<DfGradientOutput>; 2] {
+    let q = dims.eri.n_aux;
+    let term: HostArray<DfGradientOutput> = (|out| &out.three_center, |out| &mut out.three_center);
+    let weight: HostArray<DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
+    [
+        File::host(three_center, Vec::from([dims.n_atom, 3]), true, term),
+        File::host(w, Vec::from([q, q]), false, weight),
+    ]
+}
+
+/// Every method's report: the widest batch and whether the terms are
+/// apart.
+pub(crate) fn report(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
+    Vec::from([format!(
+        "df_gradient: aux batches of at most {} of {} rows, {}",
+        out.width,
+        shared.dims.eri.n_aux,
+        if out.exchange.is_some() {
+            "Coulomb and exchange apart"
+        } else {
+            "fused"
+        }
+    )])
 }
 
 /// `df_gradient.json`'s name.
 const DF_RECORD: &str = "df_gradient.json";
-/// The three-center term's file, `n_atom × 3`.
-const THREE_CENTER: &str = "three_center_gradient.npy";
-/// W's file, `n_aux × n_aux`.
-const METRIC_WEIGHT: &str = "metric_weight.npy";
+/// The SCF's three-center term's and W's files.
+const FILES: [&str; 2] = ["three_center_gradient.npy", "metric_weight.npy"];
 /// The fitted pairs' file, `n_aux × n_occ × n_occ`.
 const PAIRS: &str = "fitted_pairs.npy";
 
-/// The field of `df_gradient.json` a load reads: the pass's widest aux
-/// batch, in rows.
-#[derive(Deserialize)]
-struct DfRecord {
-    aux_batch_width: usize,
-}
-
-impl Step<MainBus> for DfGradientStep {
+impl Step<MainBus> for DfGradient<Scf> {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, Option<MoStoreStep>);
@@ -162,7 +260,11 @@ impl Step<MainBus> for DfGradientStep {
             three_center: budget.heap(terms),
             w: budget.heap(q * q),
             exchange: exchange.then(|| (budget.heap(terms), budget.heap(q * q))),
-            pairs: budget.heap(q * n_occ * n_occ),
+            store: budget.heap(q * n_occ * n_occ),
+            partner: budget.heap(0),
+            len: q * n_occ * n_occ,
+            d: budget.heap(0),
+            d_rel: budget.heap(0),
             width: 0,
         })
     }
@@ -204,7 +306,7 @@ impl Step<MainBus> for DfGradientStep {
             part(scf.d_device(), 0, n * n),
             &[(part(scf.c_device(), 0, n * n_occ), n_occ, -1.0)],
             occupied,
-            &mut out.pairs[..],
+            &mut out.store[..],
             GradientInto {
                 three_center: &mut out.three_center[..],
                 w: &mut out.w[..],
@@ -242,45 +344,32 @@ impl Step<MainBus> for DfGradientStep {
 }
 
 /// `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`
-/// and `fitted_pairs.npy` (the module doc's "Its files").
-impl Entry for DfGradientStep {
+/// and `fitted_pairs.npy` (the module doc's "The SCF's files").
+impl Entry for DfGradient<Scf> {
     type Options = crate::StepTable;
+    const METHOD: Option<&'static str> = Some(Scf::ENERGY);
     fn files(_: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
-        let three_center: HostArray<DfGradientOutput> =
-            (|out| &out.three_center, |out| &mut out.three_center);
-        let w: HostArray<DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
-        let pairs: HostArray<DfGradientOutput> = (|out| &out.pairs, |out| &mut out.pairs);
-        Vec::from([
-            File::<DfGradientOutput>::record(
-                DF_RECORD,
-                |out, _| json!({ "aux_batch_width": out.width }),
-                |out, _, record| {
-                    out.width = read_back::<Self, DfRecord>(DF_RECORD, record)?.aux_batch_width;
-                    Ok(())
-                },
-            ),
-            File::host(
-                THREE_CENTER,
-                Vec::from([dims.n_atom, 3]),
-                true,
-                three_center,
-            ),
-            File::host(METRIC_WEIGHT, Vec::from([q, q]), false, w),
-            File::host(PAIRS, Vec::from([q, n_occ, n_occ]), false, pairs),
-        ])
+        let pairs: HostArray<DfGradientOutput> = (|out| &out.store, |out| &mut out.store);
+        let mut files = Vec::from([File::<DfGradientOutput>::record(
+            DF_RECORD,
+            |out, _| json!({ "aux_batch_width": out.width }),
+            |out, _, record| {
+                out.width = read_back::<Self, DfRecord>(DF_RECORD, record)?.aux_batch_width;
+                Ok(())
+            },
+        )]);
+        files.extend(files_of(FILES, dims));
+        files.push(File::host(
+            PAIRS,
+            Vec::from([q, n_occ, n_occ]),
+            false,
+            pairs,
+        ));
+        files
     }
 
     fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
-        Vec::from([format!(
-            "df_gradient: aux batches of at most {} of {} rows, {}",
-            out.width,
-            shared.dims.eri.n_aux,
-            if out.exchange.is_some() {
-                "Coulomb and exchange apart"
-            } else {
-                "fused"
-            }
-        )])
+        report(out, shared)
     }
 }

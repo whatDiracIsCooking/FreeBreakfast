@@ -341,7 +341,7 @@ After the gradient's chain ([`mp2_gradient.md`](mp2_gradient.md),
 `pair_energies.npy`, and `hessian_response`:
 
 ```text
-scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─┬─ mp2_gradient ───────────┐
+scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ df_gradient ─────┬─ mp2_gradient ───────────┐
 scf ─ hessian_response ──────────────────────────────────────────────────────────┤                          │
                                                                                  ├─ mp2_df_hessian ─────────┤
                                                                                  └─ mp2_hessian_amplitudes ─┴─ mp2_hessian_response ─ mp2_hessian
@@ -350,7 +350,7 @@ scf ─ hessian_response ──────────────────�
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_response` | As in the DF-RHF Hessian, plus, when the plan asks: S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, the frozen-active block of U^x, and for the three field columns U^F, `Cᵀ μ C` and G(D^F) whole | U^x and the stacks, host | #2625, #2636 |
-| `mp2_df_hessian` | The explicit pass over `mp2_df_gradient`'s store and Coulomb pairs, the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which `mp2_df_gradient` fits beside S⁰ in its one `fit` call when the plan has the step, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool (`fb_integrals_host::df_hessian::whole_terms`); the body is `fb_integrals::EriManager::mp2_hessian`, the step its wrapper | H_explicit, by term | #2626, #2629, #2632, #3829 |
+| `mp2_df_hessian` | The explicit pass over MP2's `df_gradient`'s store and Coulomb pairs, the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which MP2's `df_gradient` fits beside S⁰ in its one `fit` call when the plan has the step, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool (`fb_integrals_host::df_hessian::whole_terms`); the body is `fb_integrals::EriManager::mp2_hessian`, the step its wrapper | H_explicit, by term | #2626, #2629, #2632, #3829 |
 | `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, the step's fit on gpu0 and `three_center`; after the last, the field's K^F, then its three components' response phase, P^(F) and Y^(F) | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks, the field's three columns last | #2627, #2628, #2631, #2741 |
 | `mp2_hessian_response` | #2630's call over the store of Γ alone and the derivative J/K at P (#2711), each a run of atoms at a time and carried to the MO basis on gpu0; each coordinate's U^x against D̄, W, P and `G(P)` by gemms on gpu0; the terms' traces on the host. No linear system | H_response, by term | #2630, #2633, #2711 |
 | `mp2_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrised form (`fb_integrals_host::df_hessian`'s `sum`, `symmetrize` and `sum_rule`, the DF-RHF Hessian's), the dipole derivative (the nuclei's charges, the explicit part at D_rel on the host pool and `mp2_hessian_response`'s field column) and the polarizability (its field rows), both `df_hessian::relaxed_dipole`, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636, #2741, #3830 |
@@ -397,7 +397,7 @@ In doubles. s is a batch's atoms, `3 s` its coordinates; `n = 3 n_atom`.
 | Step | On the host | On a GPU |
 |---|---|---|
 | `hessian_response` | Beside the DF-RHF Hessian's: S^[x], F^[x] and G(D^x), `3 n_mo² n`; the field's U^F, μ and G(D^F), `9 n_mo²` | A batch's stacks, `3 n_mo² · 3 s`, carried before the next |
-| `mp2_df_hessian` | `mp2_df_gradient`'s two slabs kept, `2 n_aux n_occ n_mo + n_aux n_act n_vir` each, holding the store and the sides c and `L⁻ᵀ T D̄`; d and `d_rel − d`, `n_aux` each; the parts, `n²` each. A smaller footprint is #2696's follow-up | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of columns at a time, one column a side at the least |
+| `mp2_df_hessian` | MP2's `df_gradient`'s two slabs kept, `2 n_aux n_occ n_mo + n_aux n_act n_vir` each, holding the store and the sides c and `L⁻ᵀ T D̄`; d and `d_rel − d`, `n_aux` each; the parts, `n²` each. A smaller footprint is #2696's follow-up | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of columns at a time, one column a side at the least |
 | `mp2_hessian_amplitudes` | The rows, `n²`; P^(x)_ij `n_act² (n + 3)`, P^(x)_ab `n_vir² (n + 3)`; the first-order Y, `n_mo (n_act + n_vir) (n + 3)`; the rotated stack with the field's, `n_mo n_vir (n + 3)` | A batch's `B̃^x` and Γ^(x), `3 s n_aux n_act n_vir` each, within `[mp2] mem_per_gpu` and the ERI buffer; the gradient's calls' batches |
 | `mp2_hessian_response` | Seven stacks, `n_mo² n` each: U^x, `U^x D̄`, `U^x W`, `U^x P`, `G(P) U^x`, Zns^x and `G^[x](P)`, the first five with the field's three columns; the terms, `8 n²`, and the field's, `8 · 3 (n + 3)` | The two derivative calls' batches in the ERI buffer, the derivative J/K at P a block of P's factors' columns at a time, one column of each at the least (#2746); on gpu0 a run's `3 s` slabs and their MO images, `n_mo²` each, M¹ and the MO-basis D̄, W, P and `G(P)` |
 | `mp2_hessian` | The sum, the dipole derivative and the polarizability, `n²`, `3 n` and 9; D_rel, `n_ao²` | The harmonic analysis's eigensolve on gpu0 |
@@ -497,7 +497,7 @@ binary, card and geometry at its defaults ([`hessian.md`](hessian.md),
 | Step | glycine | | gly3 | | gly3's plan: host; device |
 |---|---|---|---|---|---|
 | `hessian_shell`, `scf`, `mo_store` | 0.27 s | 2.8 % | 2.32 s | 0.2 % | 0.41 GiB; the ERI buffer 1.74 GiB |
-| The gradient's chain, `mp2_pairs` to `mp2_gradient` | 0.22 s | 2.3 % | 4.67 s | 0.4 % | 0.72 GiB, `mp2_df_gradient`'s 554 MiB the most; `mp2_density`'s 488 MiB of scratch |
+| The gradient's chain, `mp2_pairs` to `mp2_gradient` | 0.22 s | 2.3 % | 4.67 s | 0.4 % | 0.72 GiB, MP2's `df_gradient`'s 554 MiB the most; `mp2_density`'s 488 MiB of scratch |
 | `hessian_response` | 1.86 s | 19.4 % | 46.68 s | 3.9 % | 128 MiB; 229 MiB of scratch |
 | `mp2_df_hessian` | 1.88 s | 19.7 % | 32.79 s | 2.8 % | 365 KiB; 54 MiB of scratch |
 | `mp2_hessian_amplitudes` | 4.15 s | **43.4 %** | 1091.87 s | **91.8 %** | **4.32 GiB**; **2.20 GiB** of scratch, cut from `[mp2] mem_per_gpu`'s 2 GiB |

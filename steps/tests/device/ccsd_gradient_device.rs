@@ -4,7 +4,7 @@
 //! (`common::loaded`, converged to 1e-12 Eh and a commutator of 1e-10),
 //! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda`, `ccsd_density` and
-//! `ccsd_response` at their defaults, `ccsd_df_gradient` and
+//! `ccsd_response` at their defaults, CCSD's `df_gradient` and
 //! `ccsd_gradient`.
 //!
 //! **The reference** is the Richardson difference of PySCF's DF-RHF +
@@ -40,10 +40,11 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
-    CcsdDensityStep, CcsdDfGradientStep, CcsdGradientStep, CcsdStep, Config, EriStep, GradientStep,
+    Ccsd, CcsdDensityStep, CcsdGradientStep, CcsdStep, Config, DfGradient, EriStep, GradientStep,
     MoStoreStep, Run, ScfStep, run,
 };
 use serde_json::Value;
@@ -100,7 +101,9 @@ fn ran(config: Config) -> Run {
             "the chain in {:.1?}: pass two's batches of {} rows; SCF commutator {:.1e}, Λ's \
              last update {:.1e}, the Z-vector's residual {:.1e}",
             start.elapsed(),
-            run.plan.output(CcsdDfGradientStep).aux_batch_width(),
+            run.plan
+                .output(DfGradient::<Ccsd>(PhantomData))
+                .aux_batch_width(),
             out.residual(),
             out.lambda_update(),
             out.response_residual()
@@ -352,7 +355,7 @@ fn bits(a: &[f64]) -> Vec<u64> {
     a.iter().map(|x| x.to_bits()).collect()
 }
 
-/// `ccsd_df_gradient`'s files written, then loaded by a second plan
+/// CCSD's `df_gradient`'s files written, then loaded by a second plan
 /// (`docs/step_files.md`, "The round-trip tests"): its three-center term,
 /// W_PQ and pass two's width bit for bit, and the gradient read from them
 /// the first run's within [`BAR`], since the loading run's upstream runs
@@ -362,10 +365,10 @@ fn bits(a: &[f64]) -> Vec<u64> {
 #[ignore = "tier 4: needs a GPU"]
 fn the_two_electron_terms_round_trip_through_their_files() {
     let _card = common::hold_the_card();
-    let (first, loaded) = common::round_trip::<CcsdDfGradientStep>(
-        &format!("{WATER}[ccsd_df_gradient]\n"),
+    let (first, loaded) = common::round_trip::<DfGradient<Ccsd>>(
+        &format!("{WATER}[df_gradient]\n"),
         Backing::Real,
-        "ccsd_df_gradient",
+        "df_gradient",
         &[
             "ccsd_df_gradient.json",
             "ccsd_three_center_gradient.npy",
@@ -373,8 +376,8 @@ fn the_two_electron_terms_round_trip_through_their_files() {
         ],
     );
     let (a, b) = (
-        first.plan.output(CcsdDfGradientStep),
-        loaded.plan.output(CcsdDfGradientStep),
+        first.plan.output(DfGradient::<Ccsd>(PhantomData)),
+        loaded.plan.output(DfGradient::<Ccsd>(PhantomData)),
     );
     assert_eq!(bits(a.three_center()), bits(b.three_center()), "the term");
     assert_eq!(bits(a.w()), bits(b.w()), "W_PQ");

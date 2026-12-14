@@ -60,6 +60,7 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -81,8 +82,9 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_steps::{
-    CoreHamiltonianStep, DfCubicStep, DfGradientStep, EriStep, GuessStep, HessianResponseStep,
-    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CoreHamiltonianStep, DfCubicStep, DfGradient, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Scf,
+    ScfStep,
 };
 
 /// The difference's step and the third difference's, bohr.
@@ -142,7 +144,7 @@ fn budgeted(
         .add(MoStoreStep)
         .add(HessianShellStep)
         .add(HessianResponseStep)
-        .add(DfGradientStep)
+        .add(DfGradient::<Scf>(PhantomData))
         .request(
             HessianResponseStep,
             fb_steps::ResponseRequest {

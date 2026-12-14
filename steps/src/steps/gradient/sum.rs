@@ -30,7 +30,7 @@ use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
-use super::df::DfGradientStep;
+use super::df::DfGradient;
 use super::{FILE, RECORD, TERMS, Terms, check_record, largest_and_rms, record};
 
 /// The `gradient` step.
@@ -193,7 +193,7 @@ impl Step<MainBus> for GradientStep {
     type Reads = (
         ScfStep,
         OneElectronGradient<Scf>,
-        DfGradientStep,
+        DfGradient<Scf>,
         Option<HessianShellStep>,
     );
     type Request = ();
@@ -204,7 +204,10 @@ impl Step<MainBus> for GradientStep {
 
     /// The pass's terms apart under `[gradient] terms`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
-        on.request(DfGradientStep, Terms(shared.options::<Self>().terms));
+        on.request(
+            DfGradient::<Scf>(PhantomData),
+            Terms(shared.options::<Self>().terms),
+        );
     }
 
     /// The gradient on the heap, and the six terms under `[gradient]
@@ -241,7 +244,7 @@ impl Step<MainBus> for GradientStep {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let one = view.read(OneElectronGradient::<Scf>(PhantomData));
-        let pass = view.read(DfGradientStep);
+        let pass = view.read(DfGradient::<Scf>(PhantomData));
         let store = view.read_optional(HessianShellStep);
         let first = store.as_ref().map(|store| store.metric_first());
         let (coulomb, exchange) = shared.host_pool().install(|| {

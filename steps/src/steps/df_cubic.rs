@@ -30,6 +30,8 @@
 //! as held, written by the generic write under `[df_cubic] write` and
 //! read into the parts by the generic load.
 
+use std::marker::PhantomData;
+
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
@@ -40,8 +42,9 @@ use fb_integrals::df_eri::{CubicFitSpans, EriManager};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::cubes::cube_files;
+use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::df::DfGradientStep;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::HessianShellStep;
@@ -153,7 +156,7 @@ impl Step<MainBus> for DfCubicStep {
     type Reads = (
         EriStep,
         ScfStep,
-        DfGradientStep,
+        DfGradient<Scf>,
         HessianShellStep,
         HessianResponseStep,
     );
@@ -275,7 +278,7 @@ impl Step<MainBus> for DfCubicStep {
             w == 1 && w < x,
         );
         let scf = view.read(ScfStep);
-        let pass = view.read(DfGradientStep);
+        let pass = view.read(DfGradient::<Scf>(PhantomData));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
         let response = view.read(HessianResponseStep);

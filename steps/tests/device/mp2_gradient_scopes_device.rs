@@ -43,7 +43,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
         ],
     ),
     (
-        "mp2_df_gradient",
+        "df_gradient",
         &[
             ("densities", &[]),
             ("transforms", &[]),

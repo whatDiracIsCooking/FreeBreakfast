@@ -14,7 +14,7 @@
 //!   alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"` and a
 //!   `[gradient] load` or `write`, whose files are `[mp2_gradient]`'s.
-//! - The budget refuses `[mp2_df_gradient] write` beside `[gradient]
+//! - The budget refuses `[df_gradient] write` beside `[gradient]
 //!   terms`, an `[eri] mem_per_gpu` a byte under the least of the plan's
 //!   calls, naming the key (on water setup's J/K least is the largest), and gly10's store and partner past a 9 GiB host
 //!   cap that holds B_ia, Γ_ia and its transposed copy, naming the bytes.
@@ -25,11 +25,12 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::{Config, EriManager, EriStep, MainBus, Mp2DfGradientStep, plan};
+use fb_steps::{Config, DfGradient, EriManager, EriStep, MainBus, Mp2, plan};
 
 /// `xyz`'s `[mp2]` with `[gradient]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
@@ -76,7 +77,7 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
-    assert!(config.writes("mp2_gradient") && !config.writes("mp2_df_gradient"));
+    assert!(config.writes("mp2_gradient") && !config.writes("df_gradient"));
     assert!(!config.writes("mp2_density") && !config.writes("mp2_response"));
     let plan = dry(config).expect("water's plan budgets");
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
@@ -88,20 +89,22 @@ fn waters_chain_is_planned_and_budgeted() {
         "mp2_response",
         "densities",
         "one_electron_gradient",
-        "mp2_df_gradient",
+        "df_gradient",
         "mp2_gradient",
     ];
     for step in tail {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in ["df_gradient", "gradient"] {
-        assert!(!steps.contains(&step), "{step} in {steps:?}");
-    }
+    assert!(!steps.contains(&"gradient"), "{steps:?}");
     let dims = &plan.bus().shared().dims;
     let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
     assert_eq!((q, o, n), (116, 5, 24));
     // A dry budget allocates nothing: the slabs are charged, not made.
-    assert!(plan.output(Mp2DfGradientStep).store().is_empty());
+    assert!(
+        plan.output(DfGradient::<Mp2>(PhantomData))
+            .store()
+            .is_empty()
+    );
     let slab = 8 * (q * o * n) as u64;
     assert!(plan.bus().ledger().heap_total() >= 2 * slab);
     the_density_phase_gives_the_energy(&plan);
@@ -158,7 +161,7 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_gradients_files() {
     }
 }
 
-/// The budget refuses a write of `mp2_df_gradient` beside `[gradient]
+/// The budget refuses a write of MP2's `df_gradient` beside `[gradient]
 /// terms`, naming its table.
 #[test]
 fn a_write_beside_the_terms_is_refused() {
@@ -166,11 +169,11 @@ fn a_write_beside_the_terms_is_refused() {
         "h2o.xyz",
         "",
         "",
-        "[gradient]\nterms = true\n[mp2_df_gradient]\nwrite = true\n",
+        "[gradient]\nterms = true\n[df_gradient]\nwrite = true\n",
     );
     let error = refused("a write beside terms", config(&spelled).and_then(dry));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.starts_with("[mp2_df_gradient]"), "{error}");
+    assert!(error.message.starts_with("[df_gradient]"), "{error}");
 }
 
 /// `[mp2] load = true` is the chain's `mp2`'s load: setup refuses it over
@@ -207,7 +210,7 @@ fn an_mp2_load_is_mp2s() {
 /// fewer bytes at one aux row or shell, and their own refusals
 /// (`EriManager::transform_fits`, `coulomb_vector_fits`,
 /// `three_center_fits`, each held by its doc example or its unit test) are
-/// asked by `mp2_df_gradient`'s `mem_budget` for a molecule where one is
+/// asked by MP2's `df_gradient`'s `mem_budget` for a molecule where one is
 /// larger.
 #[test]
 fn a_limit_under_the_plans_least_is_refused() {

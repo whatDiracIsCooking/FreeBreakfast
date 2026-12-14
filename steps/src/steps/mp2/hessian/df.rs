@@ -12,7 +12,7 @@
 //! hartree/bohr².
 //!
 //! `[mp2]` with `[hessian]` plans it ([`planned`]); with
-//! it `mp2_df_gradient` keeps what the step reads, and the step demands
+//! it `df_gradient` keeps what the step reads, and the step demands
 //! its cross terms' least of the `eri` step, which makes the ERI buffer at
 //! it.
 //!
@@ -20,6 +20,8 @@
 //! `mp2_explicit_hessian.npy`, the terms in [`Mp2DfHessianOutput::terms`]'
 //! order, `8 × 3 n_atom × 3 n_atom` in C order as they are held, which its
 //! load reads and sums again.
+
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
@@ -30,8 +32,10 @@ use fb_integrals::df_eri::EriManager;
 use super::planned;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::densities::Mp2;
 use crate::steps::eri::EriStep;
-use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
+use crate::steps::gradient::df::DfGradient;
+use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
@@ -56,14 +60,14 @@ const TERMS: [&str; 8] = [
 const FILE: &str = "mp2_explicit_hessian.npy";
 
 /// The `mp2_df_hessian` step: all-GPU under the manager's lock, reading
-/// the manager, the SCF, the response's densities and `mp2_df_gradient`'s
+/// the manager, the SCF, the response's densities and `df_gradient`'s
 /// store, its fitted sides and Coulomb vectors.
 #[derive(Clone, Copy)]
 pub struct Mp2DfHessianStep;
 
 /// The explicit part's terms on the host and their sum, each
 /// `3 n_atom × 3 n_atom`. With D_rel = D + P_AO and W the response's, and
-/// `mp2_df_gradient`'s store S, its pairs d and d_rel and its metric
+/// `df_gradient`'s store S, its pairs d and d_rel and its metric
 /// weight W_PQ:
 ///
 /// ```text
@@ -152,7 +156,7 @@ fn tenants(dims: &Dims, gpu: usize) -> Tenants {
 impl Step<MainBus> for Mp2DfHessianStep {
     const NAME: &'static str = "mp2_df_hessian";
     type Output = Mp2DfHessianOutput;
-    type Reads = (EriStep, ScfStep, Mp2ResponseStep, Mp2DfGradientStep);
+    type Reads = (EriStep, ScfStep, Mp2ResponseStep, DfGradient<Mp2>);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2DfHessianOutput> {
@@ -179,12 +183,12 @@ impl Step<MainBus> for Mp2DfHessianStep {
     /// (`Tenants`). The manager's lock and every GPU's; the pass's and the
     /// cross terms' batches are tenants of the ERI buffer, which the `eri`
     /// step makes at the least the two steps demand. What it reads of
-    /// `mp2_df_gradient`'s is charged there.
+    /// `df_gradient`'s is charged there.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`; when the plan does
-    /// not keep `mp2_df_gradient`'s sides (no `[mp2]` with `[hessian]`); for a load of
-    /// `mp2_df_gradient` when this step does not load, its kept sides being
+    /// not keep `df_gradient`'s sides (no `[mp2]` with `[hessian]`); for a load of
+    /// `df_gradient` when this step does not load, its kept sides being
     /// in no file. `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
     /// the cross terms' batch of one column a side
@@ -197,14 +201,14 @@ impl Step<MainBus> for Mp2DfHessianStep {
         if !planned(config) {
             return Err(Error::config(format!(
                 "the {} step runs under [mp2] with [hessian], which keeps \
-                 mp2_df_gradient's sides for it",
+                 df_gradient's sides for it",
                 Self::NAME
             )));
         }
-        if config.options::<Mp2DfGradientStep>().load && !config.options::<Self>().load {
+        if config.options::<DfGradient<Mp2>>().load && !config.options::<Self>().load {
             return Err(Error::config(format!(
                 "[{}] load = true beside [{}]: the sides it keeps for the Hessian are in no file",
-                Mp2DfGradientStep::NAME,
+                DfGradient::<Mp2>::NAME,
                 Self::NAME
             )));
         }
@@ -234,7 +238,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
 
     /// [`EriManager::mp2_hessian`] over the carved D̄, `C D̄`, D_rel, D′
     /// and M¹ and their host ends and d′, at the SCF's C, C_occ and D, the
-    /// response's P and W, and `mp2_df_gradient`'s store, sides, Coulomb
+    /// response's P and W, and `df_gradient`'s store, sides, Coulomb
     /// vectors and metric weights (its W_PQ and the exchange's), into the
     /// eight terms; then the sum.
     ///
@@ -255,11 +259,11 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let n2 = n * n;
         let scf = view.read(ScfStep);
         let response = view.read(Mp2ResponseStep);
-        let pass = view.read(Mp2DfGradientStep);
+        let pass = view.read(DfGradient::<Mp2>(PhantomData));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
         let sides = pass.hessian_sides().ok_or_else(|| {
-            Error::config("mp2_df_gradient kept no sides: the plan has no mp2_df_hessian")
+            Error::config("df_gradient kept no sides: the plan has no mp2_df_hessian")
         })?;
         let c_device = scf.c_device();
         let t = tenants(dims, GPU0)

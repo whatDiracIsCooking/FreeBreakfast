@@ -1,4 +1,5 @@
-//! The `mp2_df_gradient` step (`docs/mp2_gradient.md`, "Steps"): the
+//! `DfGradient<Mp2>`, MP2's `df_gradient` (`docs/mp2_gradient.md`,
+//! "Steps"; `docs/derivatives.md`, "The property steps"): the
 //! store `L⁻ᵀ (T D̄ − 2 Γ)` from two transforms and one fit, its metric
 //! weight, the two fitted Coulomb vectors and pass two once over the total
 //! three-index density.
@@ -8,31 +9,34 @@
 //! W_PQ, `n_aux × n_aux`; `mp2_fitted_store.npy`, the fitted store,
 //! `n_aux × n_occ × n_mo`; and `mp2_df_gradient.json`, `aux_batch_width`,
 //! which a load reads. A write or a load beside `[gradient] terms` is
-//! refused at setup, as `df_gradient`'s is.
+//! refused at setup, as the SCF's is.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mp2::DfGradient;
-use serde::Deserialize;
 use serde_json::json;
 
 use super::{Mp2DensityStep, Mp2ResponseStep, fit_least, orbitals_of, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::densities::{Method, Mp2};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::df::{DfGradient, DfGradientOutput, DfRecord, files_of, report};
 use crate::steps::mp2::{hessian, orbitals};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
-/// The `mp2_df_gradient` step: all-GPU under the manager's lock, reading
-/// the manager, the SCF, the density phase's Γ and the response's
-/// densities.
-#[derive(Clone, Copy)]
-pub struct Mp2DfGradientStep;
+/// `mp2_df_gradient.json`'s name.
+const DF_RECORD: &str = "mp2_df_gradient.json";
+/// The three-center term's and W_PQ's files.
+const FILES: [&str; 2] = ["mp2_three_center_gradient.npy", "mp2_metric_weight.npy"];
+/// The fitted store's file, `n_aux × n_occ × n_mo`.
+const STORE_FILE: &str = "mp2_fitted_store.npy";
 
-/// The DF-MP2 gradient's two-electron part (`docs/mp2_gradient.md`, "The
+/// `DfGradient<Mp2>`, all-GPU under the manager's lock, reading the
+/// manager, the SCF, the density phase's Γ and the response's densities:
+/// the DF-MP2 gradient's two-electron part (`docs/mp2_gradient.md`, "The
 /// store"). With `T_Q,ip = (C_occᵀ B_Q C)_ip` over every occupied orbital
 /// i and every orbital p, `D̄` the unit matrix on the occupied block plus
 /// the relaxed density P in the MO basis, and the fitted Coulomb vectors
@@ -54,112 +58,26 @@ pub struct Mp2DfGradientStep;
 /// fitted in the same call of [`EriManager::fit`] as S: `c = L⁻ᵀ T`, the
 /// fitted pairs, and `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ`, the separable store without
 /// the MP2 pair term (`docs/mp2_hessian.md`, "The Hessian").
-pub struct Mp2DfGradientOutput {
-    three_center: HeapSlab<f64>,
-    w: HeapSlab<f64>,
-    exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
-    /// S⁰, then the fitted store S; for the Hessian `[S⁰ | T | Γ]`, then
-    /// `[S | c | L⁻ᵀ Γ]`.
-    store: HeapSlab<f64>,
-    /// T, the store's partner in the fit; for the Hessian `[T | 0 | 0]`,
-    /// then `L⁻ᵀ T D̄` in its first `n_aux n_occ n_mo`.
-    partner: HeapSlab<f64>,
-    /// The store's length, `n_aux n_occ n_mo`.
-    len: usize,
-    d: HeapSlab<f64>,
-    /// `d_rel`, then `d_rel − d`.
-    d_rel: HeapSlab<f64>,
-    width: usize,
-}
-
-impl Mp2DfGradientOutput {
-    /// The three-center term over `Γᴶ + Γᴷ`, `n_atom × 3`, or over `Γᴶ`
-    /// alone under `[gradient] terms`.
-    #[must_use]
-    pub fn three_center(&self) -> &[f64] {
-        &self.three_center
-    }
-
-    /// W_PQ, `n_aux × n_aux` column-major: `Wᴶ + Wᴷ`, or `Wᴶ` alone under
-    /// `[gradient] terms`.
-    #[must_use]
-    pub fn w(&self) -> &[f64] {
-        &self.w
-    }
-
-    /// Exchange's three-center term and `Wᴷ`, under `[gradient] terms`.
-    pub(crate) fn exchange(&self) -> Option<(&[f64], &[f64])> {
-        self.exchange.as_ref().map(|(g, w)| (&g[..], &w[..]))
-    }
-
-    /// The fitted store S, `n_aux × n_occ × n_mo` column-major, element
-    /// `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, over every occupied
-    /// orbital i, the frozen ones first; empty under a dry budget.
-    #[must_use]
-    pub fn store(&self) -> &[f64] {
-        self.store.get(..self.len).unwrap_or_default()
-    }
-
-    /// What `mp2_df_hessian`'s cross terms read, when the plan has it:
-    /// `[c, L⁻ᵀ T D̄]`, each laid out as [`Self::store`].
-    pub(crate) fn hessian_sides(&self) -> Option<[&[f64]; 2]> {
-        (self.store.len() > self.len).then(|| {
-            [
-                &self.store[self.len..2 * self.len],
-                &self.partner[..self.len],
-            ]
-        })
-    }
-
-    /// The fitted Coulomb vectors of pass two's pairs, `[d, d_rel − d]`,
-    /// `n_aux` each.
-    pub(crate) fn coulomb_vectors(&self) -> [&[f64]; 2] {
-        [&self.d, &self.d_rel]
-    }
-
-    /// The widest aux batch of pass two, in rows: a measurement.
-    #[must_use]
-    pub fn aux_batch_width(&self) -> usize {
-        self.width
-    }
-}
-
-/// `mp2_df_gradient.json`'s name.
-const DF_RECORD: &str = "mp2_df_gradient.json";
-/// The three-center term's file, `n_atom × 3`.
-const THREE_CENTER_FILE: &str = "mp2_three_center_gradient.npy";
-/// W_PQ's file, `n_aux × n_aux`.
-const METRIC_WEIGHT_FILE: &str = "mp2_metric_weight.npy";
-/// The fitted store's file, `n_aux × n_occ × n_mo`.
-const STORE_FILE: &str = "mp2_fitted_store.npy";
-
-/// The field of `mp2_df_gradient.json` a load reads: pass two's widest aux
-/// batch, in rows.
-#[derive(Deserialize)]
-struct DfRecord {
-    aux_batch_width: usize,
-}
-
-impl Step<MainBus> for Mp2DfGradientStep {
-    const NAME: &'static str = "mp2_df_gradient";
-    type Output = Mp2DfGradientOutput;
+impl Step<MainBus> for DfGradient<Mp2> {
+    const NAME: &'static str = "df_gradient";
+    type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2ResponseStep);
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<Mp2DfGradientOutput> {
-        &bus.mp2_df_gradient
+    fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
+        &bus.df_gradient
     }
 
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
     }
 
-    /// Its calls' least of the ERI buffer, [`DfGradient::least`]
+    /// Its calls' least of the ERI buffer, [`fb_mp2::DfGradient::least`]
     /// (`docs/mp2_gradient.md`, "What it holds").
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         if let (Some(_), Some(aux)) = (orbitals(&shared.config, d), &shared.aux) {
-            let (device, pinned) = DfGradient::least(&d.eri, aux, (d.n_ao, d.n_beta), gpus);
+            let (device, pinned) = fb_mp2::DfGradient::least(&d.eri, aux, (d.n_ao, d.n_beta), gpus);
             on.bytes(EriStep, device, pinned);
         }
     }
@@ -167,7 +85,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// On the heap S⁰ (then the store) and T, charged whole, the terms,
     /// W_PQ and the two Coulomb vectors. On every GPU the fit's and pass
     /// two's scratch, and on gpu0 beside them D̄, `C D̄` and D_rel
-    /// ([`DfGradient::new`]). The manager's lock and every GPU's; the
+    /// ([`fb_mp2::DfGradient::new`]). The manager's lock and every GPU's; the
     /// transforms', the fit's and pass two's batches are tenants of the
     /// ERI buffer, which the `eri` step makes at the least this step
     /// demands of it.
@@ -182,7 +100,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// host cap, naming their bytes and the cap's, and naming `mp2_df_hessian` when they hold its
     /// kept sides (`[mp2]` with `[hessian]`: each slab `2 n_aux n_occ n_mo + n_aux n_act
     /// n_vir`).
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let (config, (_, a, v)) = (&shared.config, orbitals_of::<Self>(shared)?);
         refuse_beside_terms::<Self>(config, true)?;
@@ -202,7 +120,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             )));
         }
         // S⁰ and T beside B_ia, Γ_ia and Γ's transposed copy; for the
-        // Hessian, each with T's (or zero's) slab and Γ's (`Mp2DfGradientOutput`).
+        // Hessian, each with T's (or zero's) slab and Γ's (`DfGradientOutput`).
         let gamma = q.saturating_mul(a).saturating_mul(v);
         let len = q.checked_mul(o).and_then(|len| len.checked_mul(n));
         let hessian = hessian::planned(config);
@@ -235,7 +153,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
                 )));
             }
         };
-        let t = DfGradient::new(&dims.eri, (dims.n_atom, n));
+        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n));
         for gpu in 0..budget.gpus() {
             let (device, pinned) = t.bytes(gpu);
             budget.scratch(gpu, Kind::Device, device);
@@ -243,7 +161,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         }
         lock_eri_and_every_gpu(budget);
         let atoms = 3 * dims.n_atom;
-        Ok(Mp2DfGradientOutput {
+        Ok(DfGradientOutput {
             three_center: budget.heap(atoms),
             w: budget.heap(q * q),
             exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
@@ -256,14 +174,14 @@ impl Step<MainBus> for Mp2DfGradientStep {
         })
     }
 
-    /// [`DfGradient::run`] over the response's densities and the density
+    /// [`fb_mp2::DfGradient::run`] over the response's densities and the density
     /// phase's Γ, then the widths' line.
     ///
     /// # Errors
     /// The manager's, a gemm's or a copy's failure; the wrapper names the
     /// step.
     fn compute(
-        out: &mut Mp2DfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
@@ -277,7 +195,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
         let manager = view.read(EriStep);
         let exchange = out.exchange.as_mut().map(|(g, w)| [&mut g[..], &mut w[..]]);
-        let [transform, partner, w] = DfGradient::new(&dims.eri, (dims.n_atom, n)).run(
+        let [transform, partner, w] = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n)).run(
             held,
             scratch,
             Self::NAME,
@@ -310,7 +228,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     }
 
     fn load(
-        out: &mut Mp2DfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -320,7 +238,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     }
 
     fn write(
-        out: &Mp2DfGradientOutput,
+        out: &DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -332,48 +250,27 @@ impl Step<MainBus> for Mp2DfGradientStep {
 
 /// `mp2_df_gradient.json` and the three arrays' files (the module doc's
 /// "Their files").
-///
-/// Pass two's widest batch and whether the terms are apart.
-impl Entry for Mp2DfGradientStep {
+impl Entry for DfGradient<Mp2> {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2DfGradientOutput>> {
+    const METHOD: Option<&'static str> = Some(Mp2::ENERGY);
+    fn files(_: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
         let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
-        let three_center: HostArray<Mp2DfGradientOutput> =
-            (|out| &out.three_center, |out| &mut out.three_center);
-        let w: HostArray<Mp2DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
-        let store: HostArray<Mp2DfGradientOutput> =
+        let store: HostArray<DfGradientOutput> =
             (|out| &out.store[..out.len], |out| &mut out.store[..out.len]);
-        Vec::from([
-            File::<Mp2DfGradientOutput>::record(
-                DF_RECORD,
-                |out, _| json!({ "aux_batch_width": out.width }),
-                |out, _, record| {
-                    let r: DfRecord = read_back::<Self, _>(DF_RECORD, record)?;
-                    out.width = r.aux_batch_width;
-                    Ok(())
-                },
-            ),
-            File::host(
-                THREE_CENTER_FILE,
-                Vec::from([dims.n_atom, 3]),
-                true,
-                three_center,
-            ),
-            File::host(METRIC_WEIGHT_FILE, Vec::from([q, q]), false, w),
-            File::host(STORE_FILE, Vec::from([q, o, n]), false, store),
-        ])
+        let mut files = Vec::from([File::<DfGradientOutput>::record(
+            DF_RECORD,
+            |out, _| json!({ "aux_batch_width": out.width }),
+            |out, _, record| {
+                out.width = read_back::<Self, DfRecord>(DF_RECORD, record)?.aux_batch_width;
+                Ok(())
+            },
+        )]);
+        files.extend(files_of(FILES, dims));
+        files.push(File::host(STORE_FILE, Vec::from([q, o, n]), false, store));
+        files
     }
 
-    fn lines(out: &Mp2DfGradientOutput, shared: &Shared) -> Vec<String> {
-        Vec::from([format!(
-            "mp2_df_gradient: aux batches of at most {} of {} rows, {}",
-            out.width,
-            shared.dims.eri.n_aux,
-            if out.exchange.is_some() {
-                "Coulomb and exchange apart"
-            } else {
-                "fused"
-            }
-        )])
+    fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
+        report(out, shared)
     }
 }
