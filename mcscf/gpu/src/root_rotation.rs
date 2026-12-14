@@ -90,7 +90,7 @@ const GPU0: usize = 0;
 /// [`crate::gradient::Tenants::root_pairs`] divides by.
 pub(crate) const GAP_FLOOR: f64 = 1e-8;
 /// The most an eliminated pair may mix, per bohr.
-const MAX_ROTATION: f64 = 10.0;
+pub(crate) const MAX_ROTATION: f64 = 10.0;
 
 /// What a layout is for: `(n_mo, n_core, n_act)`, the packed pairs and a
 /// CI vector's length in the full layout.
