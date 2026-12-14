@@ -27,10 +27,12 @@
 )]
 
 use crate::common;
+use fb_steps::Scf;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{GradientStep, Run, ScfStep};
+use fb_steps::{Gradient, Run, ScfStep};
 
 use common::{max_abs, max_abs_difference};
 
@@ -103,7 +105,12 @@ fn waters_loaded_scf_gives_the_same_gradient() {
     let dir = ran.plan.bus().shared().config.output.clone().unwrap();
     assert!(!dir.join("fock.npy").exists(), "a closed shell has none");
 
-    let g = |run: &Run| run.plan.output(GradientStep).total().to_vec();
+    let g = |run: &Run| {
+        run.plan
+            .output(Gradient::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let (want, got) = (g(&ran), g(&loaded));
     let off = max_abs_difference(&got, &want);
     println!("water: max |g_loaded - g| = {off:.2e} (bar {GRADIENT_BAR:e})");

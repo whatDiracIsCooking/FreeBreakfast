@@ -5,6 +5,7 @@ core_hamiltonian           4.50 KiB            -            -
 densities                  9.00 KiB            -     9.00 KiB
 df_gradient                       -            -   679.76 KiB
 eri                        2.96 MiB     1.37 MiB          0 B
+gradient                          -            -         72 B
 guess                      4.50 KiB            -            -
 hessian_response                  -            -   245.81 KiB
 hessian_shell                     -            -   382.48 KiB
@@ -13,7 +14,6 @@ mo_store                          -            -   305.86 KiB
 mp2                               -            -        256 B
 mp2_density                       -            -    75.02 KiB
 mp2_df_hessian                    -            -     5.70 KiB
-mp2_gradient                      -            -         72 B
 mp2_hessian                       -            -     7.45 KiB
 mp2_hessian_amplitudes            -            -     1.83 MiB
 mp2_hessian_response              -            -   637.45 KiB

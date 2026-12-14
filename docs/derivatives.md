@@ -38,7 +38,7 @@ own, and three a Hessian's.
 | D and W | `Densities<Scf>` reads the SCF's D and builds W | `Densities<Mp2>` forms D_rel and reads W from `mp2_response` | `Densities<Ccsd>` reads them from `ccsd_response` | `casscf_df_gradient` builds them on gpu0 |
 | One-electron terms | `OneElectronGradient<Scf>`, a host step | `OneElectronGradient<Mp2>` | `OneElectronGradient<Ccsd>` | inside `casscf_gradient` |
 | The fitted half | `DfGradient<Scf>`: `EriManager::gradient` at the occupied factor | `DfGradient<Mp2>`: two transforms and Γ, then `three_center` | `DfGradient<Ccsd>`: `gradient_stores` | `casscf_df_gradient`: `EriManager::active_space`, then `gradient_stores` |
-| Metric term, sum, files | `gradient` | `mp2_gradient` | `ccsd_gradient` | `casscf_gradient`, NEVPT2's behind `nevpt2_response` |
+| Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `casscf_gradient`, NEVPT2's behind `nevpt2_response` |
 
 The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
 the SCF, `mp2_df_hessian` and `mp2_hessian` beside them under MP2, and
@@ -54,8 +54,8 @@ them.
 
 State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
 and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
-`Multipoles<M>` for the SCF and MP2 (#3933); the rest not built (#3934
-to #3939). The spelling is
+`Multipoles<M>` for the SCF and MP2 (#3933), `Gradient<M>` for the SCF,
+MP2 and CCSD (#3934); the rest not built (#3935 to #3939). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -142,9 +142,20 @@ and `[nevpt2_nac]` into `[nac]`: each old name refused by name, the
 message giving the new one, as a moved key is ([`step.md`](step.md), "A
 key lives with its step"). Each folded table ends one of rule 1's listed
 exceptions ([`step.md`](step.md), "The four rules"). Built for
-`[df_gradient]` (#3931).
+`[df_gradient]` (#3931) and for `[mp2_gradient]` and `[ccsd_gradient]`
+(#3934).
 
 ### The refusal
+
+State: built (#3934). `requests` (`steps/src/lib.rs`) takes a flat
+property table's row of the run's method, and for a property not yet one
+generic step a method its target from one map, `unfolded`, until its
+issue folds it; the methods listed are every method whose row or map
+entry there is. The gradient's open-shell refusal is `[gradient]`'s table
+check under a method of `Gradient<M>`, after that method's own check of
+the reference, whose refusal comes first; the Hessian's and the cubic's
+stay in their sums' table checks until `Hessian<M>` (#3937) and
+`Cubic<M>` (#3929).
 
 **A property the run's method does not implement is refused in one
 shape:** the table, the method, and the methods that implement it, at
@@ -331,7 +342,7 @@ A "none" is the refusal's ("The refusal", above).
 | `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 (built) |
 | `DfGradient<M>` for the SCF, MP2 and CCSD | #3931 (built) |
 | `Multipoles<M>` | #3933 (built) |
-| `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 |
+| `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 (built) |
 | `DfHessian<M>` and `OneElectronHessian<M>` for the SCF and MP2 | #3935 |
 | The CASSCF and NEVPT2 gradients | #3936 |
 | `Hessian<M>` for the SCF and MP2 | #3937 |

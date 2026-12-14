@@ -8,4 +8,4 @@ mp2: E = 0.000000000000 hartree; SCS E_corr = 0.000000000000, E = 0.000000000000
 mp2_lagrangian: Λ° and Λᵛ in aux batches of at most 0 and 0 rows; max |ℓ| = 0.000000e0
 mp2_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
 df_gradient: aux batches of at most 0 of 116 rows, fused
-mp2_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr

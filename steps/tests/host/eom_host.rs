@@ -159,9 +159,7 @@ fn a_flat_property_beside_eom_is_refused_naming_the_method() {
         refused(
             dry(&format!("[eom]\nroots = 1\n[{property}]\n")),
             ErrorKind::InvalidConfig,
-            &[&format!(
-                "[{property}] asks for the {property} of the run's method, eom, which has none"
-            )],
+            &[&format!("[{property}]: eom has no ")],
         );
     }
 }

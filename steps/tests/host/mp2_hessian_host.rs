@@ -81,7 +81,7 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
-    assert!(config.writes("mp2_hessian") && config.writes("mp2_gradient"));
+    assert!(config.writes("mp2_hessian") && config.writes("gradient"));
     for step in [
         "df_gradient",
         "hessian_response",
@@ -105,7 +105,7 @@ fn waters_chain_is_planned_and_budgeted() {
         "densities",
         "one_electron_gradient",
         "df_gradient",
-        "mp2_gradient",
+        "gradient",
         "hessian_shell",
         "mo_store",
         "hessian_response",
@@ -116,7 +116,7 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in ["gradient", "one_electron_hessian", "df_hessian", "hessian"] {
+    for step in ["one_electron_hessian", "df_hessian", "hessian"] {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
     the_density_phase_gives_the_energy(&plan);

@@ -52,21 +52,21 @@
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
 //! MP2's `df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
 //! MP2's `densities` reads `scf` and `mp2_response`, MP2's
-//! `one_electron_gradient` reads it, and `mp2_gradient` reads `scf`,
-//! `mp2_response`, `one_electron_gradient` and `df_gradient`;
+//! `one_electron_gradient` reads it, and MP2's `gradient` reads `scf`,
+//! `one_electron_gradient` and `df_gradient`, and `mp2_response`
+//! optionally, its hook's;
 //! `multipoles` (with `[multipoles]`) reads `scf`, and under `[mp2]`
 //! `scf` and `mp2_response` (`Multipoles<Mp2>`, `Multipoles<Scf>`'s name
 //! over MP2); `[mp2]` with `[gradient]` plans the seven after
 //! `mp2_pairs` and `mp2`, the property steps over MP2 (`docs/derivatives.md`,
-//! "The property steps"), and not the DF-RHF gradient's `gradient` (`docs/mp2_gradient.md`,
-//! "Steps").
+//! "The property steps"; `docs/mp2_gradient.md`, "Steps").
 //! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
 //! `mp2_response` and `df_gradient`; `mp2_hessian_amplitudes` reads
 //! `eri`, `metric`, `scf`, `hessian_shell`, `hessian_response`,
 //! `mp2_pairs` and `mp2_density`; `mp2_hessian_response` reads `eri`,
 //! `scf`, `overlap`, `hessian_shell`, `hessian_response`, `mp2_density`,
 //! `mp2_response` and `mp2_hessian_amplitudes`; and `mp2_hessian` reads
-//! `hessian_response`, `mp2_response`, `mp2_gradient` and the three.
+//! `hessian_response`, `mp2_response`, `gradient` and the three.
 //! `[mp2]` with `[hessian]` plans the gradient's chain,
 //! `hessian_shell`, `hessian_response` with the `mo_store` its options ask
 //! for, and the four, and not
@@ -79,8 +79,9 @@
 //! `mo_store` and `ccsd_density`; its `df_gradient`, which reads `eri`,
 //! `scf`, `mo_store` and `ccsd_response`; CCSD's `densities`, which reads
 //! `ccsd_response`, and its `one_electron_gradient`, which reads it; and
-//! `ccsd_gradient`, which reads `scf`, `ccsd_lambda`, `ccsd_response`,
-//! `one_electron_gradient` and `df_gradient`
+//! its `gradient`, which reads `scf`, `one_electron_gradient` and
+//! `df_gradient`, and `ccsd_lambda` and `ccsd_response` optionally, its
+//! hook's
 //! (`docs/ccsd_gradient.md`, "Steps"). With `[eom]`, the run's method, above `[ccsd]`, `eom` reads
 //! `scf`, `mo_store` and `ccsd`, which it plans, `[ccsd]` written or not,
 //! and implements no property (`docs/eom_ccsd.md`, "Steps").
@@ -129,7 +130,7 @@
 //! | [`Densities`] | host, then gpu0 | none | the method's D and W, `n_ao²` each, on the host and on gpu0 | their staging, pinned |
 //! | [`OneElectronGradient`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each, at `densities`' D and W | none |
 //! | [`DfGradient`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ on the host, Coulomb's and exchange's apart under `[gradient] terms`; the SCF's fitted occupied pairs' store, `n_aux × n_occ²`; MP2's fitted store, `n_aux × n_occ × n_mo`, its partner and its two fitted Coulomb vectors; CCSD's S⁰ (then the fitted store) and its partner, `n_aux × n_mo²` each | on every GPU, the SCF's [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end; MP2's and CCSD's [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s, MP2's on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends, their batches tenants of the ERI buffer |
-//! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
+//! | [`Gradient`] | host | none | the gradient of the SCF, MP2 or CCSD, `n_atom × 3`, under `[gradient] terms` its six terms, and the method's hook's fields | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
 //! | [`HessianShellStep`] | host | none | the one-electron second and first derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), M¹'s by aux shell pair, and their layout, on the host heap | none |
 //! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
@@ -143,7 +144,6 @@
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `ccsd` reads it or `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[scf.response] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
-//! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, which the fit's B, Γ and B̃^x take after it, and the fit's product, `n_aux²`, and pinned their host ends |
 //! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
@@ -152,7 +152,6 @@
 //! | [`CcsdLambdaStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD multipliers λ1 and λ2 and the iteration's record, on the host; the dress phase's slabs at the converged `t1`, F̃, `B̃_vv` exchanged, the ladder's slices, the Λ phase's rows, the ladder part of Γ̃3, Λ1's shares and h on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `u`, `(ia\|jb)`, F̃'s blocks and the slabs `B̃_oo`, `B_ov`, `B̃_vo`, `[λ2, λ1]`, the Λ phase's result, and the five phases' one scratch; on gpu0 beside it the update's Ω, the extrapolation, the DIIS ring, Φ, `H C` and h; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`CcsdDensityStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD gradient's D, Γ3 in aux rows, `F^g`, the right-hand side's three-index part, the frozen-active block x, the electronic energy and the three checks, on the host; the dress phase's slabs at the converged `t1`, the ladder part of Γ̃3, the generalized Fock matrix's shares and h on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `[λ2, λ1]` and the two phases' one scratch; on gpu0 beside it `H C` and h; pinned, the uploads' host ends, the dress phase's staging and the density phase's staging and landing |
 //! | [`CcsdResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, D_rel in the MO and AO bases, W in the AO basis and Γ3_rel in aux rows, the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, x, P⁰, P_AO, `G(D^x)`, X⁰, `C X⁰`, W and three occupied blocks; pinned, the host ends of what goes up and comes down |
-//! | [`CcsdGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`EomStep`] | every GPU, one ring stream each | every GPU's | ω, R1 and R2 a root, the residual norms and the iterations on the host; the preconditioner's orbital-energy differences and the right sigma's host buffers, its dress phase's slabs at t and along R1, F̃, F̃ˣ and the ladder's slices, on the heap | on every GPU, within `[ccsd] mem_per_gpu`: t2, u, `(ia\|jb)`, R2, the blocks at t and along R1 and the right phase's result, and the three phases' one scratch; on gpu0 beside it Φᴿ, the other GPUs' results, the Davidson's V, AV, G, workspace and shifted preconditioner, the Ritz vectors and σ2's transpose; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
@@ -243,8 +242,8 @@ pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF}
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::ccsd::gradient::{
-    CcsdDensityOutput, CcsdDensityStep, CcsdGradientOutput, CcsdGradientStep, CcsdLambdaOutput,
-    CcsdLambdaStep, CcsdResponseOutput, CcsdResponseStep,
+    CcsdDensityOutput, CcsdDensityStep, CcsdLambdaOutput, CcsdLambdaStep, CcsdResponseOutput,
+    CcsdResponseStep,
 };
 pub use steps::ccsd::options::{CcsdLambdaTable, CcsdResponseTable, CcsdTable};
 pub use steps::ccsd::{CcsdOutput, CcsdStep};
@@ -258,9 +257,9 @@ pub use steps::eom::options::EomTable;
 pub use steps::eom::{EomOutput, EomStep};
 pub use steps::eri::options::{EriMode, EriTable};
 pub use steps::eri::{Eri, EriStep};
-pub use steps::gradient::Terms;
 pub use steps::gradient::df::{DfGradient, DfGradientOutput};
-pub use steps::gradient::sum::{GradientOutput, GradientStep, GradientTable};
+pub use steps::gradient::sum::{Gradient, GradientHook, GradientOutput};
+pub use steps::gradient::{GradientTable, Terms};
 pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
 pub use steps::hessian::response::{ResponseHessianOutput, ResponseHessianStep};
@@ -273,8 +272,8 @@ pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mo_store::{MoStoreOutput, MoStoreStep};
 pub use steps::mp2::gradient::{
-    Mp2DensityOutput, Mp2DensityStep, Mp2GradientOutput, Mp2GradientStep, Mp2LagrangianOutput,
-    Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
+    Mp2DensityOutput, Mp2DensityStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput,
+    Mp2ResponseStep,
 };
 pub use steps::mp2::hessian::amplitudes::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
 pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
@@ -385,22 +384,25 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// every table present is a request. With one, the method's energy, each
 /// bound step's dotted table (`[scf.localization]`, `[scf.stability]`)
 /// and each flat property table's target, the run's method's:
-/// `[gradient]` to `gradient` under the SCF, `mp2_gradient` under
-/// MP2, `ccsd_gradient` under CCSD and `casscf_gradient` under the CASSCF, `[nac]` to `casscf_nac` under
-/// the CASSCF alone and to `nevpt2_nac` beside `[nevpt2] quasi_degenerate`, `[hessian]` to `hessian`, `mp2_hessian` or `casscf_hessian`, `[multipoles]` to
-/// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>`, which reads the MP2
-/// relaxed density, and `[cubic]` to `cubic` under the SCF, by one
-/// `match` until the property traits are built. Every other
+/// the property's row of the run's method, [`Gradient<Scf>`](Gradient),
+/// `Gradient<Mp2>` or `Gradient<Ccsd>` for `[gradient]`,
+/// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
+/// `[multipoles]`; and until the rest are generic, by hand, `[gradient]`
+/// to `casscf_gradient` under the CASSCF and NEVPT2, `[nac]` to
+/// `casscf_nac` under the CASSCF and to `nevpt2_nac` beside `[nevpt2]
+/// quasi_degenerate`, `[hessian]` to `hessian`, `mp2_hessian` or
+/// `casscf_hessian`, and `[cubic]` to `cubic` under the SCF. Every other
 /// table only tunes.
 ///
 /// # Errors
 /// `InvalidConfig` at the table's line: a property the run's method does
-/// not implement (`[cubic]` under MP2), naming the property and the
-/// method; a flat property table with no method table, naming the fix,
+/// not implement (`[cubic]` under MP2), in the one shape of
+/// `docs/derivatives.md`, "The refusal", naming the table, the method and
+/// the methods that implement it; a flat property table with no method table, naming the fix,
 /// add `[scf]`; and a config with no step's table, which requests
 /// nothing, the same way.
 fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'static str>)> {
-    use registry::{StepKind, of};
+    use registry::StepKind;
     let Some(method) = config.method() else {
         let mut out = Vec::new();
         for (table, at) in config.tables.written() {
@@ -426,7 +428,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     // forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
     // `[nevpt2]` is held, the response's options.
     let nevpt2_gradient = method.name == Nevpt2Step::NAME
-        && (config.tables.at(GradientStep::TABLE).is_some()
+        && (config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some()
             || steps::nevpt2::response::coupling_states(config).is_some());
     let mut out = Vec::new();
     let mut held = Vec::new();
@@ -438,65 +440,66 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         (registry::STEPS.iter())
             .filter(|r| r.kind == StepKind::Bound && config.tables.at(r.table).is_some()),
     );
-    // The flat property tables by the run's method: the SCF's target, then
-    // MP2's and the CASSCF's, `None` for a property the method does not
-    // implement; the CASCI and EOM-CCSD implement none, the CASSCF the
-    // gradient, the Hessian and the coupling, `[nac]`, which no other
-    // method has.
+    // The flat property tables by the run's method: the property's row of
+    // that method (`docs/derivatives.md`, "One registry row an
+    // instantiation"), or, for a property not yet generic, its target by
+    // hand; `None` for a property the method does not implement, refused
+    // naming the methods that do, read from the same (`docs/derivatives.md`,
+    // "The refusal").
+    let target = |table: &str, method: &str| {
+        let row = (registry::STEPS.iter())
+            .find(|r| r.kind == StepKind::Property && r.table == table && r.method == Some(method));
+        row.or_else(|| unfolded(config, table, method))
+    };
     let properties = [
-        (
-            <Multipoles<Scf> as Entry>::TABLE,
-            Some(of::<Multipoles<Scf>>()),
-            Some(of::<Multipoles<Mp2>>()),
-            None,
-        ),
-        (
-            GradientStep::TABLE,
-            Some(of::<GradientStep>()),
-            Some(of::<Mp2GradientStep>()),
-            Some(of::<CasscfGradientStep>()),
-        ),
-        (
-            HessianStep::TABLE,
-            Some(of::<HessianStep>()),
-            Some(of::<Mp2HessianStep>()),
-            Some(of::<CasscfHessianStep>()),
-        ),
-        (CubicStep::TABLE, Some(of::<CubicStep>()), None, None),
-        (
-            CasscfNacStep::TABLE,
-            None,
-            None,
-            Some(of::<CasscfNacStep>()),
-        ),
+        (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
+        (<Gradient<Scf> as Entry>::TABLE, "gradient"),
+        (HessianStep::TABLE, "Hessian"),
+        (CubicStep::TABLE, "third derivative"),
+        (CasscfNacStep::TABLE, "nonadiabatic coupling"),
     ];
-    for (table, scf, of_mp2, of_casscf) in properties {
+    for (table, noun) in properties {
         let Some(at) = config.tables.at(table) else {
             continue;
         };
-        let target = match method.name {
-            Mp2Step::NAME => of_mp2,
-            CcsdStep::NAME => (table == GradientStep::TABLE).then(of::<CcsdGradientStep>),
-            CasscfStep::NAME => of_casscf,
-            CasciStep::NAME | EomStep::NAME => None,
-            Nevpt2Step::NAME if table == GradientStep::TABLE => Some(of::<CasscfGradientStep>()),
-            Nevpt2Step::NAME if steps::nevpt2::response::coupling_states(config).is_some() => {
-                (table == CasscfNacStep::TABLE).then(of::<Nevpt2NacStep>)
-            }
-            Nevpt2Step::NAME => None,
-            _ => scf,
+        let Some(row) = target(table, method.name) else {
+            let methods: Vec<_> = (registry::STEPS.iter())
+                .filter(|r| r.kind == StepKind::Energy && target(table, r.name).is_some())
+                .map(|r| r.name)
+                .collect();
+            return Err(Error::config(format!(
+                "{at}: [{table}]: {} has no {noun} (implemented by: {})",
+                method.name,
+                methods.join(", ")
+            )));
         };
-        let target = target.ok_or_else(|| {
-            Error::config(format!(
-                "{at}: [{table}] asks for the {table} of the run's method, {}, which has none: \
-                 its step implements no {table}",
-                method.name
-            ))
-        })?;
-        out.push(target);
+        out.push(row);
         held.push(table);
     }
     Ok((out, held))
+}
+
+/// The target of the flat property table `table` under the method `method`
+/// where the property is not yet one generic step a method
+/// (`docs/derivatives.md`, "Where each piece is built"): the Hessian's of
+/// the SCF, MP2 and the CASSCF, the SCF's cubic, the CASSCF's gradient,
+/// NEVPT2's behind `nevpt2_response`, and the couplings, NEVPT2's beside
+/// `[nevpt2] quasi_degenerate`; `None` for any other.
+fn unfolded(config: &Config, table: &str, method: &str) -> Option<&'static registry::Row> {
+    use registry::of;
+    let gradient = table == <Gradient<Scf> as Entry>::TABLE;
+    match method {
+        ScfStep::NAME if table == HessianStep::TABLE => Some(of::<HessianStep>()),
+        ScfStep::NAME if table == CubicStep::TABLE => Some(of::<CubicStep>()),
+        Mp2Step::NAME if table == HessianStep::TABLE => Some(of::<Mp2HessianStep>()),
+        CasscfStep::NAME | Nevpt2Step::NAME if gradient => Some(of::<CasscfGradientStep>()),
+        CasscfStep::NAME if table == HessianStep::TABLE => Some(of::<CasscfHessianStep>()),
+        CasscfStep::NAME if table == CasscfNacStep::TABLE => Some(of::<CasscfNacStep>()),
+        Nevpt2Step::NAME if table == CasscfNacStep::TABLE => {
+            steps::nevpt2::response::coupling_states(config).map(|_| of::<Nevpt2NacStep>())
+        }
+        _ => None,
+    }
 }
 
 /// What a whole run leaves: the plan (and through it the bus and every

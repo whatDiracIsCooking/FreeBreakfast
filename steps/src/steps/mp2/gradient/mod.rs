@@ -1,10 +1,11 @@
 //! The closed-shell DF-MP2 gradient's steps after `mp2_pairs`
 //! (`docs/mp2_gradient.md`, "Steps"), one to a file: `mp2_density`
 //! (`density.rs`), `mp2_lagrangian` (`lagrangian.rs`), `mp2_response`
-//! (`response.rs`), MP2's `df_gradient` (`df.rs`) and `mp2_gradient`
-//! (`sum.rs`).
+//! (`response.rs`) and MP2's `df_gradient` (`df.rs`); its sum is
+//! `Gradient<Mp2>` (`gradient/sum.rs`).
 //!
-//! `[mp2]` with `[gradient]` plans the five after `mp2_pairs`, and
+//! `[mp2]` with `[gradient]` plans the four after `mp2_pairs`, the
+//! property steps over MP2 and its `gradient`, and
 //! no `mp2`: `mp2_density`'s walk gives the pair energies too, and it
 //! reports the energy. The steps that call the ERI manager each declare
 //! their calls' least of it (`Step::demands`), and the `eri` step makes
@@ -29,12 +30,10 @@ mod density;
 mod df;
 mod lagrangian;
 mod response;
-mod sum;
 
 pub use density::{Mp2DensityOutput, Mp2DensityStep};
 pub use lagrangian::{Mp2LagrangianOutput, Mp2LagrangianStep};
 pub use response::{Mp2ResponseOutput, Mp2ResponseStep};
-pub use sum::{Mp2GradientOutput, Mp2GradientStep};
 
 /// The bytes of one column of a store and of its partner, `2 n_aux`
 /// doubles: the least the ERI buffer and its staging hold for

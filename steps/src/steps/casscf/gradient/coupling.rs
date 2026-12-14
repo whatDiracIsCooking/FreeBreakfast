@@ -13,7 +13,8 @@ use super::nac::CasscfNacStep;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nevpt2::Nevpt2Step;
 
 /// `[nac]`: the coupling between two roots of a `[casscf]` state average,
@@ -89,7 +90,7 @@ impl Table for NacTable {
             true => ("[nevpt2]", "QD states of [nevpt2], one a [casscf] root"),
             false => ("[casscf]", "roots of [casscf]"),
         };
-        if config.written::<GradientStep>() {
+        if config.written::<Gradient<Scf>>() {
             return Err(Error::config(format!(
                 "{at}: [nac] beside [gradient]: a run under {method} plans the gradient of a \
                  state or the coupling of two, not both; remove one"

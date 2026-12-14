@@ -9,11 +9,12 @@
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals::df_eri::{EriDims, pair_columns};
+use fb_steps::Scf;
 use fb_steps::{
-    EriStep, GradientStep, GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep,
-    run,
+    EriStep, Gradient, GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
 };
 use serde_json::{Value, json};
+use std::marker::PhantomData;
 
 /// The tight commutator.
 pub const TIGHT_COMMUTATOR: f64 = 1e-10;
@@ -136,7 +137,7 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     let mut config = super::reference_config(&stretched_dimer(), "dimer_");
     let table = if hessian { "hessian" } else { "gradient" };
     config.set_table(table, "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     if hessian {
         *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
             terms: true,
@@ -160,7 +161,11 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
     let n_occ = run.plan.bus().shared().dims.n_beta;
-    let total = run.plan.output(GradientStep).total().to_vec();
+    let total = run
+        .plan
+        .output(Gradient::<Scf>(PhantomData))
+        .total()
+        .to_vec();
     assert!(total.iter().all(|g| g.is_finite()), "{total:?}");
     let eri = run.plan.output(EriStep);
     let eri = eri.fitted().unwrap();

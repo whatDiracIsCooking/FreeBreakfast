@@ -53,7 +53,8 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `mp2_gradient`, `mp2_hessian` and `ccsd_gradient`.
+    /// `mp2_hessian`, `casscf_gradient`, `casscf_hessian`, `casscf_nac` and
+    /// `nevpt2_nac`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -369,7 +370,7 @@ steps! {
     densities::Densities<Scf>,
     one_electron_gradient::OneElectronGradient<Scf>,
     gradient::df::DfGradient<Scf>,
-    gradient::sum::GradientStep,
+    gradient::sum::Gradient<Scf>,
     hessian_shell::HessianShellStep,
     hessian_response::HessianResponseStep,
     hessian::response::ResponseHessianStep,
@@ -388,7 +389,7 @@ steps! {
     densities::Densities<Mp2>,
     one_electron_gradient::OneElectronGradient<Mp2>,
     gradient::df::DfGradient<Mp2>,
-    mp2::gradient::Mp2GradientStep,
+    gradient::sum::Gradient<Mp2>,
     mp2::hessian::df::Mp2DfHessianStep,
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
@@ -400,7 +401,7 @@ steps! {
     densities::Densities<Ccsd>,
     one_electron_gradient::OneElectronGradient<Ccsd>,
     gradient::df::DfGradient<Ccsd>,
-    ccsd::gradient::CcsdGradientStep,
+    gradient::sum::Gradient<Ccsd>,
     eom::EomStep,
     casci::CasciStep,
     casscf::CasscfStep,
@@ -680,9 +681,10 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
-                | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
-                | "nevpt2_nac" | "casscf_hessian" => StepKind::Property,
+                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian"
+                | "casscf_gradient" | "casscf_nac" | "nevpt2_nac" | "casscf_hessian" => {
+                    StepKind::Property
+                }
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

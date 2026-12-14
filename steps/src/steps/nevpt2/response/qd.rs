@@ -30,7 +30,8 @@ use crate::bus::Shared;
 use crate::registry::Entry;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 
 /// A QD coupling's scratch and lease, its point's space and active-space
 /// integrals, and `[nac] mult_ediff`, which [`solve`] hands to
@@ -292,7 +293,7 @@ pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> (usize, Option<Qd>
     let r = shared.options::<CasscfStep>().nroots;
     let qd = (r > 1).then(|| Qd {
         state: super::nac::states(&shared.config)
-            .map_or(shared.options::<GradientStep>().root.unwrap_or(0), |s| s.0),
+            .map_or(shared.options::<Gradient<Scf>>().root.unwrap_or(0), |s| s.0),
         eigenvalues: budget.heap(r),
         mix: budget.heap(r),
         pairs: budget.heap(r * r),

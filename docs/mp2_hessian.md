@@ -383,7 +383,7 @@ writes `hessian.npy` and `hessian.json` as the DF-RHF Hessian does
 ([`hessian.md`](hessian.md), "What a run writes"), with the Z-vector's
 record `z_vector` beside the CPHF's, `terms` the three parts here
 (`explicit`, `amplitudes`, `response`) and its `intensities`,
-`dipole_derivative` and `polarizability`; `mp2_gradient` writes the gradient's two files
+`dipole_derivative` and `polarizability`; MP2's `gradient` writes the gradient's two files
 as under `[mp2]` with `[gradient]`, and the other steps' files are off by
 default. Under this calculation `hessian_response`'s files also hold the
 whole stacks, the frozen-active block and the field's three columns it

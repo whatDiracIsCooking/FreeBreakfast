@@ -400,7 +400,7 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     let mut config = common::reference_config(&stretched_dimer(), "dimer_");
     config.set_table("cubic", "").unwrap();
     // What a parsed `[cubic]` sets, set after the parse.
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
     config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);
     *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();

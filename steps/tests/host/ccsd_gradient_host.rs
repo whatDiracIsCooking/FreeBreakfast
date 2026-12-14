@@ -11,8 +11,8 @@
 //!   example's budget and report lines are
 //!   `steps/tests/data/dry/ccsd_gradient.budget.txt`'s and `ccsd_gradient.report.txt`'s
 //!   (`examples/ccsd_gradient.toml`).
-//! - `[gradient] load` or `write` beside `[ccsd]`, `InvalidConfig` at the
-//!   table's line naming `[ccsd_gradient]`, whose files they are.
+//! - `[gradient] load` beside `[ccsd]` is CCSD's `gradient`'s, refused at
+//!   setup for its missing `gradient.json`, its message naming the file.
 //! - `[df_gradient]`'s write beside `[gradient] terms`,
 //!   `InvalidConfig` naming the step's table: its files hold the fused
 //!   terms alone.
@@ -69,11 +69,10 @@ fn waters_gradient_plans_the_whole_chain() {
         "densities",
         "one_electron_gradient",
         "df_gradient",
-        "ccsd_gradient",
+        "gradient",
     ] {
         assert!(names.contains(&step), "{step}: {names:?}");
     }
-    assert!(!names.contains(&"gradient"), "{names:?}");
     let ledger = run.plan.bus().ledger();
     let regions: Vec<_> = (ledger.regions().into_iter())
         .filter(|r| r.step == "df_gradient")
@@ -84,18 +83,12 @@ fn waters_gradient_plans_the_whole_chain() {
     assert!(ledger.heap_total() >= 4 * 8 * 116 * 576);
 }
 
-/// `[gradient] load` or `write` beside `[ccsd]`: the gradient's files are
-/// `[ccsd_gradient]`'s.
+/// `[gradient] load` beside `[ccsd]` is CCSD's `gradient`'s: with no
+/// input it is refused at setup, naming `gradient.json`.
 #[test]
-fn the_gradients_files_are_ccsd_gradients() {
-    for key in ["load = true", "write = false"] {
-        let text = text("", "").replace("[gradient]\n", &format!("[gradient]\n{key}\n"));
-        refused(
-            dry(&text),
-            ErrorKind::InvalidConfig,
-            &["[gradient] load or write beside [ccsd]", "[ccsd_gradient]"],
-        );
-    }
+fn a_gradient_load_is_ccsd_gradients() {
+    let text = text("", "").replace("[gradient]\n", "[gradient]\nload = true\n");
+    refused(dry(&text), ErrorKind::InvalidConfig, &["[gradient]"]);
 }
 
 /// A write of the two-electron terms beside `[gradient] terms`, whose

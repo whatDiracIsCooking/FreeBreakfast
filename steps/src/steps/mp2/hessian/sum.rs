@@ -30,7 +30,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::hessian::{ORIGIN, harmonic_layout, rows};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
-use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
+use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind};
 
@@ -204,7 +204,7 @@ impl Step<MainBus> for Mp2HessianStep {
         ScfStep,
         HessianResponseStep,
         Mp2ResponseStep,
-        Mp2GradientStep,
+        crate::Gradient<crate::Mp2>,
         Mp2DfHessianStep,
         Mp2HessianAmplitudesStep,
         Mp2HessianResponseStep,
@@ -370,7 +370,7 @@ fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep
     out.asymmetry = df_hessian::symmetrize(&mut out.total, x);
     out.sum_rule = df_hessian::sum_rule(&out.total, x);
     out.gradient_max_abs = view
-        .read(Mp2GradientStep)
+        .read(crate::Gradient::<crate::Mp2>(std::marker::PhantomData))
         .total()
         .iter()
         .fold(0.0_f64, |m, g| m.max(g.abs()));

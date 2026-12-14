@@ -55,7 +55,7 @@ fn the_mp2_phases_report_their_stages() {
                 config.set_table("mp2", "").unwrap();
             }
             config.set_table("gradient", "").unwrap();
-            *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+            *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
         }
         config.sync_stages = true;
         let run = fb_steps::run(config, Backing::Real).expect("the calculation runs");

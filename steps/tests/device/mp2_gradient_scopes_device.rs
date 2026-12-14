@@ -53,7 +53,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
             ("pass two", &["rows", "gamma", "launches"]),
         ],
     ),
-    ("mp2_gradient", &[("metric terms", &[])]),
+    ("gradient", &[("metric terms", &[])]),
 ];
 
 /// The MP2 gradient's steps say where their `run` went: each step's
@@ -69,7 +69,7 @@ fn the_gradient_steps_report_their_phases() {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     config.sync_stages = true;
     let run = fb_steps::run(config, Backing::Real).expect("the MP2 gradient runs");
     for (step, phases) in STEPS {

@@ -117,5 +117,10 @@ fn the_other_plans_are_refused() {
     config.output = None;
     let error = refused("under the SCF", run(config, Backing::Dry));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.contains("[nac] asks for the nac"), "{error}");
+    assert!(
+        error
+            .message
+            .contains("[nac]: scf has no nonadiabatic coupling (implemented by: casscf)"),
+        "{error}"
+    );
 }

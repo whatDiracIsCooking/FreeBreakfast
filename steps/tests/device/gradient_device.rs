@@ -53,9 +53,11 @@
 )]
 
 use crate::common;
+use fb_steps::Scf;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};
+use fb_steps::{Config, EriStep, Gradient, GradientTable, ScfStep, ScfTable, run};
 use serde_json::Value;
 
 use common::dimer::{
@@ -113,7 +115,7 @@ struct Found {
 fn config(case: &Value) -> Config {
     let mut config = common::reference_config(case, "gradient_");
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     config.options_mut::<EriStep>().schwarz_threshold = 0.0;
     let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
@@ -125,12 +127,14 @@ fn config(case: &Value) -> Config {
 /// The gradient calculation of `case`, its terms apart when `terms`, run.
 fn gradient(case: &Value, terms: bool) -> Found {
     let mut config = config(case);
-    config.options_mut::<fb_steps::GradientStep>().terms = terms;
+    config
+        .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
+        .terms = terms;
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
     let de = scf.energy() - case["energy"].as_f64().unwrap();
-    let out = run.plan.output(GradientStep);
+    let out = run.plan.output(Gradient::<Scf>(PhantomData));
     let found = out.terms().map(|(name, t)| (name, t.to_vec())).collect();
     Found {
         total: out.total().to_vec(),

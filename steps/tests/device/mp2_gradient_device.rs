@@ -55,14 +55,15 @@
 )]
 
 use crate::common;
+use fb_steps::Gradient;
 use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::Run;
 use fb_steps::{
-    Config, DfGradient, EriManager, EriStep, GradientTable, MainBus, Mp2, Mp2DensityStep,
-    Mp2GradientStep, Mp2Step, plan,
+    Config, DfGradient, EriManager, EriStep, GradientTable, MainBus, Mp2, Mp2DensityStep, Mp2Step,
+    plan,
 };
 use serde_json::Value;
 
@@ -103,7 +104,7 @@ fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }
@@ -128,7 +129,7 @@ fn ran(config: Config) -> Plan<MainBus> {
 /// [`SUM_BAR`] an axis.
 fn check(name: &str, plan: &Plan<MainBus>) {
     let case = case(name);
-    let g = plan.output(Mp2GradientStep);
+    let g = plan.output(Gradient::<Mp2>(PhantomData));
     let reference: Vec<f64> = case["gradient"]
         .as_array()
         .unwrap()
@@ -146,7 +147,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
         "{name}: largest {:.3e}, {off:.2e} off the Richardson reference; sums over atoms \
          {sums:?}; Z-vector residual {:.1e}",
         common::max_abs(&reference),
-        g.response_residual()
+        g.response_residual().expect("MP2's field")
     );
     assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
     assert!(
@@ -164,9 +165,11 @@ fn check(name: &str, plan: &Plan<MainBus>) {
 fn waters_gradient_matches_the_reference() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 0);
-    config.options_mut::<fb_steps::GradientStep>().terms = true;
+    config
+        .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
+        .terms = true;
     let plan = ran(config);
-    let g = plan.output(Mp2GradientStep);
+    let g = plan.output(Gradient::<Mp2>(PhantomData));
     let names: Vec<&str> = g.terms().map(|(name, _)| name).collect();
     assert_eq!(
         names,
@@ -224,7 +227,7 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
     let _card = common::hold_the_card();
     let plain = ran(loaded("h2o_skew_ccpvdz", 1));
-    let want = plain.output(Mp2GradientStep).total().to_vec();
+    let want = plain.output(Gradient::<Mp2>(PhantomData)).total().to_vec();
     let mut narrow = loaded("h2o_skew_ccpvdz", 1);
     narrow.options_mut::<EriStep>().mem_per_gpu = Some(least_eri(&narrow, 1));
     let (q, a, v) = {
@@ -241,7 +244,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
             let density = plan.output(Mp2DensityStep);
             assert!(density.block_width() == 1, "blocks of one orbital");
         }
-        let out = plan.output(Mp2GradientStep);
+        let out = plan.output(Gradient::<Mp2>(PhantomData));
         let g = out.total();
         let off = common::max_abs_difference(g, &want);
         println!(
@@ -265,11 +268,11 @@ fn tier5_every_device_gives_one_gpus_gradient() {
     let n = fb_core_gpu::device::device_count().unwrap();
     assert!(n >= 2, "{n} devices");
     let one = ran(loaded("h2o_skew_ccpvdz", 1));
-    let want = one.output(Mp2GradientStep).total().to_vec();
+    let want = one.output(Gradient::<Mp2>(PhantomData)).total().to_vec();
     let mut every = loaded("h2o_skew_ccpvdz", 1);
     every.resources.devices = (0..n).collect();
     let plan = ran(every);
-    let out = plan.output(Mp2GradientStep);
+    let out = plan.output(Gradient::<Mp2>(PhantomData));
     let g = out.total();
     let off = common::max_abs_difference(g, &want);
     println!("water on {n} devices: {off:.1e} off one GPU's gradient");
@@ -313,7 +316,12 @@ fn waters_loaded_mp2_df_gradient_gives_the_same_gradient() {
     assert_eq!(bits(b.w()), bits(a.w()), "W");
     assert_eq!(bits(b.store()), bits(a.store()), "the fitted store");
     assert_eq!(b.aux_batch_width(), a.aux_batch_width(), "the batch width");
-    let g = |run: &Run| run.plan.output(Mp2GradientStep).total().to_vec();
+    let g = |run: &Run| {
+        run.plan
+            .output(Gradient::<Mp2>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let off = common::max_abs_difference(&g(&loaded), &g(&ran));
     println!("water, mp2_df_gradient loaded: its Output bitwise, the gradient {off:.1e} off");
     assert!(!off.is_nan() && off <= PLACEMENT_BAR, "{off:e}");
@@ -326,23 +334,23 @@ fn waters_loaded_mp2_df_gradient_gives_the_same_gradient() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_mp2_gradient_round_trips_through_its_files() {
     let _card = common::hold_the_card();
-    let (ran, loaded) = common::round_trip::<Mp2GradientStep>(
-        &format!("{WATER}[mp2]\n[gradient]\n[mp2_gradient]\n"),
+    let (ran, loaded) = common::round_trip::<Gradient<Mp2>>(
+        &format!("{WATER}[mp2]\n[gradient]\n"),
         Backing::Real,
         "mp2_gradient_device_gradient",
         &["gradient.json", "gradient.npy"],
     );
     let (a, b) = (
-        ran.plan.output(Mp2GradientStep),
-        loaded.plan.output(Mp2GradientStep),
+        ran.plan.output(Gradient::<Mp2>(PhantomData)),
+        loaded.plan.output(Gradient::<Mp2>(PhantomData)),
     );
     assert_eq!(bits(b.total()), bits(a.total()), "the gradient");
     assert_eq!(b.residual().to_bits(), a.residual().to_bits(), "residual");
     assert_eq!(
-        b.response_residual().to_bits(),
-        a.response_residual().to_bits(),
+        b.response_residual().map(f64::to_bits),
+        a.response_residual().map(f64::to_bits),
         "the Z-vector's residual"
     );
     assert_eq!(b.terms().count(), 0, "no terms");
-    println!("water, mp2_gradient loaded: its Output bitwise");
+    println!("water, MP2's gradient loaded: its Output bitwise");
 }

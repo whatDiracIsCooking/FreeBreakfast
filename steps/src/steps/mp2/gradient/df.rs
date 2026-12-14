@@ -17,11 +17,12 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 use serde_json::json;
 
-use super::{Mp2DensityStep, Mp2ResponseStep, fit_least, orbitals_of, refuse_beside_terms, terms};
+use super::{Mp2DensityStep, Mp2ResponseStep, fit_least, orbitals_of, refuse_beside_terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::densities::{Method, Mp2};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::Terms;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput, DfRecord, files_of, report};
 use crate::steps::mp2::{hessian, orbitals};
 use crate::steps::scf::ScfStep;
@@ -62,7 +63,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2ResponseStep);
-    type Request = ();
+    type Request = Terms;
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -164,7 +165,10 @@ impl Step<MainBus> for DfGradient<Mp2> {
         Ok(DfGradientOutput {
             three_center: budget.heap(atoms),
             w: budget.heap(q * q),
-            exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
+            exchange: budget
+                .request::<Terms>()
+                .0
+                .then(|| (budget.heap(atoms), budget.heap(q * q))),
             store: budget.heap(slab),
             partner: budget.heap(slab),
             len,

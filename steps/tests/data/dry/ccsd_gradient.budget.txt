@@ -3,13 +3,13 @@ cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 ccsd                              -            -   252.09 KiB
 ccsd_density                      -            -     1.32 MiB
-ccsd_gradient                     -            -         72 B
 ccsd_lambda                       -            -     1.21 MiB
 ccsd_response                     -            -   536.24 KiB
 core_hamiltonian           4.50 KiB            -            -
 densities                  9.00 KiB            -     9.00 KiB
 df_gradient                       -            -     1.12 MiB
 eri                        2.22 MiB   602.25 KiB          0 B
+gradient                          -            -         72 B
 guess                      4.50 KiB            -            -
 metric                   105.12 KiB            -            -
 mo_store                          -            -   305.86 KiB

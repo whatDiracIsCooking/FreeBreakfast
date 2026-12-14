@@ -9,4 +9,4 @@ ccsd_density: dress batches of 116 aux rows, ladder rows of 4 virtuals (B_vv res
 ccsd_density: tr D = 0.000000000000, E_el = 0.000000000000 hartree; identity 0.0e0 Eh, max |F^g - F^gT| = 0.0e0 (occupied), 0.0e0 (virtual)
 ccsd_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
 df_gradient: aux batches of at most 0 of 116 rows, fused
-ccsd_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr

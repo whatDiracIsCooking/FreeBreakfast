@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::gradient::df::DfGradient;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
@@ -242,7 +242,7 @@ impl Step<MainBus> for HessianStep {
     type Output = HessianOutput;
     type Reads = (
         ScfStep,
-        GradientStep,
+        Gradient<crate::Scf>,
         DfGradient<crate::Scf>,
         OneElectronHessianStep,
         DfHessianStep,
@@ -375,7 +375,7 @@ impl Step<MainBus> for HessianStep {
         out.asymmetry = symmetrize(&mut out.total, x);
         out.sum_rule = sum_rule(&out.total, x);
         out.gradient_max_abs = view
-            .read(GradientStep)
+            .read(Gradient::<crate::Scf>(std::marker::PhantomData))
             .total()
             .iter()
             .fold(0.0_f64, |m, g| m.max(g.abs()));

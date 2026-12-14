@@ -776,7 +776,9 @@ What the workspace builds, piece by piece, and where.
 
 `[scf]` with `[gradient]` is the chain to the SCF, then
 the gradient. A multiplicity above 1 is refused in setup, `Unsupported`
-at `[molecule]`'s spin line: the gradient is closed-shell. An optional
+at `[molecule]`'s spin line, in the one shape of
+[`derivatives.md`](derivatives.md), "The refusal": the gradient is
+closed-shell. An optional
 `[gradient]` table has one key of its own, `terms`, false by default,
 which asks for the terms apart: the pass split, and the six terms
 written; beside it, as for each of the three steps' tables, `load` and
@@ -826,7 +828,10 @@ Four steps of `fb-steps`, after the SCF:
   Which it is comes from the graph, not from a key of its own. Its bytes are the same either way:
   the fitted pairs, `naux × nocc²`, are its own, and A has no array
   beside them in either form.
-- **`gradient`**, a host step with no lock and no scratch:
+- **`gradient`**, `Gradient<Scf>`, the blanket sum over every method
+  with a hook ([`derivatives.md`](derivatives.md), "The property
+  steps"), the SCF's adding no field to the record; a host step with no
+  lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, from
   `hessian_shell`'s M¹ where the plan holds it (below), the six terms,
   and their sum, by `fb_integrals_host::df_gradient`'s

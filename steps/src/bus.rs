@@ -40,9 +40,7 @@ use crate::steps::casscf::hessian::CasscfDfHessianOutput;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
 use crate::steps::casscf::hessian::sum::CasscfHessianOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
-use crate::steps::ccsd::gradient::{
-    CcsdDensityOutput, CcsdGradientOutput, CcsdLambdaOutput, CcsdResponseOutput,
-};
+use crate::steps::ccsd::gradient::{CcsdDensityOutput, CcsdLambdaOutput, CcsdResponseOutput};
 use crate::steps::ccsd::{CcsdOutput, CcsdStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
@@ -60,9 +58,7 @@ use crate::steps::hessian::response::ResponseHessianOutput;
 use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::MetricOutput;
-use crate::steps::mp2::gradient::{
-    Mp2DensityOutput, Mp2GradientOutput, Mp2LagrangianOutput, Mp2ResponseOutput,
-};
+use crate::steps::mp2::gradient::{Mp2DensityOutput, Mp2LagrangianOutput, Mp2ResponseOutput};
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::nevpt2::Nevpt2Output;
@@ -383,7 +379,7 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[df_gradient]`, `[one_electron_hessian]`, `[df_hessian]`,
 /// `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`,
 /// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`,
-/// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
+/// `[mo_store]`, `[mp2_df_hessian]`,
 /// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`):
 /// its `load` and `write` alone (`docs/step_files.md`, "Config"). None is
 /// required. In a run with a method it only tunes, and a table whose step
@@ -786,9 +782,11 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 2] = [
+const FOLDED: [(&str, &str); 4] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
+    ("mp2_gradient", "gradient"),
+    ("ccsd_gradient", "gradient"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1018,7 +1016,6 @@ pub struct MainBus {
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
-    pub(crate) ccsd_gradient: Slot<CcsdGradientOutput>,
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
@@ -1035,7 +1032,6 @@ pub struct MainBus {
     pub(crate) mp2_density: Slot<Mp2DensityOutput>,
     pub(crate) mp2_lagrangian: Slot<Mp2LagrangianOutput>,
     pub(crate) mp2_response: Slot<Mp2ResponseOutput>,
-    pub(crate) mp2_gradient: Slot<Mp2GradientOutput>,
     pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
     pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
     pub(crate) multipoles: Slot<MultipolesOutput>,
@@ -1226,7 +1222,6 @@ impl MainBus {
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
-            ccsd_gradient: Slot::new(),
             eom: Slot::new(),
             casscf_response: Slot::new(),
             casscf_df_gradient: Slot::new(),
@@ -1243,7 +1238,6 @@ impl MainBus {
             mp2_density: Slot::new(),
             mp2_lagrangian: Slot::new(),
             mp2_response: Slot::new(),
-            mp2_gradient: Slot::new(),
             mo_store: Slot::new(),
             hessian_shell: Slot::new(),
             multipoles: Slot::new(),

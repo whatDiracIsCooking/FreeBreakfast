@@ -1,10 +1,12 @@
-//! The closed-shell DF-RHF gradient after the SCF (`docs/gradient.md`,
-//! "Steps"): `df_gradient` ([`df`]), the [`EriManager`]'s gradient pass,
-//! and `gradient` ([`sum`]), the sum of every term and the products.
+//! The gradient's property steps after the method (`docs/gradient.md`,
+//! "Steps"; `docs/derivatives.md`, "The property steps"): `df_gradient`
+//! ([`df`]), the [`EriManager`]'s gradient pass, and `gradient` ([`sum`]),
+//! the sum of every term and the products, each generic over the method.
 //! Every term and the sum are `n_atom × 3` at `3 A + k` in
-//! hartree/bohr, in the atoms' order. What the two share is here: a
-//! load's check of its record, and the record every gradient step writes,
-//! the MP2 gradient's too ([`record`]).
+//! hartree/bohr, in the atoms' order. What the two share is here: the
+//! `[gradient]` table, [`GradientTable`], which every method's sum shares
+//! (`docs/step.md`, "Options"), a load's check of its record, and the
+//! record every gradient sum writes, the CASSCF's too ([`record`]).
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), listed in each step's
 //! module, are each step's one declared list (`Entry::files`), written
@@ -21,12 +23,127 @@ pub mod df;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::bus::Shared;
-use crate::registry::{Entry, Table};
+use crate::bus::{Config, Dims, Shared};
+use crate::registry::{Entry, STEPS, Table};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::densities::Scf;
 use crate::steps::read_record;
+
+use sum::Gradient;
+
+/// `[gradient]`: the analytic nuclear gradient of the run's method, every
+/// key at its default when absent (`docs/gradient.md`, "Config"). Setup
+/// refuses an open shell under a method of [`Gradient<M>`], `Unsupported`
+/// at the line of `[molecule]`'s spin, in the one shape of
+/// `docs/derivatives.md`, "The refusal": those gradients are the closed
+/// shell's. An unknown key is refused as parsing refuses one, naming it and
+/// its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, Gradient, Scf};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(!config.options::<Gradient<Scf>>().terms);
+/// let text = format!("{base}[gradient]\nterms = true\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert!(config.options::<Gradient<Scf>>().terms);
+/// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
+///     .unwrap_err();
+/// assert!(error.message.starts_with("config:8: unknown field `fused`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GradientTable {
+    /// The terms apart: the gradient pass split into its Coulomb and
+    /// exchange parts, and `gradient.json` holding each of the six terms
+    /// beside their sum. Default false: one fused pass, the sum alone.
+    pub terms: bool,
+    /// The CASSCF's root whose gradient `[gradient]` asks for under
+    /// `[casscf]`, 0-based, below `[casscf] nroots`; of a state average, the
+    /// root's at the averaged orbitals (`docs/casscf_gradient.md`,
+    /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
+    /// line, under any other method.
+    pub root: Option<usize>,
+    /// Whether the `gradient` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `gradient` step writes its files at its end, `gradient.json` and `gradient.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Table for GradientTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the config asks for the gradient: under `[casscf]`, whose
+    /// gradient's files are `[casscf_gradient]`'s, a load or write refused,
+    /// `[gradient]` giving it `terms` alone, and a `root` past the last
+    /// root refused, `InvalidConfig` naming the key. Otherwise a `root`
+    /// refused, `InvalidConfig` naming the key, and under a method of
+    /// [`Gradient<M>`] an open shell, `Unsupported` at `[molecule]`'s spin
+    /// line; the CASSCF's RDMs are spin-summed, so its ROHF start is taken.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.written::<Gradient<Scf>>() {
+            return Ok(());
+        }
+        let at = config.tables.at(Gradient::<Scf>::TABLE).unwrap_or_default();
+        if config.written::<CasscfStep>() {
+            if self.load || self.write.is_some() {
+                return Err(Error::config(format!(
+                    "{at}: [gradient] load or write beside [casscf], whose gradient's files \
+                     are [casscf_gradient]'s"
+                )));
+            }
+            let casscf = config.options::<CasscfStep>();
+            let root = self.root.unwrap_or(0);
+            if root >= casscf.nroots {
+                return Err(Error::config(format!(
+                    "{at}: [gradient] root = {root}: past the last of [casscf]'s {} roots, \
+                     0-based",
+                    casscf.nroots
+                )));
+            }
+            return Ok(());
+        }
+        if let Some(root) = self.root {
+            return Err(Error::config(format!(
+                "{at}: [gradient] root = {root}: a root is the CASSCF's, and the run's method \
+                 is not [casscf]; remove the key"
+            )));
+        }
+        // The method's own refusal of the reference first: a reference the
+        // method refuses is no property's.
+        if let Some(row) = config.method() {
+            (row.check)(config, dims)?;
+        }
+        let method = config.method().map(|row| row.name);
+        let summed = STEPS
+            .iter()
+            .any(|r| r.table == Gradient::<Scf>::TABLE && r.method.is_some() && r.method == method);
+        if summed && dims.n_alpha != dims.n_beta {
+            let method = method.unwrap_or_default();
+            return Err(Error::unsupported(format!(
+                "{}: [gradient]: {method} at multiplicity = {} has no gradient (implemented by: \
+                 {method} at multiplicity = 1)",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// Setup's checks of step `S`'s load beyond the files' sizes: none beside
 /// `[gradient] terms`, whose exchange parts no file holds, and its record
@@ -88,10 +205,11 @@ pub(crate) const FILE: &str = "gradient.npy";
 
 /// Whether the plan splits the gradient's terms: `[gradient] terms`, false
 /// with no `[gradient]` (a caller's own `Dag`). The one reading of the key
-/// by the gradients whose sum step has a table of its own, MP2's and the
-/// CASSCF's.
+/// by the steps that do not read it as a request, MP2's and CCSD's
+/// gradient steps' refusals and the CASSCF's.
 pub(crate) fn terms(config: &crate::bus::Config) -> bool {
-    config.written::<sum::GradientStep>() && config.options::<sum::GradientStep>().terms
+    use crate::steps::densities::Scf;
+    config.written::<sum::Gradient<Scf>>() && config.options::<sum::Gradient<Scf>>().terms
 }
 
 /// The largest `|g_i|` and the root mean square of `g`.
@@ -117,8 +235,8 @@ fn rows(g: &[f64]) -> Value {
 /// `3 A + k`, the per-axis sum over the atoms (`sum_over_atoms`), the
 /// largest and RMS components (`max_abs`, `rms`); each of `residuals`
 /// under its name; and with `terms`, each term by its name as `n_atom`
-/// rows of three. The record of both gradient steps, `gradient`'s and
-/// `mp2_gradient`'s, whose loads read their residuals back.
+/// rows of three. The record of the gradient sums, `gradient`'s and
+/// `casscf_gradient`'s, whose loads read their residuals back.
 pub(crate) fn record<'a>(
     total: &[f64],
     residuals: &[(&str, f64)],
