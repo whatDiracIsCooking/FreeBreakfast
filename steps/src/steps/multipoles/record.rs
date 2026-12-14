@@ -1,4 +1,4 @@
-//! `multipoles.json`, the record of [`MultipolesStep`]'s moments: built
+//! `multipoles.json`, the record of [`Multipoles`]' moments: built
 //! from the `Output` for the write, read back into it for the load, and
 //! held to the config's `origin` and `max_order` at setup; and the names
 //! its lines share. In a module of its own, so that `multipoles.rs` stays
@@ -9,8 +9,9 @@ use fb_integrals_host::r_moment::{MAX_ORDER, components};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Moments, MultipolesOutput, MultipolesStep, at};
+use super::{Moments, Multipoles, MultipolesOutput, at};
 use crate::bus::Shared;
+use crate::steps::densities::Scf;
 
 /// Each order's name in `multipoles.json`, from the first.
 pub(super) const ORDERS: [&str; MAX_ORDER] = ["dipole", "quadrupole", "octupole"];
@@ -24,8 +25,7 @@ pub(super) fn label(power: [usize; 3]) -> String {
     name
 }
 
-/// `multipoles.json`'s records read back into `out`'s, its `mp2` record
-/// where `out` holds one.
+/// `multipoles.json`'s record of `out`'s method read back into `out`.
 ///
 /// # Errors
 /// [`parse`]'s.
@@ -34,18 +34,13 @@ pub(super) fn set_record(
     shared: &Shared,
     json: serde_json::Value,
 ) -> Status {
-    let record = parse(shared, json, out.mp2.is_some())?;
-    let pairs = [
-        Some((&mut out.scf, record.scf)),
-        out.mp2.as_mut().zip(record.mp2),
-    ];
-    for (moments, orders) in pairs.into_iter().flatten() {
-        for (k, order) in orders.iter().enumerate() {
-            let range = at(k + 1);
-            moments.electronic[range.clone()].copy_from_slice(&order.electronic);
-            moments.nuclear[range.clone()].copy_from_slice(&order.nuclear);
-            moments.total[range].copy_from_slice(&order.total);
-        }
+    let orders = parse(shared, json, out.method)?;
+    let moments = &mut out.moments;
+    for (k, order) in orders.iter().enumerate() {
+        let range = at(k + 1);
+        moments.electronic[range.clone()].copy_from_slice(&order.electronic);
+        moments.nuclear[range.clone()].copy_from_slice(&order.nuclear);
+        moments.total[range].copy_from_slice(&order.total);
     }
     Ok(())
 }
@@ -69,24 +64,16 @@ struct OrderRecord {
     total: Vec<f64>,
 }
 
-/// The fields of `multipoles.json` a load reads beside the origin and
-/// `max_order` it holds to the config's: the SCF's record and, read for
-/// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep), the MP2 one, an order each from the first.
-struct Record {
-    scf: Vec<OrderRecord>,
-    mp2: Option<Vec<OrderRecord>>,
-}
-
-/// `multipoles.json`'s `json` read as [`Record`] at `[multipoles]`' origin
-/// and `max_order`, its `mp2` record with `mp2`.
+/// The record of `method` in `multipoles.json`'s `json`, an order each
+/// from the first, at `[multipoles]`' origin and `max_order`.
 ///
 /// # Errors
 /// `InvalidConfig`, naming `[multipoles]` and the file, for a `json` that
 /// does not parse as the record,
 /// is taken about another origin or to another order, holds other than an
-/// order's components a part, or, with `mp2`, has no `mp2` record.
-fn parse(shared: &Shared, json: serde_json::Value, mp2: bool) -> Result<Record> {
-    let options = shared.options::<MultipolesStep>();
+/// order's components a part, or has no record of `method`.
+fn parse(shared: &Shared, json: serde_json::Value, method: &str) -> Result<Vec<OrderRecord>> {
+    let options = shared.options::<Multipoles<Scf>>();
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
     let origin: [f64; 3] = serde_json::from_value(json["origin"].clone())
         .map_err(|e| refused(format!("'{RECORD}': origin: {e}")))?;
@@ -97,41 +84,35 @@ fn parse(shared: &Shared, json: serde_json::Value, mp2: bool) -> Result<Record> 
             json["max_order"], options.origin, options.max_order
         )));
     }
-    let orders = |part: &str| {
-        ORDERS
-            .iter()
-            .enumerate()
-            .take(options.max_order)
-            .map(|(k, name)| {
-                let order: OrderRecord = serde_json::from_value(json[part][name].clone())
-                    .map_err(|e| refused(format!("'{RECORD}': {part}.{name}: {e}")))?;
-                let want = components(k + 1).len();
-                let lengths = [&order.electronic, &order.nuclear, &order.total].map(Vec::len);
-                if lengths != [want; 3] {
-                    return Err(refused(format!(
-                        "'{RECORD}': {part}.{name} holds {lengths:?} components a part, not {want}"
-                    )));
-                }
-                Ok(order)
-            })
-            .collect::<Result<Vec<_>>>()
-    };
-    Ok(Record {
-        scf: orders("scf")?,
-        mp2: if mp2 { Some(orders("mp2")?) } else { None },
-    })
+    ORDERS
+        .iter()
+        .enumerate()
+        .take(options.max_order)
+        .map(|(k, name)| {
+            let order: OrderRecord = serde_json::from_value(json[method][name].clone())
+                .map_err(|e| refused(format!("'{RECORD}': {method}.{name}: {e}")))?;
+            let want = components(k + 1).len();
+            let lengths = [&order.electronic, &order.nuclear, &order.total].map(Vec::len);
+            if lengths != [want; 3] {
+                return Err(refused(format!(
+                    "'{RECORD}': {method}.{name} holds {lengths:?} components a part, not {want}"
+                )));
+            }
+            Ok(order)
+        })
+        .collect()
 }
 
 /// A load's `multipoles.json` read from `input` and held to the config
-/// at setup, its `mp2` record with `mp2`.
+/// at setup, its record of `method`.
 ///
 /// # Errors
 /// [`parse`]'s, and the read's.
-pub(super) fn check(shared: &Shared, mp2: bool) -> Status {
+pub(super) fn check(shared: &Shared, method: &str) -> Status {
     parse(
         shared,
-        crate::steps::read_record::<MultipolesStep, _>(shared, RECORD)?,
-        mp2,
+        crate::steps::read_record::<Multipoles<Scf>, _>(shared, RECORD)?,
+        method,
     )
     .map(|_| ())
 }
@@ -156,16 +137,14 @@ fn record_of(moments: &Moments) -> serde_json::Value {
     record
 }
 
-/// `multipoles.json` built from `out` and the table.
+/// `multipoles.json` built from `out` and the table, its record keyed by
+/// `out`'s method.
 pub(super) fn record(out: &MultipolesOutput, shared: &Shared) -> serde_json::Value {
-    let options = shared.options::<MultipolesStep>();
+    let options = shared.options::<Multipoles<Scf>>();
     let mut record = json!({
         "origin": options.origin,
         "max_order": options.max_order,
-        "scf": record_of(&out.scf),
     });
-    if let Some(mp2) = &out.mp2 {
-        record["mp2"] = record_of(mp2);
-    }
+    record[out.method] = record_of(&out.moments);
     record
 }

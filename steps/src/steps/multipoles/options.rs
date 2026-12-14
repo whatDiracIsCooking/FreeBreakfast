@@ -1,4 +1,4 @@
-//! `[multipoles]`, the options of both multipoles types
+//! `[multipoles]`, the options of every method's `Multipoles<M>`
 //! ([`MultipolesTable`]), beside them, in a module of its own since
 //! `multipoles.rs` is at its length's ceiling.
 
@@ -7,14 +7,15 @@ use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
-use crate::steps::multipoles::MultipolesStep;
+use crate::steps::densities::Scf;
+use crate::steps::multipoles::Multipoles;
 
-/// `[multipoles]`: the multipole moments of the SCF's total density
+/// `[multipoles]`: the multipole moments of the run's method's density
 /// through `max_order` about a fixed `origin`
-/// ([`MultipolesStep`](crate::MultipolesStep)), every key at its default
+/// ([`Multipoles`](crate::Multipoles)), every key at its default
 /// when absent. It requests the moments of the run's method, the SCF's
-/// density's under `[scf]` and the MP2 relaxed density's beside them under
-/// `[mp2]` ([`Mp2MultipolesStep`](crate::Mp2MultipolesStep)); with no
+/// density's under `[scf]` and the MP2 relaxed density's alone under
+/// `[mp2]`; with no
 /// method table it is refused at its line, naming the fix, add `[scf]`
 /// ([`plan`](crate::plan)). Setup refuses a `max_order` outside 1 to
 /// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER), an origin
@@ -24,13 +25,13 @@ use crate::steps::multipoles::MultipolesStep;
 /// ```
 /// use std::path::Path;
 /// use fb_core_gpu::budget::Backing;
-/// use fb_steps::{Config, MainBus, MultipolesStep, plan};
+/// use fb_steps::{Config, MainBus, Multipoles, Scf, plan};
 ///
 /// let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(&format!("{base}[multipoles]\n"), dir).unwrap();
-/// let table = config.options::<MultipolesStep>();
+/// let table = config.options::<Multipoles<Scf>>();
 /// assert_eq!((table.origin, table.max_order), ([0.0; 3], 3));
 /// let overlap = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
 ///                [overlap]\n[multipoles]\n";
@@ -99,10 +100,13 @@ impl Table for MultipolesTable {
     /// that is not finite, and `moment_matrices` beside `write = false`,
     /// `InvalidConfig` naming the key.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
-        if !config.written::<MultipolesStep>() {
+        if !config.written::<Multipoles<Scf>>() {
             return Ok(());
         }
-        let at = config.tables.at(MultipolesStep::TABLE).unwrap_or_default();
+        let at = config
+            .tables
+            .at(<Multipoles<Scf> as Entry>::TABLE)
+            .unwrap_or_default();
         let most = fb_integrals_host::r_moment::MAX_ORDER;
         if !(1..=most).contains(&self.max_order) {
             return Err(Error::config(format!(

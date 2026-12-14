@@ -41,13 +41,15 @@
     reason = "a test's host checks, outside any step's body"
 )]
 
+use std::marker::PhantomData;
+
 use crate::common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_steps::{Config, Moments, MultipolesStep, ScfStep, run};
+use fb_steps::{Config, Moments, Multipoles, Scf, ScfStep, run};
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_ccpvdz";
@@ -109,8 +111,8 @@ fn waters_moments_match_pyscfs_df_rhf() {
     let f_vo = residual / (2.0 * std::f64::consts::SQRT_2) + case["f_vo"].as_f64().unwrap();
     let kappa = f_vo / case["lambda_min"].as_f64().unwrap();
     println!("residual {residual:.2e}, |kappa| <= {kappa:.2e}");
-    let out = run.plan.output(MultipolesStep);
-    let moments: &Moments = out.scf();
+    let out = run.plan.output(Multipoles::<Scf>(PhantomData));
+    let moments: &Moments = out.moments();
     assert_eq!(moments.max_order(), 3, "the default order");
     let charges = point_charges(&shared.molecule);
     for (k, name) in ORDERS.iter().enumerate() {
@@ -158,19 +160,19 @@ fn the_moments_round_trip_through_multipoles_json() {
     let text = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[multipoles]\norigin = [0.3, -0.2, 0.5]\n";
-    let (ran, loaded) = common::round_trip::<MultipolesStep>(
+    let (ran, loaded) = common::round_trip::<Multipoles<Scf>>(
         text,
         Backing::Real,
         "multipoles_device",
         &["multipoles.json"],
     );
     let (a, b) = (
-        ran.plan.output(MultipolesStep),
-        loaded.plan.output(MultipolesStep),
+        ran.plan.output(Multipoles::<Scf>(PhantomData)),
+        loaded.plan.output(Multipoles::<Scf>(PhantomData)),
     );
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     for order in 1..=3 {
-        let (a, b) = (a.scf(), b.scf());
+        let (a, b) = (a.moments(), b.moments());
         assert_eq!(
             bits(a.electronic(order)),
             bits(b.electronic(order)),
@@ -207,7 +209,7 @@ fn the_moment_matrices_give_the_records_electronic_parts() {
                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[multipoles]\norigin = [0.3, -0.2, 0.5]\n\
                 moment_matrices = true\n";
-    let (ran, loaded) = common::round_trip::<MultipolesStep>(
+    let (ran, loaded) = common::round_trip::<Multipoles<Scf>>(
         text,
         Backing::Real,
         "multipoles_matrices_device",
@@ -262,11 +264,11 @@ fn the_moment_matrices_give_the_records_electronic_parts() {
     assert!(again.loaded("multipoles"), "the step loads");
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let (a, b) = (
-        ran.plan.output(MultipolesStep),
-        again.plan.output(MultipolesStep),
+        ran.plan.output(Multipoles::<Scf>(PhantomData)),
+        again.plan.output(Multipoles::<Scf>(PhantomData)),
     );
     for order in 1..=3 {
-        let (a, b) = (a.scf(), b.scf());
+        let (a, b) = (a.moments(), b.moments());
         assert_eq!(bits(a.total(order)), bits(b.total(order)), "{order}");
     }
 }

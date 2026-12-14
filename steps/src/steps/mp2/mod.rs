@@ -28,7 +28,6 @@ use crate::files::read_back;
 mod energy;
 pub mod gradient;
 pub mod hessian;
-pub mod multipoles;
 pub mod options;
 mod pairs;
 

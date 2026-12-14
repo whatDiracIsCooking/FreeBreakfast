@@ -491,7 +491,8 @@ mod tests {
     use fb_core_gpu::budget::{Backing, Caps, Ledger};
     use fb_core_gpu::flow::{Bus, Step};
 
-    use crate::steps::multipoles::MultipolesStep;
+    use crate::steps::densities::Scf;
+    use crate::steps::multipoles::Multipoles;
 
     #[test]
     fn a_record_round_trips_through_its_file() {
@@ -503,9 +504,9 @@ mod tests {
         let caps = Caps::read(&[0], &[None], None, Backing::Host).unwrap();
         let ledger = Ledger::new(caps, Backing::Host, Vec::from([0]), false);
         let budget = ledger.budget("multipoles");
-        let mut ran = MultipolesStep::mem_budget(shared, &budget).unwrap();
-        let mut loaded = MultipolesStep::mem_budget(shared, &budget).unwrap();
-        let files = MultipolesStep::files(&shared.config, &shared.dims);
+        let mut ran = Multipoles::<Scf>::mem_budget(shared, &budget).unwrap();
+        let mut loaded = Multipoles::<Scf>::mem_budget(shared, &budget).unwrap();
+        let files = Multipoles::<Scf>::files(&shared.config, &shared.dims);
         let Part::Record { get, set } = &files[0].part else {
             panic!("multipoles.json is a record");
         };
@@ -540,8 +541,8 @@ mod tests {
                 crate::steps::multipoles::Moments::total,
             ] {
                 assert_eq!(
-                    bits(part(loaded.scf(), order)),
-                    bits(part(ran.scf(), order)),
+                    bits(part(loaded.moments(), order)),
+                    bits(part(ran.moments(), order)),
                     "order {order}"
                 );
             }
