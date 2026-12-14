@@ -42,6 +42,7 @@ mod nevpt2_qd_adjoint_device;
 mod nevpt2_qd_coupling_device;
 mod nevpt2_qd_device;
 mod nevpt2_qd_functional_device;
+mod nevpt2_qd_hessian_tangents_device;
 mod nevpt2_qd_lagrangian_device;
 mod nevpt2_qd_lagrangian_dynamic_device;
 mod nevpt2_qd_lagrangian_dynamic_stationarity_device;

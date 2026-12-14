@@ -1,6 +1,8 @@
 //! `fb_mcscf::nevpt2::hessian_tangents::kappa_oo` (`docs/nevpt2_hessian.md`,
 //! "The parameter response and the tangent"): the degenerate-pair rule and
-//! the canonical refusal on a model f, host arithmetic, no device.
+//! the canonical refusal on a model f, host arithmetic, no device; and
+//! `hessian_tangents::theta`'s two refusals ("The QD Hessian"), the 10 per
+//! bohr bound on a constructed rotation and the root-gap floor.
 //!
 //! The model is two core orbitals, one active and three virtual, f's
 //! inactive blocks diagonal at the point with the first two virtuals
@@ -11,7 +13,7 @@
 
 use fb_core::error_handling::ErrorKind;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, kappa_oo};
+use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, kappa_oo, theta};
 use fb_mcscf::nevpt2::integrals::Counts;
 
 const F: Functional = Functional {
@@ -151,4 +153,52 @@ fn orbitals_that_are_not_canonical_are_refused() {
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.to_string().contains("f_0,1"), "{e} names the pair");
     }
+}
+
+/// Three roots, the first two at equal weights.
+const WEIGHTS: [f64; 3] = [0.4, 0.4, 0.2];
+/// Their energies: roots 0 and 1 0.05 Eh apart.
+const ENERGIES: [f64; 3] = [-1.0, -0.95, -0.5];
+
+/// A rotation past 10 per bohr is refused `Numerical`, naming its pair and
+/// the coordinate: Eq. `qd-theta`'s at the equal pair (𝓗 = 0.6 over a gap
+/// of 0.05, θ = −12) and the CP solve's at a rotating one (Θ_20 = 10.5);
+/// just under the bound both are taken.
+#[test]
+fn a_rotation_past_the_bound_is_refused_naming_its_pair() {
+    let e = theta((&WEIGHTS, &ENERGIES), (&[0.1, 0.2], &[0.6, 0.0, 0.0]), X).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+    let message = e.to_string();
+    assert!(
+        message.contains("roots 0 and 1") && message.contains(&format!("coordinate {X}")),
+        "{message} names the pair and the coordinate"
+    );
+    let e = theta((&WEIGHTS, &ENERGIES), (&[10.5, 0.2], &[0.1, 0.0, 0.0]), X).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+    assert!(
+        e.to_string().contains("roots 0 and 2"),
+        "{e} names the pair"
+    );
+    let got = theta((&WEIGHTS, &ENERGIES), (&[-9.5, 0.2], &[0.49, 0.0, 0.0]), X).unwrap();
+    assert!(
+        (got[0] + 9.8).abs() < 1e-12 && got[1..] == [-9.5, 0.2],
+        "{got:?}"
+    );
+}
+
+/// Two roots under 1e-8 Eh apart are refused `Numerical`, naming both,
+/// whatever their weights and before any rotation is read; 2e-8 apart
+/// they are taken.
+#[test]
+fn roots_under_the_gap_floor_are_refused() {
+    let close = [-1.0, -0.5, -0.5 + 5e-9];
+    for weights in [WEIGHTS, [0.5, 0.3, 0.2]] {
+        let cp = vec![0.0; if weights == WEIGHTS { 2 } else { 3 }];
+        let e = theta((&weights, &close), (&cp, &[0.0; 3]), X).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("roots 1 and 2"), "{e} names both");
+    }
+    let apart = [-1.0, -1.0 + 2e-8, -0.5];
+    let got = theta((&WEIGHTS, &apart), (&[0.0, 0.0], &[1e-8, 0.0, 0.0]), X).unwrap();
+    assert!((got[0] + 0.5).abs() < 1e-6, "{got:?}");
 }
