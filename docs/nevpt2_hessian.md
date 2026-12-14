@@ -919,7 +919,8 @@ memory beside the budget's charge, all on CUDA on one card.
 | PC-QD's effective Hamiltonian's product | #3357 |
 | `pc_hessian_product` and the lift's report | #3358 |
 | `qd_sc_hessian_product` at any W, with the weight slot | #3359 |
-| τκ, κκ, the κ_oo rows, the mixing refusal and the coordinates | #3360 |
+| τκ, κκ, the κ_oo rows, the mixing refusal, the coordinates and Σ ⟨t, product t⟩ with the partnered pairs | #3360 |
+| The assembly's difference on `h2co_skew_sto3g` and `nh3_cs_sto3g`'s A′–A″ block | #4022 |
 | E_ρ's three places, and x with every pair's rotation | #3361 |
 | `qd_pc_hessian_product` | #3362 |
 | `[hessian]` beside `[nevpt2]`, SC, one root | #3363 |
