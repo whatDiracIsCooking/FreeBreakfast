@@ -256,8 +256,10 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 /// The length of `DfGradient<Casscf>`'s store and of its partner, each
 /// on the heap: `n_aux × n_occ × n_occ` for one root, `n_aux × n_occ ×
 /// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`, and
-/// `n_aux × n_mo × n_mo` beside an extra MO adjoint ([`extra`],
-/// [`gradient::adjoint_fits`]'s refusals).
+/// `n_aux × n_mo × n_mo` beside an extra MO adjoint where `adjoint`
+/// (the gradient's pass beside `[nevpt2]`, [`extra`];
+/// [`gradient::adjoint_fits`]'s refusals): the CASSCF Hessian's one-root
+/// pass takes none, `[nevpt2]` or not.
 ///
 /// # Errors
 /// `Unsupported`: [`gradient::fits`]'s (of a state average
@@ -266,14 +268,14 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 pub(in crate::steps::casscf) fn pass_store_len(
     shared: &Shared,
     aux: &BasisSet,
-    occupied: usize,
+    (occupied, adjoint): (usize, bool),
     gpus: usize,
 ) -> Result<usize> {
     let (dims, o) = (&shared.dims, occupied);
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let limit = shared.options::<EriStep>().mem_per_gpu;
     let k = match shared.options::<CasscfStep>().nroots {
-        _ if extra(shared) => {
+        _ if adjoint => {
             let caps = (limit, shared.host_cap);
             gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps)?;
             return Ok(q * n * n);

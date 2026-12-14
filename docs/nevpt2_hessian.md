@@ -763,7 +763,8 @@ After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
 
 ```text
 hessian_shell ─────────────────────────────────────────┐
-scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ casscf_hessian
+scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ nevpt2_hessian
+                                   └ nevpt2_hessian_skeleton ───────────────────────────────────────────────┤
 a QD state, beside them:            nevpt2_eigenvector_response ─────────────────────────────────────────────┘
 ```
 
@@ -774,26 +775,37 @@ weights every root's z_r = −Y_r and g_r, p and the mix v: it takes
 gradient's, and no `nevpt2` energy step is planned. The CASSCF Hessian's
 steps run as at a state average's root ([`casscf_hessian.md`](casscf_hessian.md),
 "Steps"), **their multipliers the NEVPT2 Lagrangian's and their mix the
-Lagrangian's** (1 at one root, ρ, or v with dynamic weights). Beside
+Lagrangian's** (ρ, or v with dynamic weights). Beside
 `[nevpt2]`, `casscf_hessian_response` solves the CP columns and stops,
 its terms of a CASSCF root left to `nevpt2_hessian_response`, which takes x
 with every pair's rotation; it applies no eliminated-pair term, since a
-QD state's equal pairs are parameters (θ and ζ), not eliminated.
+QD state's equal pairs are parameters (θ and ζ), not eliminated. **At one
+root** the CASSCF Hessian's two steps are the state-specific ones as they
+stand, E_cas's E_xy and E_xλ λ^y (the first step of the SC-NEVPT2
+Hessian of `cpp-final:src/hessian/README.md`), their explicit pass taking
+no multipliers: the Z terms' three places, L_AB among them, are all
+`nevpt2_hessian_response`'s, at the Lagrangian's (Z, z), as its fifth. The
+skeleton is a step of its own, `nevpt2_hessian_skeleton`, since its
+explicit pass lays its tenants from the scratch's start as the Z terms'
+L_AB does; and the sum is `nevpt2_hessian`, the plan's target, with no
+`casscf_hessian` planned.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_shell` | The DF-RHF Hessian's, as the CASSCF Hessian's | The one-electron store | exists |
 | `nevpt2_response` | The gradient's, its adjoint (h̄, Λ, X), z^c, (Z, z, Θ), ζ and, with dynamic weights, p, q, u and the per-root solves kept; PC at the Hessian's floor | As the gradient's, and those | #3327, #3330, #3333, #3363 |
-| `casscf_df_hessian` | As the CASSCF Hessian's at a state average's root, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks and E_s^(x) | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks | #3107, #3363, #3368, #3371 |
-| `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), and nothing past them beside `[nevpt2]` | λ^x, the residuals, with dynamic weights g_s·λ^x | #3099, #3411, #3363 |
-| `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, in the coordinates; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; I^x Z and the third derivative at Z over x; ζ's xx share; the skeleton through `EriManager::hessian`; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #3367, #3368, #3370, #3371 |
+| `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks and E_s^(x) | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks | #3107, #3363, #3368, #3371 |
+| `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` | λ^x, the residuals, with dynamic weights g_s·λ^x | #3099, #3411, #3363 |
+| `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, in the coordinates; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #3367, #3368, #3370, #3371 |
 | `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #3371 |
-| `casscf_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, its asymmetry and symmetrized form, Qᵀ H Q, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
+| `nevpt2_hessian_skeleton` | On gpu0 under the manager's lock: the skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint through `adjoint_xy` and `EriManager::hessian`, the host's four integrals at its forms | The skeleton, k × k | #3363 |
+| `nevpt2_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, its asymmetry and symmetrized form, Qᵀ H Q, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
 
-`hessian.json`'s `terms`, under `[hessian] terms`: `exy` (E_xy at the
-Lagrangian, the Z terms' L_AB folded), `cp` (at one root E_xλ λ^y, the
+`hessian.json`'s `terms`, under `[hessian] terms`: `exy` (E_xy, at one
+root E_cas's, at a QD state at the Lagrangian with the Z terms' L_AB
+folded), `cp` (at one root E_xλ λ^y, the
 state-specific response; at a QD state the right-hand side at ρ against x
-in both orders), `root_hessian` (a QD state's x_Aᵀ H̃_ρ x_B), `z_lx`, `z_third`, `zeta` (QD), `skeleton`, `hvp`,
+in both orders), `z_lxy` (at one root the Z terms' L_AB), `root_hessian` (a QD state's x_Aᵀ H̃_ρ x_B), `z_lx`, `z_third`, `zeta` (QD), `skeleton`, `hvp`,
 `rotation_tau`, `rotation_kappa`, `koo_rows`, `degenerate` (PC),
 `dynamic_first`, `dynamic_second` (dynamic weights) and `term_ii` (QD).
 Each file and its load are [`step_files.md`](step_files.md)'s, added by

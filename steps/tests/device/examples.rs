@@ -2445,8 +2445,21 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
 /// then sets; `[hessian] coordinates`, the NEVPT2 Hessian's, whose chain
-/// is refused as not built until #3363, and whose example #4027 adds.
+/// in coordinates is refused as not built until #4027, which adds its
+/// example.
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.coordinates"];
+
+/// The keys whose example a named issue adds, each set by none until it
+/// does, when its entry is dropped: the NEVPT2 Hessian's three steps'
+/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4027) sets.
+const EXAMPLE_TO_COME: [&str; 6] = [
+    "nevpt2_hessian.load",
+    "nevpt2_hessian.write",
+    "nevpt2_hessian_response.load",
+    "nevpt2_hessian_response.write",
+    "nevpt2_hessian_skeleton.load",
+    "nevpt2_hessian_skeleton.write",
+];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
@@ -2454,7 +2467,8 @@ const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.coordinates"];
 /// `Config` or to one of its tables fails here until an example sets it. A
 /// key that excludes one an example sets is listed in
 /// [`SHOWN_IN_A_COMMENT`], and must then appear as `key =` in an example's
-/// comment.
+/// comment; a key whose example a named issue adds is in
+/// [`EXAMPLE_TO_COME`], set by none.
 #[test]
 fn every_key_is_set_by_an_example() {
     let accepted = accepted_keys();
@@ -2479,7 +2493,9 @@ fn every_key_is_set_by_an_example() {
     }
     for key in &accepted {
         let leaf = key.rsplit('.').next().unwrap();
-        if SHOWN_IN_A_COMMENT.contains(&key.as_str()) {
+        if EXAMPLE_TO_COME.contains(&key.as_str()) {
+            assert!(!set.contains(key), "{key} is set: drop it from the list");
+        } else if SHOWN_IN_A_COMMENT.contains(&key.as_str()) {
             assert!(!set.contains(key), "{key} is set: drop it from the list");
             assert!(
                 comments.contains(&format!("{leaf} =")),

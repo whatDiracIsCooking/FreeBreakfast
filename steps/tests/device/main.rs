@@ -61,6 +61,7 @@ mod multipoles_device;
 mod multipoles_mp2_device;
 mod nevpt2_device;
 mod nevpt2_gradient_device;
+mod nevpt2_hessian_device;
 mod nevpt2_qd_device;
 mod one_electron_cubic_device;
 mod one_electron_gradient_device;

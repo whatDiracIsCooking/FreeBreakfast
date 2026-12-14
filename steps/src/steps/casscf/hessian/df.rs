@@ -116,7 +116,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             gradient::lagrangian_fits(&dims.eri, aux, (nc + a, n), budget.gpus(), limit)?;
             0
         } else {
-            pass_store_len(shared, aux, nc + a, budget.gpus())?
+            pass_store_len(shared, aux, (nc + a, false), budget.gpus())?
         };
         let most = atoms(shared);
         let t = BodySpans::new(

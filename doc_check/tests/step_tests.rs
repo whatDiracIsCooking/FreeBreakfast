@@ -99,6 +99,10 @@ const STAYS: &[(&str, &str)] = &[
     ),
     ("runs_device", "the guards of fb-steps' own run directories"),
     (
+        "nevpt2_hessian_device",
+        "its number is the NEVPT2 Hessian chain's sum",
+    ),
+    (
         "scf_limits_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),

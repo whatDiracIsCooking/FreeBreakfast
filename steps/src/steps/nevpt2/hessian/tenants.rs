@@ -1,0 +1,288 @@
+//! `nevpt2_hessian_response`'s scratch on gpu0 ([`layout`]), in a module
+//! of its own beside the step, which would pass its length's cap with it:
+//! `hessian_explicit`'s tenants at the region's start, which lay
+//! themselves out from it, then the point's (the strings, a sigma, the
+//! active-space integrals, γ and Γ, the Fock matrices, h and B over every
+//! orbital), the derivative's walk, the third-derivative operator, the
+//! connection, `sa_terms`' with L_xy's, the run's first derivatives, the
+//! coordinates' stacks, the columns and the multipliers, and one scratch
+//! the tangents, the product and the rotation terms take in turn; pinned,
+//! the host ends of every first derivative, I^x Z and the reads.
+
+use fb_ci::rdm;
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::{StringSet, StringSpans};
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::{Layout, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
+use fb_mcscf::fock;
+use fb_mcscf::hessian_response::Columns;
+use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::hessian::{rotation_scratch, sc_product_terms_scratch};
+use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
+use fb_mcscf::nevpt2::sc::Batch;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
+
+use crate::bus::Shared;
+use crate::steps::GPU0;
+use crate::steps::selection::Space;
+
+/// The one root's weight.
+pub(super) const WEIGHTS: [f64; 1] = [1.0];
+
+/// The atoms a run of the derivative takes: one, the least the ERI
+/// buffer is made at.
+pub(super) const RUN: usize = 1;
+
+/// The class walks' batch: the widest the product's scratch holds.
+pub(super) const BATCH: Batch = Batch::Budget;
+
+/// The step's tenants of its scratch on gpu0, and their host ends.
+pub(super) struct Tenants {
+    pub(super) device: Layout,
+    pub(super) pinned: Layout,
+    /// The explicit pass's, at the region's start.
+    pub(super) explicit: hessian_explicit::Spans,
+    pub(super) strings: StringSpans,
+    pub(super) sigma: SigmaSpans,
+    /// h_eff, the active ERIs, ppaa and papa.
+    pub(super) integrals: [Span<f64>; 4],
+    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
+    /// γ, Γ and the RDMs' scratch.
+    pub(super) rdms: [Span<f64>; 3],
+    /// F^I, F^A, F and the packed gradient, then the Fock's scratch.
+    pub(super) matrices: [Span<f64>; 4],
+    pub(super) fock: Span<f64>,
+    /// h C, h_MO and B_MO.
+    pub(super) point: [Span<f64>; 3],
+    pub(super) walk: derivative::Spans,
+    pub(super) op: third_derivative::Spans,
+    pub(super) connection: exy::Spans,
+    pub(super) terms: sa_terms::Spans,
+    /// A run's h^x, τ^x and W^x.
+    pub(super) run: [Span<f64>; 3],
+    /// Every coordinate's ḣ, Ḃ, κ, κ_nr and ċ (λ_c), then λ_o.
+    pub(super) stacks: [Span<f64>; 6],
+    /// The operator's columns Λ and their Y, every coordinate's.
+    pub(super) columns: [Span<f64>; 2],
+    /// Z in the operator's layout, z^c, h̄ and Λ.
+    pub(super) multipliers: [Span<f64>; 4],
+    /// The tangents', the product's and the rotation terms' device scratch.
+    pub(super) work: Span<f64>,
+    /// M¹ on gpu0.
+    pub(super) m1: Span<f64>,
+    /// M¹, S^x, h^x and V^x on the host, every coordinate's.
+    pub(super) h_first: [Span<f64>; 4],
+    /// I^x Z, a column a coordinate.
+    pub(super) h_lxl: Span<f64>,
+    /// The product's host work.
+    pub(super) h_work: Span<f64>,
+    /// The three calls' host end.
+    pub(super) h_end: Span<f64>,
+    /// The active-space integrals' slab and every other copy's.
+    pub(super) h_slab: Span<f64>,
+    pub(super) h_io: Span<f64>,
+    /// κ_nr's read, beside κ's in `h_io`, and the Fock's energies.
+    pub(super) h_kappa: Span<f64>,
+    pub(super) h_energy: Span<f64>,
+}
+
+/// [`Tenants`] over `space` and its strings `sets`, at the functional `f`;
+/// the derivative's runs of [`RUN`] atoms.
+///
+/// # Errors
+/// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s,
+/// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
+/// [`sa_terms::Spans::new`]'s and the three scratches' size queries'.
+pub(super) fn layout(
+    shared: &Shared,
+    space: &Space,
+    sets: &(StringSet, StringSet),
+    f: &Functional,
+) -> Result<Tenants> {
+    let dims = &shared.dims;
+    let (n, q, a, nc, n_atom) = (
+        dims.n_ao,
+        dims.eri.n_aux,
+        space.n_act,
+        space.n_core,
+        dims.n_atom,
+    );
+    let m = n;
+    let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
+    let x = 3 * n_atom;
+    if !(fits(q.checked_mul(m * m).and_then(|v| v.checked_mul(x)))
+        && fits(m.checked_mul(m * a * a)))
+    {
+        return Err(Error::unsupported(format!(
+            "nevpt2_hessian_response: {x} coordinates of {m} orbitals and {q} aux functions \
+             pass a 32-bit extent"
+        )));
+    }
+    let count = Pairs::new(m, nc, a)?.count();
+    let dim = sets.0.count() * sets.1.count();
+    let orbitals = (m, nc, a);
+    let s = RUN;
+    let explicit = hessian_explicit::Spans::new(&dims.eri, n_atom, orbitals, 1).with_rotation();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let _: Span<u8> = device.span(explicit.gpu0().0);
+    let _: Span<u8> = pinned.span(explicit.gpu0().1);
+    let at = (&mut device, &mut pinned);
+    let strings = StringSpans::new(at.0, at.1, sets, true);
+    let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
+    let integrals = [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(|l| device.span(l));
+    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
+    let rdms = [a * a, a.pow(4), rdm::scratch_len(a, dim)].map(|l| device.span(l));
+    let matrices = [m * m, m * m, m * m, count].map(|l| device.span(l));
+    let fock = device.span(fock::scratch_len(n, m, a));
+    let point = [n * m, m * m, q * m * m].map(|l| device.span(l));
+    let walk = derivative::Spans::new(
+        (&mut device, &mut pinned),
+        &dims.eri,
+        &sigma,
+        orbitals,
+        (1, s),
+    )
+    .with_rotation((&mut device, &mut pinned));
+    let op = third_derivative::Spans::new(
+        (&mut device, &mut pinned),
+        &dims.eri,
+        (&sets.0, &sets.1),
+        orbitals,
+        1,
+    )?;
+    let connection = exy::Spans::new((&mut device, &mut pinned), &dims.eri, n_atom, orbitals, 1)
+        .with_rotation(&mut device);
+    let terms = sa_terms::Spans::new(
+        (&mut device, &mut pinned),
+        &dims.eri,
+        orbitals,
+        (dim, &WEIGHTS),
+        (s, s),
+    )?
+    .with_lxy((&mut device, &mut pinned), n_atom);
+    let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
+    let stacks = [m * m, q * m * m, m * m, m * m, dim, count].map(|l| device.span(x * l));
+    let size = count + dim;
+    let columns = [x * size, x * size].map(|l| device.span(l));
+    let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
+    let (tangents, tangents_host) = tangents_scratch(f, dim, 3 * s)?;
+    let (product, product_host, product_work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
+    let (rotation, rotation_host) = rotation_scratch(f, x);
+    let work = device.span(tangents.max(product).max(rotation));
+    let m1 = device.span(3 * q * q);
+    let ao = x * n * n;
+    let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
+    let h_lxl = pinned.span(x * size);
+    let h_work = pinned.span(product_work);
+    let h_end = pinned.span(tangents_host.max(product_host).max(rotation_host));
+    let h_slab = pinned.span(q * a * m);
+    let io = [q * m * m, x * size, x * m * m, x * count, x * dim];
+    let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
+    let (h_kappa, h_energy) = (pinned.span(x * m * m), pinned.span(2));
+    Ok(Tenants {
+        device,
+        pinned,
+        explicit,
+        strings,
+        sigma,
+        integrals,
+        active_space,
+        rdms,
+        matrices,
+        fock,
+        point,
+        walk,
+        op,
+        connection,
+        terms,
+        run,
+        stacks,
+        columns,
+        multipliers,
+        work,
+        m1,
+        h_first,
+        h_lxl,
+        h_work,
+        h_end,
+        h_slab,
+        h_io,
+        h_kappa,
+        h_energy,
+    })
+}
+
+/// The head of the pinned end `end`, `len` doubles, up into `dst`'s
+/// head; the end handed back once the copy is done.
+pub(super) fn up<'l>(
+    held: &mut Held<'_>,
+    end: PinnedScratch<'l, f64>,
+    len: usize,
+    dst: &mut impl DeviceSliceMut<f64>,
+) -> Result<PinnedScratch<'l, f64>> {
+    let stream = held.gpu(GPU0).stream();
+    Ok(turn_read!(stream.upload(&mut part_mut(dst, 0, len), end)?)?)
+}
+
+/// `src`, `len` doubles of gpu0, down into the head of the pinned end
+/// `end`, handed back once the copy is done.
+pub(super) fn down<'l>(
+    held: &mut Held<'_>,
+    end: PinnedScratch<'l, f64>,
+    src: &impl DeviceSlice<f64>,
+    len: usize,
+) -> Result<PinnedScratch<'l, f64>> {
+    let stream = held.gpu(GPU0).stream();
+    Ok(turn_read!(stream.download(end, &part(src, 0, len))?)?)
+}
+
+/// `host` up into `dst`'s head through the pinned end `end`.
+pub(super) fn copy_up<'l>(
+    held: &mut Held<'_>,
+    mut end: PinnedScratch<'l, f64>,
+    host: &[f64],
+    dst: &mut impl DeviceSliceMut<f64>,
+) -> Result<PinnedScratch<'l, f64>> {
+    end[..host.len()].copy_from_slice(host);
+    up(held, end, host.len(), dst)
+}
+
+/// The parts into `parts`, `x × x` blocks in [`PARTS`]' order, `x 3
+/// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
+/// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
+/// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
+/// coordinate each; then the product's and the three rotation terms',
+/// each `x × x` column-major.
+///
+/// [`PARTS`]: super::files::PARTS
+pub(super) fn pair<'p>(
+    parts: &'p mut [f64],
+    (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
+    (hvp, rotation): (&[f64], [&[f64]; 3]),
+) -> &'p mut [f64] {
+    let x = hvp.len().isqrt();
+    let size = lxl.len() / x.max(1);
+    let mut blocks = parts.chunks_exact_mut(x * x);
+    let [z_lxy, z_lx, z_third, product, tau, kappa, koo] =
+        std::array::from_fn(|_| blocks.next().unwrap_or_default());
+    for i in 0..x {
+        for j in 0..x {
+            let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
+            z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
+            z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
+            product[i * x + j] = hvp[i + x * j];
+            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo]
+                .into_iter()
+                .zip(rotation)
+            {
+                to[i * x + j] = from[i + x * j];
+            }
+        }
+    }
+    z_lxy
+}

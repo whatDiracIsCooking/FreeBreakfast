@@ -40,7 +40,7 @@ const WALK_BYTES: usize = 1 << 30;
 /// The functional's shape at `space`: every orbital an AO's, the lowest
 /// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
 /// correlated core (`docs/nevpt2_gradient.md`, "Frozen core").
-pub(super) fn functional(shared: &Shared, space: &Space) -> Functional {
+pub(in crate::steps::nevpt2) fn functional(shared: &Shared, space: &Space) -> Functional {
     let d = &shared.dims.eri;
     let (nc, a) = (space.n_core, space.n_act);
     let (na, nb) = space.electrons;
@@ -330,7 +330,7 @@ pub(super) fn layout(
 /// # Errors
 /// A gemm's, the transform's, an upload's or a read's failure.
 #[allow(clippy::type_complexity, reason = "the four tenants it fills")]
-pub(super) fn integrals<'s>(
+pub(in crate::steps::nevpt2) fn integrals<'s>(
     manager: &EriManager,
     (dims, basis): (&fb_integrals::df_eri::EriDims, &fb_basis::BasisSet),
     held: &mut fb_core_gpu::flow::Held<'_>,
