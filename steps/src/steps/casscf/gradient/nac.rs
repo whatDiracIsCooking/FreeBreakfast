@@ -1,8 +1,10 @@
-//! The `casscf_nac` step (`docs/casscf_gradient.md`, "Steps", "The
-//! coupling"), a host step: the coupling ⟨I|∂J/∂R⟩ between the CASSCF's
-//! roots `[nac] states = [I, J]`, bra and ket, from `df_gradient`'s
-//! densities at the numerator's functional and its CSF matrix. Its table
-//! is `[nac]`, beside `[casscf]`, which selects the coupling's chain.
+//! `Nac<Casscf>`, the CASSCF's `nac` (`docs/casscf_gradient.md`, "Steps",
+//! "The coupling"; `docs/derivatives.md`, "What a method implements with
+//! its own body"), a host step: the coupling ⟨I|∂J/∂R⟩ between the
+//! CASSCF's roots `[nac] states = [I, J]`, bra and ket, from
+//! `df_gradient`'s densities at the numerator's functional and its CSF
+//! matrix. Its table is `[nac]`, beside `[casscf]`, which selects the
+//! coupling's chain.
 //!
 //! **Its files** (the parent's "Their files"), on by default where
 //! planned: `nac.npy`, the total d_IJ, `n_atom × 3` in C order, and
@@ -23,36 +25,30 @@ use fb_core_gpu::scope;
 use fb_mcscf::nac::{combine, csf_term, numerator};
 use serde::{Deserialize, Serialize};
 
-pub use super::coupling::NacTable;
 use super::coupling::{gap, pair};
 use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::densities::Casscf;
+use crate::steps::densities::{Casscf, Method};
 use crate::steps::gradient::df::DfGradient;
+use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, largest, rows};
 use crate::steps::{Entry, StepKind, aux_basis};
 
-/// The `casscf_nac` step: a host step with no lock.
-#[derive(Clone, Copy)]
-pub struct CasscfNacStep;
-
-/// The coupling ⟨I|∂J/∂R⟩ on the host (`docs/casscf_gradient.md`, "The
-/// coupling"), `n_atom × 3` at `3 A + k`, bohr⁻¹,
+/// The CASSCF's part of [`NacOutput`], `Nac<Casscf>`'s: the coupling
+/// ⟨I|∂J/∂R⟩ (`docs/casscf_gradient.md`, "The coupling"), `n_atom × 3` at
+/// `3 A + k`, bohr⁻¹,
 ///
 /// ```text
 /// h_IJ = Σ D dT + Σ D dV − Σ W dS + Σ Γ_P,mn d(mn|P)/dR + Σ W_PQ d(P|Q)/dR
 /// d^CSF_IJ = ½ G[Dᵀ − D]        d_IJ = h_IJ / (E_J − E_I) + d^CSF_IJ
 /// ```
 ///
-/// the total by `[nac] mult_ediff` and `use_etfs`; its numerator h_IJ
-/// (hartree/bohr) and CSF term apart, the pair, its energies, the
-/// Z-vector's true residual and products, the weights and with dynamic
-/// weights β and u, which `nac.json` records.
-pub struct CasscfNacOutput {
-    total: HeapSlab<f64>,
-    numerator: HeapSlab<f64>,
-    csf: HeapSlab<f64>,
+/// is the output's total by `[nac] mult_ediff` and `use_etfs`, h_IJ
+/// (hartree/bohr) its numerator and d^CSF its CSF term; this is the pair,
+/// its energies, the Z-vector's true residual and products, the weights
+/// and with dynamic weights β and u, which `nac.json` records.
+pub struct CasscfNacRecord {
     states: (usize, usize),
     energies: (f64, f64),
     options: (bool, bool),
@@ -63,25 +59,7 @@ pub struct CasscfNacOutput {
     mix: HeapSlab<f64>,
 }
 
-impl CasscfNacOutput {
-    /// d_IJ by the options, bohr⁻¹ (hartree/bohr under `mult_ediff`).
-    #[must_use]
-    pub fn total(&self) -> &[f64] {
-        &self.total
-    }
-
-    /// The numerator h_IJ, hartree/bohr: translation-invariant.
-    #[must_use]
-    pub fn numerator(&self) -> &[f64] {
-        &self.numerator
-    }
-
-    /// The CSF term d^CSF_IJ, bohr⁻¹, whatever the options.
-    #[must_use]
-    pub fn csf(&self) -> &[f64] {
-        &self.csf
-    }
-
+impl CasscfNacRecord {
     /// The bra's and the ket's energies, E_I and E_J, hartree.
     #[must_use]
     pub fn energies(&self) -> (f64, f64) {
@@ -116,19 +94,14 @@ struct Record {
     mix: Vec<f64>,
 }
 
-/// `nac.json`.
-const RECORD: &str = "nac.json";
-/// d_IJ's file, `n_atom × 3`.
-const FILE: &str = "nac.npy";
-
-impl Step<MainBus> for CasscfNacStep {
-    const NAME: &'static str = "casscf_nac";
-    type Output = CasscfNacOutput;
+impl Step<MainBus> for Nac<Casscf> {
+    const NAME: &'static str = "nac";
+    type Output = NacOutput;
     type Reads = (CasscfStep, CasscfResponseStep, DfGradient<Casscf>);
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<CasscfNacOutput> {
-        &bus.casscf_nac
+    fn slot(bus: &MainBus) -> &Slot<NacOutput> {
+        &bus.nac
     }
 
     /// The total, the numerator and the CSF term on the heap, `3 n_atom`
@@ -138,23 +111,26 @@ impl Step<MainBus> for CasscfNacStep {
     ///
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfNacOutput> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<NacOutput> {
         let config = &shared.config;
         let nac = config.options::<Self>();
         let len = 3 * shared.dims.n_atom;
         let casscf = config.options::<CasscfStep>();
         let beta = casscf.dynamic_weights_beta;
-        Ok(CasscfNacOutput {
+        Ok(NacOutput {
             total: budget.heap(len),
             numerator: budget.heap(len),
             csf: budget.heap(len),
-            states: pair(config).unwrap_or_default(),
-            energies: (f64::NAN, f64::NAN),
-            options: (nac.mult_ediff, nac.use_etfs),
-            response: (f64::NAN, 0),
-            weights: budget.heap(casscf.nroots),
-            beta,
-            mix: budget.heap(if beta.is_some() { casscf.nroots } else { 0 }),
+            casscf: Some(CasscfNacRecord {
+                states: pair(config).unwrap_or_default(),
+                energies: (f64::NAN, f64::NAN),
+                options: (nac.mult_ediff, nac.use_etfs),
+                response: (f64::NAN, 0),
+                weights: budget.heap(casscf.nroots),
+                beta,
+                mix: budget.heap(if beta.is_some() { casscf.nroots } else { 0 }),
+            }),
+            nevpt2: None,
         })
     }
 
@@ -166,7 +142,7 @@ impl Step<MainBus> for CasscfNacStep {
     /// `InvalidConfig` with no `[eri]`; the gap's refusal, `Unsupported`
     /// under 1e-10 hartree without `mult_ediff`.
     fn compute(
-        out: &mut CasscfNacOutput,
+        out: &mut NacOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
@@ -177,7 +153,10 @@ impl Step<MainBus> for CasscfNacStep {
         let casscf = view.read(CasscfStep);
         let pass = view.read(DfGradient::<Casscf>(PhantomData));
         let response = view.read(CasscfResponseStep);
-        let gap = gap(&shared.config, casscf.energies(), out.states)?;
+        let Some(record) = out.casscf.as_mut() else {
+            return Ok(());
+        };
+        let gap = gap(&shared.config, casscf.energies(), record.states)?;
         let stage = scope!("one-electron terms");
         let of = pass.pass(0);
         let (basis, molecule) = (&shared.basis, &shared.molecule);
@@ -186,17 +165,22 @@ impl Step<MainBus> for CasscfNacStep {
             csf_term(basis, pass.csf_matrix(), &mut out.csf);
         });
         drop(stage);
-        combine(&mut out.total, (&out.numerator, &out.csf), gap, out.options);
-        let (bra, ket) = out.states;
-        out.energies = (casscf.energies()[bra], casscf.energies()[ket]);
-        out.response = response.report();
-        out.weights.copy_from_slice(casscf.weights());
-        out.mix.copy_from_slice(response.mix());
+        combine(
+            &mut out.total,
+            (&out.numerator, &out.csf),
+            gap,
+            record.options,
+        );
+        let (bra, ket) = record.states;
+        record.energies = (casscf.energies()[bra], casscf.energies()[ket]);
+        record.response = response.report();
+        record.weights.copy_from_slice(casscf.weights());
+        record.mix.copy_from_slice(response.mix());
         Ok(())
     }
 
     fn load(
-        out: &mut CasscfNacOutput,
+        out: &mut NacOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -206,7 +190,7 @@ impl Step<MainBus> for CasscfNacStep {
     }
 
     fn write(
-        out: &CasscfNacOutput,
+        out: &NacOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -216,101 +200,108 @@ impl Step<MainBus> for CasscfNacStep {
     }
 }
 
-/// The rows of an `n_atom × 3` array at `3 A + k`.
-fn rows(x: &[f64]) -> Vec<[f64; 3]> {
-    x.as_chunks::<3>().0.to_vec()
-}
-
 /// `nac.json` and `nac.npy` (the module doc's "Its files").
-impl Entry for CasscfNacStep {
+impl Entry for Nac<Casscf> {
     type Options = NacTable;
     const KIND: StepKind = StepKind::Property;
-    const TABLE: &'static str = "nac";
+    const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfNacOutput>> {
-        let total: HostArray<CasscfNacOutput> = (|out| &out.total, |out| &mut out.total);
+    fn files(_: &Config, dims: &Dims) -> Vec<File<NacOutput>> {
+        let total: HostArray<NacOutput> = (|out| &out.total, |out| &mut out.total);
         Vec::from([
-            File::<CasscfNacOutput>::record(
-                RECORD,
-                |out, _| {
-                    let record = Record {
-                        states: [out.states.0, out.states.1],
-                        energies: [out.energies.0, out.energies.1],
-                        gap: out.energies.1 - out.energies.0,
-                        mult_ediff: out.options.0,
-                        use_etfs: out.options.1,
-                        numerator: rows(&out.numerator),
-                        csf: rows(&out.csf),
-                        response_residual: out.response.0,
-                        response_products: out.response.1,
-                        weights: out.weights.to_vec(),
-                        dynamic_weights_beta: out.beta,
-                        mix: out.mix.to_vec(),
-                    };
-                    serde_json::to_value(record).expect("the record is plain numbers")
-                },
-                |out, _, value| {
-                    let r: Record = read_back::<Self, _>(RECORD, value)?;
-                    let options = (r.mult_ediff, r.use_etfs);
-                    let lengths = (r.weights.len(), r.mix.len());
-                    if (r.states[0], r.states[1]) != out.states
-                        || options != out.options
-                        || r.dynamic_weights_beta != out.beta
-                        || lengths != (out.weights.len(), out.mix.len())
-                    {
-                        return Err(Error::config(format!(
-                            "[{}] load = true: '{RECORD}' is states = {:?} at mult_ediff = {}, \
-                             use_etfs = {}, dynamic_weights_beta = {:?} over {} roots, not the \
-                             run's {:?} at {}, {}, {:?} over {}",
-                            Self::TABLE,
-                            r.states,
-                            r.mult_ediff,
-                            r.use_etfs,
-                            r.dynamic_weights_beta,
-                            r.weights.len(),
-                            [out.states.0, out.states.1],
-                            out.options.0,
-                            out.options.1,
-                            out.beta,
-                            out.weights.len()
-                        )));
-                    }
-                    let len = out.numerator.len();
-                    if r.numerator.len() * 3 != len || r.csf.len() * 3 != len {
-                        return Err(Error::config(format!(
-                            "[{}] load = true: '{RECORD}' holds {} and {} atoms' rows, not {}",
-                            Self::TABLE,
-                            r.numerator.len(),
-                            r.csf.len(),
-                            len / 3
-                        )));
-                    }
-                    out.numerator.copy_from_slice(r.numerator.as_flattened());
-                    out.csf.copy_from_slice(r.csf.as_flattened());
-                    out.energies = (r.energies[0], r.energies[1]);
-                    out.response = (r.response_residual, r.response_products);
-                    out.weights.copy_from_slice(&r.weights);
-                    out.mix.copy_from_slice(&r.mix);
-                    Ok(())
-                },
-            ),
+            File::record(RECORD, casscf_record, set_casscf_record),
             File::host(FILE, Vec::from([dims.n_atom, 3]), true, total),
         ])
     }
 
-    fn lines(out: &CasscfNacOutput, _: &Shared) -> Vec<String> {
-        let largest = |x: &[f64]| x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        let (bra, ket) = out.states;
+    fn lines(out: &NacOutput, _: &Shared) -> Vec<String> {
+        let Some(c) = &out.casscf else {
+            return Vec::new();
+        };
+        let (bra, ket) = c.states;
         Vec::from([format!(
-            "casscf_nac: <{bra}|d{ket}> at a gap of {:.6e} hartree: max |d| = {:.6e}, max |h| = \
-             {:.6e}, max |d^CSF| = {:.6e}{}{}, Z-vector residual {:.1e}",
-            out.energies.1 - out.energies.0,
+            "nac: <{bra}|d{ket}> at a gap of {:.6e} hartree: max |d| = {:.6e}, max |h| = {:.6e}, \
+             max |d^CSF| = {:.6e}{}{}, Z-vector residual {:.1e}",
+            c.energies.1 - c.energies.0,
             largest(&out.total),
             largest(&out.numerator),
             largest(&out.csf),
-            if out.options.0 { ", times the gap" } else { "" },
-            if out.options.1 { ", no CSF term" } else { "" },
-            out.response.0
+            if c.options.0 { ", times the gap" } else { "" },
+            if c.options.1 { ", no CSF term" } else { "" },
+            c.response.0
         )])
     }
+}
+
+/// `nac.json` from `out`.
+fn casscf_record(out: &NacOutput, _: &Shared) -> serde_json::Value {
+    let Some(c) = &out.casscf else {
+        return serde_json::Value::Null;
+    };
+    let record = Record {
+        states: [c.states.0, c.states.1],
+        energies: [c.energies.0, c.energies.1],
+        gap: c.energies.1 - c.energies.0,
+        mult_ediff: c.options.0,
+        use_etfs: c.options.1,
+        numerator: rows(&out.numerator),
+        csf: rows(&out.csf),
+        response_residual: c.response.0,
+        response_products: c.response.1,
+        weights: c.weights.to_vec(),
+        dynamic_weights_beta: c.beta,
+        mix: c.mix.to_vec(),
+    };
+    serde_json::to_value(record).expect("the record is plain numbers")
+}
+
+/// `nac.json` read back into `out`: refused, `InvalidConfig` naming the
+/// table and the file, for another pair, options or β, over another count
+/// of roots or atoms.
+fn set_casscf_record(out: &mut NacOutput, _: &Shared, value: serde_json::Value) -> Status {
+    let r: Record = read_back::<Nac<Casscf>, _>(RECORD, value)?;
+    let Some(c) = out.casscf.as_mut() else {
+        return Ok(());
+    };
+    let options = (r.mult_ediff, r.use_etfs);
+    let lengths = (r.weights.len(), r.mix.len());
+    if (r.states[0], r.states[1]) != c.states
+        || options != c.options
+        || r.dynamic_weights_beta != c.beta
+        || lengths != (c.weights.len(), c.mix.len())
+    {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}' is states = {:?} at mult_ediff = {}, use_etfs = {}, \
+             dynamic_weights_beta = {:?} over {} roots, not the run's {:?} at {}, {}, {:?} \
+             over {}",
+            Nac::<Casscf>::TABLE,
+            r.states,
+            r.mult_ediff,
+            r.use_etfs,
+            r.dynamic_weights_beta,
+            r.weights.len(),
+            [c.states.0, c.states.1],
+            c.options.0,
+            c.options.1,
+            c.beta,
+            c.weights.len()
+        )));
+    }
+    let len = out.numerator.len();
+    if r.numerator.len() * 3 != len || r.csf.len() * 3 != len {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}' holds {} and {} atoms' rows, not {}",
+            Nac::<Casscf>::TABLE,
+            r.numerator.len(),
+            r.csf.len(),
+            len / 3
+        )));
+    }
+    out.numerator.copy_from_slice(r.numerator.as_flattened());
+    out.csf.copy_from_slice(r.csf.as_flattened());
+    c.energies = (r.energies[0], r.energies[1]);
+    c.response = (r.response_residual, r.response_products);
+    c.weights.copy_from_slice(&r.weights);
+    c.mix.copy_from_slice(&r.mix);
+    Ok(())
 }

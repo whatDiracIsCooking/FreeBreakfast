@@ -32,7 +32,6 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
-use crate::steps::casscf::gradient::nac::CasscfNacOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 use crate::steps::casscf::hessian::CasscfDfHessianOutput;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
@@ -59,8 +58,8 @@ use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::gradient::{Mp2DensityOutput, Mp2LagrangianOutput, Mp2ResponseOutput};
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
+use crate::steps::nac::NacOutput;
 use crate::steps::nevpt2::Nevpt2Output;
-use crate::steps::nevpt2::nac::Nevpt2NacOutput;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
@@ -780,13 +779,14 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 6] = [
+const FOLDED: [(&str, &str); 7] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
     ("ccsd_gradient", "gradient"),
     ("casscf_df_gradient", "df_gradient"),
     ("casscf_gradient", "gradient"),
+    ("nevpt2_nac", "nac"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1018,8 +1018,7 @@ pub struct MainBus {
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
-    pub(crate) casscf_nac: Slot<CasscfNacOutput>,
-    pub(crate) nevpt2_nac: Slot<Nevpt2NacOutput>,
+    pub(crate) nac: Slot<NacOutput>,
     pub(crate) casscf_df_hessian: Slot<CasscfDfHessianOutput>,
     pub(crate) casscf_hessian_response: Slot<CasscfHessianResponseOutput>,
     pub(crate) casscf_hessian: Slot<CasscfHessianOutput>,
@@ -1222,8 +1221,7 @@ impl MainBus {
             ccsd_response: Slot::new(),
             eom: Slot::new(),
             casscf_response: Slot::new(),
-            casscf_nac: Slot::new(),
-            nevpt2_nac: Slot::new(),
+            nac: Slot::new(),
             casscf_df_hessian: Slot::new(),
             casscf_hessian_response: Slot::new(),
             casscf_hessian: Slot::new(),

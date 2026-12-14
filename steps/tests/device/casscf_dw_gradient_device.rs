@@ -6,7 +6,7 @@
 //! signed CI through `[casscf] start = "input"`, then `casscf_response`
 //! (one Z-vector a root, the correction u and the mix v = e_I + u; of the
 //! coupling u for g^(IJ) and one more solve at g^(IJ) + Σ_s u_s g_s),
-//! `df_gradient` and `gradient` or `casscf_nac`
+//! `df_gradient` and `gradient` or `nac`
 //! (`docs/casscf_gradient.md`, "Dynamic weights", "The bars").
 //!
 //! **The bars, by analysis, one run each.** PySCF has no dynamically
@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_steps::{Casscf, CasscfNacStep, CasscfResponseStep, CasscfStep, Config, Gradient, Run, run};
+use fb_steps::{Casscf, CasscfResponseStep, CasscfStep, Config, Gradient, Nac, Run, run};
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
 const CONV_TOL_GRAD: f64 = 1e-9;
@@ -265,9 +265,10 @@ fn coupling(
     let text = "states = [0, 1]\n";
     let ran = chain((file, case), (input, Some(output)), weights, ("nac", text));
     let casscf = ran.plan.output(CasscfStep);
-    let nac = ran.plan.output(CasscfNacStep);
+    let nac = ran.plan.output(Nac::<Casscf>(PhantomData));
     let response = ran.plan.output(CasscfResponseStep);
-    let gap = nac.energies().1 - nac.energies().0;
+    let energies = nac.casscf().expect("the CASSCF's record").energies();
+    let gap = energies.1 - energies.0;
     let (u, residuals) = (response.mix(), response.residuals());
     println!(
         "{weights} (0, 1): gap {gap:.6}, u = {u:?}, residuals {residuals:?}, products {:?}",

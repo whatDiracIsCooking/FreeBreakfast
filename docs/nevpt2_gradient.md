@@ -71,8 +71,8 @@ solve; `fb_mcscf::gradient`'s Lagrangian with a caller's extra MO adjoint
 (#3316) and a symmetric combination of transition functionals over pairs
 (#3320); `fb_mcscf::nac`'s combination Σ T_MN d_MN with a caller's density
 D^X (#3322); `fb_mcscf::dynamic_weights`' W′ and `fb_mcscf::dynamic_response`'s
-per-root Z-vectors. `fb-steps` holds `nevpt2_response` and `nevpt2_nac`
-("Steps").
+per-root Z-vectors. `fb-steps` holds `nevpt2_response` and the coupling,
+`Nac<Nevpt2>` ("Steps").
 
 ## The equations
 
@@ -555,7 +555,7 @@ the CASSCF's `df_gradient`'s and `gradient`'s are, so `[gradient]`
 beside `[nevpt2]` takes an open shell, one root and a QD state alike,
 with nothing changed but the refusal lifted (#3335), and `[nac]`
 beside it the same (#3337): `nevpt2_response`'s coupling solves and
-`nevpt2_nac`'s sum read the transition densities over those string sets
+`Nac<Nevpt2>`'s sum read the transition densities over those string sets
 too. The open-shell references, a
 doublet's state-specific and QD gradients (#3761's skew water cation,
 STO-3G, one root and the SA3 at equal weights: the cation's two lowest
@@ -577,7 +577,7 @@ After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 
 ```text
 one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
-a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nevpt2_nac
+a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nac
 ```
 
 `nevpt2_response` takes `casscf_response`'s place, which the plan does not
@@ -635,11 +635,14 @@ d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P
 (`fb_mcscf::nevpt2::nac::sum_pieces`), so the CASSCF's `df_gradient` runs the QD state's one pass unchanged, over h_PQ +
 (E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
 it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
-at each piece's. `nevpt2_nac` sums each pass by `casscf_nac`'s host terms,
+at each piece's. `Nac<Nevpt2>` sums each pass by `Nac<Casscf>`'s host terms,
 the CSF terms by its half derivative at the basis-motion matrices, and
 the total by its combine, the pass's sum divided by E_Q − E_P (times it
 under `mult_ediff`), so both settings share one formula. Its table is
-`[nevpt2_nac]` (`load`, `write`); the coupling's keys are `[nac]`'s.
+`[nac]`, its `load` and `write` beside the coupling's keys (#3938);
+`[nevpt2_nac]`, folded into it, is refused by name
+([`derivatives.md`](derivatives.md), "One registry row an
+instantiation").
 `frozen_core` beside it is refused.
 
 **Built (#3333)**: with `[casscf] dynamic_weights_beta` beside the QD
@@ -724,7 +727,7 @@ to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
 | `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334 |
 | `densities`, `one_electron_gradient` | As the CASSCF gradient's | D and W; the one-electron terms | #3936 |
 | `gradient`, `Gradient<Casscf>` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms | #3530, #3936 |
-| `nevpt2_nac` | A host step: the one-electron, metric and CSF terms, summed by the options | The total, with `pieces` h_PQ, d^CAS, d^PT2 and csf | #3334 |
+| `nac`, `Nac<Nevpt2>` | A host step: the one-electron, metric and CSF terms, summed by the options | `nac`'s one `Output`, the total, the numerator and the CSF terms, and NEVPT2's record, with `pieces` h_PQ, d^CAS and d^PT2 | #3334, #3938 |
 
 ## Config
 

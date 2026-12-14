@@ -5,7 +5,7 @@
 # cc-pVDZ-JKFIT, every electron correlated. nevpt2_response solves h_PQ's
 # Lagrangian and d^CAS's and d^PT2's Z-vectors, df_gradient runs a
 # derivative pass for each (pieces = true; one pass over their sum
-# without), and nevpt2_nac sums them. Writes the SCF's and the CASSCF's
+# without), and nac sums them. Writes the SCF's and the CASSCF's
 # files, as casscf_sa.toml does; nevpt2_response.json (H_eff's
 # eigenvalues, the pair's coupling record and the solves' residuals) and
 # its multipliers as .npy; and nac.npy (n_atom x 3, bohr^-1, the xyz
@@ -39,11 +39,9 @@ states = [0, 1]        # required: [P, Q], bra and ket, QD states, H_eff's eigen
 mult_ediff = false     # default false: true gives the total times E_Q - E_P, no gap refused
 use_etfs = false       # default false: true drops the CSF terms (electron-translation factors)
 pieces = true          # default false: true reports h_PQ, d^CAS, d^PT2 and their CSF part apart, three derivative passes
+load = false           # read nac.npy and nac.json from the input instead
+write = true           # nac.npy and nac.json, on by default
 
 [nevpt2_response]      # load: read its files from the input; write: them, off by default
-load = false
-write = true
-
-[nevpt2_nac]           # load: read nac.npy and nac.json from the input instead; write: them, on by default
 load = false
 write = true

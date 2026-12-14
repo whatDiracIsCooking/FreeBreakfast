@@ -58,7 +58,8 @@ and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
 MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
 SCF (#3935), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
 and `Gradient<M>` for the CASSCF, NEVPT2's gradient through them
-(#3936); the rest not built (#3937 to #3939, #3953, #3954). The spelling is
+(#3936), `Nac<M>` for the CASSCF and NEVPT2 (#3938); the rest not built
+(#3937, #3939, #3953, #3954). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -137,7 +138,7 @@ method in `requests` ([`step.md`](step.md), "Targets and
 intermediates"). NEVPT2's gradient and Hessian are `Gradient<Casscf>`
 and `Hessian<Casscf>` behind `nevpt2_response` (the gradient built,
 #3936; the Hessian `casscf_hessian` today); NEVPT2's coupling is
-`Nac<Nevpt2>`.
+`Nac<Nevpt2>` (built, #3938).
 
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
 `[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
@@ -148,7 +149,8 @@ message giving the new one, as a moved key is ([`step.md`](step.md), "A
 key lives with its step"). Each folded table ends one of rule 1's listed
 exceptions ([`step.md`](step.md), "The four rules"). Built for
 `[df_gradient]` (#3931), for `[mp2_gradient]` and `[ccsd_gradient]`
-(#3934), and for `[casscf_gradient]` and `[casscf_df_gradient]` (#3936).
+(#3934), for `[casscf_gradient]` and `[casscf_df_gradient]` (#3936),
+and for `[nevpt2_nac]` (#3938).
 
 ### The refusal
 
@@ -368,6 +370,6 @@ A "none" is the refusal's ("The refusal", above).
 | MP2's hook of `DfHessian<M>`, `OneElectronHessian<Mp2>`, `[mp2_df_hessian]` folded | #3954 |
 | The CASSCF and NEVPT2 gradients | #3936 (built) |
 | `Hessian<M>` for the SCF and MP2 | #3937 |
-| `Nac<M>` | #3938 |
+| `Nac<M>` | #3938 (built) |
 | The CASSCF Hessian | #3939 |
 | Rule 1's exceptions gone, every row enforced, the timing check | #3940 |

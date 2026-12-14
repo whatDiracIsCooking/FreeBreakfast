@@ -152,18 +152,20 @@ Two facts of a method are all a step needs:
   the method says which step that is. There is one step type a property,
   generic over the method, with one bus slot and one file set, which holds
   because a run plans the properties of one method. Built for
-  `[multipoles]` (#3933) and `[gradient]` under the SCF, MP2 and CCSD
+  `[multipoles]` (#3933), `[gradient]` under the SCF, MP2 and CCSD
   (#3934) and the CASSCF and NEVPT2 (#3936, NEVPT2's the CASSCF's row
-  behind `nevpt2_response`): the table requests the property's registry
-  row of the run's method ([`derivatives.md`](derivatives.md), "One
-  registry row an instantiation"). **Until the rest are generic, a flat
-  property table maps to its target step in one function**, `unfolded`,
-  a `match` on the run's method: `[hessian]` to `casscf_hessian` under the
-  CASSCF (#3108; a state average's root #3380; a dynamically weighted one #3111), and `[nac]` to `casscf_nac` under the
-  CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
-  implements no property, under the CASSCF for every flat property
-  table but `[gradient]`, `[hessian]` and `[nac]`, and under every other method for
-  `[nac]`, the table is refused by the missing-property message
+  behind `nevpt2_response`), and `[nac]` under the CASSCF and NEVPT2
+  (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`): the table requests the
+  property's registry row of the run's method
+  ([`derivatives.md`](derivatives.md), "One registry row an
+  instantiation"). **Until the rest are generic, a flat property table
+  maps to its target step in one function**, `unfolded`, a `match` on the
+  run's method: `[hessian]` to `casscf_hessian` under the CASSCF (#3108;
+  a state average's root #3380; a dynamically weighted one #3111). Under
+  the CASCI (`[casci]`, #3064), which implements no property, under the
+  CASSCF for every flat property table but `[gradient]`, `[hessian]` and
+  `[nac]`, and under every other method for `[nac]` but NEVPT2, the table
+  is refused by the missing-property message
   ([`derivatives.md`](derivatives.md), "The refusal").
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
@@ -231,8 +233,7 @@ load = true
   (built, #2920), and a top-level `[stability]` or `[localization]` is
   refused by name, the message giving the new spelling.
 - **A step's table name is `TABLE`, equal to `NAME` unless the step sets
-  a dotted one**, or is `casscf_nac`, whose `TABLE` is `nac` (a listed
-  exception of rule 1, below). `NAME` stays the step's node and its row of the budget
+  a dotted one.** `NAME` stays the step's node and its row of the budget
   table and of `timing.json`; the step named `stability` sets `TABLE` to
   `scf.stability`, and `hessian_response`, an intermediate, to
   `scf.response`. The registry of steps ("The registry") lifts each
@@ -299,12 +300,6 @@ the last row is.
   `match` above, so one table names a step of another name; that
   table gives the step `terms` alone, its `load` and `write` refused
   beside the method, the files being the step's own table's.
-- **`[nac]` is the table of `casscf_nac`**, a property the CASSCF alone
-  implements (#3091): the step's `TABLE` is `nac`, not its name, so the
-  table holds its options, `states`, `mult_ediff` and `use_etfs`, and its
-  `load` and `write`; `requests`' `match` maps it under `[casscf]`,
-  and beside `[nevpt2] quasi_degenerate` to `nevpt2_nac`, whose own table
-  is `[nevpt2_nac]` (#3334), and refuses it under every other method.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`
@@ -417,7 +412,7 @@ yet built is settled the same way.
 | `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
 | The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | built (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | built: `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default (#2924) |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923), and `casscf_nac`, `"nac"` (#3091) |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923) |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | built |
 
 ### The unchanged items
@@ -655,7 +650,7 @@ gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
 so (#3064, #3067), as are the CASSCF gradient's `df_gradient` and
 `gradient` (#3087, folded #3936), `casscf_response` (#3088; its dynamically
-weighted solves #3090) and `casscf_nac` (#3091), and the CASSCF
+weighted solves #3090) and the coupling (#3091, `Nac<Casscf>` #3938), and the CASSCF
 Hessian's `casscf_df_hessian` (#3107), `casscf_hessian_response` and
 `casscf_hessian` (#3108). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by

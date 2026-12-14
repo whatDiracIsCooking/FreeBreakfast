@@ -22,6 +22,7 @@ pub mod metric;
 pub mod mo_store;
 pub mod mp2;
 pub mod multipoles;
+pub mod nac;
 pub mod nevpt2;
 pub mod one_electron_cubic;
 pub mod one_electron_gradient;

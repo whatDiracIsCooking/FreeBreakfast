@@ -8,7 +8,7 @@
 //! `Densities<Casscf>`' D and W. `[casscf]` with `[gradient]` plans the
 //! four after `casscf`, and not the DF-RHF gradient's. NEVPT2's gradient
 //! is the same four behind `nevpt2_response`. `[casscf]` with `[nac]`
-//! plans `casscf_response`, `df_gradient` and `casscf_nac` ([`nac`]): the
+//! plans `casscf_response`, `df_gradient` and `Nac<Casscf>` ([`nac`]): the
 //! two shared steps build the coupling's numerator in place of a root's
 //! functional, by the plan ([`nac`]'s `[nac] states`), not by a key of
 //! their own. Every term and the sum are `n_atom × 3` at `3 A + k` in

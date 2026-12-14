@@ -371,14 +371,15 @@ the gradient's steps are the property steps of the CASSCF, `Casscf`,
 `DfGradient<Casscf>` and `Gradient<Casscf>` impls of their own,
 `Densities<Casscf>` reading the pass's D and W and
 `OneElectronGradient<Casscf>` the blanket one ("What a method
-implements with its own body", built, #3936).
+implements with its own body", built, #3936), and the coupling's
+`Nac<Casscf>`, an impl of its own (built, #3938).
 
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 
 ```text
 one root:        scf ─ … ─ casscf ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
 a state average: scf ─ … ─ casscf ─ casscf_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
-a coupling:      scf ─ … ─ casscf ─ casscf_response ─ df_gradient ─ casscf_nac
+a coupling:      scf ─ … ─ casscf ─ casscf_response ─ df_gradient ─ nac
 ```
 
 `casscf_response` and the CASSCF's `df_gradient` serve both requests, `[gradient]` and `[nac]`; which
@@ -391,14 +392,14 @@ functional they build comes from the plan, not from a key of their own.
 | `densities`, `Densities<Casscf>` | On gpu0: the pass's D and W copied and uploaded | D and W on the host and gpu0 | #3936 |
 | `one_electron_gradient`, `OneElectronGradient<Casscf>` | A host step, the blanket one: the one-electron terms at D and W and ω dV_nn, by `fb_integrals_host::df_gradient` | The four terms | #3936 |
 | `gradient`, `Gradient<Casscf>` | A host step: Σ W_PQ d(P\|Q) and the three-center term, the sum, the root, the weights, the response's report, the dynamic weights and NEVPT2's record | `gradient`'s one `Output`, the gradient, its terms, and the CASSCF's record | #3087, #3936 |
-| `casscf_nac` | A host step: `fb_mcscf::nac::numerator`, h_IJ's one-electron and metric terms and sum, `csf_term`, the CSF term by the overlap's half derivative, and `combine`, the total by the options, in the host pool | h_IJ, d^CSF, the total | #3091, #3657 |
+| `nac`, `Nac<Casscf>` | A host step: `fb_mcscf::nac::numerator`, h_IJ's one-electron and metric terms and sum, `csf_term`, the CSF term by the overlap's half derivative, and `combine`, the total by the options, in the host pool | `nac`'s one `Output`, the total, h_IJ and d^CSF, and the CASSCF's record | #3091, #3657, #3938 |
 
 ## Config
 
 | Key | Default | Meaning |
 |---|---|---|
 | `[casscf]` with `[gradient]` | | The gradient of one root, state-specific, of a state average at any fixed weights, or dynamically weighted (built, #3087, #3088, #3090): the flat property table requests the CASSCF's gradient ([`step.md`](step.md), "Targets and intermediates"), `casscf_response` planned before the gradient's steps where `[casscf] nroots` passes one; with `dynamic_weights_beta` it solves one Z-vector a root ("Dynamic weights") |
-| `[casscf]` with `[nac]` | | The coupling between two roots at fixed weights (built, #3091) or dynamically weighted (built, #3092, "Dynamic weights"): `[nac]` is a flat property table the CASSCF alone implements, mapped to `casscf_nac` by `requests`' `match` and the step's own table (`TABLE` `nac`, its `load` and `write` beside the keys below), `casscf_response` and the CASSCF's `df_gradient` planned before it at the numerator's functional; beside `[gradient]` it is refused, `InvalidConfig` at its line |
+| `[casscf]` with `[nac]` | | The coupling between two roots at fixed weights (built, #3091) or dynamically weighted (built, #3092, "Dynamic weights"): `[nac]` is a flat property table, requesting the CASSCF's row, `Nac<Casscf>` ([`step.md`](step.md), "Targets and intermediates"), its `load` and `write` beside the keys below, `casscf_response` and the CASSCF's `df_gradient` planned before it at the numerator's functional; beside `[gradient]` it is refused, `InvalidConfig` at its line |
 | `[gradient] root` | 0 | The root, 0-based; past the last is `InvalidConfig` naming the key, and given beside any method but `[casscf]` it is refused, `InvalidConfig` at `[gradient]`'s line (#3088) |
 | `[gradient] terms` | false | As the RHF gradient reads it ([`gradient.md`](gradient.md), "Config"): `gradient.json` holds the five terms, `kinetic`, `potential`, `overlap`, `two_electron` and `nuclear_repulsion`, beside their sum |
 | `[casscf_response]`, `[df_gradient]`, `[gradient]`, `[nac]` `load`, `write` | off; off; on; on | Each step's files ([`step_files.md`](step_files.md), "Files"); `[casscf_df_gradient]` and `[casscf_gradient]`, folded into `[df_gradient]` and `[gradient]`, are each refused by name ([`derivatives.md`](derivatives.md), "One registry row an instantiation") |
@@ -432,7 +433,7 @@ In doubles. `dim` is the CI's determinant count.
 | `casscf_response` | Θ, `nroots (nroots − 1) / 2`, a rotation a pair of roots; with dynamic weights v and a residual and a product count a root, M and the LU, `nroots²`, and every root's z_r and g_r, `nroots (2 n_pairs + nroots · dim + nroots (nroots − 1) / 2)` | z_o, n_pairs, and z_c, `nroots · dim`, the functional's or with dynamic weights the mix's; the strings and the two sigmas' tables, H₀'s and H′'s, and the active-space integrals' scratch; in step scratch the active-space integrals, γ and Γ, the four Fock matrices, H's store and g_I, one H̃ product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds") and the Z-vector's, the CG's vectors of n_pairs among them (`fb_mcscf::zvector::Spans`); with dynamic weights G in g_I's place, `nroots · n_pairs` (of a coupling g^(IJ) past it), every root's z_o and z_c, `nroots` times the above, its Θ and their reads pinned, and the dots' (`fb_mcscf::dynamic_response::Spans`); of a coupling the last solve's Z-vector's, its right-hand side, n_pairs, and u |
 | `df_gradient` | T^w and the store, `n_aux n_occ n_mo` each (`n_occ²` without the response), charged and refused past the host cap; W_PQ, `n_aux²`; D and W read back, `n_ao²` each; the fitted vectors, pinned; with the response F^A, F̄, F_L and R, `n_mo²` each, formed from F^I, ppaa and papa | the transform's and pass two's batches in the ERI buffer; the active-space integrals at the solution, ppaa and papa `n_mo² n_act²` each, γ and Γ, and F^I, F^A and F, `n_mo²` each; the pairs' densities, D and W, `n_ao²` each; with the response its densities and their J/K sums, `n_ao²` each, and the left factors `2 C̃_core` and `C̃_act γ̄`, `n_ao n_occ` each: C̃ itself is never formed |
 | `densities` | D and W, `n_ao²` each | D and W, `n_ao²` each |
-| `one_electron_gradient`, `gradient`, `casscf_nac` | the terms, `3 n_atom` each; of a coupling `df_gradient`'s D, W and Dᵀ − D, `n_ao²` each | nothing |
+| `one_electron_gradient`, `gradient`, `nac` | the terms, `3 n_atom` each; of a coupling `df_gradient`'s D, W and Dᵀ − D, `n_ao²` each | nothing |
 
 The `eri` step makes the ERI buffer at the largest least of the plan's
 calls: the transform at `n_occ` by `n_mo`, the fitted Coulomb vector, the

@@ -8,9 +8,10 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::gradient::nac::CasscfNacStep;
+use crate::steps::densities::Nevpt2;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
+use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
 /// `[nevpt2_response]`: its `load` and `write` alone, the step's other
@@ -89,7 +90,7 @@ impl Table for Nevpt2ResponseTable {
 
 /// The QD-NEVPT2 coupling's refusals (the table's doc).
 fn coupling(config: &Config, dims: &Dims) -> Result<()> {
-    let at = config.tables.at(CasscfNacStep::TABLE).unwrap_or_default();
+    let at = config.tables.at(Nac::<Nevpt2>::TABLE).unwrap_or_default();
     let frozen = config.options::<Nevpt2Step>().frozen(dims);
     if frozen > 0 {
         return Err(Error::config(format!(

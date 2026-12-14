@@ -2,13 +2,13 @@ memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 casscf                     5.06 KiB            -        496 B
-casscf_nac                        -            -        248 B
 casscf_response            1.59 KiB            -     5.32 KiB
 core_hamiltonian           4.50 KiB            -            -
 df_gradient                       -            -   423.21 KiB
 eri                        2.22 MiB   602.25 KiB          0 B
 guess                      4.50 KiB            -            -
 metric                   105.12 KiB            -            -
+nac                               -            -        248 B
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB

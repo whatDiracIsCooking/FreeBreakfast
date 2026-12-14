@@ -10,8 +10,9 @@ use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::gradient::nac::CasscfNacStep;
+use crate::steps::densities::Nevpt2;
 use crate::steps::eri::EriStep;
+use crate::steps::nac::Nac;
 
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
 /// contracted NEVPT2 of every root of a `[casscf]` or a `[casci]`, over
@@ -137,10 +138,10 @@ impl Table for Nevpt2Table {
             true => "over a [casci]: its reference is a [casscf] state average",
             false => "without quasi_degenerate: set [nevpt2] quasi_degenerate = true",
         };
-        if config.written::<CasscfNacStep>()
+        if config.written::<Nac<Nevpt2>>()
             && (config.written::<CasciStep>() || !self.quasi_degenerate)
         {
-            let nac = config.tables.at(CasscfNacStep::TABLE).unwrap_or_default();
+            let nac = config.tables.at(Nac::<Nevpt2>::TABLE).unwrap_or_default();
             return Err(Error::config(format!("{nac}: [nac] beside [nevpt2] {why}")));
         }
         if self.quasi_degenerate && config.written::<CasciStep>() {

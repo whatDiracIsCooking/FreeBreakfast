@@ -41,10 +41,11 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2NacStep, run};
+use fb_steps::{CasscfStep, Config, Nac, Nevpt2, run};
 
 /// A compared value's least bar (the module's "The bars").
 const BAR: f64 = 1e-6;
@@ -110,16 +111,17 @@ fn coupling(label: &str, config: Config) -> Coupling {
     let ran = run(config, Backing::Real).expect("the coupling's run");
     println!("{label}: ran in {:.1} s", started.elapsed().as_secs_f64());
     let roots = ran.plan.output(CasscfStep).energies().to_vec();
-    let out = ran.plan.output(Nevpt2NacStep);
-    println!("{label}: residuals {:?}", out.residuals());
-    for (k, r) in out.residuals().iter().enumerate() {
+    let out = ran.plan.output(Nac::<Nevpt2>(PhantomData));
+    let record = out.nevpt2().expect("NEVPT2's record");
+    println!("{label}: residuals {:?}", record.residuals());
+    for (k, r) in record.residuals().iter().enumerate() {
         assert!(*r <= tolerance, "{label}: solve {k}'s residual {r:e}");
     }
     Coupling {
         roots,
-        eigenvalues: out.spectrum().0.to_vec(),
+        eigenvalues: record.spectrum().0.to_vec(),
         total: out.total().to_vec(),
-        pieces: out.pieces().map(|p| p.map(<[f64]>::to_vec)),
+        pieces: record.pieces().map(|p| p.map(<[f64]>::to_vec)),
     }
 }
 
@@ -272,7 +274,7 @@ fn every_pair(case: &str, contraction: &str) {
             let text = nac(contraction, (p, q), true);
             let output = base.join(format!("{p}{q}_load"));
             let mut again = config(case, &text, (Some(&base.join(format!("{p}{q}"))), &output));
-            again.options_mut::<Nevpt2NacStep>().load = true;
+            again.options_mut::<Nac<Nevpt2>>().load = true;
             let loaded = coupling(&format!("{label} loaded"), again);
             assert_eq!(loaded.total, got.total, "{label}: nac.npy read back");
             assert_eq!(

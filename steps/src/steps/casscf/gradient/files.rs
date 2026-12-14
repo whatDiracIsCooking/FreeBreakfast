@@ -42,7 +42,7 @@ use crate::steps::hessian::sum::HessianStep;
 /// (`docs/casscf_gradient.md`, "The coupling").
 impl DfGradientOutput {
     /// Pass `k`'s D, W, W_PQ and three-center term, `n_ao²`, `n_ao²`,
-    /// `n_aux²` and `n_atom × 3`, as `casscf_nac`'s host terms take them:
+    /// `n_aux²` and `n_atom × 3`, as `Nac<Casscf>`'s host terms take them:
     /// of the QD-NEVPT2 coupling with `[nac] pieces`, h_PQ's, d^CAS's and
     /// d^PT2's in that order, of every other plan the one pass. The
     /// CASSCF's.

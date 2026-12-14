@@ -36,11 +36,11 @@ use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
-use crate::steps::densities::{Casscf, Ccsd, Method, Mp2, Scf};
+use crate::steps::densities::{Casscf, Ccsd, Method, Mp2, Nevpt2, Scf};
 use crate::steps::{
     casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom, eri,
     gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
-    nevpt2, one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer,
+    nac, nevpt2, one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer,
     overlap, scf,
 };
 
@@ -53,7 +53,7 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `mp2_hessian`, `casscf_hessian`, `casscf_nac` and `nevpt2_nac`.
+    /// `mp2_hessian`, `casscf_hessian` and `nac`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -410,8 +410,8 @@ steps! {
     densities::Densities<Casscf>,
     one_electron_gradient::OneElectronGradient<Casscf>,
     gradient::sum::Gradient<Casscf>,
-    casscf::gradient::nac::CasscfNacStep,
-    nevpt2::nac::Nevpt2NacStep,
+    nac::Nac<Casscf>,
+    nac::Nac<Nevpt2>,
     casscf::hessian::df::CasscfDfHessianStep,
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
@@ -706,8 +706,8 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian" | "casscf_nac"
-                | "nevpt2_nac" | "casscf_hessian" => StepKind::Property,
+                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian" | "nac"
+                | "casscf_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
@@ -717,8 +717,6 @@ mod tests {
                 // Bound to the SCF's solution, an intermediate all the same.
                 (_, "hessian_response") => "scf.response".to_owned(),
                 (_, "response_hessian") => "scf.response_hessian".to_owned(),
-                // A property of the CASSCF's alone, whose table names it.
-                (_, "casscf_nac") => "nac".to_owned(),
                 _ => r.name.to_owned(),
             };
             assert_eq!(r.table, table, "{}", r.name);

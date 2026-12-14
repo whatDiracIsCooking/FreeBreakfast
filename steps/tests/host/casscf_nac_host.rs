@@ -3,8 +3,8 @@
 //! refusals, each an `Error` value from setup.
 //!
 //! - Water's CAS(4,4) over two roots with `[nac] states = [0, 1]` plans
-//!   `casscf_response`, the CASSCF's `df_gradient` and `casscf_nac` after
-//!   `casscf`, and no other gradient step,
+//!   `casscf_response`, the CASSCF's `df_gradient` and `nac` after
+//!   `casscf`, `Nac<Casscf>`, and no other gradient step,
 //!   and budgets dry, at fixed weights and with `[casscf]
 //!   dynamic_weights_beta`.
 //! - `[nac] states` equal, past the last root, or missing, and `[casscf]
@@ -16,7 +16,9 @@ use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Run, run};
+use std::marker::PhantomData;
+
+use fb_steps::{Casscf, Config, Nac, Run, run};
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, its CAS(4,4) with `casscf`
 /// further keys, then `tables`.
@@ -60,13 +62,18 @@ fn the_coupling_plans_its_three_steps() {
             "casscf",
             "casscf_response",
             "df_gradient",
-            "casscf_nac",
+            "nac",
         ] {
             assert!(steps.contains(&step), "{casscf}{step}: {steps:?}");
         }
         for step in ["densities", "one_electron_gradient", "gradient"] {
             assert!(!steps.contains(&step), "{casscf}{step}: {steps:?}");
         }
+        let nac = run.plan.output(Nac::<Casscf>(PhantomData));
+        assert!(
+            nac.casscf().is_some() && nac.nevpt2().is_none(),
+            "{casscf}Nac<Casscf>"
+        );
     }
 }
 
@@ -120,7 +127,7 @@ fn the_other_plans_are_refused() {
     assert!(
         error
             .message
-            .contains("[nac]: scf has no nonadiabatic coupling (implemented by: casscf)"),
+            .contains("[nac]: scf has no nonadiabatic coupling (implemented by: casscf, nevpt2)"),
         "{error}"
     );
 }

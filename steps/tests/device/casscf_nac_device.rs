@@ -1,7 +1,7 @@
 //! `[casscf]` with `[nac]` on a card (tier 4): `fb-mcscf`'s
 //! `casscf_nac.json` through [`fb_steps::run`], the chain from the run's
 //! own DF-RHF over the file's geometry, cc-pVDZ and cc-pVDZ-JKFIT to the
-//! CASSCF, `casscf_response`, `casscf_df_gradient` and `casscf_nac`,
+//! CASSCF, `casscf_response`, the CASSCF's `df_gradient` and `Nac<Casscf>`,
 //! against PySCF's `nac.sacasscf` over the same aux set and the tree's
 //! basis JSON (`docs/casscf_gradient.md`, "The coupling", "The bars").
 //!
@@ -38,10 +38,11 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfNacStep, Config, Run, run};
+use fb_steps::{Casscf, Config, Nac, Run, run};
 
 /// The numerator, the CSF term and the total, of the total's largest.
 const COUPLING_BAR: f64 = 1e-8;
@@ -128,8 +129,9 @@ fn coupling(case: &serde_json::Value, states: [usize; 2]) -> Run {
         .unwrap();
     let ran = run(config, Backing::Real).expect("the chain runs");
     let ((e_bra, e_ket), (residual, products)) = {
-        let out = ran.plan.output(CasscfNacStep);
-        (out.energies(), out.response())
+        let out = ran.plan.output(Nac::<Casscf>(PhantomData));
+        let record = out.casscf().expect("the CASSCF's record");
+        (record.energies(), record.response())
     };
     let gap = e_ket - e_bra;
     println!(
@@ -152,7 +154,7 @@ fn coupling(case: &serde_json::Value, states: [usize; 2]) -> Run {
 fn matches_pyscf(bra: usize, ket: usize) -> Vec<f64> {
     let case = case("h2co_skew_ccpvdz_sa3");
     let ran = coupling(&case, [bra, ket]);
-    let out = ran.plan.output(CasscfNacStep);
+    let out = ran.plan.output(Nac::<Casscf>(PhantomData));
     let want = (case["couplings"].as_array().unwrap().iter())
         .find(|c| c["bra"] == bra && c["ket"] == ket)
         .expect("the pair");
