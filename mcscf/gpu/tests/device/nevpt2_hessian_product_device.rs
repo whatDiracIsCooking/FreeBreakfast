@@ -1,0 +1,618 @@
+//! `fb_mcscf::nevpt2::hessian_product::adjoint_tangent` (tier 4,
+//! `docs/nevpt2_hessian.md`, "The Hessian-vector product"), SC's walks
+//! passed in, on `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
+//! CAS(4,4), all-electron, at `nevpt2_adjoint_device.rs`'s mixed point
+//! (`common::water::Water`: the converged orbitals with the correlated
+//! core and the virtuals each mixed by `MIXED_SEEDS`' rotations, on the
+//! host), where no perturber's norm is rounding (#3430). h and B over
+//! every orbital are carried to the mixed C on the host from the committed
+//! h and the manager's B (`EriManager::b_whole`); the root is `fb_ci`'s
+//! solver's at the CASCI's own active space, which the mixing leaves
+//! alone, its sign fixed on the host (its largest element positive). So
+//! nothing the checks read rests on a card's eigensolver or random stream:
+//! the directions are seeded on the host, and the root differs between
+//! cards by its solver's 1e-12 residual alone.
+//!
+//! - **Each of E_corr's ḣ̄, Λ̇ and ẏ against the five-point difference of
+//!   `sc_adjoint`** along two random directions (ḣ, Ḃ, 0) (`TAKEN`'s
+//!   seeds; ḣ symmetric, each Ḃ_L symmetric in its orbital pair, both of
+//!   unit norm), the committed difference
+//!   (`tests/data/nevpt2_hessian_product_device_fd.json`, the generator
+//!   below): ḣ̄ and ẏ whole, Λ̇ at `SAMPLES` elements seeded on the host and
+//!   in one contraction with a fixed random weight over all of it. Each
+//!   element within `DIFFERENCE` = 1e-7 of its output's largest element,
+//!   the contraction within 1e-7 of its term scale, Σ |w Λ̇|. The guard is
+//!   the eight class energies and the base adjoint's contractions with
+//!   fixed weights, within 1e-9: the root is its solver's at a 1e-12
+//!   residual, which moves y and Λ by about that, the energies by its
+//!   square. The step and the bar: the bar is the difference's truncation
+//!   `h⁴ A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`; the generator prints
+//!   its half-step ladder, whose change at `TAKEN.h` against `h / 2` is
+//!   the truncation's measure. At h = 2⁻⁸ the second direction's ladder
+//!   moved by 1.6e-4 of h̄'s largest element (the adjoint's radius of
+//!   convergence along it is small, as `nevpt2_sc_hvp_device.rs` finds
+//!   for Sr's slab rows of small norm); at h = 2⁻¹² it moves by at most
+//!   4.0e-9 of an output's largest (y along the first), the rounding about
+//!   1e-11 there, so the bar holds the difference's error at a twentieth.
+//! - **The walk populates no empty perturber** along either direction:
+//!   every per-direction report's `populated` is empty, so the product is
+//!   the derivative the difference takes.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::collections::BTreeMap;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::nevpt2::adjoint::sc_adjoint;
+use fb_mcscf::nevpt2::hessian_product::adjoint_tangent;
+use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
+use fb_mcscf::nevpt2::sc_hvp::{
+    EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
+};
+
+use crate::common;
+
+use common::fd;
+use common::water::{self, BATCH, Cas, EriS, Run, Shared};
+
+const TEST: &str = "nevpt2_hessian_product_device";
+/// The step, the samples' seed and the directions' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: 0.000_244_140_625,
+    seed: 35_500,
+    directions: [35_501, 35_502],
+};
+/// The directions of the run.
+const K: usize = 2;
+/// Λ̇'s elements the reference holds, of each direction.
+const SAMPLES: usize = 256;
+/// Each tangent against the difference, of its output's largest element.
+const DIFFERENCE: f64 = 1e-7;
+/// The guard, absolute.
+const GUARD: f64 = 1e-9;
+
+/// One evaluation of the adjoint or its tangent, as the reference holds
+/// it: h̄ whole, y whole, Λ at the samples, and Λ against the weight.
+#[derive(Clone, Default)]
+struct Held3 {
+    h: Vec<f64>,
+    y: Vec<f64>,
+    lambda: Vec<f64>,
+    contraction: f64,
+    /// Σ |w Λ|, the contraction's term scale.
+    scale: f64,
+    /// Λ's largest element.
+    largest: f64,
+}
+
+impl Held3 {
+    fn of(h: &[f64], y: &[f64], lambda: &[f64]) -> Held3 {
+        let (at, w) = (samples(lambda.len()), weight(lambda.len()));
+        Held3 {
+            h: h.to_vec(),
+            y: y.to_vec(),
+            lambda: at.iter().map(|&i| lambda[i]).collect(),
+            contraction: lambda.iter().zip(&w).map(|(a, b)| a * b).sum(),
+            scale: lambda.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum(),
+            largest: largest(lambda),
+        }
+    }
+
+    fn flat(&self) -> Vec<f64> {
+        let mut v = self.h.clone();
+        v.extend(&self.y);
+        v.extend(&self.lambda);
+        v.push(self.contraction);
+        v
+    }
+}
+
+/// What the probe saw: the class energies, the base adjoint, each
+/// direction's tangent and report, and under the generator the
+/// difference at `TAKEN.h` and at half of it.
+#[derive(Default)]
+struct Got {
+    energies: Vec<f64>,
+    base: Held3,
+    tangents: Vec<Held3>,
+    reports: Vec<EmptyReport>,
+    difference: Vec<Vec<f64>>,
+    half: Vec<Vec<f64>>,
+}
+
+struct Bufs {
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    vector: DeviceBuf<f64>,
+    h_dot: DeviceBuf<f64>,
+    b_dot: DeviceBuf<f64>,
+    c_dot: DeviceBuf<f64>,
+    value: DeviceBuf<f64>,
+    tangents: DeviceBuf<f64>,
+    bars: DeviceBuf<f64>,
+    bar_dot: DeviceBuf<f64>,
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    y: DeviceBuf<f64>,
+    h_t: DeviceBuf<f64>,
+    lambda_t: DeviceBuf<f64>,
+    y_t: DeviceBuf<f64>,
+    host: Option<PinnedBuf<f64>>,
+}
+
+struct ProbeOutput {
+    cas: Cas,
+    scratch: Option<Span<f64>>,
+    bufs: Bufs,
+    got: Got,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// The bus's extra: whether to take the difference.
+type Write = bool;
+
+/// splitmix64's stream from `seed`.
+fn stream(seed: u64) -> impl FnMut() -> u64 {
+    let mut state = seed;
+    move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+/// Λ's sampled elements, seeded on the host.
+fn samples(len: usize) -> Vec<usize> {
+    let mut next = stream(TAKEN.seed);
+    (0..SAMPLES)
+        .map(|_| (next() % len as u64) as usize)
+        .collect()
+}
+
+/// Λ's fixed weight.
+fn weight(len: usize) -> Vec<f64> {
+    fd::direction(TAKEN.seed + 1, len)
+}
+
+/// Direction `seed`'s ḣ (symmetric `m²`) and Ḃ (each Ḃ_L symmetric in its
+/// orbital pair, `[p][r][Q]`), each of unit norm.
+fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
+    let h = fd::direction(seed * 100, m * m);
+    let b = fd::direction(seed * 100 + 1, m * m * q);
+    let h: Vec<f64> = (0..m * m)
+        .map(|k| 0.5 * (h[k] + h[(k % m) * m + k / m]))
+        .collect();
+    let b: Vec<f64> = (0..m * m * q)
+        .map(|k| {
+            let (p, r, l) = (k / (m * q), (k / q) % m, k % q);
+            0.5 * (b[k] + b[(r * m + p) * q + l])
+        })
+        .collect();
+    let unit = |v: Vec<f64>| {
+        let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        v.into_iter().map(|x| x / n).collect::<Vec<f64>>()
+    };
+    (unit(h), unit(b))
+}
+
+fn largest(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
+}
+
+fn worst(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    at: usize,
+    len: usize,
+    end: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<f64>> {
+    let e = end.take().expect("the host end is home");
+    let e = held
+        .gpu(0)
+        .stream()
+        .download(e, &part(device, at, len))?
+        .sync()?;
+    let got = e[..len].to_vec();
+    *end = Some(e);
+    Ok(got)
+}
+
+fn upload(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    end: &mut Option<PinnedBuf<f64>>,
+) -> Status {
+    let mut e = end.take().expect("the host end is home");
+    e[..host.len()].copy_from_slice(host);
+    let e = held
+        .gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, 0, host.len()), e)?
+        .sync()?;
+    *end = Some(e);
+    Ok(())
+}
+
+/// The more of SC's walk backwards' and its second order's scratch.
+fn walks(s: &Shared<Write>) -> Result<(usize, usize)> {
+    let c = s.functional().counts;
+    let a = class_energies_adjoint_scratch(&c, BATCH)?;
+    let h = class_energies_hvp_scratch(&c, BATCH)?;
+    Ok((a.0.max(h.0), a.1.max(h.1)))
+}
+
+impl Step<Run<ProbeOutput, Write>> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<ProbeOutput, Write>) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<Write>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<Write>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, Write>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<Write>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let f = s.functional();
+        let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
+        let (m2, qm2) = (m * m, q * m * m);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
+        let (need, host) = f.adjoint_tangent_scratch(dim, walks(s)?)?;
+        let scratch = device.span(need);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len);
+        let (arrays, outputs) = (f.arrays_len(), f.outputs_len());
+        Ok(ProbeOutput {
+            cas,
+            scratch: Some(scratch),
+            bufs: Bufs {
+                h_mo: dev(m2),
+                b_mo: dev(qm2),
+                vector: dev(dim),
+                h_dot: dev(K * m2),
+                b_dot: dev(K * qm2),
+                c_dot: dev(K * dim),
+                value: dev(outputs),
+                tangents: dev(K * outputs),
+                bars: dev(arrays),
+                bar_dot: dev(arrays),
+                h_bar: dev(m2),
+                lambda: dev(qm2),
+                y: dev(dim),
+                h_t: dev(K * m2),
+                lambda_t: dev(K * qm2),
+                y_t: dev(K * dim),
+                host: Some(budget.pinned(0, host.max(K * qm2))),
+            },
+            got: Got::default(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run<ProbeOutput, Write>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let f = s.functional();
+        let (n, m, q, dim) = (s.dims.n_ao, f.n_mo(), f.counts.aux, s.dim());
+        let (m2, qm2) = (m * m, q * m * m);
+        let w = &s.water;
+        // h and B at the mixed C, on the host.
+        let (b_rows, _) = manager.b_whole()?;
+        let host_b = water::host_b_mo(&s.dims, &s.basis, &b_rows, &w.c, m);
+        let host_h = water::host_h_mo(n, &w.h, &w.c, m);
+        let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
+        let (bufs, got) = (&mut out.bufs, &mut out.got);
+        out.cas.run(s, manager, held, lease, |held, p| {
+            // The root, its sign fixed on the host.
+            let mut c = download(held, &p.vector, 0, dim, &mut bufs.host)?;
+            let top = (0..dim)
+                .max_by(|&i, &j| c[i].abs().total_cmp(&c[j].abs()))
+                .unwrap_or(0);
+            if c[top] < 0.0 {
+                c.iter_mut().for_each(|x| *x = -*x);
+            }
+            upload(held, &c, &mut bufs.vector, &mut bufs.host)?;
+            upload(held, &host_h, &mut bufs.h_mo, &mut bufs.host)?;
+            upload(held, &host_b, &mut bufs.b_mo, &mut bufs.host)?;
+            let (mut hd, mut bd) = (Vec::new(), Vec::new());
+            for &seed in &TAKEN.directions {
+                let (h, b) = direction(seed, m, q);
+                hd.extend(h);
+                bd.extend(b);
+            }
+            upload(held, &hd, &mut bufs.h_dot, &mut bufs.host)?;
+            upload(held, &bd, &mut bufs.b_dot, &mut bufs.host)?;
+            upload(held, &vec![0.0; K * dim], &mut bufs.c_dot, &mut bufs.host)?;
+
+            let gpu = held.gpu(0);
+            let counts = f.counts;
+            let (energies, reports) = adjoint_tangent(
+                gpu,
+                &f,
+                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                p.sets,
+                &part(&bufs.vector, 0, dim),
+                (
+                    part(&bufs.h_dot, 0, K * m2),
+                    part(&bufs.b_dot, 0, K * qm2),
+                    part(&bufs.c_dot, 0, K * dim),
+                ),
+                (
+                    |x, bars, lambda, host, scratch| {
+                        class_energies_adjoint(
+                            gpu,
+                            &counts,
+                            &x.blocks(),
+                            &x.inputs(),
+                            BATCH,
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        )
+                    },
+                    |x, dot, bars, lambda, host, scratch| {
+                        class_energies_hvp_partnered(
+                            gpu,
+                            &counts,
+                            &x.blocks(),
+                            &x.inputs(),
+                            (&dot.blocks(), &dot.inputs()),
+                            &[],
+                            BATCH,
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        )
+                        .map(|(_, report)| report)
+                    },
+                ),
+                (
+                    &mut bufs.value,
+                    &mut bufs.tangents,
+                    &mut bufs.bars,
+                    &mut bufs.bar_dot,
+                ),
+                (
+                    &mut part_mut(&mut bufs.h_bar, 0, m2),
+                    &mut part_mut(&mut bufs.lambda, 0, qm2),
+                    &mut part_mut(&mut bufs.y, 0, dim),
+                ),
+                (
+                    &mut part_mut(&mut bufs.h_t, 0, K * m2),
+                    &mut part_mut(&mut bufs.lambda_t, 0, K * qm2),
+                    &mut part_mut(&mut bufs.y_t, 0, K * dim),
+                ),
+                &mut bufs.host,
+                &mut scratch,
+            )?;
+            got.energies = energies.classes.iter().map(|c| c.energy).collect();
+            got.reports = reports;
+            let h = download(held, &bufs.h_bar, 0, m2, &mut bufs.host)?;
+            let y = download(held, &bufs.y, 0, dim, &mut bufs.host)?;
+            let l = download(held, &bufs.lambda, 0, qm2, &mut bufs.host)?;
+            got.base = Held3::of(&h, &y, &l);
+            for k in 0..K {
+                let h = download(held, &bufs.h_t, k * m2, m2, &mut bufs.host)?;
+                let y = download(held, &bufs.y_t, k * dim, dim, &mut bufs.host)?;
+                let l = download(held, &bufs.lambda_t, k * qm2, qm2, &mut bufs.host)?;
+                got.tangents.push(Held3::of(&h, &y, &l));
+            }
+            if !s.extra {
+                return Ok(());
+            }
+
+            // The generator: sc_adjoint at (h + o s ḣ, B + o s Ḃ), c held.
+            let mut at = |held: &mut Held<'_>, k: usize, o: f64| -> Result<Vec<f64>> {
+                let hs: Vec<f64> = (0..m2).map(|i| host_h[i] + o * hd[k * m2 + i]).collect();
+                let bs: Vec<f64> = (0..qm2).map(|i| host_b[i] + o * bd[k * qm2 + i]).collect();
+                upload(held, &hs, &mut bufs.h_mo, &mut bufs.host)?;
+                upload(held, &bs, &mut bufs.b_mo, &mut bufs.host)?;
+                let gpu = held.gpu(0);
+                sc_adjoint(
+                    gpu,
+                    &f,
+                    (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                    p.sets,
+                    &part(&bufs.vector, 0, dim),
+                    |x, bars, lambda, host, scratch| {
+                        class_energies_adjoint(
+                            gpu,
+                            &counts,
+                            &x.blocks(),
+                            &x.inputs(),
+                            BATCH,
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        )
+                    },
+                    (&mut bufs.value, &mut bufs.bars),
+                    (
+                        &mut part_mut(&mut bufs.h_bar, 0, m2),
+                        &mut part_mut(&mut bufs.lambda, 0, qm2),
+                        &mut part_mut(&mut bufs.y, 0, dim),
+                    ),
+                    &mut bufs.host,
+                    &mut scratch,
+                )?;
+                let h = download(held, &bufs.h_bar, 0, m2, &mut bufs.host)?;
+                let y = download(held, &bufs.y, 0, dim, &mut bufs.host)?;
+                let l = download(held, &bufs.lambda, 0, qm2, &mut bufs.host)?;
+                Ok(Held3::of(&h, &y, &l).flat())
+            };
+            for (step, into) in [(TAKEN.h, 0), (TAKEN.h / 2.0, 1)] {
+                for k in 0..K {
+                    let mut d = vec![0.0; got.base.flat().len()];
+                    for (o, wt) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                        for (d, x) in d.iter_mut().zip(at(held, k, o * step)?) {
+                            *d += wt * x / (12.0 * step);
+                        }
+                    }
+                    match into {
+                        0 => got.difference.push(d),
+                        _ => got.half.push(d),
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The guard's quantity: the class energies, then the base adjoint's h̄
+/// and y against fixed weights and Λ's contraction.
+fn guard_value(got: &Got) -> Vec<f64> {
+    let b = &got.base;
+    let mut v = got.energies.clone();
+    for (seed, of) in [(TAKEN.seed + 2, &b.h), (TAKEN.seed + 3, &b.y)] {
+        let w = fd::direction(seed, of.len());
+        v.push(of.iter().zip(&w).map(|(a, b)| a * b).sum());
+    }
+    v.push(b.contraction);
+    v
+}
+
+/// Every check, over one run (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
+    let plan = water::run(Probe, false);
+    let got = &plan.output(Probe).got;
+    let reference = fd::read(TEST, &TAKEN, "sc");
+    let moved = fd::guard(TEST, &reference, &guard_value(got), GUARD);
+    println!("the guard moved by {moved:.1e} since the reference");
+    assert_eq!(reference.difference.len(), K, "a difference a direction");
+    for (k, report) in got.reports.iter().enumerate() {
+        assert!(
+            report.populated.iter().all(Vec::is_empty),
+            "direction {k} populates an empty perturber: {report:?}"
+        );
+    }
+    for k in 0..K {
+        let t = &got.tangents[k];
+        let d = &reference.difference[k];
+        let (nh, ny, nl) = (t.h.len(), t.y.len(), t.lambda.len());
+        let parts = [
+            ("h̄", &t.h[..], &d[..nh], largest(&t.h)),
+            ("y", &t.y[..], &d[nh..nh + ny], largest(&t.y)),
+            ("Λ", &t.lambda[..], &d[nh + ny..nh + ny + nl], t.largest),
+        ];
+        for (what, analytic, difference, scale) in parts {
+            let off = worst(analytic, difference);
+            println!(
+                "direction {k}: {what}'s tangent off the difference by {off:.2e} of its largest \
+                 {scale:.3e} ({:.1e})",
+                off / scale
+            );
+            assert!(
+                off <= DIFFERENCE * scale,
+                "direction {k}: {what}'s tangent is {off:e} off the difference, past {:e}",
+                DIFFERENCE * scale
+            );
+        }
+        let off = (t.contraction - d[nh + ny + nl]).abs();
+        println!(
+            "direction {k}: Λ's contraction {:.6e} off by {off:.2e} of its scale {:.3e}",
+            t.contraction, t.scale
+        );
+        assert!(
+            off <= DIFFERENCE * t.scale,
+            "direction {k}: Λ's contraction is {off:e} off, past {:e}",
+            DIFFERENCE * t.scale
+        );
+    }
+}
+
+/// The generator: the five-point difference of `sc_adjoint` along each
+/// direction at `TAKEN.h`, its ladder against `h / 2` printed, and the
+/// guard's quantity.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        return;
+    }
+    let plan = water::run(Probe, true);
+    let got = &plan.output(Probe).got;
+    for k in 0..K {
+        let (d, half) = (&got.difference[k], &got.half[k]);
+        let t = &got.tangents[k];
+        let (nh, ny) = (t.h.len(), t.y.len());
+        for (what, range, scale) in [
+            ("h̄", 0..nh, largest(&t.h)),
+            ("y", nh..nh + ny, largest(&t.y)),
+            ("Λ", nh + ny..d.len() - 1, t.largest),
+        ] {
+            println!(
+                "direction {k}: {what}'s ladder moves by {:.2e} of {scale:.3e} from h to h / 2",
+                worst(&d[range.clone()], &half[range])
+            );
+        }
+    }
+    let mut cases = BTreeMap::new();
+    cases.insert(
+        "sc".to_owned(),
+        fd::Case {
+            value: guard_value(got),
+            difference: got.difference.clone(),
+        },
+    );
+    fd::write(TEST, &TAKEN, &cases);
+}

@@ -25,6 +25,7 @@ mod nevpt2_adjoint_device;
 mod nevpt2_coupling_device;
 mod nevpt2_device;
 mod nevpt2_gradient_device;
+mod nevpt2_hessian_product_device;
 mod nevpt2_hessian_tangents_device;
 mod nevpt2_integrals_adjoint_device;
 mod nevpt2_integrals_device;
