@@ -1066,11 +1066,42 @@ decapentaene's PC declares 2.0, 2.8 and 2.9 GiB ("What it holds").
 - **The class walks backwards are a molecule's cost**: 20 s of gly5's
   SC, 28 % of its response, against the energy's 4.9 s walk forward, so
   the walk backwards is about four forwards.
-- **The coupling's walk backwards is decapentaene's outlier**: h_PQ's
-  QD walk at W^PQ takes 51 s against a QD state's 5.9 s over the same
-  pairs, with 4.5 s of it blocked in the walk's 86 syncs, so the rest is
-  the host's, not yet looked into. It is 46 % of the coupling's
-  `nevpt2_response`; water's coupling walk is a QD state's.
+- **The coupling's walk backwards was decapentaene's outlier, Sijrs at
+  a zero weight** (#3802): h_PQ's QD walk at W^PQ took 51 s against a QD
+  state's 5.9 s over the same pairs on the A6000, 4.5 s of it blocked
+  in its 86 syncs. Sijrs runs backwards once, at tr W̄, and tr W^PQ = R_P · R_Q is
+  exactly 0 at two roots. Its P = g ⊙ θ / D² is a 1 × 1 batched gemm at
+  α = that weight, and cuBLAS makes α = 0 one `cudaMemset2DAsync` a batch,
+  n_core² n_virt² = 24 295 041 host launches that no sync counts (an
+  `nsys` run's). Every Sijrs bar is the weight's multiple, so at a zero
+  weight the walk now forms the norm and the energy and adds no bars. The
+  rest of the walk is a QD state's. On the RTX 3080 (10 GiB, CUDA 13.0,
+  driver 580.126.20, its lock held, no other compute process on it), the
+  release binary of one tree with the skip switched off and on, one run
+  each, `sync_stages = true`, the configs above with `[nac] pieces =
+  true`. The scopes (`qd walk backwards` and its children, `slab` a slab
+  formed) are committed. Times in ms, syncs the host waits:
+
+| Decapentaene coupling ⟨0\|∂1⟩ | SC before | SC after | PC before | PC after |
+|---|---|---|---|---|
+| The walk backwards; its syncs | 32 295; 83 | 8 016; 83 | 31 371; 191 | 7 373; 191 |
+| Each root's kets forward (SC), 2: slabs, syncs | 1 085: 18, 18 | 1 089: 18, 18 | | |
+| Each ordered pair's norm walk (SC), 2: slabs, syncs | 2 368: 22, 28 | 2 382: 22, 28 | | |
+| Each root's own walk (SC), 2: slabs, syncs | 4 359: 22, 32 | 4 397: 22, 32 | | |
+| Each ket with its bra beside it (PC), 2: slabs, syncs | | | 6 331: 18, 186 | 6 340: 18, 186 |
+| Sijrs at tr W̄ = 0: one slab, 5 syncs | 24 472 | 134 | 25 022 | 1 014 |
+| **`nevpt2_response`'s run** | **98 577** | **74 990** | **99 404** | **74 093** |
+
+The pairs' slabs are formed per entry, 11 an ordered pair under SC, but
+at two roots the pairs are 2.4 s of the walk, and a QD state's walk is
+8.2 s (SC, the same tree before the fix). Sijrs's 1.0 s under PC after
+the fix is the hand-off's `trans_rdm3_adjoint`, queued on the stream and
+waited for at Sijrs's first read. The coupling's results are the same to
+the CASSCF's run-to-run convergence: d_PQ within 1.3e-6 (SC) and 4.5e-11
+(PC) of its largest 0.33 bohr⁻¹, up to the phase that the runs choose.
+Water's coupling walk is a QD state's. Any other α = 0 batched gemm costs
+the same; the wrapper's fix is #4010.
+
 - **The derivative pass is one pass over the extra adjoint**, as the
   design has it: 1.7 s on decapentaene, 16.4 s on gly5, the same with QD
   and dynamic weights, and three passes with `pieces = true` (3.8 s on

@@ -163,6 +163,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, syevd_lwork,
 };
+use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, MoBlocks, slab, slab_adjoint};
@@ -2535,6 +2536,7 @@ where
     let (first, rest) = bars.split_at_mut(1);
     let shared = &mut first[0];
     for j in 0..n {
+        let _ket = scope!("ket backwards");
         gpu.stream().zero(&mut pair_bars)?;
         let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
         // C_IJ reads pair (J, I) and ket J.
@@ -2598,6 +2600,7 @@ where
     }
     // Sijrs once, at tr W̄, onto the shared bars.
     let trace: f64 = (0..n).map(|j| w_bar[at(j, j)]).sum();
+    let _sijrs = scope!("sijrs backwards");
     let seed = Seed::Own {
         weight: trace,
         a: &[],

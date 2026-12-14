@@ -13,6 +13,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, Layout, Lease};
 use fb_core_gpu::budget::{PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -165,6 +166,7 @@ pub(super) fn solve<'a>(
     }
     let mut roots = dynamic.map(|(roots, _)| roots);
     let n = weights.len();
+    let forward_scope = scope!(info, "qd forward");
     let elements = lagrange.qd_forward(
         held.gpu(GPU0),
         integrals,
@@ -179,11 +181,13 @@ pub(super) fn solve<'a>(
             )
         },
     )?;
+    drop(forward_scope);
     let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
     let pq = pair(&eigenvalues, &eigenvectors, states, mult_ediff)?;
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
+    let numerator = scope!(info, "h_PQ lagrangian");
     let got = lagrangian(
         lagrange,
         (manager, at),
@@ -197,6 +201,7 @@ pub(super) fn solve<'a>(
         (&mut out.zc[..], &mut *z_o, &mut *z_c, &mut theta, &mut zeta),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
     )?;
+    drop(numerator);
     set(
         out,
         &got,
@@ -209,6 +214,7 @@ pub(super) fn solve<'a>(
     // D^PT2 at T^PQ, then d^CAS and d^PT2.
     let m = at.0.n_ao;
     let mut d_pt2 = scratch.device(GPU0, spans.d_pt2);
+    let density_scope = scope!(info, "D^PT2");
     lagrange.qd_forward(
         held.gpu(GPU0),
         integrals,
@@ -224,6 +230,8 @@ pub(super) fn solve<'a>(
             )
         },
     )?;
+    drop(density_scope);
+    let pieces_scope = scope!(info, "d^CAS and d^PT2");
     let Nevpt2ResponseOutput {
         qd: Some(qd),
         coupling: Some(k),
@@ -276,6 +284,7 @@ pub(super) fn solve<'a>(
         }
         solved[piece] = (got.residual, got.products);
     }
+    drop(pieces_scope);
     let mut end = scratch.pinned(GPU0, spans.end);
     let on = held.gpu(GPU0).stream();
     for (from, to) in motion.iter().zip(k.motion.chunks_mut(n_ao * n_ao)) {
