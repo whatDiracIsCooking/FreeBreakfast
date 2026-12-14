@@ -48,10 +48,10 @@ kind ([`step.md`](step.md), "Targets and intermediates").
   and `timing.json` print. Each step absent from the document runs at its
   defaults. `[scf]`, `[eri]`, `[guess]`,
   `[scf.localization]`, `[scf.stability]`, `[scf.response]` (`hessian_response`'s),
-  `[gradient]`, `[hessian]`, `[hessian_shell]`, `[mp2]`, `[mp2_response]` and
+  `[gradient]`, `[hessian]`, `[hessian_shell]`, `[df_hessian]`, `[mp2]`, `[mp2_response]` and
   `[multipoles]` hold the step's options too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[densities]`, `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-  `[df_hessian]`, `[scf.response_hessian]` (`response_hessian`'s),
+  `[scf.response_hessian]` (`response_hessian`'s),
   `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
   `[mp2_lagrangian]` and `[mo_store]` hold `load` and `write` alone,
   each its step's `Options` (`docs/step.md`, "Options").

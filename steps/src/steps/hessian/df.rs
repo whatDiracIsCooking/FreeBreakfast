@@ -30,7 +30,6 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 use fb_localization::block_layout;
 
 use super::pieces::{Localizing, localize};
-use super::sum::HessianStep;
 use super::{cross_columns, eri_limit};
 
 /// The three-center term's file.
@@ -89,7 +88,7 @@ impl DfHessianOutput {
     }
 
     /// The occupied pairs exchange's cross term was built over: `n_occ²`,
-    /// or fewer under `[hessian] cross_pair_threshold`; 0 when loaded.
+    /// or fewer under `[df_hessian] cross_pair_threshold`; 0 when loaded.
     #[must_use]
     pub fn cross_pairs(&self) -> usize {
         self.pairs
@@ -99,7 +98,7 @@ impl DfHessianOutput {
 /// `df_hessian`'s scratch on each GPU: [`EriManager::hessian_scratch`]'s
 /// bytes at its one Coulomb pair at the start of each kind, then on gpu0
 /// M¹, `3 n_aux²`, its pinned host end, and the pair's fitted vector d,
-/// `n_aux` pinned; under `[hessian] cross_pair_threshold`, gpu0's
+/// `n_aux` pinned; under `[df_hessian] cross_pair_threshold`, gpu0's
 /// [`Localizing`] after them. One layout for `mem_budget`'s declaration
 /// and the body's carving.
 fn df_hessian_layout(
@@ -120,7 +119,7 @@ fn df_hessian_layout(
             pinned.span(q),
         ]
     });
-    let threshold = shared.options::<HessianStep>().cross_pair_threshold;
+    let threshold = shared.options::<DfHessianStep>().cross_pair_threshold;
     let localizing = (gpu == GPU0 && threshold.is_some()).then(|| {
         let (n, o) = (dims.n_ao, dims.n_beta);
         Localizing {
@@ -229,7 +228,7 @@ impl Step<MainBus> for DfHessianStep {
         })
     }
 
-    /// Under `[hessian] cross_pair_threshold` the occupied orbitals
+    /// Under `[df_hessian] cross_pair_threshold` the occupied orbitals
     /// localized first; then [`EriManager::rhf_hessian`]: M¹ gathered from
     /// `hessian_shell`'s store and uploaded to gpu0, the fitted Coulomb
     /// vector `d = 2 Σ_i c_ii` of the gradient pass's pairs, and the pass
@@ -263,7 +262,7 @@ impl Step<MainBus> for DfHessianStep {
         let mut m1 = scratch.device(GPU0, m1);
         let mut h_d = scratch.pinned(GPU0, h_d);
         // The cross terms' factors: C, or localized, C U.
-        let threshold = shared.options::<HessianStep>().cross_pair_threshold;
+        let threshold = shared.options::<Self>().cross_pair_threshold;
         let localized = match (localizing, threshold) {
             (Some(spans), Some(tau)) => {
                 let _stage = scope!(info, "localization");
@@ -339,7 +338,7 @@ impl Step<MainBus> for DfHessianStep {
 
 /// Its three terms' files (the module doc's "Its files").
 impl Entry for DfHessianStep {
-    type Options = crate::StepTable;
+    type Options = super::DfHessianTable;
     fn files(_: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
         let x = 3 * dims.n_atom;
         let terms: [HostArray<DfHessianOutput>; 3] = [

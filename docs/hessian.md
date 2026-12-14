@@ -231,7 +231,7 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    After the last batch Coulomb's `tᵀ t` is formed and both come down.
    The walks are `n_occ` over the batch's width, so X, X·C and, unheld,
    X·C_o are formed that many times.
-   **Localized pairs** (`[hessian] cross_pair_threshold`, #2767): the
+   **Localized pairs** (`[df_hessian] cross_pair_threshold`, #2767): the
    Gram matrix is invariant under an orthogonal U of the occupied
    orbitals, and so is t, which reads only `d = 2 Σ_i c_ii` and
    `D = 2 C Cᵀ`. What turns is the factors, `C U`, and the store's two
@@ -650,13 +650,7 @@ refuses it. An optional `[hessian]` table, the `hessian` step's:
 | Key | Default | Meaning |
 |---|---|---|
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart: the `hessian` step requests the terms apart of `df_hessian` and of `df_gradient`, whose split W the explicit part then reads; `[gradient] terms` keeps its own value |
-| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `[mp2]` with `[hessian]` |
 | `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
-
-`cross_pair_threshold` is read by `df_hessian`, the one key of
-`[hessian]` another step reads; its move to `[df_hessian]`, with that
-step redrawn, is not built ([`step.md`](step.md), "A key lives with its
-step").
 
 The CPHF's keys are `hessian_response`'s, in `[scf.response]`, the step
 being bound to the SCF's solution. The table tunes and plans nothing: it
@@ -678,9 +672,21 @@ The one-electron store's bytes are `hessian_shell`'s, in
 |---|---|---|
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 
+The cross terms' screen is `df_hessian`'s, in `[df_hessian]`, a tuning
+table too, read where the SCF's Hessian is planned and refused beside
+`[mp2]` or `[casscf]`, whose Hessians plan no `df_hessian`, as any
+table of a step the plan does not hold is; beside `[cubic]` the key is
+refused, `Unsupported`, the first-order stores taking every pair
+([`cubic.md`](cubic.md), "Config"):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Not positive and finite, `InvalidConfig` |
+
 Each of these keys under `[hessian]`, where it was, is refused by name
 at its line, `InvalidConfig`, the message saying where it went:
-`[hessian] tolerance is now [scf.response] tolerance`.
+`[hessian] tolerance is now [scf.response] tolerance`,
+`[hessian] cross_pair_threshold is now [df_hessian] cross_pair_threshold`.
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.
@@ -691,15 +697,15 @@ What these steps share with every method's derivatives, the property
 steps they are folded into and the density contract, is
 [`derivatives.md`](derivatives.md)'s.
 
-Six steps of `fb-steps` after `gradient`'s three:
+Six steps of `fb-steps` after `gradient`'s four:
 
 ```text
-scf ─┬─ one_electron_gradient ─────────┐
-     ├─ mo_store ┄┬┄ df_gradient ──────┼─ gradient ──┐
-     │            │        │                         │
-     │            │        └─ df_hessian ────────────┤
-     │            └┄ hessian_response ───────────────┤
-     └─ one_electron_hessian ────────────────────────┴─ hessian
+scf ─┬─ densities ─ one_electron_gradient ─┐
+     ├─ mo_store ┄┬┄ df_gradient ──────────┼─ gradient ──┐
+     │            │        │                             │
+     │            │        └─ df_hessian ────────────────┤
+     │            └┄ hessian_response ───────────────────┤
+     └─ one_electron_hessian ────────────────────────────┴─ hessian
 
 ┄ an optional read: an edge where mo_store is planned
 
@@ -737,7 +743,7 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   M¹ where the step runs, since only its first derivatives past the
   host cap refuse the plan ("The one-electron store"). It leaves the three-center and cross-term parts of E_J^xy and E_x^xy on
   the host. Its body is `fb_integrals::EriManager::rhf_hessian`; the
-  step keeps its carve, the cross terms' localization under `[hessian]
+  step keeps its carve, the cross terms' localization under `[df_hessian]
   cross_pair_threshold`, its files and its lines.
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
@@ -2448,7 +2454,7 @@ holds, so `X L` and the walks, and with them X, shrink too. That
 clears the issue's 10 %, and the build is #2767.
 
 **The cross terms over localized pairs, built** (#2767), behind
-`[hessian] cross_pair_threshold`, absent by default ("The passes", item
+`[df_hessian] cross_pair_threshold`, absent by default ("The passes", item
 2). A batch keeps one window of rows, and a window is set by its
 outermost pair at or past τ, so it keeps more than the pairs: on the
 count's own gly5 data at twelve columns a batch, τ = 3.2e-6 keeps
@@ -2527,7 +2533,7 @@ absent by default, its measured point 3.2e-6.
   - **`df_hessian`**, 39 s at gly5, two fifths of the run at the defaults,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
     occupied pairs in localized orbitals (counted by #2701, built behind
-    `[hessian] cross_pair_threshold` by #2767, its rows gathered by
+    `[df_hessian] cross_pair_threshold` by #2767, its rows gathered by
     #2774, still a row for every column of a batch: 66.6 % of gly10's
     pairs against 52.7 %).
   - **The derivative J/K's launches** at one atom a batch, 257 s at

@@ -37,7 +37,7 @@
 //! `one_electron_gradient` reads `densities`, `df_gradient` reads `eri`, `scf` and, where it is
 //! planned, `mo_store`, which reads `eri` and `scf`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
-//! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
+//! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[df_hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `hessian_shell` and `mo_store`, which its options plan
 //! (`[scf.response] mo_store_product`, the default, or
@@ -270,7 +270,7 @@ pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
 pub use steps::hessian::response::{ResponseHessianOutput, ResponseHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
-pub use steps::hessian::{HessianTable, ResponseRequest};
+pub use steps::hessian::{DfHessianTable, HessianTable, ResponseRequest};
 pub use steps::hessian_response::options::HessianResponseTable;
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
 pub use steps::hessian_shell::options::HessianShellTable;

@@ -19,7 +19,7 @@ use crate::steps::cubic::CubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::ResponseRequest;
-use crate::steps::hessian::sum::HessianStep;
+use crate::steps::hessian::df::DfHessianStep;
 
 /// A cubic part step's files, its [`Entry::files`]: each a term of its
 /// `Output` by its two accessors, of shape `[3 n_atom; 3]`, written and
@@ -56,7 +56,7 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 /// and a tighter tolerance ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
 /// open shell, at `[molecule]`'s spin line; a basis past the cubic
 /// kernels' reach
-/// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[hessian] cross_pair_threshold`,
+/// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[df_hessian] cross_pair_threshold`,
 /// whose localized pairs the first-order stores do not take.
 ///
 /// ```
@@ -97,7 +97,7 @@ impl Table for CubicTable {
     }
 
     /// Where the config asks for the cubic: refuse an open shell and
-    /// `[hessian] cross_pair_threshold`, `Unsupported`, and a basis past
+    /// `[df_hessian] cross_pair_threshold`, `Unsupported`, and a basis past
     /// [`EriManager::cubic_reach`].
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<CubicStep>() {
@@ -110,15 +110,16 @@ impl Table for CubicTable {
                 config.molecule.at, config.molecule.multiplicity
             )));
         }
-        if config.written::<HessianStep>() {
-            let hessian = config.options::<HessianStep>();
-            let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
-            if hessian.cross_pair_threshold.is_some() {
-                return Err(Error::unsupported(format!(
-                    "{at}: [hessian] cross_pair_threshold beside [cubic], whose first-order \
-                     stores take every occupied pair"
-                )));
-            }
+        if config
+            .options::<DfHessianStep>()
+            .cross_pair_threshold
+            .is_some()
+        {
+            let at = config.tables.at(DfHessianStep::TABLE).unwrap_or_default();
+            return Err(Error::unsupported(format!(
+                "{at}: [df_hessian] cross_pair_threshold beside [cubic], whose first-order \
+                 stores take every occupied pair"
+            )));
         }
         if config.written::<EriStep>() && config.options::<EriStep>().mode == EriMode::Df {
             let at = config.tables.at(CubicStep::TABLE).unwrap_or_default();

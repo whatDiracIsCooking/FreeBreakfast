@@ -63,8 +63,7 @@ use crate::steps::hessian::HessianTable;
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
 /// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
-/// files being `[casscf_hessian]`'s, and its `cross_pair_threshold`,
-/// `Unsupported`, the DF-RHF's cross terms' screen; a `root` past the last
+/// files being `[casscf_hessian]`'s; a `root` past the last
 /// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
 /// `[hessian]`'s line, since `casscf_response` solves one root's z.
 ///
@@ -75,12 +74,6 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
         return Err(Error::config(format!(
             "{at}: [hessian] load or write beside [casscf], whose Hessian's files are \
              [casscf_hessian]'s"
-        )));
-    }
-    if table.cross_pair_threshold.is_some() {
-        return Err(Error::unsupported(format!(
-            "{at}: [hessian] cross_pair_threshold beside [casscf]: it screens the DF-RHF's \
-             cross terms, and the CASSCF's take every pair"
         )));
     }
     let casscf = config.options::<CasscfStep>();

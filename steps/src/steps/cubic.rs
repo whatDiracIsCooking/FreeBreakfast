@@ -380,7 +380,7 @@ mod tests {
     /// `cubic_response` and `cubic`, whose three readers of
     /// `hessian_response` request its first-order stacks and a CPHF
     /// tolerance of 1e-10, folded into one request the response budgets at,
-    /// a spelled tolerance kept as given; an open shell and `[hessian]
+    /// a spelled tolerance kept as given; an open shell and `[df_hessian]
     /// cross_pair_threshold` refused, `Unsupported`, and `[hessian]
     /// first_order_fock` refused as it is read, `InvalidConfig`, each naming
     /// its key.
@@ -438,7 +438,7 @@ mod tests {
             "xyz = \"h2o.xyz\"\ncharge = 1\nmultiplicity = 2\n",
         );
         refused(open, ErrorKind::Unsupported, "multiplicity = 2");
-        let threshold = format!("{}[hessian]\ncross_pair_threshold = 1e-6\n", text(""));
+        let threshold = format!("{}[df_hessian]\ncross_pair_threshold = 1e-6\n", text(""));
         refused(threshold, ErrorKind::Unsupported, "cross_pair_threshold");
         // Refused as it is read, at its line, saying the cubic requests it.
         let key = format!("{}[hessian]\nfirst_order_fock = true\n", text(""));
