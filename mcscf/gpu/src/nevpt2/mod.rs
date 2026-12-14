@@ -58,6 +58,9 @@
 //!   tangent of f, under the degenerate-pair rule, and t_x of (h, B, c)
 //!   from the derivative integrals and the CP-CASSCF columns, for the
 //!   Hessian.
+//! - **E_ρ's share of the QD Hessian** ([`hessian_share`]): the CP
+//!   right-hand side at ρ against x and x's coupled product at ρ, x with
+//!   every pair's rotation, for the Hessian.
 //! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
@@ -81,6 +84,7 @@
 pub mod adjoint;
 pub mod hessian;
 pub mod hessian_product;
+pub mod hessian_share;
 pub mod hessian_tangents;
 pub mod integrals;
 pub mod intermediates;

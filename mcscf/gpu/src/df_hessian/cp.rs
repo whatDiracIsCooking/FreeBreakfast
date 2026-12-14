@@ -304,17 +304,49 @@ pub fn cp_layout(
 /// # Errors
 /// The manager's, a phase's, a copy's or the solve's failures;
 /// `InvalidConfig` at a state average with no z.
+pub fn cp_response(
+    x: CpInputs<'_>,
+    held: &mut Held<'_>,
+    t: (CpTenants, &Lease<'_>),
+    first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
+    out: &mut CpOutput<'_>,
+) -> Status {
+    cp_response_with(x, held, t, first, out, None)
+}
+
+/// [`cp_response`] with `share` called at a state average's root
+/// once its parameter Hessian over Λ is taken, with the GPUs, the
+/// operator at the root's RDMs and Fock moved to its weights (H at E_I's
+/// Fock, H̃ at the one-hot or mixture weights `x.one_hot`), and Λ's
+/// orbital, CI and Θ parts as [`CpOutput`] lays them out: a caller's
+/// further product over the same operator, as the QD-NEVPT2 Hessian's
+/// E_ρ share takes it (`docs/nevpt2_hessian.md`, "The QD Hessian";
+/// `fb_mcscf::nevpt2::hessian_share`). Not called with dynamic weights.
+///
+/// # Errors
+/// [`cp_response`]'s, and `share`'s.
 #[allow(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
 )]
 #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
-pub fn cp_response(
+#[allow(
+    clippy::type_complexity,
+    reason = "the caller's product: the GPUs, the operator and Λ's three parts"
+)]
+pub fn cp_response_with(
     x: CpInputs<'_>,
     held: &mut Held<'_>,
     (mut t, scratch): (CpTenants, &Lease<'_>),
     first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
     out: &mut CpOutput<'_>,
+    mut share: Option<
+        &mut dyn FnMut(
+            &mut Held<'_>,
+            &mut RelaxedHessian<'_, '_>,
+            (&[f64], &[f64], &[f64]),
+        ) -> Status,
+    >,
 ) -> Status {
     let CpInputs {
         basis,
@@ -549,6 +581,9 @@ pub fn cp_response(
                     (weights, at),
                     into,
                 )?;
+                if let Some(share) = share.as_mut() {
+                    share(held, &mut relaxed, lambda)?;
+                }
             }
         }
         h_hessian = host;
