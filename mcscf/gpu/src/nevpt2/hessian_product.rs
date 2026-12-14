@@ -34,9 +34,23 @@
 //!
 //! # The CI slot
 //!
-//! A direction's ċ must be zero: the bra/ket share of `rdm3_adjoint` at
-//! (c, u) and (u, c) is the CI slot's (#3992). The directions are laid
-//! out with it, so the slot lands without a new signature.
+//! A direction's ċ = u moves the RDMs, whose tangents [`builders_tangent`]
+//! gives, so the table's one-slot terms at dm1's and dm2's tangents are
+//! the ones above. What is left is `rdm3_adjoint`'s own share at Ē: its y
+//! is ∂/∂c ⟨Ē, R(c)⟩ with R = (dm3, f3ca, f3ac) quadratic in c, so y is
+//! linear in c and its tangent is the bra/ket adjoint at (c, u) plus
+//! (u, c), and its (tu|vw) bar is quadratic in c. Both are taken by
+//! polarization, exactly:
+//!
+//! ```text
+//! ẏ += (y(c + s u) − y(c − s u)) / 2s,   (tu|vw)̄̇ += ((tu|vw)̄(c + s u) − (tu|vw)̄(c − s u)) / 2s
+//! ```
+//!
+//! at Ē's dm3 and f3 bars, s = 1 / ‖u‖ so that ‖s u‖ = ‖c‖ = 1 and the
+//! rounding is a few ulps of y, as [`builders_tangent`] takes f3's share.
+//! The (tu|vw) bar's tangent runs back with Ė's. The functional is the raw
+//! one, c unnormalized: the sphere's terms are `sc_hessian_product`'s
+//! (#3994). A direction with u = 0 takes no polarization.
 //!
 //! # What it holds
 //!
@@ -44,8 +58,8 @@
 //! value's and every direction's outputs ([`Functional::outputs_len`]
 //! each), Ē and one direction's Ė in `arrays`' layout
 //! ([`Functional::arrays_len`] each), the base adjoint and the tangents.
-//! The scratch: a held head, dm3's zero bar, y's and (tu|vw)'s spare bars
-//! and ‖ċ‖², then the more of the builders' tangent's, the reverse's and
+//! The scratch: a held head, dm3's zero bar, two spare bars of y and two
+//! of (tu|vw), the moved vector and ‖ċ‖², then the more of the builders' tangent's, the reverse's and
 //! the walks', which take it in turn
 //! ([`Functional::adjoint_tangent_scratch`]).
 //!
@@ -55,7 +69,7 @@
 //! | `direction_arrays` | [`builders_tangent`] |
 //! | `ProductWalk::adjoint`, `ProductWalk::hvp` | the two closures |
 //! | `bars_tangent`, `one_slot_adjoint` | the private sweep |
-//! | `root_rdms_tangent` with u = 0 | the sweep's RDM step |
+//! | `root_rdms_tangent`, the bra/ket `rdms_adjoint` at (c, u) and (u, c) | the sweep's RDM step, the bra/ket share by polarization |
 //! | `BarsTangent` | the caller's `product` buffers |
 
 use std::ops::DerefMut;
@@ -84,18 +98,27 @@ use crate::OP_T;
 use Field as F;
 
 /// The scratch's head [`adjoint_tangent`] holds across a direction: dm3's
-/// zero bar, `n_act⁶`; y's spare bar, `n_det`; (tu|vw)'s, `n_act⁴`; and
-/// ‖ċ‖².
+/// zero bar, `n_act⁶`; two spare bars of y and the moved vector, `n_det`
+/// each; two of (tu|vw), `n_act⁴` each; and ‖ċ‖².
 fn spares_len(s: &Shape, n_det: usize) -> usize {
-    s.a.pow(6) + n_det + s.a.pow(4) + 1
+    s.a.pow(6) + 3 * n_det + 2 * s.a.pow(4) + 1
+}
+
+/// The held head, carved: dm3's zero bar, the two spare bars of y and of
+/// (tu|vw), and the moved vector.
+struct Spares<'a> {
+    zero_dm3: PartMut<'a, f64>,
+    y: [PartMut<'a, f64>; 2],
+    eri: [PartMut<'a, f64>; 2],
+    moved: PartMut<'a, f64>,
 }
 
 impl Functional {
     /// The `(device, pinned)` doubles of scratch [`adjoint_tangent`] takes
     /// over a CI vector of `n_det` determinants beside its walks', `walks`
     /// the more of the class walk's backwards and of its second order's
-    /// `(device, pinned)`: a held head (dm3's zero bar, y's and (tu|vw)'s
-    /// spare bars, ‖ċ‖²) and the most of [`Self::tangent_scratch`]'s,
+    /// `(device, pinned)`: a held head (dm3's zero bar, two spare bars of y
+    /// and of (tu|vw), the moved vector, ‖ċ‖²) and the most of [`Self::tangent_scratch`]'s,
     /// [`Self::adjoint_scratch`]'s and the walks', which take the rest in
     /// turn; and the host end, the most of theirs.
     ///
@@ -131,14 +154,14 @@ impl Functional {
 }
 
 /// The tangent of [`sc_adjoint`]'s h̄, Λ and y along each direction
-/// (ḣ, Ḃ, 0) at the point `(h_mo, b_mo, vector)` (the module's "Forward
+/// (ḣ, Ḃ, ċ) at the point `(h_mo, b_mo, vector)` (the module's "Forward
 /// over reverse"), the class walk backwards and its second order passed in
 /// as `walks`.
 ///
 /// The point and the directions are as [`builders_tangent`] takes them:
 /// direction k's ḣ at `h_dot + k n_mo²`, Ḃ at `b_dot + k n_aux n_mo²` in
-/// `b_mo`'s layout, and ċ at `c_dot + k n_det`, which must be zero (the
-/// module's "The CI slot"); as many directions as ḣ holds. First
+/// `b_mo`'s layout, and ċ at `c_dot + k n_det`, raw (the module's "The
+/// CI slot"); as many directions as ḣ holds. First
 /// [`sc_adjoint`] runs with `walks.0`, its arrays in `value`'s head, its
 /// bars Ē kept in `bars` and its adjoints written to `adjoint`, `(h̄, Λ,
 /// y)`; then [`builders_tangent`] fills `value` and `tangents`; then per
@@ -226,8 +249,7 @@ impl Functional {
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
 /// host end under [`Functional::adjoint_tangent_scratch`]'s at one
 /// determinant and no walk, or `n_det` past the BLAS's 32-bit dispatch;
-/// then `InvalidConfig` for a direction whose ċ is not zero, before the
-/// adjoint runs; [`sc_adjoint`]'s, [`builders_tangent`]'s and the walks';
+/// [`sc_adjoint`]'s, [`builders_tangent`]'s and the walks';
 /// `rdm3_adjoint`'s, [`h2e_adjoint`]'s, and a permute's, a gemv's or a
 /// copy's failure.
 ///
@@ -344,22 +366,28 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let (h_t, lambda_t, y_t) = product;
 
     let (mut held, mut work) = split_at_mut(scratch, spares_len(&s, n_det));
-    let (mut zero_dm3, mut rest) = split_at_mut(&mut held, s.a.pow(6));
-    let (mut y_part, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut eri_part, mut norm) = split_at_mut(&mut rest, s.a.pow(4));
+    let (zero_dm3, mut rest) = split_at_mut(&mut held, s.a.pow(6));
+    let (y0, mut rest) = split_at_mut(&mut rest, n_det);
+    let (y1, mut rest) = split_at_mut(&mut rest, n_det);
+    let (moved, mut rest) = split_at_mut(&mut rest, n_det);
+    let (eri0, mut rest) = split_at_mut(&mut rest, s.a.pow(4));
+    let (eri1, mut norm) = split_at_mut(&mut rest, s.a.pow(4));
 
-    // The CI slot is #3992's: every ċ zero.
+    // Each ċ's polarization step, 1 / ‖ċ‖, none where ċ is zero.
+    #[allow(clippy::disallowed_methods, reason = "a step a direction")]
+    let mut steps = Vec::with_capacity(count);
     for k in 0..count {
         let cd = part(&c_dot, k * n_det, n_det);
         gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, &mut norm)?;
         let squared = read(gpu, host, &norm)?[0];
-        if squared != 0.0 {
-            return Err(Error::config(format!(
-                "nevpt2 adjoint tangent: direction {k}'s ċ is not zero (|ċ|² {squared:e}); the \
-                 CI slot is not built"
-            )));
-        }
+        steps.push((squared > 0.0).then(|| 1.0 / squared.sqrt()));
     }
+    let mut spares = Spares {
+        zero_dm3,
+        y: [y0, y1],
+        eri: [eri0, eri1],
+        moved,
+    };
 
     // The base point's adjoint, its bars Ē kept.
     let energies = sc_adjoint(
@@ -393,7 +421,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         arrays: part(bars, 0, f.arrays_len()),
         epsilon: Vec::new(),
     };
-    gpu.stream().zero(&mut zero_dm3)?;
+    gpu.stream().zero(&mut spares.zero_dm3)?;
 
     #[allow(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
@@ -409,7 +437,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             &mut hvp,
             bar_dot,
             (&mut h_k, &mut lambda_k, &mut y_k),
-            (&mut zero_dm3, &mut y_part, &mut eri_part),
+            (&mut spares, steps[k], part(&c_dot, k * n_det, n_det)),
             host,
             &mut work,
         )?;
@@ -486,11 +514,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
     ),
-    (zero_dm3, y_part, eri_part): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
+    (spares, step, cd): (&mut Spares<'_>, Option<f64>, Part<'_, f64>),
     host: &mut Option<H>,
     work: &mut PartMut<'_, f64>,
 ) -> Result<R> {
@@ -687,19 +711,52 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             eri_b,
             &mut tile_of(work, vector.len(), len),
         )?;
+        let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac)));
+        let Spares {
+            zero_dm3,
+            y: [y0, y1],
+            eri: [eri0, eri1],
+            moved,
+        } = spares;
         rdm3_adjoint(
             gpu,
             strings,
             vector,
             &dot.get(F::Eri),
             &*zero_dm3,
-            Some((fixed.get(F::F3ca), fixed.get(F::F3ac))),
-            y_part,
-            eri_part,
+            fixed_f3(),
+            y0,
+            eri0,
             &mut tile_of(work, vector.len(), len),
         )?;
-        let along = Block::whole(&[y_part.len()]);
-        permute(gpu, 1.0, (&*y_part, &along), 1.0, (y_k, &along))?;
+        let along = Block::whole(&[vector.len()]);
+        permute(gpu, 1.0, (&*y0, &along), 1.0, (y_k, &along))?;
+        // The CI slot (the module's "The CI slot"): y's and (tu|vw)'s bars
+        // at c ± s u, Ē's dm3 and f3 bars, by polarization.
+        if let Some(step) = step {
+            for (sign, y, eri) in [(1.0, &mut *y0, &mut *eri0), (-1.0, &mut *y1, &mut *eri1)] {
+                gpu.stream()
+                    .copy_device(moved, &part(vector, 0, vector.len()))?;
+                permute(gpu, sign * step, (&cd, &along), 1.0, (&mut *moved, &along))?;
+                rdm3_adjoint(
+                    gpu,
+                    strings,
+                    &*moved,
+                    &x.get(F::Eri),
+                    &fixed.get(F::Dm3),
+                    fixed_f3(),
+                    y,
+                    eri,
+                    &mut tile_of(work, vector.len(), len),
+                )?;
+            }
+            let half = 0.5 / step;
+            let a4 = Block::whole(&[s.a.pow(4)]);
+            for (scale, y, eri) in [(half, &*y0, &*eri0), (-half, &*y1, &*eri1)] {
+                permute(gpu, scale, (y, &along), 1.0, (&mut *y_k, &along))?;
+                permute(gpu, scale, (eri, &a4), 1.0, (&mut *eri_b, &a4))?;
+            }
+        }
         let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
         permute(
             gpu,
