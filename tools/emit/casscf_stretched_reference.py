@@ -26,6 +26,11 @@ beside them: three parts, each its own manifest.
   the central difference in the field (+-LXF_FIELD) of the SA Hessian
   along z at h + F r_c. Added to the manifest without touching its other
   entries (the `hessian` part runs it too).
+- `every`: the two cases with an equal pair in the parametrization with
+  every pair's Theta a parameter (#3461): a seeded random z and columns U,
+  U^T (z . d2 g_SA) U and I^x z over every coordinate, by `third`'s and
+  `lxl_z`'s constructions, added to the manifest without touching its
+  other entries (the `hessian` part runs it too).
 - `directional`: casscf_hessian_directional.json, H2CO CAS(4,3), from other
   code: a Richardson central difference of PySCF's analytic DF gradients.
 
@@ -116,7 +121,7 @@ Arrays are '<f8' Fortran-order .npy files beside the manifest.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_stretched_reference.py \\
-        [--part gradient|hessian|lxl_z_fd|lxf_z|directional]
+        [--part gradient|hessian|lxl_z_fd|lxf_z|every|directional]
 
 Re-run it to regenerate (every part when no --part is given); the files are
 never hand-edited. A rerun agrees to threaded rounding, not byte for byte.
@@ -207,6 +212,11 @@ INTEGRAL_STEP = 1e-4
 LXL_Z_COORDINATE = 4
 # I^F z's check: the field's central difference step (a.u.).
 LXF_FIELD = 1e-4
+# The `every` part (#3461): the cases with an equal pair, the seed of their
+# random z and columns U, and how many columns.
+EVERY_CASES = ("h2o_631g_sa3", "h2o_631g_sa3_mixed")
+EVERY_SEED = 3461
+EVERY_COLUMNS = 3
 
 # Tolerances, each a little above what the run measures (the manifest's
 # `checks` has the measured values).
@@ -489,16 +499,19 @@ class Model:
     """One case's spaces and parameters: ncore, the active space, the CI
     strings, the roots and their weights, and the parameter layout."""
 
-    def __init__(self, case: dict, nmo: int, nelectron: int):
+    def __init__(self, case: dict, nmo: int, nelectron: int, every: bool = False):
         self.weights = numpy.array(case["weights"])
         self.nroots = len(self.weights)
         w = self.weights
         pairs = [(r, s) for r in range(self.nroots) for s in range(r + 1, self.nroots)]
         # Per pair: Theta is a parameter where the weights differ, and a
         # pair whose weights agree is eliminated (docs/casscf_hessian.md,
-        # "Root rotations").
+        # "Root rotations"); with `every`, every pair's is a parameter
+        # (`docs/nevpt2_hessian.md`, "The Z terms"), the equal pairs' too.
         self.thetas = [
-            (r, s) for r, s in pairs if abs(w[r] - w[s]) > ROTATING * max(w[r], w[s])
+            (r, s)
+            for r, s in pairs
+            if every or abs(w[r] - w[s]) > ROTATING * max(w[r], w[s])
         ]
         self.eliminated = [p for p in pairs if p not in self.thetas]
         self.equal = not self.thetas
@@ -1276,6 +1289,100 @@ def lxl_z_difference(out: pathlib.Path, norms: numpy.ndarray) -> None:
                 "lxl_z_vs_fd": miss,
             }
         print(f"  {name}: I^x z's difference in {time.time() - t0:.0f} s")
+    manifest.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {manifest}", flush=True)
+
+
+def every_pair(out: pathlib.Path, norms: numpy.ndarray) -> None:
+    """The two cases with an equal pair, three equal weights and (0.4, 0.4,
+    0.2), in the parametrization with every pair's Theta a parameter (the
+    equal pairs' too, (r, s) order): at the committed point (`c`, `ci`), a
+    seeded random unit z (`every_z_{orb,ci,theta}`) and EVERY_COLUMNS
+    random unit columns U (`every_u_*`, a column on the last axis), every
+    slot drawn, and
+    - `third_every`, U^T (z . d2 g_SA / dlambda dlambda) U, the mixed
+      fourth-order difference (THIRD_STEP) of the exact gradient of E_SA,
+      `third`'s construction and step, refused past TOL_THIRD against half
+      the step or its own transpose;
+    - `lxl_every_*`, I^x z over every coordinate (a coordinate on the last
+      axis), the SA Hessian along z at the integrals I^x, `lxl_z`'s
+      construction: the fourth-order difference (LAMBDA_STEP) of the exact
+      gradient along z, its every-pair rows the new ones, refused past
+      TOL_THIRD against half the step.
+    The inputs are the committed point and host-seeded draws, no device's.
+    Added to the case's arrays with its `every` record, the manifest's other
+    entries as they were."""
+    manifest = out / f"{HESSIAN_STEM}.json"
+    doc = json.loads(manifest.read_text())
+    x0 = numpy.array([coord for _, coord in WATER_STRETCHED])
+    for record in doc["cases"]:
+        if record["name"] not in EVERY_CASES:
+            continue
+        t0 = time.time()
+        name = record["name"]
+        case = next(c for c in HESSIAN_CASES if c["name"] == name)
+        geom = Geometry(case, x0, 1)
+        model = Model(case, geom.nao, geom.mol.nelectron, every=True)
+        w_sa = numpy.diag(model.weights)
+        c = numpy.load(out / record["arrays"]["c"]) * norms[:, None]
+        v = fixture_basis(model, numpy.load(out / record["arrays"]["ci"]))
+        ref = Point(model, geom, c, v)
+        ref.derivatives()
+        # E_SA's gradient along an equal pair's Theta vanishes at the point.
+        g0 = ref.gradient(w_sa)
+        equal = [
+            model.ntheta + j
+            for j, (r, s) in enumerate(model.thetas)
+            if abs(model.weights[r] - model.weights[s]) <= ROTATING
+        ]
+        assert equal, (name, "an equal pair")
+        flat = float(numpy.abs(g0[equal]).max())
+        assert flat < 1e-10, (name, "E_SA along an equal pair", flat)
+        rng = numpy.random.default_rng(EVERY_SEED)
+        # Unit norms: the differences' error is a share of the action's size.
+        z = rng.standard_normal(model.npar)
+        z /= numpy.linalg.norm(z)
+        u = rng.standard_normal((model.npar, EVERY_COLUMNS))
+        u /= numpy.linalg.norm(u, axis=0)
+        third = third_action(ref, w_sa, z, u, THIRD_STEP)
+        half = third_action(ref, w_sa, z, u, THIRD_STEP / 2)
+        third_estimate = max(worst(third, half), worst(third, third.T))
+        assert third_estimate < TOL_THIRD, (name, "third_every", third_estimate)
+        lxl = [ref.hvp(w_sa, z, ints=ref.ix[x]) for x in range(geom.n)]
+        lxl_half = [
+            ref.hvp(w_sa, z, ints=ref.ix[x], step=LAMBDA_STEP / 2)
+            for x in range(geom.n)
+        ]
+        lxl_estimate = worst(lxl, lxl_half)
+        assert lxl_estimate < TOL_THIRD, (name, "lxl_every", lxl_estimate)
+        theta_rows = numpy.array(lxl)[:, model.ntheta :]
+        print(
+            f"{name}: every pair: E_SA along an equal pair {flat:.1e}; "
+            f"third_every max {numpy.abs(third).max():.3e} (estimate "
+            f"{third_estimate:.1e}); lxl_every's Theta rows max "
+            f"{numpy.abs(theta_rows).max():.3e} (estimate {lxl_estimate:.1e})"
+        )
+        arrays = {"third_every": third}
+        for k, val in vector_out(model, ref, z).items():
+            arrays[f"every_z_{k}"] = val
+        for k, val in stack(
+            [vector_out(model, ref, u[:, j]) for j in range(EVERY_COLUMNS)]
+        ).items():
+            arrays[f"every_u_{k}"] = val
+        for k, val in stack([covector_out(model, ref, g) for g in lxl]).items():
+            arrays[f"lxl_every_{k}"] = val
+        for key, val in arrays.items():
+            record["arrays"][key] = save(out, f"{HESSIAN_STEM}_{name}_{key}", val)
+        record["every"] = {
+            "seed": EVERY_SEED,
+            "pairs": [list(p) for p in model.thetas],
+            "third_step": THIRD_STEP,
+            "lambda_step": LAMBDA_STEP,
+            "equal_pair_gradient": flat,
+            "third_estimate": third_estimate,
+            "lxl_estimate": lxl_estimate,
+        }
+        print(f"  {name}: every pair in {time.time() - t0:.0f} s")
     manifest.write_text(json.dumps(doc, indent=1) + "\n")
     print(f"wrote {manifest}", flush=True)
 
@@ -2190,7 +2297,7 @@ def write_directional(out: pathlib.Path, cases: list, step: float) -> None:
     print(f"wrote {manifest}", flush=True)
 
 
-PARTS = ("gradient", "hessian", "lxl_z_fd", "lxf_z", "directional")
+PARTS = ("gradient", "hessian", "lxl_z_fd", "lxf_z", "every", "directional")
 
 
 def main() -> None:
@@ -2225,6 +2332,8 @@ def main() -> None:
         lxl_z_difference(args.out, norms)
     if "hessian" in parts or "lxf_z" in parts:
         lxf_z(args.out, norms)
+    if "hessian" in parts or "every" in parts:
+        every_pair(args.out, norms)
     if "directional" in parts:
         write_directional(args.out, chosen(DIRECTIONAL_CASES), args.step)
     print(f"done in {time.time() - t0:.0f} s", flush=True)

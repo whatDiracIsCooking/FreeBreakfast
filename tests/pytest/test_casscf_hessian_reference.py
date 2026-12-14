@@ -68,6 +68,13 @@ SUM_RULE = 1e-7
 ERROR_BAR = 1e-7
 # The coordinate I^x z's difference is along (the generator's).
 LXL_Z_COORDINATE = 4
+# The cases with an equal pair, which carry every pair's Theta as a
+# parameter (#3461), their seed and columns, and the generator's refusal of
+# a difference against half its step (TOL_THIRD).
+EVERY_CASES = ("h2o_631g_sa3", "h2o_631g_sa3_mixed")
+EVERY_SEED = 3461
+EVERY_COLUMNS = 3
+THIRD_ESTIMATE = 1e-8
 # A regeneration's bars (#3907). Every n x n array but `relaxed_fd`, to
 # 1e-8 of its root's `hessian`'s largest element, in which it is a term: its
 # rounding is absolute, not a share of its own size (`third`'s largest is
@@ -120,6 +127,11 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
     theta = bool(case["rotating_pairs"])
     mixed = HESSIAN_CASES[case["name"]][1]
     top = {"c": (case["nao"], nmo), "ci": (ndet, nroots)}
+    if case["name"] in EVERY_CASES:
+        top["third_every"] = (EVERY_COLUMNS, EVERY_COLUMNS)
+        top |= vector_shapes("every_z_", nmo, ndet, nroots, True)
+        top |= vector_shapes("every_u_", nmo, ndet, nroots, True, (EVERY_COLUMNS,))
+        top |= vector_shapes("lxl_every_", nmo, ndet, nroots, True, (n,))
     if mixed:
         return top, [{"hessian": (n, n), "relaxed_fd": (n, n)}] * nroots
     top |= vector_shapes("rhs_", nmo, ndet, nroots, theta, (n,))
@@ -181,6 +193,18 @@ def test_each_hessian_case_has_its_arrays_and_checks(case):
     assert case["descent"]["least_eigenvalue"] > 1e-3
     top, roots = expected(case)
     check_arrays(f"casscf_hessian_{case['name']}_", case["arrays"], top)
+    if "third_every" in top:
+        # Every pair's Theta a parameter (#3461): E_SA flat along an equal
+        # pair, each difference within its refusal against half its step.
+        every = case["every"]
+        assert every["seed"] == EVERY_SEED
+        assert every["pairs"] == pairs
+        assert (every["third_step"], every["lambda_step"]) == (1e-2, 1e-3)
+        assert every["equal_pair_gradient"] < 1e-10
+        assert 0.0 < every["third_estimate"] < THIRD_ESTIMATE
+        assert 0.0 < every["lxl_estimate"] < THIRD_ESTIMATE
+    else:
+        assert "every" not in case
     assert len(case["roots"]) == nroots
     for r, (root, want) in enumerate(zip(case["roots"], roots, strict=True)):
         check_arrays(f"casscf_hessian_{case['name']}_root{r}_", root["arrays"], want)
