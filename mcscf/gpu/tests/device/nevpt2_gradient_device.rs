@@ -23,6 +23,9 @@
 //!   rule, re-measured unreduced.
 //! - **The gate's six blocks under 1e-8**: the Z-vector's 1e-10 through
 //!   ‖∂g‖.
+//! - **Formaldehyde's SC walk drops exactly its C₂ᵥ-empty perturbers**
+//!   (`docs/nevpt2_gradient.md`, "Perturbers empty by symmetry"): a count
+//!   by irreps, so exact.
 
 #![allow(
     clippy::disallowed_macros,
@@ -33,6 +36,7 @@
 use crate::common::water::TOLERANCE;
 use crate::nevpt2_reference;
 
+use nevpt2_reference::gradient::Gradient;
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient, json};
 
 /// A gradient component's bar against the Richardson references,
@@ -49,6 +53,15 @@ const GATE: f64 = 1e-8;
 /// over any eigenvalue above 1e-8 is under 1e-10, and the energy's ulps
 /// at E −114 are 1.4e-14.
 const POINT_BAR: f64 = 1e-10;
+/// `h2co_ccpvdz`'s SC perturbers empty by C₂ᵥ symmetry, `Class::ALL`'s
+/// order: its active orbitals span a₁, b₁ and b₂ but not a₂, so a Sijr
+/// tuple (r, j ≤ i) or a Srsi tuple (r ≤ s, i) whose three inactive
+/// orbitals' irreps multiply to a₂ has no active orbital to pair with.
+/// Over its correlated core (four a₁, one b₂) and virtuals (twelve a₁,
+/// three a₂, five b₁, seven b₂), 33 + 20 Sijr tuples and 284 + 81 Srsi
+/// ones; every other class reaches every irrep. PySCF's `_norm_to_energy`
+/// drops the same at this point.
+const C2V_GUARDED: [usize; 8] = [0, 0, 0, 53, 365, 0, 0, 0];
 
 /// The CASSCF of a `nevpt2_gradient/` case, its one root from `scf.json`'s
 /// row of the case's name over the case's active orbitals, with no
@@ -78,8 +91,8 @@ fn ask(case: &serde_json::Value) -> Ask {
 /// [`GRADIENT_BAR`], its sum over atoms at [`TRANSLATION_BAR`], the
 /// Z-vector's residual at [`TOLERANCE`] and the gate at [`GATE`]. With a
 /// frozen core, z^c's frozen–correlated block is not zero: the pairs past
-/// the frozen orbitals are divided too.
-fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
+/// the frozen orbitals are divided too. It returns the gradient.
+fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) -> Gradient {
     let doc = json(&format!("nevpt2_gradient/{file}"));
     let case = (doc["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
@@ -162,6 +175,7 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) {
             "{name} {contraction}: z^c skips the frozen pairs"
         );
     }
+    got
 }
 
 /// Skewed water's SC and PC gradients.
@@ -173,12 +187,23 @@ fn water_sc_and_pc_gradients_are_the_richardson_values() {
     }
 }
 
-/// Formaldehyde's SC and PC gradients, CAS(6,6) at its C₂ᵥ geometry.
+/// Formaldehyde's SC and PC gradients, CAS(6,6) at its C₂ᵥ geometry,
+/// and SC's perturbers that are empty by symmetry, which the energy's
+/// guard drops (`docs/nevpt2_gradient.md`, "Perturbers empty by
+/// symmetry"): exactly [`C2V_GUARDED`], a class at a time, in the same
+/// walk whose gradient holds to the Richardson values.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
     for contraction in ["sc", "pc"] {
-        reaches_the_richardson_values("nevpt2_gradient.json", "h2co_ccpvdz", contraction);
+        let got = reaches_the_richardson_values("nevpt2_gradient.json", "h2co_ccpvdz", contraction);
+        if contraction == "sc" {
+            println!("h2co_ccpvdz sc: the guard dropped {:?}", got.guarded);
+            assert_eq!(
+                got.guarded, C2V_GUARDED,
+                "h2co_ccpvdz sc: the perturbers the guard dropped, by class"
+            );
+        }
     }
 }
 

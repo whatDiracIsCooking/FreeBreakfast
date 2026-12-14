@@ -123,6 +123,10 @@ pub struct Gradient {
     /// Of a QD state, H_eff's eigenvalues ascending, hartree; empty
     /// otherwise.
     pub eigenvalues: Vec<f64>,
+    /// Of a state-specific SC walk, each class's perturbers the energy's
+    /// guard dropped (|N| ≤ 1e-14, its amplitude 0), `Class::ALL`'s
+    /// order; zeros under PC and for a QD state.
+    pub guarded: [usize; 8],
 }
 
 /// `ask`'s nuclear gradient on gpu0: its one variant's, over a one-root
@@ -1209,6 +1213,8 @@ fn lagrangian(
             asymmetry: got.asymmetry,
             roots: Vec::new(),
             eigenvalues: Vec::new(),
+            guarded: (got.energies.classes.each_ref())
+                .map(|c| c.amplitudes.iter().filter(|&&a| a == 0.0).count()),
         },
     })
 }
@@ -1636,6 +1642,7 @@ fn qd_multipliers(
             asymmetry: got.asymmetry,
             roots: Vec::new(),
             eigenvalues: Vec::new(),
+            guarded: [0; 8],
         },
     })
 }

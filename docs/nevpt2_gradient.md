@@ -563,6 +563,48 @@ doublets are of different Cs irreps, so a QD over them alone would not
 couple) and two doublet states' coupling, are differences of this tree's
 own energy, the only check the open-shell path has (#3335, #3337).
 
+## Perturbers empty by symmetry
+
+At a symmetric geometry an SC perturber can be empty by symmetry: its
+slab row meets no active orbital of the irrep it needs, so P_t V|Ψ⟩ = 0.
+**The gradient takes the energy's guard as it is, PySCF's absolute
+|N| ≤ 1e-14, and no other** (#3430): no guard relative to a class's
+largest norm, which would drop perturbers PySCF keeps and move the energy
+off its references, and which would drop real ones: the C++ measured
+kept perturbers of norm 3e-11 that move the gradient by 5e-9 (its
+Hessian README's SC conditioning refusal, at `cpp-final`).
+
+**Why the gradient is the derivative there.** A perturber's norm is a
+squared norm, N_t = ‖v_t‖², v_t = P_t V|Ψ⟩, and its Dyall element H_t =
+⟨v_t|H_D|v_t⟩ a quadratic form in the same vector. Along any direction in
+which the RDMs are one CI vector's and the integrals one set of
+orbitals', which is every nuclear direction, symmetric or not, Ṅ_t =
+2⟨v_t, v̇_t⟩ and Ḣ_t = 2⟨v_t|H_D|v̇_t⟩, both zero where v_t = 0. So an
+empty perturber's share of dE/dR is zero, its energy at least second
+order in a direction that breaks the symmetry
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "SC", takes that order). The
+walk computes such a norm as rounding of zero, under the guard, and the
+reverse gives a dropped perturber no bar, so the analytic gradient's share
+is zero too. A null row whose rounded norm landed past 1e-14 would be kept
+at c_t = −1 / (Δ_t + H_t / N_t) of two rounded numbers, and its bars
+reach the gradient only through Ṅ_t and Ḣ_t, themselves rounding of zero:
+its share is rounding times c_t, not a term of the derivative.
+
+**Where it fails, and why that is no gradient's.** #3318's adjoint tests
+moved every field of `EnergyInputs` along a random direction: the RDMs
+then leave every CI vector's, N_t is no longer a squared norm, and an
+empty perturber's N_t and H_t take first-order parts a and b, so the
+difference sees −a² / (Δ a + b) where the bars see nothing. Those tests
+mix the inactive orbitals instead (`nevpt2_sc_adjoint_device.rs`); no
+nuclear direction is of that kind.
+
+**The check**: formaldehyde at its C₂ᵥ geometry (`nevpt2_gradient.json`'s
+`h2co_ccpvdz`), whose active orbitals span a₁, b₁ and b₂ but not a₂, so
+53 Sijr tuples and 365 Srsi tuples, whose inactive orbitals' irreps
+multiply to a₂, are empty. The SC walk the gradient runs drops exactly
+those, as PySCF's `_norm_to_energy` does at the point, and its gradient
+holds to the carried Richardson values at 1e-6 hartree/bohr ("The bars").
+
 ## Steps
 
 What these steps share with every method's derivatives, the property
