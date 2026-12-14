@@ -17,10 +17,11 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{HessianShellOutput, HessianShellStep, HessianStep, Run};
+use fb_steps::{Hessian, HessianShellOutput, HessianShellStep, Run, Scf};
 
 use common::{max_abs, max_abs_difference};
 
@@ -83,7 +84,12 @@ fn waters_loaded_store_gives_the_same_hessian() {
         assert!(bitwise(&read.data, &want), "{file} holds the store's bytes");
         assert!(bitwise(&got, &want), "the loaded {file}");
     }
-    let h = |run: &Run| run.plan.output(HessianStep).total().to_vec();
+    let h = |run: &Run| {
+        run.plan
+            .output(Hessian::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let largest = max_abs(&h(&ran));
     let off = max_abs_difference(&h(&loaded), &h(&ran));
     println!(

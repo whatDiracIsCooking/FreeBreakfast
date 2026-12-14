@@ -82,7 +82,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
         ],
     ),
     (
-        "mp2_hessian",
+        "hessian",
         &[
             ("metric terms", Count::Times(1), &[]),
             ("sum and symmetrize", Count::Times(1), &[]),

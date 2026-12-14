@@ -8,13 +8,13 @@ df_hessian                        -            -     1.90 KiB
 eri                        2.96 MiB     1.37 MiB          0 B
 gradient                          -            -         72 B
 guess                      4.50 KiB            -            -
+hessian                           -            -     7.38 KiB
 hessian_response                  -            -   245.81 KiB
 hessian_shell                     -            -   382.48 KiB
 metric                   105.12 KiB            -            -
 mo_store                          -            -   305.86 KiB
 mp2                               -            -        256 B
 mp2_density                       -            -    75.02 KiB
-mp2_hessian                       -            -     7.45 KiB
 mp2_hessian_amplitudes            -            -     1.83 MiB
 mp2_hessian_response              -            -   637.45 KiB
 mp2_lagrangian                    -            -    87.44 KiB
@@ -40,11 +40,11 @@ scratch device 0: packed 3.54 MiB, plain sum 7.39 MiB, lower bound 3.54 MiB (mp2
   df_gradient            363.25 KiB at offset 0 B
   df_hessian             593.75 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
+  hessian                  3.00 KiB at offset 0 B
   hessian_response       904.50 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   mp2                    114.50 KiB at offset 0 B
   mp2_density            186.50 KiB at offset 0 B
-  mp2_hessian              3.00 KiB at offset 0 B
   mp2_hessian_amplitudes     3.54 MiB at offset 0 B
   mp2_hessian_response     1.12 MiB at offset 0 B
   mp2_lagrangian          18.75 KiB at offset 0 B
@@ -59,11 +59,11 @@ scratch pinned 0: packed 1.87 MiB, plain sum 3.91 MiB, lower bound 1.87 MiB (den
   df_hessian             357.50 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
+  hessian                  2.25 KiB at offset 0 B
   hessian_response       576.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   mp2                     69.50 KiB at offset 0 B
   mp2_density            141.25 KiB at offset 0 B
-  mp2_hessian              2.25 KiB at offset 0 B
   mp2_hessian_amplitudes     1.86 MiB at offset 0 B
   mp2_hessian_response   651.75 KiB at offset 0 B
   mp2_lagrangian          14.25 KiB at offset 0 B
@@ -73,4 +73,4 @@ scratch pinned 0: packed 1.87 MiB, plain sum 3.91 MiB, lower bound 1.87 MiB (den
   scf                      9.75 KiB at offset 0 B
 remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
-locks declared: df_gradient: Gpu(0), df_gradient: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), mp2: Gpu(0), mp2_density: Gpu(0), mp2_hessian: Gpu(0), mp2_hessian_amplitudes: Gpu(0), mp2_hessian_amplitudes: Manager(Eri), mp2_hessian_response: Gpu(0), mp2_hessian_response: Manager(Eri), mp2_lagrangian: Gpu(0), mp2_lagrangian: Manager(Eri), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), mp2_response: Gpu(0), mp2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+locks declared: df_gradient: Gpu(0), df_gradient: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), mp2: Gpu(0), mp2_density: Gpu(0), mp2_hessian_amplitudes: Gpu(0), mp2_hessian_amplitudes: Manager(Eri), mp2_hessian_response: Gpu(0), mp2_hessian_response: Manager(Eri), mp2_lagrangian: Gpu(0), mp2_lagrangian: Manager(Eri), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), mp2_response: Gpu(0), mp2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

@@ -20,7 +20,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::df::DfGradientOutput;
 use crate::steps::gradient::sum::Gradient;
-use crate::steps::hessian::sum::HessianStep;
+use crate::steps::hessian::sum::Hessian;
 
 /// The CASSCF's part of `df_gradient`'s one `Output`, `DfGradient<Casscf>`'s
 /// (`docs/casscf_gradient.md`, "The gradient"): at the functional of the
@@ -165,7 +165,7 @@ impl CasscfResponseOutput {
 /// root`, else `[hessian] root`, 0 by default.
 pub(in crate::steps::casscf) fn root(config: &Config) -> usize {
     (config.options::<Gradient<Scf>>().root)
-        .or(config.options::<HessianStep>().root)
+        .or(config.options::<Hessian<crate::Scf>>().root)
         .unwrap_or(0)
 }
 

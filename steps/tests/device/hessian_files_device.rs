@@ -37,7 +37,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, DfHessian, HessianStep, OneElectronHessian, OneElectronHessianOutput, Run, Scf, run,
+    Config, DfHessian, Hessian, OneElectronHessian, OneElectronHessianOutput, Run, Scf, run,
 };
 
 use common::{max_abs, max_abs_difference};
@@ -74,7 +74,12 @@ fn square_file_holds(run: &Run, file: &str, h: &[f64]) {
 /// The Hessian after the loaded step against the one that ran, at
 /// [`SAME_BAR`] of its largest element.
 fn same_hessian(name: &str, ran: &Run, loaded: &Run) {
-    let h = |run: &Run| run.plan.output(HessianStep).total().to_vec();
+    let h = |run: &Run| {
+        run.plan
+            .output(Hessian::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let largest = max_abs(&h(ran));
     let off = max_abs_difference(&h(loaded), &h(ran));
     println!(
@@ -203,7 +208,7 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
 fn waters_hessian_round_trips_through_its_files() {
     // hessian.json's report is recomputed by the loading run: its read
     // keys are compared below, not its bytes.
-    let (ran, loaded) = common::round_trip_reporting::<HessianStep>(
+    let (ran, loaded) = common::round_trip_reporting::<Hessian<Scf>>(
         &format!("{WATER}[hessian]\n"),
         Backing::Real,
         "hessian_files_device_hessian",
@@ -223,8 +228,8 @@ fn waters_hessian_round_trips_through_its_files() {
         );
     }
     let (a, b) = (
-        ran.plan.output(HessianStep),
-        loaded.plan.output(HessianStep),
+        ran.plan.output(Hessian::<Scf>(PhantomData)),
+        loaded.plan.output(Hessian::<Scf>(PhantomData)),
     );
     square_file_holds(&ran, "hessian.npy", a.total());
     assert!(bitwise(b.total(), a.total()), "the loaded Hessian");

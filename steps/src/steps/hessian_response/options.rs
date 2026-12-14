@@ -178,7 +178,7 @@ impl Table for HessianResponseTable {
 /// left as it is: unset is off there.
 pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
     let method = config.method().map(|m| m.name);
-    if !(config.written::<crate::HessianStep>()
+    if !(config.written::<crate::Hessian<crate::Scf>>()
         && matches!(method, Some(crate::ScfStep::NAME | crate::Mp2Step::NAME)))
     {
         return;

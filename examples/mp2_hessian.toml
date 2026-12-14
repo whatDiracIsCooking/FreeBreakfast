@@ -26,8 +26,10 @@ max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 [mp2]                  # the run's method
 frozen_core = true     # default true: the chemical core by element
 
-[hessian]              # requests MP2's Hessian: the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only; its terms alone, the files being [mp2_hessian]'s
+[hessian]              # requests MP2's Hessian: the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only
 terms = true           # default false: hessian.json holds the explicit, amplitudes' and response parts too
+load = false           # read hessian.npy and hessian.json from the input
+write = true           # write them, on by default
 
 [df_hessian]           # load: read the explicit pass's three-center and cross terms over MP2; write: them, off by default
 load = false
@@ -40,7 +42,3 @@ write = false
 [mp2_hessian_response] # load: read the response Hessian part's eight terms and the field's; write: them, off by default
 load = false
 write = false
-
-[mp2_hessian]          # load: read hessian.npy and hessian.json from the input; write: them, on by default
-load = false
-write = true

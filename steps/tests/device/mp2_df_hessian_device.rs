@@ -1,7 +1,7 @@
 //! The DF-MP2 Hessian's explicit part on a card (tier 4,
 //! `docs/mp2_hessian.md`, "The Hessian", "The bars"): its eight pieces,
 //! `one_electron_hessian`'s four and `df_hessian`'s three over MP2 and the
-//! metric's at `df_gradient`'s weights, summed as `mp2_hessian`'s sum
+//! metric's at `df_gradient`'s weights, summed as MP2's `hessian`
 //! sums them, through `[mp2]` with `[hessian]`'s own plan, against the dense
 //! script's (`data/mp2_hessian_dense.py`, `data/mp2_hessian_terms.json`:
 //! every equation of the page in NumPy over PySCF's integrals and the same

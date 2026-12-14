@@ -11,7 +11,7 @@ use fb_core_gpu::flow::Bus;
 use fb_integrals::df_eri::{EriDims, pair_columns};
 use fb_steps::Scf;
 use fb_steps::{
-    EriStep, Gradient, GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
+    EriStep, Gradient, GradientTable, Hessian, HessianResponseStep, HessianTable, ScfStep, run,
 };
 use serde_json::{Value, json};
 use std::marker::PhantomData;
@@ -139,7 +139,7 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     config.set_table(table, "").unwrap();
     *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     if hessian {
-        *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
+        *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable {
             terms: true,
             ..HessianTable::default()
         };
@@ -204,7 +204,7 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
             .fold(0.0, f64::max);
         u_all = response.u().to_vec();
         cphf_residuals = response.residuals().to_vec();
-        let out = run.plan.output(HessianStep);
+        let out = run.plan.output(Hessian::<Scf>(PhantomData));
         h = out.total().to_vec();
         assert!(h.iter().all(|h| h.is_finite()), "{h:?}");
         terms = out.terms().map(|(name, t)| (name, t.to_vec())).collect();

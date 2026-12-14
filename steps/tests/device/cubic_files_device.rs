@@ -40,14 +40,15 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
 use fb_steps::{
-    Config, CubicResponseStep, CubicStep, DfCubicStep, HessianStep, MainBus, OneElectronCubicStep,
-    Run, run,
+    Config, CubicResponseStep, CubicStep, DfCubicStep, Hessian, MainBus, OneElectronCubicStep, Run,
+    Scf, run,
 };
 use serde_json::Value;
 
@@ -256,7 +257,7 @@ fn waters_cubic_round_trips_through_its_files() {
         .windows(2)
         .map(|l| l[1] - l[0])
         .fold(f64::INFINITY, f64::min);
-    let h = max_abs(ran.plan.output(HessianStep).total());
+    let h = max_abs(ran.plan.output(Hessian::<Scf>(PhantomData)).total());
     let x_f = x as f64;
     let turn = x_f * SAME_BAR * h / (m_min * gap);
     let bar = 3.0 * turn * x_f.powf(1.5) * max_abs(a.total()) / m_min.powf(1.5);

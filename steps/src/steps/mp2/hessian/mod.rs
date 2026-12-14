@@ -2,8 +2,8 @@
 //! file, past the explicit part, which is `one_electron_hessian`'s,
 //! `df_hessian`'s and the sum's:
 //! `mp2_hessian_amplitudes`, the amplitudes' part ([`amplitudes`]);
-//! `mp2_hessian_response`, the response part ([`response`]); and
-//! `mp2_hessian`, their sum ([`sum`]).
+//! `mp2_hessian_response`, the response part ([`response`]); and MP2's
+//! hook of the sum, `Hessian<Mp2>` ([`sum`]).
 //!
 //! What the files share is here: whether the plan has them ([`planned`]),
 //! what its readers request of `hessian_response` ([`REQUEST`]), the
@@ -28,7 +28,7 @@ use crate::steps::mp2::{Mp2Step, orbitals};
 /// Whether `config` plans the DF-MP2 Hessian's steps: `[hessian]` under
 /// `[mp2]`, the run's method.
 pub(crate) fn planned(config: &Config) -> bool {
-    config.written::<Mp2Step>() && config.written::<crate::HessianStep>()
+    config.written::<Mp2Step>() && config.written::<crate::Hessian<crate::Scf>>()
 }
 
 /// What the amplitudes' and the response's steps request of

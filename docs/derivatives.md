@@ -41,7 +41,7 @@ own, and three a Hessian's.
 | Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `Gradient<Casscf>`, an impl of its own; NEVPT2's the same behind `nevpt2_response` |
 
 The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
-the SCF, the first two and `mp2_hessian` under MP2, and
+the SCF and MP2 (`Hessian<M>`, #3937), and
 `casscf_df_hessian`, `casscf_hessian_response` and `casscf_hessian` under
 the CASSCF ([`hessian.md`](hessian.md), "Steps";
 [`mp2_hessian.md`](mp2_hessian.md), "Steps";
@@ -58,8 +58,8 @@ and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
 MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
 SCF (#3935) and MP2 (#3954), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
 and `Gradient<M>` for the CASSCF, NEVPT2's gradient through them
-(#3936), `Nac<M>` for the CASSCF and NEVPT2 (#3938); the rest not built
-(#3937, #3939). The spelling is
+(#3936), `Nac<M>` for the CASSCF and NEVPT2 (#3938), `Hessian<M>` for
+the SCF and MP2 (#3937); the rest not built (#3939). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -150,7 +150,8 @@ key lives with its step"). Each folded table ends one of rule 1's listed
 exceptions ([`step.md`](step.md), "The four rules"). Built for
 `[df_gradient]` (#3931), for `[mp2_gradient]` and `[ccsd_gradient]`
 (#3934), for `[casscf_gradient]` and `[casscf_df_gradient]` (#3936),
-for `[nevpt2_nac]` (#3938), and for `[mp2_df_hessian]` (#3954).
+for `[nevpt2_nac]` (#3938), for `[mp2_df_hessian]` (#3954), and for
+`[mp2_hessian]` (#3937).
 
 ### The refusal
 
@@ -161,8 +162,9 @@ issue folds it; the methods listed are every method whose row or map
 entry there is. The gradient's open-shell refusal is `[gradient]`'s table
 check under a method of `Gradient<M>`, after that method's own check of
 the reference, whose refusal comes first; the Hessian's and the cubic's
-stay in their sums' table checks until `Hessian<M>` (#3937) and
-`Cubic<M>` (#3929).
+stay in their sums' table checks until `Cubic<M>` (#3929). The
+Hessian's is `[hessian]`'s table check under every method, after that
+method's own check of the reference, in the same shape (built, #3937).
 
 **A property the run's method does not implement is refused in one
 shape:** the table, the method, and the methods that implement it, at
@@ -292,8 +294,8 @@ so nothing first-order crosses the bus; and its group 0 term.
 
 State: stage 4 built (#3932, on #3927's move); `DfHessian<M>` and
 `OneElectronHessian<M>` built for the SCF (#3935) and MP2 (#3954, its
-hook reading `df_gradient`'s kept cross sides, #3953); `Hessian<M>` not
-built (#3937).
+hook reading `df_gradient`'s kept cross sides, #3953); `Hessian<M>`
+built for the SCF and MP2 (#3937).
 
 - **Stage 4 of `hessian_response` is the SCF's own gpu0 step**,
   `response_hessian` under `[scf.response_hessian]`, with scratch of its
@@ -325,9 +327,21 @@ built (#3937).
 - **`Hessian<M>` is one sum with a three-item hook**: the term list, the
   moment or dipole derivatives, and the record's extra fields with their
   budget (MP2's `z_residual`, `z_sweeps`, `d_rel`). Shared: the load
-  branch, the symmetrization, the sum rule, the stationary warning, the
-  harmonic analysis and the files, `hessian.npy` and `hessian.json`.
-  `[hessian] moment_derivatives` above 1 is refused under MP2.
+  branch, the metric's terms at the pass's W, the symmetrization, the
+  sum rule, the stationary warning, the harmonic analysis and the files,
+  `hessian.npy` and `hessian.json`. The hook is `HessianHook` (#3937):
+  the term list its names `TERMS`, whether they split the passes under
+  `[hessian] terms` (`SPLITS`, the SCF's), the method's steps it reads,
+  optional reads of the sum's fixed `Reads` it asks the plan for
+  (`READS`), and `terms`, the sum; the derivatives their pinned tenants
+  past the harmonic analysis's (`derivative_tenants`, the SCF's moment
+  integrals) and `derivatives`, with the polarizability; the record's
+  fields their heap (`heap`, MP2's D_rel) and `fields` (MP2's
+  `z_vector`). `[scf.response] moment_derivatives` above 1 is refused
+  under MP2, by that table's check; `[hessian] moment_derivatives` is
+  refused as a moved key, naming `[scf.response]`'s. The Hessian's ERI
+  limit sizes the cross terms' least batch at the method's
+  `SIDE_COLUMNS`, MP2's two under `[mp2]` with `[hessian]`.
 
 ### The cubic
 
@@ -373,7 +387,7 @@ A "none" is the refusal's ("The refusal", above).
 | `df_gradient`'s cross sides as a kept part the Hessian requests | #3953 (built) |
 | MP2's hook of `DfHessian<M>`, `OneElectronHessian<Mp2>`, `[mp2_df_hessian]` folded | #3954 (built) |
 | The CASSCF and NEVPT2 gradients | #3936 (built) |
-| `Hessian<M>` for the SCF and MP2 | #3937 |
+| `Hessian<M>` for the SCF and MP2 | #3937 (built) |
 | `Nac<M>` | #3938 (built) |
 | The CASSCF Hessian | #3939 |
 | Rule 1's exceptions gone, every row enforced, the timing check | #3940 |

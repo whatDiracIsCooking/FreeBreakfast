@@ -786,7 +786,11 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, and densities)
   with the IR intensities, whose one `3 n_atom` eigensolve is gpu0's.
   The host terms are `fb_integrals_host::df_hessian`'s (`sum`,
   `symmetrize`, `sum_rule`, `moment_derivative`), the analysis
-  `fb_recipes::harmonic`'s.
+  `fb_recipes::harmonic`'s. It is `Hessian<Scf>`
+  ([`derivatives.md`](derivatives.md), "The Hessian's steps"): the one
+  sum over the method's hook, `HessianHook`, the SCF's the five terms
+  and the moments' derivatives; `Hessian<Mp2>` is the same body over
+  MP2's hook ([`mp2_hessian.md`](mp2_hessian.md), "Steps").
 
 ### The one-electron store
 

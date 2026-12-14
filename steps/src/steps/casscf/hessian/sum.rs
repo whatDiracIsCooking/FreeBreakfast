@@ -40,7 +40,7 @@ use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::root;
-use crate::steps::hessian::sum::HessianStep;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian::{ORIGIN, harmonic_layout};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
@@ -101,7 +101,7 @@ impl Step<MainBus> for CasscfHessianStep {
     /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
     /// query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfHessianOutput> {
-        let terms = shared.options::<HessianStep>().terms;
+        let terms = shared.options::<Hessian<crate::Scf>>().terms;
         if shared.options::<Self>().load && terms {
             return Err(Error::config(format!(
                 "[{}] load = true: [hessian] terms = true splits parts no file a load reads \
