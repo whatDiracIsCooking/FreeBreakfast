@@ -129,6 +129,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
             len,
             d: budget.heap(0),
             d_rel: budget.heap(0),
+            barred: None,
             width: 0,
             densities: budget.heap(2 * n * n * passes),
             csf_matrix: budget.heap(if coupling { n * n } else { 0 }),

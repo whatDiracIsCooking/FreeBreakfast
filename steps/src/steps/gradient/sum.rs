@@ -223,7 +223,10 @@ where
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         on.request(
             DfGradient::<M>(PhantomData),
-            Terms(shared.options::<Self>().terms),
+            Terms {
+                terms: shared.options::<Self>().terms,
+                cross_sides: false,
+            },
         );
     }
 

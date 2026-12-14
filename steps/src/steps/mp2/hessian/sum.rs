@@ -17,7 +17,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian;
 use serde::Deserialize;
@@ -83,10 +83,9 @@ const FILE: &str = "hessian.npy";
 /// the explicit and amplitudes' parts zero, kept as each pair's mean; and
 /// runs the harmonic analysis on gpu0 as the DF-RHF `hessian` step
 /// does, with the IR intensities (`docs/hessian.md`, "Intensities"). The
-/// run warns
-/// when the gradient's largest component is above 1e-4 hartree/bohr, since
-/// the frequencies are then not those of a stationary point; they are
-/// written always.
+/// run warns when the gradient's largest component is above 1e-4
+/// hartree/bohr, since the frequencies are then not those of a stationary
+/// point; they are written always.
 ///
 /// [`Mp2HessianResponseOutput::field`]: crate::Mp2HessianResponseOutput::field
 #[derive(Clone, Copy)]
@@ -105,8 +104,7 @@ pub struct Mp2HessianOutput {
     intensities: HeapSlab<f64>,
     /// [`Mp2HessianOutput::polarizability`], `3 × 3`.
     polarizability: HeapSlab<f64>,
-    /// The relaxed density `D_rel = D + P_AO`, `n_ao²`, the explicit
-    /// term's.
+    /// The relaxed density `D_rel = D + P_AO`, `n_ao²`, the explicit term's.
     d_rel: HeapSlab<f64>,
     modes: usize,
     projected: f64,
@@ -205,6 +203,7 @@ impl Step<MainBus> for Mp2HessianStep {
         HessianResponseStep,
         Mp2ResponseStep,
         crate::Gradient<crate::Mp2>,
+        crate::DfGradient<crate::Mp2>,
         Mp2DfHessianStep,
         Mp2HessianAmplitudesStep,
         Mp2HessianResponseStep,
@@ -213,6 +212,12 @@ impl Step<MainBus> for Mp2HessianStep {
 
     fn slot(bus: &MainBus) -> &Slot<Mp2HessianOutput> {
         &bus.mp2_hessian
+    }
+
+    /// `df_gradient`'s cross sides (`docs/derivatives.md`, "Two slots").
+    fn demands(_: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let pass = crate::DfGradient::<crate::Mp2>(std::marker::PhantomData);
+        on.request(pass, crate::Terms::hessian(false));
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -327,12 +332,10 @@ fn analyse(
     out.residual = cphf.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
     let z = view.read(Mp2ResponseStep);
     (out.z_residual, out.z_sweeps) = (z.residual(), z.sweeps());
-    let dipole_scope = scope!("dipole derivative");
     dipole_derivative(out, view);
-    drop(dipole_scope);
     let lwork = held.gpu(GPU0).syevd_lwork(x)?;
     let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
-    let harmonic_scope = scope!(info, "harmonic analysis");
+    let _harmonic = scope!(info, "harmonic analysis");
     let vibrations = harmonic.analyse(
         held.gpu(GPU0),
         scratch,
@@ -343,7 +346,6 @@ fn analyse(
         None,
     )?;
     (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
-    drop(harmonic_scope);
     Ok(())
 }
 
@@ -369,18 +371,15 @@ fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep
     );
     out.asymmetry = df_hessian::symmetrize(&mut out.total, x);
     out.sum_rule = df_hessian::sum_rule(&out.total, x);
-    out.gradient_max_abs = view
-        .read(crate::Gradient::<crate::Mp2>(std::marker::PhantomData))
-        .total()
-        .iter()
-        .fold(0.0_f64, |m, g| m.max(g.abs()));
+    let gradient = view.read(crate::Gradient::<crate::Mp2>(std::marker::PhantomData));
+    out.gradient_max_abs = gradient.total().iter().fold(0.0_f64, |m, g| m.max(g.abs()));
 }
 
 /// The dipole derivative and the polarizability into `out` (the step's
 /// doc): [`df_hessian::relaxed_dipole`] at the SCF's D and the response's
 /// P_AO with `mp2_hessian_response`'s field part.
 fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
-    let shared = view.shared();
+    let (shared, _scope) = (view.shared(), scope!("dipole derivative"));
     let (scf, relaxed) = (view.read(ScfStep), view.read(Mp2ResponseStep));
     df_hessian::relaxed_dipole(
         (&shared.basis, &shared.molecule),

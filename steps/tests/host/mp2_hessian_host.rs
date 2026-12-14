@@ -19,6 +19,10 @@
 //!   to set it to, and planned once (`fb_steps::run`); set to that value,
 //!   accepted within the cap or refused naming the key again; set to the
 //!   default's value, kept and refused as any plan, `Allocation`.
+//! - `df_gradient`'s cross sides are a kept part the Hessian's sum
+//!   requests (`docs/derivatives.md`, "Two slots"): under the SCF and MP2
+//!   a plan with `[hessian]` folds a `cross_sides` request onto it, and one
+//!   with `[gradient]` alone does not.
 //! - `"mp2_gradient"` no longer reads the DF-MP2 Hessian's tables, which
 //!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
 //!   refused at parsing.
@@ -33,7 +37,10 @@ use crate::common;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::{Config, DEFAULT_MEM_PER_GPU, HessianResponseStep, MainBus, plan, run};
+use fb_steps::{
+    Config, DEFAULT_MEM_PER_GPU, DfGradient, HessianResponseStep, MainBus, Mp2, Scf, Terms, plan,
+    run,
+};
 
 /// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
@@ -120,6 +127,36 @@ fn waters_chain_is_planned_and_budgeted() {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
     the_density_phase_gives_the_energy(&plan);
+}
+
+/// `df_gradient`'s cross sides requested by the Hessian's sum alone: water
+/// under the SCF and MP2, with `[hessian]` and with `[gradient]` alone,
+/// planned dry, and `df_gradient`'s fold, the terms apart nowhere.
+#[test]
+fn a_hessian_requests_df_gradients_cross_sides() {
+    for (method, property, kept) in [
+        ("[scf]\n", "[hessian]\n", true),
+        ("[scf]\n", "[gradient]\n", false),
+        ("[mp2]\n", "[hessian]\n", true),
+        ("[mp2]\n", "[gradient]\n", false),
+    ] {
+        let tables = format!("{method}{property}");
+        let text = format!(
+            "{tables}[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
+        );
+        let plan = dry(config(&text).unwrap()).unwrap_or_else(|e| panic!("{tables}: {e}"));
+        let folded = if method == "[scf]\n" {
+            plan.request(DfGradient::<Scf>(std::marker::PhantomData))
+        } else {
+            plan.request(DfGradient::<Mp2>(std::marker::PhantomData))
+        };
+        let want = Terms {
+            terms: false,
+            cross_sides: kept,
+        };
+        assert_eq!(folded, want, "{tables}");
+    }
 }
 
 /// `mp2` in `plan` reading `mp2_density`, whose walk gives the energy

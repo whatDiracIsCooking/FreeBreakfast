@@ -11,10 +11,10 @@
 //! each term `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, in
 //! hartree/bohr².
 //!
-//! `[mp2]` with `[hessian]` plans it ([`planned`]); with
-//! it `df_gradient` keeps what the step reads, and the step demands
-//! its cross terms' least of the `eri` step, which makes the ERI buffer at
-//! it.
+//! `[mp2]` with `[hessian]` plans it ([`planned`]); with it the
+//! Hessian's sum requests `df_gradient`'s cross sides, which the step
+//! reads, and the step demands its cross terms' least of the `eri` step,
+//! which makes the ERI buffer at it.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
 //! `mp2_explicit_hessian.npy`, the terms in [`Mp2DfHessianOutput::terms`]'
@@ -200,8 +200,8 @@ impl Step<MainBus> for Mp2DfHessianStep {
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
         if !planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs under [mp2] with [hessian], which keeps \
-                 df_gradient's sides for it",
+                "the {} step runs under [mp2] with [hessian], whose sum requests \
+                 df_gradient's cross sides",
                 Self::NAME
             )));
         }
@@ -262,10 +262,17 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let pass = view.read(DfGradient::<Mp2>(PhantomData));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let sides = pass.hessian_sides().ok_or_else(|| {
-            Error::config("df_gradient kept no sides: the plan has no mp2_df_hessian")
-        })?;
         let c_device = scf.c_device();
+        let sides = pass
+            .cross_sides(
+                part(c_device, 0, n2),
+                part(c_device, 0, n * o),
+                part(scf.d_device(), 0, n2),
+            )
+            .ok_or_else(|| {
+                Error::config("df_gradient kept no cross sides: the plan has no Hessian's sum")
+            })?
+            .map(|side| side.slab);
         let t = tenants(dims, GPU0)
             .gpu0
             .ok_or_else(|| Error::config("mp2_df_hessian's densities are gpu0's"))?;
