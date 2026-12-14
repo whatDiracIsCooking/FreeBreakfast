@@ -14,9 +14,11 @@
 //! cards by its solver's 1e-12 residual alone.
 //!
 //! - **Each of E_corr's ḣ̄, Λ̇ and ẏ against the five-point difference of
-//!   `sc_adjoint`** along two random directions (ḣ, Ḃ, 0) (`TAKEN`'s
-//!   seeds; ḣ symmetric, each Ḃ_L symmetric in its orbital pair, both of
-//!   unit norm), the committed difference
+//!   `sc_adjoint`** along four random directions: two (ḣ, Ḃ, 0)
+//!   (`TAKEN`'s seeds; ḣ symmetric, each Ḃ_L symmetric in its orbital
+//!   pair, both of unit norm), one (0, 0, u) and one (ḣ, Ḃ, u), u a
+//!   singlet orthogonal to the root and of unit norm, the raw functional
+//!   (c + s u unnormalized: the CI slot, #3992), the committed difference
 //!   (`tests/data/nevpt2_hessian_product_device_fd.json`, the generator
 //!   below): ḣ̄ and ẏ whole, Λ̇ at `SAMPLES` elements seeded on the host and
 //!   in one contraction with a fixed random weight over all of it. Each
@@ -31,9 +33,13 @@
 //!   the truncation's measure. At h = 2⁻⁸ the second direction's ladder
 //!   moved by 1.6e-4 of h̄'s largest element (the adjoint's radius of
 //!   convergence along it is small, as `nevpt2_sc_hvp_device.rs` finds
-//!   for Sr's slab rows of small norm); at h = 2⁻¹² it moves by at most
-//!   4.0e-9 of an output's largest (y along the first), the rounding about
-//!   1e-11 there, so the bar holds the difference's error at a twentieth.
+//!   for Sr's slab rows of small norm), and at 2⁻¹² the (0, 0, u)
+//!   direction's still by 2.8e-7 of h̄'s, the truncation, which the
+//!   analytic tangent missed by the same 3.0e-7. At h = 2⁻¹⁴ the ladder
+//!   moves by at most 2.2e-8 of an output's largest (y along the second
+//!   direction), where the rounding `~ ε |A| / h` has overtaken the
+//!   truncation: the bar holds the difference's error with a margin of
+//!   four.
 //! - **The walk populates no empty perturber** along either direction:
 //!   every per-direction report's `populated` is empty, so the product is
 //!   the derivative the difference takes.
@@ -65,12 +71,13 @@ use common::water::{self, BATCH, Cas, EriS, Run, Shared};
 const TEST: &str = "nevpt2_hessian_product_device";
 /// The step, the samples' seed and the directions' seeds.
 const TAKEN: fd::Taken = fd::Taken {
-    h: 0.000_244_140_625,
+    h: 0.000_061_035_156_25,
     seed: 35_500,
     directions: [35_501, 35_502],
 };
-/// The directions of the run.
-const K: usize = 2;
+/// The directions of the run: two (ḣ, Ḃ, 0), one (0, 0, u) and one
+/// (ḣ, Ḃ, u).
+const K: usize = 4;
 /// Λ̇'s elements the reference holds, of each direction.
 const SAMPLES: usize = 256;
 /// Each tangent against the difference, of its output's largest element.
@@ -134,6 +141,8 @@ struct Bufs {
     h_dot: DeviceBuf<f64>,
     b_dot: DeviceBuf<f64>,
     c_dot: DeviceBuf<f64>,
+    /// A displaced CI vector, the generator's.
+    c_s: DeviceBuf<f64>,
     value: DeviceBuf<f64>,
     tangents: DeviceBuf<f64>,
     bars: DeviceBuf<f64>,
@@ -204,6 +213,16 @@ fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
         v.into_iter().map(|x| x / n).collect::<Vec<f64>>()
     };
     (unit(h), unit(b))
+}
+
+/// A CI direction from `seed`: a singlet, orthogonal to the root `c`,
+/// of unit norm, built on the host.
+fn ci_direction(s: &Shared<Write>, c: &[f64], seed: u64) -> Vec<f64> {
+    let mut u = common::singlet(&s.alpha, &s.beta, &fd::direction(seed, s.dim()));
+    let along: f64 = u.iter().zip(c).map(|(u, c)| u * c).sum();
+    u.iter_mut().zip(c).for_each(|(u, c)| *u -= along * c);
+    let norm = u.iter().map(|x| x * x).sum::<f64>().sqrt();
+    u.into_iter().map(|x| x / norm).collect()
 }
 
 fn largest(v: &[f64]) -> f64 {
@@ -301,6 +320,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 h_dot: dev(K * m2),
                 b_dot: dev(K * qm2),
                 c_dot: dev(K * dim),
+                c_s: dev(dim),
                 value: dev(outputs),
                 tangents: dev(K * outputs),
                 bars: dev(arrays),
@@ -349,15 +369,23 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             upload(held, &c, &mut bufs.vector, &mut bufs.host)?;
             upload(held, &host_h, &mut bufs.h_mo, &mut bufs.host)?;
             upload(held, &host_b, &mut bufs.b_mo, &mut bufs.host)?;
-            let (mut hd, mut bd) = (Vec::new(), Vec::new());
+            let (mut hd, mut bd, mut cd) = (Vec::new(), Vec::new(), Vec::new());
             for &seed in &TAKEN.directions {
                 let (h, b) = direction(seed, m, q);
                 hd.extend(h);
                 bd.extend(b);
+                cd.extend(vec![0.0; dim]);
             }
+            hd.extend(vec![0.0; m2]);
+            bd.extend(vec![0.0; qm2]);
+            cd.extend(ci_direction(s, &c, TAKEN.seed + 10));
+            let (h, b) = direction(TAKEN.seed + 20, m, q);
+            hd.extend(h);
+            bd.extend(b);
+            cd.extend(ci_direction(s, &c, TAKEN.seed + 21));
             upload(held, &hd, &mut bufs.h_dot, &mut bufs.host)?;
             upload(held, &bd, &mut bufs.b_dot, &mut bufs.host)?;
-            upload(held, &vec![0.0; K * dim], &mut bufs.c_dot, &mut bufs.host)?;
+            upload(held, &cd, &mut bufs.c_dot, &mut bufs.host)?;
 
             let gpu = held.gpu(0);
             let counts = f.counts;
@@ -438,19 +466,22 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 return Ok(());
             }
 
-            // The generator: sc_adjoint at (h + o s ḣ, B + o s Ḃ), c held.
+            // The generator: sc_adjoint at (h + o ḣ, B + o Ḃ, c + o u), c
+            // unnormalized: the raw functional.
             let mut at = |held: &mut Held<'_>, k: usize, o: f64| -> Result<Vec<f64>> {
                 let hs: Vec<f64> = (0..m2).map(|i| host_h[i] + o * hd[k * m2 + i]).collect();
                 let bs: Vec<f64> = (0..qm2).map(|i| host_b[i] + o * bd[k * qm2 + i]).collect();
+                let cs: Vec<f64> = (0..dim).map(|i| c[i] + o * cd[k * dim + i]).collect();
                 upload(held, &hs, &mut bufs.h_mo, &mut bufs.host)?;
                 upload(held, &bs, &mut bufs.b_mo, &mut bufs.host)?;
+                upload(held, &cs, &mut bufs.c_s, &mut bufs.host)?;
                 let gpu = held.gpu(0);
                 sc_adjoint(
                     gpu,
                     &f,
                     (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
                     p.sets,
-                    &part(&bufs.vector, 0, dim),
+                    &part(&bufs.c_s, 0, dim),
                     |x, bars, lambda, host, scratch| {
                         class_energies_adjoint(
                             gpu,
