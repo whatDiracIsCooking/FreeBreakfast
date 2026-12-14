@@ -59,7 +59,14 @@
 //!   ladder moves by at most 3.3e-9, its rounding about 1e-9); and
 //!   ⟨t_a, product(t_b)⟩ against ⟨t_b, product(t_a)⟩ over every pair,
 //!   within 1e-9 of the pairings' term scale. The guard is the class
-//!   energies and Φ, within 1e-9.
+//!   energies and Φ, within 1e-9. In the same run (#4013), with no
+//!   committed reference: the product again in chunks of one direction (a
+//!   scratch of `sc_hessian_product_scratch`'s at one, and one double under
+//!   that refused, so the chunks were of one) within 1e-13 of each field's
+//!   largest element of the whole run's; with each direction's partner the
+//!   next direction, no perturber empty, the whole run's bit for bit and
+//!   every partner's defect 0; and one partner for three directions
+//!   refused, naming the partners.
 //! - **The walk populates no empty perturber** along either direction:
 //!   every per-direction report's `populated` is empty, so the product is
 //!   the derivative the difference takes.
@@ -849,6 +856,11 @@ fn writes_the_difference_references() {
 /// truncation `h⁶ E⁽⁸⁾ / 560`: the generator's ladder against
 /// `ENERGY_H / 2` measures its error.
 const ENERGY_H: f64 = 0.000_976_562_5;
+/// The product in chunks of one direction against the whole run, of each
+/// field's largest element: the same operations in the same order but for
+/// the base point's adjoint and Φ, rebuilt each chunk by the same calls,
+/// so equal to rounding of a regrouped sum at worst.
+const CHUNKED: f64 = 1e-13;
 /// The product's symmetry, relative to the pairings' term scale.
 const SYMMETRIC: f64 = 1e-9;
 
@@ -870,6 +882,16 @@ struct SphereGot {
     reports: Vec<EmptyReport>,
     difference: Vec<Vec<f64>>,
     half: Vec<Vec<f64>>,
+    /// The whole product, and again in chunks of one direction, and with
+    /// each direction's partner the next direction (#4013).
+    whole: Vec<f64>,
+    chunked: Vec<f64>,
+    partnered: Vec<f64>,
+    partner_reports: Vec<EmptyReport>,
+    /// The error of a call with one partner for three directions, and of
+    /// one with a double under one direction's scratch.
+    refused: Option<String>,
+    too_small: Option<String>,
 }
 
 struct SphereBufs {
@@ -879,6 +901,10 @@ struct SphereBufs {
     h_dot: DeviceBuf<f64>,
     b_dot: DeviceBuf<f64>,
     c_dot: DeviceBuf<f64>,
+    /// The partners: each direction's the next one's.
+    p_h: DeviceBuf<f64>,
+    p_b: DeviceBuf<f64>,
+    p_c: DeviceBuf<f64>,
     z: DeviceBuf<f64>,
     product: DeviceBuf<f64>,
     /// The generator's: a shifted c, sc_adjoint's arrays and bars, its
@@ -897,6 +923,10 @@ struct SphereBufs {
 struct SphereOutput {
     cas: Cas,
     scratch: Option<Span<f64>>,
+    /// The scratch's doubles at one direction, and at every direction with
+    /// its partner.
+    one: usize,
+    all: usize,
     bufs: SphereBufs,
     got: SphereGot,
 }
@@ -937,7 +967,8 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
-        let (need, host, work) = sc_hessian_product_scratch(&f, &spans, SPHERE_K, BATCH)?;
+        let (need, host, work) = sc_hessian_product_scratch(&f, &spans, 2 * SPHERE_K, BATCH)?;
+        let one = sc_hessian_product_scratch(&f, &spans, 1, BATCH)?.0;
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -947,6 +978,8 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         Ok(SphereOutput {
             cas,
             scratch: Some(scratch),
+            one,
+            all: need,
             bufs: SphereBufs {
                 h_mo: dev(m2),
                 b_mo: dev(qm2),
@@ -954,6 +987,9 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
                 h_dot: dev(k * m2),
                 b_dot: dev(k * qm2),
                 c_dot: dev(k * dim),
+                p_h: dev(k * m2),
+                p_b: dev(k * qm2),
+                p_c: dev(k * dim),
                 z: dev(m2),
                 product: dev(k * product_len(&f, dim)),
                 c_s: dev(dim),
@@ -964,7 +1000,7 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
                 y: dev(dim),
                 w_act: dev(f.counts.act.pow(2)),
                 work: vec![0.0; work],
-                host: Some(budget.pinned(0, host.max(k * qm2))),
+                host: Some(budget.pinned(0, host.max(k * product_len(&f, dim)))),
             },
             got: SphereGot::default(),
         })
@@ -988,6 +1024,7 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         let host_b = water::host_b_mo(&s.dims, &s.basis, &b_rows, &w.c, m);
         let host_h = water::host_h_mo(n, &w.h, &w.c, m);
         let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
+        let (out_one, out_all) = (out.one, out.all);
         let (bufs, got) = (&mut out.bufs, &mut out.got);
         out.cas.run(s, manager, held, lease, |held, p| {
             let c = root(held, &p.vector, dim, &mut bufs.host)?;
@@ -1048,6 +1085,52 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
             let at_y = k_n * (m2 + qm2);
             got.y = download(held, &bufs.product, at_y, k_n * dim, &mut bufs.host)?;
             if !s.extra {
+                // Again in chunks of one, and with partners: each
+                // direction's the next one's.
+                got.whole = download(held, &bufs.product, 0, k_n * len, &mut bufs.host)?;
+                let next = |v: &[f64], l: usize| -> Vec<f64> {
+                    (0..k_n)
+                        .flat_map(|k| v[((k + 1) % k_n) * l..][..l].to_vec())
+                        .collect()
+                };
+                upload(held, &next(&got.hd, m2), &mut bufs.p_h, &mut bufs.host)?;
+                upload(held, &next(&got.bd, qm2), &mut bufs.p_b, &mut bufs.host)?;
+                upload(held, &next(&got.cd, dim), &mut bufs.p_c, &mut bufs.host)?;
+                let (one, all) = (out_one, out_all);
+                let mut again = |held: &mut Held<'_>,
+                                 partners: usize,
+                                 room: usize|
+                 -> Result<(Vec<f64>, Vec<EmptyReport>)> {
+                    let gpu = held.gpu(0);
+                    let result = sc_hessian_product(
+                        gpu,
+                        &f,
+                        (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                        (&mut *p.spare, p.sets),
+                        part(&bufs.vector, 0, dim),
+                        part(&bufs.z, 0, m2),
+                        BATCH,
+                        (
+                            part(&bufs.h_dot, 0, k_n * m2),
+                            part(&bufs.b_dot, 0, k_n * qm2),
+                            part(&bufs.c_dot, 0, k_n * dim),
+                        ),
+                        (
+                            part(&bufs.p_h, 0, partners * m2),
+                            part(&bufs.p_b, 0, partners * qm2),
+                            part(&bufs.p_c, 0, partners * dim),
+                        ),
+                        (&mut part_mut(&mut bufs.product, 0, k_n * len), false),
+                        (&mut bufs.host, &mut bufs.work),
+                        &mut part_mut(&mut scratch, 0, room),
+                    )?;
+                    let product = download(held, &bufs.product, 0, k_n * len, &mut bufs.host)?;
+                    Ok((product, result.reports))
+                };
+                got.chunked = again(held, 0, one)?.0;
+                (got.partnered, got.partner_reports) = again(held, k_n, all)?;
+                got.refused = again(held, 1, all).err().map(|e| e.to_string());
+                got.too_small = again(held, 0, one - 1).err().map(|e| e.to_string());
                 return Ok(());
             }
 
@@ -1272,4 +1355,58 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
             );
         }
     }
+    // #4013: in chunks of one direction, the whole run's within 1e-13 of
+    // each field's largest element; with partners and no empty perturber,
+    // the same bit for bit, each partner's defect 0; one partner for three
+    // directions refused.
+    let fields = [
+        ("h̄", SPHERE_K * m2),
+        ("Λ", SPHERE_K * qm2),
+        ("y", SPHERE_K * dim),
+        ("X", SPHERE_K * m2),
+        ("A", SPHERE_K * m2),
+    ];
+    let mut at = 0;
+    for (what, len) in fields {
+        let (whole, chunked) = (&got.whole[at..at + len], &got.chunked[at..at + len]);
+        let (off, scale) = (worst(whole, chunked), largest(whole));
+        println!("{what}: chunks of one off the whole run by {off:.1e} of {scale:.3e}");
+        assert!(
+            off <= CHUNKED * scale,
+            "{what}: chunks of one are {off:e} off the whole run, past {:e}",
+            CHUNKED * scale
+        );
+        at += len;
+    }
+    assert_eq!(at, got.whole.len(), "the fields cover the product");
+    assert!(
+        got.partnered == got.whole,
+        "a partner moved the product with no empty perturber populated"
+    );
+    for (k, report) in got.partner_reports.iter().enumerate() {
+        assert_eq!(
+            report.defects,
+            vec![0.0],
+            "direction {k}: its partner's defect"
+        );
+    }
+    let refused = got
+        .refused
+        .as_deref()
+        .expect("one partner for three directions refused");
+    println!("one partner for three directions: {refused}");
+    assert!(
+        refused.contains("partners are none or one a direction"),
+        "the refusal names the partners: {refused}"
+    );
+    // One double under one direction's scratch is refused, so the chunked
+    // run's scratch held exactly one direction: three chunks of one.
+    let small = got
+        .too_small
+        .as_deref()
+        .expect("a scratch under one direction's refused");
+    assert!(
+        small.contains("one direction takes"),
+        "the refusal names one direction's scratch: {small}"
+    );
 }
