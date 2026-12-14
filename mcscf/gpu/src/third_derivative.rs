@@ -13,9 +13,14 @@
 //! **The parameters** are a column of [`ThirdDerivative::size`] doubles:
 //! the packed orbital pairs ([`Pairs`]), then d_r for each root (the full
 //! CI layout's L each, root-major), then Θ_sr for each pair r < s that
-//! [`rotating_pairs`] names at the weights, in its order (c_r gains
-//! Θ_sr c_s). A pair of equal weights is no parameter: whether a rotation
-//! is one is that one rule, the Z-vector's and the CP columns'. A
+//! the caller's [`Rotations`] makes a parameter, in (r, s) order (c_r
+//! gains Θ_sr c_s). At [`Rotations::Unequal`] ([`ThirdDerivative::new`])
+//! those are the pairs [`rotating_pairs`] names at the weights, and a pair
+//! of equal weights is no parameter, the Z-vector's and the CP columns'
+//! rule; at [`Rotations::Every`] ([`ThirdDerivative::with_rotations`])
+//! every pair's is one, the equal pairs' too, as a QD state average's x
+//! carries them (`docs/nevpt2_hessian.md`, "The Z terms"). Nothing is
+//! inferred from the weights. A
 //! covector's parts are ∂/∂κ_pq, ∂/∂d_r taken off every root and
 //! ∂/∂Θ_sr, so the pairing is the plain dot product and a Hessian's term
 //! is `Λᵀ Y` over the columns [`ThirdDerivative::apply`] writes for Λ.
@@ -99,10 +104,10 @@
 //!
 //! | C++ (`cpp-final:src/mcscf/third_derivative`) | Rust |
 //! |---|---|
-//! | `ThirdDerivative::create` | [`ThirdDerivative::new`], over [`Spans::carve`]'s tenants and the manager's transform |
+//! | `ThirdDerivative::create` | [`ThirdDerivative::new`] and [`ThirdDerivative::with_rotations`], over [`Spans::carve`]'s tenants and the manager's transform |
 //! | `ThirdDerivative::apply` | [`ThirdDerivative::apply`], a column at a time |
-//! | `ThirdDerivative::size` | [`ThirdDerivative::size`], Θ at [`rotating_pairs`]' slots |
-//! | `equal_rotations`, every pair a parameter at partly equal weights | not ported: a pair's rotation is a parameter where its weights differ (`docs/casscf_hessian.md`, "Root rotations") |
+//! | `ThirdDerivative::size` | [`ThirdDerivative::size`], Θ at the [`Rotations`]' slots |
+//! | `equal_rotations`, every pair a parameter at equal weights | [`Rotations::Every`] through [`ThirdDerivative::with_rotations`], the caller's choice at any weights; [`Rotations::Unequal`], [`ThirdDerivative::new`]'s, is the default `create`'s |
 //! | `third_derivative_footprint` | [`Spans`]; the ERI buffer's least, [`EriManager::transform_least`] at `(n_mo, n_mo)` |
 //! | `apply_integrals` | [`ThirdDerivative::apply_integrals`], a coordinate at a time, the connection folded in here |
 //! | `df_integral_derivatives` | [`crate::derivative::Tenants::integrals`], a run of atoms at a time |
@@ -126,6 +131,43 @@ use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T, RIGHT, home};
+
+/// Which pairs of roots carry a rotation Θ_sr among a column's parameters
+/// (the module's "The parameters"): the caller's choice, never inferred
+/// from the weights.
+///
+/// ```
+/// use fb_mcscf::third_derivative::Rotations;
+///
+/// // Three equal weights: no pair rotates at `Unequal`, every one at `Every`.
+/// let w = [1.0 / 3.0; 3];
+/// assert_eq!(Rotations::Unequal.slots(&w), 0);
+/// assert_eq!(Rotations::Every.slots(&w), 3);
+/// assert_eq!(Rotations::Unequal.slots(&[0.4, 0.4, 0.2]), 2);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotations {
+    /// Θ at the pairs whose weights differ, [`rotating_pairs`]' rule: the
+    /// CASSCF Hessian's layout.
+    Unequal,
+    /// Θ at every pair r < s, the equal pairs' too.
+    Every,
+}
+
+impl Rotations {
+    /// Whether each pair r < s, in (r, s) order, is a parameter at
+    /// `weights`.
+    pub(crate) fn pairs(self, weights: &[f64]) -> impl Iterator<Item = bool> + '_ {
+        let every = self == Rotations::Every;
+        rotating_pairs(weights).map(move |rotates| rotates || every)
+    }
+
+    /// The Θ slots of a column at `weights`.
+    #[must_use]
+    pub fn slots(self, weights: &[f64]) -> usize {
+        self.pairs(weights).filter(|&p| p).count()
+    }
+}
 
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
@@ -322,7 +364,9 @@ pub struct ThirdDerivative<'a, 't> {
     pairs: Pairs,
     sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     weights: &'a [f64],
-    /// The rotating pairs' count, Θ's slots.
+    /// Which pairs carry Θ.
+    slots: Rotations,
+    /// Θ's slots.
     rotations: usize,
 }
 
@@ -404,9 +448,95 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         z: Part<'_, f64>,
         t: &'a mut Tenants<'t>,
     ) -> Result<Self> {
+        Self::with_rotations(
+            manager,
+            (dims, basis),
+            held,
+            (c, h),
+            (alpha, beta),
+            (roots, weights),
+            z,
+            t,
+            Rotations::Unequal,
+        )
+    }
+
+    /// [`Self::new`] with Θ at `rotations`' pairs ([`Rotations`]), `z` and
+    /// every column in that layout: the operator at the orbitals `c` (`n_ao × n_mo` on gpu0: the core,
+    /// the active, then the virtual columns) and the roots `roots` (unit,
+    /// orthogonal eigenvectors of the active-space H at these orbitals,
+    /// side by side in the full layout over `alpha` and `beta`, root r at
+    /// `r L`), at `weights`, along `z` (one column of [`Self::size`], the
+    /// energy's convention, its d_r taken off every root here). `h` is the
+    /// core Hamiltonian, `n_ao²` on gpu0. Builds L by the manager's
+    /// [`EriManager::transform`] of C by C, over every GPU with the GPU
+    /// guards and the manager's in `held` (the manager made at a least
+    /// holding [`EriManager::transform_least`]'s at `(n_mo, n_mo)`);
+    /// `basis` is the orbital set it was built for.
+    /// Then, on gpu0, everything the columns share: H at the point, G1 and
+    /// G2 along z, the densities at the point and along z. `t` is
+    /// [`Spans::carve`]'s, laid out for these sets, orbitals and roots,
+    /// borrowed: a root's z after a root's over the one carve.
+    ///
+    /// # Errors
+    /// The transform's, an enqueue's, a launch's or a read's failure.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If an earlier call failed partway, which took
+    /// the host end of the tenants with it.
+    #[debug_requires(
+        eq!(t.shape.n, dims.n_ao) && eq!(t.shape.q, dims.n_aux) && eq!(t.shape.r, weights.len()),
+        "the tenants were laid out for this manager and these roots"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * t.shape.m) && eq!(h.len(), dims.n_ao * dims.n_ao),
+        "C is n_ao × n_mo and h n_ao × n_ao"
+    )]
+    #[debug_requires(
+        eq!(roots.len(), t.shape.l * t.shape.r)
+            && eq!(alpha.strings().len() * beta.strings().len(), t.shape.l),
+        "the roots are R vectors in the full layout over these sets"
+    )]
+    #[debug_requires(
+        fits_i32!((dims.n_aux * t.shape.m).checked_mul(t.shape.m))
+            && fits_i32!((t.shape.o() * t.shape.o()).checked_mul(t.shape.o() * t.shape.o()))
+            && fits_i32!(t.shape.l.checked_mul(t.shape.r))
+            && fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_aux n_mo², n_occ⁴, L R and n_ao² are 32-bit extents"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's transform, the point, the CI's sets and roots, z and the tenants"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the point's quantities, step by step"
+    )]
+    #[allow(
+        clippy::similar_names,
+        reason = "the C++ tree's names, z's beside the point's"
+    )]
+    #[track_caller]
+    pub fn with_rotations(
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h): (Part<'_, f64>, Part<'_, f64>),
+        (alpha, beta): (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+        (roots, weights): (Part<'_, f64>, &'a [f64]),
+        z: Part<'_, f64>,
+        t: &'a mut Tenants<'t>,
+        rotations: Rotations,
+    ) -> Result<Self> {
         let s = t.shape;
         let pairs = Pairs::new(s.m, s.nc, s.a)?;
-        let rotations = rotating_pairs(weights).filter(|&p| p).count();
+        let slots = rotations;
+        let rotations = slots.slots(weights);
         let (n, m, q, o, l, r) = (s.n, s.m, s.q, s.o(), s.l, s.r);
         let mut io = home(&mut t.h_io, "operator's");
 
@@ -476,7 +606,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         io = unpack(
             gpu,
             &s,
-            (&pairs, weights),
+            (&pairs, slots, weights),
             &*roots_t,
             &z,
             (&mut *k_z, &mut *d_zp, &mut *theta_z, &mut *rot_z),
@@ -575,6 +705,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             pairs,
             sets: (alpha, beta),
             weights,
+            slots,
             rotations,
         })
     }
@@ -585,7 +716,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
     }
 
     /// A column's doubles: the packed pairs, `L R` of the roots' d, and a
-    /// Θ a rotating pair.
+    /// Θ a pair the operator's [`Rotations`] makes a parameter.
     #[must_use]
     pub fn size(&self) -> usize {
         self.pairs.count() + self.t.shape.l * self.t.shape.r + self.rotations
@@ -622,6 +753,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let (m, q, o, l, r) = (s.m, s.q, s.o(), s.l, s.r);
         let size = self.size();
         let (count, rotations, weights) = (self.pairs.count(), self.rotations, self.weights);
+        let slots = self.slots;
         let (alpha, beta) = self.sets;
         let gpu: &GpuResources = held.gpu(GPU0);
         let Tenants {
@@ -667,7 +799,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             io = unpack(
                 gpu,
                 &s,
-                (&self.pairs, weights),
+                (&self.pairs, slots, weights),
                 &*roots,
                 &vc,
                 (&mut *ky, &mut *dyp, &mut *theta_y, &mut *rot_y),
@@ -926,7 +1058,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             io = ci_covector(
                 gpu,
                 &s,
-                weights,
+                (slots, weights),
                 (&*g_d, &*x_theta),
                 (count, rotations),
                 io,
@@ -978,6 +1110,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let (m2, qm2) = (m * m, q * m * m);
         let size = self.size();
         let (count, rotations, weights) = (self.pairs.count(), self.rotations, self.weights);
+        let slots = self.slots;
         let (alpha, beta) = self.sets;
         let gpu: &GpuResources = held.gpu(GPU0);
         let Tenants {
@@ -1158,7 +1291,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             io = ci_covector(
                 gpu,
                 &s,
-                weights,
+                (slots, weights),
                 (&*g_d, &*x_theta),
                 (count, rotations),
                 io,
@@ -1172,11 +1305,11 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
 
 /// A column's CI and Θ covector into `out` past its `count` pairs: `g_d`
 /// as it stands, then `X − Xᵀ` of `x_theta` at each of the `rotations`
-/// rotating pairs, in [`rotating_pairs`]' order.
+/// pairs `slots` makes parameters at the weights, in (r, s) order.
 fn ci_covector<'h>(
     gpu: &GpuResources,
     s: &Shape,
-    weights: &[f64],
+    (slots, weights): (Rotations, &[f64]),
     (g_d, x_theta): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
     (count, rotations): (usize, usize),
     mut io: PinnedScratch<'h, f64>,
@@ -1191,7 +1324,7 @@ fn ci_covector<'h>(
         let mut at = packed;
         for ((low, high), rotates) in (0..r)
             .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
-            .zip(rotating_pairs(weights))
+            .zip(slots.pairs(weights))
         {
             if rotates {
                 io[at] = io[high + r * low] - io[low + r * high];
@@ -1387,7 +1520,7 @@ fn rotate(
 fn unpack<'h>(
     gpu: &GpuResources,
     s: &Shape,
-    (pairs, weights): (&Pairs, &[f64]),
+    (pairs, slots, weights): (&Pairs, Rotations, &[f64]),
     roots: &DeviceScratch<'_, f64>,
     v: &Part<'_, f64>,
     (kappa, d, theta, rotated): (
@@ -1411,7 +1544,7 @@ fn unpack<'h>(
     gpu.gemm(
         OP_N, OP_N, li, ri, ri, -1.0, roots, li, &*ov, ri, 1.0, d, li,
     )?;
-    let rotations = rotating_pairs(weights).filter(|&p| p).count();
+    let rotations = slots.slots(weights);
     if rotations == 0 {
         gpu.stream().zero(theta)?;
     } else {
@@ -1424,7 +1557,7 @@ fn unpack<'h>(
         let mut at = 0;
         for ((low, high), rotates) in (0..r)
             .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
-            .zip(rotating_pairs(weights))
+            .zip(slots.pairs(weights))
         {
             if rotates {
                 io[square + high + r * low] = io[at];

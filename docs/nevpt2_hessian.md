@@ -927,7 +927,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | Open shells: a doublet's references and the Hessian through the steps | #3372 |
 | "What a run measured" and the crate docs | #3373 |
 | L_AB, Z·∂²g/∂R∂R, at a caller's multipliers | #3460 |
-| Every pair's rotation as a parameter of the operator and the z terms | #3461 |
+| Every pair's rotation as a parameter of the operator and the z terms | #3461, #4001, #4002 |
 
 ## Out of scope
 
