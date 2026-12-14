@@ -325,7 +325,7 @@ derivative of Z·g at the gradient's own Z (`nevpt2.tex`, "Assembly";
 
 | Place | The term | Through |
 |---|---|---|
-| L_AB | Z·∂²g/∂R∂R, E_xy at Z's densities (z_o's rotated K D̄ − D̄ K, z_c's transition RDMs with Θ folded), no core weight | the explicit pass at the Lagrangian's functional ([`casscf_hessian.md`](casscf_hessian.md), "The state-averaged Hessian") |
+| L_AB | Z·∂²g/∂R∂R, E_xy at Z's densities (z_o's rotated K D̄ − D̄ K, z_c's transition RDMs with Θ folded), no core weight | `sa_terms`' `lxy` at a caller's Z (z_c's E_xy at ω = 0, z_o's explicit pass with no base, the host's terms), or the explicit pass at the Lagrangian's functional ([`casscf_hessian.md`](casscf_hessian.md), "The state-averaged Hessian") |
 | L_Ax | Z·∂²g/∂R∂x, I^x Z, a covector a coordinate, against x_B in both orders | `third_derivative`'s operator at Z over `derivative`'s integrals |
 | L_xx | xᵀ (Z·∂²g/∂x∂x) x, the CASSCF third derivative along Z | `third_derivative`'s action over the columns |
 

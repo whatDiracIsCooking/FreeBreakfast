@@ -1,7 +1,7 @@
 //! `fb_mcscf::derivative::Tenants::fock_rotated`,
 //! `fb_mcscf::exy::Tenants::rotated` and
 //! `fb_mcscf::hessian_explicit::Tenants::rotated`, and
-//! `fb_mcscf::sa_terms::Tenants::{z_o, z_c}` over them (tier 4) on
+//! `fb_mcscf::sa_terms::Tenants::{z_o, z_c, lxy}` over them (tier 4) on
 //! `casscf_hessian.json`'s stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4)
 //! over 3 core orbitals, at each of the four state averages' committed
 //! orbitals and roots (loaded, not solved) and the averaged RDMs: L_xy's
@@ -47,6 +47,11 @@
 //!   step takes it: `z_c` first, then `z_o` with the base `(γ̄ + γ_T,
 //!   Γ̄ + Γ_T)`, its explicit pieces the one pass at those densities and
 //!   along K, its connection pieces beside `exy`'s at them.
+//! - **`sa_terms`' `lxy` against that z part**, every root, within 1e-10 of
+//!   the larger of the two terms the assembly subtracts: the same pieces
+//!   behind one function, the transition densities' E_xy taken at ω = 0
+//!   rather than as a difference of two passes near 0.9, so the gap is the
+//!   subtraction's rounding; and against `exy_z` at its 1e-7.
 //! - **The folded explicit pass against its parts**, every root: `z_o`'s
 //!   explicit pieces with the base against `build`'s at the base plus
 //!   `z_o`'s without it, within 1e-10 of each piece's largest element. Both
@@ -113,6 +118,16 @@ const EXY_Z_BAR: f64 = 1e-7;
 /// plus the rotation alone, of each piece's largest element: the same
 /// integrals summed in another order, so rounding.
 const FOLD_BAR: f64 = 1e-10;
+/// `sa_terms`' `lxy` against the z part assembled here, of the larger of
+/// the two terms the assembly subtracts (E_xy at the averaged and
+/// transition densities, and at the averaged alone, each near 0.9
+/// hartree/bohr² here): `lxy` takes the transition densities' E_xy at ω =
+/// 0 and cancels nothing, so the gap is the subtraction's own rounding,
+/// measured 1.0e-11 to 3.8e-11 on the gfx1200 against about 9e-11. A bar
+/// of the z part's largest (near 1e-2) would sit under that rounding;
+/// `lxy` is held to the fixture's `exy_z` too, at [`EXY_Z_BAR`], which it
+/// met within 1.3e-12 to 4.1e-12.
+const LXY_BAR: f64 = 1e-10;
 /// The difference's step along K.
 const EPSILON: f64 = 1e-4;
 /// The explicit pieces' five-point step along K: their pass's accumulation
@@ -363,6 +378,8 @@ struct ZParts {
     o: (Pieces, Explicit),
     c: [(Pieces, Explicit); 2],
     folded: (Pieces, Explicit),
+    /// `sa_terms::Tenants::lxy`'s whole block, at `x · 3 n_atom + y`.
+    lxy: Vec<f64>,
 }
 
 struct Probe {
@@ -461,7 +478,7 @@ impl Step<Run> for ProbeS {
                     (dim, &case.weights),
                     (atoms, 0),
                 )
-                .map(|spans| Some(spans.with_z((&mut device, &mut pinned), atoms)))
+                .map(|spans| Some(spans.with_lxy((&mut device, &mut pinned), atoms)))
             })
             .collect::<Result<Vec<_>>>()?;
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
@@ -783,10 +800,30 @@ impl Step<Run> for ProbeS {
                         };
                         let o = z_o(None)?;
                         let one = z_o(Some((&g[..], &g2[..])))?;
+                        // The same z part behind one function.
+                        let mut lxy = vec![f64::NAN; n3 * n3];
+                        terms.lxy(
+                            manager,
+                            (&s.dims, (&s.basis, &s.aux)),
+                            held,
+                            (
+                                &mut tenants,
+                                &mut tables.response,
+                                (&tables.sets.0, &tables.sets.1),
+                            ),
+                            (&mut connection, &mut explicit),
+                            (&sx, &hx, &point_charges(&s.molecule)),
+                            fit,
+                            &point,
+                            (e_core, &into),
+                            &root.z,
+                            &mut lxy,
+                        )?;
                         z.push(ZParts {
                             o,
                             c: [folded, base.clone()],
                             folded: one,
+                            lxy,
                         });
                     }
                     // The explicit pieces at the five-point stencil's C.
@@ -1334,6 +1371,27 @@ fn the_rotations_are_their_central_differences() {
                  {z_o_largest:.4e} (bar {EXY_Z_BAR:.0e} hartree/bohr²)"
             );
             assert!(gap <= EXY_Z_BAR, "{name} root {r} exy_z is off by {gap:e}");
+            // `lxy` against the hand assembly, at the subtraction's own
+            // rounding, and against the fixture at `exy_z`'s bar.
+            let big = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+            let cancelled = big(&step).max(big(&minus));
+            let off = |want: &[f64]| {
+                (parts.lxy.iter().zip(want)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+            };
+            let (hand, fixture) = (off(&z), off(&root.exy_z));
+            println!(
+                "{name} root {r} lxy: {hand:.2e} off the assembly (bar {:.2e}, 1e-10 of the \
+                 cancelled {cancelled:.3e}), {fixture:.2e} off exy_z (bar {EXY_Z_BAR:.0e})",
+                LXY_BAR * cancelled
+            );
+            assert!(
+                cancelled > 0.0 && hand <= LXY_BAR * cancelled,
+                "{name} root {r} lxy is off the assembly by {hand:e}"
+            );
+            assert!(
+                fixture <= EXY_Z_BAR,
+                "{name} root {r} lxy is off exy_z by {fixture:e}"
+            );
         }
     }
 }
