@@ -169,7 +169,16 @@ Z-vector:
   no convergence guarantee and its own Krylov space need not meet the
   negative direction. Water cc-pVDZ SA-2 at (0.7, 0.3) over `active`
   [2, 3, 5, 6] is such a point (#3404), 30 mEh above the default active
-  space's minimum. With dynamic weights the probe runs once before the
+  space's minimum, and so is the same at (0.5, 0.5) (#3579): from the
+  C₂ᵥ RHF the loop keeps the mirror, both roots are A₁ and the inactive
+  1b₁ is left out of the space, and H̃ (PySCF's `gen_g_hop` over the
+  same fit, the CI eliminated) has two negative modes, B₁ (that 1b₁ into
+  an active a₁) at −9.2e-2 and −5.0e-2 and B₂ at −3.8e-3 and −9.1e-3,
+  while over the A₁ pairs its least is +6.5e-2 and +6.1e-2. Every
+  right-hand side at that point is A₁, an orbital one and a QD-NEVPT2
+  one alike (the roots' pair products A₁ too), so a Z-vector's Krylov
+  space meets neither mode but by rounding; the probe's s, spread over
+  every pair, does. With dynamic weights the probe runs once before the
   roots' solves; a coupling's last solve is on the same H̃. Its cost is
   one more solve's products, from a unit s spread over every pair: on
   the four Cs water examples (a debug build at f0203e30, the RTX 3080,
