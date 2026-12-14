@@ -52,8 +52,9 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
   #3353) and **`qd_hvp`** (#3354, #3357): the class walks' and the pair
   walks' second-order halves.
-- **`hessian_product`** (#3355, #3358, #3359, #3362): the tangent of the
-  adjoint at fixed z^c, one body for SC, PC and their QD forms.
+- **`hessian_product`** (#3355, #3992, #3993, #3994, #3358, #3359,
+  #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
+  and their QD forms.
 - **`hessian_tangents`** (#3351, #3356, #3364): the parameter responses
   κ_oo and θ, and the total tangent t_x.
 - **`hessian`** (#3360, #3361, #3364, #3366, #3367, #3369): the
@@ -903,7 +904,10 @@ memory beside the budget's charge, all on CUDA on one card.
 | ζ's three shares | #3352 |
 | PC's second order: Sir, Sr, Si, the floor, the kept span's rotation and the Schur lift | #3353 |
 | SC-QD's effective Hamiltonian's product | #3354 |
-| `sc_hessian_product` | #3355 |
+| `adjoint_tangent`, the product's core along (ḣ, Ḃ, 0): Jᵀ Ė and J̇ᵀ Ē, the class walk's second order passed in | #3355 |
+| The CI slot, u ⊥ c, on the raw functional | #3992 |
+| Φ's share in closed form, X and A and their tangents | #3993 |
+| `sc_hessian_product`, the sphere terms, the batching and the parts | #3994 |
 | The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356 |
 | PC-QD's effective Hamiltonian's product | #3357 |
 | `pc_hessian_product` and the lift's report | #3358 |

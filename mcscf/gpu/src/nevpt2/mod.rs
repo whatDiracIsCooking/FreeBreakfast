@@ -46,6 +46,10 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **The adjoint's tangent** ([`hessian_product`]): the tangent of
+//!   [`adjoint::sc_adjoint`]'s h̄, Λ and y along directions of (h, B),
+//!   forward over the reverse pass, the class walk's second order passed
+//!   in, for the Hessian.
 //! - **The parameter response and total tangent** ([`hessian_tangents`]):
 //!   κ_oo by one division a core or virtual pair from the builders'
 //!   tangent of f, under the degenerate-pair rule, and t_x of (h, B, c)
@@ -72,6 +76,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod hessian_product;
 pub mod hessian_tangents;
 pub mod integrals;
 pub mod intermediates;
