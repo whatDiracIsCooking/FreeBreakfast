@@ -1,16 +1,47 @@
 //! The closed-shell DF-RHF cubic force constants' bodies that are not the
 //! ERI manager's (`docs/cubic.md`, "The four groups", "The passes",
 //! "Steps"): the one-electron part, E3's and E2's terms on the host
-//! ([`one_electron`], at the layout [`one_electron_tenants`]), and the
+//! ([`one_electron`], at the layout [`one_electron_tenants`]); the
+//! width of `df_cubic`'s run ([`fit_width`], each width's bytes
+//! [`fit_bytes`]), whose body is [`EriManager::rhf_cubic_fit`]; the
 //! widths of `cubic_response`'s run ([`response_widths`], each width's
 //! bytes [`response_bytes`]), whose body is
-//! [`EriManager::rhf_cubic_response`]. Each term is `(3 n_atom)³` in
-//! hartree/bohr³ at `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k`, in
-//! the atoms' order.
+//! [`EriManager::rhf_cubic_response`]; and the `cubic` step's sum and
+//! transform ([`sum_groups`], [`normal_modes`] at the layout
+//! [`normal_modes_tenants`], [`reduced_constant`]). Each term is
+//! `(3 n_atom)³` in hartree/bohr³ at `(x 3 n_atom + y) 3 n_atom + z`,
+//! `x = 3 A + k`, in the atoms' order.
 //!
-//! `fb-steps`' `one_electron_cubic` and `cubic_response` steps are the
-//! wrappers (`docs/step.md`, "The step's side and the method crate's"):
-//! their tables, budgets, limits, log lines and files are their own.
+//! `fb-steps`' `one_electron_cubic`, `df_cubic`, `cubic_response` and
+//! `cubic` steps are the wrappers (`docs/step.md`, "The step's side and
+//! the method crate's"): their tables, budgets, limits, log lines, records
+//! and files are their own.
+//!
+//! **The fit's width** is the widest run, at most `3 n_atom` coordinates,
+//! whose caller's buffers on gpu0 ([`EriManager::cubic_first_order_work`],
+//! the pair's `C^z`, `c^z` transposed and the row-dots, and X) fit beside
+//! the call's least ([`EriManager::cubic_first_order_least`]) within the
+//! caller's limit. A width changes only which coordinates share a
+//! derivative transform or a pass, and a coordinate's slices then only by
+//! the order of the kernels' atomic adds.
+//!
+//! **The tensor** is the four groups' sum `E^xyz = ∂³E / ∂x ∂y ∂z`, its
+//! largest asymmetry under a permutation of its indices, which
+//! symmetrizing discards, its symmetrized form, each orbit's mean, and its
+//! largest sum over the atoms on an index, the translational sum rule's
+//! residual. Then the cubic force constants in the Hessian's normal modes,
+//!
+//! ```text
+//! Φ_ijk = Σ_xyz L_xi L_yj L_zk E^xyz,   L = M^(−1/2) V
+//! ```
+//!
+//! over the internal modes of the Hessian's harmonic analysis, in
+//! hartree/(bohr³ Da^(3/2)): one transform on gpu0, three gemms over the
+//! tensor, a contraction an index; and, in the modes' reduced
+//! (dimensionless) coordinates `q_i = √ω_i Q_i`, `φ_ijk = Φ_ijk /
+//! √(|ω_i ω_j ω_k|)` in cm⁻¹ ([`reduced_constant`]), ω in atomic units
+//! (`V = ½ Σ ω_i q_i² + ⅙ Σ φ_ijk q_i q_j q_k`, the convention of the
+//! VPT2 literature). An imaginary mode enters by its modulus.
 //!
 //! **E3** is the host functions' own output at the SCF's D and the
 //! gradient's `W = 2 C_occ diag(ε_occ) C_occᵀ`
@@ -53,6 +84,8 @@
 //! slab only walks the derivative integrals' cells again.
 
 pub(crate) mod density;
+mod fit;
+mod tensor;
 
 use std::ops::Range;
 
@@ -71,6 +104,9 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 
 use crate::{GPU0, energy_weighted_density};
+
+pub use fit::{fit_bytes, fit_width};
+pub use tensor::{normal_modes, normal_modes_tenants, reduced_constant, sum_groups};
 
 /// [`one_electron`]'s pinned scratch, in its layout's order: W, `n²`; a
 /// run of `width` coordinates' D^z and W^z, `width n²` each; `U^z_{:,o}`,

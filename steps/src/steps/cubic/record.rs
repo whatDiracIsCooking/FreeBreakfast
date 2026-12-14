@@ -2,22 +2,13 @@
 //! file list (the parent's "Its files"), apart from the step's work so
 //! `cubic.rs` stays within its length's ceiling.
 
-use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::error_handling::Status;
+use fb_scf::cubic::reduced_constant;
 use serde_json::{Value, json};
 
 use super::{CubicOutput, CubicStep, GROUPS, RECORD, Record};
 use crate::bus::Shared;
 use crate::files;
-
-/// `Φ_ijk` of hartree/(bohr³ Da^(3/2)) in the reduced coordinates, cm⁻¹,
-/// at the modes' wavenumbers `w` in cm⁻¹: `Φ / (m_u/m_e)^(3/2) / √|ω_i ω_j
-/// ω_k|` in hartree, ω in hartree, times the wavenumbers a hartree.
-fn reduced(phi: f64, w: [f64; 3]) -> f64 {
-    let per = WAVENUMBERS_PER_HARTREE;
-    let omega = w.iter().map(|f| f.abs() / per).product::<f64>().sqrt();
-    phi / ELECTRON_MASSES_PER_DALTON.powf(1.5) / omega * per
-}
 
 /// `a`, `rows × cols` row by row, as nested rows.
 fn rows(a: &[f64], cols: usize) -> Value {
@@ -55,7 +46,7 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let w = out.frequencies();
     let phi = out.normal_mode_constants();
     let phi_cm: Vec<f64> = (0..m * m * m)
-        .map(|n| reduced(phi[n], [w[n / (m * m)], w[(n / m) % m], w[n % m]]))
+        .map(|n| reduced_constant(phi[n], [w[n / (m * m)], w[(n / m) % m], w[n % m]]))
         .collect();
     let cube = |a: &[f64]| {
         Value::from(
@@ -111,26 +102,4 @@ pub(super) fn set(out: &mut CubicOutput, _: &Shared, record: Value) -> Status {
     let record: Record = files::read_back::<CubicStep, _>(RECORD, record)?;
     (out.asymmetry, out.sum_rule) = (record.asymmetry, record.sum_rule);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's body"
-    )]
-
-    use super::reduced;
-    use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
-
-    /// The reduced constant of a mode at 1 hartree of ω in atomic units:
-    /// Φ in hartree/(bohr³ m_e^(3/2)), so φ in cm⁻¹ is Φ's hartree times
-    /// the wavenumbers a hartree.
-    #[test]
-    fn the_reduced_constant_at_one_hartree_is_phi_in_atomic_units() {
-        let w = WAVENUMBERS_PER_HARTREE;
-        let phi = ELECTRON_MASSES_PER_DALTON.powf(1.5);
-        let got = reduced(phi, [w, -w, w]);
-        assert!((got / w - 1.0).abs() < 1e-14, "{got}");
-    }
 }
