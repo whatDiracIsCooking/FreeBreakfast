@@ -44,6 +44,22 @@
 //!   overtaken the truncation; the ladder's change is the half step's
 //!   rounding, about twice the step's, so the difference at h is within
 //!   about 2.5e-8 and the bar holds it with a margin of four.
+//! - **`sc_hessian_product` on the sphere** (#3994,
+//!   `the_product_on_the_sphere_is_the_rayleigh_functionals_hessian`):
+//!   three directions (ḣ, Ḃ, 0), (0, 0, ċ) and (ḣ, Ḃ, ċ), each ċ a unit
+//!   singlet orthogonal to the root plus 0.3 c, so the projection takes a
+//!   share along c off, at the same z. Its ẏ against the committed
+//!   five-point difference of F's c-gradient P(ĉ) y(ĉ) / |c| along the
+//!   straight line (`sphere`'s case, h = `TAKEN.h`, y that of
+//!   `sc_adjoint` plus `zc::adjoint` at ĉ = c / |c|), within 1e-7 of ẏ's
+//!   largest element; ½ ⟨t, product(t)⟩ against half the committed
+//!   seven-point second difference of F = E_corr + Φ at ĉ along t, within
+//!   1e-7 of |E_corr|, at h = `ENERGY_H` = 2⁻¹⁰ (the five-point stencil's
+//!   h⁴ truncation there was 2.6e-7 along the CI direction; the seven-point
+//!   ladder moves by at most 3.3e-9, its rounding about 1e-9); and
+//!   ⟨t_a, product(t_b)⟩ against ⟨t_b, product(t_a)⟩ over every pair,
+//!   within 1e-9 of the pairings' term scale. The guard is the class
+//!   energies and Φ, within 1e-9.
 //! - **The walk populates no empty perturber** along either direction:
 //!   every per-direction report's `populated` is empty, so the product is
 //!   the derivative the difference takes.
@@ -63,7 +79,8 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::sc_adjoint;
 use fb_mcscf::nevpt2::hessian_product::{
-    adjoint_tangent, phi_tangent, phi_tangent_scratch, source_tangent,
+    adjoint_tangent, phi_tangent, phi_tangent_scratch, product_len, sc_hessian_product,
+    sc_hessian_product_scratch, source_tangent,
 };
 use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 use fb_mcscf::nevpt2::sc_hvp::{
@@ -331,6 +348,24 @@ fn upload(
     Ok(())
 }
 
+/// The root down, its sign fixed on the host: its largest element
+/// positive.
+fn root(
+    held: &mut Held<'_>,
+    vector: &impl DeviceSlice<f64>,
+    dim: usize,
+    end: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<f64>> {
+    let mut c = download(held, vector, 0, dim, end)?;
+    let top = (0..dim)
+        .max_by(|&i, &j| c[i].abs().total_cmp(&c[j].abs()))
+        .unwrap_or(0);
+    if c[top] < 0.0 {
+        c.iter_mut().for_each(|x| *x = -*x);
+    }
+    Ok(c)
+}
+
 /// The more of SC's walk backwards' and its second order's scratch.
 fn walks(s: &Shared<Write>) -> Result<(usize, usize)> {
     let c = s.functional().counts;
@@ -427,14 +462,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
         let (bufs, got) = (&mut out.bufs, &mut out.got);
         out.cas.run(s, manager, held, lease, |held, p| {
-            // The root, its sign fixed on the host.
-            let mut c = download(held, &p.vector, 0, dim, &mut bufs.host)?;
-            let top = (0..dim)
-                .max_by(|&i, &j| c[i].abs().total_cmp(&c[j].abs()))
-                .unwrap_or(0);
-            if c[top] < 0.0 {
-                c.iter_mut().for_each(|x| *x = -*x);
-            }
+            let c = root(held, &p.vector, dim, &mut bufs.host)?;
             upload(held, &c, &mut bufs.vector, &mut bufs.host)?;
             upload(held, &host_h, &mut bufs.h_mo, &mut bufs.host)?;
             upload(held, &host_b, &mut bufs.b_mo, &mut bufs.host)?;
@@ -792,5 +820,456 @@ fn writes_the_difference_references() {
             difference: got.difference.clone(),
         },
     );
+    let sphere = water::run(Sphere, true);
+    let sg = &sphere.output(Sphere).got;
+    for k in 0..SPHERE_K {
+        let (d, half) = (&sg.difference[k], &sg.half[k]);
+        let n = d.len() - 1;
+        println!(
+            "sphere direction {k}: y's ladder moves by {:.2e} of {:.3e}; F's second difference \
+             {:.10e}, its ladder by {:.2e}",
+            worst(&d[..n], &half[..n]),
+            largest(&sg.y[k * n..(k + 1) * n]),
+            d[n],
+            (d[n] - half[n]).abs()
+        );
+    }
+    cases.insert(
+        "sphere".to_owned(),
+        fd::Case {
+            value: sphere_guard(sg),
+            difference: sg.difference.clone(),
+        },
+    );
     fd::write(TEST, &TAKEN, &cases);
+}
+
+/// The step of the energies' seven-point second difference (`sphere`'s
+/// case), `(2 E(±3h) − 27 E(±2h) + 270 E(±h) − 490 E(0)) / 180 h²`, its
+/// truncation `h⁶ E⁽⁸⁾ / 560`: the generator's ladder against
+/// `ENERGY_H / 2` measures its error.
+const ENERGY_H: f64 = 0.000_976_562_5;
+/// The product's symmetry, relative to the pairings' term scale.
+const SYMMETRIC: f64 = 1e-9;
+
+/// What the sphere's probe saw: the class energies' total and Φ, the
+/// directions on the host, the product's fields per direction, and under
+/// the generator each direction's difference of F's c-gradient with the
+/// energies' second difference last, at its step and at half of it.
+#[derive(Default)]
+struct SphereGot {
+    energies: Vec<f64>,
+    e_corr: f64,
+    phi: f64,
+    hd: Vec<f64>,
+    bd: Vec<f64>,
+    cd: Vec<f64>,
+    h: Vec<f64>,
+    lambda: Vec<f64>,
+    y: Vec<f64>,
+    reports: Vec<EmptyReport>,
+    difference: Vec<Vec<f64>>,
+    half: Vec<Vec<f64>>,
+}
+
+struct SphereBufs {
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    vector: DeviceBuf<f64>,
+    h_dot: DeviceBuf<f64>,
+    b_dot: DeviceBuf<f64>,
+    c_dot: DeviceBuf<f64>,
+    z: DeviceBuf<f64>,
+    product: DeviceBuf<f64>,
+    /// The generator's: a shifted c, sc_adjoint's arrays and bars, its
+    /// adjoint and 𝒲.
+    c_s: DeviceBuf<f64>,
+    arrays: DeviceBuf<f64>,
+    bars: DeviceBuf<f64>,
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    y: DeviceBuf<f64>,
+    w_act: DeviceBuf<f64>,
+    work: Vec<f64>,
+    host: Option<PinnedBuf<f64>>,
+}
+
+struct SphereOutput {
+    cas: Cas,
+    scratch: Option<Span<f64>>,
+    bufs: SphereBufs,
+    got: SphereGot,
+}
+
+/// The public product's probe: three directions with ċ any vector (a
+/// share along c included), through `sc_hessian_product`.
+#[derive(Clone, Copy)]
+struct Sphere;
+
+/// The sphere's directions: (ḣ, Ḃ, 0), (0, 0, ċ) and (ḣ, Ḃ, ċ), each ċ a
+/// unit singlet orthogonal to c plus 0.3 c, so the projection has
+/// something to take off.
+const SPHERE_K: usize = 3;
+
+impl Step<Run<SphereOutput, Write>> for Sphere {
+    const NAME: &'static str = "sphere";
+    type Output = SphereOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<SphereOutput, Write>) -> &Slot<SphereOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<Write>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<Write>, _: usize, on: &mut Demands<'_, Run<SphereOutput, Write>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<Write>, budget: &Budget<'_>) -> Result<SphereOutput> {
+        let f = s.functional();
+        let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
+        let (m2, qm2) = (m * m, q * m * m);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
+        let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let (need, host, work) = sc_hessian_product_scratch(&f, &spans, SPHERE_K, BATCH)?;
+        let scratch = device.span(need);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len);
+        let k = SPHERE_K;
+        Ok(SphereOutput {
+            cas,
+            scratch: Some(scratch),
+            bufs: SphereBufs {
+                h_mo: dev(m2),
+                b_mo: dev(qm2),
+                vector: dev(dim),
+                h_dot: dev(k * m2),
+                b_dot: dev(k * qm2),
+                c_dot: dev(k * dim),
+                z: dev(m2),
+                product: dev(k * product_len(&f, dim)),
+                c_s: dev(dim),
+                arrays: dev(f.arrays_len()),
+                bars: dev(f.arrays_len()),
+                h_bar: dev(m2),
+                lambda: dev(qm2),
+                y: dev(dim),
+                w_act: dev(f.counts.act.pow(2)),
+                work: vec![0.0; work],
+                host: Some(budget.pinned(0, host.max(k * qm2))),
+            },
+            got: SphereGot::default(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut SphereOutput,
+        view: &View<'_, Run<SphereOutput, Write>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let f = s.functional();
+        let (n, m, q, dim) = (s.dims.n_ao, f.n_mo(), f.counts.aux, s.dim());
+        let (m2, qm2, k_n) = (m * m, q * m * m, SPHERE_K);
+        let w = &s.water;
+        let (b_rows, _) = manager.b_whole()?;
+        let host_b = water::host_b_mo(&s.dims, &s.basis, &b_rows, &w.c, m);
+        let host_h = water::host_h_mo(n, &w.h, &w.c, m);
+        let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
+        let (bufs, got) = (&mut out.bufs, &mut out.got);
+        out.cas.run(s, manager, held, lease, |held, p| {
+            let c = root(held, &p.vector, dim, &mut bufs.host)?;
+            upload(held, &c, &mut bufs.vector, &mut bufs.host)?;
+            upload(held, &host_h, &mut bufs.h_mo, &mut bufs.host)?;
+            upload(held, &host_b, &mut bufs.b_mo, &mut bufs.host)?;
+            let nc = f.counts.core;
+            let zs = multipliers(m, nc, nc + f.counts.act);
+            upload(held, &zs, &mut bufs.z, &mut bufs.host)?;
+            let with_c = |seed: u64| -> Vec<f64> {
+                ci_direction(s, &c, seed)
+                    .iter()
+                    .zip(&c)
+                    .map(|(u, c)| u + 0.3 * c)
+                    .collect()
+            };
+            let (h0, b0) = direction(TAKEN.seed + 40, m, q);
+            let (h2, b2) = direction(TAKEN.seed + 42, m, q);
+            got.hd = [h0, vec![0.0; m2], h2].concat();
+            got.bd = [b0, vec![0.0; qm2], b2].concat();
+            got.cd = [
+                vec![0.0; dim],
+                with_c(TAKEN.seed + 41),
+                with_c(TAKEN.seed + 43),
+            ]
+            .concat();
+            upload(held, &got.hd, &mut bufs.h_dot, &mut bufs.host)?;
+            upload(held, &got.bd, &mut bufs.b_dot, &mut bufs.host)?;
+            upload(held, &got.cd, &mut bufs.c_dot, &mut bufs.host)?;
+
+            let gpu = held.gpu(0);
+            let len = product_len(&f, dim);
+            let none = part(&bufs.h_dot, 0, 0);
+            let result = sc_hessian_product(
+                gpu,
+                &f,
+                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                (&mut *p.spare, p.sets),
+                part(&bufs.vector, 0, dim),
+                part(&bufs.z, 0, m2),
+                BATCH,
+                (
+                    part(&bufs.h_dot, 0, k_n * m2),
+                    part(&bufs.b_dot, 0, k_n * qm2),
+                    part(&bufs.c_dot, 0, k_n * dim),
+                ),
+                (none, none, none),
+                (&mut part_mut(&mut bufs.product, 0, k_n * len), false),
+                (&mut bufs.host, &mut bufs.work),
+                &mut scratch,
+            )?;
+            got.energies = result.energies.classes.iter().map(|c| c.energy).collect();
+            got.e_corr = result.energies.total;
+            got.phi = result.phi;
+            got.reports = result.reports;
+            got.h = download(held, &bufs.product, 0, k_n * m2, &mut bufs.host)?;
+            got.lambda = download(held, &bufs.product, k_n * m2, k_n * qm2, &mut bufs.host)?;
+            let at_y = k_n * (m2 + qm2);
+            got.y = download(held, &bufs.product, at_y, k_n * dim, &mut bufs.host)?;
+            if !s.extra {
+                return Ok(());
+            }
+
+            // The generator: F = (E_corr + Φ)(h, B, c / |c|) and its
+            // c-gradient P(ĉ) y(ĉ) / |c| at (h + o ḣ, B + o Ḃ, c + o ċ).
+            let (hd, bd, cd) = (&got.hd, &got.bd, &got.cd);
+            let mut at = |held: &mut Held<'_>, k: usize, o: f64| -> Result<(f64, Vec<f64>)> {
+                let hs: Vec<f64> = (0..m2).map(|i| host_h[i] + o * hd[k * m2 + i]).collect();
+                let bs: Vec<f64> = (0..qm2).map(|i| host_b[i] + o * bd[k * qm2 + i]).collect();
+                let cs: Vec<f64> = (0..dim).map(|i| c[i] + o * cd[k * dim + i]).collect();
+                let norm = cs.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let unit: Vec<f64> = cs.iter().map(|x| x / norm).collect();
+                upload(held, &hs, &mut bufs.h_mo, &mut bufs.host)?;
+                upload(held, &bs, &mut bufs.b_mo, &mut bufs.host)?;
+                upload(held, &unit, &mut bufs.c_s, &mut bufs.host)?;
+                let gpu = held.gpu(0);
+                let counts = f.counts;
+                let (energies, _) = sc_adjoint(
+                    gpu,
+                    &f,
+                    (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                    p.sets,
+                    &part(&bufs.c_s, 0, dim),
+                    |x, bars, lambda, host, scratch| {
+                        class_energies_adjoint(
+                            gpu,
+                            &counts,
+                            &x.blocks(),
+                            &x.inputs(),
+                            BATCH,
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        )
+                    },
+                    (&mut bufs.arrays, &mut bufs.bars),
+                    (
+                        &mut part_mut(&mut bufs.h_bar, 0, m2),
+                        &mut part_mut(&mut bufs.lambda, 0, qm2),
+                        &mut part_mut(&mut bufs.y, 0, dim),
+                    ),
+                    &mut bufs.host,
+                    &mut scratch,
+                )?;
+                let phi = zc::adjoint(
+                    gpu,
+                    &f,
+                    (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                    (&mut *p.spare, p.sets),
+                    (&[1.0], part(&bufs.c_s, 0, dim)),
+                    part(&bufs.z, 0, m2),
+                    (
+                        &mut part_mut(&mut bufs.h_bar, 0, m2),
+                        &mut part_mut(&mut bufs.lambda, 0, qm2),
+                        &mut part_mut(&mut bufs.y, 0, dim),
+                        &mut bufs.w_act,
+                    ),
+                    (&mut bufs.host, &mut bufs.work),
+                    &mut scratch,
+                )?;
+                let y = download(held, &bufs.y, 0, dim, &mut bufs.host)?;
+                let cy: f64 = unit.iter().zip(&y).map(|(a, b)| a * b).sum();
+                let g = y
+                    .iter()
+                    .zip(&unit)
+                    .map(|(y, u)| (y - cy * u) / norm)
+                    .collect();
+                Ok((energies.total + phi, g))
+            };
+            let (e0, _) = at(held, 0, 0.0)?;
+            for (step, e_step, into) in [(TAKEN.h, ENERGY_H, 0), (TAKEN.h / 2.0, ENERGY_H / 2.0, 1)]
+            {
+                for k in 0..k_n {
+                    let mut d = vec![0.0; dim];
+                    for (o, wt) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                        let (_, g) = at(held, k, o * step)?;
+                        for (d, x) in d.iter_mut().zip(g) {
+                            *d += wt * x / (12.0 * step);
+                        }
+                    }
+                    let mut second = -490.0 * e0;
+                    for (o, wt) in [
+                        (-3.0, 2.0),
+                        (-2.0, -27.0),
+                        (-1.0, 270.0),
+                        (1.0, 270.0),
+                        (2.0, -27.0),
+                        (3.0, 2.0),
+                    ] {
+                        second += wt * at(held, k, o * e_step)?.0;
+                    }
+                    d.push(second / (180.0 * e_step * e_step));
+                    match into {
+                        0 => got.difference.push(d),
+                        _ => got.half.push(d),
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<SphereOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<SphereOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The sphere's guard: the class energies and Φ.
+fn sphere_guard(got: &SphereGot) -> Vec<f64> {
+    let mut v = got.energies.clone();
+    v.push(got.phi);
+    v
+}
+
+/// ⟨t_a, product(t_b)⟩ over (h, B, c), and its term scale: Σ of each
+/// pairing's |terms|.
+fn pairing(
+    got: &SphereGot,
+    (a, b): (usize, usize),
+    (m2, qm2, dim): (usize, usize, usize),
+) -> (f64, f64) {
+    let mut value = 0.0;
+    let mut scale = 0.0;
+    for (t, p, n) in [
+        (&got.hd, &got.h, m2),
+        (&got.bd, &got.lambda, qm2),
+        (&got.cd, &got.y, dim),
+    ] {
+        for (x, y) in t[a * n..(a + 1) * n].iter().zip(&p[b * n..(b + 1) * n]) {
+            value += x * y;
+            scale += (x * y).abs();
+        }
+    }
+    (value, scale)
+}
+
+/// `sc_hessian_product` on the sphere (#3994): acceptance lines 1's y, 2
+/// and 3 of `docs/nevpt2_hessian.md`'s product, over one run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
+    let plan = water::run(Sphere, false);
+    let s = &plan.bus().shared;
+    let got = &plan.output(Sphere).got;
+    let f = s.functional();
+    let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
+    let reference = fd::read(TEST, &TAKEN, "sphere");
+    let moved = fd::guard(TEST, &reference, &sphere_guard(got), GUARD);
+    println!("the guard moved by {moved:.1e} since the reference");
+    assert_eq!(
+        reference.difference.len(),
+        SPHERE_K,
+        "a difference a direction"
+    );
+    for (k, report) in got.reports.iter().enumerate() {
+        assert!(
+            report.populated.iter().all(Vec::is_empty),
+            "direction {k} populates an empty perturber: {report:?}"
+        );
+    }
+    for k in 0..SPHERE_K {
+        let d = &reference.difference[k];
+        // Line 1's y: F's c-gradient's tangent.
+        let y = &got.y[k * dim..(k + 1) * dim];
+        let scale = largest(y);
+        let off = worst(y, &d[..dim]);
+        println!(
+            "direction {k}: y on the sphere off the difference by {off:.2e} of its largest \
+             {scale:.3e} ({:.1e})",
+            off / scale
+        );
+        assert!(
+            off <= DIFFERENCE * scale,
+            "direction {k}: y on the sphere is {off:e} off, past {:e}",
+            DIFFERENCE * scale
+        );
+        // Line 3: ½ ⟨t, product(t)⟩ against ½ F's second difference.
+        let (quad, _) = pairing(got, (k, k), (m2, qm2, dim));
+        let off = 0.5 * (quad - d[dim]).abs();
+        let bar = DIFFERENCE * got.e_corr.abs();
+        println!(
+            "direction {k}: ½ ⟨t, Ht⟩ {:.10e} off ½ the second difference by {off:.2e} (bar \
+             {bar:.2e})",
+            0.5 * quad
+        );
+        assert!(
+            off <= bar,
+            "direction {k}: ½ ⟨t, Ht⟩ is {off:e} off, past {bar:e}"
+        );
+    }
+    // Line 2: symmetric over every pair.
+    for a in 0..SPHERE_K {
+        for b in a + 1..SPHERE_K {
+            let (ab, s_ab) = pairing(got, (a, b), (m2, qm2, dim));
+            let (ba, s_ba) = pairing(got, (b, a), (m2, qm2, dim));
+            let scale = s_ab.max(s_ba);
+            let off = (ab - ba).abs();
+            println!(
+                "pair ({a}, {b}): ⟨t_a, Ht_b⟩ {ab:.10e} against {ba:.10e}, off by {off:.1e} of \
+                 {scale:.3e}"
+            );
+            assert!(
+                off <= SYMMETRIC * scale,
+                "pair ({a}, {b}): asymmetric by {off:e}, past {:e}",
+                SYMMETRIC * scale
+            );
+        }
+    }
 }
