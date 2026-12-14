@@ -1,14 +1,19 @@
-//! The NEVPT2 response's RDM tiles, declared under a cap (#3941,
-//! `docs/nevpt2_gradient.md`, "What it holds"): the scratch the builders,
-//! their adjoint and the QD adjoint declare holds the `n_act⁶` arrays
-//! whole and the tile of determinants that forms them at most 512 MiB,
-//! never under one determinant's. The host alone: the declarations are
+//! The NEVPT2 response's RDM tiles and aux batches, declared under a cap
+//! (#3941, #3942, `docs/nevpt2_gradient.md`, "What it holds"): the scratch
+//! the builders, their adjoint and the QD adjoint declare holds the
+//! `n_act⁶` arrays whole and the tile of determinants that forms them at
+//! most 512 MiB, never under one determinant's, and the `n_aux n_mo²`
+//! batches of Λ's copy, Λ's read-back and z^c's products at most 512 MiB
+//! each, never under one row's. The host alone: the declarations are
 //! arithmetic over the counts.
 
 use fb_ci::rdm::{rdm3_adjoint_scratch_len, rdm3_scratch_len};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::StringSet;
+use fb_core_gpu::budget::Layout;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::qd_adjoint;
+use fb_mcscf::nevpt2::{qd_adjoint, zc};
 
 /// The cap's doubles.
 const CAP: usize = (512 << 20) / size_of::<f64>();
@@ -76,4 +81,58 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
     let n_det = choose(4, 2).pow(2);
     assert!(f.builders_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det));
     assert!(f.adjoint_scratch(n_det).unwrap().0 >= rdm3_adjoint_scratch_len(4, n_det, true));
+}
+
+/// At L-RSB's CAS(12,12), every `n_aux n_mo²` tenant the adjoint, the
+/// orbital source and z^c declare is a batch under the cap, never the
+/// whole 5.4 GiB (#3942): Λ's copy for its symmetrization, Λ's columns on
+/// their way down beside D, and z^c's two products beside its held arrays
+/// and the sigma's phases; at counts whose tensors fit the cap, one batch,
+/// the whole tensor's.
+#[test]
+fn the_aux_batches_are_capped_and_a_small_case_is_one_batch() {
+    let f = lrsb(12);
+    let (n, m, q, a) = (530, f.n_mo(), f.counts.aux, f.counts.act);
+    let whole = q * m * m;
+    let (adjoint, _) = f.adjoint_scratch(1).unwrap();
+    assert!(
+        adjoint <= CAP.max(f.builders_scratch(1).unwrap().0),
+        "the adjoint's Λ copy past the cap: {adjoint} doubles, Λ {whole}"
+    );
+    let (d, pinned) = f.source_scratch(n);
+    assert_eq!(d, n * m);
+    assert!(
+        pinned - n * m <= CAP,
+        "Λ's read-back past the cap: {pinned} doubles"
+    );
+    let set = StringSet::new(a, a / 2).unwrap();
+    let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+    let n_det = sigma.dim(CiLayout::Full);
+    let phases = n_det + sigma.scratch_len(CiLayout::Full);
+    let held = 2 * m * m + 2 * q + a * a + 1;
+    let (zc, _, _) = zc::adjoint_batched_scratch(&f, 1, &sigma);
+    assert!(
+        zc - held <= CAP.max(phases),
+        "z^c's products past the cap: {zc} doubles"
+    );
+
+    let f = Functional {
+        counts: Counts {
+            aux: 10,
+            core: 2,
+            act: 4,
+            virt: 5,
+        },
+        frozen: 1,
+        electrons: 4,
+    };
+    let m = f.n_mo();
+    assert!(f.adjoint_scratch(36).unwrap().0 >= 10 * m * m);
+    assert_eq!(f.source_scratch(14).1, 10 * m * m + 14 * m);
+    let set = StringSet::new(4, 2).unwrap();
+    let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+    assert_eq!(
+        zc::adjoint_batched_scratch(&f, 3, &sigma),
+        zc::adjoint_scratch(&f, 3, &sigma)
+    );
 }

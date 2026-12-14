@@ -18,7 +18,7 @@
 //!    and ε.
 //! 2. **A^corr**, [`orbital_source`] over E_corr's h̄ and Λ, and **z^c**,
 //!    [`zc::multipliers`] of A^corr and ε.
-//! 3. **Φ = ⟨z^c, f⟩ backwards**, [`zc::adjoint`] at the root's weight 1,
+//! 3. **Φ = ⟨z^c, f⟩ backwards**, [`zc::adjoint_batched`] at the root's weight 1,
 //!    added onto E_corr's h̄, Λ and y: corr + Φ field by field.
 //! 4. **X and A of E_corr + Φ**, [`orbital_source`] over the sums.
 //! 5. **The right-hand sides** in the energy's rows: over the packed pairs
@@ -49,7 +49,7 @@
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `lagrangian_gradient` up to the gate, `sc_gradient`, `pc_gradient` | [`Tenants::lagrangian`], the walk passed in |
-//! | `add_adjoint` | [`zc::adjoint`] adding onto E_corr's h̄, Λ and y, then one [`orbital_source`] over the sums |
+//! | `add_adjoint` | [`zc::adjoint_batched`] adding onto E_corr's h̄, Λ and y, then one [`orbital_source`] over the sums |
 //! | `lagrangian_zvector` at one column | [`BlockTenants::solve`] on the caller's H̃ |
 //! | `active_strings`, `casscf_integrals`, `response::fock`, the H̃ inside the call | the caller's strings and H̃ |
 //! | `ScGradient`'s energies, `zc` and multipliers | [`Lagrangian`], and the caller's z^c, Z and z |
@@ -107,7 +107,7 @@
 //! - **q** after step 4: p_r = ∂(E\[W\] + Φ^SA)/∂w_r = ⟨γ̄_SA, γ_r⟩ +
 //!   ⟨𝒲, γ_r⟩, `qd_adjoint`'s weight bars and Φ's off ⟨c_r, y^c_r⟩ =
 //!   2 w_r ⟨𝒲, γ_r⟩ (the roots' overlaps with ȳ before and after
-//!   [`zc::adjoint`] adds y^c), then **q = W′ᵀ p**. Σ_s q_s E_s joins the
+//!   [`zc::adjoint_batched`] adds y^c), then **q = W′ᵀ p**. Σ_s q_s E_s joins the
 //!   functional: b_o's CAS part is taken at the mix ρ + q, g^ρ + Σ_s q_s
 //!   g_s since q sums to 0 and the core is ω's. The CI and rotation rows
 //!   and z^c are the fixed-weight ones.
@@ -398,7 +398,7 @@ impl Spans {
     /// ([`Functional::arrays_len`] each), y (the CI dimension), A, z^c
     /// (`n_mo²` each), 𝒲 (`n_act²`), the packed pairs, one scratch the most
     /// of [`Functional::adjoint_scratch`]'s beside the walk's,
-    /// [`Functional::source_scratch`]'s and [`zc::adjoint_scratch`]'s, Φ's
+    /// [`Functional::source_scratch`]'s and [`zc::adjoint_batched_scratch`]'s, Φ's
     /// sigma tables, and [`BlockSpans::new`]'s at one root and one column.
     /// Pinned: a host end the most of theirs and of A's and y's reads, and
     /// a host work the more of Φ's and the right-hand sides'. Then the
@@ -462,7 +462,7 @@ impl Spans {
         let count = Pairs::new(m, f.frozen + f.counts.core, act)?.count();
         let sigma = SigmaSpans::new(device, alpha, beta)?;
         let (sd, sp) = f.source_scratch(n_ao);
-        let (zd, zp, zw) = zc::adjoint_scratch(f, roots, &sigma);
+        let (zd, zp, zw) = zc::adjoint_batched_scratch(f, roots, &sigma);
         let (ad, ap) = f.adjoint_scratch(dim)?;
         let (mut len, mut bars_len) = (f.arrays_len(), f.arrays_len());
         let (mut ad, mut ap) = (ad, ap);
@@ -511,7 +511,7 @@ impl Spans {
     /// four users of the one scratch, which is the most of them: the
     /// adjoint's ([`Functional::adjoint_scratch`]'s, with QD
     /// [`qd_adjoint::adjoint_scratch`]'s), the class walk's, the orbital
-    /// source's and z^c's ([`zc::adjoint_scratch`]'s).
+    /// source's and z^c's ([`zc::adjoint_batched_scratch`]'s).
     #[must_use]
     pub fn parts(&self) -> [(&'static str, usize); 6] {
         let [adjoint, walk, source, zc] = self.users;
@@ -724,7 +724,7 @@ impl<'a> Tenants<'a> {
     /// a weight under 1e-8; `Numerical` for two equal-weight roots under
     /// 1e-8 hartree apart, or a Z-vector whose unreduced residual is past
     /// `tolerance`; `qd_adjoint`'s, the walk's, [`orbital_source`]'s,
-    /// [`zc::multipliers`]', [`zc::adjoint`]'s, [`fock::build`]'s and
+    /// [`zc::multipliers`]', [`zc::adjoint_batched`]'s, [`fock::build`]'s and
     /// [`BlockTenants::solve`]'s; a read's or an enqueue's failure.
     ///
     /// # Panics
@@ -1017,7 +1017,7 @@ impl<'a> Tenants<'a> {
             Some(_) => self.overlaps(held, &roots)?,
             None => Vec::new(),
         };
-        let phi = zc::adjoint(
+        let phi = zc::adjoint_batched(
             held.gpu(GPU0),
             &f,
             (h_mo, b_mo),
@@ -1306,7 +1306,7 @@ impl<'a> Tenants<'a> {
     /// # Errors
     /// [`sc_adjoint`]'s, the walk's, [`orbital_source`]'s,
     /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
-    /// pair A resolves), [`zc::adjoint`]'s and [`BlockTenants::solve`]'s;
+    /// pair A resolves), [`zc::adjoint_batched`]'s and [`BlockTenants::solve`]'s;
     /// `Numerical` for a Z-vector whose unreduced residual is past
     /// `tolerance`; [`Self::gate`]'s, `Numerical` naming the block past
     /// 1e-8; a read's, a pack's or an enqueue's failure.
@@ -1424,7 +1424,7 @@ impl<'a> Tenants<'a> {
         self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
 
         // 3. Φ backwards, added onto E_corr's: corr + Φ field by field.
-        let phi = zc::adjoint(
+        let phi = zc::adjoint_batched(
             held.gpu(GPU0),
             &f,
             (h_mo, b_mo),

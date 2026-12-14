@@ -545,7 +545,10 @@ single GPU.
   every GPU. Its O(N⁴) slabs are walked a batch at a time, never required
   whole ([`nevpt2.md`](nevpt2.md), "Where it runs and what it holds").
   Holding B's blocks on the host and dealing the walks over the GPUs is a
-  later milestone's.
+  later milestone's. Its gradient's B and Λ are the same departure
+  ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"); what
+  works on them, Λ's copy, its read-back and z^c's products, is batched
+  under a cap.
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20
   batches, and a width of one costs 5.6× to 11.6×. The Hessian's

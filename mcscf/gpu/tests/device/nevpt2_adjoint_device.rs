@@ -49,11 +49,14 @@
 //!   `sc_adjoint`'s energies are `sc_energy`'s within 1e-12 hartree and its
 //!   ε the builders' within 1e-12 of the largest.
 //! - **In tiles against one**: `sc_adjoint` again under `with_tile_cap`,
-//!   `rdm3_adjoint` in two tiles and its forward whole, against the whole
-//!   vector's one tile: the class energies and h̄ within 1e-13 of their
-//!   largest element, and y and Λ within 1e-13 of their term scales, upper
-//!   bounds of the magnitudes each element sums, as tiling reorders those
-//!   sums.
+//!   `rdm3_adjoint` in two tiles and its forward whole, and Λ symmetrized
+//!   in batches of aux rows, against the whole vector's one tile: the class
+//!   energies and h̄ within 1e-13 of their largest element, and y and Λ
+//!   within 1e-13 of their term scales, upper bounds of the magnitudes each
+//!   element sums, as tiling reorders those sums. And `orbital_source`
+//!   under the cap, Λ read back in batches of its columns, its X within
+//!   twice γ_K of the magnitudes its D sums of the whole read's
+//!   (`source_bar`).
 //! - **h̄ and every Λ_L symmetric exactly**: they are symmetrized last, so a
 //!   reader of X sees no antisymmetric part the directions do not move.
 //! - **`orbital_source`'s X against the five-point difference of
@@ -530,6 +533,73 @@ struct Tiled {
     h_bar: Vec<f64>,
     lambda: Vec<f64>,
     y: Vec<f64>,
+    /// `orbital_source`'s X over the whole run's h̄ and Λ under
+    /// [`TILE_CAP`], Λ down in batches of three columns, and its bar
+    /// against the whole run's X, element by element ([`source_bar`]).
+    x: Vec<f64>,
+    x_bar: Vec<f64>,
+}
+
+/// γ_k = k u / (1 − k u), u = 2⁻⁵³: the bound on a sum of k products'
+/// rounding, of the sum of their magnitudes, in any order.
+fn depth(k: usize) -> f64 {
+    let ku = k as f64 * f64::EPSILON / 2.0;
+    ku / (1.0 - ku)
+}
+
+/// X's bar, Λ read back in batches of its columns against whole, by
+/// analysis. Each batch is `EriManager::lambda` over its columns l, whose
+/// aux batches and gemm shapes follow the columns' count, so each element
+/// of D = Σ_L B^L_AO C Λ_L takes its `n_aux n_ao + n_mo` products in
+/// another order: within γ_K, K = n_aux n_ao + n_mo, of
+/// `T_D = Σ_L |B^L_AO| |C| |Λ_L|` of the exact value, and the two D within
+/// 2 γ_K T_D of each other. X = 2 Cᵀ D + 2 h h̄ then moves by at most
+/// `2 |C|ᵀ (2 γ_K T_D)` through D and by its own gemm's rounding of the
+/// moved D, `2 γ_{n_ao + 2} 2 |C|ᵀ T_D` between the two; h h̄ is the same
+/// product of the same inputs. `b` is B's packed rows, `c` the orbitals
+/// `n_ao × n_mo` and `lambda` Λ in B_MO's layout; X's bar is column-major.
+fn source_bar(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], lambda: &[f64]) -> Vec<f64> {
+    let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
+    let m = c.len() / n;
+    let mut pair = vec![(0, 0); n_col];
+    pair_columns(dims, basis, |col, mu, nu, _| {
+        pair[col] = (mu as usize, nu as usize)
+    });
+    let c: Vec<f64> = c.iter().map(|v| v.abs()).collect();
+    let mut square = vec![0.0; n * n];
+    let mut half = vec![0.0; n * m];
+    let mut t_d = vec![0.0; n * m];
+    for row in 0..q {
+        for (&(mu, nu), &x) in pair.iter().zip(&b[row * n_col..][..n_col]) {
+            square[mu + n * nu] = x.abs();
+            square[nu + n * mu] = x.abs();
+        }
+        for y in 0..m {
+            for nu in 0..n {
+                half[nu + n * y] = (0..m)
+                    .map(|r| c[nu + n * r] * lambda[(y * m + r) * q + row].abs())
+                    .sum();
+            }
+        }
+        for y in 0..m {
+            for mu in 0..n {
+                t_d[mu + n * y] += (0..n)
+                    .map(|nu| square[mu + n * nu] * half[nu + n * y])
+                    .sum::<f64>();
+            }
+        }
+    }
+    let factor = 2.0 * (2.0 * depth(q * n + m) + 2.0 * depth(n + 2));
+    let mut bar = vec![0.0; m * m];
+    for y in 0..m {
+        for x in 0..m {
+            bar[x + m * y] = factor
+                * (0..n)
+                    .map(|mu| c[mu + n * x] * t_d[mu + n * y])
+                    .sum::<f64>();
+        }
+    }
+    bar
 }
 
 /// `sc_energy` at the undisplaced point and at `TAKEN`'s stencil, by
@@ -1129,6 +1199,31 @@ impl Step<Run> for Probe {
                 a: download(held, &out.a, m2, &mut out.staging)?,
                 transition: download(held, &out.transition, a * a, &mut out.staging)?,
             });
+            // The orbital source again over the same h̄ and Λ, Λ down in
+            // batches of its columns under the cap, and X's bar.
+            with_tile_cap(TILE_CAP, || {
+                orbital_source(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    &f,
+                    part(&out.c, 0, n * m),
+                    (
+                        part(&out.h_mo, 0, m2),
+                        part(&out.h_bar, 0, m2),
+                        part(&out.lambda, 0, bq),
+                    ),
+                    (
+                        &mut part_mut(&mut out.x, 0, m2),
+                        &mut part_mut(&mut out.a, 0, m2),
+                    ),
+                    &mut out.staging,
+                    &mut out.scratch,
+                )
+            })?;
+            let x_batched = download(held, &out.x, m2, &mut out.staging)?;
+            let whole_lambda = &out.adjoints.last().expect("pushed").lambda;
+            let x_bar = source_bar(&s.dims, &s.basis, &b_rows, &r.c, whole_lambda);
             // Again under a cap of seven determinants' adjoint tile.
             let gpu = held.gpu(0);
             let (energies, _) = with_tile_cap(TILE_CAP, || {
@@ -1165,6 +1260,8 @@ impl Step<Run> for Probe {
                 )
             })?;
             out.tiled.push(Tiled {
+                x: x_batched,
+                x_bar,
                 scale,
                 lambda_scale,
                 dm1: dm1_run,
@@ -1545,7 +1642,11 @@ fn the_adjoints_match_the_difference_of_sc_energy_with_and_without_a_frozen_core
 /// ([`Tiled::scale`], [`Tiled::lambda_scale`]), as tiling changes the
 /// gemms' shapes and so each element's order of summation, whose rounding
 /// is a depth constant times u = 2⁻⁵³ times the sum of the products'
-/// magnitudes; all-electron and frozen.
+/// magnitudes; all-electron and frozen. Under the cap Λ's symmetrization
+/// runs in batches of eighteen aux rows too, the same two products an
+/// element, and `orbital_source` over the whole run's h̄ and Λ reads Λ
+/// down three columns at a time: X within [`source_bar`]'s bar of the
+/// whole run's, element by element.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_adjoint_in_several_tiles_is_the_one_tiles_with_and_without_a_frozen_core() {
@@ -1610,6 +1711,19 @@ fn the_adjoint_in_several_tiles_is_the_one_tiles_with_and_without_a_frozen_core(
             "frozen {fr}: y: {off:e} of the term scale {:e}",
             tiled.scale
         );
+        assert_eq!(tiled.x.len(), whole.x.len());
+        let mut worst = 0.0_f64;
+        for (k, ((g, w), b)) in tiled.x.iter().zip(&whole.x).zip(&tiled.x_bar).enumerate() {
+            let off = (g - w).abs();
+            assert!(
+                off <= *b,
+                "frozen {fr}: X at {k}: batched off by {off:e}, past {b:e}"
+            );
+            if *b > 0.0 {
+                worst = worst.max(off / b);
+            }
+        }
+        println!("frozen {fr}: X in column batches: worst element at {worst:.1e} of its bar");
     }
 }
 
