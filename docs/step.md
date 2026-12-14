@@ -11,7 +11,8 @@ item carries its state:
   specification; the item names what is missing. The property traits and
   the moves that wait on them ("Targets and intermediates") are such
   items: the milestone that was to build them stopped short of them
-  (GitHub milestone 63), and they may still be built.
+  (GitHub milestone 63), and they may still be built;
+  [`derivatives.md`](derivatives.md) is their specification.
 
 The four pages that described the step before it cite it rather than
 restate it: [`design.md`](design.md), "A step's design", for the questions

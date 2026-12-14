@@ -1,0 +1,317 @@
+# Rust rebuild: derivatives
+
+**This page is what every method's derivatives share.** It was written
+before the refactor's third milestone was finished (GitHub milestone 76,
+"Refactor 3, continued: one gradient, one Hessian over the method"), as
+the contract its issues build, the way [`step.md`](step.md) was the
+second milestone's: the property steps, generic over the method; the
+density contract a method hands the shared integral-side steps; the
+layout of the Hessian and the cubic; and what each method implements
+with a body of its own. Each item carries its state, **built** with the
+PR or issue that built it, or **not built** with the issue that builds
+it. The mathematics stays on each method's page, which cites this one for
+what it shares: [`gradient.md`](gradient.md), [`hessian.md`](hessian.md),
+[`cubic.md`](cubic.md), [`mp2_gradient.md`](mp2_gradient.md),
+[`mp2_hessian.md`](mp2_hessian.md), [`ccsd_gradient.md`](ccsd_gradient.md),
+[`casscf_gradient.md`](casscf_gradient.md),
+[`casscf_hessian.md`](casscf_hessian.md),
+[`nevpt2_gradient.md`](nevpt2_gradient.md) and
+[`nevpt2_hessian.md`](nevpt2_hessian.md).
+
+Each rule this page states has a row in
+[`rules/steps.md`](rules/steps.md), "The derivative properties", with its
+check, or marked unenforced naming the issue that builds it
+([`rules.md`](rules.md), "Enforced at birth"). What a step is, its trait
+and its tables are [`step.md`](step.md)'s, cited rather than restated.
+
+## What the methods share
+
+Every method's derivatives call the same `EriManager` entries
+([`programming_model.md`](programming_model.md), "The EriManager"),
+`gradient`, `gradient_stores`, `three_center` and `hessian`, over the same
+argument types ("The argument types", below). What is duplicated is the
+steps around them: five methods each have a gradient step set of their
+own, and three a Hessian's.
+
+| The gradient's piece | SCF | MP2 | CCSD | CASSCF, NEVPT2 |
+|---|---|---|---|---|
+| D and W | `one_electron_gradient` reads the SCF's D and builds W | `mp2_gradient` forms D_rel and reads W from `mp2_response` | `ccsd_gradient` reads them from `ccsd_response` | `casscf_df_gradient` builds them on gpu0 |
+| One-electron terms | `one_electron_gradient`, a host step | inside `mp2_gradient` | inside `ccsd_gradient` | inside `casscf_gradient` |
+| The fitted half | `df_gradient`: `EriManager::gradient` at the occupied factor | `mp2_df_gradient`: two transforms and Γ, then `three_center` | `ccsd_df_gradient`: `gradient_stores` | `casscf_df_gradient`: `EriManager::active_space`, then `gradient_stores` |
+| Metric term, sum, files | `gradient` | `mp2_gradient` | `ccsd_gradient` | `casscf_gradient`, NEVPT2's behind `nevpt2_response` |
+
+The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
+the SCF, `mp2_df_hessian` and `mp2_hessian` beside them under MP2, and
+`casscf_df_hessian`, `casscf_hessian_response` and `casscf_hessian` under
+the CASSCF ([`hessian.md`](hessian.md), "Steps";
+[`mp2_hessian.md`](mp2_hessian.md), "Steps";
+[`casscf_hessian.md`](casscf_hessian.md), "Steps"). The sums repeat the
+same loop over the same terms, and the integral-side steps are bound to
+one method's step as their density source, so each method re-implements
+them.
+
+## The property steps
+
+State: not built (#3930, #3931, #3933 to #3939). The spelling is
+probed: `steps/tests/host/property_traits_host.rs` compiles it against
+`fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
+below).
+
+**A property is a family of step types, each a named generic struct over
+the method**, with one name, one table, one bus slot, one `Output` type
+and one file set ([`step.md`](step.md), "Targets and intermediates"):
+
+| Step | Table | What it is |
+|---|---|---|
+| `Densities<M>` | `densities`, `load` and `write` alone | D and W, the contract's zeroth order on the host and gpu0 ("Two slots", below) |
+| `OneElectronGradient<M>` | `one_electron_gradient` | The one-electron terms, `fb_integrals_host::df_gradient::one_electron_terms` at D and W |
+| `DfGradient<M>` | `df_gradient` | The contract's fitted half and the three-center term |
+| `Gradient<M>` | `gradient` | The sum, the property's target |
+| `OneElectronHessian<M>` | `one_electron_hessian` | The one-electron second derivatives at D and W |
+| `DfHessian<M>` | `df_hessian` | The explicit pass, `EriManager::hessian` |
+| `Hessian<M>` | `hessian` | The sum, the property's target |
+| `Multipoles<M>` | `multipoles` | The moments of the method's density |
+| `Nac<M>` | `nac` | The nonadiabatic coupling, the property's target |
+| `Cubic<M>` | `cubic` | The cubic force constants, the property's target |
+
+- **A blanket impl where the body is one, an impl a method where it is
+  not.** `OneElectronGradient<M>` is one body over every method's
+  `Densities<M>`; `DfGradient<M>` is an impl a method, each with its own
+  `Reads` and its own file list. A blanket impl whose body has a part
+  that differs takes it from one hook the method implements, a trait of
+  `fb-steps` whose name and items the building PR settles
+  ([`step.md`](step.md), "The trait, item by item"); a method whose body
+  differs past a hook has an impl of its own beside the blanket one.
+- **No step is named through an associated type.** A reader names the
+  step, `Densities<M>`, never `M::Densities`. A sum's `Reads` is
+  `(Densities<M>, OneElectronGradient<M>, DfGradient<M>)` and its body
+  reads each by `view.read`, which infers each one's place in the tuple
+  in the generic body ([`step.md`](step.md), "Reads and the optional
+  read").
+- **One slot, so one `Output` type, a property step.** A step's `slot`
+  returns the bus's one slot for every instantiation, so what one method
+  adds to an `Output`, a record's extra fields, is a part of that one
+  type, filled where the method has it.
+- **The methods are unit structs**, one a method table: `Scf`, `Mp2`,
+  `Ccsd` and `Casscf`, and `Nevpt2` for what NEVPT2 implements apart.
+  The unit structs, the property steps and the hooks are `fb-steps`',
+  which holds every step; a method crate names no step
+  ([`step.md`](step.md), "The step's side and the method crate's").
+- **`Cubic<M>` has one impl, `Cubic<Scf>`.** It is generic so that
+  `[cubic]` under MP2 is refused as every missing property is ("The
+  refusal", below). `Nac<M>` is declared because two methods implement
+  it, `Nac<Casscf>` and `Nac<Nevpt2>` (decided 2026-12-13, replacing "not
+  declared until something implements it").
+
+### One registry row an instantiation
+
+**Each instantiation is one row of the registry's step list**
+([`step.md`](step.md), "The registry"), `Gradient<Scf>` and
+`Gradient<Mp2>` two rows of one name, as `MultipolesStep` and
+`Mp2MultipolesStep` are today. A run plans one method, so it plans at
+most one row a name, and a lookup by name takes the one the plan holds.
+
+**The run's method picks the row.** A flat property table requests the
+instantiation of the run's method, which replaces the `match` on the
+method in `requests` ([`step.md`](step.md), "Targets and
+intermediates"). NEVPT2's gradient and Hessian are `Gradient<Casscf>`
+and `Hessian<Casscf>` behind `nevpt2_response`, as they are
+`casscf_gradient` and `casscf_hessian` today; NEVPT2's coupling is
+`Nac<Nevpt2>`.
+
+**The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
+`[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]` and
+`[ccsd_df_gradient]` into `[df_gradient]`, `[mp2_df_hessian]` into
+`[df_hessian]`, `[mp2_hessian]` and `[casscf_hessian]` into `[hessian]`,
+and `[nevpt2_nac]` into `[nac]`: each old name refused by name, the
+message giving the new one, as a moved key is ([`step.md`](step.md), "A
+key lives with its step"). Each folded table ends one of rule 1's listed
+exceptions ([`step.md`](step.md), "The four rules").
+
+### The refusal
+
+**A property the run's method does not implement is refused in one
+shape:** the table, the method, and the methods that implement it, at
+the table's line, `InvalidConfig`:
+
+```text
+config:<line>: [cubic]: mp2 has no third derivative (implemented by: scf)
+```
+
+**A reference the property does not support is the same shape with the
+option named**, at that option's line, `Unsupported`:
+
+```text
+config:<line>: [gradient]: scf at multiplicity = 2 has no gradient (implemented by: scf at multiplicity = 1)
+```
+
+The list of methods is read from the registry's rows, never written by
+hand, so a new impl joins it. The open-shell refusals, written by hand in
+each sum's table check today, move into the property impls with it. A
+property table in a run with no method keeps rule 2's own refusal
+([`step.md`](step.md), "The four rules").
+
+### The probe
+
+State: built (#3925).
+`steps/tests/host/property_traits_host.rs` holds the spelling against
+`fb_core_gpu::flow`'s real `Step` and `Bus`: three unit methods; a
+`Densities<M>` and a `DfGradient<M>` with an impl a method and different
+`Reads`; a `Gradient<M>` with a blanket impl over a hook, whose `Reads`
+is `(Densities<M>, DfGradient<M>)` and whose generic body reads both,
+beside an impl of its own for a third method; every instantiation on one
+slot. Each method's plan is built and run, and the sum is its method's.
+
+## The density contract
+
+What a method hands the shared integral-side steps: D and W, a list of
+Coulomb pairs, the non-Coulomb part as exchange factors or as fitted
+stores, never both, and, for the Hessian, the cross terms' two sides.
+Density-fitted, one aux set: the conventional ERI has no derivative
+([`conventional_eri.md`](conventional_eri.md), "What refuses the mode").
+
+### The argument types
+
+State: built (GitHub milestone 63: #2937, #2938, #2939). They are
+`fb_integrals::df_eri`'s, beside the manager that takes them; the owning
+`Output`s are `fb-steps`'.
+
+| Type | What it is | Taken by |
+|---|---|---|
+| `ExchangeFactor` | `(C, k, s)`: a factor of the exchange, which the manager fits | `EriManager::gradient`, the factors form |
+| `CoulombPair` | `(d, D)`: a fitted vector against an AO density, `Γᴶ += d ⊗ vec D` | `three_center`, `gradient_stores`, `hessian` |
+| `Store` | S, its left and right factors and its scale: a three-index store, fitted, or unfitted where `gradient_stores` fits it in place | `three_center`, `gradient_stores`, `hessian`, `cubic` |
+| `CrossSide` | A fitted store with its two factors and its one Coulomb pair: a side of the Hessian's cross terms | `hessian` |
+
+- **Factors or stores, never both.** Each call takes one form, so a pass
+  walks the derivative integrals once. A method with a non-separable
+  part folds its separable exchange into a store, as MP2 does.
+- **The metric weight is the manager's in both forms.** `gradient`
+  returns W_PQ at factors; `gradient_stores`, the stores-form twin
+  (#2938), takes the unfitted store and its partner and does the fit,
+  the weight and pass two.
+- **A pass takes no Coulomb pair** (#2937): CCSD's store is the whole
+  Γ, and a zero pair is no longer handed.
+- **A list of stores in the contract, one store in the manager's public
+  calls**, until an open shell's two spins need two left factors.
+  Concatenation is exact only over a shared left factor, which every
+  closed-shell store has (C_occ, or C at `n_mo`).
+
+### Two slots
+
+State: not built (#3930, #3931).
+
+**`densities` holds D and W**, `n_ao²` each, on the host and on gpu0,
+filled by the method's `Densities<M>`. The one-electron steps read it
+alone, so MP2's and CCSD's run beside their DF pass, which they do not
+today. An `Output` holds no lease, so the SCF's copies D once.
+
+**`df_gradient` holds the fitted half**: the three-center term, the
+metric weight W_PQ, the pair vectors, the store, and the cross sides as
+a kept part where a Hessian is planned, which the Hessian's sum requests
+as a sum requests `terms` today ([`step.md`](step.md), "Demands and
+requests"). The cross sides are the SCF's and MP2's Hessian's own item,
+not the general contract's.
+
+| Item | SCF | MP2 | CCSD | CASSCF |
+|---|---|---|---|---|
+| D, W | the SCF's D; W as `one_electron_gradient` builds it | D_rel and W from `mp2_response` | from `ccsd_response` and `ccsd_density` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned |
+| Coulomb pairs | one, built by the manager | two: (d, D_rel) and (d_rel − d, D) | none | the pairs of [`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs" |
+| Non-Coulomb part | factors: C_occ, scale −1 | a store: Γ at (C_occ, C), its separable exchange folded in | a store: `S⁰ = −½ Γ3_rel` at (C, C), its partner B | a store at (C_occ, C) |
+| Cross sides | the fitted occupied pairs, twice, or localized | the plain fit at (C_occ, C) and the separable one at (C_occ, C D̄) | no Hessian | its own pass ("What a method implements with its own body", below) |
+
+The mathematics of each row is its method's page:
+[`gradient.md`](gradient.md), "The equations";
+[`mp2_gradient.md`](mp2_gradient.md), "The store";
+[`ccsd_gradient.md`](ccsd_gradient.md), "The store";
+[`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs".
+
+## The layout
+
+For the Hessian and the cubic both (agreed 2026-12-07). At derivative
+order N, group n is the order-n integral derivatives contracted with
+weights of order N − n ([`cubic.md`](cubic.md), "The four groups"). The
+parts decompose the terms; they are not a list of steps, which are drawn
+by placement, locks and what each holds ([`step.md`](step.md), "What a
+step is").
+
+| Part | What it contracts | Whose | Hessian | Cubic |
+|---|---|---|---|---|
+| Reference response | Uˣ and the MO stacks, a batch of perturbations at a time | the reference's, in its method crate | `hessian_response` without its stage 4 | the same step's Uˣ, Sˣ and F[x]; no new solve |
+| Group N, explicit | order-N integral derivatives × the contract at zeroth order | shared | `OneElectronHessian<M>`, `DfHessian<M>` with the cross terms | E3: `one_electron_cubic`, `EriManager::cubic` in `df_cubic` |
+| Group N − 1 | order-(N − 1) derivatives × the contract at first order, the fit's response included | a shared batch loop over the method's first-order function | MP2's `mp2_hessian_amplitudes`; the SCF's are the cross terms and stage 4's products | E2: the explicit pass at first-order weights |
+| Groups N − 2 to 1 | derivatives × products of first-order quantities, never formed | shared manager calls taking the weights factored | none at second order | E1: `three_center_walk`, `jk_derivative_first_order` |
+| Group 0 | no derivative integral | the method's own term | the SCF's stage 4; `mp2_hessian_response` | E0, in `cubic_response` |
+| Sum | the terms, the symmetrized form, the sum rule, the harmonic analysis, the files | shared, over a list of named terms | `Hessian<M>` | `Cubic<Scf>` |
+
+**What a method implements:** the contract at zeroth order, on the bus;
+the contract at first order, a function over a batch of perturbations,
+so nothing first-order crosses the bus; and its group 0 term.
+
+### The Hessian's steps
+
+State: not built (#3927, #3932, #3935, #3937).
+
+- **Stage 4 of `hessian_response` is the SCF's own gpu0 step**, with
+  scratch of its own: it reads only Uˣ and the three MO stacks the
+  response keeps, and only the SCF's sum reads it. Group 0 stays the
+  method's; MP2's is `mp2_hessian_response`'s.
+- **`DfHessian<M>` is one step with the method's hook**, which fills the
+  Coulomb pairs and the two cross sides: the SCF's pairs twice, or
+  localized under `[df_hessian] cross_pair_threshold`; MP2's D̄, D′ and
+  C D̄. M¹ is gathered once from `hessian_shell`, and both end in the
+  same `EriManager::hessian` call. MP2's inline one-electron and metric
+  terms go to `OneElectronHessian<M>` and the sum.
+- **`Hessian<M>` is one sum with a three-item hook**: the term list, the
+  moment or dipole derivatives, and the record's extra fields with their
+  budget (MP2's `z_residual`, `z_sweeps`, `d_rel`). Shared: the load
+  branch, the symmetrization, the sum rule, the stationary warning, the
+  harmonic analysis and the files, `hessian.npy` and `hessian.json`.
+  `[hessian] moment_derivatives` above 1 is refused under MP2.
+
+### The cubic
+
+State: the cubic built (milestone 60); its bodies' move not built
+(#3926, #3929).
+
+**The cubic is a move, not onto the contract.** Its four steps keep
+fixed `Reads` on the SCF's steps and their bodies move to `fb-scf`, and
+its first-order contract, `EriManager::cubic_first_order`, stays in the
+manager: its body is the manager's own transforms and fit, in
+closed-shell terms, and lifting it would need public manager calls for a
+contract no second method fills. `Cubic<Scf>` is its target.
+
+## What a method implements with its own body
+
+| Step | SCF | MP2 | CCSD | CASSCF | NEVPT2 |
+|---|---|---|---|---|---|
+| `Densities<M>` | own | own | own | own | `Densities<Casscf>` at `nevpt2_response`'s multipliers |
+| `OneElectronGradient<M>` | blanket | blanket | blanket | blanket | as the CASSCF |
+| `DfGradient<M>` | own: one `gradient` call at factors | own: two transforms and Γ, then the stores-form twin | own: `gradient_stores` | own: `EriManager::active_space`, the RDMs and the generalized Fock, then `gradient_stores` | as the CASSCF |
+| `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
+| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | none | own (#3939) | own, with the NEVPT2 Hessian's steps |
+| `Multipoles<M>` | own | own | none | none | none |
+| `Nac<M>` | none | none | none | own | own: the QD coupling |
+| `Cubic<M>` | own | none | none | none | none |
+
+A "none" is the refusal's ("The refusal", above).
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| This page, its rows, the probe | #3925 |
+| The argument types, the stores-form twin, no Coulomb pair | #2939, #2938, #2937 (built) |
+| The cubic's bodies to `fb-scf` | #3926, #3929 |
+| `hessian_response`'s body to `fb-scf`; its stage 4 as the SCF's own step | #3927, #3932 |
+| `cross_pair_threshold` to `[df_hessian]` | #3928 |
+| `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 |
+| `DfGradient<M>` for the SCF, MP2 and CCSD | #3931 |
+| `Multipoles<M>` | #3933 |
+| `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 |
+| `DfHessian<M>` and `OneElectronHessian<M>` for the SCF and MP2 | #3935 |
+| The CASSCF and NEVPT2 gradients | #3936 |
+| `Hessian<M>` for the SCF and MP2 | #3937 |
+| `Nac<M>` | #3938 |
+| The CASSCF Hessian | #3939 |
+| Rule 1's exceptions gone, every row enforced, the timing check | #3940 |

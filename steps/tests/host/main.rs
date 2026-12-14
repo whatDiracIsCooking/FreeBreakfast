@@ -36,6 +36,7 @@ mod mp2_host;
 mod multipoles_host;
 mod nevpt2_gradient_host;
 mod nevpt2_host;
+mod property_traits_host;
 mod scf_files_host;
 mod stability_host;
 mod step_files_host;

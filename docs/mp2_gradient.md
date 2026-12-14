@@ -280,6 +280,10 @@ are at D_rel and W.
 
 ## Steps
 
+What these steps share with every method's derivatives, the property
+steps they are folded into and the density contract, is
+[`derivatives.md`](derivatives.md)'s.
+
 After the SCF and `mp2_pairs` ([`mp2.md`](mp2.md), "Steps"). The
 density phase's rows hold every `(ia|jb)` the pair phase forms, so
 `mp2_density` takes the pair energies from them (#2740). For

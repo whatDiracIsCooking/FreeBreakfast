@@ -89,7 +89,7 @@ citation of a row names the area file and its section:
 |---|---|
 | [`rules/core.md`](rules/core.md) | Design, Contracts and capabilities, Memory, The GPU layer, Diagnostics, Documentation |
 | [`rules/devtools.md`](rules/devtools.md) | Testing |
-| [`rules/steps.md`](rules/steps.md) | Steps and the executor, A step's files, The step contract |
+| [`rules/steps.md`](rules/steps.md) | Steps and the executor, A step's files, The step contract, The derivative properties |
 | [`rules/integrals.md`](rules/integrals.md) | The conventional ERI |
 | [`rules/scf.md`](rules/scf.md) | The gradient, The Hessian, The cubic force constants |
 | [`rules/mp2.md`](rules/mp2.md) | The DF-MP2 energy, The DF-MP2 gradient, The DF-MP2 Hessian |

@@ -481,6 +481,10 @@ rest of `[scf.response]` keep their defaults.
 
 ### Steps
 
+What these steps share with every method's derivatives, the layout by
+the order of the integral derivative and the target `Cubic<M>`, is
+[`derivatives.md`](derivatives.md)'s.
+
 Four steps of `fb-steps` after the Hessian's:
 
 ```text
