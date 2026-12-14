@@ -145,6 +145,7 @@
 //! whole frame's with a frozen core, so X and A are over every orbital, the
 //! frozen ones' rows and columns included.
 
+use std::cell::Cell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -169,6 +170,77 @@ use super::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };
 use crate::{OP_N, OP_T};
+
+/// The most bytes of the tile of determinants a declared scratch holds
+/// for `rdm3`, its adjoint or the transition one's: the whole vector's
+/// where it is under this, else the widest tile under it, never under one
+/// determinant's (`docs/nevpt2_gradient.md`, "What it holds"). Half the
+/// class walk's bound, as the QD adjoint holds two tiles at once, the
+/// hand-off's and a root's own; a bound, not a tuning: the `n_act⁶`
+/// arrays beside them are held whole.
+const TILE_BYTES: usize = 1 << 29;
+
+thread_local! {
+    /// The tile cap on this thread: [`TILE_BYTES`], or what
+    /// [`with_tile_cap`] sets for the length of its call.
+    static CAP: Cell<usize> = const { Cell::new(TILE_BYTES) };
+}
+
+/// Runs `f` with the tile cap at `bytes` on this thread in place of the
+/// 512 MiB, restoring it after, a panic included: the declarations and the
+/// builds inside `f` take tiles of determinants under `bytes`, never under
+/// one determinant's. For a test that forms the RDMs in several tiles
+/// against one (`docs/nevpt2_gradient.md`, "The bars"); a run never sets
+/// it.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 0,
+///     electrons: 4,
+/// };
+/// let whole = f.builders_scratch(36).unwrap().0;
+/// assert!(with_tile_cap(1, || f.builders_scratch(36).unwrap().0) < whole);
+/// assert_eq!(f.builders_scratch(36).unwrap().0, whole);
+/// ```
+#[doc(hidden)]
+pub fn with_tile_cap<R>(bytes: usize, f: impl FnOnce() -> R) -> R {
+    /// Puts the cap back when dropped.
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CAP.set(self.0);
+        }
+    }
+    let _restore = Restore(CAP.replace(bytes));
+    f()
+}
+
+/// `len(width)` at the widest tile of `n_det` determinants whose share,
+/// `len(width) − len(0)`, is under the cap ([`TILE_BYTES`] unless
+/// [`with_tile_cap`] sets it), at most `n_det` and at least one: the
+/// doubles a scratch length `len` of a tile's width declares.
+pub(super) fn capped(n_det: usize, len: impl Fn(usize) -> usize) -> usize {
+    let per = len(1) - len(0);
+    let width = CAP.get() / size_of::<f64>() / per.max(1);
+    len(width.clamp(1, n_det.max(1)))
+}
+
+/// The front of `scratch` an RDM build or adjoint over `n_det`
+/// determinants tiles in: [`capped`]'s length, or all of `scratch` where
+/// that is shorter, so the build refuses a scratch under one determinant's
+/// as it would.
+pub(super) fn tile_of<'s>(
+    scratch: &'s mut impl DeviceSliceMut<f64>,
+    n_det: usize,
+    len: impl Fn(usize) -> usize,
+) -> PartMut<'s, f64> {
+    let l = capped(n_det, len).min(scratch.len());
+    part_mut(scratch, 0, l)
+}
 
 /// The functional's shape: the class walk's counts, the frozen core in
 /// front of them, and the active electrons.
@@ -221,14 +293,31 @@ impl Functional {
 
     /// The `(device, pinned)` doubles of scratch [`builders`] takes over a
     /// CI vector of `n_det` determinants: the most of its einsums', h2e's
-    /// and `rdm3`'s at a tile of every determinant; and the host end's,
-    /// the δs going up and ε coming down.
+    /// and `rdm3`'s at a tile of every determinant, capped at 512 MiB but
+    /// never under one determinant's; and the host end's, the δs going up
+    /// and ε coming down.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// // CAS(12,12), 924² determinants: the tile is capped, not every
+    /// // determinant's 164 KiB.
+    /// let f = Functional {
+    ///     counts: Counts { aux: 10, core: 2, act: 12, virt: 5 },
+    ///     frozen: 0,
+    ///     electrons: 12,
+    /// };
+    /// let (whole, one) = (f.builders_scratch(924 * 924).unwrap(), f.builders_scratch(1).unwrap());
+    /// assert!(whole.0 - one.0 <= (1 << 29) / 8);
+    /// ```
     ///
     /// # Errors
     /// `InvalidConfig` for an einsum the lowering refuses at these counts.
     pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
         let s = Shape::of(self);
-        let mut device = h2e_scratch(s.a).max(rdm3_scratch_len(s.a, n_det.max(1)));
+        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, w));
+        let mut device = h2e_scratch(s.a).max(rdm3);
         for build in BUILDS {
             for term in build.terms {
                 let dims: Vec<Dims> = term.ops.iter().map(|&f| s.dims(f)).collect();
@@ -259,7 +348,7 @@ impl Functional {
     /// a CI vector of `n_det` determinants beside its walk's, which reuses
     /// the one scratch in turn: the most of [`Self::builders_scratch`]'s,
     /// each term's adjoint's, `rdm3_adjoint`'s at a tile of every
-    /// determinant, h2e's adjoint's, and Λ's copy, `n_aux n_mo²`, for its
+    /// determinant capped as the forward's, h2e's adjoint's, and Λ's copy, `n_aux n_mo²`, for its
     /// symmetrization; and the host end's, the forward's, which holds ε's
     /// bars going up.
     ///
@@ -285,7 +374,7 @@ impl Functional {
         let (forward, pinned) = self.builders_scratch(n_det)?;
         let m = s.m();
         let mut device = forward
-            .max(rdm3_adjoint_scratch_len(s.a, n_det.max(1), true))
+            .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
             .max(h2e_scratch(s.a))
             .max(s.q * m * m)
             .max(m * m);
@@ -805,8 +894,8 @@ pub(super) use cut;
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
 /// host end under [`Functional::builders_scratch`]'s at one determinant
-/// (`rdm3` tiles at the widest the scratch holds) or an einsum the
-/// lowering refuses; `rdm3`'s, for a vector not `n_α n_β` long; a
+/// (`rdm3` tiles at the capped width, or the scratch's where narrower) or
+/// an einsum the lowering refuses; `rdm3`'s, for a vector not `n_α n_β` long; a
 /// permute's, a gemm's or a copy's failure.
 ///
 /// # Panics
@@ -948,7 +1037,8 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 ));
             };
             let eri = &front[F::Eri as usize];
-            rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, scratch)?;
+            let mut tile = tile_of(scratch, vector.len(), |w| rdm3_scratch_len(s.a, w));
+            rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, &mut tile)?;
         }
 
         // 4. The table.
@@ -1443,7 +1533,9 @@ pub fn sc_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             Some(f3),
             y,
             eri_b,
-            scratch,
+            &mut tile_of(scratch, vector.len(), |w| {
+                rdm3_adjoint_scratch_len(s.a, w, true)
+            }),
         )?;
         let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
         permute(

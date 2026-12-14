@@ -771,12 +771,25 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | B in the MO basis whole, `n_aux n_mo²`, and Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; `rdm3`'s adjoint's scratch; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
+| `nevpt2_response` | B in the MO basis whole, `n_aux n_mo²`, and Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0, as the energy's MO blocks are; the slabs are never held whole.
+
+**The `n_act⁶` arrays are held whole, and the tile that forms them is
+capped.** dm3, f3ca and f3ac and their bars (PC diagonalizes dm3
+regrouped as its `n_act³ × n_act³` metric) are held whole, a root's or a
+pair's at a time as the table says; the tile of determinants that forms
+them or takes their bars back onto a CI vector is scratch, declared at
+every determinant where that is under 512 MiB and else at the widest tile
+under it, never under one determinant's, and the build forms them in
+tiles of that width (`fb_mcscf::nevpt2::adjoint`'s `TILE_BYTES`; a test
+narrows it by `with_tile_cap`). The QD adjoint
+holds two such tiles at once, the hand-off's transition tile through the
+walk and a root's own after it. No tenant grows as `n_act⁴ n_det`
+(#3941).
 
 ## The bars
 
@@ -797,7 +810,7 @@ keeps a factor over that.
 |---|---|---|---|
 | Every adjoint (the RDMs', each class walk's, E(h, B, c)'s, E[W]'s, Φ's), ⟨bars, direction⟩ | the five-point difference of its forward along the direction | 1e-7 relative to the largest term | the difference's truncation and rounding |
 | The DF adjoints, the transition `rdm3`'s, (tu\|vw)'s bar | duality against the forward | 1e-12 relative | exact in arithmetic, linear or bilinear |
-| A walk in batches, an adjoint in tiles | whole | 1e-13 | the same sums |
+| A walk in batches, an adjoint in tiles | whole | 1e-13; for the tiled RDM adjoint's y and Λ, of their term scale (below) | the same sums |
 | z^c's stationarity; ∂E[W]/∂w_r against ⟨γ̄_SA, γ_r⟩ | the five-point difference | 1e-8 | the difference's truncation |
 | Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
 | The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |
@@ -812,6 +825,29 @@ keeps a factor over that.
 | At W′ = 0 | the fixed-weight result | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
 | Every gradient's sum over atoms | zero | 1e-8 | translation invariance |
 | With q and u dropped at β = 10 | the dynamic reference | misses the bar | the correction is what the case tests |
+
+**The RDM adjoint in tiles** (#3941) is held against one tile by `sc_adjoint`
+with `rdm3_adjoint` in two tiles and its forward whole (`with_tile_cap`).
+Tiling changes the gemms' shapes, so each element of y, and of (tu|vw)'s bar
+that h2e's adjoint carries onto Λ, sums its products in another order, and
+its rounding is a depth constant times u = 2⁻⁵³ times the sum of the
+products' magnitudes. The bar is 1e-13, a depth of about 900, of an upper
+bound of that sum built from the bars rdm3_adjoint reads, with a coupling
+coefficient of three E_pq in the determinant basis at most 2³ and of four
+at most 2⁴:
+
+- y: `2 ‖c‖₁ (8 Σ|dm3̄| + 16 n² max|(tu|vw)| (Σ|f3cā| + Σ|f3ac̄|))`;
+- Λ: `2 n² max|B_aa| · 16 ‖c‖₁² (Σ|f3cā| + Σ|f3ac̄|)`.
+
+The class energies and h̄, which no tiled sum reaches, keep 1e-13 of their
+largest element. On water's CAS(4,4) the run measures y at 1.5e-19 and
+6.8e-19 of its scale (all-electron, frozen) and Λ at 3.4e-20, margins of
+over 1e5. Tiling the forward too (rdm3 in three tiles, its adjoint in six)
+moved h̄ and Λ by 3e-14 to 3e-13 of their largest element and y by 9e-17 to
+2.9e-16 of its scale, from one process to the next: the forward's regrouped
+sums, carried through the walk's adjoint, which no term scale bounds. The
+forward's tiles are held where they are formed, `rdm3`'s tiles against one
+at 1e-13 (`fb-ci`), and through the class energies here.
 
 ## What a run measured
 

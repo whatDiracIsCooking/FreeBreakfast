@@ -74,7 +74,9 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3, trans_rdm3_adjoint};
+use fb_ci::rdm::{
+    rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint,
+};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
@@ -85,8 +87,8 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BUILDS, Build, Built, Dims, Field, From, Functional, Shape, put, read, read_write, split,
-    symmetrize, whole,
+    BUILDS, Build, Built, Dims, Field, From, Functional, Shape, capped, put, read, read_write,
+    split, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::intermediates::{einsum, quadratic};
@@ -144,9 +146,10 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 /// The hand-off's doubles over `a` active orbitals and `n_det`
 /// determinants: dm2's and dm3's bars, the bra's and the ket's, and the
 /// more of the traces' adjoints' and `trans_rdm3_adjoint`'s at a tile of
-/// every determinant.
+/// every determinant, capped as [`Functional::adjoint_scratch`]'s.
 fn handoff_len(a: usize, n_det: usize) -> Result<usize> {
-    let work = rdm3_adjoint_scratch_len(a, n_det.max(1), false).max(trace_scratch(a)?);
+    let tile = capped(n_det, |w| rdm3_adjoint_scratch_len(a, w, false));
+    let work = tile.max(trace_scratch(a)?);
     Ok(a.pow(4) + a.pow(6) + 2 * n_det + work)
 }
 
@@ -159,11 +162,13 @@ fn trace_scratch(a: usize) -> Result<usize> {
 
 /// A root's own reverse's doubles beyond the hand-off: the more of
 /// [`Functional::adjoint_scratch`]'s and of `rdm3_adjoint`'s with its two
-/// outputs, at a tile of `width` determinants of `n_det`.
+/// outputs, at a tile of `width` determinants of `n_det`, capped as
+/// [`Functional::adjoint_scratch`]'s.
 fn own_scratch(f: &Functional, n_det: usize, width: usize) -> Result<usize> {
     let a = f.counts.act;
     let (adjoint, _) = f.adjoint_scratch(width)?;
-    Ok(adjoint.max(n_det + a.pow(4) + rdm3_adjoint_scratch_len(a, width.max(1), true)))
+    let tile = capped(width, |w| rdm3_adjoint_scratch_len(a, w, true));
+    Ok(adjoint.max(n_det + a.pow(4) + tile))
 }
 
 /// The `(device, pinned)` doubles of scratch [`qd_adjoint`] takes over
@@ -171,7 +176,8 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize) -> Result<usize> {
 /// hand-off, held through the walk, and then the more of the walk's, the
 /// forward's ([`Functional::builders_scratch`]) and the reverse's (the
 /// builders' adjoints and `rdm3_adjoint`'s with its two outputs), each at
-/// a tile of every determinant; pinned, the more of the walk's and
+/// a tile of every determinant capped at 512 MiB, never under one
+/// determinant's; pinned, the more of the walk's and
 /// [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
@@ -542,7 +548,7 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     &mut dm3,
                     &mut f3ca,
                     &mut f3ac,
-                    scratch,
+                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, w)),
                 )?;
                 traces(
                     gpu,
@@ -565,7 +571,7 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         strings,
                         (&vector(bra), &vector(ket)),
                         (&mut dm1, &mut dm2, &mut dm3),
-                        scratch,
+                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, w)),
                     )?;
                 }
                 traces(
@@ -1149,7 +1155,7 @@ impl Reverse<'_, '_, '_> {
                 Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6))),
                 &mut y_r,
                 &mut eri_r,
-                &mut tile,
+                &mut tile_of(&mut tile, n_det, |w| rdm3_adjoint_scratch_len(a, w, true)),
             )?;
             add(gpu, &y_r, &mut part_mut(y, r * n_det, n_det))?;
             add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;
