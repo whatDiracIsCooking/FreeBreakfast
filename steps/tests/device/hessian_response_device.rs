@@ -1,4 +1,5 @@
-//! `hessian_response` on a card (tier 4), its chain: the response part of
+//! `hessian_response` on a card (tier 4), its chain and `response_hessian`,
+//! the SCF's own step of its closing products: the response part of
 //! the DF-RHF Hessian against PySCF's (`fb-scf`'s
 //! `tests/data/hessian_response_reference.py`: `df.hessian.rhf`'s total
 //! less `partial_hess_elec` and `hess_nuc`, its CPHF column by column to
@@ -43,7 +44,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep, HessianShellStep,
-    MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ResponseHessianStep,
+    ScfStep,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -92,8 +94,8 @@ struct Found {
     passes: usize,
 }
 
-/// The SCF loaded from the run directory `run`, then `hessian_shell` and
-/// the step, under `[scf]` with `[hessian]`'s config with `edit` applied,
+/// The SCF loaded from the run directory `run`, then `hessian_shell`, the
+/// step and `response_hessian`, its closing products, under `[scf]` with `[hessian]`'s config with `edit` applied,
 /// run once: a plan of its own, since the calculation runs the gradient
 /// and the rest of the Hessian beside it. Its `[scf.response] tolerance` is
 /// `common::TIGHT_CPHF`.
@@ -110,7 +112,8 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
         .add(ScfStep)
         .add(MoStoreStep)
         .add(HessianShellStep)
-        .add(HessianResponseStep);
+        .add(HessianResponseStep)
+        .add(ResponseHessianStep);
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).unwrap())
@@ -163,7 +166,7 @@ fn waters_response_matches_pyscf() {
     });
     let out = plan.output(HessianResponseStep);
     let found = Found {
-        h: out.response().to_vec(),
+        h: plan.output(ResponseHessianStep).response().to_vec(),
         atoms: out.atoms(),
         sweeps: out.sweeps(),
         passes: out.passes(),
@@ -192,15 +195,16 @@ fn waters_response_past_the_cap_builds_the_first_derivatives() {
     assert!(shell.overlap_first().is_empty() && shell.potential_first().is_empty());
     assert!(!shell.metric_first().is_empty());
     assert!(!gathered.output(HessianShellStep).overlap_first().is_empty());
-    let (want, got) = (
-        gathered.output(HessianResponseStep),
-        built.output(HessianResponseStep),
-    );
+    let got = built.output(HessianResponseStep);
     assert!(
         got.batch()
             .contains("S^x, T^x and V^x built a batch at a time"),
         "{}",
         got.batch()
+    );
+    let (want, got) = (
+        gathered.output(ResponseHessianStep),
+        built.output(ResponseHessianStep),
     );
     let largest = common::max_abs(want.response());
     let off = common::max_abs_difference(got.response(), want.response());

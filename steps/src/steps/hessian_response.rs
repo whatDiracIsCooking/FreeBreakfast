@@ -9,9 +9,11 @@
 //! bytes it read. Each array is in C order as the `Output` holds it, with
 //! `x = 3 A + k` the coordinate and the slowest index:
 //!
-//! - `response_hessian.npy`, H_resp, `3 n_atom × 3 n_atom`;
-//! - `orbital_response.npy`, the CPHF's solutions U, and
-//!   `cphf_right_hand_side.npy`, B, each `3 n_atom × n_occ × n_vir`,
+//! - `orbital_response.npy`, the CPHF's solutions U,
+//!   `cphf_right_hand_side.npy`, B, and
+//!   `cphf_stationary_right_hand_side.npy`, `B̃ = B + r`, the closing
+//!   products' left factor, which `response_hessian` reads from a loaded
+//!   step as from a run, each `3 n_atom × n_occ × n_vir`,
 //!   element `[x][i][a]` the `(a, i)` of coordinate x. U is solved to
 //!   `[scf.response] tolerance`, which the stationary forms let stay loose
 //!   (default 1e-6): a step that loads U and reads it at first order
@@ -47,7 +49,8 @@
 //!   `first_order_fock_whole_mo.npy`, each `3 n_atom × n_mo × n_mo`,
 //!   element `[x][q][p]` the `(p, q)` of coordinate x.
 //!
-//! Every other run's set is the eight above.
+//! Every other run's set is the eight above. H_resp, the closing
+//! products, is `response_hessian`'s, a step of its own.
 //!
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
@@ -89,7 +92,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 /// the four phases, is [`fb_scf::hessian_response::run`]; the step is the
 /// wrapper (`docs/step.md`, "The step's side and the method crate's"):
 /// `[scf.response]`, the batch's width and the budget, the files and the
-/// progress lines.
+/// progress lines. Its stage 4, the closing products and H_resp, is
+/// `response_hessian`'s, the SCF's own step on gpu0
+/// ([`ResponseHessianStep`](crate::ResponseHessianStep)).
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
 /// `3 s` coordinates: the widest whose derivative J/K run, and with
@@ -101,25 +106,23 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 #[derive(Clone, Copy)]
 pub struct HessianResponseStep;
 
-/// The response part and what the CPHF left, on the host; and the MO
-/// stacks over every coordinate, the run's own.
+/// What the CPHF left, on the host, and the MO stacks over every
+/// coordinate, which the closing products read (`response_hessian`).
 pub struct HessianResponseOutput {
-    /// `H_resp`, `3 n_atom × 3 n_atom`, element `(x, y)` at `x 3 n_atom + y`.
-    response: HeapSlab<f64>,
     /// U, `n_vir n_occ × 3 n_atom`, `U^x_ai` at `a + n_vir i` of column x.
     u: HeapSlab<f64>,
     /// Each column's true residual `‖M U^x − B^x‖`, the `3 n_atom`
     /// coordinates' then the moments' ([`columns`]).
     residuals: HeapSlab<f64>,
     /// The MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), `n_ao n_occ`
-    /// a coordinate; and B, as U.
-    s_po: HeapSlab<f64>,
-    f_po: HeapSlab<f64>,
-    g_po: HeapSlab<f64>,
+    /// a coordinate, `X_pi` at `p + n_ao i`, which `response_hessian`
+    /// reads; and B, as U.
+    pub(crate) s_po: HeapSlab<f64>,
+    pub(crate) f_po: HeapSlab<f64>,
+    pub(crate) g_po: HeapSlab<f64>,
     b: HeapSlab<f64>,
-    /// `B̃ = B + r`, as U: the closing products' left factor, the run's
-    /// own (a load reads the response part whole).
-    stationary: HeapSlab<f64>,
+    /// `B̃ = B + r`, as U: the closing products' left factor.
+    pub(crate) stationary: HeapSlab<f64>,
     /// [`HessianResponseOutput::moment_response`] of each order, one
     /// after the other.
     moment_response: HeapSlab<f64>,
@@ -158,13 +161,6 @@ pub struct HessianResponseOutput {
 }
 
 impl HessianResponseOutput {
-    /// `H_resp`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)` at
-    /// `x 3 n_atom + y`, exactly symmetric.
-    #[must_use]
-    pub fn response(&self) -> &[f64] {
-        &self.response
-    }
-
     /// The CPHF's solutions U, `n_vir n_occ × 3 n_atom` column-major,
     /// `U^x_ai` at `a + n_vir i` of column `x`, solved to `[scf.response]
     /// tolerance`: off the exact solution by `M⁻¹` of its residual, which
@@ -573,9 +569,8 @@ impl Step<MainBus> for HessianResponseStep {
 
     /// Its scratch on gpu0 (the gradient pass's records
     /// first, which the derivative J/K reads, then M¹, a batch's AO stacks,
-    /// MO blocks, B and U, the solver's vectors, the closing products and
-    /// the pinned staging); the manager's lock and every GPU's; and on the
-    /// heap the response part, U, B and `B̃`, the residuals, the moments'
+    /// MO blocks, B and U, the solver's vectors and the pinned staging);
+    /// the manager's lock and every GPU's; and on the heap U, B and `B̃`, the residuals, the moments'
     /// response terms and the MO stacks over every coordinate; with
     /// `[scf.response] explicit_orbital_hessian` the explicit orbital Hessian's
     /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`;
@@ -653,7 +648,6 @@ impl Step<MainBus> for HessianResponseStep {
         let nf = frozen(&shared.config, &shared.dims, &request);
         let whole = if keep { n * n * x } else { 0 };
         let out = HessianResponseOutput {
-            response: budget.heap(x * x),
             u: budget.heap(vo * x),
             residuals: budget.heap(x + m),
             s_po: budget.heap(n * o * x),
@@ -694,7 +688,7 @@ impl Step<MainBus> for HessianResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let side = side(streams)?;
+        let side = side(streams, Self::NAME)?;
         let table = shared.options::<HessianResponseStep>();
         let aux = aux_basis::<Self>(shared)?;
         let (dims, n) = (&shared.dims, shared.dims.n_ao);
@@ -747,7 +741,7 @@ impl Step<MainBus> for HessianResponseStep {
             mo.as_ref().map(|mo| (mo.oo(), mo.vo(), mo.vv())),
             (dims.n_atom, frozen(&shared.config, dims, &out.request)),
             (Self::NAME, &options),
-            (heap, &mut out.response, &mut out.store, &mut out.weights),
+            (heap, &mut out.store, &mut out.weights),
             progress,
         )?;
         Ok(())
@@ -894,21 +888,21 @@ fn batch_line(shared: &Shared, request: &ResponseRequest, atoms: usize) -> Strin
     )
 }
 
-/// The step's stream on gpu0, which its copies run on: forked from gpu0's
-/// stream behind the work a copy must follow, and joined into it ahead of
-/// the work that reads an upload, so a copy's `Pending` borrows no BLAS
-/// handle's stream.
+/// The stream on gpu0 of the step named `step`, which its copies run on:
+/// forked from gpu0's stream behind the work a copy must follow, and
+/// joined into it ahead of the work that reads an upload, so a copy's
+/// `Pending` borrows no BLAS handle's stream. `response_hessian`'s too.
 ///
 /// # Errors
 /// `InvalidConfig` when the step has no stream on gpu0: a plan with no
 /// device.
-fn side(streams: &StepStreams) -> Result<&ForkStream> {
+pub(crate) fn side<'s>(streams: &'s StepStreams, step: &str) -> Result<&'s ForkStream> {
     streams
         .gpus()
         .iter()
         .find(|g| g.gpu() == GPU0)
         .and_then(|g| g.streams().first())
-        .ok_or_else(|| Error::config("the hessian_response step runs on a device"))
+        .ok_or_else(|| Error::config(format!("the {step} step runs on a device")))
 }
 
 /// `hessian_response.json` and the arrays' files, each in C order as the
@@ -960,13 +954,13 @@ impl Entry for HessianResponseStep {
             },
         );
         let names = [
-            ("response_hessian.npy", Vec::from([x, x])),
             ("orbital_response.npy", Vec::from([x, o, v])),
             ("cphf_residuals.npy", Vec::from([x])),
             ("overlap_derivative_mo.npy", Vec::from([x, o, n])),
             ("fock_derivative_mo.npy", Vec::from([x, o, n])),
             ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
             ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
+            ("cphf_stationary_right_hand_side.npy", Vec::from([x, o, v])),
             ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
             ("fock_derivative_whole_mo.npy", Vec::from([x, n, n])),
             (
@@ -987,7 +981,6 @@ impl Entry for HessianResponseStep {
         let stacks: Kept = Some(|o| o.request.stacks);
         let first: Kept = Some(|o| o.request.first_order);
         let arrays: [(HostArray<O>, Kept); 15] = [
-            ((|o| &o.response, |o| &mut o.response), None),
             ((|o| &o.u, |o| &mut o.u), None),
             (
                 (
@@ -1003,6 +996,7 @@ impl Entry for HessianResponseStep {
             ((|o| &o.f_po, |o| &mut o.f_po), None),
             ((|o| &o.g_po, |o| &mut o.g_po), None),
             ((|o| &o.b, |o| &mut o.b), None),
+            ((|o| &o.stationary, |o| &mut o.stationary), None),
             (
                 (
                     |o| {

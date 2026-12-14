@@ -4,7 +4,7 @@ step                       device 0     pinned 0         heap
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.96 MiB     1.37 MiB          0 B
 guess                      4.50 KiB            -            -
-hessian_response                  -            -   246.45 KiB
+hessian_response                  -            -   245.81 KiB
 hessian_shell                     -            -   382.48 KiB
 metric                   105.12 KiB            -            -
 mo_store                          -            -   305.86 KiB
@@ -24,7 +24,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              3.09 MiB     1.37 MiB     4.30 MiB
 scratch (packed)           3.54 MiB     1.86 MiB            -
-  plain sum                7.42 MiB     3.91 MiB            -
+  plain sum                7.41 MiB     3.91 MiB            -
   lower bound              3.54 MiB     1.86 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -32,10 +32,10 @@ total                    134.92 MiB     3.24 MiB     4.30 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 3.54 MiB, plain sum 7.42 MiB, lower bound 3.54 MiB (mp2_hessian_amplitudes)
+scratch device 0: packed 3.54 MiB, plain sum 7.41 MiB, lower bound 3.54 MiB (mp2_hessian_amplitudes)
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
-  hessian_response       917.50 KiB at offset 0 B
+  hessian_response       904.50 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   mp2                    114.50 KiB at offset 0 B
   mp2_density            186.50 KiB at offset 0 B
@@ -53,7 +53,7 @@ scratch pinned 0: packed 1.86 MiB, plain sum 3.91 MiB, lower bound 1.86 MiB (mp2
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
-  hessian_response       577.25 KiB at offset 0 B
+  hessian_response       576.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   mp2                     69.50 KiB at offset 0 B
   mp2_density            141.25 KiB at offset 0 B

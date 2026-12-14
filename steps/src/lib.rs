@@ -41,8 +41,9 @@
 //! `hessian_response` reads `eri`,
 //! `scf`, `hessian_shell` and `mo_store`, which its options plan
 //! (`[scf.response] mo_store_product`, the default, or
-//! `explicit_orbital_hessian`), and `hessian` reads the
-//! three, `gradient` and `df_gradient`. With `[cubic]`, `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
+//! `explicit_orbital_hessian`), `response_hessian` reads `scf` and
+//! `hessian_response`, and `hessian` reads the four, `gradient` and
+//! `df_gradient`. With `[cubic]`, `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
 //! and `cubic_response`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf`, `mp2_pairs` and, where it is
 //! planned, `mp2_density`, whose walk's energy it takes.
@@ -127,7 +128,8 @@
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
 //! | [`HessianShellStep`] | host | none | the one-electron second and first derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), M¹'s by aux shell pair, and their layout, on the host heap | none |
 //! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
-//! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, the CPHF's U and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U, the CPHF's vectors and the closing products; their pinned staging |
+//! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the CPHF's U, B, `B̃` and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U and the CPHF's vectors; their pinned staging |
+//! | [`ResponseHessianStep`] | gpu0 | gpu0 | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, on the host | on gpu0, [`fb_scf::hessian_response::ProductSpans`]': E, a batch of atoms' U and `B̃`, the packed occupied blocks and the three products; pinned, their staging and H_resp's host end |
 //! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CubicStep`] | gpu0 | gpu0 | the cubic force constants, `(3 n_atom)³`, symmetrized, and under `[cubic] terms` its four groups; its asymmetry and sum rule, the Hessian's frequencies and modes, and the constants in the normal modes, on the host | on gpu0, the harmonic analysis's, then the transform's: the tensor, L, two half-transformed stacks and Φ, `4 (3 n_atom)³ + (3 n_atom)²`; their pinned ends and V's |
 //! | [`Mp2PairsStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | B_ia, B in the (active occupied, virtual) block, `n_aux × n_vir × n_occ`, on the host heap | none of its own: the transform's batches are tenants of the ERI buffer, made at [`EriManager::transform_least`] |
@@ -259,6 +261,7 @@ pub use steps::gradient::df::{DfGradientOutput, DfGradientStep};
 pub use steps::gradient::sum::{GradientOutput, GradientStep, GradientTable};
 pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
+pub use steps::hessian::response::{ResponseHessianOutput, ResponseHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
 pub use steps::hessian::{HessianTable, ResponseRequest};
 pub use steps::hessian_response::options::HessianResponseTable;

@@ -32,8 +32,7 @@ use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
 
-use super::df::DfHessianStep;
-use super::{ORIGIN, rows};
+use super::{ORIGIN, df::DfHessianStep, response::ResponseHessianStep, rows};
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -248,6 +247,7 @@ impl Step<MainBus> for HessianStep {
         OneElectronHessianStep,
         DfHessianStep,
         HessianResponseStep,
+        ResponseHessianStep,
     );
     type Request = ();
 
@@ -341,7 +341,7 @@ impl Step<MainBus> for HessianStep {
         let one = view.read(OneElectronHessianStep);
         let pass = view.read(DfGradientStep);
         let explicit = view.read(DfHessianStep);
-        let response = view.read(HessianResponseStep);
+        let response = view.read(ResponseHessianStep);
         let metric_scope = scope!("metric terms");
         let (metric, metric_k) = shared.host_pool().install(|| {
             (

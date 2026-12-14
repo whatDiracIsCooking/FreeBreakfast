@@ -1,4 +1,4 @@
-//! The response part's body, the `hessian_response` step's: its four
+//! The response part's body, the `hessian_response` step's: its three
 //! phases over one carve of the step's scratch ([`run`]).
 
 use std::fmt::Arguments;
@@ -37,7 +37,9 @@ pub struct Options {
 }
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
-/// "The equations", "Steps"), on gpu0 under the [`EriManager`]'s lock.
+/// "The equations", "Steps") up to H_resp, on gpu0 under the
+/// [`EriManager`]'s lock: U, `B̃` and the MO stacks H_resp is formed from
+/// by the SCF's own step ([`ProductSpans::run`](super::ProductSpans::run)).
 /// With `x = 3 A + k` a nuclear coordinate, `X_pi = C_pᵀ X C_i` an MO
 /// block, the skeleton Fock derivative `F^(x) = T^x + V^x + J^(x) − ½
 /// K^(x)` at the SCF's D, `D_S^x = 2 C_o S^x_oo C_oᵀ` and `G = J − ½ K`
@@ -70,7 +72,7 @@ pub struct Options {
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
 /// `3 s` coordinates, the layout's (`spans`), which the step sizes. The
-/// run is four phases, every one on gpu0's stream:
+/// run is three phases, every one on gpu0's stream:
 ///
 /// 1. **The MO stacks S_po and F_po**, inside the one
 ///    [`EriManager::jk_derivative`] of the run, a lease's records being
@@ -103,10 +105,6 @@ pub struct Options {
 ///    vectors, to the heap. A direction with `p·Mp ≤ 0` is an unstable
 ///    reference. After the last batch, `d^x_e` on the host from U, `B̃ −
 ///    B`, Z and `M_e,vo`.
-/// 4. **The closing products**, a pair of batches at a time over the
-///    heap's stacks: `P = B̃ᵀ U + S_ooᵀ F_oo` and `Q = S_ooᵀ (G_oo + S_oo ∘
-///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
-///    symmetric by construction.
 ///
 /// **The whole stacks, where the heap keeps them** (`[mp2]` with `[hessian]`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
 /// "The first-order response"): S^x, F^(x) and G(D^x) carried to
@@ -171,8 +169,7 @@ pub struct Options {
 /// holds it (`mo`); the molecule's `n_atom` atoms and the `frozen`
 /// orbitals of U's frozen-active block. The heap is the caller's: its
 /// stacks ([`ResponseHeap`], each kept stack empty where the plan keeps
-/// none), `response`, `3 n_atom × 3 n_atom`, the explicit orbital
-/// Hessian's triangle `store`, built here and its products taken where it
+/// none), the explicit orbital Hessian's triangle `store`, built here and its products taken where it
 /// is not empty, and `weights`, filled with the J/K weights of a pass of
 /// the batch's `3 s + m` densities. `progress` is given each line of the
 /// run's progress, as each run of atoms' stacks, the triangle and each
@@ -201,7 +198,7 @@ pub struct Options {
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "the four phases, in order, and what each is handed"
+    reason = "the three phases, in order, and what each is handed"
 )]
 pub fn run(
     held: &mut Held<'_>,
@@ -214,7 +211,7 @@ pub fn run(
     mo: Option<(&[f64], &[f64], &[f64])>,
     (n_atom, frozen): (usize, usize),
     (step, options): (&str, &Options),
-    (heap, response, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64], &mut [f64]),
+    (heap, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64]),
     mut progress: impl FnMut(Arguments<'_>),
 ) -> Result<(usize, usize, usize)> {
     // The run's constants: M¹, gathered from hessian_shell's store, ε_o
@@ -295,12 +292,12 @@ pub fn run(
     let passes = manager.passes();
     let stop = (options.tolerance, options.max_iterations, options.fp32);
     let heap = ResponseHeap {
-        s_po: &mut *s_po,
-        f_po: &mut *f_po,
-        g_po: &mut *g_po,
+        s_po,
+        f_po,
+        g_po,
         b,
-        u: &mut *u,
-        stationary: &mut *stationary,
+        u,
+        stationary,
         residuals,
         moment_response,
         polarizability,
@@ -328,15 +325,5 @@ pub fn run(
     )?;
     let passes = manager.passes() - passes;
     drop(phase);
-
-    // 4. The closing products and H_resp.
-    t.products(
-        held,
-        side,
-        n_atom,
-        (s_po, f_po, g_po),
-        (u, stationary),
-        response,
-    )?;
     Ok((sweeps, fp32_sweeps, passes))
 }

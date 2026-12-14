@@ -1030,7 +1030,11 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     });
     Solved {
         tolerance,
-        response: response.response().to_vec(),
+        response: run
+            .plan
+            .output(fb_steps::ResponseHessianStep)
+            .response()
+            .to_vec(),
         derivatives: (1..=highest)
             .map(|order| out.moment_derivative(order).to_vec())
             .collect(),

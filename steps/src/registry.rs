@@ -354,6 +354,7 @@ steps! {
     gradient::sum::GradientStep,
     hessian_shell::HessianShellStep,
     hessian_response::HessianResponseStep,
+    hessian::response::ResponseHessianStep,
     one_electron_hessian::OneElectronHessianStep,
     hessian::df::DfHessianStep,
     hessian::sum::HessianStep,
@@ -531,7 +532,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 54, "the steps");
+        assert_eq!(steps, 55, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -594,7 +595,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 54, "the step tables the registry parses");
+        assert_eq!(parsed, 55, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -626,6 +627,7 @@ mod tests {
                 (StepKind::Bound, _) => format!("scf.{}", r.name),
                 // Bound to the SCF's solution, an intermediate all the same.
                 (_, "hessian_response") => "scf.response".to_owned(),
+                (_, "response_hessian") => "scf.response_hessian".to_owned(),
                 // A property of the CASSCF's alone, whose table names it.
                 (_, "casscf_nac") => "nac".to_owned(),
                 _ => r.name.to_owned(),

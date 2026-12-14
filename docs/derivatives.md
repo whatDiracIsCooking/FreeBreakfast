@@ -241,7 +241,7 @@ step is").
 | Group N, explicit | order-N integral derivatives × the contract at zeroth order | shared | `OneElectronHessian<M>`, `DfHessian<M>` with the cross terms | E3: `one_electron_cubic`, `EriManager::cubic` in `df_cubic` |
 | Group N − 1 | order-(N − 1) derivatives × the contract at first order, the fit's response included | a shared batch loop over the method's first-order function | MP2's `mp2_hessian_amplitudes`; the SCF's are the cross terms and stage 4's products | E2: the explicit pass at first-order weights |
 | Groups N − 2 to 1 | derivatives × products of first-order quantities, never formed | shared manager calls taking the weights factored | none at second order | E1: `three_center_walk`, `jk_derivative_first_order` |
-| Group 0 | no derivative integral | the method's own term | the SCF's stage 4; `mp2_hessian_response` | E0, in `cubic_response` |
+| Group 0 | no derivative integral | the method's own term | the SCF's stage 4, `response_hessian`; `mp2_hessian_response` | E0, in `cubic_response` |
 | Sum | the terms, the symmetrized form, the sum rule, the harmonic analysis, the files | shared, over a list of named terms | `Hessian<M>` | `Cubic<Scf>` |
 
 **What a method implements:** the contract at zeroth order, on the bus;
@@ -250,12 +250,18 @@ so nothing first-order crosses the bus; and its group 0 term.
 
 ### The Hessian's steps
 
-State: not built (#3927, #3932, #3935, #3937).
+State: stage 4 built (#3932, on #3927's move); the rest not built
+(#3935, #3937).
 
-- **Stage 4 of `hessian_response` is the SCF's own gpu0 step**, with
-  scratch of its own: it reads only Uˣ and the three MO stacks the
-  response keeps, and only the SCF's sum reads it. Group 0 stays the
-  method's; MP2's is `mp2_hessian_response`'s.
+- **Stage 4 of `hessian_response` is the SCF's own gpu0 step**,
+  `response_hessian` under `[scf.response_hessian]`, with scratch of its
+  own (`fb_scf::hessian_response::ProductSpans`): it reads only Uˣ, its
+  stationary partner `B̃ = B + r` and the three MO stacks the response
+  keeps, with the SCF's orbital energies, and only the SCF's sum reads
+  it. `B̃` is one of the response's files, so a loaded response gives it
+  what a run does. Group 0 stays the method's; MP2's is
+  `mp2_hessian_response`'s, and an MP2 Hessian plans no
+  `response_hessian`.
 - **`DfHessian<M>` is one step with the method's hook**, which fills the
   Coulomb pairs and the two cross sides: the SCF's pairs twice, or
   localized under `[df_hessian] cross_pair_threshold`; MP2's D̄, D′ and

@@ -1,7 +1,8 @@
 //! The closed-shell DF-RHF Hessian after the gradient (`docs/hessian.md`,
 //! "Steps"): `df_hessian` ([`df`]), the [`EriManager`]'s explicit pass
-//! and cross terms, and `hessian` ([`sum`]) on gpu0, the sum of the five
-//! terms and the products. Every term and the sum are
+//! and cross terms, `response_hessian` ([`response`]) on gpu0, the
+//! response part's closing products, and `hessian` ([`sum`]) on gpu0, the
+//! sum of the five terms and the products. Every term and the sum are
 //! `3 n_atom × 3 n_atom`, element `(x, y)` at `x 3 n_atom + y` with
 //! `x = 3 A + k`, in hartree/bohr², in the atoms' order. What the two
 //! share is here: the bytes the Hessian's
@@ -21,6 +22,7 @@
 pub mod df;
 pub(crate) mod pieces;
 mod request;
+pub mod response;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
