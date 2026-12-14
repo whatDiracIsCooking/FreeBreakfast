@@ -404,10 +404,18 @@ load: the loop runs from it, and the step writes its own files.
   a run starts converged, and stops in the loop's fewest macro
   iterations, two.
 - **Size check only**, as a load's: the orbitals `n_ao × n_ao` and the CI
-  `dim × nroots` at this config's space. The file's orbitals are taken as
-  they are, so the same geometry's; carrying them to another geometry
-  (the C++ tree's Löwdin orthonormalization in the new overlap) is not
-  built.
+  `dim × nroots` at this config's space.
+- **The orbitals are carried into this run's overlap**, so a file from
+  another geometry in the same basis starts the loop there, as a
+  dynamics step starts from the last one's: in the space's order, the
+  core, the active orbitals and the virtuals each have the blocks before
+  them projected out, B − P (Pᵀ S B), and are orthonormalized by Löwdin,
+  B (Bᵀ S B)^(-1/2), the C++ tree's carry with the core and the active
+  orbitals apart. Each block is the orthonormal set nearest the file's,
+  so each spans what it spanned and the CI vectors stay the first CI's
+  guess; at the file's own geometry Bᵀ S B is the identity to rounding
+  and the orbitals are unchanged. Another basis is not carried: there is
+  no mixed overlap, and the size check refuses its other `n_ao`.
 - **Refusals at setup**, each a config error naming `[casscf] start =
   "input"`: no `input`, either file missing or of another shape, and
   `load = true` beside it.
