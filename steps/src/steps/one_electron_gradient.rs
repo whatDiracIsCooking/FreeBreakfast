@@ -24,6 +24,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, staging};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_scf::energy_weighted_density;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -76,28 +77,6 @@ const FILES: [&str; 4] = [
     "overlap_gradient.npy",
     "nuclear_repulsion_gradient.npy",
 ];
-
-/// W = 2 C_occ diag(ε_occ) C_occᵀ into `w`, `n × n` column-major, from
-/// `c`, `n × n` column-major, its first `n_occ` columns the occupied
-/// orbitals, and their energies `epsilon`: the lower triangle summed, the
-/// upper its mirror.
-pub(crate) fn energy_weighted_density(
-    n: usize,
-    n_occ: usize,
-    c: &[f64],
-    epsilon: &[f64],
-    w: &mut [f64],
-) {
-    for q in 0..n {
-        for p in q..n {
-            let v = (0..n_occ)
-                .map(|i| epsilon[i] * c[p + n * i] * c[q + n * i])
-                .sum::<f64>();
-            w[p + n * q] = 2.0 * v;
-            w[q + n * p] = 2.0 * v;
-        }
-    }
-}
 
 impl Step<MainBus> for OneElectronGradientStep {
     const NAME: &'static str = "one_electron_gradient";

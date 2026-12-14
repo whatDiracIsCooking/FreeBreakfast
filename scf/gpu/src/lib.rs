@@ -259,6 +259,7 @@ macro_rules! solver_flag {
 }
 
 mod cphf;
+pub mod cubic;
 mod diis;
 mod driver;
 mod gaps;
@@ -277,6 +278,7 @@ use fb_orbital_opt::gdm::Algorithm;
 use serde::Deserialize;
 
 pub use cphf::{Cphf, Product, System};
+pub use cubic::density::energy_weighted_density;
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
 pub use gaps::{external_gaps, gaps, open_gaps};
