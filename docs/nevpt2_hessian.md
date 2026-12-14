@@ -230,7 +230,12 @@ over reverse, two kinds of term in one sweep:
   adjoint at (tu|vw)'s tangent; the DF adjoints once more at Ḃ.
 
 **Φ's share** is closed form: Φ is linear in h, bilinear in B and quadratic
-in c. **The CI direction** is the Rayleigh-normalized functional's,
+in c, so at fixed z its adjoint (h̄^Φ = z, Λ^Φ bilinear in (B, D), y^c
+through 𝒲(B, B)) is a polynomial of degree three along a line of (B, c),
+and the five-point stencil over `zc::adjoint` is its tangent exactly, with
+no truncation. **X and A** are formed in the MO basis, X = 2 h h̄ + 2 B Λ
+with B whole, so Ẋ = 2 h ḣ̄ + 2 B Λ̇ + 2 ḣ h̄ + 2 Ḃ Λ at the summed adjoint,
+and Ȧ = Ẋ − Ẋᵀ. **The CI direction** is the Rayleigh-normalized functional's,
 F = N(c/|c|): with P = 1 − c cᵀ and u = ċ − (c·ċ) c the c-gradient's
 tangent is P ẏ(ḣ, Ḃ, u) − u (c·y) − c (u·y) − (c·ċ) P y, the sphere's
 −(u·v) N_c·c included, and the off-shell extension is the rank-reduced
