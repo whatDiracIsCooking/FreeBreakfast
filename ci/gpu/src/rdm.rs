@@ -75,7 +75,8 @@
 
 mod rdm3;
 pub use rdm3::{
-    rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint,
+    Rdm3Counts, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_counts, rdm3_scratch_len,
+    trans_rdm3, trans_rdm3_adjoint, trans_rdm3_counts,
 };
 
 use contracts::debug_requires;

@@ -96,8 +96,11 @@ unsafe extern "C" {
     /// a+_p a_q |K> = s |J'>. One pointer for both is one vector's R and L2,
     /// operation for operation. r is n^2 x width and l2 n^4 x width, row-major
     /// (column K of row tu at tu width + K - begin), both overwritten. bra and
-    /// ket are n_alpha n_beta doubles each. One thread a determinant, writing its
-    /// own column alone; a link outside its set or the orbitals is skipped.
+    /// ket are n_alpha n_beta doubles each. Both are zeroed, then one launch
+    /// adds K's alpha links' terms and one its beta links', one thread a link of
+    /// K's and K, so each column's terms are summed in a fixed order, as one
+    /// thread a determinant summed them; a link outside its set or the orbitals
+    /// is skipped.
     /// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
     /// every pointer is a device pointer, and r and l2 overlap none of the others
     /// nor each other.

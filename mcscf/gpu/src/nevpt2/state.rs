@@ -47,7 +47,9 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, syevd_lwork};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, syevd_lwork,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
@@ -109,6 +111,53 @@ impl Shape {
 fn tile(s: &Shape) -> usize {
     let per = (2 * s.a * s.a + s.a.pow(4)) * size_of::<f64>();
     (RDM3_TILE_BYTES / per.max(1)).clamp(1, s.dim.max(1))
+}
+
+/// The transition dm1, dm2 and dm3 of (J, I) into `to` from (I, J)'s
+/// `from`, each over `a` active orbitals in `trans_rdm3`'s layout: for real
+/// vectors ⟨J|E_pq|I⟩ = ⟨I|E_qp|J⟩, so each is the other's indices
+/// reversed, dm1ᴶᴵ_pq = dm1ᴵᴶ_qp, dm2ᴶᴵ_pqrs = dm2ᴵᴶ_srqp and
+/// dm3ᴶᴵ_pqrstu = dm3ᴵᴶ_utsrqp, the same sums as a second `trans_rdm3`
+/// with the bra and the ket swapped, in another grouping. dm1 and dm2 are
+/// one permute each; dm3, past the permute's rank of four, is one a fixed
+/// (p, q, r), its `a³` contiguous (s, t, u) read at strides `a³, a⁴, a⁵`
+/// from `r a² + q a + p`.
+fn reversed(
+    gpu: &GpuResources,
+    a: usize,
+    from: (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    to: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+) -> Status {
+    let ((d1, d2, d3), (e1, e2, e3)) = (from, to);
+    let pair = Block::whole(&[a, a]);
+    permute(gpu, 1.0, (d1, &pair.permuted(&[1, 0])), 0.0, (e1, &pair))?;
+    let four = Block::whole(&[a, a, a, a]);
+    permute(
+        gpu,
+        1.0,
+        (d2, &four.permuted(&[3, 2, 1, 0])),
+        0.0,
+        (e2, &four),
+    )?;
+    let (a2, a3) = (a * a, a * a * a);
+    // (u, t, s) of the (I, J) dm3 from a fixed (r, q, p), its last axis one.
+    let read = Block::of(&[a, a, a, a3], &[0; 4], &[a, a, a, 1]).permuted(&[2, 1, 0, 3]);
+    let write = Block::whole(&[a, a, a, 1]);
+    for (p, q, r) in (0..a3).map(|k| (k / a2, k / a % a, k % a)) {
+        let at = r * a2 + q * a + p;
+        let src = part(d3, at, d3.len() - at);
+        let mut dst = part_mut(e3, ((p * a + q) * a + r) * a3, a3);
+        permute(gpu, 1.0, (&src, &read), 0.0, (&mut dst, &write))?;
+    }
+    Ok(())
 }
 
 /// The tenants of the caller's scratch on gpu0 (the module's order): the
@@ -492,10 +541,11 @@ impl Tenants<'_> {
     /// ([`super::qd::sc_effective_hamiltonian`] or
     /// [`super::qd::pc_effective_hamiltonian`]) once, its elements each
     /// root's classes on the shared orbitals, into `results`; then per
-    /// unordered pair I < J the transition dm1, dm2 and dm3 of (I, J) and
-    /// (J, I) by `trans_rdm3` and the pair's call with the kets passed
-    /// back; and H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's
-    /// `energies`, and its eigensolve, into `qd`.
+    /// unordered pair I < J the transition dm1, dm2 and dm3 of (I, J) by
+    /// `trans_rdm3` and of (J, I) as their indices reversed ([`reversed`]),
+    /// and the pair's call with the kets passed back; and
+    /// H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's `energies`,
+    /// and its eigensolve, into `qd`.
     ///
     /// # Errors
     /// [`Self::roots`]', `trans_rdm3`'s, the couplings' (a PC refusal
@@ -951,13 +1001,7 @@ impl Tenants<'_> {
                     (d1, d2, d3),
                     &mut rdm3_s,
                 )?;
-                trans_rdm3(
-                    gpu,
-                    sets,
-                    (&vector(j), &vector(i)),
-                    (e1, e2, e3),
-                    &mut rdm3_s,
-                )?;
+                reversed(gpu, a, (&*d1, &*d2, &*d3), (e1, e2, e3))?;
                 let mut off: Vec<Option<EnergyInputs<'_>>> =
                     (0..n_roots * n_roots).map(|_| None).collect();
                 let transition = |d1, d2, d3| EnergyInputs {

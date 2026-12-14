@@ -272,10 +272,11 @@ Hamiltonian of the reference's n roots together (`nevpt2.tex`,
    no off-diagonal, which walks each root's classes once (PC: solves each
    root's metrics once) and hands back each root's first-order function,
    the kets: SC's amplitudes c_t, PC's U_J and its g. **Then per
-   unordered pair I < J**: the transition dm1, dm2 and dm3 of (I, J) and
-   (J, I) by `trans_rdm3`, and the couplings over those two entries
-   alone, the kets passed back, so each pair walks its transition norms
-   and nothing of a root's own.
+   unordered pair I < J**: the transition dm1, dm2 and dm3 of (I, J) by
+   `trans_rdm3`, and of (J, I) as (I, J)'s indices reversed (real
+   vectors: ⟨J|E_pq|I⟩ = ⟨I|E_qp|J⟩), `a³ + 2` permutes, and the
+   couplings over those two entries alone, the kets passed back, so each
+   pair walks its transition norms and nothing of a root's own.
 4. **H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI)**, E_I the CASSCF root energy and
    C the couplings' totals, its eigenvalues ascending (the QD total
    energies) and its eigenvectors over the roots, each signed so its
@@ -609,6 +610,61 @@ decapentaene and 1.88 GiB on gly5, whose walk is capped at `WALK_BYTES`.
   rising, so the reference, not the step, would have set the run's
   length; the QD step's costs scale as the state-specific ones above
   plus a pair's `trans_rdm3` and transition walks.
+
+**`rdm3` and `trans_rdm3` by phase** (#3698), alone, outside the step:
+one call each at CAS(10,10) and CAS(12,12) with N_α = N_β, a random unit
+vector (and a second for the transition's ket) and random `(tu|vw)`, at
+the step's tile (`RDM3_TILE_BYTES`, 64 MiB: 822 determinants at
+CAS(10,10), 399 at CAS(12,12)), on the RTX 3080 (10 GiB, CUDA 13.0,
+driver 580.126.20, the card's lock held, no other compute process on it;
+it also drives the box's display). Each phase is its kernels' GPU time
+in ms from one `nsys` run; the call is its synced host wall time, the
+mean of three runs at CAS(10,10) and one at CAS(12,12). Before is
+`648b3806f`, after is #3698's tree. The counts are
+`fb_ci::rdm::rdm3_counts` and `trans_rdm3_counts`, which carry to
+another card where the seconds do not:
+
+| `rdm3` | Counts a call, CAS(10,10); CAS(12,12) | (10,10) before | after | (12,12) before | after |
+|---|---|---|---|---|---|
+| The gather of R and L2 | 63 504; 853 776 determinants walked, the tile's 5.23; 144.6 GB written | 156 | 30 | 8 628 | 796 |
+| The digests, `dm3 += L2 Rᵀ` and `f3 += L2 Wᵀ` | 234; 6 420 gemms, each `n² × n⁴ × width` | 1 159 | 1 239 | 39 457 | 40 266 |
+| The consume, both orders | 15 600; 616 320 gemm launches before, 8 580; 333 840 after | 186 | 134 | 11 536 | 10 932 |
+| fdm2 and the wedge, once | 4 launches | 4 | 4 | 9 | 9 |
+| **The call** | the tile's 25.6; 711.1 GB read back | **1 548** | **1 409** | **59 905** | **52 271** |
+
+| `trans_rdm3` | Counts a call, CAS(10,10); CAS(12,12) | (10,10) before | after | (12,12) before | after |
+|---|---|---|---|---|---|
+| The gather of R and L2 | 63 504; 853 776 determinants, 5.13; 142.6 GB written | 154 | 30 | 8 544 | 788 |
+| dm3's digest | 77; 2 119 gemms | 381 | 408 | 13 023 | 13 291 |
+| dm1's and dm2's gemvs | 154; 4 238 | 9 | 10 | 294 | 287 |
+| **The call** | the tile's 10.3; 285.2 GB read back | **534** | **426** | **22 408** | **14 685** |
+
+- **The digests are the cost**: at CAS(10,10) 75 % of `rdm3` and 71 %
+  of `trans_rdm3` before, 88 % and 96 % after (66 % and 58 % before, 77 %
+  and 91 % after, at CAS(12,12)), at 305 to 390 GFLOP/s, 66 to 84 % of
+  the card's 465 GFLOP/s FP64 peak, so nothing short of less work moves
+  them: spin folding, the pair wedge, one fused gemm and column
+  compaction are filed for a prototype (#4003). They are the same kernel
+  before and after; their 2 to 7 % rise is the card's clock between
+  runs, not the change.
+- **The gather was latency-bound**: one thread a determinant gave a
+  tile of 822 seven blocks, each thread's 3 600 dependent
+  read-modify-writes of L2 in series. One thread a link of the
+  determinant's own and the determinant, an alpha launch then a beta
+  one after a zeroing pass, sums every element in the same order, so
+  the results are bitwise the same, 5 to 11 times faster.
+- **The consume is launch-bound**: a gemm of `width × n × n²` takes 12
+  to 19 µs. The ca order's is one strided batch over f a contracted x
+  now, `n` launches a tile for `n²`; the ac order's W blocks interleave,
+  which the wrapper's batch refuses, so it stays `n²` (#4003).
+- **QD's pair builds (J, I) from (I, J)**: for real vectors
+  ⟨J|E_pq|I⟩ = ⟨I|E_qp|J⟩, so the (J, I) dm1, dm2 and dm3 are (I, J)'s
+  indices reversed, `a³ + 2` permutes (2.9 ms at CAS(10,10)) in place of
+  a second `trans_rdm3`, within 2e-17 of it on entries of 3e-2. With the
+  rest, a two-root QD's `rdm3` and transition work at CAS(10,10) goes
+  from 2 × 1 548 + 2 × 534 ms to 2 × 1 409 + 426 + 3 ms on this card,
+  4.2 s to 3.2 s. The response's `qd_adjoint` still builds both orders
+  (#4004).
 
 ## Where each piece is built
 

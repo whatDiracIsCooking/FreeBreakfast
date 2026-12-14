@@ -18,14 +18,18 @@
 //! with the integrals, which is never formed. `(tu|vw)` is `n⁴` row-major
 //! `(t, u, v, w)`, chemists' order, as [`crate::sigma`] takes it.
 //!
-//! **Per tile of determinants K**, one thread a determinant gathers
+//! **Per tile of determinants K**, the gather writes
 //! `R[tu, K] = ⟨K|E_tu|c⟩` over K's own lists and
 //! `L2[pqrs, K] = ⟨c|E_pq E_rs|K⟩` over K's and then the intermediate
-//! string's, both row-major `[·, K]` at the tile's width. Then
+//! string's, both row-major `[·, K]` at the tile's width, one thread a link
+//! of K's own and K, the alpha links' launch before the beta links', so
+//! each element is summed in one fixed order. Then
 //! `dm3 += L2 Rᵀ` is one gemm; per order the consume
 //! `W[a, f, K] = Σ_pqx (ax|qp) L2[p, q, x, f, K]` (ca) or
-//! `Σ_pqx (ax|qp) L2[p, q, f, x, K]` (ac) is `n²` gemms, one per contracted
-//! x and free f, each over the pair pq; and `f3 += L2 Wᵀ` one gemm. The ca
+//! `Σ_pqx (ax|qp) L2[p, q, f, x, K]` (ac) is a gemm per contracted x and
+//! free f, each over the pair pq, the ca order's batched over f; and
+//! `f3 += L2 Wᵀ` one gemm. [`rdm3_counts`] and [`trans_rdm3_counts`] count
+//! a call's tiles, launches and the tile's bytes. The ca
 //! order's W is written `(f, a)`-major, so its digest lands each row's last
 //! two axes where `'NEVPTkern_cedf_aedf'` wants them with no scatter. After
 //! the last tile, per order, fdm2 (`(tu|vw)` contracted with the summed dm3)
@@ -85,6 +89,107 @@ use crate::strings::DeviceStringSet;
 pub fn rdm3_scratch_len(n: usize, width: usize) -> usize {
     let (nn, n4) = (n * n, n.pow(4));
     2 * n4 + width * (2 * nn + n4)
+}
+
+/// The widest tile [`rdm3`] takes over `n` orbitals and `n_det`
+/// determinants from `scratch` doubles, at least [`rdm3_scratch_len`]`(n,
+/// 1)`: at most every determinant, and narrow enough that a tile's
+/// n² · width, the consume's leading dimension, fits the BLAS's i32.
+fn rdm3_width(n: usize, n_det: usize, scratch: usize) -> usize {
+    let (nn, n4) = (n * n, n.pow(4));
+    ((scratch - rdm3_scratch_len(n, 0)) / (2 * nn + n4))
+        .min(n_det)
+        .min(i32::MAX as usize / nn)
+}
+
+/// The widest tile [`trans_rdm3`] takes from `scratch` doubles, at least
+/// one determinant's `n² + n⁴`: at most every determinant, and within the
+/// BLAS's i32.
+fn trans_width(n: usize, n_det: usize, scratch: usize) -> usize {
+    (scratch / (n * n + n.pow(4)))
+        .min(n_det)
+        .min(i32::MAX as usize)
+}
+
+/// What one [`rdm3`] or [`trans_rdm3`] call does, counted from its shape
+/// alone (`docs/nevpt2.md`, "Measured"): counts carry from card to card
+/// where seconds do not. Bytes are the tile's doubles, R, L2 and W, each
+/// operand counted once a launch that writes or reads it, whatever the
+/// library's blocking re-reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rdm3Counts {
+    /// The tiles, the call's return value.
+    pub tiles: usize,
+    /// The determinants the gathers walk, each once a call.
+    pub determinants: usize,
+    /// The gemm launches that digest a tile, `n² × n⁴ × width` each: dm3's,
+    /// and [`rdm3`]'s two f3's.
+    pub digest_gemms: usize,
+    /// [`rdm3`]'s consume launches, `width × n × n²` each: the ca order's,
+    /// one strided batch a contracted x, and the ac order's, one gemm a
+    /// contracted x and free f. None for [`trans_rdm3`].
+    pub consume_gemms: usize,
+    /// [`trans_rdm3`]'s gemvs, dm1's and dm2's a tile.
+    pub gemvs: usize,
+    /// Bytes of the tile written: the gather's R and L2 and the consume's
+    /// two W.
+    pub tile_written: u64,
+    /// Bytes of the tile read back: R and L2 by dm3's gemm, and L2 by each
+    /// consume and W and L2 by each f3 gemm, or R and L2 by the two gemvs.
+    pub tile_read: u64,
+}
+
+/// [`rdm3`]'s counts over `n` orbitals and `n_det` determinants at a
+/// scratch of `scratch` doubles, as it tiles them.
+///
+/// ```
+/// use fb_ci::rdm::{rdm3_counts, rdm3_scratch_len};
+///
+/// // A CAS(10,10)'s 252² determinants at a tile of 822, `fb-mcscf`'s 64 MiB.
+/// let counts = rdm3_counts(10, 63_504, rdm3_scratch_len(10, 822));
+/// assert_eq!(counts.tiles, 78);
+/// assert_eq!((counts.digest_gemms, counts.consume_gemms), (234, 8_580));
+/// ```
+#[debug_requires(
+    le!(rdm3_scratch_len(n, 1), scratch) && le!(1, n_det),
+    "the scratch holds one determinant's tile, and there is one"
+)]
+#[must_use]
+pub fn rdm3_counts(n: usize, n_det: usize, scratch: usize) -> Rdm3Counts {
+    let (nn, n4) = (n * n, n.pow(4));
+    let tiles = n_det.div_ceil(rdm3_width(n, n_det, scratch));
+    let bytes = |per_det: usize| (per_det * n_det * size_of::<f64>()) as u64;
+    Rdm3Counts {
+        tiles,
+        determinants: n_det,
+        digest_gemms: 3 * tiles,
+        consume_gemms: (n + nn) * tiles,
+        gemvs: 0,
+        tile_written: bytes(3 * nn + n4),
+        tile_read: bytes(3 * nn + 5 * n4),
+    }
+}
+
+/// [`trans_rdm3`]'s counts over `n` orbitals and `n_det` determinants at a
+/// scratch of `scratch` doubles, as it tiles them.
+#[debug_requires(
+    le!(n * n + n.pow(4), scratch) && le!(1, n_det),
+    "the scratch holds one determinant's tile, and there is one"
+)]
+#[must_use]
+pub fn trans_rdm3_counts(n: usize, n_det: usize, scratch: usize) -> Rdm3Counts {
+    let per_det = n * n + n.pow(4);
+    let tiles = n_det.div_ceil(trans_width(n, n_det, scratch));
+    let bytes = |per_det: usize| (per_det * n_det * size_of::<f64>()) as u64;
+    Rdm3Counts {
+        tiles,
+        determinants: n_det,
+        digest_gemms: tiles,
+        consume_gemms: 0,
+        gemvs: 2 * tiles,
+        tile_written: bytes(per_det),
+        tile_read: bytes(2 * per_det),
+    }
 }
 
 /// dm3 into `dm3`, f3ca into `f3ca` and f3ac into `f3ac`, each `n⁶`
@@ -147,12 +252,7 @@ pub fn rdm3(
             scratch.len()
         )));
     }
-    // The widest tile the scratch holds, at most every determinant, and
-    // narrow enough that a tile's n² · width, the consume's leading
-    // dimension, fits the BLAS's i32.
-    let width = ((scratch.len() - rdm3_scratch_len(n, 0)) / (2 * nn + n4))
-        .min(n_det)
-        .min(i32::MAX as usize / nn);
+    let width = rdm3_width(n, n_det, scratch.len());
     let (mut consume, mut rest) = split_at_mut(scratch, n4);
     let (mut fdm2, mut rest) = split_at_mut(&mut rest, n4);
     let (mut r, mut rest) = split_at_mut(&mut rest, nn * width);
@@ -261,9 +361,7 @@ pub fn trans_rdm3(
             scratch.len()
         )));
     }
-    // The widest tile the scratch holds, at most every determinant, and
-    // within the BLAS's i32.
-    let width = (scratch.len() / per_det).min(n_det).min(i32::MAX as usize);
+    let width = trans_width(n, n_det, scratch.len());
     let (mut r, mut l2) = split_at_mut(scratch, nn * width);
 
     let stream = gpu.stream();
@@ -781,9 +879,10 @@ fn consume_adjoint(
 /// `W[a, f, K] = Σ_pqx consume[x, a, p, q] L2[p, q, x, f, K]` written
 /// `(f, a)`-major with `ca`, and `Σ_pqx consume[x, a, p, q]
 /// L2[p, q, f, x, K]` written `(a, f)`-major without. One gemm a contracted
-/// x and free f, `k` the pair pq, x ascending into each `(·, f)` block:
-/// the ac order's blocks interleave, which a strided batch over f, whose
-/// operands the wrapper holds apart, cannot write.
+/// x and free f, `k` the pair pq, x ascending into each `(·, f)` block: the
+/// ca order's as one strided batch over f a contracted x, its blocks `n`
+/// count apart; the ac order's blocks interleave, which a strided batch
+/// over f, whose operands the wrapper holds apart, cannot write.
 fn consume_w(
     gpu: &GpuResources,
     n: usize,
@@ -801,6 +900,36 @@ fn consume_w(
     let (a_stride, w_stride) = if ca { (count, nw) } else { (nw, count) };
     // As in rdm3: n² · count and every dimension fit the BLAS's i32.
     let (c32, n32, nn32) = (count as i32, n as i32, nn as i32);
+    if ca {
+        // W's block of f is `nw` doubles from f nw, L2's x f slab `count`
+        // from the x one: a batch over f, the consume's block of x for all.
+        for x in 0..n {
+            let at = x * x_stride;
+            let a = part(l2, at, l2.len() - at);
+            let b = part(consume, x * nn * n, nn * n);
+            let beta = if x == 0 { 0.0 } else { 1.0 };
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                c32,
+                n32,
+                nn32,
+                1.0,
+                &a,
+                nn32 * c32,
+                f_stride as i64,
+                &b,
+                nn32,
+                0,
+                beta,
+                w,
+                a_stride as i32,
+                w_stride as i64,
+                n32,
+            )?;
+        }
+        return Ok(());
+    }
     for f in 0..n {
         let mut wf = part_mut(w, f * w_stride, w.len() - f * w_stride);
         for x in 0..n {
