@@ -374,8 +374,8 @@ steps! {
     hessian_shell::HessianShellStep,
     hessian_response::HessianResponseStep,
     hessian::response::ResponseHessianStep,
-    one_electron_hessian::OneElectronHessianStep,
-    hessian::df::DfHessianStep,
+    one_electron_hessian::OneElectronHessian<Scf>,
+    hessian::df::DfHessian<Scf>,
     hessian::sum::HessianStep,
     one_electron_cubic::OneElectronCubicStep,
     df_cubic::DfCubicStep,
@@ -538,7 +538,8 @@ mod tests {
     /// `impl Entry` beside its `impl Step`, read off the sources (a
     /// test-only probe, indented, aside), and each blanket impl of a
     /// property step (`impl<M: Method> Step<MainBus> for
-    /// OneElectronGradient<M>`) in it once a method, beside its blanket
+    /// OneElectronGradient<M>`, or over a hook, `impl<M: HessianSides>`)
+    /// in it once a method, beside its blanket
     /// `impl Entry`: [`plan`](crate::plan) adds only an `Entry`, so a step
     /// type that is in none of them reaches no plan (`docs/rules/steps.md`,
     /// "The step contract", the registry's row). No two rows share a name
@@ -577,13 +578,14 @@ mod tests {
                     );
                     steps += 1;
                 }
-                for step in source
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("impl<M: Method> Step<MainBus> for "))
-                {
+                // A blanket impl over `Method` or over a hook of it.
+                for (bound, step) in source.lines().filter_map(|l| {
+                    l.strip_prefix("impl<M: ")?
+                        .split_once("> Step<MainBus> for ")
+                }) {
                     let generic = step.trim_end_matches("<M>");
                     assert!(
-                        source.contains(&format!("impl<M: Method> Entry for {step}\n")),
+                        source.contains(&format!("impl<M: {bound}> Entry for {step}\n")),
                         "{step} has no blanket impl Entry in {}",
                         path.display()
                     );

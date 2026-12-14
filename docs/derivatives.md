@@ -55,7 +55,8 @@ them.
 State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
 and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
 `Multipoles<M>` for the SCF and MP2 (#3933), `Gradient<M>` for the SCF,
-MP2 and CCSD (#3934); the rest not built (#3935 to #3939). The spelling is
+MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
+SCF (#3935); the rest not built (#3936 to #3939, #3953, #3954). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -227,7 +228,7 @@ State: built (GitHub milestone 63: #2937, #2938, #2939). They are
 ### Two slots
 
 State: `densities` built (#3930); `df_gradient` built for the SCF, MP2
-and CCSD (#3931), its cross sides as a kept part not built (#3935).
+and CCSD (#3931), its cross sides as a kept part not built (#3953).
 
 **`densities` holds D and W**, `n_ao²` each, on the host and on gpu0,
 filled by the method's `Densities<M>`. The one-electron steps read it
@@ -278,8 +279,10 @@ so nothing first-order crosses the bus; and its group 0 term.
 
 ### The Hessian's steps
 
-State: stage 4 built (#3932, on #3927's move); the rest not built
-(#3935, #3937).
+State: stage 4 built (#3932, on #3927's move); `DfHessian<M>` and
+`OneElectronHessian<M>` built for the SCF (#3935); MP2's hook not built
+(#3954, after `df_gradient`'s kept cross sides, #3953), nor `Hessian<M>`
+(#3937).
 
 - **Stage 4 of `hessian_response` is the SCF's own gpu0 step**,
   `response_hessian` under `[scf.response_hessian]`, with scratch of its
@@ -295,7 +298,15 @@ State: stage 4 built (#3932, on #3927's move); the rest not built
   localized under `[df_hessian] cross_pair_threshold`; MP2's D̄, D′ and
   C D̄. M¹ is gathered once from `hessian_shell`, and both end in the
   same `EriManager::hessian` call. MP2's inline one-electron and metric
-  terms go to `OneElectronHessian<M>` and the sum.
+  terms go to `OneElectronHessian<M>` and the sum. The hook is
+  `HessianSides` (#3935): `PAIRS`, the Coulomb pairs the pass's scratch
+  is sized at; `tenants`, the method's gpu0 spans past the pass's and
+  M¹'s; and `sides`, which fills the pairs, the store and the two sides
+  from the step's `Reads`, `(EriStep, ScfStep, Densities<M>,
+  DfGradient<M>, HessianShellStep, OverlapStep)`, and hands them, a
+  `HessianContract` with a localized rotation and τ where the method
+  screens its pairs, to the body's one `hessian` call. `OneElectronHessian<M>` is one blanket impl
+  over `Densities<M>`'s D and W.
 - **`Hessian<M>` is one sum with a three-item hook**: the term list, the
   moment or dipole derivatives, and the record's extra fields with their
   budget (MP2's `z_residual`, `z_sweeps`, `d_rel`). Shared: the load
@@ -343,7 +354,9 @@ A "none" is the refusal's ("The refusal", above).
 | `DfGradient<M>` for the SCF, MP2 and CCSD | #3931 (built) |
 | `Multipoles<M>` | #3933 (built) |
 | `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 (built) |
-| `DfHessian<M>` and `OneElectronHessian<M>` for the SCF and MP2 | #3935 |
+| `DfHessian<M>` and `OneElectronHessian<M>` for the SCF | #3935 (built) |
+| `df_gradient`'s cross sides as a kept part the Hessian requests | #3953 |
+| MP2's hook of `DfHessian<M>`, `OneElectronHessian<Mp2>`, `[mp2_df_hessian]` folded | #3954 |
 | The CASSCF and NEVPT2 gradients | #3936 |
 | `Hessian<M>` for the SCF and MP2 | #3937 |
 | `Nac<M>` | #3938 |

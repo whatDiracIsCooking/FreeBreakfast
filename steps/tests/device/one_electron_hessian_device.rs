@@ -35,11 +35,13 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
+
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan, StepTime};
 use fb_steps::{
-    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CoreHamiltonianStep, Densities, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
+    OneElectronHessian, OrthogonalizerStep, OverlapStep, Scf, ScfStep,
 };
 use serde_json::Value;
 
@@ -64,7 +66,8 @@ fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
         .add(EriStep)
         .add(ScfStep)
         .add(HessianShellStep)
-        .add(OneElectronHessianStep);
+        .add(Densities::<Scf>(PhantomData))
+        .add(OneElectronHessian::<Scf>(PhantomData));
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).unwrap())
@@ -103,7 +106,7 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
         .expect("the step ran");
     assert!(step.locks.is_empty(), "it took {:?}", step.locks);
 
-    let out = plan.output(OneElectronHessianStep);
+    let out = plan.output(OneElectronHessian::<Scf>(PhantomData));
     let one_electron: Vec<f64> = out
         .kinetic()
         .iter()
@@ -144,8 +147,8 @@ fn a_run_at_a_time_past_the_cap_gives_the_whole_stores_terms() {
     assert!(runs.output(HessianShellStep).potential().is_empty());
     assert!(!whole.output(HessianShellStep).potential().is_empty());
     let (want, got) = (
-        whole.output(OneElectronHessianStep),
-        runs.output(OneElectronHessianStep),
+        whole.output(OneElectronHessian::<Scf>(PhantomData)),
+        runs.output(OneElectronHessian::<Scf>(PhantomData)),
     );
     let mut report = String::from("h2o, an atom a run against the whole store:");
     let mut fails = false;

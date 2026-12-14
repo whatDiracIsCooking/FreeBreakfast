@@ -171,7 +171,6 @@ mod pass;
 mod rhf_cubic;
 mod rhf_cubic_e1;
 mod rhf_cubic_response;
-mod rhf_hessian;
 mod rotation;
 mod slab;
 mod split;

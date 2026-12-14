@@ -31,11 +31,13 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, DfHessianStep, HessianStep, OneElectronHessianOutput, OneElectronHessianStep, Run, run,
+    Config, DfHessian, HessianStep, OneElectronHessian, OneElectronHessianOutput, Run, Scf, run,
 };
 
 use common::{max_abs, max_abs_difference};
@@ -114,15 +116,15 @@ fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
         "overlap_hessian.npy",
         "nuclear_repulsion_hessian.npy",
     ];
-    let (ran, loaded) = common::round_trip::<OneElectronHessianStep>(
+    let (ran, loaded) = common::round_trip::<OneElectronHessian<Scf>>(
         &format!("{WATER}[hessian]\n[one_electron_hessian]\n"),
         Backing::Real,
         "hessian_files_device_one_electron",
         &files,
     );
     let (a, b) = (
-        ran.plan.output(OneElectronHessianStep),
-        loaded.plan.output(OneElectronHessianStep),
+        ran.plan.output(OneElectronHessian::<Scf>(PhantomData)),
+        loaded.plan.output(OneElectronHessian::<Scf>(PhantomData)),
     );
     let terms = |o: &OneElectronHessianOutput| {
         [
@@ -152,15 +154,15 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
         "coulomb_cross_hessian.npy",
         "exchange_cross_hessian.npy",
     ];
-    let (ran, loaded) = common::round_trip::<DfHessianStep>(
+    let (ran, loaded) = common::round_trip::<DfHessian<Scf>>(
         &format!("{WATER}[hessian]\n[df_hessian]\n"),
         Backing::Real,
         "hessian_files_device_df",
         &files,
     );
     let (a, b) = (
-        ran.plan.output(DfHessianStep),
-        loaded.plan.output(DfHessianStep),
+        ran.plan.output(DfHessian::<Scf>(PhantomData)),
+        loaded.plan.output(DfHessian::<Scf>(PhantomData)),
     );
     let [cross_j, cross_k] = a.cross();
     let [loaded_j, loaded_k] = b.cross();

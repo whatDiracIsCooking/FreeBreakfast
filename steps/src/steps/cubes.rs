@@ -16,10 +16,11 @@ use crate::files::{File, HostArray};
 use crate::registry::Table;
 use crate::steps::Entry;
 use crate::steps::cubic::CubicStep;
+use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::ResponseRequest;
-use crate::steps::hessian::df::DfHessianStep;
+use crate::steps::hessian::df::DfHessian;
 
 /// A cubic part step's files, its [`Entry::files`]: each a term of its
 /// `Output` by its two accessors, of shape `[3 n_atom; 3]`, written and
@@ -111,11 +112,14 @@ impl Table for CubicTable {
             )));
         }
         if config
-            .options::<DfHessianStep>()
+            .options::<DfHessian<Scf>>()
             .cross_pair_threshold
             .is_some()
         {
-            let at = config.tables.at(DfHessianStep::TABLE).unwrap_or_default();
+            let at = config
+                .tables
+                .at(DfHessian::<Scf>::TABLE)
+                .unwrap_or_default();
             return Err(Error::unsupported(format!(
                 "{at}: [df_hessian] cross_pair_threshold beside [cubic], whose first-order \
                  stores take every occupied pair"
