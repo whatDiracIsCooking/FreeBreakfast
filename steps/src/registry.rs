@@ -416,6 +416,9 @@ steps! {
     casscf::hessian::df::CasscfDfHessianStep,
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
+    nevpt2::hessian::response::Nevpt2HessianResponseStep,
+    nevpt2::hessian::skeleton::Nevpt2HessianSkeletonStep,
+    nevpt2::hessian::sum::Nevpt2HessianStep,
     nevpt2::Nevpt2Step,
 }
 
@@ -619,7 +622,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 63, "the steps");
+        assert_eq!(steps, 66, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -686,7 +689,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 63, "the step tables the registry parses");
+        assert_eq!(parsed, 66, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -707,9 +710,8 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "casscf_hessian" => {
-                    StepKind::Property
-                }
+                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "casscf_hessian"
+                | "nevpt2_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
@@ -796,13 +798,18 @@ mod tests {
     /// add, each once: over every example and MP2's multipoles, each
     /// planned step has its row, the one of its name, method and reads,
     /// and every row is planned
-    /// by one of them.
+    /// by one of them, the NEVPT2 Hessian's by a config of its own.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                               [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[mp2]\n[multipoles]\n";
+        // The NEVPT2 Hessian's example is #4027's; its chain until then.
+        let nevpt2_hessian = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                              [casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\ncontraction = \"sc\"\n[hessian]\n";
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
+        configs.push(("nevpt2 hessian".to_owned(), nevpt2_hessian.to_owned()));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
             let plan = planned(text);

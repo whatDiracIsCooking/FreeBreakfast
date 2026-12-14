@@ -1,0 +1,259 @@
+//! The NEVPT2 Hessian's three `Output`s and their files (the parent
+//! module's "Its files"), in a module of their own beside the steps,
+//! which would pass their length's cap with them.
+
+use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::budget::HeapSlab;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::response::Nevpt2HessianResponseStep;
+use super::sum::Nevpt2HessianStep;
+use crate::bus::{Dims, Shared};
+use crate::files::{File, HostArray, read_back};
+use crate::steps::hessian::rows;
+use crate::steps::nevpt2::options::Contraction;
+
+/// `nevpt2_hessian_response`'s parts by name, in the order
+/// [`Nevpt2HessianResponseOutput::parts`] holds them: the Z terms' three
+/// places (L_AB, I^x Z against λ in both orders, the third derivative
+/// along Z), Σ ⟨t_A, HVP t_B⟩, τκ, κκ and the κ_oo rows.
+pub(crate) const PARTS: [&str; 7] = [
+    "z_lxy",
+    "z_lx",
+    "z_third",
+    "hvp",
+    "rotation_tau",
+    "rotation_kappa",
+    "koo_rows",
+];
+
+/// What `nevpt2_hessian_response` found beside its parts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Report {
+    /// The largest accepted pair's weighted defect, 0 when none.
+    pub defect: f64,
+    /// The pairs of coordinates taken again as each other's partners.
+    pub pairs: usize,
+    /// The smallest t_mix over every coordinate and inactive pair, bohr;
+    /// infinite where nothing mixes (written as null).
+    pub mix_step: Option<f64>,
+    /// The largest |κ_oo|.
+    pub max_kappa_oo: f64,
+}
+
+/// Every NEVPT2 part of the one-root Hessian but the skeleton, `3 n_atom ×
+/// 3 n_atom` each at `x 3 n_atom + y`, hartree/bohr², by name
+/// (`z_lxy`, `z_lx`, `z_third`, `hvp`, `rotation_tau`, `rotation_kappa`
+/// and `koo_rows`), each as summed, not symmetrized; and the run's report.
+pub struct Nevpt2HessianResponseOutput {
+    pub(super) parts: HeapSlab<f64>,
+    pub(super) report: Report,
+}
+
+impl Nevpt2HessianResponseOutput {
+    /// Each part by its name, the struct doc's order.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = (self.parts.len() / PARTS.len()).max(1);
+        PARTS.into_iter().zip(self.parts.chunks_exact(len))
+    }
+
+    /// The defect, the partnered pairs, t_mix and max |κ_oo|.
+    #[must_use]
+    pub fn report(&self) -> Report {
+        self.report
+    }
+}
+
+/// The skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint,
+/// `3 n_atom × 3 n_atom` at `x 3 n_atom + y`, hartree/bohr².
+pub struct Nevpt2HessianSkeletonOutput {
+    pub(super) skeleton: HeapSlab<f64>,
+}
+
+impl Nevpt2HessianSkeletonOutput {
+    /// The skeleton, the device's part and the host's four integrals
+    /// summed.
+    #[must_use]
+    pub fn skeleton(&self) -> &[f64] {
+        &self.skeleton
+    }
+}
+
+/// The SC-NEVPT2 Hessian of one root on the host and what the run found
+/// of it: its parts under `[hessian] terms`, its checks, the energies and
+/// the frequencies.
+pub struct Nevpt2HessianOutput {
+    pub(super) total: HeapSlab<f64>,
+    /// Every part past E_xy summed, the response [`total`] adds.
+    ///
+    /// [`total`]: fb_mcscf::df_hessian::total
+    pub(super) response: HeapSlab<f64>,
+    pub(super) terms: Option<HeapSlab<f64>>,
+    pub(super) contraction: Contraction,
+    pub(super) frequencies: HeapSlab<f64>,
+    pub(super) modes: usize,
+    pub(super) projected: f64,
+    pub(super) asymmetry: f64,
+    pub(super) sum_rule: f64,
+    /// E_CASSCF and E_corr.
+    pub(super) energies: (f64, f64),
+    /// max |z^c|, the smallest inactive gap and the Z-vector's residual.
+    pub(super) multipliers: (f64, f64, f64),
+    pub(super) report: Report,
+}
+
+/// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
+/// table holds them: E_xy, E_cas's response E_xλ λ^y, then every NEVPT2
+/// part ([`PARTS`]'s, the skeleton among them).
+pub(super) const TERMS: [&str; 10] = [
+    "exy", "cp", PARTS[0], PARTS[1], PARTS[2], "skeleton", PARTS[3], PARTS[4], PARTS[5], PARTS[6],
+];
+
+impl Nevpt2HessianOutput {
+    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
+    /// at `x 3 n_atom + y`: the parts' sum symmetrized, exactly symmetric.
+    #[must_use]
+    pub fn total(&self) -> &[f64] {
+        &self.total
+    }
+
+    /// Under `[hessian] terms`, each part by its name (`exy`, `cp`, then
+    /// the NEVPT2 parts, the skeleton among them, as `hessian.json`'s
+    /// `terms`), as summed, before symmetrizing; none without.
+    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = self.total.len().max(1);
+        (self.terms.iter()).flat_map(move |t| TERMS.into_iter().zip(t.chunks_exact(len)))
+    }
+
+    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
+    /// negative.
+    #[must_use]
+    pub fn frequencies(&self) -> &[f64] {
+        &self.frequencies[..self.modes]
+    }
+
+    /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
+    /// discards.
+    #[must_use]
+    pub fn asymmetry(&self) -> f64 {
+        self.asymmetry
+    }
+
+    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
+    #[must_use]
+    pub fn sum_rule(&self) -> f64 {
+        self.sum_rule
+    }
+
+    /// E_CASSCF and E_corr, hartree.
+    #[must_use]
+    pub fn energies(&self) -> (f64, f64) {
+        self.energies
+    }
+}
+
+/// `nevpt2_hessian_response.json`'s name.
+const RESPONSE_RECORD: &str = "nevpt2_hessian_response.json";
+
+/// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy`, the
+/// parts `7 × 3 n_atom × 3 n_atom` in C order.
+pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
+    let x = 3 * dims.n_atom;
+    let parts: HostArray<Nevpt2HessianResponseOutput> = (|o| &o.parts, |o| &mut o.parts);
+    Vec::from([
+        File::record(
+            RESPONSE_RECORD,
+            |out: &Nevpt2HessianResponseOutput, _| json!(out.report),
+            |out: &mut Nevpt2HessianResponseOutput, _, record| {
+                out.report = read_back::<Nevpt2HessianResponseStep, _>(RESPONSE_RECORD, record)?;
+                Ok(())
+            },
+        ),
+        File::host(
+            "nevpt2_hessian_parts.npy",
+            Vec::from([PARTS.len(), x, x]),
+            true,
+            parts,
+        ),
+    ])
+}
+
+/// `nevpt2_hessian_skeleton.npy`, `3 n_atom × 3 n_atom`, symmetric to
+/// rounding, in C order.
+pub(super) fn skeleton_files(dims: &Dims) -> Vec<File<Nevpt2HessianSkeletonOutput>> {
+    let x = 3 * dims.n_atom;
+    let skeleton: HostArray<Nevpt2HessianSkeletonOutput> = (|o| &o.skeleton, |o| &mut o.skeleton);
+    Vec::from([File::host(
+        "nevpt2_hessian_skeleton.npy",
+        Vec::from([x, x]),
+        true,
+        skeleton,
+    )])
+}
+
+/// `hessian.json`'s name.
+const TOTAL_RECORD: &str = "hessian.json";
+
+/// The fields of `hessian.json` a load reads.
+#[derive(Deserialize)]
+struct TotalRecord {
+    contraction: Contraction,
+    asymmetry: f64,
+    sum_rule: f64,
+    e_casscf: f64,
+    e_corr: f64,
+}
+
+/// `hessian.json` and `hessian.npy` (`nevpt2_hessian`'s doc).
+pub(super) fn total_files(dims: &Dims) -> Vec<File<Nevpt2HessianOutput>> {
+    let x = 3 * dims.n_atom;
+    let total: HostArray<Nevpt2HessianOutput> = (|o| &o.total, |o| &mut o.total);
+    Vec::from([
+        File::record(TOTAL_RECORD, record, set_record),
+        File::host("hessian.npy", Vec::from([x, x]), false, total),
+    ])
+}
+
+/// `hessian.json` from the `Output`.
+fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
+    let x = 3 * shared.dims.n_atom;
+    let (max_zc, gap, residual) = out.multipliers;
+    let mut record = json!({
+        "contraction": out.contraction,
+        "asymmetry": out.asymmetry,
+        "sum_rule": out.sum_rule,
+        "energy": out.energies.0 + out.energies.1,
+        "e_casscf": out.energies.0,
+        "e_corr": out.energies.1,
+        "max_zc": max_zc,
+        "min_inactive_gap": gap,
+        "residual": residual,
+        "defect": out.report.defect,
+        "pairs": out.report.pairs,
+        "mix_step": out.report.mix_step,
+        "frequencies": out.frequencies(),
+    });
+    if out.terms.is_some() {
+        record["terms"] = (out.terms())
+            .map(|(name, t)| (name.to_owned(), rows(t, x)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    record
+}
+
+/// `hessian.json` back into the `Output`, refusing another contraction.
+fn set_record(out: &mut Nevpt2HessianOutput, _: &Shared, record: Value) -> Status {
+    let r: TotalRecord = read_back::<Nevpt2HessianStep, _>(TOTAL_RECORD, record)?;
+    if r.contraction != out.contraction {
+        return Err(Error::config(format!(
+            "[nevpt2_hessian] load = true: '{TOTAL_RECORD}' is contraction {:?}, not \
+             [nevpt2]'s {:?}",
+            r.contraction, out.contraction
+        )));
+    }
+    (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
+    out.energies = (r.e_casscf, r.e_corr);
+    Ok(())
+}

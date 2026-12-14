@@ -104,7 +104,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let (n, q, o) = (dims.n_ao, dims.eri.n_aux, space.n_core + space.n_act);
         let (r, len) = (
             roots(shared),
-            pass_store_len(shared, aux, o, budget.gpus())?,
+            pass_store_len(shared, aux, (o, extra(shared)), budget.gpus())?,
         );
         let (coupling, passes) = (
             pair(&shared.config).is_some(),

@@ -48,7 +48,7 @@ pub struct Nevpt2ResponseOutput {
     /// z in every root's full layout, side by side, on gpu0.
     pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo × n_mo` column-major, symmetric.
-    pub(super) zc: HeapSlab<f64>,
+    pub(in crate::steps::nevpt2) zc: HeapSlab<f64>,
     /// h̄, `n_mo²`; Λ, `n_aux n_mo²` in B's `[p][q][Q]`; X, `n_mo²`
     /// column-major: E_corr + Φ's, on the host, the derivative pass's
     /// extra MO adjoint.

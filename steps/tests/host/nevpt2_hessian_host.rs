@@ -12,8 +12,12 @@
 //!   `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
 //!   refused `InvalidConfig` naming what failed; the Cartesians, a rotation
 //!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted.
-//! - Past every refusal the chain, `Unsupported` naming #3363, for a
-//!   one-root SC Hessian and a QD state's, in place of the generic miss.
+//! - Past every refusal, what the chain does not build yet, `Unsupported`
+//!   naming its issue in place of the generic miss: a QD state's (#3366)
+//!   and a `coordinates` key (#4027). A one-root SC Hessian in Cartesians
+//!   plans the chain's sum and no `nevpt2` energy step or
+//!   `casscf_hessian` (its run is `nevpt2_hessian_device`'s), and the
+//!   generic miss names `nevpt2` among the Hessian's implementers.
 
 use std::path::Path;
 
@@ -71,11 +75,16 @@ fn refused(tables: &str, kind: ErrorKind, names: &[&str]) -> Error {
     error
 }
 
-/// The chain's refusal: `Unsupported` at `[hessian]`'s line naming #3363,
-/// and not the generic miss's "has no Hessian".
+/// What the chain does not build yet: `Unsupported` at `[hessian]`'s line
+/// naming its issue, and not the generic miss's "has no Hessian".
 fn not_built(error: &Error) {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.message.contains("not built (#3363)"), "{error}");
+    assert!(
+        ["not built (#3366)", "not built (#4027)"]
+            .iter()
+            .any(|issue| error.message.contains(issue)),
+        "{error}"
+    );
     assert!(!error.message.contains("has no Hessian"), "{error}");
 }
 
@@ -233,17 +242,38 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
     not_built(&error);
 }
 
-/// Past every refusal, a one-root SC Hessian and a QD state's are refused
-/// as not built, naming #3363, beside a `[gradient]` too; the generic
-/// miss's "nevpt2 has no Hessian" is not reached.
+/// Past every refusal a QD state's Hessian is refused as not built,
+/// naming #3366, beside a `[gradient]` too; a one-root SC Hessian plans
+/// the chain's sum, beside a `[gradient]` too, with no `nevpt2` energy
+/// step and no `casscf_hessian`; and the generic miss's implementers name
+/// `nevpt2`.
 #[test]
-fn the_chain_is_refused_as_not_built_naming_its_issue() {
+fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
     for tables in [
-        format!("{CASSCF}{SC}[hessian]\n"),
-        format!("{CASSCF}{SC}[gradient]\n[hessian]\nterms = true\n"),
         format!("{SA2}{QD}[hessian]\nroot = 1\n"),
         format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\n"),
     ] {
         not_built(&refused(&tables, ErrorKind::Unsupported, &["[nevpt2]"]));
     }
+    for tables in [
+        format!("{CASSCF}{SC}[hessian]\n"),
+        format!("{CASSCF}{SC}[gradient]\n[hessian]\nterms = true\n"),
+    ] {
+        let config = text_of("h2o.xyz", "cc-pvdz", &tables);
+        let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");
+        let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
+        assert!(steps.contains(&"nevpt2_hessian"), "{steps:?}");
+        assert!(!steps.contains(&"nevpt2"), "{steps:?}");
+        assert!(!steps.contains(&"casscf_hessian"), "{steps:?}");
+    }
+    let config = text_of("h2o.xyz", "cc-pvdz", "[ccsd]\n[hessian]\n");
+    let Err(error) = dry_in(&common::geometry(""), &config) else {
+        panic!("[ccsd] has no Hessian");
+    };
+    assert!(
+        error
+            .message
+            .contains("[hessian]: ccsd has no Hessian (implemented by: scf, mp2, casscf, nevpt2)"),
+        "{error}"
+    );
 }

@@ -13,7 +13,7 @@ mod nac;
 pub mod options;
 mod parts;
 mod qd;
-mod tenants;
+pub(in crate::steps::nevpt2) mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};

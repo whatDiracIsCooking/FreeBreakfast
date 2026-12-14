@@ -1,0 +1,73 @@
+//! The SC-NEVPT2 Hessian of a one-root CASSCF after `nevpt2_response`
+//! (`docs/nevpt2_hessian.md`, "Steps", "The single-state assembly"), in
+//! Cartesian coordinates: E_cas's share is the state-specific CASSCF
+//! Hessian's steps as they stand, `casscf_df_hessian` and
+//! `casscf_hessian_response` at one root, with its CP columns λ^x kept;
+//! then `nevpt2_hessian_response` ([`response`]), on gpu0 under the
+//! manager's lock, every NEVPT2 part but the skeleton (the Z terms at
+//! `nevpt2_response`'s (Z, z), the total tangent t_x, the mixing refusal,
+//! Σ ⟨t_A, HVP t_B⟩ with SC's partners, τκ, κκ and the κ_oo rows);
+//! `nevpt2_hessian_skeleton` ([`skeleton`]), the skeleton at
+//! `nevpt2_response`'s adjoint, a step of its own since its explicit pass
+//! lays its tenants from the region's start as the Z terms' does; and
+//! `nevpt2_hessian` ([`sum`]), the sum, its asymmetry and symmetrized
+//! form, its sum rule and the frequencies. `[hessian]` beside `[nevpt2]`
+//! plans the sum, which reads the rest, and no `nevpt2` energy step and no
+//! `casscf_hessian`.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
+//! the first two off by default: `nevpt2_hessian_response.json`, the
+//! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`), and
+//! `nevpt2_hessian_parts.npy`, the parts in [`files::PARTS`]' order,
+//! `7 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
+//! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
+//! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
+//! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
+//! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
+//! and `mix_step`, and `terms` under `[hessian] terms`.
+
+pub mod files;
+pub mod response;
+pub mod skeleton;
+pub mod sum;
+
+mod body;
+mod tenants;
+
+use fb_basis::BasisSet;
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
+use fb_integrals_host::one_electron_derivative::{
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+};
+use fb_integrals_host::v_potential_en::point_charges;
+
+use crate::bus::Shared;
+use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
+
+/// M¹ and every coordinate's S^x and h^x = T^x + V^x into `(m1, s_x, h_x,
+/// v_x)`, `3 n_aux²` and `3 n_atom n_ao²` each, on the host pool: gathered
+/// from `hessian_shell`'s store, or built where it holds M¹ alone, past
+/// its host cap.
+pub(super) fn first_derivatives(
+    shared: &Shared,
+    aux: &BasisSet,
+    store: &HessianShellOutput,
+    (m1, s_x, h_x, v_x): (&mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+) {
+    let (basis, atoms) = (&shared.basis, 0..shared.dims.n_atom);
+    shared.host_pool().install(|| {
+        metric_first_gather(aux, store.metric_first(), m1);
+        if holds_first_derivatives(shared) {
+            let layout = store.layout();
+            layout.gather_invariant(store.overlap_first(), atoms.clone(), s_x);
+            layout.gather_invariant(store.kinetic_first(), atoms.clone(), h_x);
+            layout.gather_potential_en(store.potential_first(), atoms, v_x);
+        } else {
+            let charges = point_charges(&shared.molecule);
+            overlap_derivative_into(basis, atoms.clone(), s_x);
+            kinetic_derivative_into(basis, atoms.clone(), h_x);
+            potential_en_derivative_into(basis, &charges, atoms, v_x);
+        }
+        h_x.iter_mut().zip(v_x.iter()).for_each(|(t, v)| *t += v);
+    });
+}

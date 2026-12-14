@@ -1,0 +1,217 @@
+//! `nevpt2_hessian_response` (`docs/nevpt2_hessian.md`, "Steps"): every
+//! NEVPT2 part of the one-root SC Hessian but the skeleton, on gpu0 under
+//! the manager's lock and every GPU's. The step's spec is on
+//! [`Nevpt2HessianResponseStep`]'s page.
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, Kind, Lease};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::EriManager;
+use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+
+use super::body;
+pub use super::files::Nevpt2HessianResponseOutput;
+use super::files::{PARTS, Report, response_files};
+use super::tenants::layout;
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
+use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::eri::EriStep;
+use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::response::tenants::functional;
+use crate::steps::nevpt2::tenants::space;
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
+
+/// The `nevpt2_hessian_response` step (`docs/nevpt2_hessian.md`,
+/// "Steps", "The single-state assembly"): on gpu0 under the manager's lock
+/// and every GPU's, at the CASSCF's canonical C and root and
+/// `casscf_hessian_response`'s CP columns λ^x (the coordinates', the
+/// field's three past them left),
+///
+/// 1. the point as `nevpt2_response` builds it: h and B over every
+///    orbital, the active-space integrals, γ and Γ and the Fock matrices;
+///    M¹, S^x and h^x from `hessian_shell`'s store;
+/// 2. t_x, a run of atoms at a time: [`derivative::Tenants::integrals`]'
+///    (h^x, τ^x, W^x), then
+///    [`tangents`](fb_mcscf::nevpt2::hessian_tangents::tangents) at λ^x,
+///    into the Cartesian stacks ḣ, Ḃ and κ, ċ the CI column and κ_nr the
+///    orbital one unpacked;
+/// 3. the mixing refusal, [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step)
+///    at the CASSCF's canonical orbital energies (f's core and virtual
+///    blocks are the CASSCF's at one root);
+/// 4. Σ ⟨t_A, HVP t_B⟩ with SC's partnered pairs,
+///    [`sc_product_terms`](fb_mcscf::nevpt2::hessian::sc_product_terms) at
+///    `nevpt2_response`'s z^c;
+/// 5. τκ, κκ and the κ_oo rows,
+///    [`rotation_terms`](fb_mcscf::nevpt2::hessian::rotation_terms) at its
+///    adjoint (h̄, Λ);
+/// 6. the Z terms at its (Z, z) (`docs/nevpt2_hessian.md`, "The Z terms"):
+///    the operator at Z of one root of weight 1, I^x Z by
+///    [`sa_terms::Tenants::lxl`] with no right-hand side, against λ^y in
+///    both orders; Λᵀ (Z·∂²g) Λ by its action; and L_AB by
+///    [`sa_terms::Tenants::lxy`] at the point.
+///
+/// Its `Output` is the seven parts by name, `3 n_atom × 3 n_atom` each, and
+/// the report. In Cartesians alone: the coordinates are #4027's.
+///
+/// | Exploit | Answer |
+/// |---|---|
+/// | Other steps beside it | declined: it reads the CP columns and the Lagrangian, so it runs after both |
+/// | Host compute beside its device work | declined: the host work is the pairing of the columns, each reading what was just computed |
+/// | Transfers beside compute | declined: the manager's passes ring their own |
+/// | More cards | the manager's passes span every GPU; the products are gpu0's (`docs/nevpt2_hessian.md`, "The decisions") |
+/// | Lower precision | declined: fp64 alone, as the Hessian it feeds |
+/// | An inner graph | the manager's |
+#[derive(Clone, Copy)]
+pub struct Nevpt2HessianResponseStep;
+
+impl Step<MainBus> for Nevpt2HessianResponseStep {
+    const NAME: &'static str = "nevpt2_hessian_response";
+    type Output = Nevpt2HessianResponseOutput;
+    type Reads = (
+        EriStep,
+        MetricStep,
+        CoreHamiltonianStep,
+        CasscfStep,
+        HessianShellStep,
+        Nevpt2ResponseStep,
+        CasscfHessianResponseStep,
+    );
+    type Request = ();
+
+    fn slot(bus: &MainBus) -> &Slot<Nevpt2HessianResponseOutput> {
+        &bus.nevpt2_hessian_response
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// Its calls' least: the derivative's walk, `sa_terms`' operator, the
+    /// connection's transform, the rotated explicit pass, the active-space
+    /// integrals, the Fock's pass and B's transform.
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
+            return;
+        };
+        let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
+        let (m, nc, a) = (d.n_ao, space.n_core, space.n_act);
+        let calls = [
+            derivative::least(d, aux, (m, nc, a)),
+            sa_terms::least(d, aux, m),
+            exy::least(d, m),
+            hessian_explicit::rotated_least(d, aux, (m, nc, a), gpus.max(1)),
+            EriManager::active_space_least(d, (m, a), eri.ring),
+            EriManager::jk_least(d, (Some(nc + a), 1), (2, eri.ring)),
+            EriManager::transform_least(d, (m, m)),
+        ];
+        let (device, pinned) =
+            (calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
+    }
+
+    /// The parts on the heap; its scratch on gpu0 (the `tenants` module's
+    /// layout), the explicit pass's on every other GPU, the manager's lock
+    /// and every GPU's.
+    ///
+    /// # Errors
+    /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
+    /// extent, and the calls' `fits` (a basis past the derivative kernels,
+    /// a set `[eri] mem_per_gpu` under a call's least); `InvalidConfig`
+    /// with no `[eri]` and the layout's.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
+        shared.config.refuse_conventional(Self::NAME)?;
+        let aux = aux_basis::<Self>(shared)?;
+        let (space, sets) = space(shared)?;
+        let (d, limit) = (&shared.dims.eri, shared.options::<EriStep>().mem_per_gpu);
+        let (m, nc, a) = (d.n_ao, space.n_core, space.n_act);
+        derivative::fits(d, aux, (m, nc, a), limit)?;
+        sa_terms::fits(d, aux, m, limit)?;
+        exy::fits(d, m, limit)?;
+        hessian_explicit::fits(d, aux, (nc, a), budget.gpus(), limit)?;
+        let t = layout(shared, &space, &sets, &functional(shared, &space))?;
+        budget.scratch(GPU0, Kind::Device, t.device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        for gpu in 1..budget.gpus() {
+            let (device, pinned) = t.explicit.others();
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        let x = 3 * shared.dims.n_atom;
+        Ok(Nevpt2HessianResponseOutput {
+            parts: budget.heap(PARTS.len() * x * x),
+            report: Report::default(),
+        })
+    }
+
+    /// The class doc's stages; its scopes `point`, `tangents`, `product`,
+    /// `rotation terms` and `z terms`.
+    ///
+    /// # Errors
+    /// An enqueue's, a copy's or a read's failure, the manager calls', the
+    /// tangents' (`Numerical` for a degenerate inactive pair SC refuses),
+    /// the mixing refusal's (`Numerical`, "use PC-NEVPT2"), and the
+    /// product's (`Numerical` naming every refused pair).
+    fn compute(
+        out: &mut Nevpt2HessianResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        body::compute(out, view, held, scratch)
+    }
+
+    fn load(
+        out: &mut Nevpt2HessianResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Nevpt2HessianResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy` (the
+/// parent module's "Its files").
+impl Entry for Nevpt2HessianResponseStep {
+    type Options = crate::StepTable;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
+        response_files(dims)
+    }
+
+    fn lines(out: &Nevpt2HessianResponseOutput, _: &Shared) -> Vec<String> {
+        let r = out.report;
+        let largest = |p: &[f64]| p.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let parts: Vec<String> = (out.parts())
+            .map(|(name, p)| format!("{name} {:.3e}", largest(p)))
+            .collect();
+        Vec::from([format!(
+            "{}: max |part| {}; max |κ_oo| {:.3e}, t_mix {:?} bohr, {} partnered pairs, defect \
+             {:.1e}",
+            Self::NAME,
+            parts.join(", "),
+            r.max_kappa_oo,
+            r.mix_step,
+            r.pairs,
+            r.defect
+        )])
+    }
+}

@@ -281,6 +281,14 @@ pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, Multipoles, MultipolesOutput};
 pub use steps::nac::{Nac, NacOutput, NacTable};
+pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
+pub use steps::nevpt2::hessian::response::{
+    Nevpt2HessianResponseOutput, Nevpt2HessianResponseStep,
+};
+pub use steps::nevpt2::hessian::skeleton::{
+    Nevpt2HessianSkeletonOutput, Nevpt2HessianSkeletonStep,
+};
+pub use steps::nevpt2::hessian::sum::{Nevpt2HessianOutput, Nevpt2HessianStep};
 pub use steps::nevpt2::nac::Nevpt2NacRecord;
 pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
@@ -422,11 +430,12 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         }
         return Ok((out, Vec::new()));
     };
-    // NEVPT2's gradient and QD coupling plan no `nevpt2` energy step: its response's
+    // NEVPT2's gradient, Hessian and QD coupling plan no `nevpt2` energy step: its response's
     // forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
     // `[nevpt2]` is held, the response's options.
     let nevpt2_gradient = method.name == Nevpt2Step::NAME
         && (config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some()
+            || config.tables.at(<Hessian<Scf> as Entry>::TABLE).is_some()
             || steps::nevpt2::response::coupling_states(config).is_some());
     let mut out = Vec::new();
     let mut held = Vec::new();
@@ -484,12 +493,15 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
 /// The target of the flat property table `table` under the method `method`
 /// where the property is not yet one generic step a method
 /// (`docs/derivatives.md`, "Where each piece is built"): the CASSCF's
-/// Hessian; `None` for any other.
+/// Hessian and the NEVPT2's; `None` for any other.
 fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
     use registry::of;
     match method {
         CasscfStep::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<CasscfHessianStep>())
+        }
+        Nevpt2Step::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
+            Some(of::<Nevpt2HessianStep>())
         }
         _ => None,
     }

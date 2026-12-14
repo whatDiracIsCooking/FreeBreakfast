@@ -60,6 +60,9 @@ use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::nac::NacOutput;
 use crate::steps::nevpt2::Nevpt2Output;
+use crate::steps::nevpt2::hessian::files::{
+    Nevpt2HessianOutput, Nevpt2HessianResponseOutput, Nevpt2HessianSkeletonOutput,
+};
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
@@ -1024,6 +1027,9 @@ pub struct MainBus {
     pub(crate) casscf_df_hessian: Slot<CasscfDfHessianOutput>,
     pub(crate) casscf_hessian_response: Slot<CasscfHessianResponseOutput>,
     pub(crate) casscf_hessian: Slot<CasscfHessianOutput>,
+    pub(crate) nevpt2_hessian_response: Slot<Nevpt2HessianResponseOutput>,
+    pub(crate) nevpt2_hessian_skeleton: Slot<Nevpt2HessianSkeletonOutput>,
+    pub(crate) nevpt2_hessian: Slot<Nevpt2HessianOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1225,6 +1231,9 @@ impl MainBus {
             casscf_df_hessian: Slot::new(),
             casscf_hessian_response: Slot::new(),
             casscf_hessian: Slot::new(),
+            nevpt2_hessian_response: Slot::new(),
+            nevpt2_hessian_skeleton: Slot::new(),
+            nevpt2_hessian: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),

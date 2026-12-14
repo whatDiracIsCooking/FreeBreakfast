@@ -1638,6 +1638,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/casscf_dw_gradient_device.rs`), the same at β = 10, beside each
   root's u = 0 control; `examples.rs`' `casscf_dw_gradient_example` is its
   fast representative.
+- `fb-steps`' `the_nevpt2_hessians_steps_round_trip_through_their_files`
+  (`tests/device/nevpt2_hessian_device.rs`), the round trips of
+  `nevpt2_hessian_response`, `nevpt2_hessian_skeleton` and
+  `nevpt2_hessian` on `h2co_skew_sto3g`, six chains;
+  `the_sc_hessian_of_skew_formaldehyde_matches_the_reference` there is its
+  fast representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_3_matches_the_difference`
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run
