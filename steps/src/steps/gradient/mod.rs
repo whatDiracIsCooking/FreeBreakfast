@@ -33,7 +33,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::read_record;
 
-use sum::Gradient;
+use sum::{Gradient, GradientHook};
 
 /// `[gradient]`: the analytic nuclear gradient of the run's method, every
 /// key at its default when absent (`docs/gradient.md`, "Config"). Setup
@@ -139,7 +139,8 @@ impl Table for GradientTable {
 
 /// Setup's checks of step `S`'s load beyond the files' sizes: none beside
 /// `[gradient] terms`, whose exchange parts no file holds, and its record
-/// `file` parsing.
+/// `file` parsing; the record parsed, for the step's own checks, where the
+/// step loads.
 ///
 /// # Errors
 /// Each `InvalidConfig`, naming the step's table.
@@ -147,9 +148,9 @@ fn check_record<S: Entry, R: DeserializeOwned>(
     shared: &Shared,
     terms: bool,
     file: &str,
-) -> Result<()> {
+) -> Result<Option<R>> {
     if !shared.options::<S>().load() {
-        return Ok(());
+        return Ok(None);
     }
     if terms {
         return Err(Error::config(format!(
@@ -158,7 +159,45 @@ fn check_record<S: Entry, R: DeserializeOwned>(
             S::TABLE
         )));
     }
-    read_record::<S, R>(shared, file).map(drop)
+    read_record::<S, R>(shared, file).map(Some)
+}
+
+/// The fields of `gradient.json` a load reads: the SCF's residual, and the
+/// hook's, of which the run's method's are required ([`hook_fields`]).
+/// Its `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's,
+/// never read back.
+#[derive(Deserialize)]
+struct Record {
+    residual: f64,
+    lambda_update: Option<f64>,
+    response_residual: Option<f64>,
+}
+
+/// `record`'s `lambda_update` and `response_residual` as step `S` of
+/// method `M` reads them: each of [`GradientHook::FIELDS`] required, the
+/// others none, so a record of another method carries none of its fields
+/// into the run's `Output`.
+///
+/// # Errors
+/// `InvalidConfig` naming `S`'s table, the file and the first of
+/// `M::FIELDS` the record lacks, as serde refuses a record without
+/// `residual` ([`read_back`](crate::files::read_back)).
+fn hook_fields<S: Entry, M: GradientHook>(record: &Record) -> Result<(Option<f64>, Option<f64>)> {
+    let read = [
+        ("lambda_update", record.lambda_update),
+        ("response_residual", record.response_residual),
+    ];
+    if let Some((name, _)) =
+        (read.iter()).find(|(name, value)| value.is_none() && M::FIELDS.contains(name))
+    {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}': missing field `{name}`",
+            S::TABLE
+        )));
+    }
+    let [lambda_update, response_residual] =
+        read.map(|(name, value)| value.filter(|_| M::FIELDS.contains(&name)));
+    Ok((lambda_update, response_residual))
 }
 
 /// What a sum step requests of the pass it reads, `df_gradient`'s and

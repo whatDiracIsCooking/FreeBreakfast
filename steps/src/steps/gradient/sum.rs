@@ -12,8 +12,9 @@
 //! `gradient.npy`, the total, and `gradient.json` ([`record`](super::record)),
 //! whose `residual` (the SCF's) and the hook's fields, MP2's
 //! `response_residual`, CCSD's `lambda_update` and `response_residual`, a
-//! load reads, and whose `sum_over_atoms`, `max_abs`, `rms` and `terms`
-//! are a report's, never read back.
+//! load reads, refusing a record without one of the run's method's
+//! ([`GradientHook::FIELDS`]), and whose `sum_over_atoms`, `max_abs`,
+//! `rms` and `terms` are a report's, never read back.
 
 use std::marker::PhantomData;
 
@@ -22,7 +23,6 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
-use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
@@ -36,7 +36,10 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 use super::df::{DfGradient, DfGradientOutput};
-use super::{FILE, GradientTable, RECORD, TERMS, Terms, check_record, largest_and_rms, record};
+use super::{
+    FILE, GradientTable, RECORD, Record, TERMS, Terms, check_record, hook_fields, largest_and_rms,
+    record,
+};
 
 /// The `gradient` step of method `M`: one blanket impl over every method
 /// with a [`GradientHook`].
@@ -48,8 +51,14 @@ pub struct Gradient<M>(pub PhantomData<M>);
 /// past the SCF's `residual`, read from its view, whose `Reads` holds each
 /// method's steps as optional reads. None by default, the SCF's; MP2's is
 /// `mp2_response`'s residual, CCSD's `ccsd_lambda`'s last update and
-/// `ccsd_response`'s residual.
+/// `ccsd_response`'s residual, and their names, which a load requires.
 pub trait GradientHook: Method {
+    /// The names of the fields [`GradientHook::fields`] fills, in the
+    /// record's order: each one a load of `gradient.json` under the method
+    /// requires, a record without it refused at setup as one without
+    /// `residual` is. None by default, the SCF's.
+    const FIELDS: &'static [&'static str] = &[];
+
     /// The method's fields into `out` from `view`, the sum's.
     fn fields<S>(_out: &mut GradientOutput, _view: &View<'_, MainBus, S>)
     where
@@ -72,6 +81,8 @@ pub trait GradientHook: Method {
 impl GradientHook for Scf {}
 
 impl GradientHook for Mp2 {
+    const FIELDS: &'static [&'static str] = &["response_residual"];
+
     /// `mp2_response`'s true residual.
     fn fields<S>(out: &mut GradientOutput, view: &View<'_, MainBus, S>)
     where
@@ -93,6 +104,8 @@ impl GradientHook for Mp2 {
 }
 
 impl GradientHook for Ccsd {
+    const FIELDS: &'static [&'static str] = &["lambda_update", "response_residual"];
+
     /// Λ's last Jacobi update, its largest element, and `ccsd_response`'s
     /// true residual.
     fn fields<S>(out: &mut GradientOutput, view: &View<'_, MainBus, S>)
@@ -186,16 +199,6 @@ impl GradientOutput {
     }
 }
 
-/// The fields of `gradient.json` a load reads: the SCF's residual, and the
-/// hook's where the record has them. Its `sum_over_atoms`, `max_abs`,
-/// `rms` and `terms` are a report's, never read back.
-#[derive(Deserialize)]
-struct Record {
-    residual: f64,
-    lambda_update: Option<f64>,
-    response_residual: Option<f64>,
-}
-
 impl<M: Method> Step<MainBus> for Gradient<M>
 where
     M: GradientHook,
@@ -236,10 +239,13 @@ where
     ///
     /// # Errors
     /// `InvalidConfig` for a load beside `[gradient] terms` or a
-    /// `gradient.json` that is not the record.
+    /// `gradient.json` that is not the record, or that lacks one of the
+    /// method's [`GradientHook::FIELDS`].
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GradientOutput> {
         let options = shared.options::<Self>();
-        check_record::<Self, Record>(shared, options.terms, RECORD)?;
+        if let Some(record) = check_record::<Self, Record>(shared, options.terms, RECORD)? {
+            hook_fields::<Self, M>(&record)?;
+        }
         let len = 3 * shared.dims.n_atom;
         Ok(GradientOutput {
             total: budget.heap(len),
@@ -345,8 +351,8 @@ where
                 },
                 |out, _, record| {
                     let r: Record = read_back::<Self, _>(RECORD, record)?;
-                    (out.residual, out.lambda_update, out.response_residual) =
-                        (r.residual, r.lambda_update, r.response_residual);
+                    out.residual = r.residual;
+                    (out.lambda_update, out.response_residual) = hook_fields::<Self, M>(&r)?;
                     Ok(())
                 },
             ),
