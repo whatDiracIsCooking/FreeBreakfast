@@ -100,10 +100,10 @@ use crate::{OP_N, OP_T};
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
 /// z is divided only where A resolves it. The demo's `PC_GAP_FLOOR`.
-const GAP_FLOOR: f64 = 1e-6;
+pub(super) const GAP_FLOOR: f64 = 1e-6;
 /// Past this |A_pq| a near-degenerate pair is refused: SC's 1/gap growth,
 /// not PC's limit. The demo's `PC_ZERO_TOL`.
-const ZERO_SOURCE: f64 = 1e-8;
+pub(super) const ZERO_SOURCE: f64 = 1e-8;
 
 /// What [`multipliers`] reports beside z.
 #[derive(Clone, Copy, Debug, PartialEq)]
