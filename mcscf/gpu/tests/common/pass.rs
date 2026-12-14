@@ -4,7 +4,7 @@
 //! `EriManager::gradient_stores` pass (`docs/casscf_gradient.md`, "The
 //! store and the pairs"; `docs/nevpt2_gradient.md`, "The derivative
 //! pass"), as `nac_device.rs` takes it over its own
-//! point and `casscf_df_gradient` over the step's. [`Pass::point`] builds
+//! point and the CASSCF's `df_gradient` over the step's. [`Pass::point`] builds
 //! what the pass reads at the [`SaPoint`]: the active-space integrals,
 //! γ_SA and Γ_SA by `fb_ci::rdm::rdm12` at the weights and the Fock by
 //! `fock::build`, F^I the pass's. [`Pass::gradient`] then runs one
