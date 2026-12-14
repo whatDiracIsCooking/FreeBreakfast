@@ -144,7 +144,7 @@ impl Table for GradientTable {
 ///
 /// # Errors
 /// Each `InvalidConfig`, naming the step's table.
-fn check_record<S: Entry, R: DeserializeOwned>(
+pub(in crate::steps) fn check_record<S: Entry, R: DeserializeOwned>(
     shared: &Shared,
     terms: bool,
     file: &str,
@@ -187,17 +187,32 @@ fn hook_fields<S: Entry, M: GradientHook>(record: &Record) -> Result<(Option<f64
         ("lambda_update", record.lambda_update),
         ("response_residual", record.response_residual),
     ];
-    if let Some((name, _)) =
-        (read.iter()).find(|(name, value)| value.is_none() && M::FIELDS.contains(name))
-    {
-        return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}': missing field `{name}`",
-            S::TABLE
-        )));
-    }
+    require_fields::<S>(
+        (read.iter()).map(|(name, value)| (*name, value.is_none() && M::FIELDS.contains(name))),
+    )?;
     let [lambda_update, response_residual] =
         read.map(|(name, value)| value.filter(|_| M::FIELDS.contains(&name)));
     Ok((lambda_update, response_residual))
+}
+
+/// Step `S`'s load of `gradient.json` refused at the first of `fields`,
+/// each a field's name and whether the run requires it and the record
+/// lacks it: the run's method's hook fields ([`hook_fields`]), and the
+/// CASSCF's that its plan writes.
+///
+/// # Errors
+/// `InvalidConfig` naming `S`'s table, the file and the field, as serde
+/// refuses a record without `residual` ([`read_back`](crate::files::read_back)).
+pub(in crate::steps) fn require_fields<S: Entry>(
+    fields: impl IntoIterator<Item = (&'static str, bool)>,
+) -> Result<()> {
+    match fields.into_iter().find(|(_, missing)| *missing) {
+        Some((name, _)) => Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}': missing field `{name}`",
+            S::TABLE
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// What a sum step requests of the pass it reads, `df_gradient`'s and

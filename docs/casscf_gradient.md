@@ -421,7 +421,9 @@ products (#3088), and with dynamic weights `dynamic_weights_beta`
 `weights` and with dynamic weights `dynamic_weights_beta` and `mix` (u)
 (#3092), and
 `casscf_csf_matrix.npy` beside the CASSCF's `df_gradient`'s files its CSF
-matrix. Each file and its load are
+matrix. A load of `gradient.json` requires the fields its run's plan
+writes, of a state average `response_residual` and `response_products`
+(#3971). Each file and its load are
 [`step_files.md`](step_files.md)'s, added by the step's issue.
 
 ## What it holds

@@ -17,7 +17,10 @@
 //! (β), `mix` (v = e_I + u, beside `[nevpt2]` ρ + q + u) and
 //! `response_residuals` (each root's solve's) a load reads, and whose
 //! `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load
-//! beside `[gradient] terms` is refused at setup.
+//! requires the fields the run's plan writes, of a state average the
+//! response's and beside `[nevpt2]` the NEVPT2 record's, a record without
+//! one refused at setup ([`record::read`](super::record::read)); a load
+//! beside `[gradient] terms` is refused there too.
 
 use std::marker::PhantomData;
 
@@ -26,18 +29,19 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
-use serde::Deserialize;
+use serde_json::Value;
 
 use super::TERMS;
 use super::files::root;
+use super::record::{Nevpt2Record, read};
 use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray, read_back};
+use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::gradient::sum::{Gradient, GradientOutput};
-use crate::steps::gradient::{FILE, GradientTable, RECORD, record};
+use crate::steps::gradient::{FILE, GradientTable, RECORD, check_record, record};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
@@ -74,35 +78,6 @@ pub struct CasscfGradientRecord {
     nevpt2: Option<Nevpt2Record>,
 }
 
-/// What `gradient.json` holds of the NEVPT2 gradient beside `[nevpt2]`
-/// (`docs/nevpt2_gradient.md`, "Config"): its `contraction`, the CASSCF's
-/// root energy `e_casscf` and `e_corr` (their sum is the record's
-/// `energy`), z^c's `max_zc` and `min_inactive_gap`, the gate's six
-/// `asymmetry` blocks and PC's `dropped` counts; of a QD state its
-/// `state`, H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`,
-/// `e_casscf` then Σ_M ρ_M E_M and `energy` the state's eigenvalue.
-#[derive(Clone, Debug, Default, serde::Serialize, Deserialize)]
-struct Nevpt2Record {
-    contraction: String,
-    e_casscf: f64,
-    e_corr: f64,
-    max_zc: f64,
-    min_inactive_gap: f64,
-    asymmetry: [f64; 6],
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    dropped: Vec<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    state: Option<usize>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    eigenvalues: Vec<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_zeta: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    root_gap: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    heff_gap: Option<f64>,
-}
-
 impl CasscfGradientRecord {
     /// The root's energy, hartree.
     #[must_use]
@@ -123,24 +98,6 @@ impl CasscfGradientRecord {
     pub fn response(&self) -> Option<(f64, usize)> {
         self.response
     }
-}
-
-/// The fields of `gradient.json` a load reads.
-#[derive(Deserialize)]
-struct GradientRecord {
-    energy: f64,
-    gradient_norm: f64,
-    root: usize,
-    weights: Vec<f64>,
-    response_residual: Option<f64>,
-    response_products: Option<usize>,
-    dynamic_weights_beta: Option<f64>,
-    #[serde(default)]
-    mix: Vec<f64>,
-    #[serde(default)]
-    response_residuals: Vec<f64>,
-    #[serde(default, flatten)]
-    nevpt2: Option<Nevpt2Record>,
 }
 
 impl Step<MainBus> for Gradient<Casscf> {
@@ -164,14 +121,13 @@ impl Step<MainBus> for Gradient<Casscf> {
     /// root's residual. No scratch: D and W are `densities`'.
     ///
     /// # Errors
-    /// `InvalidConfig` for a load beside `[gradient] terms`.
+    /// `InvalidConfig` for a load beside `[gradient] terms`, or of a
+    /// `gradient.json` that is not the record or lacks a field the plan
+    /// writes (`record::read`).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GradientOutput> {
         let (config, options) = (&shared.config, shared.options::<Self>());
-        if options.terms && options.load {
-            return Err(Error::config(format!(
-                "[{}] load beside [gradient] terms = true: its files hold the sum alone",
-                Self::TABLE
-            )));
+        if let Some(record) = check_record::<Self, Value>(shared, options.terms, RECORD)? {
+            read::<Self>(shared, record)?;
         }
         let len = 3 * shared.dims.n_atom;
         let casscf = config.options::<CasscfStep>();
@@ -324,8 +280,8 @@ impl Entry for Gradient<Casscf> {
                     }
                     record
                 },
-                |out, _, record| {
-                    let r: GradientRecord = read_back::<Self, _>(RECORD, record)?;
+                |out, shared, record| {
+                    let r = read::<Self>(shared, record)?;
                     let Some(c) = out.casscf.as_mut() else {
                         return Ok(());
                     };
