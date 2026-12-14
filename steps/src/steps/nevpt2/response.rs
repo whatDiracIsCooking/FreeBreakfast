@@ -11,12 +11,13 @@ mod dynamic;
 mod files;
 mod nac;
 pub mod options;
+mod parts;
 mod qd;
 mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
@@ -134,8 +135,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let t = layout(shared, &space, &sets, contraction == Contraction::Pc, |k| {
             shared.syevd_lwork(budget, k)
         })?;
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        t.declare(budget);
         step_files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
         let count = Pairs::new(n, nc, a)?.count();

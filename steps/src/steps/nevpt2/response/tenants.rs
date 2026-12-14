@@ -23,6 +23,7 @@ use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
+use super::parts::Parts;
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::Nevpt2Step;
@@ -163,6 +164,9 @@ pub(super) struct Tenants {
     pub(super) coupling: Option<super::nac::Spans>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
     pub(super) dynamic: Option<super::dynamic::Spans>,
+    /// Each group of tenants by name, its `(device, pinned)` bytes, in
+    /// the layout's order ([`Parts`]).
+    pub(super) parts: Vec<(&'static str, usize, usize)>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -200,21 +204,26 @@ pub(super) fn layout(
     let roots = shared.options::<CasscfStep>().nroots;
     let f = functional(shared, space);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let mut parts = Parts::default();
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
     let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
     let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
+    parts.mark("the strings and sigmas", &device, &pinned);
     let h_eff = device.span(a * a);
     let eri = device.span(a4);
     let ppaa = device.span(m2a2);
     let papa = device.span(m2a2);
     let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
+    parts.mark("the active-space integrals", &device, &pinned);
     let gamma = device.span(a * a);
     let gamma2 = device.span(a4);
     let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
     let fock = device.span(fock::scratch_len(n, m, a));
     let rdm = device.span(rdm::scratch_len(a, dim));
+    parts.mark("the RDMs and Fock matrices", &device, &pinned);
     let store = device.span(hessian::store_len(n, m, nc, a));
+    parts.mark("H's store", &device, &pinned);
     let response = Response::new(
         &mut device,
         &mut pinned,
@@ -223,14 +232,17 @@ pub(super) fn layout(
         (m, nc, a),
         (roots, 1),
     );
+    parts.mark("H̃'s response", &device, &pinned);
     let t = device.span(n * m);
     let h_mo = device.span(m * m);
     let b_mo = device.span(q * m * m);
+    parts.mark("h and B over every orbital", &device, &pinned);
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
     let coupling = super::nac::states(&shared.config).is_some();
     let walk = walk(&f.counts, pc, work, (roots, coupling))?;
     let walk_info = device.span(1);
     let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
+    parts.mark("the sums' h̄, Λ and X", &device, &pinned);
     let lagrangian = lagrangian::Spans::new(
         &mut device,
         &mut pinned,
@@ -239,6 +251,36 @@ pub(super) fn layout(
         (&dims.eri, roots),
         walk,
     )?;
+    parts.mark("the Lagrangian's", &device, &pinned);
+    let host = [
+        q * a * m,
+        2,
+        a * a,
+        a4,
+        sigmas.0.staging_len(),
+        host_len(m, nc, a),
+        count,
+    ];
+    let [h_slab, h_energy, h_h_eff, h_eri, h_sigma, h_hessian, h_g] = host.map(|l| pinned.span(l));
+    parts.mark("host ends", &device, &pinned);
+    let h_b = pinned.span(q * m * m);
+    parts.mark("B's host end", &device, &pinned);
+    let (h_walk_info, h_zo, h_zc) = (pinned.span(1), pinned.span(count), pinned.span(roots * dim));
+    parts.mark("host ends", &device, &pinned);
+    let coupling = (coupling)
+        .then(|| {
+            let at = (&mut device, &mut pinned);
+            super::nac::Spans::new(at, (n, nc, a), (roots, dim, count))
+        })
+        .transpose()?;
+    parts.mark("a coupling's", &device, &pinned);
+    let dynamic = super::dynamic::Spans::new(
+        shared,
+        (&mut device, &mut pinned),
+        (n, a),
+        (roots, dim, count),
+    )?;
+    parts.mark("dynamic weights'", &device, &pinned);
     Ok(Tenants {
         strings,
         h_eff,
@@ -259,29 +301,20 @@ pub(super) fn layout(
         walk_info,
         adjoint,
         lagrangian,
-        h_slab: pinned.span(q * a * m),
-        h_energy: pinned.span(2),
-        h_h_eff: pinned.span(a * a),
-        h_eri: pinned.span(a4),
-        h_sigma: pinned.span(sigmas.0.staging_len()),
-        h_hessian: pinned.span(host_len(m, nc, a)),
-        h_g: pinned.span(count),
-        h_b: pinned.span(q * m * m),
-        h_walk_info: pinned.span(1),
-        h_zo: pinned.span(count),
-        h_zc: pinned.span(roots * dim),
-        coupling: (coupling)
-            .then(|| {
-                let at = (&mut device, &mut pinned);
-                super::nac::Spans::new(at, (n, nc, a), (roots, dim, count))
-            })
-            .transpose()?,
-        dynamic: super::dynamic::Spans::new(
-            shared,
-            (&mut device, &mut pinned),
-            (n, a),
-            (roots, dim, count),
-        )?,
+        h_slab,
+        h_energy,
+        h_h_eff,
+        h_eri,
+        h_sigma,
+        h_hessian,
+        h_g,
+        h_b,
+        h_walk_info,
+        h_zo,
+        h_zc,
+        coupling,
+        dynamic,
+        parts: parts.named,
         sigmas,
         device,
         pinned,
