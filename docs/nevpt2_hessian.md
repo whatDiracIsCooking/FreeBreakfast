@@ -925,6 +925,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | The assembly's difference on `h2co_skew_sto3g` and `nh3_cs_sto3g`'s A′–A″ block | #4022 |
 | E_ρ's three places, and x with every pair's rotation | #3361 |
 | `qd_pc_hessian_product` | #3362 |
+| `[hessian]` beside `[nevpt2]`'s config: `coordinates` read and validated, the refusals at read, PC and the chain refused as not built | #4026 |
 | `[hessian]` beside `[nevpt2]`, SC, one root | #3363 |
 | Dynamic weights: ẇ, the W′ and W″ corrections, the weight floor | #3364 |
 | PC, one root, and its refusals | #3365 |
