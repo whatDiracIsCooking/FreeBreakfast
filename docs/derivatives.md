@@ -233,7 +233,11 @@ State: built (GitHub milestone 63: #2937, #2938, #2939). They are
 
 State: `densities` built (#3930; the CASSCF's #3936); `df_gradient`
 built for the SCF, MP2 and CCSD (#3931) and the CASSCF (#3936), its
-cross sides as a kept part not built (#3953).
+cross sides as a kept part built (#3953): `Terms::cross_sides`, which
+the Hessian's sums request. MP2's keeps its two sides whole, the barred
+one's `C D̄`, D′ and d′ with them; the SCF's fitted pairs are kept
+whatever the request, since its pass writes them and `df_cubic` reads
+them.
 
 **`densities` holds D and W**, `n_ao²` each, on the host and on gpu0,
 filled by the method's `Densities<M>`. The one-electron steps read it

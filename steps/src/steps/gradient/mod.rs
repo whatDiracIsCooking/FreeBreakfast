@@ -163,26 +163,48 @@ fn check_record<S: Entry, R: DeserializeOwned>(
 
 /// What a sum step requests of the pass it reads, `df_gradient`'s and
 /// `df_hessian`'s [`Step::Request`](fb_core_gpu::flow::Step::Request)
-/// (`docs/step.md`, "Demands and requests"): the terms apart, the pass split into its Coulomb and
-/// exchange parts, which `gradient` asks of `df_gradient` under
-/// `[gradient] terms` and `hessian` of both under `[hessian] terms`.
-/// Folded by union.
+/// (`docs/step.md`, "Demands and requests"): its kept parts by name,
+/// folded by union, each false where no reader asks.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;
 /// use fb_steps::Terms;
 ///
 /// let mut folded = Terms::default();
-/// folded.fold(Terms(true));
-/// folded.fold(Terms(false));
-/// assert_eq!(folded, Terms(true));
+/// folded.fold(Terms { terms: true, ..Terms::default() });
+/// folded.fold(Terms { cross_sides: true, ..Terms::default() });
+/// assert_eq!(folded, Terms::hessian(true));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Terms(pub bool);
+pub struct Terms {
+    /// The terms apart, the pass split into its Coulomb and exchange
+    /// parts, which `gradient` asks of `df_gradient` under `[gradient]
+    /// terms` and `hessian` of both passes under `[hessian] terms`.
+    pub terms: bool,
+    /// `df_gradient`'s cross sides kept for the Hessian's explicit pass
+    /// (`docs/derivatives.md`, "Two slots"), which the Hessian's sums ask
+    /// of it: the SCF's fitted occupied pairs and MP2's two sides,
+    /// [`DfGradientOutput::cross_sides`](df::DfGradientOutput::cross_sides).
+    /// `df_hessian` keeps none.
+    pub cross_sides: bool,
+}
+
+impl Terms {
+    /// What a Hessian's sum asks of each pass it reads: the terms apart
+    /// where `terms`, and the cross sides, which `df_gradient` alone has.
+    #[must_use]
+    pub const fn hessian(terms: bool) -> Terms {
+        Terms {
+            terms,
+            cross_sides: true,
+        }
+    }
+}
 
 impl fb_core_gpu::flow::Request for Terms {
     fn fold(&mut self, other: Self) {
-        self.0 |= other.0;
+        self.terms |= other.terms;
+        self.cross_sides |= other.cross_sides;
     }
 }
 

@@ -3,14 +3,15 @@
 //! the gradient's chain, and its refusals, each an `Error` value.
 //!
 //! - Water with its core frozen under `[mp2]` with `[hessian]`: the
-//!   step in a `Dag` of its own after the gradient's chain, and
+//!   step in a `Dag` of its own after the gradient's chain, the cross
+//!   sides requested of `df_gradient` by hand as the sum would, and
 //!   the budget charges MP2's `df_gradient`'s store and partner with the
 //!   sides kept for it, `2 n_aux n_occ n_mo + n_aux n_act n_vir` doubles
 //!   each, and the step's eight terms and their sum.
 //! - The budget refuses the step under `[mp2]` with `[gradient]`,
 //!   whose MP2's `df_gradient` keeps nothing for it, naming the calculation.
 //! - The budget refuses gly10's store and partner with the kept sides past
-//!   a 16 GiB host cap, which holds them without, naming `mp2_df_hessian`
+//!   a 16 GiB host cap, which holds them without, naming the cross sides
 //!   and the bytes.
 
 #![allow(
@@ -27,7 +28,7 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Config, CoreHamiltonianStep, DfGradient, EriStep, GuessStep, MainBus, MetricStep, Mp2,
     Mp2DensityStep, Mp2DfHessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
-    OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    OrthogonalizerStep, OverlapStep, ScfStep, Terms, plan,
 };
 
 /// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT with
@@ -47,7 +48,8 @@ fn config(text: &str) -> Result<Config> {
 }
 
 /// The gradient's chain and `mp2_df_hessian`, a `Dag` of their own over
-/// `config`, budgeted dry.
+/// `config` with `df_gradient`'s cross sides requested by hand, as
+/// `mp2_hessian` would, budgeted dry.
 // FULL CHAIN: the step's host case builds the gradient's chain and the step itself, dry, without the rest of the calculation's plan.
 fn dry(config: Config) -> Result<Plan<MainBus>> {
     let executor = Executor::new(config.resources.host_task_threads);
@@ -65,7 +67,14 @@ fn dry(config: Config) -> Result<Plan<MainBus>> {
         .add(Mp2LagrangianStep)
         .add(Mp2ResponseStep)
         .add(DfGradient::<Mp2>(PhantomData))
-        .add(Mp2DfHessianStep);
+        .add(Mp2DfHessianStep)
+        .request(
+            DfGradient::<Mp2>(PhantomData),
+            Terms {
+                terms: false,
+                cross_sides: true,
+            },
+        );
     let plan = dag.build(MainBus::setup(config, Backing::Dry)?)?;
     plan.budget(&executor)?;
     Ok(plan)
@@ -116,7 +125,7 @@ fn the_step_under_another_request_is_refused() {
 
 /// gly10's store and partner with the kept sides past a 16 GiB host cap,
 /// which holds them without (`mp2_gradient_steps_host.rs` holds the
-/// gradient's at 9 GiB): `Unsupported`, naming `mp2_df_hessian`, the
+/// gradient's at 9 GiB): `Unsupported`, naming the cross sides, the
 /// slabs' bytes and the cap's. The calculation's own plan, since the
 /// refusal is MP2's `df_gradient`'s.
 #[test]
@@ -133,8 +142,8 @@ fn the_kept_sides_past_the_host_heap_are_refused() {
     let bytes = 8 * (2 * (2 * q * o * n + q * a * v) + 3 * q * a * v);
     assert!(
         error.message.contains(&format!(
-            "the gradient's store and its partner, with c and L⁻ᵀ T D̄ kept for \
-             mp2_df_hessian, {q} aux functions × {o} occupied × {n} orbitals each, take \
+            "the gradient's store and its partner, with c and L⁻ᵀ T D̄ kept for the \
+             Hessian's cross sides, {q} aux functions × {o} occupied × {n} orbitals each, take \
              {bytes} bytes of the host heap with B_ia, Γ_ia and its transposed copy, past the \
              host cap's {}",
             16u64 << 30

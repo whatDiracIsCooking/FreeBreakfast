@@ -29,10 +29,10 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
-use fb_core_gpu::device::part;
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
+use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -44,7 +44,7 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
-use super::check_record;
+use super::{Terms, check_record};
 
 /// The `df_gradient` step of method `M`, one impl a method.
 #[derive(Clone, Copy)]
@@ -60,8 +60,8 @@ pub struct DfGradient<M>(pub PhantomData<M>);
 ///   `(i, j)` the column `i + n_occ j`, which the Hessian's explicit pass
 ///   reads; it has no partner and no vectors;
 /// - MP2's (`docs/mp2_gradient.md`, "The store"): S⁰, then the fitted store S,
-///   `n_aux × n_occ × n_mo`, and its partner T, with the Hessian's kept
-///   sides past them where the plan has `mp2_df_hessian`, and `d`, `d_rel`;
+///   `n_aux × n_occ × n_mo`, and its partner T, and `d`, `d_rel`; past
+///   them the cross sides where a reader requests them ([`Self::cross_sides`]);
 /// - CCSD's: S⁰, then the fitted store, and its partner B, `n_aux n_mo²`
 ///   each, in no file; no vectors.
 pub struct DfGradientOutput {
@@ -79,6 +79,8 @@ pub struct DfGradientOutput {
     pub(crate) d: HeapSlab<f64>,
     /// MP2's `d_rel`, then `d_rel − d`, empty under the others.
     pub(crate) d_rel: HeapSlab<f64>,
+    /// MP2's barred cross side's `[C D̄, D′]` on gpu0 and d′, where kept.
+    pub(crate) barred: Option<([DeviceBuf<f64>; 2], HeapSlab<f64>)>,
     pub(crate) width: usize,
     /// The CASSCF's D then W, `2 n_ao²` a pass; empty under the others.
     pub(crate) densities: HeapSlab<f64>,
@@ -128,15 +130,22 @@ impl DfGradientOutput {
         self.store.get(..self.len).unwrap_or_default()
     }
 
-    /// What `mp2_df_hessian`'s cross terms read, when the plan has it:
-    /// MP2's `[c, L⁻ᵀ T D̄]`, each laid out as [`Self::store`].
-    pub(crate) fn hessian_sides(&self) -> Option<[&[f64]; 2]> {
-        (self.store.len() > self.len).then(|| {
-            [
-                &self.store[self.len..2 * self.len],
-                &self.partner[..self.len],
-            ]
-        })
+    /// MP2's cross sides `(L⁻ᵀ T, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ,
+    /// C D̄, (d′, D + 2 P_AO))` at the SCF's C, C_occ and D on gpu0, where
+    /// requested ([`Terms::cross_sides`]); `None` under the SCF ([`Self::pairs`]).
+    pub fn cross_sides<'a>(
+        &'a self,
+        c: Part<'a, f64>,
+        c_occ: Part<'a, f64>,
+        d: Part<'a, f64>,
+    ) -> Option<[CrossSide<'a>; 2]> {
+        let len = self.len;
+        let ([right, density], fit) = self.barred.as_ref()?;
+        let (right, density) = (part(right, 0, right.len()), part(density, 0, density.len()));
+        Some([
+            CrossSide::new(&self.store[len..2 * len], c_occ, c, (&self.d, d)),
+            CrossSide::new(&self.partner[..len], c_occ, right, (fit, density)),
+        ])
     }
 
     /// MP2's fitted Coulomb vectors of pass two's pairs, `[d, d_rel − d]`,
@@ -201,7 +210,7 @@ impl Step<MainBus> for DfGradient<Scf> {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, Option<MoStoreStep>);
-    type Request = super::Terms;
+    type Request = Terms;
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -226,10 +235,11 @@ impl Step<MainBus> for DfGradient<Scf> {
     /// plan refuse what the pass would refuse after the SCF. A write or a
     /// load beside `[gradient] terms`, and a `df_gradient.json` that is not
     /// the record, `InvalidConfig` naming `[df_gradient]`. The terms are
-    /// apart where a reader requests them ([`Terms`](super::Terms)).
+    /// apart where a reader requests them ([`Terms::terms`]); the fitted
+    /// pairs, its cross sides, whatever the request: `df_cubic` reads them.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
-        let terms = budget.request::<super::Terms>().0;
+        let terms = budget.request::<Terms>().terms;
         if terms && shared.config.writes(Self::NAME) {
             // Its files would hold Coulomb's parts alone, which a load
             // without the key would read as the fused ones.
@@ -275,6 +285,7 @@ impl Step<MainBus> for DfGradient<Scf> {
             len: q * n_occ * n_occ,
             d: budget.heap(0),
             d_rel: budget.heap(0),
+            barred: None,
             width: 0,
             densities: budget.heap(0),
             csf_matrix: budget.heap(0),

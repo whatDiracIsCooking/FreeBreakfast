@@ -255,9 +255,9 @@ impl Step<MainBus> for HessianStep {
         &bus.hessian
     }
 
-    /// Both passes' terms apart under `[hessian] terms`.
+    /// Both passes' terms apart under `[hessian] terms`, and the cross sides.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
-        let terms = crate::Terms(shared.options::<Self>().terms);
+        let terms = crate::Terms::hessian(shared.options::<Self>().terms);
         on.request(DfGradient::<crate::Scf>(std::marker::PhantomData), terms);
         on.request(DfHessian::<crate::Scf>(std::marker::PhantomData), terms);
     }

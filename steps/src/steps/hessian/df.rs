@@ -189,7 +189,7 @@ where
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let (terms, load) = (
-            budget.request::<crate::Terms>().0,
+            budget.request::<crate::Terms>().terms,
             shared.options::<Self>().load,
         );
         if terms && (shared.config.writes(Self::NAME) || load) {

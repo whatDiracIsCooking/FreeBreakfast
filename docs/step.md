@@ -629,7 +629,7 @@ What #2919 settled:
 
 | Request | Fold | Cases |
 |---|---|---|
-| Kept parts: named parts of the producer's `Output` a reader needs kept | Union | The separate terms a sum step with `terms` set asks of `df_gradient` and `df_hessian` (`Terms`); the whole MO stacks the MP2 Hessian's amplitudes and response ask of `hessian_response` and the first-order stacks the cubic's three readers of it ask (`ResponseRequest`); later the MO store's blocks |
+| Kept parts: named parts of the producer's `Output` a reader needs kept | Union | The separate terms a sum step with `terms` set asks of `df_gradient` and `df_hessian`, and the cross sides the Hessian's sums ask of `df_gradient` (`Terms`, a `bool` a part); the whole MO stacks the MP2 Hessian's amplitudes and response ask of `hessian_response` and the first-order stacks the cubic's three readers of it ask (`ResponseRequest`); later the MO store's blocks |
 | A tolerance ceiling | The tightest | The 1e-10 the MP2 Hessian and the cubic each ask of the response's CPHF, whose default is 1e-6; a value the user set is kept |
 
 **No step sees the planned set.** Neither `mem_budget` nor `demands` is
