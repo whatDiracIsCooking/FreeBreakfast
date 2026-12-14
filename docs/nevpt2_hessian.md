@@ -895,6 +895,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | The z terms at one root, I^x Z and Λᵀ T Λ, and the Z·g reference | #3347 |
 | The builders' tangent over a state average, with a weight tangent | #3348 |
 | SC's second order: Sir, Sr, Si and the Dyall sweep's tangent | #3349 |
+| PC's fixed walk: the reverse at held multipliers, eigenbasis and base matrices | #3985 |
 | PC's second order: the class solve's tangent, Sijr, Srsi, Srs, Sij | #3350 |
 | The single-state parameter response and t_x, with κ_oo | #3351 |
 | ζ's three shares | #3352 |
