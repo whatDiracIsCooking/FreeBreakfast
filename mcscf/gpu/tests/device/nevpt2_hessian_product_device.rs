@@ -1,6 +1,8 @@
-//! `fb_mcscf::nevpt2::hessian_product::adjoint_tangent` (tier 4,
-//! `docs/nevpt2_hessian.md`, "The Hessian-vector product"), SC's walks
-//! passed in, on `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
+//! `fb_mcscf::nevpt2::hessian_product`'s `adjoint_tangent`, `phi_tangent`
+//! and `source_tangent` (tier 4, `docs/nevpt2_hessian.md`, "The
+//! Hessian-vector product"), SC's walks passed in, the tangent of E_corr +
+//! Φ's adjoint at fixed multipliers z (seeded on the host, symmetric over
+//! the core–core and virtual–virtual pairs, as z^c is laid out), on `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
 //! CAS(4,4), all-electron, at `nevpt2_adjoint_device.rs`'s mixed point
 //! (`common::water::Water`: the converged orbitals with the correlated
 //! core and the virtuals each mixed by `MIXED_SEEDS`' rotations, on the
@@ -13,14 +15,15 @@
 //! the directions are seeded on the host, and the root differs between
 //! cards by its solver's 1e-12 residual alone.
 //!
-//! - **Each of E_corr's ḣ̄, Λ̇ and ẏ against the five-point difference of
-//!   `sc_adjoint`** along four random directions: two (ḣ, Ḃ, 0)
+//! - **Each of E_corr + Φ's ḣ̄, Λ̇, ẏ, Ẋ and Ȧ against the five-point
+//!   difference of `sc_adjoint` plus `zc::adjoint`**, X = 2 h h̄ + 2 B Λ
+//!   and A = X − Xᵀ formed on the host at each shifted point, along four random directions: two (ḣ, Ḃ, 0)
 //!   (`TAKEN`'s seeds; ḣ symmetric, each Ḃ_L symmetric in its orbital
 //!   pair, both of unit norm), one (0, 0, u) and one (ḣ, Ḃ, u), u a
 //!   singlet orthogonal to the root and of unit norm, the raw functional
 //!   (c + s u unnormalized: the CI slot, #3992), the committed difference
 //!   (`tests/data/nevpt2_hessian_product_device_fd.json`, the generator
-//!   below): ḣ̄ and ẏ whole, Λ̇ at `SAMPLES` elements seeded on the host and
+//!   below): ḣ̄, ẏ, Ẋ and Ȧ whole, Λ̇ at `SAMPLES` elements seeded on the host and
 //!   in one contraction with a fixed random weight over all of it. Each
 //!   element within `DIFFERENCE` = 1e-7 of its output's largest element,
 //!   the contraction within 1e-7 of its term scale, Σ |w Λ̇|. The guard is
@@ -36,10 +39,11 @@
 //!   for Sr's slab rows of small norm), and at 2⁻¹² the (0, 0, u)
 //!   direction's still by 2.8e-7 of h̄'s, the truncation, which the
 //!   analytic tangent missed by the same 3.0e-7. At h = 2⁻¹⁴ the ladder
-//!   moves by at most 2.2e-8 of an output's largest (y along the second
-//!   direction), where the rounding `~ ε |A| / h` has overtaken the
-//!   truncation: the bar holds the difference's error with a margin of
-//!   four.
+//!   moves by at most 4.9e-8 of an output's largest (y along the second
+//!   direction, Φ's y^c in it), where the rounding of y's sums over h has
+//!   overtaken the truncation; the ladder's change is the half step's
+//!   rounding, about twice the step's, so the difference at h is within
+//!   about 2.5e-8 and the bar holds it with a margin of four.
 //! - **The walk populates no empty perturber** along either direction:
 //!   every per-direction report's `populated` is empty, so the product is
 //!   the derivative the difference takes.
@@ -52,16 +56,20 @@
 
 use std::collections::BTreeMap;
 
+use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::sc_adjoint;
-use fb_mcscf::nevpt2::hessian_product::adjoint_tangent;
+use fb_mcscf::nevpt2::hessian_product::{
+    adjoint_tangent, phi_tangent, phi_tangent_scratch, source_tangent,
+};
 use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 use fb_mcscf::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };
+use fb_mcscf::nevpt2::zc;
 
 use crate::common;
 
@@ -86,12 +94,15 @@ const DIFFERENCE: f64 = 1e-7;
 const GUARD: f64 = 1e-9;
 
 /// One evaluation of the adjoint or its tangent, as the reference holds
-/// it: h̄ whole, y whole, Λ at the samples, and Λ against the weight.
+/// it: h̄ whole, y whole, Λ at the samples, Λ against the weight, and X
+/// and A whole.
 #[derive(Clone, Default)]
 struct Held3 {
     h: Vec<f64>,
     y: Vec<f64>,
     lambda: Vec<f64>,
+    x: Vec<f64>,
+    a: Vec<f64>,
     contraction: f64,
     /// Σ |w Λ|, the contraction's term scale.
     scale: f64,
@@ -100,12 +111,14 @@ struct Held3 {
 }
 
 impl Held3 {
-    fn of(h: &[f64], y: &[f64], lambda: &[f64]) -> Held3 {
+    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64])) -> Held3 {
         let (at, w) = (samples(lambda.len()), weight(lambda.len()));
         Held3 {
             h: h.to_vec(),
             y: y.to_vec(),
             lambda: at.iter().map(|&i| lambda[i]).collect(),
+            x: x.to_vec(),
+            a: a.to_vec(),
             contraction: lambda.iter().zip(&w).map(|(a, b)| a * b).sum(),
             scale: lambda.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum(),
             largest: largest(lambda),
@@ -117,8 +130,50 @@ impl Held3 {
         v.extend(&self.y);
         v.extend(&self.lambda);
         v.push(self.contraction);
+        v.extend(&self.x);
+        v.extend(&self.a);
         v
     }
+}
+
+/// X = 2 h h̄ + 2 Σ_L B^L Λ_L on the host, column-major `m²` (X_xy at
+/// `x + m y`), h and h̄ `[p][q]`, B and Λ `[p][q][Q]`; and A = X − Xᵀ.
+fn host_source(
+    (h, h_bar): (&[f64], &[f64]),
+    (b, lambda): (&[f64], &[f64]),
+    (m, q): (usize, usize),
+) -> (Vec<f64>, Vec<f64>) {
+    let mut x = vec![0.0; m * m];
+    for xx in 0..m {
+        for y in 0..m {
+            let mut v = 0.0;
+            for r in 0..m {
+                v += h[xx * m + r] * h_bar[r * m + y];
+                let (br, lr) = (q * (r + m * xx), q * (y + m * r));
+                v += (0..q).map(|l| b[br + l] * lambda[lr + l]).sum::<f64>();
+            }
+            x[xx + m * y] = 2.0 * v;
+        }
+    }
+    let a = (0..m * m).map(|k| x[k] - x[(k % m) * m + k / m]).collect();
+    (x, a)
+}
+
+/// The fixed multipliers z on the host: symmetric, over the core–core and
+/// the virtual–virtual pairs off the diagonal, 0.05 in scale.
+fn multipliers(m: usize, nc: usize, v0: usize) -> Vec<f64> {
+    let r = fd::direction(TAKEN.seed + 30, m * m);
+    let mut z = vec![0.0; m * m];
+    for p in 0..m {
+        for qq in 0..p {
+            if (p < nc && qq < nc) || (p >= v0 && qq >= v0) {
+                let v = 0.05 * m as f64 * r[p * m + qq];
+                z[p * m + qq] = v;
+                z[qq * m + p] = v;
+            }
+        }
+    }
+    z
 }
 
 /// What the probe saw: the class energies, the base adjoint, each
@@ -153,6 +208,12 @@ struct Bufs {
     h_t: DeviceBuf<f64>,
     lambda_t: DeviceBuf<f64>,
     y_t: DeviceBuf<f64>,
+    z: DeviceBuf<f64>,
+    w_act: DeviceBuf<f64>,
+    x_t: DeviceBuf<f64>,
+    a_t: DeviceBuf<f64>,
+    /// `zc::adjoint`'s host work.
+    work: Vec<f64>,
     host: Option<PinnedBuf<f64>>,
 }
 
@@ -303,7 +364,10 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let (m2, qm2) = (m * m, q * m * m);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
-        let (need, host) = f.adjoint_tangent_scratch(dim, walks(s)?)?;
+        let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let (core, core_host) = f.adjoint_tangent_scratch(dim, walks(s)?)?;
+        let (phi, phi_host, work) = phi_tangent_scratch(&f, &spans);
+        let (need, host) = (core.max(phi), core_host.max(phi_host));
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -331,6 +395,11 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 h_t: dev(K * m2),
                 lambda_t: dev(K * qm2),
                 y_t: dev(K * dim),
+                z: dev(m2),
+                w_act: dev(f.counts.act.pow(2)),
+                x_t: dev(K * m2),
+                a_t: dev(K * m2),
+                work: vec![0.0; work],
                 host: Some(budget.pinned(0, host.max(K * qm2))),
             },
             got: Got::default(),
@@ -452,22 +521,76 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             )?;
             got.energies = energies.classes.iter().map(|c| c.energy).collect();
             got.reports = reports;
+
+            // Φ's adjoint at the point onto E_corr's, and its tangent onto
+            // the product's; then X's and A's tangents at the sums.
+            let nc = f.counts.core;
+            let zs = multipliers(m, nc, nc + f.counts.act);
+            upload(held, &zs, &mut bufs.z, &mut bufs.host)?;
+            let gpu = held.gpu(0);
+            zc::adjoint(
+                gpu,
+                &f,
+                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                (&mut *p.spare, p.sets),
+                (&[1.0], part(&bufs.vector, 0, dim)),
+                part(&bufs.z, 0, m2),
+                (
+                    &mut part_mut(&mut bufs.h_bar, 0, m2),
+                    &mut part_mut(&mut bufs.lambda, 0, qm2),
+                    &mut part_mut(&mut bufs.y, 0, dim),
+                    &mut bufs.w_act,
+                ),
+                (&mut bufs.host, &mut bufs.work),
+                &mut scratch,
+            )?;
+            phi_tangent(
+                gpu,
+                &f,
+                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                (&mut *p.spare, p.sets),
+                part(&bufs.vector, 0, dim),
+                part(&bufs.z, 0, m2),
+                (part(&bufs.b_dot, 0, K * qm2), part(&bufs.c_dot, 0, K * dim)),
+                (
+                    &mut part_mut(&mut bufs.lambda_t, 0, K * qm2),
+                    &mut part_mut(&mut bufs.y_t, 0, K * dim),
+                ),
+                (&mut bufs.host, &mut bufs.work),
+                &mut scratch,
+            )?;
+            source_tangent(
+                gpu,
+                &f,
+                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2)),
+                (part(&bufs.h_dot, 0, K * m2), part(&bufs.b_dot, 0, K * qm2)),
+                (part(&bufs.h_t, 0, K * m2), part(&bufs.lambda_t, 0, K * qm2)),
+                (
+                    &mut part_mut(&mut bufs.x_t, 0, K * m2),
+                    &mut part_mut(&mut bufs.a_t, 0, K * m2),
+                ),
+            )?;
             let h = download(held, &bufs.h_bar, 0, m2, &mut bufs.host)?;
             let y = download(held, &bufs.y, 0, dim, &mut bufs.host)?;
             let l = download(held, &bufs.lambda, 0, qm2, &mut bufs.host)?;
-            got.base = Held3::of(&h, &y, &l);
+            let (x, a) = host_source((&host_h, &h), (&host_b, &l), (m, q));
+            got.base = Held3::of(&h, &y, &l, (&x, &a));
             for k in 0..K {
                 let h = download(held, &bufs.h_t, k * m2, m2, &mut bufs.host)?;
                 let y = download(held, &bufs.y_t, k * dim, dim, &mut bufs.host)?;
                 let l = download(held, &bufs.lambda_t, k * qm2, qm2, &mut bufs.host)?;
-                got.tangents.push(Held3::of(&h, &y, &l));
+                let x = download(held, &bufs.x_t, k * m2, m2, &mut bufs.host)?;
+                let a = download(held, &bufs.a_t, k * m2, m2, &mut bufs.host)?;
+                got.tangents.push(Held3::of(&h, &y, &l, (&x, &a)));
             }
             if !s.extra {
                 return Ok(());
             }
 
-            // The generator: sc_adjoint at (h + o ḣ, B + o Ḃ, c + o u), c
-            // unnormalized: the raw functional.
+            // The generator: sc_adjoint plus zc::adjoint at (h + o ḣ,
+            // B + o Ḃ, c + o u), c unnormalized: the raw functional; X and
+            // A on the host there.
             let mut at = |held: &mut Held<'_>, k: usize, o: f64| -> Result<Vec<f64>> {
                 let hs: Vec<f64> = (0..m2).map(|i| host_h[i] + o * hd[k * m2 + i]).collect();
                 let bs: Vec<f64> = (0..qm2).map(|i| host_b[i] + o * bd[k * qm2 + i]).collect();
@@ -504,10 +627,27 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                     &mut bufs.host,
                     &mut scratch,
                 )?;
+                zc::adjoint(
+                    gpu,
+                    &f,
+                    (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
+                    (&mut *p.spare, p.sets),
+                    (&[1.0], part(&bufs.c_s, 0, dim)),
+                    part(&bufs.z, 0, m2),
+                    (
+                        &mut part_mut(&mut bufs.h_bar, 0, m2),
+                        &mut part_mut(&mut bufs.lambda, 0, qm2),
+                        &mut part_mut(&mut bufs.y, 0, dim),
+                        &mut bufs.w_act,
+                    ),
+                    (&mut bufs.host, &mut bufs.work),
+                    &mut scratch,
+                )?;
                 let h = download(held, &bufs.h_bar, 0, m2, &mut bufs.host)?;
                 let y = download(held, &bufs.y, 0, dim, &mut bufs.host)?;
                 let l = download(held, &bufs.lambda, 0, qm2, &mut bufs.host)?;
-                Ok(Held3::of(&h, &y, &l).flat())
+                let (x, a) = host_source((&hs, &h), (&bs, &l), (m, q));
+                Ok(Held3::of(&h, &y, &l, (&x, &a)).flat())
             };
             for (step, into) in [(TAKEN.h, 0), (TAKEN.h / 2.0, 1)] {
                 for k in 0..K {
@@ -579,11 +719,14 @@ fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
     for k in 0..K {
         let t = &got.tangents[k];
         let d = &reference.difference[k];
-        let (nh, ny, nl) = (t.h.len(), t.y.len(), t.lambda.len());
+        let (nh, ny, nl, nx) = (t.h.len(), t.y.len(), t.lambda.len(), t.x.len());
+        let x0 = nh + ny + nl + 1;
         let parts = [
             ("h̄", &t.h[..], &d[..nh], largest(&t.h)),
             ("y", &t.y[..], &d[nh..nh + ny], largest(&t.y)),
             ("Λ", &t.lambda[..], &d[nh + ny..nh + ny + nl], t.largest),
+            ("X", &t.x[..], &d[x0..x0 + nx], largest(&t.x)),
+            ("A", &t.a[..], &d[x0 + nx..x0 + 2 * nx], largest(&t.a)),
         ];
         for (what, analytic, difference, scale) in parts {
             let off = worst(analytic, difference);
@@ -611,7 +754,8 @@ fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
     }
 }
 
-/// The generator: the five-point difference of `sc_adjoint` along each
+/// The generator: the five-point difference of `sc_adjoint` plus
+/// `zc::adjoint`, and of X and A, along each
 /// direction at `TAKEN.h`, its ladder against `h / 2` printed, and the
 /// guard's quantity.
 #[test]
@@ -625,11 +769,14 @@ fn writes_the_difference_references() {
     for k in 0..K {
         let (d, half) = (&got.difference[k], &got.half[k]);
         let t = &got.tangents[k];
-        let (nh, ny) = (t.h.len(), t.y.len());
+        let (nh, ny, nl, nx) = (t.h.len(), t.y.len(), t.lambda.len(), t.x.len());
+        let x0 = nh + ny + nl + 1;
         for (what, range, scale) in [
             ("h̄", 0..nh, largest(&t.h)),
             ("y", nh..nh + ny, largest(&t.y)),
-            ("Λ", nh + ny..d.len() - 1, t.largest),
+            ("Λ", nh + ny..nh + ny + nl, t.largest),
+            ("X", x0..x0 + nx, largest(&t.x)),
+            ("A", x0 + nx..x0 + 2 * nx, largest(&t.a)),
         ] {
             println!(
                 "direction {k}: {what}'s ladder moves by {:.2e} of {scale:.3e} from h to h / 2",

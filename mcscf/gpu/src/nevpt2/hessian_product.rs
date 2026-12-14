@@ -63,6 +63,42 @@
 //! the walks', which take it in turn
 //! ([`Functional::adjoint_tangent_scratch`]).
 //!
+//! # Φ's share
+//!
+//! Φ = ⟨z, f⟩ at fixed z adds its own adjoint ([`zc::adjoint`]'s h̄^Φ = z,
+//! Λ^Φ and y^c), whose tangent [`phi_tangent`] adds onto the product's.
+//! h̄^Φ does not move. Λ^Φ = z g_L + D w_L − ½ (z B^L D + D B^L z) is
+//! bilinear in (B, D), and D's active block γ is quadratic in c; y^c =
+//! σ(𝒲 + 𝒲ᵀ) c with 𝒲 quadratic in B. Neither reads h. So along a line
+//! (B + t Ḃ, c + t u) both are polynomials of degree three in t, and the
+//! five-point stencil
+//!
+//! ```text
+//! A' = (8 (A(s) − A(−s)) − (A(2s) − A(−2s))) / 12 s
+//! ```
+//!
+//! over [`zc::adjoint`] at the shifted points is their tangent **exactly**:
+//! it is exact through degree four, so it is the closed form Λ^Φ(Ḃ, D) +
+//! Λ^Φ(B, Ḋ) and σ(𝒲̇ + 𝒲̇ᵀ) c + σ(𝒲 + 𝒲ᵀ) u summed by the stencil, not a
+//! finite-difference approximation. `s` is chosen for rounding alone: the
+//! power of two nearest an eighth of the smaller of ‖B‖ / ‖Ḃ‖ and
+//! ‖c‖ / ‖u‖.
+//!
+//! # X and A
+//!
+//! [`source_tangent`] forms the orbital source term's tangent in the MO
+//! basis (`cpp-final`'s `add_source`), B whole: X = 2 h h̄ + 2 Σ_L B^L Λ_L
+//! is [`super::adjoint::orbital_source`]'s X exactly (Cᵀ B_AO C Λ = B_MO Λ),
+//! so its tangent is
+//!
+//! ```text
+//! Ẋ = 2 h ḣ̄ + 2 Σ_L B^L Λ̇_L + 2 ḣ h̄ + 2 Σ_L Ḃ^L Λ_L,    Ȧ = Ẋ − Ẋᵀ
+//! ```
+//!
+//! at the summed adjoint (E_corr's and Φ's) and its summed tangent, four
+//! gemms a direction, B read as an `(n_aux n_mo) × n_mo` matrix by its
+//! symmetry in the pair.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `hessian_product`'s base pass, `builders_adjoint` with its bars kept | [`sc_adjoint`] into the caller's `bars` |
@@ -71,11 +107,14 @@
 //! | `bars_tangent`, `one_slot_adjoint` | the private sweep |
 //! | `root_rdms_tangent`, the bra/ket `rdms_adjoint` at (c, u) and (u, c) | the sweep's RDM step, the bra/ket share by polarization |
 //! | `BarsTangent` | the caller's `product` buffers |
+//! | `phi_lambda`, `phi_w`, `phi_sigma` | [`phi_tangent`], the exact stencil over [`zc::adjoint`] |
+//! | `add_source`, `antisymmetric_part` along a direction | [`source_tangent`] |
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_ci::rdm::{rdm3_adjoint, rdm3_adjoint_scratch_len};
+use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -93,7 +132,8 @@ use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::{EnergyBars, einsum_adjoint, term_adjoint};
 use super::tangent::builders_tangent;
-use crate::OP_T;
+use super::zc;
+use crate::{OP_N, OP_T};
 
 use Field as F;
 
@@ -815,4 +855,262 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     symmetrize(gpu, h_k, (m, 1), work)?;
     symmetrize(gpu, lambda_k, (m, q), work)?;
     Ok(report)
+}
+
+/// The `(device, host end, host work)` doubles [`phi_tangent`] takes at
+/// `f`'s shape over the sigma `sigma` lays out: a held head (the shifted B
+/// and c, Λ^Φ and y^c there, h̄^Φ and 𝒲 dropped, a dot) beside
+/// [`zc::adjoint_scratch`]'s at one root, and its host end and work.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian_product::phi_tangent_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::zc::adjoint_scratch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let (device, host, work) = phi_tangent_scratch(&f, &sigma);
+/// let zc = adjoint_scratch(&f, 1, &sigma);
+/// assert!(device > zc.0 + 2 * 10 * 11 * 11);
+/// assert_eq!((host, work), (zc.1, zc.2));
+/// ```
+#[must_use]
+pub fn phi_tangent_scratch(f: &Functional, sigma: &SigmaSpans) -> (usize, usize, usize) {
+    let (device, host, work) = zc::adjoint_scratch(f, 1, sigma);
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    (phi_held(f, n_det) + device, host, work)
+}
+
+/// [`phi_tangent`]'s held head over `n_det` determinants.
+fn phi_held(f: &Functional, n_det: usize) -> usize {
+    let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
+    2 * q * m * m + 2 * n_det + m * m + a * a + 1
+}
+
+/// Φ's share of the product (the module's "Φ's share"): along each
+/// direction (Ḃ, u), stacked as [`adjoint_tangent`] takes them (Ḃ at
+/// `k n_aux n_mo²`, u at `k n_det`, raw), the tangent of [`zc::adjoint`]'s
+/// Λ^Φ and y^c at the point `(h_mo, b_mo, vector)` and the fixed
+/// multipliers `z`, one root of weight 1, added onto direction k's Λ̇ and
+/// ẏ in `product`; h̄^Φ = z does not move, and Φ reads no ḣ. Four
+/// [`zc::adjoint`] calls a direction, none where Ḃ and u are both zero.
+/// Everything is on gpu0, enqueued on `gpu`'s stream with three reads a
+/// direction; `scratch`, the host end and `work` hold
+/// [`phi_tangent_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a `scratch` under
+/// the held head of [`phi_tangent_scratch`]'s or an extent past the BLAS's
+/// 32-bit dispatch; [`zc::adjoint`]'s; a gemv's, a read's, a copy's or a
+/// permute's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(directions.0.len() % b_mo.len(), 0)
+        && eq!(directions.1.len() * b_mo.len(), directions.0.len() * vector.len()),
+    "Ḃ and u are whole directions"
+)]
+#[debug_requires(
+    eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
+    "Λ̇ and ẏ are a direction's each"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "zc::adjoint's, the directions and the product"
+)]
+#[track_caller]
+pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    vector: Part<'_, f64>,
+    z: Part<'_, f64>,
+    directions: (Part<'_, f64>, Part<'_, f64>),
+    product: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
+    let (n_det, bq) = (vector.len(), q * m * m);
+    let held = phi_held(f, n_det);
+    if scratch.len() < held {
+        return Err(Error::config(format!(
+            "nevpt2 Φ's tangent: the scratch is {} doubles, under the {held} its head holds",
+            scratch.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 Φ's tangent: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (bqi, ni) = (blas("n_aux n_mo²", bq)?, blas("n_det", n_det)?);
+    let (b_dot, c_dot) = directions;
+    let (lambda_t, y_t) = product;
+    let count = b_dot.len() / bq;
+
+    let (mut b_s, mut rest) = split_at_mut(scratch, bq);
+    let (mut c_s, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut lambda_s, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut y_s, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut h_s, mut rest) = split_at_mut(&mut rest, m * m);
+    let (mut w_s, mut rest) = split_at_mut(&mut rest, a * a);
+    let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
+    let mut norm = |v: &Part<'_, f64>, n: i32| -> Result<f64> {
+        gpu.gemv(OP_T, n, 1, 1.0, v, n, v, 0.0, &mut dot)?;
+        Ok(read(gpu, host, &dot)?[0].sqrt())
+    };
+    let (b_norm, c_norm) = (norm(&b_mo, bqi)?, norm(&vector, ni)?);
+    #[allow(clippy::disallowed_methods, reason = "a step a direction")]
+    let mut steps = Vec::with_capacity(count);
+    for k in 0..count {
+        let r = (norm(&part(&b_dot, k * bq, bq), bqi)? / b_norm)
+            .max(norm(&part(&c_dot, k * n_det, n_det), ni)? / c_norm);
+        steps.push((r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2()));
+    }
+
+    let (whole_b, whole_c) = (Block::whole(&[bq]), Block::whole(&[n_det]));
+    for (k, step) in steps.into_iter().enumerate() {
+        let Some(s) = step else { continue };
+        let (bd, cd) = (part(&b_dot, k * bq, bq), part(&c_dot, k * n_det, n_det));
+        let mut lambda_k = part_mut(lambda_t, k * bq, bq);
+        let mut y_k = part_mut(y_t, k * n_det, n_det);
+        for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+            let stream = gpu.stream();
+            stream.copy_device(&mut b_s, &b_mo)?;
+            permute(gpu, o * s, (&bd, &whole_b), 1.0, (&mut b_s, &whole_b))?;
+            stream.copy_device(&mut c_s, &vector)?;
+            permute(gpu, o * s, (&cd, &whole_c), 1.0, (&mut c_s, &whole_c))?;
+            stream.zero(&mut lambda_s)?;
+            stream.zero(&mut y_s)?;
+            stream.zero(&mut h_s)?;
+            zc::adjoint(
+                gpu,
+                f,
+                (h_mo, part(&b_s, 0, bq)),
+                (&mut *sigma, strings),
+                (&[1.0], part(&c_s, 0, n_det)),
+                z,
+                (&mut h_s, &mut lambda_s, &mut y_s, &mut w_s),
+                (&mut *host, &mut *work),
+                &mut work_d,
+            )?;
+            let scale = weight / (12.0 * s);
+            permute(
+                gpu,
+                scale,
+                (&lambda_s, &whole_b),
+                1.0,
+                (&mut lambda_k, &whole_b),
+            )?;
+            permute(gpu, scale, (&y_s, &whole_c), 1.0, (&mut y_k, &whole_c))?;
+        }
+    }
+    Ok(())
+}
+
+/// The orbital source term's tangent in the MO basis (the module's "X and
+/// A"): along each direction (ḣ, Ḃ), stacked as [`adjoint_tangent`] takes
+/// them, with the adjoint `(h_bar, lambda)` at the point and its tangent
+/// `(h_bar_dot, lambda_dot)` stacked the same way (E_corr's and Φ's summed,
+/// symmetric, in [`sc_adjoint`]'s layouts), direction k's Ẋ and Ȧ written
+/// at `k n_mo²` of `x_dot` and `a_dot`, each `n_mo²` column-major, X_xy at
+/// `x + n_mo y`, as [`super::adjoint::orbital_source`] lays X and A out.
+/// Four gemms, a copy and a permute a direction, on `gpu`'s stream.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for an extent past the
+/// BLAS's 32-bit dispatch; a gemm's, a copy's or a permute's failure.
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(adjoint.0.len(), f.n_mo() * f.n_mo()),
+    "h and h̄ are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()) && eq!(adjoint.1.len(), b_mo.len()),
+    "B and Λ are n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(directions.0.len() % h_mo.len(), 0)
+        && eq!(directions.1.len() * h_mo.len(), directions.0.len() * b_mo.len()),
+    "ḣ and Ḃ are whole directions"
+)]
+#[debug_requires(
+    eq!(tangent.0.len(), directions.0.len()) && eq!(tangent.1.len(), directions.1.len()),
+    "ḣ̄ and Λ̇ are a direction's each"
+)]
+#[debug_requires(
+    eq!(source.0.len(), directions.0.len()) && eq!(source.1.len(), directions.0.len()),
+    "Ẋ and Ȧ are n_mo² a direction"
+)]
+#[track_caller]
+pub fn source_tangent(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    adjoint: (Part<'_, f64>, Part<'_, f64>),
+    directions: (Part<'_, f64>, Part<'_, f64>),
+    tangent: (Part<'_, f64>, Part<'_, f64>),
+    source: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+) -> Status {
+    let (m, q) = (f.n_mo(), f.counts.aux);
+    let (m2, bq) = (m * m, q * m * m);
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 source tangent: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, qmi) = (blas("n_mo", m)?, blas("n_aux n_mo", q * m)?);
+    let (h_bar, lambda) = adjoint;
+    let (h_dot, b_dot) = directions;
+    let (h_bar_dot, lambda_dot) = tangent;
+    let (x_dot, a_dot) = source;
+    let count = h_dot.len() / m2;
+    let transposed = Block::whole(&[m, m]).permuted(&[1, 0]);
+    for k in 0..count {
+        let mut x = part_mut(x_dot, k * m2, m2);
+        let (hd, bd) = (part(&h_dot, k * m2, m2), part(&b_dot, k * bq, bq));
+        let (hbd, ld) = (part(&h_bar_dot, k * m2, m2), part(&lambda_dot, k * bq, bq));
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 2.0, &h_mo, mi, &hbd, mi, 0.0, &mut x, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &ld, qmi, 1.0, &mut x, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 2.0, &hd, mi, &h_bar, mi, 1.0, &mut x, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, qmi, 2.0, &bd, qmi, &lambda, qmi, 1.0, &mut x, mi,
+        )?;
+        let mut a = part_mut(a_dot, k * m2, m2);
+        gpu.stream().copy_device(&mut a, &x)?;
+        permute(
+            gpu,
+            -1.0,
+            (&x, &transposed),
+            1.0,
+            (&mut a, &Block::whole(&[m, m])),
+        )?;
+    }
+    Ok(())
 }
