@@ -84,6 +84,7 @@ pub mod lagrangian;
 pub mod nac;
 pub mod pc;
 pub mod pc_adjoint;
+pub mod pc_hvp;
 pub mod qd;
 pub mod qd_adjoint;
 pub mod sc;

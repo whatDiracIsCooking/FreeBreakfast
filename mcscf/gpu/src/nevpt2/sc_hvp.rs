@@ -187,14 +187,14 @@ use crate::OP_N;
 
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
 /// A's derivative, exact for A a polynomial of degree at most six.
-const LINE: [(f64, f64); 3] = [(1.0, 1.5), (2.0, -0.6), (3.0, 0.1)];
+pub(super) const LINE: [(f64, f64); 3] = [(1.0, 1.5), (2.0, -0.6), (3.0, 0.1)];
 
 /// The classes [`class_energy_hvp`] takes through a finish at fixed
 /// multipliers; Sijrs's is its own (the module's "Sijrs").
 /// The device lengths of the shifted inputs over `counts`: the fields of
 /// [`EnergyInputs`] on the device but δ at their whole lengths, then the
 /// five B blocks.
-fn shifted_lens(c: &Counts) -> [usize; 15] {
+pub(super) fn shifted_lens(c: &Counts) -> [usize; 15] {
     let (n, nc, nv, q) = (c.act, c.core, c.virt, c.aux);
     let (n2, n4, n6) = (n * n, n.pow(4), n.pow(6));
     [
@@ -1296,7 +1296,7 @@ fn whole_blocks(b: &MoBlocks<impl DeviceSlice<f64>>) -> [Part<'_, f64>; 4] {
 
 /// `x + Σ_i t c_i ẋ_i` on the host, `ẋ_i` each of `along`'s directions'
 /// field `of`, in `along`'s order.
-fn moved<D: DeviceSlice<f64>>(
+pub(super) fn moved<D: DeviceSlice<f64>>(
     x: &[f64],
     along: &[((&MoBlocks<D>, &EnergyInputs<'_>), f64)],
     t: f64,
@@ -1342,7 +1342,7 @@ fn fields<'a>(b: &'a MoBlocks<impl DeviceSlice<f64>>, i: &EnergyInputs<'a>) -> [
     reason = "the moved inputs and the moved blocks, as the reverse takes them"
 )]
 #[track_caller]
-fn shift<'h, 'i, D: DeviceSlice<f64>>(
+pub(super) fn shift<'h, 'i, D: DeviceSlice<f64>>(
     gpu: &GpuResources,
     lens: &[usize; 15],
     (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'i>),
@@ -1406,7 +1406,7 @@ where
 /// none of them. Its squares are summed on the device into `work`'s head
 /// and read through the host end.
 #[track_caller]
-fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
     (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
