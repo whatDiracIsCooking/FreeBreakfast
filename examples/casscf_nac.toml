@@ -3,7 +3,7 @@
 # (water_cs.xyz): CAS(4,4) about the frontier orbitals, at equal weights,
 # over the DF-RHF's own fit in cc-pVDZ-JKFIT. casscf_response solves the
 # coupling's Z-vector at the transition orbital gradient,
-# casscf_df_gradient builds its numerator's densities and the CSF term's
+# df_gradient builds its numerator's densities and the CSF term's
 # matrix, and casscf_nac sums them. Writes the SCF's files and
 # casscf.toml's, then nac.npy (n_atom x 3, bohr^-1, the xyz file's atom
 # order) and nac.json (the pair, its energies and gap, the options, the
@@ -34,6 +34,6 @@ use_etfs = false       # default false: true drops the CSF term (electron-transl
 load = false           # read nac.npy and nac.json from the input instead
 write = true           # on by default
 
-[casscf_df_gradient]   # load: read the densities and the CSF matrix from the input's files; write: them, off by default
+[df_gradient]          # the CASSCF's; load: read the densities and the CSF matrix from the input's files; write: them, off by default
 load = false
 write = false

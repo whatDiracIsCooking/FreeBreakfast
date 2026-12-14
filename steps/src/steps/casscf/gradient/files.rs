@@ -1,6 +1,6 @@
-//! The file lists of `casscf_df_gradient` and `casscf_response` (each
+//! The file lists of `DfGradient<Casscf>` and `casscf_response` (each
 //! step module's "Its files"), which their `Entry::files` return, the
-//! latter's line, `casscf_df_gradient`'s `Output` and its accessors,
+//! latter's line, the CASSCF's accessors of `df_gradient`'s `Output`,
 //! `casscf_response`'s accessors and the plan's count of roots, in a
 //! module of their own beside the steps, which would pass their length's
 //! cap with them.
@@ -18,12 +18,13 @@ use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
+use crate::steps::gradient::df::DfGradientOutput;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::HessianStep;
 
-/// The CASSCF gradient's two-electron pass and its one-electron densities
-/// on the host (`docs/casscf_gradient.md`, "The gradient"), at the
-/// functional of the root, `E_1(γ, Γ)`:
+/// The CASSCF's part of `df_gradient`'s one `Output`, `DfGradient<Casscf>`'s
+/// (`docs/casscf_gradient.md`, "The gradient"): at the functional of the
+/// root, `E_1(γ, Γ)`,
 ///
 /// ```text
 /// D = D_c + D_a      W = C sym(F) Cᵀ
@@ -39,72 +40,29 @@ use crate::steps::hessian::sum::HessianStep;
 /// functional, ω = 0 at the pair's symmetrized transition RDMs plus the
 /// orbital response, and the CSF term's matrix Dᵀ − D read back
 /// (`docs/casscf_gradient.md`, "The coupling").
-pub struct CasscfDfGradientOutput {
-    pub(super) three_center: HeapSlab<f64>,
-    pub(super) w_pq: HeapSlab<f64>,
-    /// D at `[0, n_ao²)`, W at `[n_ao², 2 n_ao²)`.
-    pub(super) densities: HeapSlab<f64>,
-    pub(super) store: HeapSlab<f64>,
-    pub(super) partner: HeapSlab<f64>,
-    /// The active space's strings on gpu0, α then β.
-    pub(super) sets: (StringSet, StringSet),
-    /// Root I's one-hot weights: its RDMs', and a state average's mix,
-    /// with dynamic weights v; a coupling's correction u, zero at fixed.
-    pub(super) mix: HeapSlab<f64>,
-    /// Of a coupling, Dᵀ − D, `n_ao × n_ao`; empty otherwise.
-    pub(super) csf_matrix: HeapSlab<f64>,
-    /// The derivative passes, each array a pass's block after another:
-    /// three of the QD-NEVPT2 coupling with `[nac] pieces` (h_PQ's, d^CAS's
-    /// and d^PT2's), one otherwise.
-    pub(super) passes: usize,
-}
-
-impl CasscfDfGradientOutput {
-    /// `Σ Γ_P,mn d(mn|P)/dR`, the pass's three-center term.
+impl DfGradientOutput {
+    /// Pass `k`'s D, W, W_PQ and three-center term, `n_ao²`, `n_ao²`,
+    /// `n_aux²` and `n_atom × 3`, as `casscf_nac`'s host terms take them:
+    /// of the QD-NEVPT2 coupling with `[nac] pieces`, h_PQ's, d^CAS's and
+    /// d^PT2's in that order, of every other plan the one pass. The
+    /// CASSCF's.
     #[must_use]
-    pub fn three_center(&self) -> &[f64] {
-        self.pass(0).3
-    }
-
-    /// W_PQ, `n_aux × n_aux`, which the metric's derivative contracts.
-    #[must_use]
-    pub fn w(&self) -> &[f64] {
-        self.pass(0).2
-    }
-
-    /// D, `n_ao × n_ao`, the one-electron density `D_c + D_a`.
-    #[must_use]
-    pub fn d(&self) -> &[f64] {
-        self.pass(0).0
-    }
-
-    /// W, `n_ao × n_ao`, the energy-weighted density `C sym(F) Cᵀ`.
-    #[must_use]
-    pub fn energy_weighted(&self) -> &[f64] {
-        self.pass(0).1
-    }
-
-    /// Pass `k`'s D, W, W_PQ and three-center term, as
-    /// `casscf_nac`'s host terms take them, the first the one [`Self::d`],
-    /// [`Self::energy_weighted`], [`Self::w`] and [`Self::three_center`]
-    /// read: of the QD-NEVPT2 coupling with
-    /// `[nac] pieces`, h_PQ's, d^CAS's and d^PT2's in that order.
-    pub(crate) fn pass(&self, k: usize) -> (&[f64], &[f64], &[f64], &[f64]) {
+    pub fn pass(&self, k: usize) -> (&[f64], &[f64], &[f64], &[f64]) {
         let at = |x: &[f64]| x.len() / self.passes;
-        let (t, w, dw) = (at(&self.three_center), at(&self.w_pq), at(&self.densities));
+        let (t, w, dw) = (at(&self.three_center), at(&self.w), at(&self.densities));
         let densities = &self.densities[k * dw..(k + 1) * dw];
         let (d, energy_weighted) = densities.split_at(dw / 2);
         (
             d,
             energy_weighted,
-            &self.w_pq[k * w..(k + 1) * w],
+            &self.w[k * w..(k + 1) * w],
             &self.three_center[k * t..(k + 1) * t],
         )
     }
 
-    /// Of a coupling, the CSF term's matrix Dᵀ − D = C_a (γᵀ − γ) C_aᵀ at
-    /// `trans_rdm1(I, J)`, `n_ao × n_ao` ([`fb_mcscf::nac::csf_matrix`]);
-    /// empty otherwise.
+    /// Of a CASSCF coupling, the CSF term's matrix Dᵀ − D = C_a (γᵀ − γ)
+    /// C_aᵀ at `trans_rdm1(I, J)`, `n_ao × n_ao`
+    /// ([`fb_mcscf::nac::csf_matrix`]); empty otherwise.
     #[must_use]
     pub fn csf_matrix(&self) -> &[f64] {
         &self.csf_matrix
@@ -225,18 +183,17 @@ const DENSITIES: &str = "casscf_densities.npy";
 /// A coupling's CSF matrix's file, `n_ao × n_ao`.
 const CSF_MATRIX: &str = "casscf_csf_matrix.npy";
 
-/// `casscf_df_gradient`'s files: `casscf_three_center_gradient.npy`,
+/// `DfGradient<Casscf>`'s files: `casscf_three_center_gradient.npy`,
 /// `casscf_metric_weight.npy`, `casscf_densities.npy` and of a coupling
 /// `casscf_csf_matrix.npy` ([`df`](super::df)'s "Its files"); of the
 /// QD-NEVPT2 coupling with `[nac] pieces`, each pass's after another.
-pub(super) fn df_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {
+pub(super) fn df_files(config: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
-    let three_center: HostArray<CasscfDfGradientOutput> =
+    let three_center: HostArray<DfGradientOutput> =
         (|out| &out.three_center, |out| &mut out.three_center);
-    let w: HostArray<CasscfDfGradientOutput> = (|out| &out.w_pq, |out| &mut out.w_pq);
-    let densities: HostArray<CasscfDfGradientOutput> =
-        (|out| &out.densities, |out| &mut out.densities);
-    let csf: HostArray<CasscfDfGradientOutput> = (|out| &out.csf_matrix, |out| &mut out.csf_matrix);
+    let w: HostArray<DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
+    let densities: HostArray<DfGradientOutput> = (|out| &out.densities, |out| &mut out.densities);
+    let csf: HostArray<DfGradientOutput> = (|out| &out.csf_matrix, |out| &mut out.csf_matrix);
     let k = super::passes::passes(config);
     let mut files = Vec::from([
         File::host(

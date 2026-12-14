@@ -1,7 +1,7 @@
 //! `[nac]`, the table of `casscf_nac` (`docs/casscf_gradient.md`,
 //! "Config"), and what its pair gives the two steps the coupling shares
 //! with the gradient: the plan's pair ([`pair`]), which makes
-//! `casscf_response` and `casscf_df_gradient` build the numerator's
+//! `casscf_response` and `DfGradient<Casscf>` build the numerator's
 //! functional, and the gap the numerator is divided by ([`gap`]), in a
 //! module of its own beside the steps, which would pass their length's
 //! cap with it.
@@ -21,7 +21,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// at fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
 /// weights"), PySCF's `nac.sacasscf` options of the same names
 /// (`docs/casscf_gradient.md`, "Config"). Beside `[casscf]` it plans the
-/// coupling's chain, `casscf_response`, `casscf_df_gradient` and
+/// coupling's chain, `casscf_response`, `DfGradient<Casscf>` and
 /// `casscf_nac`; under any other method it is refused as a property the
 /// method has none of. Setup refuses, `InvalidConfig` naming the key, a
 /// missing `states`, a bra equal to its ket or a root past the last, a
@@ -133,7 +133,7 @@ impl Table for NacTable {
 
 /// The pair `[nac] states` names where `[nac]` is written under
 /// `[casscf]` alone: the coupling's plan, whose `casscf_response` and
-/// `casscf_df_gradient` build the numerator's functional in place of a
+/// `DfGradient<Casscf>` build the numerator's functional in place of a
 /// root's. Beside `[nevpt2]` none: that coupling's functionals are
 /// `nevpt2_response`'s.
 pub(super) fn pair(config: &Config) -> Option<(usize, usize)> {

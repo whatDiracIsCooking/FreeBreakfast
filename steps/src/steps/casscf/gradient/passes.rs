@@ -1,4 +1,4 @@
-//! `casscf_df_gradient`'s passes past its first (`docs/nevpt2_gradient.md`,
+//! `DfGradient<Casscf>`'s passes past its first (`docs/nevpt2_gradient.md`,
 //! "The coupling", "Steps"): of the QD-NEVPT2 coupling with `[nac] pieces`,
 //! d^CAS's and d^PT2's own derivative passes beside h_PQ's ([`pieces`]),
 //! D and W read down into the `Output` ([`download`]), and of the CASSCF's
@@ -21,7 +21,7 @@ use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::nevpt2::response::Coupling;
 use crate::steps::nevpt2::response::coupling_states;
 
-/// The derivative passes `casscf_df_gradient` runs: three for the QD-NEVPT2
+/// The derivative passes `DfGradient<Casscf>` runs: three for the QD-NEVPT2
 /// coupling with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), one
 /// otherwise.
 pub(super) fn passes(config: &Config) -> usize {

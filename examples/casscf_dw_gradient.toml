@@ -29,5 +29,5 @@ dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
 conv_tol_grad = 1e-8   # the gradient is first order in |g| and in the weights' 1e-8
 response_tolerance = 1e-10  # each root's Z-vector's bound on its true residual, the default
 
-[gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then its three steps
+[gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then casscf_response, df_gradient, densities, one_electron_gradient and gradient
 root = 0               # 0-based, default 0

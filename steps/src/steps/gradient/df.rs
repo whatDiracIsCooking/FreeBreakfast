@@ -80,6 +80,16 @@ pub struct DfGradientOutput {
     /// MP2's `d_rel`, then `d_rel − d`, empty under the others.
     pub(crate) d_rel: HeapSlab<f64>,
     pub(crate) width: usize,
+    /// The CASSCF's D then W, `2 n_ao²` a pass; empty under the others.
+    pub(crate) densities: HeapSlab<f64>,
+    /// The CASSCF's coupling's Dᵀ − D, `n_ao²`; empty otherwise.
+    pub(crate) csf_matrix: HeapSlab<f64>,
+    /// The CASSCF's root's one-hot weights or its mix, one a root; empty
+    /// under the others.
+    pub(crate) mix: HeapSlab<f64>,
+    /// The derivative passes, each array a pass's block after another:
+    /// three of the QD-NEVPT2 coupling with `[nac] pieces`, one otherwise.
+    pub(crate) passes: usize,
 }
 
 impl DfGradientOutput {
@@ -266,6 +276,10 @@ impl Step<MainBus> for DfGradient<Scf> {
             d: budget.heap(0),
             d_rel: budget.heap(0),
             width: 0,
+            densities: budget.heap(0),
+            csf_matrix: budget.heap(0),
+            mix: budget.heap(0),
+            passes: 1,
         })
     }
 

@@ -3,7 +3,7 @@
 //! SA-2 CAS(4,4) in 6-31G over cc-pVDZ-JKFIT, root 1's gradient and the
 //! (0, 1) coupling, each step written by one run and loaded by the next.
 //!
-//! - `casscf_df_gradient` and `casscf_gradient`, each through
+//! - The CASSCF's `df_gradient` and `gradient`, each through
 //!   `common::round_trip`: the loaded step's `Output` bitwise where read
 //!   from a file, and for the one the sum reads, the gradient within
 //!   [`GRADIENT_BAR`] of the run's.
@@ -18,7 +18,7 @@
 //!   naming the step's file: `gradient.json` of root 1 loaded at root 0
 //!   and at `dynamic_weights_beta`, `casscf_response.json` of no mix
 //!   loaded at `dynamic_weights_beta`, `nac.json` at `mult_ediff = false`
-//!   loaded at `mult_ediff = true`; and `[casscf_gradient] load` beside
+//!   loaded at `mult_ediff = true`; and `[gradient] load` beside
 //!   `[gradient] terms`, at a dry budget's setup.
 //!
 //! **The bar.** A loaded step's downstream gradient comes from a second
@@ -40,9 +40,9 @@ use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{
-    CasscfDfGradientStep, CasscfGradientStep, CasscfNacStep, CasscfResponseStep, Config, Run, run,
-};
+use std::marker::PhantomData;
+
+use fb_steps::{Casscf, CasscfNacStep, CasscfResponseStep, Config, DfGradient, Gradient, Run, run};
 
 /// Two runs' gradients, each within 1e-8 hartree/bohr of the converged
 /// one: twice the state-specific bar.
@@ -95,7 +95,12 @@ fn bits(x: &[f64]) -> Vec<u64> {
 
 /// The two runs' gradients within [`GRADIENT_BAR`].
 fn same_gradient(what: &str, ran: &Run, loaded: &Run) {
-    let g = |run: &Run| run.plan.output(CasscfGradientStep).total().to_vec();
+    let g = |run: &Run| {
+        run.plan
+            .output(Gradient::<Casscf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let off = common::max_abs_difference(&g(loaded), &g(ran));
     println!("{what} loaded: the gradient {off:.1e} off");
     assert!(!off.is_nan() && off <= GRADIENT_BAR, "{what}: {off:e}");
@@ -134,12 +139,7 @@ fn waters_casscf_response_round_trips_through_its_files() {
         Backing::Real,
     )
     .expect("the run loading the CASSCF and the response");
-    for step in [
-        "casscf",
-        "casscf_response",
-        "casscf_df_gradient",
-        "casscf_gradient",
-    ] {
+    for step in ["casscf", "casscf_response", "df_gradient", "gradient"] {
         assert!(!ran.loaded(step), "the first run computes {step}");
         let want = matches!(step, "casscf" | "casscf_response");
         assert_eq!(loaded.loaded(step), want, "{step}");
@@ -165,15 +165,16 @@ fn waters_casscf_response_round_trips_through_its_files() {
     );
 }
 
-/// `casscf_df_gradient` written, then loaded: its three-center term, W,
-/// D and W bitwise, and the gradient the sum reads within the bar.
+/// The CASSCF's `df_gradient` written, then loaded: its three-center
+/// term, W, D and W bitwise, and the gradient the sum reads within the
+/// bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_casscf_df_gradient_round_trips_through_its_files() {
     let _card = common::hold_the_card();
-    let (ran, loaded) = common::round_trip::<CasscfDfGradientStep>(
-        &text("", &format!("{GRADIENT}[casscf_df_gradient]\n")),
+    let (ran, loaded) = common::round_trip::<DfGradient<Casscf>>(
+        &text("", &format!("{GRADIENT}[df_gradient]\n")),
         Backing::Real,
         "casscf_gradient_files_df",
         &[
@@ -183,25 +184,18 @@ fn waters_casscf_df_gradient_round_trips_through_its_files() {
         ],
     );
     let (a, b) = (
-        ran.plan.output(CasscfDfGradientStep),
-        loaded.plan.output(CasscfDfGradientStep),
+        ran.plan.output(DfGradient::<Casscf>(PhantomData)),
+        loaded.plan.output(DfGradient::<Casscf>(PhantomData)),
     );
-    assert_eq!(
-        bits(b.three_center()),
-        bits(a.three_center()),
-        "the three-center term"
-    );
-    assert_eq!(bits(b.w()), bits(a.w()), "W_PQ");
-    assert_eq!(bits(b.d()), bits(a.d()), "D");
-    assert_eq!(
-        bits(b.energy_weighted()),
-        bits(a.energy_weighted()),
-        "the energy-weighted density"
-    );
-    same_gradient("casscf_df_gradient", &ran, &loaded);
+    let ((da, wa, qa, ta), (db, wb, qb, tb)) = (a.pass(0), b.pass(0));
+    assert_eq!(bits(tb), bits(ta), "the three-center term");
+    assert_eq!(bits(qb), bits(qa), "W_PQ");
+    assert_eq!(bits(db), bits(da), "D");
+    assert_eq!(bits(wb), bits(wa), "the energy-weighted density");
+    same_gradient("df_gradient", &ran, &loaded);
 }
 
-/// `casscf_gradient` written, then loaded: the gradient, the energy, ‖g‖
+/// The CASSCF's `gradient` written, then loaded: the gradient, the energy, ‖g‖
 /// and the Z-vector's report bitwise. Its record of root 1 is refused at
 /// root 0 and at `dynamic_weights_beta`, and a load beside `[gradient]
 /// terms` at a dry budget's setup.
@@ -211,17 +205,18 @@ fn waters_casscf_df_gradient_round_trips_through_its_files() {
 fn waters_casscf_gradient_round_trips_through_its_files() {
     let _card = common::hold_the_card();
     let name = "casscf_gradient_files_sum";
-    let (ran, loaded) = common::round_trip::<CasscfGradientStep>(
-        &text("", &format!("{GRADIENT}[casscf_gradient]\n")),
+    let (ran, loaded) = common::round_trip::<Gradient<Casscf>>(
+        &text("", GRADIENT),
         Backing::Real,
         name,
         &["gradient.json", "gradient.npy"],
     );
     let (a, b) = (
-        ran.plan.output(CasscfGradientStep),
-        loaded.plan.output(CasscfGradientStep),
+        ran.plan.output(Gradient::<Casscf>(PhantomData)),
+        loaded.plan.output(Gradient::<Casscf>(PhantomData)),
     );
     assert_eq!(bits(b.total()), bits(a.total()), "the gradient");
+    let (a, b) = (a.casscf().unwrap(), b.casscf().unwrap());
     assert_eq!(b.energy().to_bits(), a.energy().to_bits(), "the energy");
     assert_eq!(
         b.gradient_norm().to_bits(),
@@ -232,7 +227,7 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
     assert!(a.response().is_some(), "two roots solve a Z-vector");
 
     let input = ran_dir(name);
-    let loads = "[casscf_gradient]\nload = true\n";
+    let loads = "load = true\n";
     refused(
         "root 1's gradient loaded at root 0",
         config(
@@ -261,7 +256,7 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
         Backing::Dry,
         "[gradient] terms",
     );
-    assert!(error.message.contains("[casscf_gradient]"), "{error}");
+    assert!(error.message.contains("[gradient] load"), "{error}");
 }
 
 /// `casscf_nac` written, then loaded, its table `[nac]`: the coupling,
@@ -285,12 +280,7 @@ fn waters_casscf_nac_round_trips_through_its_files() {
     let loads = format!("{nac}load = true\n");
     let loaded = run(config(&text("", &loads), Some(&ran_at)), Backing::Real)
         .expect("the run loading nac's files");
-    for step in [
-        "casscf",
-        "casscf_response",
-        "casscf_df_gradient",
-        "casscf_nac",
-    ] {
+    for step in ["casscf", "casscf_response", "df_gradient", "casscf_nac"] {
         assert!(!ran.loaded(step), "the first run computes {step}");
         assert_eq!(loaded.loaded(step), step == "casscf_nac", "{step}");
     }

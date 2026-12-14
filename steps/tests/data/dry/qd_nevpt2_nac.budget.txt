@@ -2,8 +2,8 @@ memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 casscf                     5.06 KiB            -        496 B
-casscf_df_gradient                -            -     1.35 MiB
 core_hamiltonian           4.50 KiB            -            -
+df_gradient                       -            -     1.35 MiB
 eri                        2.22 MiB   602.25 KiB          0 B
 guess                      4.50 KiB            -            -
 metric                   105.12 KiB            -            -
@@ -24,8 +24,8 @@ cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 4.17 MiB, plain sum 6.15 MiB, lower bound 4.17 MiB (nevpt2_response)
   casscf                 632.75 KiB at offset 0 B
-  casscf_df_gradient     818.75 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
+  df_gradient            818.75 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   nevpt2_response          4.17 MiB at offset 0 B
@@ -34,8 +34,8 @@ scratch device 0: packed 4.17 MiB, plain sum 6.15 MiB, lower bound 4.17 MiB (nev
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 1.42 MiB, plain sum 2.26 MiB, lower bound 1.42 MiB (nevpt2_response)
   casscf                 287.50 KiB at offset 0 B
-  casscf_df_gradient     479.50 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  df_gradient            479.50 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   metric                  53.25 KiB at offset 0 B
@@ -45,4 +45,4 @@ scratch pinned 0: packed 1.42 MiB, plain sum 2.26 MiB, lower bound 1.42 MiB (nev
   scf                      9.75 KiB at offset 0 B
 remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
-locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_df_gradient: Gpu(0), casscf_df_gradient: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), df_gradient: Gpu(0), df_gradient: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

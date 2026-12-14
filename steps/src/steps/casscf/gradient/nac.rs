@@ -1,6 +1,6 @@
 //! The `casscf_nac` step (`docs/casscf_gradient.md`, "Steps", "The
 //! coupling"), a host step: the coupling ⟨I|∂J/∂R⟩ between the CASSCF's
-//! roots `[nac] states = [I, J]`, bra and ket, from `casscf_df_gradient`'s
+//! roots `[nac] states = [I, J]`, bra and ket, from `df_gradient`'s
 //! densities at the numerator's functional and its CSF matrix. Its table
 //! is `[nac]`, beside `[casscf]`, which selects the coupling's chain.
 //!
@@ -14,6 +14,8 @@
 //! and `mix` (u) a load reads; a record of another pair, other options or
 //! another β is refused.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
@@ -23,11 +25,12 @@ use serde::{Deserialize, Serialize};
 
 pub use super::coupling::NacTable;
 use super::coupling::{gap, pair};
-use super::df::CasscfDfGradientStep;
 use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::densities::Casscf;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// The `casscf_nac` step: a host step with no lock.
@@ -121,7 +124,7 @@ const FILE: &str = "nac.npy";
 impl Step<MainBus> for CasscfNacStep {
     const NAME: &'static str = "casscf_nac";
     type Output = CasscfNacOutput;
-    type Reads = (CasscfStep, CasscfResponseStep, CasscfDfGradientStep);
+    type Reads = (CasscfStep, CasscfResponseStep, DfGradient<Casscf>);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfNacOutput> {
@@ -131,7 +134,7 @@ impl Step<MainBus> for CasscfNacStep {
     /// The total, the numerator and the CSF term on the heap, `3 n_atom`
     /// each, the weights and with dynamic weights u, `nroots` each. No
     /// scratch: D, W and the CSF matrix are
-    /// `casscf_df_gradient`'s.
+    /// `df_gradient`'s.
     ///
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
@@ -172,16 +175,11 @@ impl Step<MainBus> for CasscfNacStep {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let casscf = view.read(CasscfStep);
-        let pass = view.read(CasscfDfGradientStep);
+        let pass = view.read(DfGradient::<Casscf>(PhantomData));
         let response = view.read(CasscfResponseStep);
         let gap = gap(&shared.config, casscf.energies(), out.states)?;
         let stage = scope!("one-electron terms");
-        let of = (
-            pass.d(),
-            pass.energy_weighted(),
-            pass.w(),
-            pass.three_center(),
-        );
+        let of = pass.pass(0);
         let (basis, molecule) = (&shared.basis, &shared.molecule);
         shared.host_pool().install(|| {
             numerator((basis, aux, molecule), of, &mut out.numerator);

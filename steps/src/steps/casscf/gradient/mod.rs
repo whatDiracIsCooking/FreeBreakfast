@@ -1,22 +1,25 @@
 //! The DF-CASSCF gradient and coupling after `casscf`
-//! (`docs/casscf_gradient.md`, "Steps"): `casscf_df_gradient` ([`df`]),
-//! the densities at the solution and the [`EriManager`]'s one derivative
-//! pass, and `casscf_gradient` ([`sum`]), the host's one-electron and
-//! metric terms and their sum. `[casscf]` with `[gradient]` plans the two
-//! after `casscf`, and not the DF-RHF gradient's steps. `[casscf]` with
-//! `[nac]` plans `casscf_response`, `casscf_df_gradient` and `casscf_nac`
-//! ([`nac`]): the two shared steps build the coupling's numerator in place
-//! of a root's functional, by the plan ([`nac`]'s `[nac] states`), not by
-//! a key of their own. Every term and the sum are `n_atom × 3` at `3 A +
-//! k` in hartree/bohr, in the atoms' order.
+//! (`docs/casscf_gradient.md`, "Steps"): the CASSCF's own impls of the
+//! gradient's property steps (`docs/derivatives.md`, "What a method
+//! implements with its own body"), `DfGradient<Casscf>` ([`df`]), the
+//! densities at the solution and the [`EriManager`]'s one derivative
+//! pass, and `Gradient<Casscf>` ([`sum`]), the metric's term and the sum
+//! of the one-electron terms `OneElectronGradient<Casscf>` takes at
+//! `Densities<Casscf>`' D and W. `[casscf]` with `[gradient]` plans the
+//! four after `casscf`, and not the DF-RHF gradient's. NEVPT2's gradient
+//! is the same four behind `nevpt2_response`. `[casscf]` with `[nac]`
+//! plans `casscf_response`, `df_gradient` and `casscf_nac` ([`nac`]): the
+//! two shared steps build the coupling's numerator in place of a root's
+//! functional, by the plan ([`nac`]'s `[nac] states`), not by a key of
+//! their own. Every term and the sum are `n_atom × 3` at `3 A + k` in
+//! hartree/bohr, in the atoms' order.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), each step's one
 //! declared list, written from its `Output` at the step's end when it
 //! writes and read into the same `Output` by its load in place of the
-//! work; each module lists its own. `[gradient]` gives `terms` alone:
-//! the files are each step's own table's, `[casscf_df_gradient]` and
-//! `[casscf_gradient]`, as the DF-MP2 gradient's are, and a load beside
-//! `[gradient] terms` is refused at setup.
+//! work; each module lists its own. The tables are the properties',
+//! `[df_gradient]` and `[gradient]`, and a load beside `[gradient] terms`
+//! is refused at setup.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -33,9 +36,9 @@ mod tenants;
 pub(in crate::steps::casscf) use files::root;
 pub(in crate::steps::casscf) use tenants::{pass_store_len, space_of};
 
-/// The five terms by name, in the order
-/// [`CasscfGradientOutput::terms`](sum::CasscfGradientOutput::terms) holds
-/// them: `gradient.json`'s keys under `[gradient] terms`, and PySCF's
+/// The five terms by name, in the order `Gradient<Casscf>`'s
+/// [`GradientOutput::terms`](crate::GradientOutput::terms) holds them:
+/// `gradient.json`'s keys under `[gradient] terms`, and PySCF's
 /// `df.grad.casscf` split as `casscf_gradient.json` records it.
 pub(crate) const TERMS: [&str; 5] = [
     "kinetic",

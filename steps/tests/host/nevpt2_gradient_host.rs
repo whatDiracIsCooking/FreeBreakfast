@@ -3,7 +3,7 @@
 //! config's refusals, each an `Error` value from setup.
 //!
 //! - Water's one-root CAS(4,4) plans `casscf`, `nevpt2_response`,
-//!   `casscf_df_gradient` and `casscf_gradient`, and neither the `nevpt2`
+//!   the CASSCF's `df_gradient` and `gradient`, and neither the `nevpt2`
 //!   energy step nor `casscf_response`, at either contraction, every
 //!   electron and with `frozen_core = true`, and budgets dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
 //!   naming the key, where the CASSCF's own gradient fits.
@@ -18,7 +18,7 @@
 //!   state of its SA2, plans the same steps and budgets dry, either
 //!   contraction.
 //! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
-//!   `[nac] states = [0, 1]` plans `nevpt2_response`, `casscf_df_gradient`
+//!   `[nac] states = [0, 1]` plans `nevpt2_response`, the CASSCF's `df_gradient`
 //!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
 //!   budgets dry, either contraction and `pieces`, at fixed and dynamic
 //!   weights (#3336), and a doublet's, the water cation's CAS(3,4), the
@@ -65,9 +65,9 @@ fn refused(what: &str, result: Result<Run>) -> Error {
 
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
 
-/// The plan: `casscf`, then `nevpt2_response`, `casscf_df_gradient` and
-/// `casscf_gradient`, `[gradient]`'s target, and no `nevpt2`,
-/// `casscf_response` or DF-RHF `gradient`; with the core frozen too.
+/// The plan: `casscf`, then `nevpt2_response` and the CASSCF's
+/// `df_gradient`, `densities` and `gradient`, `[gradient]`'s target, and
+/// no `nevpt2` or `casscf_response`; with the core frozen too.
 #[test]
 fn the_gradient_beside_nevpt2_plans_nevpt2_response_and_the_derivative_pass() {
     for (contraction, frozen) in [("sc", false), ("pc", false), ("sc", true), ("pc", true)] {
@@ -84,19 +84,20 @@ fn the_gradient_beside_nevpt2_plans_nevpt2_response_and_the_derivative_pass() {
             "eri",
             "casscf",
             "nevpt2_response",
-            "casscf_df_gradient",
-            "casscf_gradient",
+            "df_gradient",
+            "densities",
+            "gradient",
         ] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
-        for step in ["nevpt2", "casscf_response", "gradient"] {
+        for step in ["nevpt2", "casscf_response"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
         }
     }
 }
 
 /// A QD state's gradient over water's SA2 plans `nevpt2_response`,
-/// `casscf_df_gradient` and `casscf_gradient` after `casscf`, and neither
+/// the CASSCF's `df_gradient` and `gradient` after `casscf`, and neither
 /// `nevpt2` nor `casscf_response`, and budgets dry, at either contraction
 /// and with the core frozen.
 #[test]
@@ -113,12 +114,13 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
         for step in [
             "casscf",
             "nevpt2_response",
-            "casscf_df_gradient",
-            "casscf_gradient",
+            "df_gradient",
+            "densities",
+            "gradient",
         ] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
-        for step in ["nevpt2", "casscf_response", "gradient"] {
+        for step in ["nevpt2", "casscf_response"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
         }
     }
@@ -126,7 +128,7 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
 
 /// The QD-NEVPT2 coupling (#3334): `[nac]` beside `[nevpt2]
 /// quasi_degenerate` over water's SA2 plans `nevpt2_response`,
-/// `casscf_df_gradient` and `nevpt2_nac` after `casscf`, and neither
+/// the CASSCF's `df_gradient` and `nevpt2_nac` after `casscf`, and neither
 /// `nevpt2`, `casscf_response` nor `casscf_nac`, and budgets dry, at either
 /// contraction and either `[nac] pieces`, and with `[casscf]
 /// dynamic_weights_beta` (#3336); and so does a doublet's (#3337), the
@@ -149,12 +151,7 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
         let steps: Vec<&str> = (run.plan.edges().into_iter())
             .map(|(name, _)| name)
             .collect();
-        for step in [
-            "casscf",
-            "nevpt2_response",
-            "casscf_df_gradient",
-            "nevpt2_nac",
-        ] {
+        for step in ["casscf", "nevpt2_response", "df_gradient", "nevpt2_nac"] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
         for step in ["nevpt2", "casscf_response", "casscf_nac", "gradient"] {
@@ -260,7 +257,7 @@ fn each_refusal_names_its_key() {
 
 /// A doublet's gradient (#3335), the water cation's CAS(3,4) from its
 /// ROHF: one root's and a QD state's of the SA2 plan `nevpt2_response`,
-/// `casscf_df_gradient` and `casscf_gradient` after `casscf`, and neither
+/// the CASSCF's `df_gradient` and `gradient` after `casscf`, and neither
 /// `nevpt2` nor `casscf_response`, and budget dry, at either contraction.
 #[test]
 fn a_doublets_gradient_plans_nevpt2_response_and_the_derivative_pass() {
@@ -283,12 +280,13 @@ fn a_doublets_gradient_plans_nevpt2_response_and_the_derivative_pass() {
             for step in [
                 "casscf",
                 "nevpt2_response",
-                "casscf_df_gradient",
-                "casscf_gradient",
+                "df_gradient",
+                "densities",
+                "gradient",
             ] {
                 assert!(steps.contains(&step), "{tables}{step}: {steps:?}");
             }
-            for step in ["nevpt2", "casscf_response", "gradient"] {
+            for step in ["nevpt2", "casscf_response"] {
                 assert!(!steps.contains(&step), "{tables}{step}: {steps:?}");
             }
         }

@@ -468,12 +468,13 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 /// A method's table of a property step folded into the property's one
 /// table is refused by name at its line, giving the new table
 /// (`docs/derivatives.md`, "One registry row an instantiation"):
-/// `[mp2_df_gradient]` and `[ccsd_df_gradient]` are `[df_gradient]`, and
-/// `[mp2_gradient]` and `[ccsd_gradient]` are `[gradient]`, whose `load`
-/// and `write` parse under each method.
+/// `[mp2_df_gradient]`, `[ccsd_df_gradient]` and `[casscf_df_gradient]`
+/// are `[df_gradient]`, and `[mp2_gradient]`, `[ccsd_gradient]` and
+/// `[casscf_gradient]` are `[gradient]`, whose `load` and `write` parse
+/// under each method.
 #[test]
 fn each_folded_table_is_refused_naming_the_propertys_table() {
-    for method in ["[mp2]\n", "[ccsd]\n"] {
+    for method in ["[mp2]\n", "[ccsd]\n", "[casscf]\nncas = 4\nnelecas = 4\n"] {
         let base = format!("{MOLECULE}{ERI}{method}[gradient]\n");
         let config = parse(&format!(
             "{base}write = false\n[df_gradient]\nwrite = true\n"
@@ -485,6 +486,8 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("ccsd_df_gradient", "df_gradient"),
             ("mp2_gradient", "gradient"),
             ("ccsd_gradient", "gradient"),
+            ("casscf_df_gradient", "df_gradient"),
+            ("casscf_gradient", "gradient"),
         ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
@@ -675,7 +678,9 @@ fn a_run_is_its_tables() {
         ("casscf_dw", format!("{scf} casscf")),
         (
             "casscf_dw_gradient",
-            format!("{scf} casscf casscf_response casscf_df_gradient casscf_gradient"),
+            format!(
+                "{scf} casscf casscf_response df_gradient densities one_electron_gradient gradient"
+            ),
         ),
         (
             "casscf_dw_hessian",
@@ -686,11 +691,11 @@ fn a_run_is_its_tables() {
         ),
         (
             "casscf_dw_nac",
-            format!("{scf} casscf casscf_response casscf_df_gradient casscf_nac"),
+            format!("{scf} casscf casscf_response df_gradient casscf_nac"),
         ),
         (
             "casscf_gradient",
-            format!("{scf} casscf casscf_df_gradient casscf_gradient"),
+            format!("{scf} casscf df_gradient densities one_electron_gradient gradient"),
         ),
         (
             "casscf_hessian",
@@ -701,12 +706,14 @@ fn a_run_is_its_tables() {
         ),
         (
             "casscf_nac",
-            format!("{scf} casscf casscf_response casscf_df_gradient casscf_nac"),
+            format!("{scf} casscf casscf_response df_gradient casscf_nac"),
         ),
         ("casscf_sa", format!("{scf} casscf")),
         (
             "casscf_sa_gradient",
-            format!("{scf} casscf casscf_response casscf_df_gradient casscf_gradient"),
+            format!(
+                "{scf} casscf casscf_response df_gradient densities one_electron_gradient gradient"
+            ),
         ),
         (
             "casscf_sa_hessian",
@@ -752,7 +759,9 @@ fn a_run_is_its_tables() {
         ("nevpt2_casci", format!("{scf} casci nevpt2")),
         (
             "nevpt2_gradient",
-            format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
+            format!(
+                "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient"
+            ),
         ),
         ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
         ("overlap", "overlap".to_owned()),
@@ -760,19 +769,23 @@ fn a_run_is_its_tables() {
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),
         (
             "qd_nevpt2_dw_gradient",
-            format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
+            format!(
+                "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient"
+            ),
         ),
         (
             "qd_nevpt2_dw_nac",
-            format!("{scf} casscf nevpt2_response casscf_df_gradient nevpt2_nac"),
+            format!("{scf} casscf nevpt2_response df_gradient nevpt2_nac"),
         ),
         (
             "qd_nevpt2_gradient",
-            format!("{scf} casscf nevpt2_response casscf_df_gradient casscf_gradient"),
+            format!(
+                "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient"
+            ),
         ),
         (
             "qd_nevpt2_nac",
-            format!("{scf} casscf nevpt2_response casscf_df_gradient nevpt2_nac"),
+            format!("{scf} casscf nevpt2_response df_gradient nevpt2_nac"),
         ),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),

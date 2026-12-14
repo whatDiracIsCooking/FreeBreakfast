@@ -551,7 +551,7 @@ footprint and sigma there was over one string set. Each root is the
 M_S = S component of its multiplet, all of one spin. The steps hold no
 closed-shell assumption either: `nevpt2_response`'s tenants, files and
 walks are over the reference's (N_α, N_β) string sets, as
-`casscf_df_gradient`'s and `casscf_gradient`'s are, so `[gradient]`
+the CASSCF's `df_gradient`'s and `gradient`'s are, so `[gradient]`
 beside `[nevpt2]` takes an open shell, one root and a QD state alike,
 with nothing changed but the refusal lifted (#3335), and `[nac]`
 beside it the same (#3337): `nevpt2_response`'s coupling solves and
@@ -566,14 +566,18 @@ own energy, the only check the open-shell path has (#3335, #3337).
 ## Steps
 
 What these steps share with every method's derivatives, the property
-steps they are folded into and the density contract, is
-[`derivatives.md`](derivatives.md)'s.
+steps and the density contract, is [`derivatives.md`](derivatives.md)'s:
+NEVPT2's gradient is the CASSCF's, `Gradient<Casscf>` over
+`DfGradient<Casscf>`, `Densities<Casscf>` and
+`OneElectronGradient<Casscf>`, behind `nevpt2_response`, a run of NEVPT2
+taking the CASSCF's rows ("One registry row an instantiation", built,
+#3936).
 
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 
 ```text
-one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_gradient ─ casscf_gradient
-a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_gradient ─ nevpt2_nac
+one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
+a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nevpt2_nac
 ```
 
 `nevpt2_response` takes `casscf_response`'s place, which the plan does not
@@ -582,7 +586,7 @@ forward pass is the energy, and E_corr, H_eff and its eigenvectors are its
 own.
 
 **Built (#3327, #3530)**: `fb_steps::Nevpt2ResponseStep`, an
-intermediate `casscf_df_gradient` asks for beside `[nevpt2]` in
+intermediate the CASSCF's `df_gradient` asks for beside `[nevpt2]` in
 `casscf_response`'s place. It builds the point as `casscf_response` does
 (H̃ at the root's RDMs), h over every orbital by two gemms and B over
 every orbital pair whole by one `EriManager::transform` of C by C, a
@@ -592,11 +596,11 @@ capped at 1 GiB of each kind and never under one row's. Its `Output` is Z
 and z on gpu0, z^c, h̄, Λ and X on the host (`MoAdjoint`'s layouts), the
 class energies and the diagnostics; its files, written under
 `[nevpt2_response] write`, are `nevpt2_response.json` and the arrays
-([`step_files.md`](step_files.md)). `casscf_df_gradient` then takes Z and
+([`step_files.md`](step_files.md)). The CASSCF's `df_gradient` then takes Z and
 z as the CASSCF's multipliers at the root's one-hot mix and the extra
 adjoint through `fb_mcscf::gradient::Tenants::with_adjoint`, its store and
 partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
-`[eri] mem_per_gpu` refused before the SCF), and `casscf_gradient` sums as
+`[eri] mem_per_gpu` refused before the SCF), and the CASSCF's `gradient` sums as
 it does, `gradient.json` holding the NEVPT2 energy and the response's
 record ("Config"). `[nevpt2]` is the response's options, held by the
 plan, and refuses with `[gradient]` the keys of "Config". `frozen_core`'s count is
@@ -613,7 +617,7 @@ functional's own, at the orbitals as they are, and its eigenpairs
 W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
 1e-8. Then `lagrangian::Tenants::qd_lagrangian` at W. Its `Output` adds
 the mix ρ, ζ's pair matrix and Θ over every pair, which
-`casscf_df_gradient` passes to `with_adjoint` with z over every root, ζ's
+the CASSCF's `df_gradient` passes to `with_adjoint` with z over every root, ζ's
 symmetric combination in the same pass; `gradient.json`'s `energy` is
 H_eff's K-th eigenvalue. The layout's QD tenants are laid out only over two
 or more roots, so a one-root run's is the single state's, span for span.
@@ -628,7 +632,7 @@ diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); its
 are, and beside them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P
 and basis-motion matrices. With `pieces = false` it adds d^CAS's and
 d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P
-(`fb_mcscf::nevpt2::nac::sum_pieces`), so `casscf_df_gradient` runs the QD state's one pass unchanged, over h_PQ +
+(`fb_mcscf::nevpt2::nac::sum_pieces`), so the CASSCF's `df_gradient` runs the QD state's one pass unchanged, over h_PQ +
 (E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
 it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
 at each piece's. `nevpt2_nac` sums each pass by `casscf_nac`'s host terms,
@@ -645,7 +649,7 @@ after H̃, one Z-vector a root at it,
 `dynamic` module beside the step, its tenants the layout's); then
 `lagrangian::Tenants::qd_lagrangian_dynamic` over G and those Z-vectors at
 the converged weights, whose mix ρ + q + u is the `Output`'s and the one
-`casscf_df_gradient` takes ("Dynamic weights"); `e_casscf` stays
+the CASSCF's `df_gradient` takes ("Dynamic weights"); `e_casscf` stays
 Σ ρ_r E_r. `nevpt2_response.json` adds `response_residuals`, each root's
 solve's, and `gradient.json` holds `dynamic_weights_beta`, the converged
 `weights`, that `mix` and the same `response_residuals`. G is taken on
@@ -689,7 +693,7 @@ side is read before the next) each take u at its own right-hand side by
 Σ_s u_s of the roots' own, the solve at b + G u by linearity, both in
 `dynamic_response::Tenants::correct`, which the `dynamic` module's
 `Roots::correct` calls. The coupling's `Output` holds each
-piece's u, which `casscf_df_gradient`'s pieces' passes take as
+piece's u, which the CASSCF's `df_gradient`'s pieces' passes take as
 `gradient::Tenants::combination`'s u; with `pieces = false` they join the
 mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
 `weights` and the three mixes. Each miss against #3310's five-point
@@ -717,8 +721,9 @@ to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
-| `casscf_df_gradient` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334 |
-| `casscf_gradient` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms | #3530 |
+| `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334 |
+| `densities`, `one_electron_gradient` | As the CASSCF gradient's | D and W; the one-electron terms | #3936 |
+| `gradient`, `Gradient<Casscf>` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms | #3530, #3936 |
 | `nevpt2_nac` | A host step: the one-electron, metric and CSF terms, summed by the options | The total, with `pieces` h_PQ, d^CAS, d^PT2 and csf | #3334 |
 
 ## Config
@@ -763,7 +768,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 | Step | On gpu0 | On the host |
 |---|---|---|
 | `nevpt2_response` | B in the MO basis whole, `n_aux n_mo²`, and Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; `rdm3`'s adjoint's scratch; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
-| `casscf_df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
+| `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on

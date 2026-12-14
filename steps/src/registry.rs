@@ -36,7 +36,7 @@ use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
-use crate::steps::densities::{Ccsd, Mp2, Scf};
+use crate::steps::densities::{Casscf, Ccsd, Method, Mp2, Scf};
 use crate::steps::{
     casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom, eri,
     gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
@@ -53,8 +53,7 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `mp2_hessian`, `casscf_gradient`, `casscf_hessian`, `casscf_nac` and
-    /// `nevpt2_nac`.
+    /// `mp2_hessian`, `casscf_hessian`, `casscf_nac` and `nevpt2_nac`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -407,8 +406,10 @@ steps! {
     casscf::CasscfStep,
     nevpt2::response::Nevpt2ResponseStep,
     casscf::gradient::response::CasscfResponseStep,
-    casscf::gradient::df::CasscfDfGradientStep,
-    casscf::gradient::sum::CasscfGradientStep,
+    gradient::df::DfGradient<Casscf>,
+    densities::Densities<Casscf>,
+    one_electron_gradient::OneElectronGradient<Casscf>,
+    gradient::sum::Gradient<Casscf>,
     casscf::gradient::nac::CasscfNacStep,
     nevpt2::nac::Nevpt2NacStep,
     casscf::hessian::df::CasscfDfHessianStep,
@@ -428,11 +429,21 @@ fn run_method(shared: &Shared) -> &'static str {
         })
 }
 
+/// The method whose property rows a run of method `method` takes where
+/// it has none of its own: NEVPT2's the CASSCF's, whose gradient NEVPT2's
+/// is behind `nevpt2_response` (`docs/derivatives.md`, "One registry row
+/// an instantiation"); none for every other.
+pub(crate) fn over(method: &str) -> Option<&'static str> {
+    (method == <nevpt2::Nevpt2Step as Step<MainBus>>::NAME).then_some(Casscf::ENERGY)
+}
+
 /// The row of the step named `name` the run of method `method` plans: a
-/// step of one impl, or a property's instantiation of that method
-/// (`docs/derivatives.md`, "One registry row an instantiation").
+/// step of one impl, or a property's instantiation of that method, else
+/// of the method it is [`over`] (`docs/derivatives.md`, "One registry row
+/// an instantiation").
 fn of_method(name: &str, method: &str) -> Option<&'static Row> {
-    (STEPS.iter()).find(|r| r.name == name && r.method.is_none_or(|m| m == method))
+    let of = |m: &str| (STEPS.iter()).find(|r| r.name == name && r.method.is_none_or(|x| x == m));
+    of(method).or_else(|| over(method).and_then(of))
 }
 
 /// The row of the planned step named `name` whose edges are `reads`, in a
@@ -440,15 +451,18 @@ fn of_method(name: &str, method: &str) -> Option<&'static Row> {
 /// every required read among them and each of them a read of the row (an optional one an edge only where its
 /// step is planned).
 fn row(name: &str, reads: &[&str], method: &str) -> Option<&'static Row> {
-    STEPS.iter().find(|r| {
-        let of_row = (r.reads)();
-        r.name == name
-            && r.method.is_none_or(|m| m == method)
-            && of_row
-                .iter()
-                .all(|&(n, optional)| optional || reads.contains(&n))
-            && reads.iter().all(|n| of_row.iter().any(|&(m, _)| m == *n))
-    })
+    let of = |method: &str| {
+        STEPS.iter().find(|r| {
+            let of_row = (r.reads)();
+            r.name == name
+                && r.method.is_none_or(|m| m == method)
+                && of_row
+                    .iter()
+                    .all(|&(n, optional)| optional || reads.contains(&n))
+                && reads.iter().all(|n| of_row.iter().any(|&(m, _)| m == *n))
+        })
+    };
+    of(method).or_else(|| over(method).and_then(of))
 }
 
 /// Step `S`'s row: by name, method and reads.
@@ -540,7 +554,8 @@ mod tests {
     /// property step (`impl<M: Method> Step<MainBus> for
     /// OneElectronGradient<M>`, or over a hook, `impl<M: HessianSides>`)
     /// in it once a method, beside its blanket
-    /// `impl Entry`: [`plan`](crate::plan) adds only an `Entry`, so a step
+    /// `impl Entry`, a method of an impl of its own (`Gradient<Casscf>`)
+    /// counted once: [`plan`](crate::plan) adds only an `Entry`, so a step
     /// type that is in none of them reaches no plan (`docs/rules/steps.md`,
     /// "The step contract", the registry's row). No two rows share a name
     /// or a table but a property's instantiations, one row a method (`docs/derivatives.md`, "One registry row an
@@ -553,6 +568,7 @@ mod tests {
         let list = &list[..list.find("\n}").expect("the list ends")];
         let mut dirs = Vec::from([src.join("steps")]);
         let mut steps = 0;
+        let (mut own, mut blankets) = (Vec::new(), Vec::new());
         while let Some(dir) = dirs.pop() {
             for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
                 let path = file.expect("an entry reads").path();
@@ -576,6 +592,7 @@ mod tests {
                         1,
                         "{step} is in the step list once"
                     );
+                    own.push(step.to_owned());
                     steps += 1;
                 }
                 // A blanket impl over `Method` or over a hook of it.
@@ -592,10 +609,16 @@ mod tests {
                     let methods = list.matches(&format!("::{generic}<")).count();
                     assert!(methods > 0, "{step} is in the step list");
                     steps += methods;
+                    blankets.push(generic.to_owned());
                 }
             }
         }
-        assert_eq!(steps, 60, "the steps");
+        // A method with an impl of its own beside a blanket one is that
+        // impl's row, counted once.
+        steps -= (own.iter())
+            .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
+            .count();
+        assert_eq!(steps, 62, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -662,7 +685,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 60, "the step tables the registry parses");
+        assert_eq!(parsed, 62, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -683,10 +706,8 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian"
-                | "casscf_gradient" | "casscf_nac" | "nevpt2_nac" | "casscf_hessian" => {
-                    StepKind::Property
-                }
+                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian" | "casscf_nac"
+                | "nevpt2_nac" | "casscf_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

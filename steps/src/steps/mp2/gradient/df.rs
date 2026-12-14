@@ -175,6 +175,10 @@ impl Step<MainBus> for DfGradient<Mp2> {
             d: budget.heap(q),
             d_rel: budget.heap(q),
             width: 0,
+            densities: budget.heap(0),
+            csf_matrix: budget.heap(0),
+            mix: budget.heap(0),
+            passes: 1,
         })
     }
 

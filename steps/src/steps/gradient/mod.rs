@@ -88,10 +88,8 @@ impl Table for GradientTable {
         self.write
     }
 
-    /// Where the config asks for the gradient: under `[casscf]`, whose
-    /// gradient's files are `[casscf_gradient]`'s, a load or write refused,
-    /// `[gradient]` giving it `terms` alone, and a `root` past the last
-    /// root refused, `InvalidConfig` naming the key. Otherwise a `root`
+    /// Where the config asks for the gradient: under `[casscf]` a `root`
+    /// past the last root refused, `InvalidConfig` naming the key. Otherwise a `root`
     /// refused, `InvalidConfig` naming the key, and under a method of
     /// [`Gradient<M>`] an open shell, `Unsupported` at `[molecule]`'s spin
     /// line; the CASSCF's RDMs are spin-summed, so its ROHF start is taken.
@@ -101,12 +99,6 @@ impl Table for GradientTable {
         }
         let at = config.tables.at(Gradient::<Scf>::TABLE).unwrap_or_default();
         if config.written::<CasscfStep>() {
-            if self.load || self.write.is_some() {
-                return Err(Error::config(format!(
-                    "{at}: [gradient] load or write beside [casscf], whose gradient's files \
-                     are [casscf_gradient]'s"
-                )));
-            }
             let casscf = config.options::<CasscfStep>();
             let root = self.root.unwrap_or(0);
             if root >= casscf.nroots {
@@ -206,7 +198,7 @@ pub(crate) const FILE: &str = "gradient.npy";
 /// Whether the plan splits the gradient's terms: `[gradient] terms`, false
 /// with no `[gradient]` (a caller's own `Dag`). The one reading of the key
 /// by the steps that do not read it as a request, MP2's and CCSD's
-/// gradient steps' refusals and the CASSCF's.
+/// gradient steps' refusals.
 pub(crate) fn terms(config: &crate::bus::Config) -> bool {
     use crate::steps::densities::Scf;
     config.written::<sum::Gradient<Scf>>() && config.options::<sum::Gradient<Scf>>().terms
@@ -235,8 +227,8 @@ fn rows(g: &[f64]) -> Value {
 /// `3 A + k`, the per-axis sum over the atoms (`sum_over_atoms`), the
 /// largest and RMS components (`max_abs`, `rms`); each of `residuals`
 /// under its name; and with `terms`, each term by its name as `n_atom`
-/// rows of three. The record of the gradient sums, `gradient`'s and
-/// `casscf_gradient`'s, whose loads read their residuals back.
+/// rows of three. The record of the gradient sums, the blanket `Gradient<M>`'s and
+/// `Gradient<Casscf>`'s, whose loads read their residuals back.
 pub(crate) fn record<'a>(
     total: &[f64],
     residuals: &[(&str, f64)],

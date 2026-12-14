@@ -3,8 +3,8 @@
 //! refusals, each an `Error` value from setup.
 //!
 //! - Water's CAS(4,4) over two roots with `[nac] states = [0, 1]` plans
-//!   `casscf_response`, `casscf_df_gradient` and `casscf_nac` after
-//!   `casscf`, and neither `casscf_gradient` nor a DF-RHF gradient step,
+//!   `casscf_response`, the CASSCF's `df_gradient` and `casscf_nac` after
+//!   `casscf`, and no other gradient step,
 //!   and budgets dry, at fixed weights and with `[casscf]
 //!   dynamic_weights_beta`.
 //! - `[nac] states` equal, past the last root, or missing, and `[casscf]
@@ -59,12 +59,12 @@ fn the_coupling_plans_its_three_steps() {
             "eri",
             "casscf",
             "casscf_response",
-            "casscf_df_gradient",
+            "df_gradient",
             "casscf_nac",
         ] {
             assert!(steps.contains(&step), "{casscf}{step}: {steps:?}");
         }
-        for step in ["casscf_gradient", "df_gradient", "gradient"] {
+        for step in ["densities", "one_electron_gradient", "gradient"] {
             assert!(!steps.contains(&step), "{casscf}{step}: {steps:?}");
         }
     }

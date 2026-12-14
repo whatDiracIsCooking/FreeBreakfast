@@ -1,22 +1,23 @@
-//! `casscf_df_gradient` (`docs/casscf_gradient.md`, "Steps"): at the
-//! CASSCF's solution, the active-space integrals, the root's RDMs and its
-//! generalized Fock on gpu0, then [`fb_mcscf::gradient::build`]'s D, W,
-//! store, pairs and one [`EriManager::gradient_stores`] pass; of a state
-//! average's root, [`fb_mcscf::gradient::Tenants::lagrangian`]'s at
-//! `casscf_response`'s multipliers and the root's one-hot mix in their
-//! place (v = e_I + u with dynamic weights, "Dynamic weights"), the store
-//! `n_occ × n_mo`; beside `[nevpt2]` `nevpt2_response`'s, of a QD state at
-//! its ρ, ζ and Θ; of a coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
+//! `DfGradient<Casscf>`, the CASSCF's `df_gradient`, an impl of its own
+//! (`docs/casscf_gradient.md`, "Steps"): at the CASSCF's solution, the
+//! active-space integrals, the root's RDMs and its generalized Fock on
+//! gpu0, then [`fb_mcscf::gradient::build`]'s D, W, store, pairs and one
+//! [`EriManager::gradient_stores`] pass; of a state average's root,
+//! [`fb_mcscf::gradient::Tenants::lagrangian`]'s at `casscf_response`'s
+//! multipliers and the root's one-hot mix in their place (v = e_I + u with
+//! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
+//! `[nevpt2]` `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ; of a
+//! coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
 //! at the pair and u (zero at fixed weights), then the CSF term's matrix
 //! ([`fb_mcscf::nac::csf_matrix`]).
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `casscf_three_center_gradient.npy`, `n_atom × 3`;
 //! `casscf_metric_weight.npy`, W_PQ, `n_aux × n_aux`; and
-//! `casscf_densities.npy`, D then W, `2 × n_ao × n_ao`, what
-//! `casscf_gradient` contracts the one-electron derivatives with; of a
-//! coupling `casscf_csf_matrix.npy`, Dᵀ − D at `trans_rdm1(I, J)`, `n_ao ×
-//! n_ao`, what `casscf_nac` contracts the overlap's half derivative with.
+//! `casscf_densities.npy`, D then W, `2 × n_ao × n_ao`, what `densities`
+//! copies; of a coupling `casscf_csf_matrix.npy`, Dᵀ − D at
+//! `trans_rdm1(I, J)`, `n_ao × n_ao`, what `casscf_nac` contracts the
+//! overlap's half derivative with.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -36,27 +37,25 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 use super::coupling::pair;
-pub use super::files::CasscfDfGradientOutput;
 use super::files::{df_files, root, roots};
 use super::passes;
 use super::response::CasscfResponseStep;
 use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
-/// The `casscf_df_gradient` step: all-GPU under the manager's lock and
-/// every GPU's, reading the manager, H and the CASSCF's solution, and the
+/// The CASSCF's `df_gradient`: all-GPU under the manager's lock and every
+/// GPU's, reading the manager, H and the CASSCF's solution, and the
 /// multipliers of `casscf_response` or `nevpt2_response`, each an optional
 /// read it asks for.
-#[derive(Clone, Copy)]
-pub struct CasscfDfGradientStep;
-
-impl Step<MainBus> for CasscfDfGradientStep {
-    const NAME: &'static str = "casscf_df_gradient";
-    type Output = CasscfDfGradientOutput;
+impl Step<MainBus> for DfGradient<Casscf> {
+    const NAME: &'static str = "df_gradient";
+    type Output = DfGradientOutput;
     type Reads = (
         EriStep,
         CoreHamiltonianStep,
@@ -66,8 +65,8 @@ impl Step<MainBus> for CasscfDfGradientStep {
     );
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<CasscfDfGradientOutput> {
-        &bus.casscf_df_gradient
+    fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
+        &bus.df_gradient
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -97,7 +96,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// [`gradient::lagrangian_fits`]'s), a basis past the derivative
     /// kernels and a set `[eri] mem_per_gpu` under its calls' least,
     /// naming the key; the store and its partner past the host cap.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfDfGradientOutput> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
@@ -121,30 +120,26 @@ impl Step<MainBus> for CasscfDfGradientStep {
         }
         files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
-        Ok(CasscfDfGradientOutput {
+        Ok(DfGradientOutput {
             three_center: budget.heap(3 * dims.n_atom * passes),
-            w_pq: budget.heap(q * q * passes),
-            densities: budget.heap(2 * n * n * passes),
-            passes,
+            w: budget.heap(q * q * passes),
+            exchange: None,
             store: budget.heap(len),
             partner: budget.heap(len),
-            mix: budget.heap(r),
+            len,
+            d: budget.heap(0),
+            d_rel: budget.heap(0),
+            width: 0,
+            densities: budget.heap(2 * n * n * passes),
             csf_matrix: budget.heap(if coupling { n * n } else { 0 }),
-            sets,
+            mix: budget.heap(r),
+            passes,
         })
     }
 
-    /// At the CASSCF's canonical C and its root's CI vector: the
-    /// active-space integrals ([`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)), γ and Γ
-    /// ([`rdm::rdm12`]), the generalized Fock ([`fock::build`]), then γ
-    /// and Γ read to the host and [`gradient::build`] at ω = 1, D and W
-    /// read back; of a state average's root,
-    /// [`gradient::Tenants::lagrangian`] at its one-hot mix (with dynamic
-    /// weights `casscf_response`'s v) and `casscf_response`'s multipliers in
-    /// [`gradient::build`]'s place; beside `[nevpt2]`,
-    /// [`gradient::Tenants::with_adjoint`] at `nevpt2_response`'s
-    /// multipliers and extra MO adjoint (of a QD state its ρ, ζ and Θ). Its
-    /// scopes `integrals` and `pass`.
+    /// The module doc's sequence at the CASSCF's canonical C and its root's
+    /// CI vector, [`gradient::build`] at ω = 1 of one root, its
+    /// [`gradient::Tenants`] otherwise. Its scopes `integrals` and `pass`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
@@ -154,7 +149,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
     )]
     #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
-        out: &mut CasscfDfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
@@ -163,12 +158,12 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
-        let (space, _) = space_of(shared)?;
+        let (space, sets) = space_of(shared)?;
         let (r, pair) = (out.mix.len(), pair(&shared.config));
-        let t = layout(dims, &space, &out.sets, (r, pair.is_some(), extra(shared)))?;
+        let t = layout(dims, &space, &sets, (r, pair.is_some(), extra(shared)))?;
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
-        let dim = out.sets.0.count() * out.sets.1.count();
+        let dim = sets.0.count() * sets.1.count();
         let (root, count) = (root(&shared.config), Pairs::new(m, nc, a)?.count());
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let (eri, nevpt2) = (view.read(EriStep), view.read_optional(Nevpt2ResponseStep));
@@ -176,7 +171,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
 
         let integrals = scope!(info, "integrals");
-        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
+        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
         let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
         let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
@@ -262,7 +257,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let pass = scope!(info, "pass");
         let (atoms, q) = (out.three_center.len() / out.passes, dims.eri.n_aux);
         let (three_center, rest_t) = out.three_center.split_at_mut(atoms);
-        let (w_pq, rest_w) = out.w_pq.split_at_mut(q * q);
+        let (w_pq, rest_w) = out.w.split_at_mut(q * q);
         let (densities, rest_d) = out.densities.split_at_mut(2 * n * n);
         let into_pass = GradientInto {
             three_center,
@@ -361,7 +356,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
     }
 
     fn load(
-        out: &mut CasscfDfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -371,7 +366,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
     }
 
     fn write(
-        out: &CasscfDfGradientOutput,
+        out: &DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -383,15 +378,16 @@ impl Step<MainBus> for CasscfDfGradientStep {
 
 /// `casscf_three_center_gradient.npy`, `casscf_metric_weight.npy` and
 /// `casscf_densities.npy` (the module doc's "Its files").
-impl Entry for CasscfDfGradientStep {
+impl Entry for DfGradient<Casscf> {
     type Options = crate::StepTable;
+    const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
     /// The step whose multipliers the pass takes, `casscf_response` or `nevpt2_response`.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         Vec::from_iter(multipliers(shared))
     }
 
-    fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
         df_files(config, dims)
     }
 }

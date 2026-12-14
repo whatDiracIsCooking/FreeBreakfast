@@ -1,7 +1,7 @@
 //! The `nevpt2_nac` step (`docs/nevpt2_gradient.md`, "The coupling",
 //! "Steps"), a host step: the QD-NEVPT2 derivative coupling ⟨P|∂Q/∂R⟩
 //! between QD states `[nac] states = [P, Q]`, bra and ket, beside
-//! `[nevpt2] quasi_degenerate`, from `casscf_df_gradient`'s passes and
+//! `[nevpt2] quasi_degenerate`, from `df_gradient`'s passes and
 //! `nevpt2_response`'s basis-motion matrices, by
 //! [`fb_mcscf::nevpt2::nac::coupling`] over `fb_mcscf::nac`'s host terms
 //! and combine, `casscf_nac`'s. Its table is `[nevpt2_nac]`, its `load`
@@ -20,6 +20,8 @@
 //! another pair, contraction, options or β, or over another count of
 //! roots, is refused.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
@@ -33,8 +35,9 @@ use super::response::{Nevpt2ResponseStep, coupling_states};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::gradient::df::CasscfDfGradientStep;
 use crate::steps::casscf::gradient::nac::CasscfNacStep;
+use crate::steps::densities::Casscf;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// The `nevpt2_nac` step: a host step with no lock.
@@ -154,7 +157,7 @@ const FILE: &str = "nac.npy";
 impl Step<MainBus> for Nevpt2NacStep {
     const NAME: &'static str = "nevpt2_nac";
     type Output = Nevpt2NacOutput;
-    type Reads = (CasscfStep, Nevpt2ResponseStep, CasscfDfGradientStep);
+    type Reads = (CasscfStep, Nevpt2ResponseStep, DfGradient<Casscf>);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2NacOutput> {
@@ -164,7 +167,7 @@ impl Step<MainBus> for Nevpt2NacStep {
     /// The total, the numerator and the CSF terms on the heap, `3 n_atom`
     /// each, with `pieces` three more, H_eff's eigenvalues and R, with
     /// dynamic weights the weights and the three mixes. No
-    /// scratch: the passes are `casscf_df_gradient`'s.
+    /// scratch: the passes are `df_gradient`'s.
     ///
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
@@ -199,7 +202,7 @@ impl Step<MainBus> for Nevpt2NacStep {
         })
     }
 
-    /// [`fb_mcscf::nevpt2::nac::coupling`] over `casscf_df_gradient`'s
+    /// [`fb_mcscf::nevpt2::nac::coupling`] over `df_gradient`'s
     /// passes and each piece's basis motion, inside the host pool.
     ///
     /// # Errors
@@ -215,7 +218,7 @@ impl Step<MainBus> for Nevpt2NacStep {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let (pass, response, casscf) = (
-            view.read(CasscfDfGradientStep),
+            view.read(DfGradient::<Casscf>(PhantomData)),
             view.read(Nevpt2ResponseStep),
             view.read(CasscfStep),
         );
