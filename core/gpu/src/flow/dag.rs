@@ -174,7 +174,8 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // The control with the sync skipped, in NaN mode: the step's host
     // scratch refilled at once, as the next holder of those bytes would
     // fill it, and only then the held copies that read it put on the
-    // device.
+    // device, and waited for, so a reader finds their NaN and nothing of
+    // them outlives the step.
     #[cfg(feature = "test-support")]
     let launched = {
         if crate::flow::controls::skipping() && ledger.nan_fill() {
