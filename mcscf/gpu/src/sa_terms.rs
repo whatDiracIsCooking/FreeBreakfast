@@ -60,7 +60,13 @@
 //!   Γ_T)`, and its connection `F^[x]_I + F^[x]_T`, the core once. So the
 //!   step calls `z_c` first.
 //!
-//! The host's one-electron, overlap and metric terms are the caller's.
+//! The host's one-electron, overlap and metric terms are the caller's,
+//! but for **the whole z part** ([`Tenants::lxy`]), the block a caller
+//! that folds nothing takes: z_c's densities first, E_xy at them with no
+//! core weight (`exy`'s and `hessian_explicit`'s `build` at ω = 0, which is
+//! E_xy(γ + γ_T, F + F_T) − E_xy(γ, F) exactly), then z_o's pieces with no
+//! base, so its explicit pass is the multipliers' own, then the host's
+//! terms at the two's summed D^AO, W and W_PQ.
 //!
 //! **At one root**, a one-root reference's multipliers Z = (z_o, z_c) of a
 //! caller's Lagrangian (a NEVPT2 gradient's E_cas + Z·g;
@@ -70,14 +76,15 @@
 //! operator built at Z, and Λᵀ (Z·∂²g/∂λ∂λ) Λ over a caller's columns is
 //! that operator's [`ThirdDerivative::apply`], then Λᵀ Y. The operator has
 //! no rotations among one root, so Z is the packed pairs and z_c, `dim`
-//! doubles off the root. Z·∂²g/∂R∂R at one root is #3460's, every pair's
-//! rotation as a parameter #3461's.
+//! doubles off the root. Z·∂²g/∂R∂R is [`Tenants::lxy`] at the root's
+//! point; every pair's rotation as a parameter is #3461's.
 //!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]): on gpu0 a run's h^x and τ^x (`3 s n_mo²` each), its
 //! B^x (`3 s n_aux n_mo²`) and its covectors (`3 s` columns); pinned,
-//! their read; and with [`Spans::with_z`], L_xy's z part's own. The
+//! their read; with [`Spans::with_z`], L_xy's z part's own; and with
+//! [`Spans::with_lxy`], those and [`Tenants::lxy`]'s host ends. The
 //! walk's, the operator's, `exy`'s and `hessian_explicit`'s tenants are
 //! their own modules'. [`least`] and [`fits`] are the ERI buffer's
 //! question for L_xλ's two manager calls, the operator's transform and the
@@ -96,8 +103,9 @@
 //! | `casscf_z_terms_footprint`'s L_xλ part | [`Spans::new`]'s layout, [`least`] |
 //! | `lxy`, z_o's: `df_casscf_exy` along K_z | [`Tenants::z_o`], the pieces |
 //! | `lxy`, z_c's: half the difference of `df_casscf_exy` at c ± dc | [`Tenants::z_c`], the transition RDMs and F^\[x\] by the same polarization, for the step's one explicit pass |
+//! | `lxy`, the whole z part at a caller's z | [`Tenants::lxy`]: z_c's E_xy at ω = 0, z_o's with no base, the host's terms |
 //! | `third` | [`ThirdDerivative::apply`] |
-//! | `df_casscf_z`, one root: `lxlambda` with no right-hand side, `third` over Λ | [`Tenants::lxl`] at one root of weight 1 with `rhs` `None`; [`ThirdDerivative::apply`] over Λ, then Λᵀ Y |
+//! | `df_casscf_z`, one root: `lxlambda` with no right-hand side, `lxy`, `third` over Λ | [`Tenants::lxl`] at one root of weight 1 with `rhs` `None`; [`Tenants::lxy`] there; [`ThirdDerivative::apply`] over Λ, then Λᵀ Y |
 //! | `df_sacasscf_z`'s two-root check | none: one root of weight 1 is taken |
 
 use std::ops::Range;
@@ -114,6 +122,11 @@ use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals_host::df_metric_hessian::metric_hessian;
+use fb_integrals_host::s_overlap_hessian::overlap_hessian;
+use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
+use fb_integrals_host::v_potential_en::PointCharge;
+use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use crate::derivative::{self, Point, Stacks};
 use crate::exy::{self, Connection};
@@ -199,6 +212,21 @@ pub struct Spans {
     y: Span<f64>,
     h_io: Span<f64>,
     z: Option<ZSpans>,
+    lxy: Option<LxySpans>,
+}
+
+/// [`Spans::with_lxy`]'s host ends of [`Tenants::lxy`], one pinned span:
+/// z_c's γ_T, Γ_T and F^\[x\]_T, then two sets of `exy`'s five pieces
+/// and two of `hessian_explicit`'s, for `n_atom` atoms.
+struct LxySpans {
+    n_atom: usize,
+    host: Span<f64>,
+}
+
+/// [`LxySpans`] carved.
+struct Lxy<'a> {
+    n_atom: usize,
+    host: PinnedScratch<'a, f64>,
 }
 
 /// [`Spans::with_z`]'s tenants: on gpu0 z's packed pairs, K, the roots at
@@ -266,6 +294,7 @@ pub struct Tenants<'a> {
     y: DeviceScratch<'a, f64>,
     h_io: Option<PinnedScratch<'a, f64>>,
     z: Option<Z<'a>>,
+    lxy: Option<Lxy<'a>>,
 }
 
 /// The caller's right-hand side at the weights v: [`derivative`]'s
@@ -336,6 +365,7 @@ impl Spans {
             y: device.span(s * size),
             h_io: pinned.span(s * size),
             z: None,
+            lxy: None,
         })
     }
 
@@ -369,6 +399,10 @@ impl Spans {
                 h_stacks: scratch.pinned(GPU0, z.h_stacks),
                 h_store: scratch.pinned(GPU0, z.h_store),
                 h_partner: scratch.pinned(GPU0, z.h_partner),
+            }),
+            lxy: self.lxy.map(|l| Lxy {
+                n_atom: l.n_atom,
+                host: scratch.pinned(GPU0, l.host),
             }),
         }
     }
@@ -415,6 +449,29 @@ impl Spans {
             h_partner: pinned.span(q * o * m),
         });
         self
+    }
+
+    /// These spans with [`Self::with_z`]'s laid out past them, then
+    /// [`Tenants::lxy`]'s own, for `n_atom` atoms: pinned, z_c's γ_T
+    /// (`n_act²`), Γ_T (`n_act⁴`) and F^\[x\]_T (`3 n_atom n_mo²`), and two
+    /// sets each of `exy`'s connection pieces (three `(3 n_atom)²` and two
+    /// `n_ao²`) and of `hessian_explicit`'s (four `(3 n_atom)²` and
+    /// `n_aux²`), z_o's and z_c's.
+    #[must_use]
+    pub fn with_lxy(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Spans {
+        let mut spans = self.with_z((device, &mut *pinned), n_atom);
+        let Shape { n, m, a, q, .. } = spans.shape;
+        let n3 = 3 * n_atom;
+        let len = a * a
+            + a.pow(4)
+            + n3 * m * m
+            + 2 * (3 * n3 * n3 + 2 * n * n)
+            + 2 * (4 * n3 * n3 + q * q);
+        spans.lxy = Some(LxySpans {
+            n_atom,
+            host: pinned.span(len),
+        });
+        spans
     }
 }
 
@@ -1051,5 +1108,224 @@ impl Tenants<'_> {
             *to = 0.5 * (plus[i] - minus[i]);
         }
         Ok(())
+    }
+}
+
+impl Tenants<'_> {
+    /// L_xy's whole z part into `out`, `3 n_atom × 3 n_atom` at `x · 3
+    /// n_atom + y`, hartree/bohr²: Z·∂²g/∂R∂R at the caller's multipliers z
+    /// (one column in the operator's layout, on the host), the module's
+    /// "L_xy's z part" taken with no base, so no right-hand side's
+    /// densities. [`Self::z_c`]'s transition densities first, E_xy at them
+    /// with no core weight (`exy`'s and `hessian_explicit`'s `build` at ω =
+    /// 0, E_xy being affine in the densities at a fixed core, so E_xy(γ +
+    /// γ_T, F + F_T) − E_xy(γ, F) exactly); then [`Self::z_o`] without a
+    /// base, its one explicit pass the multipliers' own; then the host's
+    /// one-electron, overlap and metric terms at the two's summed D^AO, W
+    /// and W_PQ (`kinetic_hessian` and `potential_en_hessian` at the
+    /// nuclei `charges`, `−overlap_hessian`, `metric_hessian`), and their
+    /// pieces. At one root of weight 1 it is a one-root Lagrangian's L_AB
+    /// (`docs/nevpt2_hessian.md`, "The Z terms"); at a state average's
+    /// weights, (Z, {z_r}, Θ) with Θ at the pairs that rotate, as the
+    /// operator lays them out. `point`, `active`, `(walk, sigma, sets)`,
+    /// `(s_x, h_x)` and `(metric, m1)` are [`Self::z_c`]'s and
+    /// [`Self::z_o`]'s; `connection` and `explicit` are laid out with their
+    /// rotation for these orbitals and every atom. Its host ends are the
+    /// [`Spans::with_lxy`]'s.
+    ///
+    /// # Errors
+    /// The parts' (`Unsupported` for a basis past the derivative kernels,
+    /// before anything is launched), an enqueue's and a read's.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_lxy`]. If the
+    /// manager's state is held elsewhere: the caller did not declare the
+    /// manager's lock. If an earlier read through the tenants failed,
+    /// which took its host end with it.
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux),
+        "the spans were laid out for this manager"
+    )]
+    #[debug_requires(
+        eq!(z.len(), self.shape.size) && eq!(point.weights.len(), self.shape.roots),
+        "z is one column of the spans' layout, at the spans' roots"
+    )]
+    #[debug_requires(
+        eq!(s_x.len(), 3 * bases.0.natoms() as usize * dims.n_ao * dims.n_ao)
+            && eq!(h_x.len(), s_x.len())
+            && eq!(charges.len(), bases.0.natoms() as usize),
+        "S^x and h^x are every coordinate's AO blocks, a charge an atom"
+    )]
+    #[debug_requires(
+        eq!(out.len(), 9 * bases.0.natoms() as usize * bases.0.natoms() as usize),
+        "out is 3 n_atom × 3 n_atom"
+    )]
+    #[debug_requires(
+        self.lxy
+            .as_ref()
+            .is_none_or(|l| l.n_atom == bases.0.natoms() as usize),
+        "the spans' L_xy host ends are for every atom"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's passes, the walk and the CI, the two parts, the integrals, the fit, the point, the active space, z and out"
+    )]
+    #[track_caller]
+    pub fn lxy(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (walk, sigma, sets): (
+            &mut derivative::Tenants<'_>,
+            &mut Sigma<'_>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        ),
+        (connection, explicit): (&mut exy::Tenants<'_>, &mut hessian_explicit::Tenants<'_>),
+        (s_x, h_x, charges): (&[f64], &[f64], &[PointCharge]),
+        fit: (Part<'_, f64>, Part<'_, f64>),
+        point: &Point<'_>,
+        active: (f64, &ActiveSpaceInto<'_>),
+        z: &[f64],
+        out: &mut [f64],
+    ) -> Status {
+        let Shape { n, m, nc, a, q, .. } = self.shape;
+        let mut lxy = self
+            .lxy
+            .take()
+            .expect("the spans were laid out with Spans::with_lxy");
+        let n_atom = bases.0.natoms() as usize;
+        let (n3, a2, a4, o) = (3 * n_atom, a * a, a.pow(4), nc + a);
+        let (nn, n2) = (n3 * n3, n * n);
+        let (gamma, rest) = lxy.host.split_at_mut(a2);
+        let (gamma2, rest) = rest.split_at_mut(a4);
+        let (fock, rest) = rest.split_at_mut(n3 * m * m);
+        let (pieces_c, rest) = rest.split_at_mut(2 * (3 * nn + 2 * n2));
+        let (explicit_c, _) = rest.split_at_mut(2 * (4 * nn + q * q));
+        let (pieces_c, pieces_o) = pieces_c.split_at_mut(3 * nn + 2 * n2);
+        let (explicit_c, explicit_o) = explicit_c.split_at_mut(4 * nn + q * q);
+        let done = (|| -> Status {
+            self.z_c(
+                manager,
+                (dims, bases),
+                held,
+                (&mut *walk, &mut *sigma, sets),
+                (s_x, h_x),
+                fit.1,
+                point,
+                active,
+                z,
+                Transition {
+                    gamma: &mut *gamma,
+                    gamma2: &mut *gamma2,
+                    fock: &mut *fock,
+                },
+            )?;
+            // E_xy at the transition densities, no core weight.
+            connection.build(
+                manager,
+                (dims, bases.0),
+                held,
+                (point.c, m),
+                (nc, a),
+                (&*gamma, &*gamma2, 0.0),
+                point.h,
+                (s_x, &*fock),
+                connection_into(pieces_c, nn, n2),
+            )?;
+            {
+                let side = q * o * o;
+                let zs = self
+                    .z
+                    .as_mut()
+                    .expect("the spans were laid out with Spans::with_z");
+                explicit.build(
+                    manager,
+                    (dims, bases),
+                    held,
+                    (point.c, m),
+                    (nc, a),
+                    (&*gamma, &*gamma2, 0.0),
+                    fit,
+                    (&mut zs.h_store[..side], &mut zs.h_partner[..side]),
+                    explicit_into(explicit_c, nn, q * q),
+                )?;
+            }
+            // z_o's pieces, its explicit pass the multipliers' own.
+            self.z_o(
+                manager,
+                (dims, bases),
+                held,
+                (&mut *walk, &mut *connection, &mut *explicit),
+                (s_x, h_x),
+                fit,
+                point,
+                z,
+                None,
+                (
+                    connection_into(pieces_o, nn, n2),
+                    explicit_into(explicit_o, nn, q * q),
+                ),
+            )
+        })();
+        if done.is_ok() {
+            for (to, from) in pieces_c
+                .iter_mut()
+                .zip(&*pieces_o)
+                .chain(explicit_c.iter_mut().zip(&*explicit_o))
+            {
+                *to += from;
+            }
+            let (terms, ao) = pieces_c.split_at(3 * nn);
+            let (density, weight) = ao.split_at(n2);
+            let (blocks, w) = explicit_c.split_at(4 * nn);
+            let host = [
+                kinetic_hessian(bases.0, density),
+                potential_en_hessian(bases.0, charges, density),
+                overlap_hessian(bases.0, weight)
+                    .into_iter()
+                    .map(|x| -x)
+                    .collect(),
+                metric_hessian(bases.1, w),
+            ];
+            for (i, to) in out.iter_mut().enumerate() {
+                *to = (0..3).map(|k| terms[k * nn + i]).sum::<f64>()
+                    + (0..4).map(|k| blocks[k * nn + i]).sum::<f64>()
+                    + host.iter().map(|h| h[i]).sum::<f64>();
+            }
+        }
+        self.lxy = Some(lxy);
+        done
+    }
+}
+
+/// `exy`'s five pieces over `buf`: three `nn` blocks, then two of `n2`.
+fn connection_into(buf: &mut [f64], nn: usize, n2: usize) -> Connection<'_> {
+    let (second, rest) = buf.split_at_mut(nn);
+    let (fock, rest) = rest.split_at_mut(nn);
+    let (twice, rest) = rest.split_at_mut(nn);
+    let (density, weight) = rest.split_at_mut(n2);
+    Connection {
+        second,
+        fock,
+        twice,
+        density,
+        weight,
+    }
+}
+
+/// `hessian_explicit`'s five pieces over `buf`: four `nn` blocks, then W's
+/// `q2`.
+fn explicit_into(buf: &mut [f64], nn: usize, q2: usize) -> Pieces<'_> {
+    let (three_center, rest) = buf.split_at_mut(nn);
+    let (cross_coulomb, rest) = rest.split_at_mut(nn);
+    let (cross_exchange, rest) = rest.split_at_mut(nn);
+    let (cross_active, w) = rest.split_at_mut(nn);
+    Pieces {
+        three_center,
+        cross_coulomb,
+        cross_exchange,
+        cross_active,
+        w: &mut w[..q2],
     }
 }

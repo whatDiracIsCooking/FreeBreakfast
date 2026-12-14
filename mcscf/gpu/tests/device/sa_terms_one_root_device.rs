@@ -14,7 +14,10 @@
 //!   per coordinate, the walk a run of one atom at a time), each column
 //!   against each Λ_j;
 //! - **Λᵀ (Z·∂²g/∂λ∂λ) Λ**, [`ThirdDerivative::apply`] over the three
-//!   columns, then Λᵀ Y.
+//!   columns, then Λᵀ Y;
+//! - **Z·∂²g/∂R∂R**, L_AB, `lxy` at the root's point (the active space,
+//!   its RDMs and Fock built here, as the step's are), the host's
+//!   one-electron, overlap and metric terms included.
 //!
 //! Each against the committed mixed difference of Z·g itself
 //! (`tools/emit/casscf_hessian_prototype.py --z-terms`: g the exact
@@ -23,7 +26,9 @@
 //! and I^x z), every element; the generator refuses to write an entry
 //! whose error estimate is past a tenth of that. The fixture's orbitals
 //! are orthonormal over this tree's S to 4e-10, which the generator's
-//! Löwdin C(R₀) absorbs, well under the bar. Its L_AB is #3460's.
+//! Löwdin C(R₀) absorbs, well under the bar. Every input is the fixture's
+//! or drawn on the host from the reference's seed, none from a backend's
+//! eigensolver or generator, so the reference holds on either card.
 //!
 //! Measured on the RTX A6000 (CUDA): Z·∂²g/∂R∂λ Λ within 8.1e-11 of a
 //! largest 1.6e-2, Λᵀ (Z·∂²g/∂λ∂λ) Λ within 6.2e-11 of 0.19; 0.6 s.
@@ -38,29 +43,32 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_ci::sigma::SigmaSpans;
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::derivative;
+use fb_mcscf::derivative::{self, Point};
+use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::sa_terms;
 use fb_mcscf::third_derivative::{self, ThirdDerivative};
+use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 use common::pyscf_rows;
@@ -88,6 +96,7 @@ struct Shared {
     dims: EriDims,
     metric: Vec<f64>,
     h: Vec<f64>,
+    e_nuc: f64,
     molecule: Molecule,
     orbitals: (usize, usize, usize),
     alpha: StringSet,
@@ -263,6 +272,18 @@ struct Probe {
     lxl: Vec<f64>,
     /// Y = T(·, Λ_j, Z), the columns in the operator's layout.
     third: Vec<f64>,
+    /// L_AB, `3 n_atom × 3 n_atom`.
+    lab: Vec<f64>,
+    /// h_eff, the active ERIs, ppaa and papa at the point.
+    integrals: [DeviceBuf<f64>; 4],
+    /// F^I, F^A, F and the packed gradient at the root.
+    matrices: [DeviceBuf<f64>; 4],
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    fock_scratch: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    slab: Vec<f64>,
+    parts: Option<(exy::Spans, hessian_explicit::Spans)>,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     z: DeviceBuf<f64>,
@@ -297,6 +318,9 @@ impl Step<Run> for ProbeS {
         let calls = [
             derivative::least(&s.dims, &s.aux, (m, nc, a)),
             sa_terms::least(&s.dims, &s.aux, m),
+            EriManager::active_space_least(&s.dims, (m, a), RING),
+            exy::least(&s.dims, m),
+            hessian_explicit::rotated_least(&s.dims, &s.aux, (m, nc, a), 1),
         ];
         let most = calls
             .into_iter()
@@ -309,9 +333,15 @@ impl Step<Run> for ProbeS {
         let (m, nc, a) = s.orbitals;
         derivative::fits(&s.dims, &s.aux, (m, nc, a), None)?;
         sa_terms::fits(&s.dims, &s.aux, m, None)?;
+        exy::fits(&s.dims, m, None)?;
+        hessian_explicit::fits(&s.dims, &s.aux, (nc, a), 1, None)?;
+        let (q, count) = (s.dims.n_aux, Pairs::new(m, nc, a)?.count());
         let dim = ci_dim(s);
         let atoms = s.molecule.natoms() as usize;
+        let explicit = hessian_explicit::Spans::new(&s.dims, atoms, (m, nc, a), 1).with_rotation();
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let _: Span<u8> = device.span(explicit.gpu0().0);
+        let _: Span<u8> = pinned.span(explicit.gpu0().1);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let walk = derivative::Spans::new(
             (&mut device, &mut pinned),
@@ -319,7 +349,8 @@ impl Step<Run> for ProbeS {
             &sizing,
             (m, nc, a),
             (1, atoms),
-        );
+        )
+        .with_rotation((&mut device, &mut pinned));
         let op = third_derivative::Spans::new(
             (&mut device, &mut pinned),
             &s.dims,
@@ -327,6 +358,8 @@ impl Step<Run> for ProbeS {
             (m, nc, a),
             1,
         )?;
+        let connection = exy::Spans::new((&mut device, &mut pinned), &s.dims, atoms, (m, nc, a), 1)
+            .with_rotation(&mut device);
         // The walk a run of one atom at a time.
         let terms = sa_terms::Spans::new(
             (&mut device, &mut pinned),
@@ -334,7 +367,8 @@ impl Step<Run> for ProbeS {
             (m, nc, a),
             (dim, &WEIGHTS),
             (1, 1),
-        )?;
+        )?
+        .with_lxy((&mut device, &mut pinned), atoms);
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -342,9 +376,19 @@ impl Step<Run> for ProbeS {
             DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
         let columns = s.lambda.len();
         lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len);
         Ok(Probe {
             lxl: Vec::new(),
             third: Vec::new(),
+            lab: Vec::new(),
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: [m * m, m * m, m * m, count].map(dev),
+            gamma: dev(a * a),
+            gamma2: dev(a.pow(4)),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            slab: vec![f64::NAN; q * a * m],
+            parts: Some((connection, explicit)),
             c: budget.device(0, n * m),
             h: budget.device(0, n * n),
             z: budget.device(0, s.z.len()),
@@ -381,6 +425,8 @@ impl Step<Run> for ProbeS {
         let m1 = part(&eri.m1, 0, 3 * q * q);
         let (sx, hx) = one_electron(s);
         let mut sets = tables.sets;
+        let mut response = tables.response;
+        let mut work = tables.work;
         let mut strings = out.strings_staging.take().expect("the staging is home");
         for (device, set) in [(&mut sets.0, &s.alpha), (&mut sets.1, &s.beta)] {
             strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
@@ -433,6 +479,85 @@ impl Step<Run> for ProbeS {
             .download(staging, &part(&out.y, 0, columns * size))?
             .sync()?;
         out.third = staging[..columns * size].to_vec();
+        // Z·∂²g/∂R∂R at the root's point: its active space, RDMs and Fock.
+        let a = s.orbitals.2;
+        let nc = s.orbitals.1;
+        let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a * a),
+            eri: part_mut(eri_aa, 0, a.pow(4)),
+            ppaa: part_mut(ppaa, 0, m * m * a * a),
+            papa: part_mut(papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+            (nc, a),
+            s.e_nuc,
+            (&mut work, &mut out.slab),
+            &mut into,
+        )?;
+        rdm::rdm12(
+            held.gpu(0),
+            (&sets.0, &sets.1),
+            CiLayout::Full,
+            &WEIGHTS,
+            &part(&out.roots, 0, dim),
+            &mut part_mut(&mut out.gamma, 0, a * a),
+            &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+            &mut out.rdm_scratch,
+        )?;
+        let count = Pairs::new(m, nc, a)?.count();
+        let [inactive, active, generalized, gradient] = &mut out.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let (_, back) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+            (nc, a),
+            (e_core, &into),
+            (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+            (&mut out.fock_scratch, staging),
+            &mut matrices,
+        )?;
+        staging = back;
+        let point = Point {
+            c: part(&out.c, 0, n * m),
+            h: part(&out.h, 0, n * n),
+            fock: &matrices,
+            integrals: (
+                part(&into.ppaa, 0, m * m * a * a),
+                part(&into.papa, 0, m * m * a * a),
+            ),
+            rdms: (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+            roots: part(&out.roots, 0, dim),
+            weights: &WEIGHTS,
+        };
+        let (connection, explicit) = out.parts.take().expect("laid out once");
+        let (mut connection, mut explicit) = (connection.carve(lease), explicit.carve(lease));
+        let mut lab = vec![f64::NAN; n3 * n3];
+        terms.lxy(
+            manager,
+            (&s.dims, (&s.basis, &s.aux)),
+            held,
+            (&mut walk, &mut response, (&sets.0, &sets.1)),
+            (&mut connection, &mut explicit),
+            (&sx, &hx, &point_charges(&s.molecule)),
+            (part(&eri.metric, 0, q * q), m1),
+            &point,
+            (e_core, &into),
+            &s.z,
+            &mut lab,
+        )?;
+        out.lab = lab;
         out.staging = Some(staging);
         Ok(())
     }
@@ -542,6 +667,7 @@ fn run(z_terms: &serde_json::Value) -> Plan<Run> {
             h[r + n * p] = v;
         }
     }
+    let e_nuc = nuclear_repulsion_energy(&molecule);
     let alpha = StringSet::new(a, electrons[0] as usize).unwrap();
     let beta = StringSet::new(a, electrons[1] as usize).unwrap();
     let devices = [0];
@@ -555,6 +681,7 @@ fn run(z_terms: &serde_json::Value) -> Plan<Run> {
             dims,
             metric,
             h,
+            e_nuc,
             molecule,
             orbitals: (m, nc, a),
             alpha,
@@ -617,4 +744,5 @@ fn the_z_terms_at_one_root_are_z_gs_differences() {
         }
     }
     check("Λᵀ (Z·∂²g/∂λ∂λ) Λ", &third, &matrix(&z_terms, "third"));
+    check("Z·∂²g/∂R∂R", &probe.lab, &matrix(&z_terms, "l_ab"));
 }
