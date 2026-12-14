@@ -965,7 +965,39 @@
     "rhs_ci": "casscf_hessian_h2o_631g_sa3_rhs_ci.npy",
     "lambda_orb": "casscf_hessian_h2o_631g_sa3_lambda_orb.npy",
     "lambda_ci": "casscf_hessian_h2o_631g_sa3_lambda_ci.npy",
-    "lxf_h": "casscf_hessian_h2o_631g_sa3_lxf_h.npy"
+    "lxf_h": "casscf_hessian_h2o_631g_sa3_lxf_h.npy",
+    "third_every": "casscf_hessian_h2o_631g_sa3_third_every.npy",
+    "every_z_orb": "casscf_hessian_h2o_631g_sa3_every_z_orb.npy",
+    "every_z_ci": "casscf_hessian_h2o_631g_sa3_every_z_ci.npy",
+    "every_z_theta": "casscf_hessian_h2o_631g_sa3_every_z_theta.npy",
+    "every_u_orb": "casscf_hessian_h2o_631g_sa3_every_u_orb.npy",
+    "every_u_ci": "casscf_hessian_h2o_631g_sa3_every_u_ci.npy",
+    "every_u_theta": "casscf_hessian_h2o_631g_sa3_every_u_theta.npy",
+    "lxl_every_orb": "casscf_hessian_h2o_631g_sa3_lxl_every_orb.npy",
+    "lxl_every_ci": "casscf_hessian_h2o_631g_sa3_lxl_every_ci.npy",
+    "lxl_every_theta": "casscf_hessian_h2o_631g_sa3_lxl_every_theta.npy"
+   },
+   "every": {
+    "seed": 3461,
+    "pairs": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    "third_step": 0.01,
+    "lambda_step": 0.001,
+    "equal_pair_gradient": 8.663794598395202e-16,
+    "third_estimate": 1.8533661827468961e-09,
+    "lxl_estimate": 2.654126918244515e-12
    }
   },
   {
@@ -1492,7 +1524,39 @@
    ],
    "arrays": {
     "c": "casscf_hessian_h2o_631g_sa3_mixed_c.npy",
-    "ci": "casscf_hessian_h2o_631g_sa3_mixed_ci.npy"
+    "ci": "casscf_hessian_h2o_631g_sa3_mixed_ci.npy",
+    "third_every": "casscf_hessian_h2o_631g_sa3_mixed_third_every.npy",
+    "every_z_orb": "casscf_hessian_h2o_631g_sa3_mixed_every_z_orb.npy",
+    "every_z_ci": "casscf_hessian_h2o_631g_sa3_mixed_every_z_ci.npy",
+    "every_z_theta": "casscf_hessian_h2o_631g_sa3_mixed_every_z_theta.npy",
+    "every_u_orb": "casscf_hessian_h2o_631g_sa3_mixed_every_u_orb.npy",
+    "every_u_ci": "casscf_hessian_h2o_631g_sa3_mixed_every_u_ci.npy",
+    "every_u_theta": "casscf_hessian_h2o_631g_sa3_mixed_every_u_theta.npy",
+    "lxl_every_orb": "casscf_hessian_h2o_631g_sa3_mixed_lxl_every_orb.npy",
+    "lxl_every_ci": "casscf_hessian_h2o_631g_sa3_mixed_lxl_every_ci.npy",
+    "lxl_every_theta": "casscf_hessian_h2o_631g_sa3_mixed_lxl_every_theta.npy"
+   },
+   "every": {
+    "seed": 3461,
+    "pairs": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    "third_step": 0.01,
+    "lambda_step": 0.001,
+    "equal_pair_gradient": 7.867723959744392e-26,
+    "third_estimate": 5.860754381803446e-10,
+    "lxl_estimate": 1.384309333829492e-12
    }
   }
  ]
