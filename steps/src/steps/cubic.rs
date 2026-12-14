@@ -1,4 +1,6 @@
-//! The `cubic` step, the last of `[scf]` with `[cubic]` (`docs/cubic.md`,
+//! The `cubic` step, the property's target (`docs/derivatives.md`, "The
+//! property steps", "The cubic"), and its one impl, `Cubic<Scf>`, the last
+//! of `[scf]` with `[cubic]` (`docs/cubic.md`,
 //! "Steps", "What a run writes"): on gpu0 under its lock, the sum of the
 //! four groups E3, E2, E1 and E0 that `one_electron_cubic`, `df_cubic` and
 //! `cubic_response` left on the host, the full Cartesian tensor
@@ -22,6 +24,8 @@
 //! the tensor and its two checks in place of the sum, and transforms it
 //! again; a load beside `[cubic] terms` is refused at setup.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
@@ -32,6 +36,7 @@ use serde::Deserialize;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::cubic_response::CubicResponseStep;
+use crate::steps::densities::{Method, Scf};
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
@@ -39,9 +44,21 @@ use crate::steps::{Entry, GPU0, StepKind, read_record};
 
 mod record;
 
-/// The step.
+/// The `cubic` step of method `M` (`[cubic]`), one impl, `Cubic<Scf>`:
+/// generic so that `[cubic]` under another method is refused as every
+/// property it does not implement is (`docs/derivatives.md`, "The
+/// refusal"). Its four steps' `Reads` are the SCF's. No other method's
+/// cubic is a step:
+///
+/// ```compile_fail,E0277
+/// use fb_steps::{Config, Cubic, Mp2};
+///
+/// fn terms(config: &Config) -> bool {
+///     config.options::<Cubic<Mp2>>().terms
+/// }
+/// ```
 #[derive(Clone, Copy)]
-pub struct CubicStep;
+pub struct Cubic<M>(pub PhantomData<M>);
 
 /// The four groups by name, in the order [`CubicOutput`] holds them under
 /// `[cubic] terms`: `cubic.json`'s `terms` keys and the `cubic_<group>.npy`
@@ -113,11 +130,11 @@ struct Record {
     sum_rule: f64,
 }
 
-impl Step<MainBus> for CubicStep {
+impl Step<MainBus> for Cubic<Scf> {
     const NAME: &'static str = "cubic";
     type Output = CubicOutput;
     type Reads = (
-        Hessian<crate::Scf>,
+        Hessian<Scf>,
         OneElectronCubicStep,
         DfCubicStep,
         CubicResponseStep,
@@ -232,7 +249,7 @@ impl Step<MainBus> for CubicStep {
 
 /// The four groups' sum into `out` by [`sum_groups`], each group under
 /// `[cubic] terms`, its asymmetry, its symmetrized form and its sum rule.
-fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, CubicStep>) {
+fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Scf>>) {
     let one = view.read(OneElectronCubicStep);
     let response = view.read(CubicResponseStep);
     let fit = view.read(DfCubicStep);
@@ -253,7 +270,7 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, CubicStep>) {
 /// [`normal_modes`]'.
 fn modes(
     out: &mut CubicOutput,
-    view: &View<'_, MainBus, CubicStep>,
+    view: &View<'_, MainBus, Cubic<Scf>>,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
 ) -> Status {
@@ -263,11 +280,7 @@ fn modes(
         held.gpu(GPU0),
         scratch,
         (&molecule.masses(), &molecule.positions()),
-        (
-            view.read(Hessian::<crate::Scf>(std::marker::PhantomData))
-                .total(),
-            &out.total,
-        ),
+        (view.read(Hessian::<Scf>(PhantomData)).total(), &out.total),
         shared.dims.n_atom,
         (&mut out.frequencies, &mut out.modes, &mut out.phi),
     )?;
@@ -275,9 +288,10 @@ fn modes(
 }
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
-impl Entry for CubicStep {
+impl Entry for Cubic<Scf> {
     type Options = super::cubes::CubicTable;
     const KIND: StepKind = StepKind::Property;
+    const METHOD: Option<&'static str> = Some(Scf::ENERGY);
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
         let x = 3 * dims.n_atom;

@@ -459,8 +459,12 @@ The verdicts:
 ### Config
 
 `[scf]` with `[cubic]` is the chain to the SCF, the gradient, the
-Hessian, then the cubic. A multiplicity above 1 is refused in setup, as
-the Hessian refuses it, and so is a basis past the cubic kernels' reach,
+Hessian, then the cubic, whose target is `Cubic<Scf>`, the one impl of
+`Cubic<M>` ([`derivatives.md`](derivatives.md), "The property steps"): a
+method without one, `[cubic]` beside `[mp2]`, is refused naming `scf`. A
+multiplicity above 1 is refused in setup, as the Hessian refuses it, in
+the same one shape ([`derivatives.md`](derivatives.md), "The refusal"),
+and so is a basis past the cubic kernels' reach,
 `Unsupported` through `EriManager::derivatives_reach`'s cubic arm; so is
 `[df_hessian] cross_pair_threshold`, whose localized pairs the first-order
 stores do not take. An optional `[cubic]` table:
@@ -653,6 +657,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | The four steps onto `compute`, `load` and `write`, their files one list | `steps/src/steps/cubes.rs`, `steps/src/steps/cubic.rs`, `steps/src/steps/cubic/record.rs` | #2917 |
 | The bodies of `one_electron_cubic` and `cubic_response` to `fb-scf` | `scf/gpu/src/cubic.rs` | #3926 |
 | The bodies of `df_cubic` and `cubic` to `fb-scf` | `scf/gpu/src/cubic/fit.rs`, `scf/gpu/src/cubic/tensor.rs` | #3929 |
+| `Cubic<M>`, `Cubic<Scf>` its one impl, its refusals in the one shape | `steps/src/steps/cubic.rs`, `steps/src/steps/cubes.rs` | #3964 |
 
 ### What a run measured
 

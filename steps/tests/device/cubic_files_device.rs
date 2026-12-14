@@ -47,7 +47,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
 use fb_steps::{
-    Config, CubicResponseStep, CubicStep, DfCubicStep, Hessian, MainBus, OneElectronCubicStep, Run,
+    Config, Cubic, CubicResponseStep, DfCubicStep, Hessian, MainBus, OneElectronCubicStep, Run,
     Scf, run,
 };
 use serde_json::Value;
@@ -106,7 +106,7 @@ fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run)
         );
         assert!(bitwise(&got, &want), "the loaded {file}");
     }
-    let total = |run: &Run| run.plan.output(CubicStep).total().to_vec();
+    let total = |run: &Run| run.plan.output(Cubic::<Scf>(PhantomData)).total().to_vec();
     let largest = max_abs(&total(&ran));
     let off = max_abs_difference(&total(&loaded), &total(&ran));
     println!(
@@ -200,7 +200,7 @@ fn waters_cubic_round_trips_through_its_files() {
     let _card = common::hold_the_card();
     // cubic.json's normal modes are the loading run's transform: its read
     // keys are compared below, not its bytes.
-    let (ran, loaded) = common::round_trip_reporting::<CubicStep>(
+    let (ran, loaded) = common::round_trip_reporting::<Cubic<Scf>>(
         &format!("{WATER}[cubic]\n"),
         Backing::Real,
         "cubic_files_device_cubic",
@@ -215,7 +215,10 @@ fn waters_cubic_round_trips_through_its_files() {
             "cubic.json's {key}"
         );
     }
-    let (a, b) = (ran.plan.output(CubicStep), loaded.plan.output(CubicStep));
+    let (a, b) = (
+        ran.plan.output(Cubic::<Scf>(PhantomData)),
+        loaded.plan.output(Cubic::<Scf>(PhantomData)),
+    );
     assert!(
         bitwise(&cube_file(&ran, "cubic.npy"), a.total()),
         "cubic.npy holds the total's bytes"

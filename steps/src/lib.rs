@@ -142,7 +142,7 @@
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the CPHF's U, B, `B̃` and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U and the CPHF's vectors; their pinned staging |
 //! | [`ResponseHessianStep`] | gpu0 | gpu0 | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, on the host | on gpu0, [`fb_scf::hessian_response::ProductSpans`]': E, a batch of atoms' U and `B̃`, the packed occupied blocks and the three products; pinned, their staging and H_resp's host end |
 //! | [`Hessian`] | gpu0 | gpu0 | the Hessian of the SCF or MP2, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its terms, the SCF's five or MP2's three parts; its asymmetry and sum rule, the CPHF's record, the method's hook's fields (MP2's Z-vector's record and D_rel, `n_ao²`), the moments' or the dipole's derivatives, the polarizability, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
-//! | [`CubicStep`] | gpu0 | gpu0 | the cubic force constants, `(3 n_atom)³`, symmetrized, and under `[cubic] terms` its four groups; its asymmetry and sum rule, the Hessian's frequencies and modes, and the constants in the normal modes, on the host | on gpu0, the harmonic analysis's, then the transform's: the tensor, L, two half-transformed stacks and Φ, `4 (3 n_atom)³ + (3 n_atom)²`; their pinned ends and V's |
+//! | [`Cubic`] | gpu0 | gpu0 | the SCF's cubic force constants, `(3 n_atom)³`, symmetrized, and under `[cubic] terms` its four groups; its asymmetry and sum rule, the Hessian's frequencies and modes, and the constants in the normal modes, on the host | on gpu0, the harmonic analysis's, then the transform's: the tensor, L, two half-transformed stacks and Φ, `4 (3 n_atom)³ + (3 n_atom)²`; their pinned ends and V's |
 //! | [`Mp2PairsStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | B_ia, B in the (active occupied, virtual) block, `n_aux × n_vir × n_occ`, on the host heap | none of its own: the transform's batches are tenants of the ERI buffer, made at [`EriManager::transform_least`] |
 //! | [`Mp2Step`] | gpu0, one ring stream | gpu0 | the DF-MP2 pair energies, `n_occ × n_occ × 2`, E_os, E_ss and the total energy, on the host | on gpu0, within `[mp2] mem_per_gpu`: B_ia whole or two blocks of it, one block pair's `(ia\|jb)`, the active orbital energies and the pair energies; pinned, one block of B_ia and the energies' host ends |
 //! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab; the pair energies and their sums, which [`Mp2Step`] takes | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]), the active orbital energies and the pair energies; pinned, its staging and landing and the energies' and the pair energies' host ends |
@@ -248,7 +248,7 @@ pub use steps::ccsd::options::{CcsdLambdaTable, CcsdResponseTable, CcsdTable};
 pub use steps::ccsd::{CcsdOutput, CcsdStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;
-pub use steps::cubic::{CubicOutput, CubicStep};
+pub use steps::cubic::{Cubic, CubicOutput};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::densities::{Casscf, Ccsd, Densities, DensitiesOutput, Method, Mp2, Nevpt2, Scf};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
@@ -387,10 +387,10 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
 /// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
-/// [`Hessian<Scf>`](Hessian) or `Hessian<Mp2>` for `[hessian]`; and
-/// until the rest are generic, by hand, `[hessian]` to `casscf_hessian`
-/// under the CASSCF, and `[cubic]` to `cubic` under the SCF. Every other
-/// table only tunes.
+/// [`Hessian<Scf>`](Hessian) or `Hessian<Mp2>` for `[hessian]`,
+/// [`Cubic<Scf>`](Cubic) for `[cubic]`; and until the CASSCF's Hessian is
+/// generic, by hand, `[hessian]` to `casscf_hessian` under the CASSCF.
+/// Every other table only tunes.
 ///
 /// # Errors
 /// `InvalidConfig` at the table's line: a property the run's method does
@@ -457,7 +457,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
         (<Gradient<Scf> as Entry>::TABLE, "gradient"),
         (<Hessian<Scf> as Entry>::TABLE, "Hessian"),
-        (CubicStep::TABLE, "third derivative"),
+        (<Cubic<Scf> as Entry>::TABLE, "third derivative"),
         (<Nac<Casscf> as Entry>::TABLE, "nonadiabatic coupling"),
     ];
     for (table, noun) in properties {
@@ -484,11 +484,10 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
 /// The target of the flat property table `table` under the method `method`
 /// where the property is not yet one generic step a method
 /// (`docs/derivatives.md`, "Where each piece is built"): the CASSCF's
-/// Hessian and the SCF's cubic; `None` for any other.
+/// Hessian; `None` for any other.
 fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
     use registry::of;
     match method {
-        ScfStep::NAME if table == CubicStep::TABLE => Some(of::<CubicStep>()),
         CasscfStep::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<CasscfHessianStep>())
         }

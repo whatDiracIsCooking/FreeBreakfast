@@ -6,9 +6,10 @@ use fb_core::error_handling::Status;
 use fb_scf::cubic::reduced_constant;
 use serde_json::{Value, json};
 
-use super::{CubicOutput, CubicStep, GROUPS, RECORD, Record};
+use super::{Cubic, CubicOutput, GROUPS, RECORD, Record};
 use crate::bus::Shared;
 use crate::files;
+use crate::steps::densities::Scf;
 
 /// `a`, `rows × cols` row by row, as nested rows.
 fn rows(a: &[f64], cols: usize) -> Value {
@@ -99,7 +100,7 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
 /// `InvalidConfig`, naming `[cubic]` and the file, for a record that is
 /// not the record.
 pub(super) fn set(out: &mut CubicOutput, _: &Shared, record: Value) -> Status {
-    let record: Record = files::read_back::<CubicStep, _>(RECORD, record)?;
+    let record: Record = files::read_back::<Cubic<Scf>, _>(RECORD, record)?;
     (out.asymmetry, out.sum_rule) = (record.asymmetry, record.sum_rule);
     Ok(())
 }

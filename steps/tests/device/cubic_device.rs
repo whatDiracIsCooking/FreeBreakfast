@@ -113,7 +113,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep, GradientTable, Hessian,
+    Config, Cubic, CubicResponseStep, CubicTable, DfCubicStep, EriStep, GradientTable, Hessian,
     HessianResponseStep, HessianTable, Scf, ScfStep, run,
 };
 use serde_json::Value;
@@ -293,7 +293,7 @@ fn check(name: &str) {
     let (n_ao, n_aux) = (shared.basis.nao_sphe() as f64, aux.nao_sphe() as f64);
     let kappa = kappa_m(&metric(aux), aux.nao_sphe() as usize);
     let fit = f64::EPSILON * kappa * scale;
-    let e = run.plan.output(CubicStep).total().to_vec();
+    let e = run.plan.output(Cubic::<Scf>(PhantomData)).total().to_vec();
     let harmonics = kappa_l(highest(&shared.basis)).powi(2) * kappa_l(highest(aux));
     // The device groups' largest elements, each group's adds its own walk.
     let (df, response) = (
@@ -404,7 +404,7 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable::default();
     config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);
-    *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();
+    *config.options_mut::<fb_steps::Cubic<fb_steps::Scf>>() = CubicTable::default();
     if let Some(t) = t {
         config.options_mut::<EriStep>().schwarz_threshold = t;
     }
@@ -415,7 +415,7 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     let run = run(config, Backing::Real).expect("the dimer's cubic runs");
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
-    let e = run.plan.output(CubicStep).total().to_vec();
+    let e = run.plan.output(Cubic::<Scf>(PhantomData)).total().to_vec();
     assert!(e.iter().all(|x| x.is_finite()));
     let tau = max_abs(run.plan.output(HessianResponseStep).residuals());
     (e, tau, scf.residual())

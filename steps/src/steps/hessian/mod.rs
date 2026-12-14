@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
-use crate::steps::cubic::CubicStep;
+use crate::steps::cubic::Cubic;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
@@ -270,7 +270,7 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
             };
             let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, side).0;
             // The several GPUs' copies are the same at any count past one.
-            let cubic = (shared.config.written::<CubicStep>()
+            let cubic = (shared.config.written::<Cubic<Scf>>()
                 && EriManager::cubic_reach(&dims.eri).is_ok())
             .then(|| [1, 2].map(|gpus| DfCubicStep::mem_per_gpu(dims, aux, gpus, 1)))
             .map_or(0, |[one, more]| one.max(more));
