@@ -2,7 +2,7 @@
 //! Hessian"): [`EriManager::mp2_hessian`], every fixed-orbital second
 //! derivative at the relaxed densities and the total Γ, the host terms by
 //! [`whole_terms`] and the explicit pass with its cross terms over
-//! `mp2_df_gradient`'s store, sides and Coulomb vectors. `fb-steps`'
+//! MP2's `df_gradient`'s store, sides and Coulomb vectors. `fb-steps`'
 //! `mp2_df_hessian` step is its wrapper: the step's carve, budget, files,
 //! its eight terms' table and its sum are the step's.
 
@@ -28,7 +28,7 @@ impl EriManager {
     /// and occupied C_occ (`c`, `n_ao²`, the host `d` and `d_ao`, `n_ao²`,
     /// `c_occ`, `n_ao × n_occ`, the device ones on gpu0), the response's P
     /// in the MO and AO bases and its W (`p_mo`, `p_ao`, `w`, `n_ao²` each,
-    /// host), and `mp2_df_gradient`'s store S, its two fitted sides
+    /// host), and MP2's `df_gradient`'s store S, its two fitted sides
     /// `[L⁻ᵀ T, L⁻ᵀ T D̄]`, its Coulomb vectors `[d, d_rel − d]`, `n_aux`
     /// each, and the metric's weights `weights` (W_PQ and the exchange's),
     /// all host:

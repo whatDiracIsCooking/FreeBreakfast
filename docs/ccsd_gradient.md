@@ -322,7 +322,7 @@ steps they are folded into and the density contract, is
 After the SCF, `mo_store` and `ccsd` ([`ccsd.md`](ccsd.md), "Steps"):
 
 ```text
-scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─┬ ccsd_df_gradient ────────────────┬ ccsd_gradient
+scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─┬ df_gradient ─────────────────────┬ ccsd_gradient
                                                                     └ densities ─ one_electron_gradient ┘
 ```
 
@@ -331,12 +331,12 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
 | `ccsd_lambda` | `fb-cc`'s Λ phase on every GPU within `[ccsd] mem_per_gpu`, dealt as the amplitudes are: Λ2's ladder by pairs `C ≥ D` over B̃_vv's exchanged copy, the rest by occupied block, g1 from the density phase's oo, vo and vv blocks; Jacobi with `fb-recipes`' DIIS ring: the iteration is `fb_cc::ccsd::lambda::iterate` (#3677), over its `layout_of` layout, which the step declares in `mem_budget` and carves, the step's guards and rings, the converged t, the core Hamiltonian and the SCF's orbitals | λ1, λ2; the iterations and the last update | #3174, #3177 |
 | `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported | #3175, #3178; the body is `fb_cc::ccsd::density::densities` and its host `finish` (#3678), over that module's `layout_of`, which the step declares in `mem_budget` and carves, its guards and rings, the MO store, the core Hamiltonian, the orbitals, t and λ; the step adds the energy identity |
 | `ccsd_response` | `G(D^x)` by one `build_jk`; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over Dz; Γ3z, D_rel, Γ3_rel and W | z, D_rel, Γ3_rel, W; the true residual, the sweeps | #3179; a sequence of crate calls cut at their seams (#3679): ℓ's assembly around the frozen-active pass is `fb_cc::ccsd::relaxation::frozen_left` and `frozen_rhs`, the pass and the solve `fb_scf::Cphf`'s, D_rel,AO and W `fb_mp2::relaxed_densities` over `fb_cc::ccsd::relaxation`'s `without_z` and `occupied_scaled` |
-| `ccsd_df_gradient` | The partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180 |
+| `df_gradient` | `DfGradient<Ccsd>` ([`derivatives.md`](derivatives.md), "Two slots"): the partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180, #3931 |
 | `densities` | `Densities<Ccsd>`, a gpu0 step with no lock: `ccsd_response`'s `D_rel,AO` and `W_AO`, on the host and uploaded to gpu0 | D_rel,AO, W_AO | #3930 |
 | `one_electron_gradient` | `OneElectronGradient<Ccsd>`, the property's one host step: the one-electron terms at `densities`' D and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms | #3930 |
 | `ccsd_gradient` | A host step: `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient` | The gradient, its terms | #3180, #3930 |
 
-`df_gradient` does not run in this chain. The
+The DF-RHF gradient's `gradient` does not run in this chain. The
 references, generated and committed, are #3172's; the timings #3181's.
 
 ## Config
@@ -378,7 +378,7 @@ In doubles. `w` is an occupied block's width and `v_b` a virtual block's.
 | `ccsd_lambda` | λ1 `o v`, λ2 `o² v²`; B̃_vv's exchanged copy, `n_aux v²`, a slab of the dress phase's layout | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, u and λ2 resident, `o² v²` each, beside the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases"); X̄, Ȳ, Ō `o² v²`, W̄ `o⁴`, Z̄ and V̄ `n_aux o v`; the ladder's tile and M's block, `v_b² v²` each; on gpu0 the DIIS ring, `2 × [ccsd] diis_space` vectors of `o v + o² v²` |
 | `ccsd_density` | D, F^g and h `n_mo²`; Γ3 in aux rows, `Γ3_Q,pq` at `q + n_mo (p + n_mo Q)`, `n_aux n_mo²`, each batch's rows formed, undressed and written by one task, so Γ̃3 is never whole; the ladder's part of Γ̃3_vv, `n_aux v²`; the dress phase's slabs at the converged t1, B̃_vv among them; ℓ's three-index part `n_vir n_occ` and x `n_frz n_act`; all charged and refused past the host cap, naming Γ3 | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, t1, λ2 and λ1 resident beside the dress and the density phases' one scratch, which holds a batch of Γ̃3's rows and the intermediates of `ccsd_lambda`'s; on gpu0 `H C` and h |
 | `ccsd_response` | z `n_vir n_occ`; D_rel, D_rel,AO, W_AO `n_mo²`; Γ3_rel beside Γ3, `n_aux n_mo²`, charged and refused past the host cap: a step's `Output` is read, never rewritten, by the next | The CPHF's system at one column, as `mp2_response`'s; the `build_jk` over Dz |
-| `ccsd_df_gradient` | S⁰, then the fitted store, and the partner, `n_aux n_mo²` each beside Γ3 and Γ3_rel, all four charged and refused past the host cap; W_PQ `n_aux²` | `gradient_stores`' batches in the ERI buffer at k = `n_mo` |
+| `df_gradient` | S⁰, then the fitted store, and the partner, `n_aux n_mo²` each beside Γ3 and Γ3_rel, all four charged and refused past the host cap; W_PQ `n_aux²` | `gradient_stores`' batches in the ERI buffer at k = `n_mo` |
 | `densities` | D_rel,AO and W_AO, `n_ao²` each, copied, and their pinned staging | On gpu0 D_rel,AO and W_AO, `n_ao²` each |
 | `one_electron_gradient` | The four terms, `3 n_atom` each | Nothing |
 | `ccsd_gradient` | The terms, `3 n_atom` each | Nothing |
@@ -396,7 +396,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks | 1e-9 | Λ's convergence, 1e-9 | #3171, #3175 |
 | The sum over atoms, per axis | 1e-8 | translational invariance by the arithmetic alone, the energy's noise over h | #3171, #3180 |
 | The six terms of `[gradient] terms` against the total | 1e-13 | the adds' rounding | #3180 |
-| The SCF's gradient by the same path: D_HF, its Γ3 and W through `ccsd_response`, `ccsd_df_gradient` and `ccsd_gradient` against the run's own DF-RHF `gradient` step | 1e-8 hartree/bohr | the two passes' rounding and the DF-RHF gradient's own pairs against the store at `n_mo × n_mo`; it holds every factor and sign of the derivative part | #3180 |
+| The SCF's gradient by the same path: D_HF, its Γ3 and W through `ccsd_response`, CCSD's `df_gradient` and `ccsd_gradient` against the run's own DF-RHF `gradient` step | 1e-8 hartree/bohr | the two passes' rounding and the DF-RHF gradient's own pairs against the store at `n_mo × n_mo`; it holds every factor and sign of the derivative part | #3180 |
 | The true residual of z | 1e-9 | ten times the tolerance | #3179 |
 | z, D_rel and W against the dense equations at the run directory's water (`ccsd_response.json`), in the AO basis | 1e-8 in the largest element | the unrelaxed density's bar: ℓ is linear in F^g, and M is the SCF's orbital Hessian; the solve's 1e-10 under it | #3179 |
 | The SCF's densities through the response: z, and W against the SCF's energy-weighted density | 0 exactly; 1e-10 | ℓ = 0 stops the solve before its first sweep; W the assembly's rounding | #3179 |
@@ -466,7 +466,7 @@ hexagons with C–C 1.40 Å, C–H 1.09 Å, planar. Times are each step's
 | `ccsd_lambda`: iterations; time | 15; 1.749 s | 20; **13.531 s** |
 | `ccsd_density` | 0.127 s | 0.541 s |
 | `ccsd_response`: sweeps; time | 10; 0.074 s | 14; 0.444 s |
-| `ccsd_df_gradient` | 0.205 s | 0.433 s |
+| `df_gradient` under `[ccsd]` | 0.205 s | 0.433 s |
 | `ccsd_gradient` | 0.073 s | 0.124 s |
 | The steps' sum; execute mode after the SCF; unattributed | 3.592 s; 3.593 s; 0.02 % | 23.875 s; 23.876 s; 0.004 % |
 | Execute mode, the SCF included | 3.888 s | 24.291 s |

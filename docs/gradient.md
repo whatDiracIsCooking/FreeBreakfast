@@ -811,7 +811,8 @@ Four steps of `fb-steps`, after the SCF:
   repulsion's derivative, each `n_atom × 3`, on the host pool, from
   `hessian_shell`'s first derivatives where the plan holds them (below). It takes no
   lock, so the executor runs it beside the device work.
-- **`df_gradient`**: the manager's gradient pass at the
+- **`df_gradient`**, `DfGradient<Scf>`, the property's impl over the
+  SCF ([`derivatives.md`](derivatives.md), "Two slots"): the manager's gradient pass at the
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
   manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
   on every GPU, and the fitted pairs' store, W and the three-center

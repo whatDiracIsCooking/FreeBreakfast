@@ -1,7 +1,7 @@
 //! The closed-shell DF-MP2 gradient's steps after `mp2_pairs`
 //! (`docs/mp2_gradient.md`, "Steps"), one to a file: `mp2_density`
 //! (`density.rs`), `mp2_lagrangian` (`lagrangian.rs`), `mp2_response`
-//! (`response.rs`), `mp2_df_gradient` (`df.rs`) and `mp2_gradient`
+//! (`response.rs`), MP2's `df_gradient` (`df.rs`) and `mp2_gradient`
 //! (`sum.rs`).
 //!
 //! `[mp2]` with `[gradient]` plans the five after `mp2_pairs`, and
@@ -32,7 +32,6 @@ mod response;
 mod sum;
 
 pub use density::{Mp2DensityOutput, Mp2DensityStep};
-pub use df::{Mp2DfGradientOutput, Mp2DfGradientStep};
 pub use lagrangian::{Mp2LagrangianOutput, Mp2LagrangianStep};
 pub use response::{Mp2ResponseOutput, Mp2ResponseStep};
 pub use sum::{Mp2GradientOutput, Mp2GradientStep};

@@ -6,14 +6,14 @@
 //! - The plan is `scf`'s chain, `mo_store`, `ccsd` and the gradient's
 //!   five steps, with CCSD's `densities` and `one_electron_gradient` and no
 //!   `df_gradient`;
-//!   `ccsd_df_gradient` declares the manager's tenants on every GPU and
+//!   CCSD's `df_gradient` declares the manager's tenants on every GPU and
 //!   the store and its partner, `n_aux n_mo²` each, on the heap. The
 //!   example's budget and report lines are
 //!   `steps/tests/data/dry/ccsd_gradient.budget.txt`'s and `ccsd_gradient.report.txt`'s
 //!   (`examples/ccsd_gradient.toml`).
 //! - `[gradient] load` or `write` beside `[ccsd]`, `InvalidConfig` at the
 //!   table's line naming `[ccsd_gradient]`, whose files they are.
-//! - `[ccsd_df_gradient]`'s write beside `[gradient] terms`,
+//! - `[df_gradient]`'s write beside `[gradient] terms`,
 //!   `InvalidConfig` naming the step's table: its files hold the fused
 //!   terms alone.
 
@@ -53,7 +53,7 @@ fn refused(result: Result<Run>, kind: ErrorKind, holds: &[&str]) {
 }
 
 /// Water's chain plans the whole gradient and budgets dry: its steps by
-/// name, no DF-RHF gradient step among them; `ccsd_df_gradient`'s
+/// name, not the DF-RHF gradient's sum among them; CCSD's `df_gradient`'s
 /// scratch on gpu0 and the store and its partner on the heap.
 #[test]
 fn waters_gradient_plans_the_whole_chain() {
@@ -68,17 +68,15 @@ fn waters_gradient_plans_the_whole_chain() {
         "ccsd_response",
         "densities",
         "one_electron_gradient",
-        "ccsd_df_gradient",
+        "df_gradient",
         "ccsd_gradient",
     ] {
         assert!(names.contains(&step), "{step}: {names:?}");
     }
-    for step in ["df_gradient", "gradient"] {
-        assert!(!names.contains(&step), "{step}: {names:?}");
-    }
+    assert!(!names.contains(&"gradient"), "{names:?}");
     let ledger = run.plan.bus().ledger();
     let regions: Vec<_> = (ledger.regions().into_iter())
-        .filter(|r| r.step == "ccsd_df_gradient")
+        .filter(|r| r.step == "df_gradient")
         .map(|r| (r.gpu, r.kind == Kind::Pinned))
         .collect();
     assert_eq!(regions, [(0, false), (0, true)], "gpu0's device and pinned");
@@ -104,11 +102,11 @@ fn the_gradients_files_are_ccsd_gradients() {
 /// split no file holds.
 #[test]
 fn a_write_beside_the_terms_is_refused() {
-    let text = text("", "[ccsd_df_gradient]\nwrite = true\n")
+    let text = text("", "[df_gradient]\nwrite = true\n")
         .replace("[gradient]\n", "[gradient]\nterms = true\n");
     refused(
         dry(&text),
         ErrorKind::InvalidConfig,
-        &["[ccsd_df_gradient] load or write beside [gradient] terms"],
+        &["[df_gradient] load or write beside [gradient] terms"],
     );
 }

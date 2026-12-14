@@ -37,7 +37,7 @@ tolerance = 1e-10      # default 1e-10: the Z-vector's stopping rule, an absolut
 load = false
 write = false
 
-[mp2_df_gradient]      # load: read the three-center term, W_PQ and the fitted store; write: them, off by default
+[df_gradient]          # MP2's; load: read the three-center term, W_PQ and the fitted store; write: them, off by default
 load = false
 write = false
 

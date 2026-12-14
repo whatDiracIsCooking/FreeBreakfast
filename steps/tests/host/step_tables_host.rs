@@ -22,18 +22,17 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
-    Config, CoreHamiltonianStep, Densities, DfGradientStep, DfHessianStep, DfHessianTable, EriStep,
+    Config, CoreHamiltonianStep, Densities, DfGradient, DfHessianStep, DfHessianTable, EriStep,
     GradientStep, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
     HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
-    MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep,
-    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep,
-    Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles,
-    OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep,
-    ResponseHessianStep, Scf, ScfStep, plan,
+    MoStoreStep, Mp2DensityStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
+    Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
+    Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles, OneElectronGradient, OneElectronHessianStep,
+    OrthogonalizerStep, OverlapStep, ResponseHessianStep, Scf, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 31] = [
+const STEPS: [&str; 30] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -44,7 +43,7 @@ const STEPS: [&str; 31] = [
     <LocalizationStep as Step<MainBus>>::NAME,
     <Densities<Scf> as Step<MainBus>>::NAME,
     <OneElectronGradient<Scf> as Step<MainBus>>::NAME,
-    <DfGradientStep as Step<MainBus>>::NAME,
+    <DfGradient<Scf> as Step<MainBus>>::NAME,
     <GradientStep as Step<MainBus>>::NAME,
     <OneElectronHessianStep as Step<MainBus>>::NAME,
     <DfHessianStep as Step<MainBus>>::NAME,
@@ -56,7 +55,6 @@ const STEPS: [&str; 31] = [
     <Mp2DensityStep as Step<MainBus>>::NAME,
     <Mp2LagrangianStep as Step<MainBus>>::NAME,
     <Mp2ResponseStep as Step<MainBus>>::NAME,
-    <Mp2DfGradientStep as Step<MainBus>>::NAME,
     <Mp2GradientStep as Step<MainBus>>::NAME,
     <HessianShellStep as Step<MainBus>>::NAME,
     <MoStoreStep as Step<MainBus>>::NAME,
@@ -71,7 +69,7 @@ const STEPS: [&str; 31] = [
 /// its step is planned and planning nothing; `hessian_response`'s,
 /// `[scf.response]`, `hessian_shell`'s and `mp2_response`'s tune their
 /// steps too, the rest hold `load` and `write` alone.
-const STEP_TABLES: [&str; 22] = [
+const STEP_TABLES: [&str; 21] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -86,7 +84,6 @@ const STEP_TABLES: [&str; 22] = [
     "mp2_density",
     "mp2_lagrangian",
     "mp2_response",
-    "mp2_df_gradient",
     "mp2_gradient",
     "hessian_shell",
     "mo_store",
@@ -469,6 +466,29 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
     }
 }
 
+/// A method's table of a property step folded into the property's one
+/// table is refused by name at its line, giving the new table
+/// (`docs/derivatives.md`, "One registry row an instantiation"):
+/// `[mp2_df_gradient]` and `[ccsd_df_gradient]` are `[df_gradient]`, which
+/// parses under each method.
+#[test]
+fn each_folded_table_is_refused_naming_the_propertys_table() {
+    for method in ["[mp2]\n", "[ccsd]\n"] {
+        let base = format!("{MOLECULE}{ERI}{method}[gradient]\n");
+        let config = parse(&format!("{base}[df_gradient]\nwrite = true\n"));
+        assert!(config.writes("df_gradient"), "{method}");
+        for old in ["mp2_df_gradient", "ccsd_df_gradient"] {
+            let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
+            let line = base.matches('\n').count() + 1;
+            assert_eq!(error.kind, ErrorKind::InvalidConfig);
+            assert_eq!(
+                error.message,
+                format!("config:{line}: [{old}] is now [df_gradient]")
+            );
+        }
+    }
+}
+
 /// Every example's budget table over a dry plan, line for line as before
 /// the keys moved (`steps/tests/data/dry/<example>.budget.txt`, one file
 /// an example, written from main at c5f04cd1 with each example in its
@@ -632,7 +652,7 @@ fn a_run_is_its_tables() {
                    hessian_response response_hessian one_electron_hessian df_hessian \
                    hessian";
     let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response densities \
-                        one_electron_gradient mp2_df_gradient mp2_gradient";
+                        one_electron_gradient df_gradient mp2_gradient";
     let recorded = [
         ("casci", format!("{scf} casci")),
         ("casscf", format!("{scf} casscf")),
@@ -684,7 +704,7 @@ fn a_run_is_its_tables() {
             "ccsd_gradient",
             format!(
                 "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response densities \
-                 one_electron_gradient ccsd_df_gradient ccsd_gradient"
+                 one_electron_gradient df_gradient ccsd_gradient"
             ),
         ),
         ("conventional_rhf", scf.to_owned()),

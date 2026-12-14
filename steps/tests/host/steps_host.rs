@@ -2046,7 +2046,7 @@ fn the_stability_checks_refusals_when_planned() {
 /// the step's table and why, each over files of the right shapes: an
 /// `scf.json` of more follows than a run makes; `[cubic] load` beside
 /// `[cubic] terms` and `[mp2_hessian] load` beside `[hessian] terms`,
-/// whose groups and parts no file holds; and `[mp2_df_gradient] load`
+/// whose groups and parts no file holds; and `[df_gradient] load`
 /// under `"mp2_hessian"` without `[mp2_df_hessian] load`, whose sides for
 /// the Hessian no file holds.
 #[test]
@@ -2127,13 +2127,13 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
         "h2o_mp2_df_gradient_load.toml",
         "[mp2]\n[hessian]\n",
         Some(&input),
-        "[mp2_df_gradient]\nload = true\n",
+        "[df_gradient]\nload = true\n",
     );
     refused_naming(
         "the MP2 gradient's sides",
         config,
         ErrorKind::InvalidConfig,
-        &["[mp2_df_gradient] load = true beside [mp2_df_hessian]"],
+        &["[df_gradient] load = true beside [mp2_df_hessian]"],
     );
 }
 

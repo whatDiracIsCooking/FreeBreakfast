@@ -1,5 +1,5 @@
-//! The `ccsd_df_gradient` step (`docs/ccsd_gradient.md`, "The store",
-//! "Steps"): the DF-CCSD gradient's two-electron terms, the store
+//! `DfGradient<Ccsd>`, CCSD's `df_gradient` (`docs/ccsd_gradient.md`,
+//! "The store", "Steps"; `docs/derivatives.md`, "The property steps"): the DF-CCSD gradient's two-electron terms, the store
 //! `S⁰ = −½ Γ3_rel` against the fitted MO B, both factors C, fitted with
 //! its metric weight and swept by pass two once, one
 //! [`EriManager::gradient_stores`] call. The two slabs' layout is
@@ -12,23 +12,23 @@
 //! `ccsd_metric_weight.npy`, W_PQ, `n_aux × n_aux`; and
 //! `ccsd_df_gradient.json`, `aux_batch_width`, which a load reads. The
 //! store is in no file: nothing downstream reads it. A write or a load
-//! beside `[gradient] terms` is refused at setup, as `mp2_df_gradient`'s
-//! is.
+//! beside `[gradient] terms` is refused at setup, as MP2's is.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriManager, GradientInto, Store};
-use serde::Deserialize;
 use serde_json::json;
 
 use super::CcsdResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray, read_back};
+use crate::files::{self, File, read_back};
 use crate::steps::ccsd::cut::{Cut, cut_of};
+use crate::steps::densities::{Ccsd, Method};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::df::{DfGradient, DfGradientOutput, DfRecord, files_of, report};
 use crate::steps::gradient::terms;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::mp2::gradient::{fit_least, refuse_beside_terms};
@@ -41,73 +41,8 @@ use layout::{partner_of, store_of};
 
 /// `ccsd_df_gradient.json`'s name.
 const RECORD: &str = "ccsd_df_gradient.json";
-/// The three-center term's file, `n_atom × 3`.
-const THREE_CENTER_FILE: &str = "ccsd_three_center_gradient.npy";
-/// W_PQ's file, `n_aux × n_aux`.
-const METRIC_WEIGHT_FILE: &str = "ccsd_metric_weight.npy";
-
-/// The `ccsd_df_gradient` step: all-GPU under the manager's lock, reading
-/// the manager, the SCF, the MO store and the relaxed densities.
-#[derive(Clone, Copy)]
-pub struct CcsdDfGradientStep;
-
-/// The DF-CCSD gradient's two-electron part (`docs/ccsd_gradient.md`,
-/// "The store"), over every orbital p and q, `n = n_mo`:
-///
-/// ```text
-/// S⁰_Q,pq = −½ Γ3_rel,Q,pq       partner B_Q,pq       s = −1       no Coulomb pair
-/// Γ_P,mn = Σ_pq (L⁻ᵀ Γ3_rel)_P,pq C_mp C_nq       W_PQ = W[S⁰, B]
-/// ```
-///
-/// The three-center term `Σ Γ d(mn|P)/dR` and W_PQ on the host, fused or,
-/// under `[gradient] terms`, exchange's apart beside an empty Coulomb's:
-/// with no pair, the store is the whole two-electron part.
-pub struct CcsdDfGradientOutput {
-    three_center: HeapSlab<f64>,
-    w: HeapSlab<f64>,
-    exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
-    /// S⁰ in the store's layout, `(Q, p, q)` at `Q + n_aux (p + n q)`,
-    /// then the fitted store.
-    store: HeapSlab<f64>,
-    /// B in the store's layout, unpacked from the MO store.
-    partner: HeapSlab<f64>,
-    width: usize,
-    cut: Cut,
-}
-
-impl CcsdDfGradientOutput {
-    /// The three-center term, `n_atom × 3`: the store's, or under
-    /// `[gradient] terms` the Coulomb pairs', zero, with none.
-    #[must_use]
-    pub fn three_center(&self) -> &[f64] {
-        &self.three_center
-    }
-
-    /// W_PQ, `n_aux × n_aux` column-major: `W[S⁰, B]`, or under
-    /// `[gradient] terms` the pairs' `Wᴶ`, zero.
-    #[must_use]
-    pub fn w(&self) -> &[f64] {
-        &self.w
-    }
-
-    /// Exchange's three-center term and `Wᴷ`, the store's whole, under
-    /// `[gradient] terms`.
-    pub(crate) fn exchange(&self) -> Option<(&[f64], &[f64])> {
-        self.exchange.as_ref().map(|(g, w)| (&g[..], &w[..]))
-    }
-
-    /// The widest aux batch of pass two, in rows: a measurement.
-    #[must_use]
-    pub fn aux_batch_width(&self) -> usize {
-        self.width
-    }
-}
-
-/// The field of `ccsd_df_gradient.json` a load reads.
-#[derive(Deserialize)]
-struct DfRecord {
-    aux_batch_width: usize,
-}
+/// The three-center term's and W_PQ's files.
+const FILES: [&str; 2] = ["ccsd_three_center_gradient.npy", "ccsd_metric_weight.npy"];
 
 /// The `(device, pinned)` scratch every GPU declares: pass two's
 /// tenants past the fit's ([`EriManager::three_center_scratch`] at no
@@ -121,14 +56,27 @@ fn manager_scratch(dims: &Dims) -> (usize, usize) {
     )
 }
 
-impl Step<MainBus> for CcsdDfGradientStep {
-    const NAME: &'static str = "ccsd_df_gradient";
-    type Output = CcsdDfGradientOutput;
+/// `DfGradient<Ccsd>`, all-GPU under the manager's lock, reading the
+/// manager, the SCF, the MO store and the relaxed densities: the DF-CCSD
+/// gradient's two-electron part (`docs/ccsd_gradient.md`,
+/// "The store"), over every orbital p and q, `n = n_mo`:
+///
+/// ```text
+/// S⁰_Q,pq = −½ Γ3_rel,Q,pq       partner B_Q,pq       s = −1       no Coulomb pair
+/// Γ_P,mn = Σ_pq (L⁻ᵀ Γ3_rel)_P,pq C_mp C_nq       W_PQ = W[S⁰, B]
+/// ```
+///
+/// The three-center term `Σ Γ d(mn|P)/dR` and W_PQ on the host, fused or,
+/// under `[gradient] terms`, exchange's apart beside an empty Coulomb's:
+/// with no pair, the store is the whole two-electron part.
+impl Step<MainBus> for DfGradient<Ccsd> {
+    const NAME: &'static str = "df_gradient";
+    type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, MoStoreStep, CcsdResponseStep);
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<CcsdDfGradientOutput> {
-        &bus.ccsd_df_gradient
+    fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
+        &bus.df_gradient
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -169,12 +117,12 @@ impl Step<MainBus> for CcsdDfGradientStep {
     /// 32-bit extents; the store and its partner, beside `ccsd_density`'s
     /// Γ3 and `ccsd_response`'s Γ3_rel, past the host cap, naming their
     /// bytes and the cap's.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CcsdDfGradientOutput> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let config = &shared.config;
         refuse_beside_terms::<Self>(config, true)?;
         let aux = aux_basis::<Self>(shared)?;
-        let cut = cut_of(shared)?;
+        cut_of(shared)?;
         let eri = config.options::<EriStep>();
         let dims = &shared.dims;
         let (n, q) = (dims.n_ao, dims.eri.n_aux);
@@ -192,7 +140,7 @@ impl Step<MainBus> for CcsdDfGradientStep {
         let bytes = (len as u64).saturating_mul(4 * 8);
         if bytes > shared.host_cap {
             return Err(Error::unsupported(format!(
-                "the ccsd_df_gradient step's store and its partner, {} bytes, beside Γ3 and \
+                "CCSD's df_gradient step's store and its partner, {} bytes, beside Γ3 and \
                  Γ3_rel take {bytes} bytes of the host heap, past the host cap's {}",
                 bytes / 2,
                 shared.host_cap
@@ -205,14 +153,16 @@ impl Step<MainBus> for CcsdDfGradientStep {
         }
         lock_eri_and_every_gpu(budget);
         let atoms = 3 * dims.n_atom;
-        Ok(CcsdDfGradientOutput {
+        Ok(DfGradientOutput {
             three_center: budget.heap(atoms),
             w: budget.heap(q * q),
             exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
             store: budget.heap(len),
             partner: budget.heap(len),
+            len,
+            d: budget.heap(0),
+            d_rel: budget.heap(0),
             width: 0,
-            cut,
         })
     }
 
@@ -225,7 +175,7 @@ impl Step<MainBus> for CcsdDfGradientStep {
     /// # Errors
     /// The manager's failure; the wrapper names the step.
     fn compute(
-        out: &mut CcsdDfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
@@ -234,7 +184,7 @@ impl Step<MainBus> for CcsdDfGradientStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let aux = aux_basis::<Self>(shared)?;
-        let Cut { q, f, o, v } = out.cut;
+        let Cut { q, f, o, v } = cut_of(shared)?;
         let n = f + o + v;
         let (scf, store) = (view.read(ScfStep), view.read(MoStoreStep));
         let response = view.read(CcsdResponseStep);
@@ -274,7 +224,7 @@ impl Step<MainBus> for CcsdDfGradientStep {
     }
 
     fn load(
-        out: &mut CcsdDfGradientOutput,
+        out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -284,7 +234,7 @@ impl Step<MainBus> for CcsdDfGradientStep {
     }
 
     fn write(
-        out: &CcsdDfGradientOutput,
+        out: &DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -297,44 +247,24 @@ impl Step<MainBus> for CcsdDfGradientStep {
 /// `ccsd_df_gradient.json` and the two arrays (the module doc's "Its
 /// files"). Its report: pass two's widest batch and whether the terms are
 /// apart.
-impl Entry for CcsdDfGradientStep {
+impl Entry for DfGradient<Ccsd> {
     type Options = crate::StepTable;
+    const METHOD: Option<&'static str> = Some(Ccsd::ENERGY);
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<CcsdDfGradientOutput>> {
-        let q = dims.eri.n_aux;
-        let three_center: HostArray<CcsdDfGradientOutput> =
-            (|out| &out.three_center, |out| &mut out.three_center);
-        let w: HostArray<CcsdDfGradientOutput> = (|out| &out.w, |out| &mut out.w);
-        Vec::from([
-            File::<CcsdDfGradientOutput>::record(
-                RECORD,
-                |out, _| json!({ "aux_batch_width": out.width }),
-                |out, _, record| {
-                    let r: DfRecord = read_back::<Self, _>(RECORD, record)?;
-                    out.width = r.aux_batch_width;
-                    Ok(())
-                },
-            ),
-            File::host(
-                THREE_CENTER_FILE,
-                Vec::from([dims.n_atom, 3]),
-                true,
-                three_center,
-            ),
-            File::host(METRIC_WEIGHT_FILE, Vec::from([q, q]), false, w),
-        ])
+    fn files(_: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
+        let mut files = Vec::from([File::<DfGradientOutput>::record(
+            RECORD,
+            |out, _| json!({ "aux_batch_width": out.width }),
+            |out, _, record| {
+                out.width = read_back::<Self, DfRecord>(RECORD, record)?.aux_batch_width;
+                Ok(())
+            },
+        )]);
+        files.extend(files_of(FILES, dims));
+        files
     }
 
-    fn lines(out: &CcsdDfGradientOutput, shared: &Shared) -> Vec<String> {
-        Vec::from([format!(
-            "ccsd_df_gradient: aux batches of at most {} of {} rows, {}",
-            out.width,
-            shared.dims.eri.n_aux,
-            if out.exchange.is_some() {
-                "Coulomb and exchange apart"
-            } else {
-                "fused"
-            }
-        )])
+    fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
+        report(out, shared)
     }
 }

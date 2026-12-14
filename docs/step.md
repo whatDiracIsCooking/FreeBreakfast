@@ -317,7 +317,7 @@ tensor's derivatives, in its `mem_budget`, with one message shape
 ([`conventional_eri.md`](conventional_eri.md), "What refuses the mode").
 The open-shell refusals stay in `fb-steps`' `bus` module until the
 property impls, not built, take them. Built (#2922): `df_gradient`,
-`df_hessian`, `hessian_response` and `mp2_df_gradient` each return
+`df_hessian`, `hessian_response` and MP2's `df_gradient` each return
 `Config::refuse_conventional`'s one message first, and beside the mode
 `hessian_response` asks for no MO store, which holds the fitted tensor's
 blocks, so a Hessian's refusal is `df_gradient`'s.
@@ -585,7 +585,7 @@ as each least-batch function is, and it compiles only for a step in
   orbital Hessian's and the MO product's least are `hessian_response`'s
   calls, and `mo_store` declares its build's alone; the DF-MP2
   gradient's steps each declare their own calls', `mp2_lagrangian` and
-  `mp2_df_gradient`. A basis past the derivative kernels' reach declares
+  its `df_gradient`. A basis past the derivative kernels' reach declares
   no derivative call's demand: the step refuses it.
 - **An undeclared demand is caught on any molecule.** The ERI manager
   keeps the folded demand it was made at, and each of its calls compares

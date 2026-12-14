@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
-use crate::steps::gradient::df::DfGradientStep;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
@@ -243,7 +243,7 @@ impl Step<MainBus> for HessianStep {
     type Reads = (
         ScfStep,
         GradientStep,
-        DfGradientStep,
+        DfGradient<crate::Scf>,
         OneElectronHessianStep,
         DfHessianStep,
         HessianResponseStep,
@@ -258,7 +258,7 @@ impl Step<MainBus> for HessianStep {
     /// Both passes' terms apart under `[hessian] terms`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let terms = crate::Terms(shared.options::<Self>().terms);
-        on.request(DfGradientStep, terms);
+        on.request(DfGradient::<crate::Scf>(std::marker::PhantomData), terms);
         on.request(DfHessianStep, terms);
     }
 
@@ -339,7 +339,7 @@ impl Step<MainBus> for HessianStep {
         let shared = view.shared();
         let aux = aux_basis::<HessianStep>(shared)?;
         let one = view.read(OneElectronHessianStep);
-        let pass = view.read(DfGradientStep);
+        let pass = view.read(DfGradient::<crate::Scf>(std::marker::PhantomData));
         let explicit = view.read(DfHessianStep);
         let response = view.read(ResponseHessianStep);
         let metric_scope = scope!("metric terms");

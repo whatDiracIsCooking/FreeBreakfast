@@ -286,7 +286,7 @@ Each at planning, before anything runs:
 
 - **`[eri] aux_basis` beside the mode**, which has no fitting set.
 - **A step that needs fitted derivatives**: `df_gradient`, `df_hessian`,
-  `hessian_response` and `mp2_df_gradient`, each in its own `mem_budget`,
+  `hessian_response` and MP2's `df_gradient`, each in its own `mem_budget`,
   first, with one message, `Unsupported`: `the <step> step needs the
   fitted ERI's derivatives, which [eri] mode = "conventional" has none
   of`. The plan holds the step, and budget mode, so `--budget-only` too,

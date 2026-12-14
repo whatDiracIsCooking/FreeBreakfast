@@ -50,19 +50,18 @@
 //! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
-//! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
+//! MP2's `df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
 //! MP2's `densities` reads `scf` and `mp2_response`, MP2's
 //! `one_electron_gradient` reads it, and `mp2_gradient` reads `scf`,
-//! `mp2_response`, `one_electron_gradient` and `mp2_df_gradient`;
+//! `mp2_response`, `one_electron_gradient` and `df_gradient`;
 //! `multipoles` (with `[multipoles]`) reads `scf`, and under `[mp2]`
 //! `scf` and `mp2_response` (`Multipoles<Mp2>`, `Multipoles<Scf>`'s name
 //! over MP2); `[mp2]` with `[gradient]` plans the seven after
 //! `mp2_pairs` and `mp2`, the property steps over MP2 (`docs/derivatives.md`,
-//! "The property steps"), and not the DF-RHF gradient's `df_gradient` or
-//! `gradient` (`docs/mp2_gradient.md`,
+//! "The property steps"), and not the DF-RHF gradient's `gradient` (`docs/mp2_gradient.md`,
 //! "Steps").
 //! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
-//! `mp2_response` and `mp2_df_gradient`; `mp2_hessian_amplitudes` reads
+//! `mp2_response` and `df_gradient`; `mp2_hessian_amplitudes` reads
 //! `eri`, `metric`, `scf`, `hessian_shell`, `hessian_response`,
 //! `mp2_pairs` and `mp2_density`; `mp2_hessian_response` reads `eri`,
 //! `scf`, `overlap`, `hessian_shell`, `hessian_response`, `mp2_density`,
@@ -77,11 +76,11 @@
 //! plans the gradient's chain after it: `ccsd_lambda`, which reads `scf`,
 //! `core_hamiltonian`, `mo_store` and `ccsd`; `ccsd_density`, which reads
 //! the four and `ccsd_lambda`; `ccsd_response`, which reads `eri`, `scf`,
-//! `mo_store` and `ccsd_density`; `ccsd_df_gradient`, which reads `eri`,
+//! `mo_store` and `ccsd_density`; its `df_gradient`, which reads `eri`,
 //! `scf`, `mo_store` and `ccsd_response`; CCSD's `densities`, which reads
 //! `ccsd_response`, and its `one_electron_gradient`, which reads it; and
 //! `ccsd_gradient`, which reads `scf`, `ccsd_lambda`, `ccsd_response`,
-//! `one_electron_gradient` and `ccsd_df_gradient`, and not `df_gradient`
+//! `one_electron_gradient` and `df_gradient`
 //! (`docs/ccsd_gradient.md`, "Steps"). With `[eom]`, the run's method, above `[ccsd]`, `eom` reads
 //! `scf`, `mo_store` and `ccsd`, which it plans, `[ccsd]` written or not,
 //! and implements no property (`docs/eom_ccsd.md`, "Steps").
@@ -129,7 +128,7 @@
 //! | [`StabilityStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each `[scf.stability] kind`'s (singlet, triplet) lowest eigenvalues of the RHF orbital Hessian, their residuals and the Davidson's record, on the host | on gpu0: the gaps and the preconditioner, the product's left factors, `G C_o` blocks and sums at the pass's width, the Ritz vectors and the Davidson's subspace; their pinned ends |
 //! | [`Densities`] | host, then gpu0 | none | the method's D and W, `n_ao²` each, on the host and on gpu0 | their staging, pinned |
 //! | [`OneElectronGradient`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each, at `densities`' D and W | none |
-//! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
+//! | [`DfGradient`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ on the host, Coulomb's and exchange's apart under `[gradient] terms`; the SCF's fitted occupied pairs' store, `n_aux × n_occ²`; MP2's fitted store, `n_aux × n_occ × n_mo`, its partner and its two fitted Coulomb vectors; CCSD's S⁰ (then the fitted store) and its partner, `n_aux × n_mo²` each | on every GPU, the SCF's [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end; MP2's and CCSD's [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s, MP2's on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends, their batches tenants of the ERI buffer |
 //! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
 //! | [`HessianShellStep`] | host | none | the one-electron second and first derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), M¹'s by aux shell pair, and their layout, on the host heap | none |
@@ -143,7 +142,6 @@
 //! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab; the pair energies and their sums, which [`Mp2Step`] takes | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]), the active orbital energies and the pair energies; pinned, its staging and landing and the energies' and the pair energies' host ends |
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
-//! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `ccsd` reads it or `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[scf.response] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
@@ -154,7 +152,6 @@
 //! | [`CcsdLambdaStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD multipliers λ1 and λ2 and the iteration's record, on the host; the dress phase's slabs at the converged `t1`, F̃, `B̃_vv` exchanged, the ladder's slices, the Λ phase's rows, the ladder part of Γ̃3, Λ1's shares and h on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `u`, `(ia\|jb)`, F̃'s blocks and the slabs `B̃_oo`, `B_ov`, `B̃_vo`, `[λ2, λ1]`, the Λ phase's result, and the five phases' one scratch; on gpu0 beside it the update's Ω, the extrapolation, the DIIS ring, Φ, `H C` and h; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`CcsdDensityStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD gradient's D, Γ3 in aux rows, `F^g`, the right-hand side's three-index part, the frozen-active block x, the electronic energy and the three checks, on the host; the dress phase's slabs at the converged `t1`, the ladder part of Γ̃3, the generalized Fock matrix's shares and h on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `[λ2, λ1]` and the two phases' one scratch; on gpu0 beside it `H C` and h; pinned, the uploads' host ends, the dress phase's staging and the density phase's staging and landing |
 //! | [`CcsdResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, D_rel in the MO and AO bases, W in the AO basis and Γ3_rel in aux rows, the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, x, P⁰, P_AO, `G(D^x)`, X⁰, `C X⁰`, W and three occupied blocks; pinned, the host ends of what goes up and comes down |
-//! | [`CcsdDfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, exchange's apart under `[gradient] terms`, on the host; S⁰ (then the fitted store) and its partner, `n_aux × n_mo²` each, on the heap | on every GPU, [`EriManager::three_center_scratch`]'s at no Coulomb pair past [`EriManager::fit_scratch`]'s; the fit's and pass two's batches are tenants of the ERI buffer |
 //! | [`CcsdGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`EomStep`] | every GPU, one ring stream each | every GPU's | ω, R1 and R2 a root, the residual norms and the iterations on the host; the preconditioner's orbital-energy differences and the right sigma's host buffers, its dress phase's slabs at t and along R1, F̃, F̃ˣ and the ladder's slices, on the heap | on every GPU, within `[ccsd] mem_per_gpu`: t2, u, `(ia\|jb)`, R2, the blocks at t and along R1 and the right phase's result, and the three phases' one scratch; on gpu0 beside it Φᴿ, the other GPUs' results, the Davidson's V, AV, G, workspace and shifted preconditioner, the Ritz vectors and σ2's transpose; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
@@ -246,9 +243,8 @@ pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF}
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::ccsd::gradient::{
-    CcsdDensityOutput, CcsdDensityStep, CcsdDfGradientOutput, CcsdDfGradientStep,
-    CcsdGradientOutput, CcsdGradientStep, CcsdLambdaOutput, CcsdLambdaStep, CcsdResponseOutput,
-    CcsdResponseStep,
+    CcsdDensityOutput, CcsdDensityStep, CcsdGradientOutput, CcsdGradientStep, CcsdLambdaOutput,
+    CcsdLambdaStep, CcsdResponseOutput, CcsdResponseStep,
 };
 pub use steps::ccsd::options::{CcsdLambdaTable, CcsdResponseTable, CcsdTable};
 pub use steps::ccsd::{CcsdOutput, CcsdStep};
@@ -263,7 +259,7 @@ pub use steps::eom::{EomOutput, EomStep};
 pub use steps::eri::options::{EriMode, EriTable};
 pub use steps::eri::{Eri, EriStep};
 pub use steps::gradient::Terms;
-pub use steps::gradient::df::{DfGradientOutput, DfGradientStep};
+pub use steps::gradient::df::{DfGradient, DfGradientOutput};
 pub use steps::gradient::sum::{GradientOutput, GradientStep, GradientTable};
 pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
@@ -277,8 +273,8 @@ pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mo_store::{MoStoreOutput, MoStoreStep};
 pub use steps::mp2::gradient::{
-    Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
-    Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
+    Mp2DensityOutput, Mp2DensityStep, Mp2GradientOutput, Mp2GradientStep, Mp2LagrangianOutput,
+    Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
 pub use steps::mp2::hessian::amplitudes::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
 pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};

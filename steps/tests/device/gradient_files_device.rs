@@ -31,7 +31,7 @@ use fb_core_gpu::flow::Bus;
 use std::marker::PhantomData;
 
 use fb_steps::{
-    Config, Densities, DfGradientStep, GradientStep, OneElectronGradient, Run, Scf, ScfStep, run,
+    Config, Densities, DfGradient, GradientStep, OneElectronGradient, Run, Scf, ScfStep, run,
 };
 
 use common::max_abs_difference;
@@ -180,7 +180,7 @@ fn waters_loaded_one_electron_gradient_gives_the_same_gradient() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_df_gradient_gives_the_same_gradient() {
-    let (ran, loaded) = common::round_trip::<DfGradientStep>(
+    let (ran, loaded) = common::round_trip::<DfGradient<Scf>>(
         &format!("{WATER}[gradient]\n[df_gradient]\n"),
         Backing::Real,
         "gradient_files_device_df",
@@ -192,8 +192,8 @@ fn waters_loaded_df_gradient_gives_the_same_gradient() {
         ],
     );
     let (a, b) = (
-        ran.plan.output(DfGradientStep),
-        loaded.plan.output(DfGradientStep),
+        ran.plan.output(DfGradient::<Scf>(PhantomData)),
+        loaded.plan.output(DfGradient::<Scf>(PhantomData)),
     );
     let dims = &ran.plan.bus().shared().dims;
     let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);

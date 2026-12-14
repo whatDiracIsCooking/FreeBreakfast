@@ -56,9 +56,8 @@ use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_steps::{
-    CoreHamiltonianStep, Densities, DfGradientStep, EriStep, GradientStep, GuessStep,
-    HessianShellStep, MainBus, MetricStep, OneElectronGradient, OrthogonalizerStep, OverlapStep,
-    Scf, ScfStep,
+    CoreHamiltonianStep, Densities, DfGradient, EriStep, GradientStep, GuessStep, HessianShellStep,
+    MainBus, MetricStep, OneElectronGradient, OrthogonalizerStep, OverlapStep, Scf, ScfStep,
 };
 use serde_json::Value;
 
@@ -176,7 +175,7 @@ fn waters_gradient_from_the_store_is_the_contracted_forms() {
         .add(HessianShellStep)
         .add(Densities::<Scf>(PhantomData))
         .add(OneElectronGradient::<Scf>(PhantomData))
-        .add(DfGradientStep)
+        .add(DfGradient::<Scf>(PhantomData))
         .add(GradientStep);
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag
@@ -224,7 +223,7 @@ fn waters_gradient_from_the_store_is_the_contracted_forms() {
     }
     let d = scf.d();
     let one = plan.output(OneElectronGradient::<Scf>(PhantomData));
-    let pass = plan.output(DfGradientStep);
+    let pass = plan.output(DfGradient::<Scf>(PhantomData));
     let minus_overlap: Vec<f64> = overlap_gradient(basis, &w).iter().map(|v| -v).collect();
     let dropped = max_abs(d) * store.layout().dropped_bound();
     let metric = metric_gradient(aux, pass.w());

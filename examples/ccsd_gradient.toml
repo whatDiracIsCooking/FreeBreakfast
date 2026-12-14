@@ -42,7 +42,7 @@ tolerance = 1e-10      # default 1e-10: an absolute bound on the recurrence's re
 load = false           # load: read ccsd_response.json and its five arrays from the input instead of solving
 write = false          # absent or false: nothing, the default; true: ccsd_response.json, z, D_rel twice, W and Γ3_rel
 
-[ccsd_df_gradient]     # the derivative integrals over Γ3_rel, one pass of the ERI manager's store under its lock
+[df_gradient]          # CCSD's: the derivative integrals over Γ3_rel, one pass of the ERI manager's store under its lock
 load = false           # load: read ccsd_df_gradient.json, the three-center term and W_PQ from the input instead of the pass
 write = false          # absent or false: nothing, the default; true: ccsd_df_gradient.json, the three-center term and W_PQ
 

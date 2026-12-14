@@ -4,11 +4,11 @@
 //!
 //! - Water with its core frozen under `[mp2]` with `[hessian]`: the
 //!   step in a `Dag` of its own after the gradient's chain, and
-//!   the budget charges `mp2_df_gradient`'s store and partner with the
+//!   the budget charges MP2's `df_gradient`'s store and partner with the
 //!   sides kept for it, `2 n_aux n_occ n_mo + n_aux n_act n_vir` doubles
 //!   each, and the step's eight terms and their sum.
 //! - The budget refuses the step under `[mp2]` with `[gradient]`,
-//!   whose `mp2_df_gradient` keeps nothing for it, naming the calculation.
+//!   whose MP2's `df_gradient` keeps nothing for it, naming the calculation.
 //! - The budget refuses gly10's store and partner with the kept sides past
 //!   a 16 GiB host cap, which holds them without, naming `mp2_df_hessian`
 //!   and the bytes.
@@ -19,13 +19,14 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Mp2DensityStep,
-    Mp2DfGradientStep, Mp2DfHessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
+    Config, CoreHamiltonianStep, DfGradient, EriStep, GuessStep, MainBus, MetricStep, Mp2,
+    Mp2DensityStep, Mp2DfHessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
     OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
@@ -63,7 +64,7 @@ fn dry(config: Config) -> Result<Plan<MainBus>> {
         .add(Mp2DensityStep)
         .add(Mp2LagrangianStep)
         .add(Mp2ResponseStep)
-        .add(Mp2DfGradientStep)
+        .add(DfGradient::<Mp2>(PhantomData))
         .add(Mp2DfHessianStep);
     let plan = dag.build(MainBus::setup(config, Backing::Dry)?)?;
     plan.budget(&executor)?;
@@ -100,7 +101,7 @@ fn waters_explicit_part_is_planned_and_budgeted() {
 }
 
 /// The step under `[mp2]` with `[gradient]` and no `[hessian]` is
-/// refused, naming the tables that plan it: `mp2_df_gradient` keeps
+/// refused, naming the tables that plan it: MP2's `df_gradient` keeps
 /// nothing for it.
 #[test]
 fn the_step_under_another_request_is_refused() {
@@ -117,7 +118,7 @@ fn the_step_under_another_request_is_refused() {
 /// which holds them without (`mp2_gradient_steps_host.rs` holds the
 /// gradient's at 9 GiB): `Unsupported`, naming `mp2_df_hessian`, the
 /// slabs' bytes and the cap's. The calculation's own plan, since the
-/// refusal is `mp2_df_gradient`'s.
+/// refusal is MP2's `df_gradient`'s.
 #[test]
 fn the_kept_sides_past_the_host_heap_are_refused() {
     let mut config = config(&text("gly10.xyz", "[mp2_df_hessian]\n")).unwrap();

@@ -83,7 +83,7 @@ fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
     assert!(config.writes("mp2_hessian") && config.writes("mp2_gradient"));
     for step in [
-        "mp2_df_gradient",
+        "df_gradient",
         "hessian_response",
         "mp2_df_hessian",
         "mp2_hessian_amplitudes",
@@ -104,7 +104,7 @@ fn waters_chain_is_planned_and_budgeted() {
         "mp2_response",
         "densities",
         "one_electron_gradient",
-        "mp2_df_gradient",
+        "df_gradient",
         "mp2_gradient",
         "hessian_shell",
         "mo_store",
@@ -116,13 +116,7 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in [
-        "df_gradient",
-        "gradient",
-        "one_electron_hessian",
-        "df_hessian",
-        "hessian",
-    ] {
+    for step in ["gradient", "one_electron_hessian", "df_hessian", "hessian"] {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
     the_density_phase_gives_the_energy(&plan);

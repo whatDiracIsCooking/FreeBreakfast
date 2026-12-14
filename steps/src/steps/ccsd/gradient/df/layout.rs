@@ -1,4 +1,4 @@
-//! `ccsd_df_gradient`'s two slabs in the store's layout
+//! CCSD's `df_gradient`'s two slabs in the store's layout
 //! (`docs/ccsd_gradient.md`, "The store"): `(Q, p, q)` at `Q + n_aux (p +
 //! n q)`, the aux index fastest, as `EriManager::gradient_stores` reads
 //! them.

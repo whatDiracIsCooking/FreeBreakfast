@@ -19,10 +19,11 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
 use serde::Deserialize;
 
-use super::{Mp2DfGradientStep, Mp2ResponseStep, refuse_beside_terms, terms};
+use super::{Mp2ResponseStep, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::densities::Mp2;
+use crate::steps::gradient::df::DfGradient;
 use crate::steps::gradient::{FILE, RECORD, TERMS, record};
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
@@ -96,7 +97,7 @@ impl Step<MainBus> for Mp2GradientStep {
         ScfStep,
         Mp2ResponseStep,
         OneElectronGradient<Mp2>,
-        Mp2DfGradientStep,
+        DfGradient<Mp2>,
     );
     type Request = ();
 
@@ -138,7 +139,7 @@ impl Step<MainBus> for Mp2GradientStep {
         let scf = view.read(ScfStep);
         let response = view.read(Mp2ResponseStep);
         let one = view.read(OneElectronGradient::<Mp2>(PhantomData));
-        let pass = view.read(Mp2DfGradientStep);
+        let pass = view.read(DfGradient::<Mp2>(PhantomData));
         let stage = scope!("metric terms");
         let (coulomb, exchange) = shared.host_pool().install(|| {
             (
