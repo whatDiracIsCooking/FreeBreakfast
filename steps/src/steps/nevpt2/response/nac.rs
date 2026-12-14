@@ -29,15 +29,16 @@ use super::qd::set;
 use super::walks::{density, forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
-use crate::steps::casscf::gradient::nac::CasscfNacStep;
+use crate::steps::densities::Nevpt2;
+use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
 /// QD states `[nac] states`, bra and ket, where the config asks for the
 /// QD-NEVPT2 coupling: `[nac]` beside `[nevpt2] quasi_degenerate`.
 pub(crate) fn states(config: &Config) -> Option<(usize, usize)> {
     let qd = config.written::<Nevpt2Step>() && config.options::<Nevpt2Step>().quasi_degenerate;
-    let states = config.options::<CasscfNacStep>().states;
-    (states.filter(|_| qd && config.written::<CasscfNacStep>())).map(|[p, q]| (p, q))
+    let states = config.options::<Nac<Nevpt2>>().states;
+    (states.filter(|_| qd && config.written::<Nac<Nevpt2>>())).map(|[p, q]| (p, q))
 }
 
 /// The coupling's tenants of the step's scratch on gpu0: the combination's,
@@ -80,7 +81,7 @@ pub(super) fn budget(
     let pairs = roots * (roots - 1) / 2;
     states(&shared.config).map(|states| Coupling {
         states,
-        pieces: shared.options::<CasscfNacStep>().pieces,
+        pieces: shared.options::<Nac<Nevpt2>>().pieces,
         eigenvectors: budget.heap(roots * roots),
         z_o: [(); 2].map(|()| budget.device(GPU0, count)),
         z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
@@ -106,7 +107,7 @@ pub(super) fn budget(
 /// Lagrangian, and d^CAS's and d^PT2's u each at its own right-hand side
 /// ([`Roots::correct`](super::dynamic::Roots::correct)). With `[nac]
 /// pieces = false` d^CAS's and d^PT2's multipliers, Θ, P and u join h_PQ's
-/// (u its mix) at E_Q − E_P (`nevpt2_nac`'s combine divides the pass by
+/// (u its mix) at E_Q − E_P (`Nac<Nevpt2>`'s combine divides the pass by
 /// it).
 ///
 /// # Errors

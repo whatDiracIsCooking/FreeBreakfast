@@ -19,7 +19,7 @@
 //!   contraction.
 //! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, the CASSCF's `df_gradient`
-//!   and `nevpt2_nac`, not `nevpt2`, `casscf_response` or `casscf_nac`, and
+//!   and `nac`, `Nac<Nevpt2>`, not `nevpt2`, `casscf_response` or `Nac<Casscf>`, and
 //!   budgets dry, either contraction and `pieces`, at fixed and dynamic
 //!   weights (#3336), and a doublet's, the water cation's CAS(3,4), the
 //!   same (#3337); refused, `InvalidConfig` naming the key, with
@@ -27,11 +27,13 @@
 //!   `[casci]`, without `quasi_degenerate`, over one root, `[nac] states`
 //!   missing, equal or past the QD states, and beside `[gradient]`.
 
+use std::marker::PhantomData;
+
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Run, run};
+use fb_steps::{Config, Nac, Nevpt2, Run, run};
 
 /// Water in cc-pVDZ with `tables` after `[eri]`.
 fn dry(tables: &str) -> Result<Run> {
@@ -128,8 +130,8 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
 
 /// The QD-NEVPT2 coupling (#3334): `[nac]` beside `[nevpt2]
 /// quasi_degenerate` over water's SA2 plans `nevpt2_response`,
-/// the CASSCF's `df_gradient` and `nevpt2_nac` after `casscf`, and neither
-/// `nevpt2`, `casscf_response` nor `casscf_nac`, and budgets dry, at either
+/// the CASSCF's `df_gradient` and `nac` after `casscf`, `Nac<Nevpt2>`, and
+/// neither `nevpt2`, `casscf_response` nor `Nac<Casscf>`, and budgets dry, at either
 /// contraction and either `[nac] pieces`, and with `[casscf]
 /// dynamic_weights_beta` (#3336); and so does a doublet's (#3337), the
 /// water cation's CAS(3,4) from its ROHF.
@@ -151,12 +153,17 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
         let steps: Vec<&str> = (run.plan.edges().into_iter())
             .map(|(name, _)| name)
             .collect();
-        for step in ["casscf", "nevpt2_response", "df_gradient", "nevpt2_nac"] {
+        for step in ["casscf", "nevpt2_response", "df_gradient", "nac"] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
-        for step in ["nevpt2", "casscf_response", "casscf_nac", "gradient"] {
+        for step in ["nevpt2", "casscf_response", "gradient"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
         }
+        let nac = run.plan.output(Nac::<Nevpt2>(PhantomData));
+        assert!(
+            nac.nevpt2().is_some() && nac.casscf().is_none(),
+            "Nac<Nevpt2>"
+        );
     }
 }
 

@@ -33,7 +33,7 @@ conv_tol_grad = 1e-8   # the coupling is first order in |g| and in the weights' 
 [nevpt2]               # the run's method; with [nac] no nevpt2 energy step runs
 quasi_degenerate = true  # the coupling is between QD states; PC, the default contraction
 
-[nac]                  # requests the coupling: nevpt2_response, the derivative passes and nevpt2_nac
+[nac]                  # requests the coupling: nevpt2_response, the derivative passes and nac
 states = [0, 1]        # required: [P, Q], QD states, bra and ket, 0-based: d_PQ = <P|dQ/dR> = -d_QP
 pieces = true          # h_PQ, d^CAS, d^PT2 and csf in nac.json beside the total: three derivative passes
 

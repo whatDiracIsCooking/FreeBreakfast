@@ -35,9 +35,10 @@ use super::tenants::space;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::gradient::nac::CasscfNacStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Nevpt2;
 use crate::steps::eri::EriStep;
+use crate::steps::nac::Nac;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
 pub use files::Nevpt2ResponseOutput;
@@ -312,7 +313,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (mut h_zo, mut h_zc) = (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
         let integrals = (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m));
         if let Some(k) = out.qd.as_ref().map(|q| q.state) {
-            let mult_ediff = shared.options::<CasscfNacStep>().mult_ediff;
+            let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
             let coupling =
                 (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, &into)), mult_ediff));
             let dynamic = (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, &into))));

@@ -16,7 +16,7 @@
 //! `casscf_metric_weight.npy`, W_PQ, `n_aux × n_aux`; and
 //! `casscf_densities.npy`, D then W, `2 × n_ao × n_ao`, what `densities`
 //! copies; of a coupling `casscf_csf_matrix.npy`, Dᵀ − D at
-//! `trans_rdm1(I, J)`, `n_ao × n_ao`, what `casscf_nac` contracts the
+//! `trans_rdm1(I, J)`, `n_ao × n_ao`, what `Nac<Casscf>` contracts the
 //! overlap's half derivative with.
 //!
 //! [`EriManager`]: crate::EriManager

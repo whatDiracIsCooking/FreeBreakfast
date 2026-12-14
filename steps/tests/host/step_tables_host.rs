@@ -488,6 +488,7 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("ccsd_gradient", "gradient"),
             ("casscf_df_gradient", "df_gradient"),
             ("casscf_gradient", "gradient"),
+            ("nevpt2_nac", "nac"),
         ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
@@ -605,7 +606,7 @@ fn each_refusal_names_its_table_at_its_line() {
         ),
         (
             "[mp2]\n[nac]\n",
-            "[nac]: mp2 has no nonadiabatic coupling (implemented by: casscf)",
+            "[nac]: mp2 has no nonadiabatic coupling (implemented by: casscf, nevpt2)",
         ),
     ] {
         let (kind, message) = refusal(tables);
@@ -691,7 +692,7 @@ fn a_run_is_its_tables() {
         ),
         (
             "casscf_dw_nac",
-            format!("{scf} casscf casscf_response df_gradient casscf_nac"),
+            format!("{scf} casscf casscf_response df_gradient nac"),
         ),
         (
             "casscf_gradient",
@@ -706,7 +707,7 @@ fn a_run_is_its_tables() {
         ),
         (
             "casscf_nac",
-            format!("{scf} casscf casscf_response df_gradient casscf_nac"),
+            format!("{scf} casscf casscf_response df_gradient nac"),
         ),
         ("casscf_sa", format!("{scf} casscf")),
         (
@@ -775,7 +776,7 @@ fn a_run_is_its_tables() {
         ),
         (
             "qd_nevpt2_dw_nac",
-            format!("{scf} casscf nevpt2_response df_gradient nevpt2_nac"),
+            format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
         (
             "qd_nevpt2_gradient",
@@ -785,7 +786,7 @@ fn a_run_is_its_tables() {
         ),
         (
             "qd_nevpt2_nac",
-            format!("{scf} casscf nevpt2_response df_gradient nevpt2_nac"),
+            format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),

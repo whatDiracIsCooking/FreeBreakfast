@@ -42,6 +42,7 @@ use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::mp2::Mp2Step;
+use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::scf::ScfStep;
 
 mod casscf;
@@ -77,6 +78,11 @@ pub struct Ccsd;
 #[derive(Clone, Copy)]
 pub struct Casscf;
 
+/// NEVPT2, for what it implements apart from the CASSCF's rows: its
+/// coupling, `Nac<Nevpt2>` (`docs/derivatives.md`, "The property steps").
+#[derive(Clone, Copy)]
+pub struct Nevpt2;
+
 impl Method for Scf {
     const ENERGY: &'static str = <ScfStep as Step<MainBus>>::NAME;
 }
@@ -91,6 +97,10 @@ impl Method for Ccsd {
 
 impl Method for Casscf {
     const ENERGY: &'static str = <CasscfStep as Step<MainBus>>::NAME;
+}
+
+impl Method for Nevpt2 {
+    const ENERGY: &'static str = <Nevpt2Step as Step<MainBus>>::NAME;
 }
 
 /// The `densities` step of method `M`, one impl a method.

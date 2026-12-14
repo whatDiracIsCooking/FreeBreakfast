@@ -11,7 +11,7 @@
 //!   was solved at, whose CI phases and orbitals its z_c and z_o are in,
 //!   the one load of it setup takes: its `Output` bitwise and the
 //!   gradient within [`GRADIENT_BAR`].
-//! - `casscf_nac` written and loaded by hand, its table being `[nac]`:
+//! - `nac`, `Nac<Casscf>`, written and loaded by hand:
 //!   the coupling, its numerator and CSF term, the energies and the
 //!   Z-vector's report bitwise.
 //! - The refusals no shape check sees, each `InvalidConfig` from the load
@@ -42,7 +42,7 @@ use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
-use fb_steps::{Casscf, CasscfNacStep, CasscfResponseStep, Config, DfGradient, Gradient, Run, run};
+use fb_steps::{Casscf, CasscfResponseStep, Config, DfGradient, Gradient, Nac, Run, run};
 
 /// Two runs' gradients, each within 1e-8 hartree/bohr of the converged
 /// one: twice the state-specific bar.
@@ -259,9 +259,9 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
     assert!(error.message.contains("[gradient] load"), "{error}");
 }
 
-/// `casscf_nac` written, then loaded, its table `[nac]`: the coupling,
+/// `Nac<Casscf>` written, then loaded: the coupling,
 /// its numerator and CSF term, the energies and the Z-vector's report
-/// bitwise, the loading run saying it loaded `casscf_nac` alone; then its
+/// bitwise, the loading run saying it loaded `nac` alone; then its
 /// record at `mult_ediff = false` refused at `mult_ediff = true`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -280,17 +280,18 @@ fn waters_casscf_nac_round_trips_through_its_files() {
     let loads = format!("{nac}load = true\n");
     let loaded = run(config(&text("", &loads), Some(&ran_at)), Backing::Real)
         .expect("the run loading nac's files");
-    for step in ["casscf", "casscf_response", "df_gradient", "casscf_nac"] {
+    for step in ["casscf", "casscf_response", "df_gradient", "nac"] {
         assert!(!ran.loaded(step), "the first run computes {step}");
-        assert_eq!(loaded.loaded(step), step == "casscf_nac", "{step}");
+        assert_eq!(loaded.loaded(step), step == "nac", "{step}");
     }
     let (a, b) = (
-        ran.plan.output(CasscfNacStep),
-        loaded.plan.output(CasscfNacStep),
+        ran.plan.output(Nac::<Casscf>(PhantomData)),
+        loaded.plan.output(Nac::<Casscf>(PhantomData)),
     );
     assert_eq!(bits(b.total()), bits(a.total()), "the coupling");
     assert_eq!(bits(b.numerator()), bits(a.numerator()), "h_IJ");
     assert_eq!(bits(b.csf()), bits(a.csf()), "the CSF term");
+    let (a, b) = (a.casscf().expect("a record"), b.casscf().expect("a record"));
     assert_eq!(
         [b.energies().0.to_bits(), b.energies().1.to_bits()],
         [a.energies().0.to_bits(), a.energies().1.to_bits()],

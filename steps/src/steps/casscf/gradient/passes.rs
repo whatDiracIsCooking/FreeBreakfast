@@ -17,7 +17,8 @@ use fb_mcscf::gradient;
 
 use crate::bus::Config;
 use crate::steps::GPU0;
-use crate::steps::casscf::gradient::nac::CasscfNacStep;
+use crate::steps::densities::Nevpt2;
+use crate::steps::nac::Nac;
 use crate::steps::nevpt2::response::Coupling;
 use crate::steps::nevpt2::response::coupling_states;
 
@@ -25,7 +26,7 @@ use crate::steps::nevpt2::response::coupling_states;
 /// coupling with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), one
 /// otherwise.
 pub(super) fn passes(config: &Config) -> usize {
-    match coupling_states(config).is_some() && config.options::<CasscfNacStep>().pieces {
+    match coupling_states(config).is_some() && config.options::<Nac<Nevpt2>>().pieces {
         true => 3,
         false => 1,
     }

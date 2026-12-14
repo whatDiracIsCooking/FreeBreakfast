@@ -4,7 +4,7 @@
 # over the DF-RHF's own fit in cc-pVDZ-JKFIT. casscf_response solves the
 # coupling's Z-vector at the transition orbital gradient,
 # df_gradient builds its numerator's densities and the CSF term's
-# matrix, and casscf_nac sums them. Writes the SCF's files and
+# matrix, and nac sums them. Writes the SCF's files and
 # casscf.toml's, then nac.npy (n_atom x 3, bohr^-1, the xyz file's atom
 # order) and nac.json (the pair, its energies and gap, the options, the
 # numerator h_IJ and the CSF term apart, and the Z-vector's true residual
