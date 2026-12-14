@@ -1,7 +1,7 @@
 //! What the cubic's three part steps share (`docs/cubic.md`, "Steps"):
 //! their terms are `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, each
 //! summed over the splits of its triple where it has them
-//! ([`sum_splits`], `fb-integrals`'), and each one of the step's files, a `.npy` of shape
+//! ([`sum_splits`](fb_integrals::df_eri::sum_splits), `fb-integrals`'), and each one of the step's files, a `.npy` of shape
 //! `[3 n_atom; 3]` in C order as it is held (`docs/step_files.md`,
 //! "Files"), which the generic load and write walk ([`cube_files`]);
 //! with them and `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
@@ -21,8 +21,6 @@ use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian::sum::HessianStep;
 
-pub(crate) use fb_integrals::df_eri::sum_splits;
-
 /// A cubic part step's files, its [`Entry::files`]: each a term of its
 /// `Output` by its two accessors, of shape `[3 n_atom; 3]`, written and
 /// read in C order as it is held (`docs/step_files.md`, "Files").
@@ -34,64 +32,6 @@ pub(crate) fn cube_files<O>(
     (files.into_iter())
         .map(|(name, term)| File::host(name, Vec::from([x, x, x]), true, term))
         .collect()
-}
-
-/// `C A` into `y`, `n × n_occ` column-major, `c` the `n × n` orbitals and
-/// `a` an `n × n_occ` MO block, column-major.
-pub(crate) fn rotate(n: usize, n_occ: usize, c: &[f64], a: &[f64], y: &mut [f64]) {
-    y.fill(0.0);
-    for i in 0..n_occ {
-        let yi = &mut y[n * i..][..n];
-        for p in 0..n {
-            let api = a[p + n * i];
-            for (to, cp) in yi.iter_mut().zip(&c[n * p..][..n]) {
-                *to = cp.mul_add(api, *to);
-            }
-        }
-    }
-}
-
-/// `scale (Y C_oᵀ + C_o Yᵀ)` into `m`, `n × n` column-major, exactly
-/// symmetric, Y `n × n_occ` and `c` the `n × n` orbitals, the occupied
-/// first.
-pub(crate) fn symmetric_product(
-    n: usize,
-    n_occ: usize,
-    scale: f64,
-    y: &[f64],
-    c: &[f64],
-    m: &mut [f64],
-) {
-    m.fill(0.0);
-    for i in 0..n_occ {
-        let (yi, ci) = (&y[n * i..][..n], &c[n * i..][..n]);
-        for q in 0..n {
-            let (yq, cq) = (yi[q], ci[q]);
-            for ((to, yp), cp) in m[n * q..][..n].iter_mut().zip(yi).zip(ci) {
-                *to += yp * cq + cp * yq;
-            }
-        }
-    }
-    for v in m.iter_mut() {
-        *v *= scale;
-    }
-}
-
-/// Every BLAS extent of `cubic_response`'s run at runs of `s` atoms and blocks of `b`
-/// left factors, each an i32.
-pub(crate) fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
-    let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
-    let w = 3 * s;
-    [
-        q.checked_mul(o * o).and_then(|v| v.checked_mul(w)),
-        n.checked_mul(o * w).and_then(|v| v.checked_mul(b)),
-        n.checked_mul(o).and_then(|v| v.checked_mul(x)),
-        n.checked_mul(n).and_then(|v| v.checked_mul(w)),
-        x.checked_mul(x).and_then(|v| v.checked_mul(x)),
-        n.checked_mul(o).and_then(|v| v.checked_mul(w)),
-    ]
-    .into_iter()
-    .all(|e| e.is_some_and(|e| i32::try_from(e).is_ok()))
 }
 
 /// What each of the cubic's steps that reads `hessian_response`'s

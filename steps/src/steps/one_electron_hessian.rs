@@ -38,11 +38,11 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::{SecondDerivatives, one_electron_terms};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
+use fb_scf::energy_weighted_density;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
-use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, log_widths};
 

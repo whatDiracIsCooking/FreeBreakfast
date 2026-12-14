@@ -18,11 +18,8 @@
 //! `df_cubic`'s run is planned; unset, the Hessian's limit (the larger of
 //! 2 GiB and the least a Hessian runs at) raised to a run of one atom at a
 //! block of every left factor, one pass over B a run; a run of one atom
-//! is logged at `warn`. The run is widened first, at a block of one and
-//! `B^[z]` an atom at a time: a run half-transforms B by every left factor
-//! again, a block only makes fewer passes. Then the block, and last the
-//! slab of `B^[z]`, at most the run, since a narrower slab only walks the
-//! derivative integrals' cells again.
+//! is logged at `warn`. The widths are planned by `fb-scf`'s
+//! [`response_widths`], whose module doc has their order.
 //! The derivative J/K takes its own blocks within the run. A width changes
 //! only the order of the sums. The run logs one line of its widths before
 //! its first group, the run, the block, the slab and the bytes they were
@@ -38,14 +35,15 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CubicResponseSpans, EriManager, FirstDerivatives};
+use fb_scf::cubic::{response_bytes, response_widths};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
-use crate::steps::cubes::{cube_files, extents_fit};
+use crate::steps::cubes::cube_files;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::HessianResponseStep;
@@ -108,58 +106,39 @@ impl CubicResponseOutput {
     }
 }
 
-/// The run's widths, `(s, b, a)`, each the [`widest`]: the most atoms a
-/// run, `s`, from one to `n_atom`, at a block of one left factor and
-/// `B^[z]` an atom at a time; at it the most left factors a block, `b`, at
-/// most `3 n_atom`; then the most atoms of `B^[z]` a slab, `a`, at most
-/// `s`; each with every BLAS extent a 32-bit index and its [`run_bytes`],
-/// the device's alone, within [`run_limit`]. `(0, 0, 0)` when a run of one
+/// The run's widths, `(s, b, a)`, [`response_widths`] within
+/// [`run_limit`]: `(0, 0, 0)` without an aux basis or when a run of one
 /// atom at a block of one does not fit, which `mem_budget` refuses.
 fn widths(shared: &Shared) -> (usize, usize, usize) {
     let Some(aux) = shared.aux.as_ref() else {
         return (0, 0, 0);
     };
     let dims = &shared.dims;
-    let limit = run_limit(shared, aux);
-    let bytes = |w| (run_bytes(shared, aux, w) as usize, 0);
-    let atoms: Vec<usize> = (1..=dims.n_atom)
-        .filter(|&s| extents_fit(dims, s, 1))
-        .collect();
-    let Some(s) = widest(&atoms, (limit, limit), |s| bytes((s, 1, 1))) else {
-        return (0, 0, 0);
-    };
-    let blocks: Vec<usize> = (1..=3 * dims.n_atom)
-        .filter(|&b| extents_fit(dims, s, b))
-        .collect();
-    let b = widest(&blocks, (limit, limit), |b| bytes((s, b, 1))).unwrap_or(0);
-    let a = widest(&Vec::from_iter(1..=s), (limit, limit), |a| bytes((s, b, a))).unwrap_or(0);
-    (s, b, a)
+    response_widths(
+        &dims.eri,
+        aux,
+        (dims.n_atom, dims.n_beta),
+        run_limit(shared, aux),
+    )
 }
 
 /// The bytes a run of `s` atoms at blocks of `b` left factors is sized
 /// within: `[eri] mem_per_gpu`, or unset the Hessian's limit
 /// ([`eri_limit`], the larger of 2 GiB and the least a Hessian runs at)
 /// raised to a run of one atom at a block of every left factor and
-/// `B^[z]` an atom at a time, so an unset key runs a large molecule at the
-/// narrowest run, one pass over B, rather than refusing it.
+/// `B^[z]` an atom at a time ([`response_bytes`]), so an unset key runs a
+/// large molecule at the narrowest run, one pass over B, rather than
+/// refusing it.
 fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
     match shared.options::<EriStep>().mem_per_gpu {
         Some(limit) => limit,
         None => {
-            let every = 3 * shared.dims.n_atom;
-            eri_limit(shared).max(run_bytes(shared, aux, (1, every, 1)))
+            let dims = &shared.dims;
+            let every = 3 * dims.n_atom;
+            let bytes = response_bytes(&dims.eri, aux, (dims.n_atom, dims.n_beta), (1, every, 1));
+            eri_limit(shared).max(bytes)
         }
     }
-}
-
-/// A run's bytes at [`widths`]' `(s, b, a)`: the step's own buffers on
-/// gpu0 ([`CubicResponseSpans::own`]) beside the least of the calls a run
-/// makes of the ERI buffer ([`EriManager::rhf_cubic_response_least`]), as `df_cubic`'s run is sized beside
-/// its call's.
-fn run_bytes(shared: &Shared, aux: &BasisSet, (s, b, a): (usize, usize, usize)) -> u64 {
-    let least =
-        EriManager::rhf_cubic_response_least(&shared.dims.eri, aux, shared.dims.n_beta, (s, b)).0;
-    (least + spans(shared, (s, b, a)).own()) as u64
 }
 
 /// The call's scratch at the widths `(s, b, a)` ([`CubicResponseSpans`]).
