@@ -23,12 +23,12 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
-    Config, CoreHamiltonianStep, Densities, DfGradient, DfHessianStep, DfHessianTable, EriStep,
+    Config, CoreHamiltonianStep, Densities, DfGradient, DfHessian, DfHessianTable, EriStep,
     Gradient, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
     HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
     MoStoreStep, Mp2DensityStep, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
-    Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles, OneElectronGradient, OneElectronHessianStep,
+    Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles, OneElectronGradient, OneElectronHessian,
     OrthogonalizerStep, OverlapStep, ResponseHessianStep, Scf, ScfStep, plan,
 };
 
@@ -46,8 +46,8 @@ const STEPS: [&str; 30] = [
     <OneElectronGradient<Scf> as Step<MainBus>>::NAME,
     <DfGradient<Scf> as Step<MainBus>>::NAME,
     <Gradient<Scf> as Step<MainBus>>::NAME,
-    <OneElectronHessianStep as Step<MainBus>>::NAME,
-    <DfHessianStep as Step<MainBus>>::NAME,
+    <OneElectronHessian<Scf> as Step<MainBus>>::NAME,
+    <DfHessian<Scf> as Step<MainBus>>::NAME,
     <HessianResponseStep as Step<MainBus>>::NAME,
     <ResponseHessianStep as Step<MainBus>>::NAME,
     <HessianStep as Step<MainBus>>::NAME,
@@ -363,7 +363,7 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
         [table, &HessianShellTable::default()].map(|t| format!("{t:?}"))
     };
     let df_hessian: Options = |c| {
-        let table = c.options::<DfHessianStep>();
+        let table = c.options::<DfHessian<Scf>>();
         [table, &DfHessianTable::default()].map(|t| format!("{t:?}"))
     };
     let mp2_response: Options = |c| {

@@ -40,7 +40,8 @@ use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 
-use df::DfHessianStep;
+use crate::steps::densities::Scf;
+use df::DfHessian;
 pub use request::ResponseRequest;
 use sum::HessianStep;
 
@@ -157,7 +158,7 @@ impl Table for HessianTable {
 }
 
 /// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
-/// ([`DfHessianStep`](crate::DfHessianStep)), every key at its default
+/// ([`DfHessian`](crate::DfHessian)), every key at its default
 /// when absent (`docs/hessian.md`, "Config"). It tunes and plans nothing:
 /// it is read where the SCF's Hessian is planned, and refused, as a table
 /// whose step the plan does not hold, beside `[mp2]` or `[casscf]`, whose
@@ -166,15 +167,15 @@ impl Table for HessianTable {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, DfHessianStep};
+/// use fb_steps::{Config, DfHessian, Scf};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert_eq!(config.options::<DfHessianStep>().cross_pair_threshold, None);
+/// assert_eq!(config.options::<DfHessian<Scf>>().cross_pair_threshold, None);
 /// let text = format!("{base}[df_hessian]\ncross_pair_threshold = 1e-6\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
-/// assert_eq!(config.options::<DfHessianStep>().cross_pair_threshold, Some(1e-6));
+/// assert_eq!(config.options::<DfHessian<Scf>>().cross_pair_threshold, Some(1e-6));
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -215,7 +216,10 @@ impl Table for DfHessianTable {
         if tau > 0.0 && tau.is_finite() {
             return Ok(());
         }
-        let at = config.tables.at(DfHessianStep::TABLE).unwrap_or_default();
+        let at = config
+            .tables
+            .at(DfHessian::<Scf>::TABLE)
+            .unwrap_or_default();
         Err(Error::config(format!(
             "{at}: [df_hessian] cross_pair_threshold = {tau}, which is not a positive finite \
              number"

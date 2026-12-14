@@ -700,16 +700,18 @@ steps they are folded into and the density contract, is
 Six steps of `fb-steps` after `gradient`'s four:
 
 ```text
-scf ─┬─ densities ─ one_electron_gradient ─┐
-     ├─ mo_store ┄┬┄ df_gradient ──────────┼─ gradient ──┐
-     │            │        │                             │
-     │            │        └─ df_hessian ────────────────┤
-     │            └┄ hessian_response ───────────────────┤
-     └─ one_electron_hessian ────────────────────────────┴─ hessian
+scf ─┬─ densities ─┬─ one_electron_gradient ─┐
+     │             └─ one_electron_hessian ──┼───────────────┐
+     ├─ mo_store ┄┬┄ df_gradient ────────────┼─ gradient ──┐ │
+     │            │        └─ df_hessian ────┼─────────────┤ │
+     │            └┄ hessian_response ───────┘             ├─┴─ hessian
+     └─────────────────────────────────────────────────────┘
+
+df_hessian reads densities too: its pair's D
 
 ┄ an optional read: an edge where mo_store is planned
 
-hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing)
+hessian_shell ─┬─ one_electron_hessian    (beside the SCF, and densities)
                ├─ df_hessian
                ├─ hessian_response
                ├┄ one_electron_gradient   (an optional read: its first derivatives)
@@ -729,9 +731,11 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   where it is planned and nothing where it is not. Where it is,
   `df_gradient` takes A and u from its occupied block and runs no pass
   one ([`gradient.md`](gradient.md), "Steps").
-- **`one_electron_hessian`**, a host step with no lock: the four
-  one-electron terms' second derivatives and V_nn's, on the host pool,
-  each of `hessian_shell`'s stores contracted with D or W
+- **`one_electron_hessian`**, a host step with no lock,
+  `OneElectronHessian<Scf>` ([`derivatives.md`](derivatives.md), "The
+  Hessian's steps"): the four one-electron terms' second derivatives
+  and V_nn's, on the host pool, each of `hessian_shell`'s stores
+  contracted with `densities`' D or W
   (`HessianLayout`'s `contract_invariant` and `contract_potential_en`),
   and `fb_basis::molecule`'s `nuclear_repulsion_hessian`, beside its
   gradient: `fb_integrals_host::df_hessian::one_electron_terms`. It
@@ -742,9 +746,11 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   cross terms took when they built it (#2679); the store always holds
   M¹ where the step runs, since only its first derivatives past the
   host cap refuse the plan ("The one-electron store"). It leaves the three-center and cross-term parts of E_J^xy and E_x^xy on
-  the host. Its body is `fb_integrals::EriManager::rhf_hessian`; the
-  step keeps its carve, the cross terms' localization under `[df_hessian]
-  cross_pair_threshold`, its files and its lines.
+  the host. It is `DfHessian<Scf>` ([`derivatives.md`](derivatives.md), "The Hessian's
+  steps"): the generic body gathers M¹ and makes the one
+  `fb_integrals::EriManager::hessian` call; the SCF's hook gives the
+  pair `(d, D)` at `densities`' D and the pairs' store twice, or
+  localized under `[df_hessian] cross_pair_threshold`.
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
   gathered from `hessian_shell`'s store, then the right-hand sides a
@@ -874,7 +880,7 @@ second derivatives pass `[hessian_shell] one_electron_bytes` when it is set,
 `hessian_response` gathers whole, and `one_electron_hessian` builds S's,
 T's and V's second derivatives itself after the SCF, one run of atoms
 (`HessianLayout::batches`) and one operator at a time into one run's
-space of its pinned scratch beside W, each contracted before the next.
+space of its pinned scratch, each contracted before the next.
 A run is the longest run of atoms whose S, T and V runs each hold at
 most the key's bytes, 256 MiB with it unset, an atom past it a run
 alone; the layout's contraction adds each atom into the Hessian in the
@@ -1981,7 +1987,7 @@ The time is the CPHF's products at any width. So nothing here reopens
 `hessian_response`'s first scope, "constants", is M¹ on the host pool,
 the constants filled on the step's thread, and their two uploads. Its
 own work is small; its time is a wait for the host pool (#2399).
-`one_electron_hessian` reads the SCF alone, so it starts beside
+`one_electron_hessian` reads `densities` alone of the SCF's, so it starts beside
 `hessian_response` as the SCF ends, and its V second derivative holds
 every pool thread. rayon's workers take a job installed from outside
 the pool, M¹ here, only when no task of the running one is left to

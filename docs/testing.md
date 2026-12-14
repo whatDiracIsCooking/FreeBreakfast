@@ -422,7 +422,7 @@ milestone (the "measured too small to pay" rows):
 | File | s | Cases (slow) | Chain runs by target | Direct calls | Loads | Outcome |
 |---|---|---|---|---|---|---|
 | `qd_nevpt2_gradient_device` | 96.8 | 6 (0) | casscf_gradient ×5, nevpt2 ×1 | - | 3 | converted to fb-mcscf, one chain run kept (#3794, #3795) |
-| `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | STAYS: measured too small to pay (~1.6 s), fixture cost an fb-scf probe over `EriManager::rhf_hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807) |
+| `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | STAYS: measured too small to pay (~1.6 s), fixture cost an fb-scf probe over `EriManager::hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807) |
 | `nevpt2_gradient_device` | 31.4 | 5 (0) | casscf_gradient ×3, nevpt2 ×1 | - | 10 | converted to fb-mcscf, one chain run kept (#3663, #3792) |
 | `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (~4 s) (#3823) |
 | `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~2.2 s), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |

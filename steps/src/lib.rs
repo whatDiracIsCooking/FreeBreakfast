@@ -37,7 +37,7 @@
 //! `one_electron_gradient` reads `densities`, `df_gradient` reads `eri`, `scf` and, where it is
 //! planned, `mo_store`, which reads `eri` and `scf`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
-//! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[df_hessian] cross_pair_threshold`'s localization),
+//! `one_electron_hessian` reads `densities` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `densities`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[df_hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `hessian_shell` and `mo_store`, which its options plan
 //! (`[scf.response] mo_store_product`, the default, or
@@ -131,9 +131,9 @@
 //! | [`OneElectronGradient`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each, at `densities`' D and W | none |
 //! | [`DfGradient`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ on the host, Coulomb's and exchange's apart under `[gradient] terms`; the SCF's fitted occupied pairs' store, `n_aux × n_occ²`; MP2's fitted store, `n_aux × n_occ × n_mo`, its partner and its two fitted Coulomb vectors; CCSD's S⁰ (then the fitted store) and its partner, `n_aux × n_mo²` each | on every GPU, the SCF's [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end; MP2's and CCSD's [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s, MP2's on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends, their batches tenants of the ERI buffer |
 //! | [`Gradient`] | host | none | the gradient of the SCF, MP2 or CCSD, `n_atom × 3`, under `[gradient] terms` its six terms, and the method's hook's fields | none |
-//! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
+//! | [`OneElectronHessian`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each, at `densities`' D and W | past the host cap, a run's second derivatives, pinned |
 //! | [`HessianShellStep`] | host | none | the one-electron second and first derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), M¹'s by aux shell pair, and their layout, on the host heap | none |
-//! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
+//! | [`DfHessian`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the CPHF's U, B, `B̃` and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U and the CPHF's vectors; their pinned staging |
 //! | [`ResponseHessianStep`] | gpu0 | gpu0 | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, on the host | on gpu0, [`fb_scf::hessian_response::ProductSpans`]': E, a batch of atoms' U and `B̃`, the packed occupied blocks and the three products; pinned, their staging and H_resp's host end |
 //! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
@@ -261,7 +261,7 @@ pub use steps::gradient::df::{DfGradient, DfGradientOutput};
 pub use steps::gradient::sum::{Gradient, GradientHook, GradientOutput};
 pub use steps::gradient::{GradientTable, Terms};
 pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
-pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
+pub use steps::hessian::df::{DfHessian, DfHessianOutput, HessianContract, HessianSides};
 pub use steps::hessian::response::{ResponseHessianOutput, ResponseHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
 pub use steps::hessian::{DfHessianTable, HessianTable, ResponseRequest};
@@ -289,7 +289,7 @@ pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevp
 pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradient, OneElectronGradientOutput};
-pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
+pub use steps::one_electron_hessian::{OneElectronHessian, OneElectronHessianOutput};
 pub use steps::orthogonalizer::{OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
 pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};

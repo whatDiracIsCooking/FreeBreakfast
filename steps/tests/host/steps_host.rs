@@ -49,10 +49,9 @@ use fb_core_gpu::flow::{
 use common::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
-    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessianStep, EriManager, EriStep,
-    Gradient, GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
-    OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, Scf, ScfStep,
-    plan,
+    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessian, EriManager, EriStep, Gradient,
+    GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
+    OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep, Scf, ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -1310,27 +1309,25 @@ fn one_electron_hessian_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flo
         .add(EriStep)
         .add(ScfStep)
         .add(HessianShellStep)
-        .add(OneElectronHessianStep);
+        .add(Densities::<Scf>(PhantomData))
+        .add(OneElectronHessian::<Scf>(PhantomData));
     dag.build(MainBus::setup(config, Backing::Dry).unwrap())
         .unwrap()
 }
 
-/// The `one_electron_hessian` step, dry: a host step, its one scratch
-/// region W's `n_ao²` doubles pinned beside gpu0 and none on the device;
-/// an open shell refused `Unsupported` in its `mem_budget`, naming the
-/// step.
+/// The `one_electron_hessian` step, dry: a host step with no scratch,
+/// `densities`' D and W read in place of W's pinned `n_ao²`; an open
+/// shell refused `Unsupported` in `densities`' `mem_budget`, which it
+/// reads.
 #[test]
-fn the_one_electron_hessian_is_a_host_step_with_ws_scratch() {
+fn the_one_electron_hessian_is_a_host_step_with_no_scratch() {
     let plan = one_electron_hessian_plan(0, 1);
     let shared = plan.bus().shared();
     assert_eq!(
-        <OneElectronHessianStep as Step<MainBus>>::placement(shared),
+        <OneElectronHessian<Scf> as Step<MainBus>>::placement(shared),
         Placement::Host
     );
     plan.budget(&Executor::new(2)).unwrap();
-    let n = plan.bus().shared().dims.n_ao;
-    let mut w = Layout::new();
-    w.span::<f64>(n * n);
     let regions: Vec<_> = plan
         .bus()
         .ledger()
@@ -1339,17 +1336,13 @@ fn the_one_electron_hessian_is_a_host_step_with_ws_scratch() {
         .filter(|r| r.step == "one_electron_hessian")
         .map(|r| (r.gpu, r.kind, r.bytes))
         .collect();
-    assert_eq!(regions, [(0, Kind::Pinned, aligned(w.bytes()))]);
+    assert_eq!(regions, []);
 
     let error = one_electron_hessian_plan(1, 2)
         .budget(&Executor::new(2))
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    assert!(
-        error.message.contains("one_electron_hessian"),
-        "{}",
-        error.message
-    );
+    assert!(error.message.contains("densities"), "{}", error.message);
 }
 
 /// The `hessian_shell` step alone over `xyz` in cc-pVDZ at `extra`'s
@@ -1494,9 +1487,8 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
 /// second derivatives' `2 invariant_len + potential_len` doubles and S's,
 /// T's and V's first derivatives' `2 first_len + potential_first_len`,
 /// `M¹` alone held (its bytes not among the difference),
-/// `one_electron_hessian`'s pinned scratch W's `n_ao²`
-/// and the largest atom's S or V run beside it, where the whole store's
-/// plan has W's alone, and `hessian_response`'s batch line saying it
+/// `one_electron_hessian`'s pinned scratch the largest atom's S or V
+/// run, where the whole store's plan has no scratch of it, and `hessian_response`'s batch line saying it
 /// builds S^x, T^x and V^x a batch at a time, where the whole store's
 /// says nothing of them.
 #[test]
@@ -1543,16 +1535,13 @@ fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_ti
         runs.output(HessianResponseStep).batch()
     );
     assert!(!whole.output(HessianResponseStep).batch().contains(built));
-    let n = shared.dims.n_ao;
-    for (plan, space) in [(&whole, 0), (&runs, space)] {
-        let mut pinned = Layout::new();
-        pinned.span::<f64>(n * n);
-        pinned.span::<f64>(space);
-        assert_eq!(
-            regions_of(plan, "one_electron_hessian"),
-            [(0, Kind::Pinned, aligned(pinned.bytes()))]
-        );
-    }
+    assert_eq!(regions_of(&whole, "one_electron_hessian"), []);
+    let mut pinned = Layout::new();
+    pinned.span::<f64>(space);
+    assert_eq!(
+        regions_of(&runs, "one_electron_hessian"),
+        [(0, Kind::Pinned, aligned(pinned.bytes()))]
+    );
 }
 
 /// `[scf]` with `[hessian]` over the water in cc-pVDZ / cc-pVDZ-JKFIT at
@@ -1640,7 +1629,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let shared = plan.bus().shared();
     for (placement, want) in [
         (
-            <DfHessianStep as Step<MainBus>>::placement(shared),
+            <DfHessian<Scf> as Step<MainBus>>::placement(shared),
             Placement::AllGpus,
         ),
         (

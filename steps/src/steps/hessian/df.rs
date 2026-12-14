@@ -1,7 +1,11 @@
-//! `df_hessian` (`docs/hessian.md`, "Steps"), the [`EriManager`]'s
-//! explicit pass and cross terms at the SCF's occupied C and the gradient
-//! pass's fitted pairs, and `M¹`, the metric's first derivative, gathered
-//! from `hessian_shell`'s store.
+//! `df_hessian` (`docs/derivatives.md`, "The Hessian's steps";
+//! `docs/hessian.md`, "Steps"): [`DfHessian<M>`], one blanket impl over
+//! the method's hook, [`HessianSides`], which fills the Coulomb pairs, the
+//! store and the two cross sides. The body gathers M¹, the metric's first
+//! derivative, once from `hessian_shell`'s store and ends in one
+//! [`EriManager::hessian`] call: the explicit pass and the cross terms.
+//! The SCF's hook is here: its fitted occupied pairs twice, or localized
+//! under `[df_hessian] cross_pair_threshold`.
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `three_center_hessian.npy`, the explicit pass's three-center term,
@@ -10,46 +14,53 @@
 //! `[hessian] terms` the three-center term holds Coulomb's alone, which no
 //! file says, so a write or a load beside it is refused at setup.
 //!
-//! [`EriManager`]: crate::EriManager
+//! [`EriManager::hessian`]: crate::EriManager::hessian
+
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, HessianInto, Localized, ResidentScratch};
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::densities::{Densities, DensitiesOutput};
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::df::DfGradient;
+use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
-use fb_localization::block_layout;
 
-use super::pieces::{Localizing, localize};
 use super::{cross_columns, eri_limit};
+
+mod hook;
+
+pub use hook::{HessianContract, HessianSides};
 
 /// The three-center term's file.
 const THREE_CENTER: &str = "three_center_hessian.npy";
 /// The two cross terms' files, Coulomb's then exchange's.
 const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.npy"];
 
-/// The `df_hessian` step: the explicit pass and the cross terms of the
-/// DF-RHF Hessian's two-electron explicit part (`docs/hessian.md`, "The
+/// The `df_hessian` step of method `M`, one blanket impl over its
+/// [`HessianSides`]: the explicit pass and the cross terms of the
+/// Hessian's two-electron explicit part (`docs/hessian.md`, "The
 /// equations", "The passes", items 1 and 2), on every GPU under the
-/// [`EriManager`]'s lock: [`EriManager::hessian`] at the SCF's occupied C
-/// and the fitted occupied pairs `df_gradient` left, with M¹, the metric's
-/// first derivative, gathered on the host pool from `hessian_shell`'s
-/// store by aux shell pair into pinned scratch (bitwise the matrix
-/// [`metric_derivative_into`] builds) and uploaded to gpu0 for the cross
-/// terms. Under `[hessian] terms` the pass
-/// is split into its Coulomb and exchange parts. The ERI buffer holds the
+/// [`EriManager`]'s lock. M¹ is gathered on the host pool from
+/// `hessian_shell`'s store by aux shell pair into pinned scratch (bitwise
+/// the matrix [`metric_derivative_into`] builds) and uploaded to gpu0 for
+/// the cross terms; the hook then hands the pairs, the store and the
+/// sides to [`EriManager::hessian`]. Under `[hessian] terms` the pass is
+/// split into its Coulomb and exchange parts. The ERI buffer holds the
 /// cross terms' batch of occupied columns: the `eri` step makes the
-/// manager at the most columns `[eri] mem_per_gpu` holds. The pass and the cross terms span
-/// every GPU of the run (`docs/hessian.md`, "Every GPU").
+/// manager at the most columns `[eri] mem_per_gpu` holds. The pass and
+/// the cross terms span every GPU of the run (`docs/hessian.md`, "Every
+/// GPU").
 ///
 /// The store always holds M¹ where this step runs: `hessian_shell` drops
 /// its second derivatives and then S's, T's and V's first past the host
@@ -59,7 +70,7 @@ const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.n
 /// [`EriManager::hessian`]: crate::EriManager::hessian
 /// [`metric_derivative_into`]: fb_integrals_host::df_metric_hessian::metric_derivative_into
 #[derive(Clone, Copy)]
-pub struct DfHessianStep;
+pub struct DfHessian<M>(pub PhantomData<M>);
 
 /// The explicit pass's terms on the host, each `3 n_atom × 3 n_atom`: the
 /// three-center term `Σ Γ d²(mn|P)` over `Γᴶ + Γᴷ`, or over `Γᴶ` with
@@ -96,55 +107,40 @@ impl DfHessianOutput {
 }
 
 /// `df_hessian`'s scratch on each GPU: [`EriManager::hessian_scratch`]'s
-/// bytes at its one Coulomb pair at the start of each kind, then on gpu0
-/// M¹, `3 n_aux²`, its pinned host end, and the pair's fitted vector d,
-/// `n_aux` pinned; under `[df_hessian] cross_pair_threshold`, gpu0's
-/// [`Localizing`] after them. One layout for `mem_budget`'s declaration
-/// and the body's carving.
-fn df_hessian_layout(
+/// bytes at the method's Coulomb pairs at the start of each kind, then on
+/// gpu0 M¹, `3 n_aux²`, and its pinned host end, whose spans it returns,
+/// the layouts left past them for the method's tenants. One layout for
+/// `mem_budget`'s declaration and the body's carving.
+///
+/// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
+fn pass_layout(
     shared: &Shared,
+    pairs: usize,
     gpu: usize,
-) -> (Layout, Layout, Option<[Span<f64>; 3]>, Option<Localizing>) {
+) -> (Layout, Layout, Option<[Span<f64>; 2]>) {
     let dims = &shared.dims;
     let (device_bytes, pinned_bytes) =
-        EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0));
+        EriManager::hessian_scratch(&dims.eri, dims.n_atom, pairs, (0, 0));
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(device_bytes);
     let _: Span<u8> = pinned.span(pinned_bytes);
     let q = dims.eri.n_aux;
-    let m1 = (gpu == GPU0).then(|| {
-        [
-            device.span(3 * q * q),
-            pinned.span(3 * q * q),
-            pinned.span(q),
-        ]
-    });
-    let threshold = shared.options::<DfHessianStep>().cross_pair_threshold;
-    let localizing = (gpu == GPU0 && threshold.is_some()).then(|| {
-        let (n, o) = (dims.n_ao, dims.n_beta);
-        Localizing {
-            block: block_layout(&mut device, &mut pinned, n, dims.n_atom, o),
-            c: device.span(n * o),
-            w: device.span(n * o),
-            u: device.span(o * o),
-            h_c: pinned.span(n * o),
-            h_w: pinned.span(n * o),
-            h_u: pinned.span(o * o),
-            h_sorted: pinned.span(o * o),
-            h_centroids: pinned.span(4 * o),
-            h_order: pinned.span(o),
-        }
-    });
-    (device, pinned, m1, localizing)
+    let m1 = (gpu == GPU0).then(|| [device.span(3 * q * q), pinned.span(3 * q * q)]);
+    (device, pinned, m1)
 }
 
-impl Step<MainBus> for DfHessianStep {
+impl<M: HessianSides> Step<MainBus> for DfHessian<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+    DfGradient<M>: Step<MainBus, Output = DfGradientOutput>,
+{
     const NAME: &'static str = "df_hessian";
     type Output = DfHessianOutput;
     type Reads = (
         EriStep,
         ScfStep,
-        DfGradient<crate::Scf>,
+        Densities<M>,
+        DfGradient<M>,
         HessianShellStep,
         OverlapStep,
     );
@@ -172,10 +168,11 @@ impl Step<MainBus> for DfHessianStep {
         Placement::AllGpus
     }
 
-    /// [`EriManager::hessian_scratch`]'s bytes on every GPU at one Coulomb
-    /// pair, at the start of each kind's region, then M¹, its host end and
-    /// the pair's fitted vector on gpu0; the
-    /// manager's lock and every GPU's; the terms on the heap.
+    /// [`EriManager::hessian_scratch`]'s bytes on every GPU at the
+    /// method's Coulomb pairs, at the start of each kind's region, then M¹
+    /// and its host end on gpu0 and the method's tenants
+    /// ([`HessianSides::tenants`]); the manager's lock and every GPU's;
+    /// the terms on the heap.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first.
@@ -214,7 +211,10 @@ impl Step<MainBus> for DfHessianStep {
             )));
         }
         for gpu in 0..budget.gpus() {
-            let (device, pinned, _, _) = df_hessian_layout(shared, gpu);
+            let (mut device, mut pinned, m1) = pass_layout(shared, M::PAIRS, gpu);
+            if m1.is_some() {
+                M::tenants(shared, (&mut device, &mut pinned));
+            }
             budget.scratch(gpu, Kind::Device, device.bytes());
             budget.scratch(gpu, Kind::Pinned, pinned.bytes());
         }
@@ -228,20 +228,17 @@ impl Step<MainBus> for DfHessianStep {
         })
     }
 
-    /// Under `[df_hessian] cross_pair_threshold` the occupied orbitals
-    /// localized first; then [`EriManager::rhf_hessian`]: M¹ gathered from
-    /// `hessian_shell`'s store and uploaded to gpu0, the fitted Coulomb
-    /// vector `d = 2 Σ_i c_ii` of the gradient pass's pairs, and the pass
-    /// with the cross terms over the DF-RHF store at the SCF's occupied C
-    /// (or the localized `C U`) and D, into the carved M¹ and the terms.
+    /// M¹ gathered from `hessian_shell`'s store on the host pool and
+    /// uploaded to gpu0; then the method's hook ([`HessianSides::sides`])
+    /// fills the pairs, the store and the sides, and hands them to
+    /// [`EriManager::hessian`], into the carved M¹ and the terms.
     ///
     /// # Errors
-    /// The upload's and the pass's ([`EriManager::hessian`]), its
-    /// `Unsupported`s refused already by `mem_budget`; the wrapper names the
-    /// step.
+    /// The upload's, the hook's and the pass's ([`EriManager::hessian`]),
+    /// its `Unsupported`s refused already by `mem_budget`; the wrapper
+    /// names the step.
     ///
     /// [`EriManager::hessian`]: crate::EriManager::hessian
-    /// [`EriManager::rhf_hessian`]: crate::EriManager::rhf_hessian
     fn compute(
         out: &mut DfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -251,52 +248,58 @@ impl Step<MainBus> for DfHessianStep {
     ) -> Status {
         let shared = view.shared();
         let dims = &shared.dims;
-        let (n, o) = (dims.n_ao, dims.n_beta);
+        let (o, q) = (dims.n_beta, dims.eri.n_aux);
         let aux = aux_basis::<Self>(shared)?;
-        let scf = view.read(ScfStep);
-        let pass = view.read(DfGradient::<crate::Scf>(std::marker::PhantomData));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let (_, _, m1, localizing) = df_hessian_layout(shared, GPU0);
-        let [m1, h_m1, h_d] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
+        let (mut device, mut pinned, m1) = pass_layout(shared, M::PAIRS, GPU0);
+        let [m1, h_m1] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
         let mut m1 = scratch.device(GPU0, m1);
-        let mut h_d = scratch.pinned(GPU0, h_d);
-        // The cross terms' factors: C, or localized, C U.
-        let threshold = shared.options::<Self>().cross_pair_threshold;
-        let localized = match (localizing, threshold) {
-            (Some(spans), Some(tau)) => {
-                let _stage = scope!(info, "localization");
-                let overlap = view.read(OverlapStep);
-                Some((
-                    localize(held.gpu(GPU0), shared, scratch, spans, (&scf, overlap.s()))?,
-                    tau,
-                ))
-            }
-            _ => None,
+        let mut h_m1 = scratch.pinned(GPU0, h_m1);
+        let metric = scope!("metric derivative");
+        let store = view.read(HessianShellStep);
+        shared
+            .host_pool()
+            .install(|| metric_first_gather(aux, store.metric_first(), &mut h_m1));
+        // Its `Pending` dropped: nothing rewrites the host end, which stays
+        // carved to the step-end sync.
+        drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
+        drop(metric);
+        out.pairs = o * o;
+        let mut pass = |held: &mut Held<'_>, contract: HessianContract<'_>| {
+            let HessianContract {
+                coulomb,
+                store,
+                sides,
+                localized,
+            } = contract;
+            let [cross_j, cross_k] = &mut out.cross;
+            let _terms = scope!(info, "three-center and cross terms");
+            manager.hessian(
+                &dims.eri,
+                (&shared.basis, aux),
+                held,
+                &mut ResidentScratch::new(scratch, (0, 0)),
+                coulomb,
+                store,
+                HessianInto {
+                    three_center: &mut out.three_center[..],
+                    exchange: out.exchange.as_mut().map(|h| &mut h[..]),
+                    gradient: None,
+                    cross: Some((
+                        part(&m1, 0, 3 * q * q),
+                        &[sides],
+                        [&mut cross_j[..], &mut cross_k[..]],
+                    )),
+                    localized: localized.map(|(rotation, threshold)| Localized {
+                        rotation,
+                        threshold,
+                        kept: &mut out.pairs,
+                    }),
+                },
+            )
         };
-        let [cross_j, cross_k] = &mut out.cross;
-        manager.rhf_hessian(
-            &dims.eri,
-            (&shared.basis, aux, shared.host_pool()),
-            held,
-            scratch,
-            (&mut m1, scratch.pinned(GPU0, h_m1), &mut h_d),
-            view.read(HessianShellStep).metric_first(),
-            (
-                pass.pairs(),
-                part(scf.c_device(), 0, n * o),
-                part(scf.d_device(), 0, n * n),
-            ),
-            localized
-                .as_ref()
-                .map(|((c_loc, u), tau)| (part(c_loc, 0, n * o), &u[..], *tau)),
-            (
-                &mut out.three_center[..],
-                out.exchange.as_mut().map(|h| &mut h[..]),
-            ),
-            [&mut cross_j[..], &mut cross_k[..]],
-            &mut out.pairs,
-        )?;
+        M::sides(view, held, scratch, (&mut device, &mut pinned), &mut pass)?;
         let columns = manager.hessian_columns();
         log_widths::<Self>(
             format_args!(
@@ -305,7 +308,7 @@ impl Step<MainBus> for DfHessianStep {
             ),
             columns == 1 && 1 < o,
         );
-        if localized.is_some() {
+        if shared.options::<Self>().cross_pair_threshold.is_some() {
             log::info!(
                 "df_hessian: the cross terms kept {} of {} occupied pairs",
                 out.pairs,
@@ -337,8 +340,13 @@ impl Step<MainBus> for DfHessianStep {
 }
 
 /// Its three terms' files (the module doc's "Its files").
-impl Entry for DfHessianStep {
+impl<M: HessianSides> Entry for DfHessian<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+    DfGradient<M>: Step<MainBus, Output = DfGradientOutput>,
+{
     type Options = super::DfHessianTable;
+    const METHOD: Option<&'static str> = Some(M::ENERGY);
     fn files(_: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
         let x = 3 * dims.n_atom;
         let terms: [HostArray<DfHessianOutput>; 3] = [

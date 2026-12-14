@@ -28,11 +28,11 @@ use crate::files::{self, File, HostArray, read_back};
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian_response::HessianResponseStep;
-use crate::steps::one_electron_hessian::OneElectronHessianStep;
+use crate::steps::one_electron_hessian::OneElectronHessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
 
-use super::{ORIGIN, df::DfHessianStep, response::ResponseHessianStep, rows};
+use super::{ORIGIN, df::DfHessian, response::ResponseHessianStep, rows};
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -244,8 +244,8 @@ impl Step<MainBus> for HessianStep {
         ScfStep,
         Gradient<crate::Scf>,
         DfGradient<crate::Scf>,
-        OneElectronHessianStep,
-        DfHessianStep,
+        OneElectronHessian<crate::Scf>,
+        DfHessian<crate::Scf>,
         HessianResponseStep,
         ResponseHessianStep,
     );
@@ -259,7 +259,7 @@ impl Step<MainBus> for HessianStep {
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let terms = crate::Terms(shared.options::<Self>().terms);
         on.request(DfGradient::<crate::Scf>(std::marker::PhantomData), terms);
-        on.request(DfHessianStep, terms);
+        on.request(DfHessian::<crate::Scf>(std::marker::PhantomData), terms);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -338,9 +338,9 @@ impl Step<MainBus> for HessianStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<HessianStep>(shared)?;
-        let one = view.read(OneElectronHessianStep);
+        let one = view.read(OneElectronHessian::<crate::Scf>(std::marker::PhantomData));
         let pass = view.read(DfGradient::<crate::Scf>(std::marker::PhantomData));
-        let explicit = view.read(DfHessianStep);
+        let explicit = view.read(DfHessian::<crate::Scf>(std::marker::PhantomData));
         let response = view.read(ResponseHessianStep);
         let metric_scope = scope!("metric terms");
         let (metric, metric_k) = shared.host_pool().install(|| {

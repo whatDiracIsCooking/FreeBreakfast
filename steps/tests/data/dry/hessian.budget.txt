@@ -20,9 +20,9 @@ overlap                    4.50 KiB            -            -
 response_hessian                  -            -        648 B
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              3.10 MiB     1.37 MiB   997.67 KiB
-scratch (packed)         855.00 KiB   589.75 KiB            -
-  plain sum                2.35 MiB     1.18 MiB            -
-  lower bound            855.00 KiB   589.75 KiB            -
+scratch (packed)         855.00 KiB   585.25 KiB            -
+  plain sum                2.35 MiB     1.17 MiB            -
+  lower bound            855.00 KiB   585.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
 total                    132.22 MiB     1.95 MiB   997.67 KiB
@@ -41,7 +41,7 @@ scratch device 0: packed 855.00 KiB, plain sum 2.35 MiB, lower bound 855.00 KiB 
   overlap                  2.50 KiB at offset 407.75 KiB
   response_hessian        26.75 KiB at offset 0 B
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 589.75 KiB, plain sum 1.18 MiB, lower bound 589.75 KiB (densities + hessian_response + one_electron_hessian)
+scratch pinned 0: packed 585.25 KiB, plain sum 1.17 MiB, lower bound 585.25 KiB (densities + hessian_response)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 576.25 KiB
   df_gradient            128.25 KiB at offset 0 B
@@ -51,7 +51,6 @@ scratch pinned 0: packed 589.75 KiB, plain sum 1.18 MiB, lower bound 589.75 KiB 
   hessian                 22.25 KiB at offset 0 B
   hessian_response       576.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
-  one_electron_hessian     4.50 KiB at offset 585.25 KiB
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 62.50 KiB
   response_hessian        13.25 KiB at offset 0 B

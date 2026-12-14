@@ -56,8 +56,8 @@ const MARKERS: [&str; 44] = [
     ".add(OneElectronGradient::<",
     ".add(DfGradient::<",
     ".add(Gradient::<",
-    ".add(OneElectronHessianStep)",
-    ".add(DfHessianStep)",
+    ".add(OneElectronHessian::<",
+    ".add(DfHessian::<",
     ".add(HessianResponseStep)",
     ".add(HessianStep)",
     ".add(Mp2PairsStep)",
@@ -90,19 +90,19 @@ const MARKERS: [&str; 44] = [
 /// struct over the method `fb-steps` declares, added as
 /// `.add(Densities::<Scf>(PhantomData))` (`docs/derivatives.md`, "The
 /// property steps").
-const PROPERTY_STEPS: [&str; 5] = [
+const PROPERTY_STEPS: [&str; 7] = [
     "Densities",
     "OneElectronGradient",
     "DfGradient",
     "Gradient",
     "Multipoles",
+    "OneElectronHessian",
+    "DfHessian",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 21] = [
+const STEPS: [&str; 19] = [
     "LocalizationStep",
-    "OneElectronHessianStep",
-    "DfHessianStep",
     "HessianResponseStep",
     "HessianStep",
     "Mp2PairsStep",

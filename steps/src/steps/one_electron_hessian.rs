@@ -1,11 +1,10 @@
-//! The one-electron part of the closed-shell Hessian, at the SCF's
-//! converged orbitals: `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear
-//! repulsion's second derivative, each `3 n_atom × 3 n_atom` in
-//! hartree/bohr² at `(3 A + k) 3 n_atom + 3 B + l`, in the atoms' order
-//! (`docs/hessian.md`, "The equations", "Steps"). D is the SCF's host
-//! copy; W = 2 C_occ diag(ε_occ) C_occᵀ is formed on the host into the
-//! step's pinned scratch, as `one_electron_gradient` forms it. The three
-//! second derivatives are `hessian_shell`'s store, built beside the SCF;
+//! `one_electron_hessian` (`docs/derivatives.md`, "The property steps"),
+//! one body over every method: the one-electron part of the Hessian at
+//! its method's D and W, `densities`' host copies: `Σ D d²T`, `Σ D d²V`,
+//! `−Σ W d²S` and the nuclear repulsion's second derivative, each
+//! `3 n_atom × 3 n_atom` in hartree/bohr² at `(3 A + k) 3 n_atom + 3 B +
+//! l`, in the atoms' order (`docs/hessian.md`, "The equations", "Steps").
+//! The three second derivatives are `hessian_shell`'s store, built beside the SCF;
 //! this step contracts each with its matrix inside the host integrals'
 //! pool, a dot of each shell pair's block with the same block of D or W
 //! ([`HessianLayout`](fb_integrals_host::hessian_store::HessianLayout)), and
@@ -16,7 +15,7 @@
 //! `hessian_shell` holds no second derivative, the step builds them
 //! itself, a run of atoms at a time
 //! ([`second_derivative_runs`]), each of S, T and V in turn into one
-//! run's space of its pinned scratch beside W, contracting each before
+//! run's space, its pinned scratch, contracting each before
 //! the next: the same Hessian, bitwise (the layout's "A run at a time"),
 //! each run's integrals on its own `install`. It logs at `info` the runs
 //! it took and their space.
@@ -29,26 +28,26 @@
 //! load reads them in place of the integrals, and a loaded step writes the
 //! bytes it read.
 
+use std::marker::PhantomData;
 use std::ops::Range;
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::{SecondDerivatives, one_electron_terms};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_scf::energy_weighted_density;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::densities::{Densities, DensitiesOutput, Method};
 use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
-use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, log_widths};
 
-/// The step.
+/// The `one_electron_hessian` step of method `M`, one blanket impl.
 #[derive(Clone, Copy)]
-pub struct OneElectronHessianStep;
+pub struct OneElectronHessian<M>(pub PhantomData<M>);
 
 /// The four terms on the host, each `3 n_atom × 3 n_atom` at
 /// `(3 A + k) 3 n_atom + 3 B + l`, hartree/bohr², symmetric.
@@ -85,10 +84,9 @@ impl OneElectronHessianOutput {
     }
 }
 
-/// The step's pinned scratch: W, `n_ao²`, then, with `runs`, the largest
-/// of their S and V runs ([`HessianLayout::invariant_run`],
-/// [`HessianLayout::potential_run`]).
-fn tenants(n: usize, layout: &HessianLayout, runs: &[Range<usize>]) -> (Layout, [Span<f64>; 2]) {
+/// The step's pinned scratch: with `runs`, the largest of their S and V
+/// runs ([`HessianLayout::invariant_run`], [`HessianLayout::potential_run`]).
+fn tenants(layout: &HessianLayout, runs: &[Range<usize>]) -> (Layout, Span<f64>) {
     let space = runs
         .iter()
         .map(|atoms| {
@@ -98,9 +96,8 @@ fn tenants(n: usize, layout: &HessianLayout, runs: &[Range<usize>]) -> (Layout, 
         .max()
         .unwrap_or(0);
     let mut l = Layout::new();
-    let w = l.span(n * n);
     let run = l.span(space);
-    (l, [w, run])
+    (l, run)
 }
 
 /// The four terms' files, in the `Output`'s order, each
@@ -112,41 +109,34 @@ const FILES: [&str; 4] = [
     "nuclear_repulsion_hessian.npy",
 ];
 
-impl Step<MainBus> for OneElectronHessianStep {
+impl<M: Method> Step<MainBus> for OneElectronHessian<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+{
     const NAME: &'static str = "one_electron_hessian";
     type Output = OneElectronHessianOutput;
-    type Reads = (ScfStep, HessianShellStep);
+    type Reads = (Densities<M>, HessianShellStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronHessianOutput> {
         &bus.one_electron_hessian
     }
 
-    /// The four terms on the heap, `(3 n_atom)²` doubles each, and W's
-    /// `n_ao²` in the pinned scratch, the host's one scratch kind; where
-    /// `hessian_shell` holds no second derivative, a run's space beside
-    /// it (the module doc's "Past the host cap").
-    ///
-    /// # Errors
-    /// `Unsupported` for an open shell: W is the closed shell's.
+    /// The four terms on the heap, `(3 n_atom)²` doubles each; where
+    /// `hessian_shell` holds no second derivative, a run's space in the
+    /// pinned scratch, the host's one scratch kind (the module doc's "Past
+    /// the host cap").
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OneElectronHessianOutput> {
         let dims = &shared.dims;
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "the {} step takes a closed shell, not {} alpha and {} beta electrons",
-                Self::NAME,
-                dims.n_alpha,
-                dims.n_beta
-            )));
-        }
         let layout = HessianLayout::new(
             &shared.basis,
             &point_charges(&shared.molecule),
             POTENTIAL_PAIR_BOUND,
         );
-        let runs = second_derivative_runs(shared, &layout).unwrap_or_default();
-        let (pinned, _) = tenants(dims.n_ao, &layout, &runs);
-        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
+        if let Some(runs) = second_derivative_runs(shared, &layout) {
+            let (pinned, _) = tenants(&layout, &runs);
+            budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
+        }
         let coordinates = 3 * dims.n_atom;
         let terms = coordinates * coordinates;
         Ok(OneElectronHessianOutput {
@@ -165,16 +155,12 @@ impl Step<MainBus> for OneElectronHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let scf = view.read(ScfStep);
-        let n = shared.dims.n_ao;
+        let densities = view.read(Densities::<M>(PhantomData));
         let store = view.read(HessianShellStep);
         let layout = store.layout();
         let runs = second_derivative_runs(shared, layout);
-        let (_, [w, space]) = tenants(n, layout, runs.as_deref().unwrap_or_default());
-        let mut w = scratch.pinned(GPU0, w);
-        let mut space = scratch.pinned(GPU0, space);
         let _terms = scope!(info, "one-electron terms");
-        energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
+        let dw = (densities.d(), densities.w());
         let terms = [
             &mut out.kinetic[..],
             &mut out.potential[..],
@@ -183,6 +169,8 @@ impl Step<MainBus> for OneElectronHessianStep {
         ];
         let on = (&shared.basis, &shared.molecule, layout);
         if let Some(runs) = &runs {
+            let (_, space) = tenants(layout, runs);
+            let mut space = scratch.pinned(GPU0, space);
             let widest = runs.iter().map(ExactSizeIterator::len).max().unwrap_or(0);
             log_widths::<Self>(
                 format_args!(
@@ -196,12 +184,12 @@ impl Step<MainBus> for OneElectronHessianStep {
             );
             let _built = scope!("second-derivative builds and contractions");
             let built = SecondDerivatives::Built(runs, &mut space);
-            one_electron_terms(on, shared.host_pool(), built, (scf.d(), &w), terms);
+            one_electron_terms(on, shared.host_pool(), built, dw, terms);
         } else {
             let _contractions = scope!("second-derivative contractions");
             let stored =
                 SecondDerivatives::Stored([store.kinetic(), store.potential(), store.overlap()]);
-            one_electron_terms(on, shared.host_pool(), stored, (scf.d(), &w), terms);
+            one_electron_terms(on, shared.host_pool(), stored, dw, terms);
         }
         Ok(())
     }
@@ -228,8 +216,12 @@ impl Step<MainBus> for OneElectronHessianStep {
 }
 
 /// The four terms' files (the module doc's "Its files"), each in C order.
-impl Entry for OneElectronHessianStep {
+impl<M: Method> Entry for OneElectronHessian<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+{
     type Options = crate::StepTable;
+    const METHOD: Option<&'static str> = Some(M::ENERGY);
     fn files(_: &Config, dims: &Dims) -> Vec<File<OneElectronHessianOutput>> {
         let shape = Vec::from([3 * dims.n_atom, 3 * dims.n_atom]);
         let terms: [HostArray<OneElectronHessianOutput>; 4] = [

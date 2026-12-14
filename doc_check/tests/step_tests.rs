@@ -83,7 +83,7 @@ const STAYS: &[(&str, &str)] = &[
         "hessian_device",
         "measured too small to pay (~1.6 s: the skew H₂CO 1.0 s and the frequencies 0.6 s in \
          the gate, the cc-pVTZ water and ZnH₂ slow cases); fixture cost: an fb-scf probe \
-         composing `EriManager::rhf_hessian`, `fb_integrals_host::df_hessian` and \
+         composing `EriManager::hessian`, `fb_integrals_host::df_hessian` and \
          `fb_scf::hessian_response`, two `orbitals_reference.py` rows and three references \
          moved (#3807)",
     ),

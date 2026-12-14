@@ -1,0 +1,169 @@
+//! `DfHessian<M>`'s hook, [`HessianSides`], what it hands the pass,
+//! [`HessianContract`], and the SCF's impl of it (the parent's module
+//! doc).
+
+use std::marker::PhantomData;
+
+use fb_core::error_handling::Status;
+use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::device::part;
+use fb_core_gpu::flow::{Held, Step, View};
+use fb_core_gpu::scope;
+use fb_integrals::df_eri::{CoulombPair, CrossSide, Store};
+use fb_localization::block_layout;
+
+use super::DfHessian;
+use crate::bus::{MainBus, Shared};
+use crate::steps::GPU0;
+use crate::steps::densities::{Densities, Method, Scf};
+use crate::steps::gradient::df::DfGradient;
+use crate::steps::hessian::pieces::{Localizing, localize};
+use crate::steps::overlap::OverlapStep;
+use crate::steps::scf::ScfStep;
+
+/// The method's hook of [`DfHessian<M>`] (`docs/derivatives.md`, "The
+/// Hessian's steps"): what its explicit pass takes, the Coulomb pairs,
+/// the store and the cross terms' two sides, filled from the method's
+/// reads of the step's `Reads`.
+pub trait HessianSides: Method {
+    /// The Coulomb pairs the method's pass takes, at which the pass's
+    /// scratch is sized ([`EriManager::hessian_scratch`]).
+    ///
+    /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
+    const PAIRS: usize;
+
+    /// Carves the method's tenants on gpu0 into `layouts`, device and pinned,
+    /// past the pass's and M¹'s: what `mem_budget` declares, and the same
+    /// spans [`HessianSides::sides`] carves again.
+    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout));
+
+    /// Fills the Coulomb pairs, the store and the two cross sides into
+    /// the method's tenants (carved from `layouts`, as
+    /// [`HessianSides::tenants`] does) and hands them to `pass`, with the
+    /// localized rotation U and the pair threshold τ where the method
+    /// screens the cross terms' pairs; `pass` is the one
+    /// [`EriManager::hessian`] call.
+    ///
+    /// # Errors
+    /// The method's work's and `pass`'.
+    ///
+    /// [`EriManager::hessian`]: crate::EriManager::hessian
+    fn sides(
+        view: &View<'_, MainBus, DfHessian<Self>>,
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        layouts: (&mut Layout, &mut Layout),
+        pass: &mut dyn FnMut(&mut Held<'_>, HessianContract<'_>) -> Status,
+    ) -> Status
+    where
+        DfHessian<Self>: Step<MainBus>;
+}
+
+/// What a method hands `df_hessian`'s one [`EriManager::hessian`] call
+/// (`docs/derivatives.md`, "The density contract").
+///
+/// [`EriManager::hessian`]: crate::EriManager::hessian
+pub struct HessianContract<'a> {
+    /// The Coulomb pairs `(d, D)`, [`HessianSides::PAIRS`] of them.
+    pub coulomb: &'a [CoulombPair<'a>],
+    /// The store, its fitted slab against its two factors.
+    pub store: Store<'a>,
+    /// The cross terms' two sides.
+    pub sides: [CrossSide<'a>; 2],
+    /// U and τ where the method screens the cross terms' pairs.
+    pub localized: Option<(&'a [f64], f64)>,
+}
+
+/// The SCF's tenants on gpu0: the pair's fitted vector d, `n_aux`
+/// pinned, then under `[df_hessian] cross_pair_threshold` the
+/// [`Localizing`] spans.
+fn scf_tenants(
+    shared: &Shared,
+    (device, pinned): (&mut Layout, &mut Layout),
+) -> (Span<f64>, Option<Localizing>) {
+    let dims = &shared.dims;
+    let h_d = pinned.span(dims.eri.n_aux);
+    let threshold = shared.options::<DfHessian<Scf>>().cross_pair_threshold;
+    let localizing = threshold.is_some().then(|| {
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        Localizing {
+            block: block_layout(device, pinned, n, dims.n_atom, o),
+            c: device.span(n * o),
+            w: device.span(n * o),
+            u: device.span(o * o),
+            h_c: pinned.span(n * o),
+            h_w: pinned.span(n * o),
+            h_u: pinned.span(o * o),
+            h_sorted: pinned.span(o * o),
+            h_centroids: pinned.span(4 * o),
+            h_order: pinned.span(o),
+        }
+    });
+    (h_d, localizing)
+}
+
+/// The SCF's hook (`docs/hessian.md`, "The passes", items 1 and 2): the
+/// gradient pass's fitted occupied pairs against the occupied C on both
+/// sides at s = −1, one Coulomb pair `(d, D)` with `d = 2 Σ_i c_ii` the
+/// pairs' fitted Coulomb vector and D `densities`', and the cross terms'
+/// store its own partner, against C or, under `[df_hessian]
+/// cross_pair_threshold`, against the localized `C U` with U and τ.
+impl HessianSides for Scf {
+    const PAIRS: usize = 1;
+
+    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout)) {
+        scf_tenants(shared, layouts);
+    }
+
+    fn sides(
+        view: &View<'_, MainBus, DfHessian<Self>>,
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        layouts: (&mut Layout, &mut Layout),
+        pass: &mut dyn FnMut(&mut Held<'_>, HessianContract<'_>) -> Status,
+    ) -> Status {
+        let shared = view.shared();
+        let dims = &shared.dims;
+        let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
+        let (h_d, localizing) = scf_tenants(shared, layouts);
+        let scf = view.read(ScfStep);
+        let pass_one = view.read(DfGradient::<Scf>(PhantomData));
+        let pairs = pass_one.pairs();
+        let densities = view.read(Densities::<Scf>(PhantomData));
+        // The cross terms' factors: C, or localized, C U.
+        let threshold = shared.options::<DfHessian<Scf>>().cross_pair_threshold;
+        let localized = match (localizing, threshold) {
+            (Some(spans), Some(tau)) => {
+                let _stage = scope!(info, "localization");
+                let overlap = view.read(OverlapStep);
+                Some((
+                    localize(held.gpu(GPU0), shared, scratch, spans, (&scf, overlap.s()))?,
+                    tau,
+                ))
+            }
+            _ => None,
+        };
+        let mut h_d = scratch.pinned(GPU0, h_d);
+        for (row, v) in h_d.iter_mut().enumerate() {
+            *v = 2.0 * (0..o).map(|i| pairs[q * (i + o * i) + row]).sum::<f64>();
+        }
+        let c_o = part(scf.c_device(), 0, n * o);
+        let pair = (&h_d[..], part(densities.d_gpu0(), 0, n * n));
+        let side = match &localized {
+            Some(((c_loc, _), _)) => {
+                let c_loc = part(c_loc, 0, n * o);
+                CrossSide::new(pairs, c_loc, c_loc, pair)
+            }
+            None => CrossSide::new(pairs, c_o, c_o, pair),
+        };
+        pass(
+            held,
+            HessianContract {
+                coulomb: &[pair],
+                store: Store::new(pairs, c_o, c_o, -1.0),
+                sides: [side, side],
+                localized: localized.as_ref().map(|((_, u), tau)| (&u[..], *tau)),
+            },
+        )
+    }
+}
