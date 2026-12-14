@@ -82,7 +82,7 @@
 //!   `DFMP2` energy differenced): the reference's own error, the energy's
 //!   1e-12 Eh over h = 1e-3 bohr and the residual fourth-order truncation,
 //!   the bar `docs/gradient.md` holds its central differences to. The
-//!   gradient is composed as the `mp2_gradient` step composes it, from
+//!   gradient is composed as MP2's `gradient` composes it, from
 //!   crate functions alone: the probe's relaxed densities and
 //!   [`DfGradient::run`]'s fused three-center term and W_PQ after them,
 //!   then `fb_integrals_host::df_gradient`'s one-electron terms at
@@ -1295,7 +1295,7 @@ const REFERENCE_BAR: f64 = 1e-7;
 const SUM_BAR: f64 = 1e-8;
 
 /// The gradient of the reference case `name` against its Richardson
-/// reference, composed as the `mp2_gradient` step composes it from crate
+/// reference, composed as MP2's `gradient` composes it from crate
 /// functions: [`DfGradient::run`]'s fused three-center term and W_PQ, and
 /// `fb_integrals_host::df_gradient`'s one-electron terms at D_rel and W,
 /// two-electron term and sum. After the guards (the committed C's and z's,

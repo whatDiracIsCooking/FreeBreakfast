@@ -250,6 +250,11 @@ them.
 filled by the method's `Densities<M>`. The one-electron steps read it
 alone, so MP2's and CCSD's run beside their DF pass, which they do not
 today. An `Output` holds no lease, so the SCF's copies D once.
+The CASSCF's D and W come out of `DfGradient<Casscf>`'s pass with the
+store, since W needs the Lagrangian Fock F_L that only that pass forms,
+so `Densities<Casscf>` runs after it and copies pass 0's: the copy is
+kept on purpose, since forming them first would cost more GPU work than
+the 2 n_ao² it saves (#3967).
 
 **`df_gradient` holds the fitted half**: the three-center term, the
 metric weight W_PQ, the pair vectors, the store, and the cross sides as

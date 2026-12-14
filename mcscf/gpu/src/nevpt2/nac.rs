@@ -1355,7 +1355,7 @@ pub fn pieces(
     })
 }
 
-/// The QD-NEVPT2 coupling d_PQ on the host from `casscf_df_gradient`'s
+/// The QD-NEVPT2 coupling d_PQ on the host from the CASSCF's `df_gradient`'s
 /// passes (`docs/nevpt2_gradient.md`, "The coupling"), `n_atom × 3` at
 /// `3 A + k`: each pass's terms by [`crate::nac::numerator`] over `sets`
 /// (the orbital basis, the aux basis and the molecule), each piece's CSF
@@ -1380,7 +1380,7 @@ pub fn pieces(
 )]
 #[allow(
     clippy::type_complexity,
-    reason = "each pass's four arrays, as casscf_df_gradient's output hands them"
+    reason = "each pass's four arrays, as the CASSCF's df_gradient's output hands them"
 )]
 pub fn coupling(
     sets: (&BasisSet, &BasisSet, &fb_basis::molecule::Molecule),

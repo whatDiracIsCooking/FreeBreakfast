@@ -1,6 +1,6 @@
 //! The NEVPT2 nuclear gradient over the parent's reference
 //! (`docs/nevpt2_gradient.md`, "Steps"), as `nevpt2_response`,
-//! `casscf_df_gradient` and `casscf_gradient` sequence it, from crate
+//! the CASSCF's `df_gradient` and `gradient` sequence it, from crate
 //! functions alone and with no SCF in the plan (#3663). [`run`] lays out
 //! one step beside the manager's, [`GradientS`], whose body is five
 //! stages, each a function:
@@ -23,7 +23,7 @@
 //!    multipliers: D, W, the three-center term and the metric weight.
 //! 5. **The sum** ([`sum`]), `fb_integrals_host::df_gradient`'s
 //!    one-electron terms at D and W, its two-electron term at the pass's
-//!    W_PQ, and their total, as `casscf_gradient` sums them.
+//!    W_PQ, and their total, as the CASSCF's `gradient` sums them.
 //!
 //! **A QD state** at fixed weights ([`qd`], #3684) runs the same stages
 //! but the third, which is [`qd_lagrangians`]: over a state average's
@@ -33,7 +33,7 @@
 //! per state K its W (`lagrangian::state`) and `qd_lagrangian` at it over
 //! the QD walk backwards (`common::water::qd_walk_at`), its mix ρ, ζ's pair
 //! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
-//! them to `casscf_df_gradient`. Its tenants are [`lagrangian_spans`]' QD
+//! them to the CASSCF's `df_gradient`. Its tenants are [`lagrangian_spans`]' QD
 //! arm, `Spans::qd` over the QD walks' scratch. The variant's lowest
 //! `frozen` core orbitals are frozen on this arm as on the state-specific
 //! one, through the same [`functional`] (#3794).
@@ -53,8 +53,8 @@
 //! `Tenants::without_q_and_u` set, q and u dropped.
 //!
 //! **A coupling** at fixed weights ([`couplings`], #3754) is the QD
-//! state's stages as `nevpt2_response`, `casscf_df_gradient` and
-//! `nevpt2_nac` sequence `[nac]` with `pieces = true`, every pair P < Q of
+//! state's stages as `nevpt2_response`, the CASSCF's `df_gradient` and
+//! the NEVPT2's `nac` sequence `[nac]` with `pieces = true`, every pair P < Q of
 //! one run: its third is [`couple`], the forward and H_eff's eigenpairs
 //! once, then per pair `nevpt2::nac::pair`, h_PQ's `qd_lagrangian` at W^PQ
 //! and `Pair::tolerance`, D^PT2 at T^PQ (the QD walk forward over the
@@ -1946,7 +1946,7 @@ fn couple(
 
 /// Stage 4 of a coupling's piece, d^CAS's or d^PT2's derivative pass
 /// (`gradient::Tenants::combination`) at its multipliers `mult`, P its
-/// pair coefficients and u its mix, as `casscf_df_gradient` runs it past
+/// pair coefficients and u its mix, as the CASSCF's `df_gradient` runs it past
 /// h_PQ's; every other argument [`pass`]'s.
 #[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
 #[allow(
@@ -2090,7 +2090,7 @@ fn pass(
 
 /// Stage 5, the sum: `fb_integrals_host::df_gradient`'s one-electron
 /// terms at D and W, its two-electron term at the pass's three-center
-/// term and W_PQ, and the total of the five, as `casscf_gradient` takes
+/// term and W_PQ, and the total of the five, as the CASSCF's `gradient` takes
 /// it.
 fn sum(s: &Shared, p: &Passed) -> Vec<f64> {
     let molecule = &s.ask.system.molecule;

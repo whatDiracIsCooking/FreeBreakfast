@@ -13,7 +13,7 @@
 //!   the host's `fb-integrals-host` derivatives at the D and W read back,
 //!   and the two-electron term the pass's three-center term plus the
 //!   metric's at its W_PQ, each term and the total by
-//!   `fb_integrals_host::df_gradient` as the `casscf_gradient` step forms
+//!   `fb_integrals_host::df_gradient` as the CASSCF's `gradient` forms
 //!   them (#3682); the nuclear repulsion's is ω times its derivative, ω = 1.
 //! - **The total's sum over atoms under 1e-9 per component**: translation
 //!   invariance, up to the same residuals.
@@ -881,7 +881,7 @@ fn check(name: &str) {
     );
 
     // The terms and their sum by `fb_integrals_host::df_gradient`, as the
-    // `casscf_gradient` step forms them (W3: composed, not copied). The
+    // CASSCF's `gradient` forms them (W3: composed, not copied). The
     // nuclear repulsion's is ω times its derivative, ω = 1 here.
     let [kinetic, potential, overlap, nuclear] =
         one_electron_terms(&s.basis, &r.molecule, &out.d_host, &out.w_host);
