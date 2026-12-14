@@ -181,8 +181,11 @@ const TAG: &str = "cpp-final:";
 /// writes them, so the scan above does not see them; this list does. The
 /// data README beside them names each generator, and a pytest guard holds
 /// each file to its schema and its pinned bytes. A generator ported into the tree since writes a
-/// file of its own beside them, listed with the port's path (#3531).
-const CARRIED: [(&str, &str); 42] = [
+/// file of its own beside them, listed with the port's path (#3531), and
+/// so does a whole-calculation generator new to the tree whose references
+/// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
+/// #3343).
+const CARRIED: [(&str, &str); 43] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -350,6 +353,10 @@ const CARRIED: [(&str, &str); 42] = [
     (
         "mcscf/gpu/tests/data/nevpt2_hessian/qd_nh3_near_631g_sa2.json",
         "cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json",
+        "tools/emit/dw_qd_nevpt2_hessian_reference.py",
     ),
 ];
 
