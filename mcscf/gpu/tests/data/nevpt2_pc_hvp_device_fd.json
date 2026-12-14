@@ -1,0 +1,71 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Sij": {
+      "difference": [
+        [
+          0.17491047069501048
+        ],
+        [
+          -0.0749238473422494
+        ]
+      ],
+      "value": [
+        -0.004607686010566599,
+        -0.00004954347820929731
+      ]
+    },
+    "cas44_casscf_mixed/Sijr": {
+      "difference": [
+        [
+          0.0001628823933075856
+        ],
+        [
+          -0.00006295714160456305
+        ]
+      ],
+      "value": [
+        -0.007643457698761534,
+        -0.00005125944951071688
+      ]
+    },
+    "cas44_casscf_mixed/Srs": {
+      "difference": [
+        [
+          0.0032662734187369025
+        ],
+        [
+          0.0035146604258581324
+        ]
+      ],
+      "value": [
+        -0.018862293441906958,
+        -0.00039589505350183377
+      ]
+    },
+    "cas44_casscf_mixed/Srsi": {
+      "difference": [
+        [
+          0.0001239507735925453
+        ],
+        [
+          -0.00004264447172122598
+        ]
+      ],
+      "value": [
+        -0.025666784599818075,
+        -0.0006243753843271836
+      ]
+    }
+  },
+  "directions": [
+    33501,
+    33502
+  ],
+  "h": 2.5e-6,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_pc_hvp_device::writes_the_difference_references --test-threads=1",
+    "revision": "7bb011da566b-dirty"
+  },
+  "seed": 3350
+}

@@ -1691,6 +1691,81 @@ fn deltas(inputs: &EnergyInputs<'_>, class: Class, (b0, b1): (usize, usize)) -> 
     out
 }
 
+/// The doubles of scratch [`class_matrices`] takes for `class` over
+/// `counts`: the class's intermediates, then the larger of their builds
+/// and the regrouping's three `d²` and its own.
+pub(super) fn class_matrices_scratch(class: Class, counts: &Counts) -> Result<usize> {
+    let n = counts.act;
+    let d = sizes(class, counts).0;
+    let made: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+    let mut build = einsum_scratch("il,jk->ijkl", &[&[n; 2], &[n; 2]], &[n; 4])?;
+    for &b in matrices(class) {
+        build = build.max(b.scratch(n)?);
+    }
+    Ok(made + build.max(3 * d * d + regroup_scratch(class, n)?))
+}
+
+/// The class's S and K, symmetrized, and its S₁ at `inputs`, built as its
+/// solve builds them, into `out`, laid as [`matrices_len`] says; `region`
+/// holds [`class_matrices_scratch`]'s doubles. For the Hessian-vector
+/// product's line (`super::pc_hvp`). Enqueue-only.
+#[track_caller]
+pub(super) fn class_matrices<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    inputs: &EnergyInputs<'_>,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    out: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let n = counts.act;
+    let d = sizes(class, counts).0;
+    let d2 = d * d;
+    let built = matrices(class);
+    let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
+    let made_len: usize = lens.iter().sum();
+    let (mut made, mut region) = split_at_mut(region, made_len);
+    build(
+        gpu,
+        n,
+        inputs,
+        (built, &lens, false),
+        &mut made,
+        &mut region,
+    )?;
+    let made = part(&made, 0, made_len);
+    let offs = offsets(&lens);
+    let get = |which: Intermediate| -> Part<'_, f64> {
+        let j = built.iter().position(|&b| b == which).unwrap_or(0);
+        part(&made, offs[j], lens[j])
+    };
+    let walk = Walk {
+        gpu,
+        counts,
+        inputs,
+        host,
+        host_info,
+    };
+    let (mut s, mut rest) = split_at_mut(out, d2);
+    let (mut k, mut rest) = split_at_mut(&mut rest, d2);
+    let mut s1 = part_mut(&mut rest, 0, d * n1(class, n));
+    let (mut raw_s, mut rest) = split_at_mut(&mut region, d2);
+    let (mut raw_k, mut work) = split_at_mut(&mut rest, d2);
+    rebuilt(
+        &walk,
+        class,
+        &get,
+        (&mut s, &mut k, &mut s1),
+        (&mut raw_s, &mut raw_k),
+        &mut work,
+    )
+}
+
 /// The class's S and K, symmetrized, and its S₁, built from its
 /// intermediates `get` as the solve builds them, into `s`, `k` and `s1`;
 /// `raw` two `d²` temporaries, `work` the regrouping's scratch past a
