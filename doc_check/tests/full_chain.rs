@@ -21,7 +21,8 @@
 //! line's end, or `[casci]` or `[casscf]`; one of those tables set in
 //! code (`set_table("gradient", …)`) or built (`GradientTable::default()`,
 //! `…Table {`); or a downstream step added to a `Dag`
-//! (`.add(GradientStep)`). It is a text scan, and sees only those
+//! (`.add(GradientStep)`, a property step's instantiation
+//! `.add(OneElectronGradient::<`). It is a text scan, and sees only those
 //! spellings: a config built by a helper of another file, a table parsed
 //! from a string that names none, or a table in a raw string, is not seen;
 //! and a body that calls `loaded` on one path and
@@ -38,7 +39,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 46] = [
+const MARKERS: [&str; 47] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -51,7 +52,8 @@ const MARKERS: [&str; 46] = [
     "HessianTable::",
     "Mp2Table::",
     ".add(LocalizationStep)",
-    ".add(OneElectronGradientStep)",
+    ".add(Densities::<",
+    ".add(OneElectronGradient::<",
     ".add(DfGradientStep)",
     ".add(GradientStep)",
     ".add(OneElectronHessianStep)",
@@ -87,10 +89,15 @@ const MARKERS: [&str; 46] = [
     ".add(CasscfStep)",
 ];
 
+/// The downstream property steps [`MARKERS`] names, each a generic
+/// struct over the method `fb-steps` declares, added as
+/// `.add(Densities::<Scf>(PhantomData))` (`docs/derivatives.md`, "The
+/// property steps").
+const PROPERTY_STEPS: [&str; 2] = ["Densities", "OneElectronGradient"];
+
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 28] = [
+const STEPS: [&str; 27] = [
     "LocalizationStep",
-    "OneElectronGradientStep",
     "DfGradientStep",
     "GradientStep",
     "OneElectronHessianStep",
@@ -275,6 +282,16 @@ fn every_downstream_step_named_is_one_of_fb_steps() {
         );
         assert!(
             MARKERS.contains(&format!(".add({step})").as_str()),
+            "{step} is a marker"
+        );
+    }
+    for step in PROPERTY_STEPS {
+        assert!(
+            source.contains(&format!("pub struct {step}<M>(")),
+            "{step} is no property step of fb-steps"
+        );
+        assert!(
+            MARKERS.contains(&format!(".add({step}::<").as_str()),
             "{step} is a marker"
         );
     }

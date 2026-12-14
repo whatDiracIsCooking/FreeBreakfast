@@ -41,10 +41,12 @@ use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
+use crate::steps::densities::{Ccsd, Mp2, Scf};
 use crate::steps::{
-    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eom, eri, gradient,
-    guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, nevpt2,
-    one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
+    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom, eri,
+    gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
+    nevpt2, one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer,
+    overlap, scf,
 };
 
 /// What a step is to a run (`docs/step.md`, "Targets and
@@ -82,6 +84,13 @@ pub trait Entry: Step<MainBus> {
     /// What the step is to a run, an intermediate unless it sets
     /// another.
     const KIND: StepKind = StepKind::Intermediate;
+
+    /// For a property step's instantiation, its method's energy step
+    /// ([`Method::ENERGY`](crate::steps::densities::Method::ENERGY)): the
+    /// row the closure plans by name in a run of that method
+    /// (`docs/derivatives.md`, "One registry row an instantiation"); `None`
+    /// for a step of one impl, planned under every method.
+    const METHOD: Option<&'static str> = None;
 
     /// The step's table of the config, its name unless it sets a dotted
     /// one.
@@ -287,6 +296,8 @@ pub(crate) struct Row {
     pub(crate) check: fn(&Config, &Dims) -> Result<()>,
     /// Its [`Entry::KIND`].
     pub(crate) kind: StepKind,
+    /// Its [`Entry::METHOD`].
+    pub(crate) method: Option<&'static str>,
     /// The names of the steps it reads, its `Reads`, each with whether
     /// the read is optional.
     pub(crate) reads: fn() -> Vec<(&'static str, bool)>,
@@ -311,11 +322,22 @@ fn lines_of<S: Entry>(plan: &Plan<MainBus>, times: &[StepTime], step: S) -> Vec<
 }
 
 /// [`STEPS`] from the step list: each step type once, a unit struct, so
-/// its path is its value too.
+/// its path is its value too, or a property step's instantiation,
+/// `densities::Densities<Scf>`, its value the struct over `PhantomData`.
 macro_rules! steps {
-    ($($step:path),+ $(,)?) => {
+    ($($head:ident $(:: $seg:ident)* $(<$m:ident>)?),+ $(,)?) => {
         /// Every step's row, in the step list's order.
-        pub(crate) static STEPS: &[Row] = &[$(Row {
+        pub(crate) static STEPS: &[Row] = &[$(row!(
+            $head $(:: $seg)* $(<$m>)?,
+            $head $(:: $seg)* $(::<$m>(std::marker::PhantomData))?
+        )),+];
+    };
+}
+
+/// One [`Row`] of the step type `$step`, whose value is `$value`.
+macro_rules! row {
+    ($step:ty, $value:expr) => {
+        Row {
             name: <$step as Step<MainBus>>::NAME,
             table: <$step as Entry>::TABLE,
             parse: parse_of::<$step>,
@@ -324,15 +346,16 @@ macro_rules! steps {
             write: |c| c.tables.get::<$step>().write(),
             check: |c, d| c.tables.get::<$step>().check(c, d),
             kind: <$step as Entry>::KIND,
+            method: <$step as Entry>::METHOD,
             reads: <<$step as Step<MainBus>>::Reads as ReadSet<MainBus>>::names,
             requests: <$step as Entry>::requests,
             add: |dag, shared| {
                 crate::files::check_load::<$step>(&shared.config, &shared.dims)?;
-                dag.add($step);
+                dag.add($value);
                 Ok(())
             },
-            lines: |plan, times| lines_of(plan, times, $step),
-        }),+];
+            lines: |plan, times| lines_of(plan, times, $value),
+        }
     };
 }
 
@@ -349,7 +372,8 @@ steps! {
     multipoles::MultipolesStep,
     mp2::multipoles::Mp2MultipolesStep,
     mo_store::MoStoreStep,
-    one_electron_gradient::OneElectronGradientStep,
+    densities::Densities<Scf>,
+    one_electron_gradient::OneElectronGradient<Scf>,
     gradient::df::DfGradientStep,
     gradient::sum::GradientStep,
     hessian_shell::HessianShellStep,
@@ -367,6 +391,8 @@ steps! {
     mp2::gradient::Mp2DensityStep,
     mp2::gradient::Mp2LagrangianStep,
     mp2::gradient::Mp2ResponseStep,
+    densities::Densities<Mp2>,
+    one_electron_gradient::OneElectronGradient<Mp2>,
     mp2::gradient::Mp2DfGradientStep,
     mp2::gradient::Mp2GradientStep,
     mp2::hessian::df::Mp2DfHessianStep,
@@ -377,6 +403,8 @@ steps! {
     ccsd::gradient::CcsdLambdaStep,
     ccsd::gradient::CcsdDensityStep,
     ccsd::gradient::CcsdResponseStep,
+    densities::Densities<Ccsd>,
+    one_electron_gradient::OneElectronGradient<Ccsd>,
     ccsd::gradient::CcsdDfGradientStep,
     ccsd::gradient::CcsdGradientStep,
     eom::EomStep,
@@ -394,14 +422,34 @@ steps! {
     nevpt2::Nevpt2Step,
 }
 
-/// The row of the planned step named `name` whose edges are `reads`: by
-/// name, and of the two multipoles types the one with those reads, every
-/// required read among them and each of them a read of the row (an
-/// optional one an edge only where its step is planned).
-fn row(name: &str, reads: &[&str]) -> Option<&'static Row> {
+/// The run's method by its energy step's name ([`Config::method`]), the
+/// SCF's where the config has no method table.
+fn run_method(shared: &Shared) -> &'static str {
+    shared
+        .config
+        .method()
+        .map_or(<crate::steps::scf::ScfStep as Step<MainBus>>::NAME, |r| {
+            r.name
+        })
+}
+
+/// The row of the step named `name` the run of method `method` plans: a
+/// step of one impl, or a property's instantiation of that method
+/// (`docs/derivatives.md`, "One registry row an instantiation").
+fn of_method(name: &str, method: &str) -> Option<&'static Row> {
+    (STEPS.iter()).find(|r| r.name == name && r.method.is_none_or(|m| m == method))
+}
+
+/// The row of the planned step named `name` whose edges are `reads`, in a
+/// run of method `method`: by name and method, and of the two multipoles
+/// types the one with those reads, every required read among them and
+/// each of them a read of the row (an optional one an edge only where its
+/// step is planned).
+fn row(name: &str, reads: &[&str], method: &str) -> Option<&'static Row> {
     STEPS.iter().find(|r| {
         let of_row = (r.reads)();
         r.name == name
+            && r.method.is_none_or(|m| m == method)
             && of_row
                 .iter()
                 .all(|&(n, optional)| optional || reads.contains(&n))
@@ -409,29 +457,31 @@ fn row(name: &str, reads: &[&str]) -> Option<&'static Row> {
     })
 }
 
-/// Step `S`'s row: by name, and of the two multipoles types the one of
-/// `S`'s reads.
+/// Step `S`'s row: by name and method, and of the two multipoles types
+/// the one of `S`'s reads.
 pub(crate) fn of<S: Entry>() -> &'static Row {
     let reads = <S::Reads as ReadSet<MainBus>>::names();
     let found = STEPS
         .iter()
-        .find(|r| r.name == S::NAME && (r.reads)() == reads);
+        .find(|r| r.name == S::NAME && r.method == S::METHOD && (r.reads)() == reads);
     found.unwrap_or_else(|| panic!("step '{}' is in the step list", S::NAME))
 }
 
 /// The plan of the requested steps `requested`, in the step list's order
 /// (`docs/step.md`, "Planning is one pass"): the requests and,
 /// repeatedly, every required read of a planned step and each optional
-/// read a planned step requests ([`Entry::requests`]). An optional read
-/// no planned step requests is not planned.
+/// read a planned step requests ([`Entry::requests`]), each the row of
+/// the run's method. An optional read no planned step requests is not
+/// planned.
 pub(crate) fn closure(requested: &[&'static Row], shared: &Shared) -> Vec<&'static Row> {
+    let method = run_method(shared);
     let mut planned = requested.to_vec();
     let mut next = 0;
     while let Some(&row) = planned.get(next) {
         let asked = (row.requests)(shared);
         for (name, optional) in (row.reads)() {
             if (!optional || asked.contains(&name)) && planned.iter().all(|r| r.name != name) {
-                planned.extend(named(name));
+                planned.extend(of_method(name, method));
             }
         }
         next += 1;
@@ -443,7 +493,8 @@ pub(crate) fn closure(requested: &[&'static Row], shared: &Shared) -> Vec<&'stat
 
 /// The rows of the steps in `plan`, in the DAG's order.
 pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static Row> {
-    (plan.edges().into_iter()).filter_map(|(name, reads)| row(name, &reads))
+    let method = run_method(plan.bus().shared());
+    (plan.edges().into_iter()).filter_map(move |(name, reads)| row(name, &reads, method))
 }
 
 #[cfg(test)]
@@ -453,7 +504,7 @@ mod tests {
     use fb_core_gpu::budget::Backing;
     use fb_core_gpu::flow::{Bus, Executor};
 
-    use super::{STEPS, StepKind, reporters, row};
+    use super::{STEPS, StepKind, reporters, row, run_method};
     use crate::steps::scf::options::ScfTable;
     use crate::{
         Config, LocalizationStep, MainBus, MetricStep, OverlapStep, ScfStep, StabilityStep, plan,
@@ -492,11 +543,16 @@ mod tests {
 
     /// Every step type of the steps' sources is in the step list once, its
     /// `impl Entry` beside its `impl Step`, read off the sources (a
-    /// test-only probe, indented, aside): [`plan`](crate::plan) adds only
-    /// an `Entry`, so a step type that is in none of them reaches no plan
-    /// (`docs/rules/steps.md`, "The step contract", the registry's row). No two
-    /// rows share a name or a table but the two multipoles types, the
-    /// listed exception, which read different steps.
+    /// test-only probe, indented, aside), and each blanket impl of a
+    /// property step (`impl<M: Method> Step<MainBus> for
+    /// OneElectronGradient<M>`) in it once a method, beside its blanket
+    /// `impl Entry`: [`plan`](crate::plan) adds only an `Entry`, so a step
+    /// type that is in none of them reaches no plan (`docs/rules/steps.md`,
+    /// "The step contract", the registry's row). No two rows share a name
+    /// or a table but the two multipoles types, the listed exception,
+    /// which read different steps, and a property's instantiations, one
+    /// row a method (`docs/derivatives.md`, "One registry row an
+    /// instantiation").
     #[test]
     fn every_step_type_is_in_the_list_once() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -530,20 +586,39 @@ mod tests {
                     );
                     steps += 1;
                 }
+                for step in source
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("impl<M: Method> Step<MainBus> for "))
+                {
+                    let generic = step.trim_end_matches("<M>");
+                    assert!(
+                        source.contains(&format!("impl<M: Method> Entry for {step}\n")),
+                        "{step} has no blanket impl Entry in {}",
+                        path.display()
+                    );
+                    let methods = list.matches(&format!("::{generic}<")).count();
+                    assert!(methods > 0, "{step} is in the step list");
+                    steps += methods;
+                }
             }
         }
-        assert_eq!(steps, 55, "the steps");
+        assert_eq!(steps, 60, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
                 let pair = a.name == "multipoles" && b.name == "multipoles";
+                let methods = a.method.is_some() && b.method.is_some() && a.method != b.method;
                 assert!(
-                    pair || (a.name != b.name && a.table != b.table),
+                    pair || methods || (a.name != b.name && a.table != b.table),
                     "{} and {} share a name or a table",
                     a.name,
                     b.name
                 );
-                assert!((a.reads)() != (b.reads)() || a.name != b.name, "{}", a.name);
+                assert!(
+                    (a.reads)() != (b.reads)() || a.name != b.name || methods,
+                    "{}",
+                    a.name
+                );
             }
         }
     }
@@ -595,7 +670,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 55, "the step tables the registry parses");
+        assert_eq!(parsed, 60, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -718,7 +793,7 @@ mod tests {
         for (name, text) in &configs {
             let plan = planned(text);
             for (step, reads) in plan.edges() {
-                let found = row(step, &reads);
+                let found = row(step, &reads, run_method(plan.bus().shared()));
                 let found = found.unwrap_or_else(|| panic!("{name}: step '{step}' has no row"));
                 planned_rows.push(std::ptr::from_ref(found));
             }

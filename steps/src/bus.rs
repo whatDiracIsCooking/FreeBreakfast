@@ -48,6 +48,7 @@ use crate::steps::ccsd::{CcsdOutput, CcsdStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
+use crate::steps::densities::DensitiesOutput;
 use crate::steps::df_cubic::DfCubicOutput;
 use crate::steps::eom::{EomOutput, EomStep};
 use crate::steps::eri::EriStep;
@@ -977,6 +978,7 @@ pub struct MainBus {
     pub(crate) orthogonalizer: Slot<OrthogonalizerOutput>,
     pub(crate) scf: Slot<ScfOutput>,
     pub(crate) localization: Slot<LocalizationOutput>,
+    pub(crate) densities: Slot<DensitiesOutput>,
     pub(crate) one_electron_gradient: Slot<OneElectronGradientOutput>,
     pub(crate) df_gradient: Slot<DfGradientOutput>,
     pub(crate) gradient: Slot<GradientOutput>,
@@ -1186,6 +1188,7 @@ impl MainBus {
             orthogonalizer: Slot::new(),
             scf: Slot::new(),
             localization: Slot::new(),
+            densities: Slot::new(),
             one_electron_gradient: Slot::new(),
             df_gradient: Slot::new(),
             gradient: Slot::new(),

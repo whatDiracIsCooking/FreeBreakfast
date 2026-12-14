@@ -1,4 +1,4 @@
-//! The three gradient steps' files on a card (tier 4): each one's round
+//! The gradient's steps' files on a card (tier 4): each one's round
 //! trip through `common::round_trip` (`docs/step_files.md`, "The
 //! round-trip tests"), water's DF-RHF gradient in cc-pVDZ over
 //! cc-pVDZ-JKFIT under `[scf]` with `[gradient]`, under the NaN fill and
@@ -6,11 +6,13 @@
 //! (`tests/common`).
 //!
 //! **The bars, by analysis, one run each.** What a load reads from a file
-//! is bitwise: each `n_atom × 3` term, W and the fitted pairs are the
+//! is bitwise: D and W, on the host and on gpu0, each `n_atom × 3` term,
+//! W_PQ and the fitted pairs are the
 //! bytes the first run wrote, read back with no arithmetic between them,
 //! and `df_gradient.json`'s batch width and `gradient.json`'s residual are
 //! serde_json's shortest round-trip form read back exactly. The gradient
-//! after a loaded `one_electron_gradient` or `df_gradient` is held to
+//! after a loaded `densities`, `one_electron_gradient` or `df_gradient`
+//! is held to
 //! `gradient_device.rs`'s bar on each component, 1e-8 hartree/bohr, not
 //! bitwise: the loading run makes the SCF and the gradient pass again on
 //! the card. Nothing reads the gradient, so its round trip is its whole
@@ -26,7 +28,11 @@ use crate::common;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, DfGradientStep, GradientStep, OneElectronGradientStep, Run, ScfStep, run};
+use std::marker::PhantomData;
+
+use fb_steps::{
+    Config, Densities, DfGradientStep, GradientStep, OneElectronGradient, Run, Scf, ScfStep, run,
+};
 
 use common::max_abs_difference;
 
@@ -86,6 +92,48 @@ fn refused(text: &str, input: &std::path::Path, opening: &str, names: &str) {
     );
 }
 
+/// Water's D and W written, then loaded: the two files `n_ao × n_ao`,
+/// each the host copy's bytes in Fortran order; the loaded `Output`
+/// bitwise on the host and on gpu0; the gradient after it at its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_loaded_densities_give_the_same_gradient() {
+    let files = ["density.npy", "energy_weighted_density.npy"];
+    let (ran, loaded) = common::round_trip::<Densities<Scf>>(
+        &format!("{WATER}[gradient]\n[densities]\n"),
+        Backing::Real,
+        "gradient_files_device_densities",
+        &files,
+    );
+    let (a, b) = (
+        ran.plan.output(Densities::<Scf>(PhantomData)),
+        loaded.plan.output(Densities::<Scf>(PhantomData)),
+    );
+    let dir = ran.plan.bus().shared().config.output.clone().unwrap();
+    let n = ran.plan.bus().shared().dims.n_ao;
+    let device = ran.plan.bus().shared().config.resources.devices[0];
+    for (file, want, got, want_gpu0, got_gpu0) in [
+        (files[0], a.d(), b.d(), a.d_gpu0(), b.d_gpu0()),
+        (files[1], a.w(), b.w(), a.w_gpu0(), b.w_gpu0()),
+    ] {
+        let read = fb_io::npy::read_npy(&dir.join(file)).unwrap();
+        assert_eq!(read.shape, [n, n], "{file}: n_ao × n_ao");
+        assert!(
+            bitwise(&read.data, want),
+            "{file} holds the host copy's bytes"
+        );
+        assert!(bitwise(got, want), "the loaded {file}");
+        let (want_gpu0, got_gpu0) = (
+            common::download(device, want_gpu0),
+            common::download(device, got_gpu0),
+        );
+        assert!(bitwise(&want_gpu0, want), "{file}: gpu0's the host copy's");
+        assert!(bitwise(&got_gpu0, want), "{file}: the loaded gpu0 copy");
+    }
+    same_gradient("water, densities loaded", &ran, &loaded);
+}
+
 /// Water's one-electron terms written, then loaded: the four files
 /// `n_atom × 3`, each the term's bytes; the loaded `Output` bitwise, term
 /// for term; the gradient after it at its bar.
@@ -99,15 +147,15 @@ fn waters_loaded_one_electron_gradient_gives_the_same_gradient() {
         "overlap_gradient.npy",
         "nuclear_repulsion_gradient.npy",
     ];
-    let (ran, loaded) = common::round_trip::<OneElectronGradientStep>(
+    let (ran, loaded) = common::round_trip::<OneElectronGradient<Scf>>(
         &format!("{WATER}[gradient]\n[one_electron_gradient]\n"),
         Backing::Real,
         "gradient_files_device_one_electron",
         &files,
     );
     let (a, b) = (
-        ran.plan.output(OneElectronGradientStep),
-        loaded.plan.output(OneElectronGradientStep),
+        ran.plan.output(OneElectronGradient::<Scf>(PhantomData)),
+        loaded.plan.output(OneElectronGradient::<Scf>(PhantomData)),
     );
     let terms = |o: &fb_steps::OneElectronGradientOutput| {
         [

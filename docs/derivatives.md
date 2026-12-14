@@ -35,8 +35,8 @@ own, and three a Hessian's.
 
 | The gradient's piece | SCF | MP2 | CCSD | CASSCF, NEVPT2 |
 |---|---|---|---|---|
-| D and W | `one_electron_gradient` reads the SCF's D and builds W | `mp2_gradient` forms D_rel and reads W from `mp2_response` | `ccsd_gradient` reads them from `ccsd_response` | `casscf_df_gradient` builds them on gpu0 |
-| One-electron terms | `one_electron_gradient`, a host step | inside `mp2_gradient` | inside `ccsd_gradient` | inside `casscf_gradient` |
+| D and W | `Densities<Scf>` reads the SCF's D and builds W | `Densities<Mp2>` forms D_rel and reads W from `mp2_response` | `Densities<Ccsd>` reads them from `ccsd_response` | `casscf_df_gradient` builds them on gpu0 |
+| One-electron terms | `OneElectronGradient<Scf>`, a host step | `OneElectronGradient<Mp2>` | `OneElectronGradient<Ccsd>` | inside `casscf_gradient` |
 | The fitted half | `df_gradient`: `EriManager::gradient` at the occupied factor | `mp2_df_gradient`: two transforms and Γ, then `three_center` | `ccsd_df_gradient`: `gradient_stores` | `casscf_df_gradient`: `EriManager::active_space`, then `gradient_stores` |
 | Metric term, sum, files | `gradient` | `mp2_gradient` | `ccsd_gradient` | `casscf_gradient`, NEVPT2's behind `nevpt2_response` |
 
@@ -52,7 +52,8 @@ them.
 
 ## The property steps
 
-State: not built (#3930, #3931, #3933 to #3939). The spelling is
+State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
+and CCSD (#3930); the rest not built (#3931, #3933 to #3939). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -94,6 +95,11 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
   type, filled where the method has it.
 - **The methods are unit structs**, one a method table: `Scf`, `Mp2`,
   `Ccsd` and `Casscf`, and `Nevpt2` for what NEVPT2 implements apart.
+  Each implements `Method`, whose one item, `ENERGY`, is its energy
+  step's name: the run's method, which picks the row (#3930; "One
+  registry row an instantiation", below). A step is added as its struct
+  over `PhantomData`, `Densities::<Scf>(PhantomData)`, as the probe adds
+  it.
   The unit structs, the property steps and the hooks are `fb-steps`',
   which holds every step; a method crate names no step
   ([`step.md`](step.md), "The step's side and the method crate's").
@@ -110,6 +116,13 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
 `Gradient<Mp2>` two rows of one name, as `MultipolesStep` and
 `Mp2MultipolesStep` are today. A run plans one method, so it plans at
 most one row a name, and a lookup by name takes the one the plan holds.
+
+**A read takes the run's method's row.** The closure plans a step's read
+by name in the instantiation of the run's method, each row carrying its
+method (`Entry::METHOD`, `None` for a step of one impl, planned under
+every method), and the report and `of` look a row up the same way; with
+no method table the SCF's (built, #3930: `densities` and
+`one_electron_gradient` under the SCF, MP2 and CCSD).
 
 **The run's method picks the row.** A flat property table requests the
 instantiation of the run's method, which replaces the `match` on the
@@ -199,7 +212,7 @@ State: built (GitHub milestone 63: #2937, #2938, #2939). They are
 
 ### Two slots
 
-State: not built (#3930, #3931).
+State: `densities` built (#3930); `df_gradient`'s not built (#3931).
 
 **`densities` holds D and W**, `n_ao²` each, on the host and on gpu0,
 filled by the method's `Densities<M>`. The one-electron steps read it
@@ -215,7 +228,7 @@ not the general contract's.
 
 | Item | SCF | MP2 | CCSD | CASSCF |
 |---|---|---|---|---|
-| D, W | the SCF's D; W as `one_electron_gradient` builds it | D_rel and W from `mp2_response` | from `ccsd_response` and `ccsd_density` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned |
+| D, W | the SCF's D; W = 2 C_occ diag(ε_occ) C_occᵀ | D_rel = D + P_AO and W from `mp2_response` | D_rel,AO and W_AO from `ccsd_response` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned |
 | Coulomb pairs | one, built by the manager | two: (d, D_rel) and (d_rel − d, D) | none | the pairs of [`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs" |
 | Non-Coulomb part | factors: C_occ, scale −1 | a store: Γ at (C_occ, C), its separable exchange folded in | a store: `S⁰ = −½ Γ3_rel` at (C, C), its partner B | a store at (C_occ, C) |
 | Cross sides | the fitted occupied pairs, twice, or localized | the plain fit at (C_occ, C) and the separable one at (C_occ, C D̄) | no Hessian | its own pass ("What a method implements with its own body", below) |
@@ -311,7 +324,7 @@ A "none" is the refusal's ("The refusal", above).
 | The cubic's bodies to `fb-scf` | #3926, #3929 |
 | `hessian_response`'s body to `fb-scf`; its stage 4 as the SCF's own step | #3927, #3932 |
 | `cross_pair_threshold` to `[df_hessian]` | #3928 |
-| `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 |
+| `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 (built) |
 | `DfGradient<M>` for the SCF, MP2 and CCSD | #3931 |
 | `Multipoles<M>` | #3933 |
 | `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 |

@@ -33,8 +33,8 @@
 //!
 //! `scf` reads `overlap` too, `localization` (with `[scf.localization]`)
 //! reads `overlap` and `scf`, and `stability` (with `[scf.stability]`) reads
-//! `eri` and `scf`. With `[gradient]`, `one_electron_gradient`
-//! reads `scf`, `df_gradient` reads `eri`, `scf` and, where it is
+//! `eri` and `scf`. With `[gradient]`, `densities` reads `scf`,
+//! `one_electron_gradient` reads `densities`, `df_gradient` reads `eri`, `scf` and, where it is
 //! planned, `mo_store`, which reads `eri` and `scf`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
@@ -51,11 +51,15 @@
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
 //! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
-//! and `mp2_gradient` reads `scf`, `mp2_response` and `mp2_df_gradient`;
+//! MP2's `densities` reads `scf` and `mp2_response`, MP2's
+//! `one_electron_gradient` reads it, and `mp2_gradient` reads `scf`,
+//! `mp2_response`, `one_electron_gradient` and `mp2_df_gradient`;
 //! `multipoles` (with `[multipoles]`) reads `scf`, and under `[mp2]`
 //! `scf` and `mp2_response` ([`Mp2MultipolesStep`], the same step as
-//! another type); `[mp2]` with `[gradient]` plans the five after
-//! `mp2_pairs` and `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
+//! another type); `[mp2]` with `[gradient]` plans the seven after
+//! `mp2_pairs` and `mp2`, the property steps over MP2 (`docs/derivatives.md`,
+//! "The property steps"), and not the DF-RHF gradient's `df_gradient` or
+//! `gradient` (`docs/mp2_gradient.md`,
 //! "Steps").
 //! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
 //! `mp2_response` and `mp2_df_gradient`; `mp2_hessian_amplitudes` reads
@@ -74,10 +78,11 @@
 //! `core_hamiltonian`, `mo_store` and `ccsd`; `ccsd_density`, which reads
 //! the four and `ccsd_lambda`; `ccsd_response`, which reads `eri`, `scf`,
 //! `mo_store` and `ccsd_density`; `ccsd_df_gradient`, which reads `eri`,
-//! `scf`, `mo_store` and `ccsd_response`; and `ccsd_gradient`, which reads
-//! `scf`, `ccsd_lambda`, `ccsd_response` and `ccsd_df_gradient`, and not
-//! `one_electron_gradient` or `df_gradient` (`docs/ccsd_gradient.md`,
-//! "Steps"). With `[eom]`, the run's method, above `[ccsd]`, `eom` reads
+//! `scf`, `mo_store` and `ccsd_response`; CCSD's `densities`, which reads
+//! `ccsd_response`, and its `one_electron_gradient`, which reads it; and
+//! `ccsd_gradient`, which reads `scf`, `ccsd_lambda`, `ccsd_response`,
+//! `one_electron_gradient` and `ccsd_df_gradient`, and not `df_gradient`
+//! (`docs/ccsd_gradient.md`, "Steps"). With `[eom]`, the run's method, above `[ccsd]`, `eom` reads
 //! `scf`, `mo_store` and `ccsd`, which it plans, `[ccsd]` written or not,
 //! and implements no property (`docs/eom_ccsd.md`, "Steps").
 //! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
@@ -122,7 +127,8 @@
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps; under `livvo = true` the LIVVOs' same, each canonical virtual's `t_val` and each LIVVO's populations by atom and l ([`Livvo`]) | on gpu0: under `"ibo"` or `livvo` the IAOs' first; each occupied block's `S C`, population tensor and U with their pongs, angles, tables, G and `C U`, their pinned ends; under `livvo` last the LIVVOs': P and its eigenvectors, the VVOs, `S V`, Y, `diag(ε) Y`, G and W, `[V'; V'_IAO]` (`(n_ao + m) × v`, `m` MINAO's count), `V'_IAO`, the eigensolves' work and flags, and the sweeps' block over `n_ao + m` rows; the flags', Y's and the sorted `[L; L_IAO]`'s pinned ends |
 //! | [`StabilityStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each `[scf.stability] kind`'s (singlet, triplet) lowest eigenvalues of the RHF orbital Hessian, their residuals and the Davidson's record, on the host | on gpu0: the gaps and the preconditioner, the product's left factors, `G C_o` blocks and sums at the pass's width, the Ritz vectors and the Davidson's subspace; their pinned ends |
-//! | [`OneElectronGradientStep`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each | W, `n_ao²`, pinned |
+//! | [`Densities`] | host, then gpu0 | none | the method's D and W, `n_ao²` each, on the host and on gpu0 | their staging, pinned |
+//! | [`OneElectronGradient`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each, at `densities`' D and W | none |
 //! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
 //! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
@@ -251,6 +257,7 @@ pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;
 pub use steps::cubic::{CubicOutput, CubicStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
+pub use steps::densities::{Ccsd, Densities, DensitiesOutput, Method, Mp2, Scf};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eom::options::EomTable;
 pub use steps::eom::{EomOutput, EomStep};
@@ -288,7 +295,7 @@ pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
 pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
-pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
+pub use steps::one_electron_gradient::{OneElectronGradient, OneElectronGradientOutput};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
 pub use steps::orthogonalizer::{OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};

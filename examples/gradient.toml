@@ -15,6 +15,10 @@ aux_basis = "cc-pvdz-jkfit"
 
 [scf]                  # the run's method, its keys at their defaults
 
+[densities]               # load: read D and W from the input's files; write: them, off by default
+load = false
+write = false
+
 [one_electron_gradient]   # load: read its terms from the input's files; write: them, off by default
 load = false
 write = false
