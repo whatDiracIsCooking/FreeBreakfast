@@ -175,7 +175,7 @@ tables that replace its value. A config's tables are the request, and
 requests by one function, `requests` in `steps/src/lib.rs`, with the flat
 property tables' `match` on the run's method; `plan` then refuses, by
 rule 4, every table the closure does not hold, `[mo_store]`'s among them.
-`[multipoles]` under `[mp2]` is MP2's, `Mp2MultipolesStep`, beside the
+`[multipoles]` under `[mp2]` is MP2's, `Multipoles<Mp2>`, beside the
 MP2 energy alone too: its read of `mp2_response` plans the relaxed
 density's chain, `mp2_density`, `mp2_lagrangian` and `mp2_response`, so
 the moments are the run's method's, as the rule says. `[gradient]` beside
@@ -241,8 +241,8 @@ load = true
   key of it.
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
-  alone. Not built: `Mp2MultipolesStep` still writes the SCF's moments
-  beside them, until the property impls, not built either, drop them.
+  alone (built, #3933: `Multipoles<Mp2>` holds MP2's record and no
+  SCF one).
 - **ROHF is an option of `[scf]`, not a method.** The SCF is one solver,
   one table, one step and one slot; the molecule's multiplicity picks the
   closed or the open shell, with no key. A property that does not support
@@ -291,9 +291,8 @@ the last row is.
 **Rule 1's listed exceptions**, each until the property traits are built:
 
 - **A flat property table under MP2, the CASSCF or NEVPT2 requests a
-  step that has a table of its own.** `[gradient]`, `[hessian]` and
-  `[multipoles]` request `mp2_gradient`, `mp2_hessian` and
-  `Mp2MultipolesStep` under MP2, `[gradient]` and `[hessian]` request
+  step that has a table of its own.** `[gradient]` and `[hessian]`
+  request `mp2_gradient` and `mp2_hessian` under MP2, `[gradient]` and `[hessian]` request
   `casscf_gradient` and `casscf_hessian` under the CASSCF, and
   `[gradient]` requests `casscf_gradient` under `[nevpt2]`, behind
   `nevpt2_response` in `casscf_response`'s place (#3327, #3530;
@@ -307,8 +306,6 @@ the last row is.
   `load` and `write`; `requests`' `match` maps it under `[casscf]`,
   and beside `[nevpt2] quasi_degenerate` to `nevpt2_nac`, whose own table
   is `[nevpt2_nac]` (#3334), and refuses it under every other method.
-- **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
-  name**, `multipoles`.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`
@@ -500,8 +497,8 @@ What #2906 settled:
   beside it, in an `options` module of its own under the step's
   directory: `[eri]` in `eri/options.rs`, `[scf]` in `scf/options.rs`,
   `[scf.localization]` in `scf/localization/options.rs`, `[scf.stability]` in
-  `scf/stability/options.rs`, `[multipoles]`, both multipoles types'
-  `Options`, in `multipoles/options.rs`, and `[mp2]` in
+  `scf/stability/options.rs`, `[multipoles]`, every
+  `Multipoles<M>`'s `Options`, in `multipoles/options.rs`, and `[mp2]` in
   `mp2/options.rs`, since `energy.rs` and the family's `mod.rs` would
   each pass the cap with it. `[guess]` is in `guess.rs`.
 - **`[mp2]` is the method's table.** `frozen_core` and `mem_per_gpu`,
@@ -807,9 +804,9 @@ step to its row.
 
 **One registry of steps, built from one step list**, replaces the three
 lists, `REPORTS`, the optional tables' rows and `plan`'s `add` calls.
-The two multipoles types, the listed exception, are two rows of one
-name, and a lookup by name takes the one the plan holds, told apart by
-the steps each reads. From each step's two impls it holds the step's `TABLE` and `Options` for
+A property's instantiations are rows of one name, and a lookup by name
+takes the run's method's ([`derivatives.md`](derivatives.md), "One
+registry row an instantiation"). From each step's two impls it holds the step's `TABLE` and `Options` for
 parsing, its kind for closure planning and the write default, its
 `Reads` for the closure, its file list for setup's checks of a load, and
 its `lines` and `timed` for the run's report. A new step is one entry in

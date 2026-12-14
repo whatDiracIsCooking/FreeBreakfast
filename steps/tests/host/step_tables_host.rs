@@ -27,7 +27,7 @@ use fb_steps::{
     HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
     MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep,
     Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep,
-    Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep,
+    Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles,
     OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep,
     ResponseHessianStep, Scf, ScfStep, plan,
 };
@@ -60,7 +60,7 @@ const STEPS: [&str; 31] = [
     <Mp2GradientStep as Step<MainBus>>::NAME,
     <HessianShellStep as Step<MainBus>>::NAME,
     <MoStoreStep as Step<MainBus>>::NAME,
-    <MultipolesStep as Step<MainBus>>::NAME,
+    <Multipoles<Scf> as Step<MainBus>>::NAME,
     <Mp2DfHessianStep as Step<MainBus>>::NAME,
     <Mp2HessianAmplitudesStep as Step<MainBus>>::NAME,
     <Mp2HessianResponseStep as Step<MainBus>>::NAME,

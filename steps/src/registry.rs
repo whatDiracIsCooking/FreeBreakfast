@@ -17,11 +17,6 @@
 //! reads each one's row ([`reporters`]), so a step with nothing to say says
 //! nothing by its default.
 //!
-//! The two multipoles types share their name, table, slot and file
-//! (`docs/step.md`, "The four rules", the listed exception until the
-//! property traits are built): the registry holds both rows, and a lookup takes the
-//! one the plan holds, told apart by the steps each reads.
-//!
 //! **The tables** (`docs/step.md`, "Options"). Each step's table is
 //! its [`Entry::Options`], a [`Table`]; the config parses a document's
 //! top-level table through the row whose `TABLE` names it, into
@@ -58,8 +53,7 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `mp2_gradient`, `mp2_hessian`, MP2's `multipoles` and
-    /// `ccsd_gradient`.
+    /// `mp2_gradient`, `mp2_hessian` and `ccsd_gradient`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -369,8 +363,8 @@ steps! {
     scf::ScfStep,
     scf::localization::LocalizationStep,
     scf::stability::StabilityStep,
-    multipoles::MultipolesStep,
-    mp2::multipoles::Mp2MultipolesStep,
+    multipoles::Multipoles<Scf>,
+    multipoles::Multipoles<Mp2>,
     mo_store::MoStoreStep,
     densities::Densities<Scf>,
     one_electron_gradient::OneElectronGradient<Scf>,
@@ -441,9 +435,8 @@ fn of_method(name: &str, method: &str) -> Option<&'static Row> {
 }
 
 /// The row of the planned step named `name` whose edges are `reads`, in a
-/// run of method `method`: by name and method, and of the two multipoles
-/// types the one with those reads, every required read among them and
-/// each of them a read of the row (an optional one an edge only where its
+/// run of method `method`: by name and method, its reads those edges,
+/// every required read among them and each of them a read of the row (an optional one an edge only where its
 /// step is planned).
 fn row(name: &str, reads: &[&str], method: &str) -> Option<&'static Row> {
     STEPS.iter().find(|r| {
@@ -457,8 +450,7 @@ fn row(name: &str, reads: &[&str], method: &str) -> Option<&'static Row> {
     })
 }
 
-/// Step `S`'s row: by name and method, and of the two multipoles types
-/// the one of `S`'s reads.
+/// Step `S`'s row: by name, method and reads.
 pub(crate) fn of<S: Entry>() -> &'static Row {
     let reads = <S::Reads as ReadSet<MainBus>>::names();
     let found = STEPS
@@ -549,9 +541,7 @@ mod tests {
     /// `impl Entry`: [`plan`](crate::plan) adds only an `Entry`, so a step
     /// type that is in none of them reaches no plan (`docs/rules/steps.md`,
     /// "The step contract", the registry's row). No two rows share a name
-    /// or a table but the two multipoles types, the listed exception,
-    /// which read different steps, and a property's instantiations, one
-    /// row a method (`docs/derivatives.md`, "One registry row an
+    /// or a table but a property's instantiations, one row a method (`docs/derivatives.md`, "One registry row an
     /// instantiation").
     #[test]
     fn every_step_type_is_in_the_list_once() {
@@ -606,10 +596,9 @@ mod tests {
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
-                let pair = a.name == "multipoles" && b.name == "multipoles";
                 let methods = a.method.is_some() && b.method.is_some() && a.method != b.method;
                 assert!(
-                    pair || methods || (a.name != b.name && a.table != b.table),
+                    methods || (a.name != b.name && a.table != b.table),
                     "{} and {} share a name or a table",
                     a.name,
                     b.name
@@ -780,8 +769,8 @@ mod tests {
 
     /// The registry holds exactly the step types [`plan`](crate::plan) can
     /// add, each once: over every example and MP2's multipoles, each
-    /// planned step has its row, the one of its name and reads (one a pair,
-    /// [`every_step_type_is_in_the_list_once`]), and every row is planned
+    /// planned step has its row, the one of its name, method and reads,
+    /// and every row is planned
     /// by one of them.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {

@@ -55,8 +55,8 @@
 //! `one_electron_gradient` reads it, and `mp2_gradient` reads `scf`,
 //! `mp2_response`, `one_electron_gradient` and `mp2_df_gradient`;
 //! `multipoles` (with `[multipoles]`) reads `scf`, and under `[mp2]`
-//! `scf` and `mp2_response` ([`Mp2MultipolesStep`], the same step as
-//! another type); `[mp2]` with `[gradient]` plans the seven after
+//! `scf` and `mp2_response` (`Multipoles<Mp2>`, `Multipoles<Scf>`'s name
+//! over MP2); `[mp2]` with `[gradient]` plans the seven after
 //! `mp2_pairs` and `mp2`, the property steps over MP2 (`docs/derivatives.md`,
 //! "The property steps"), and not the DF-RHF gradient's `df_gradient` or
 //! `gradient` (`docs/mp2_gradient.md`,
@@ -169,8 +169,7 @@
 //! | [`Nevpt2Step`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's reference and correlation energy, its eight class energies and SC's norms or PC's dropped counts, on the host | on gpu0: the strings, the active-space integrals, γ and Γ, the Fock matrices and their scratch, F, R, C_r and the canonicalization's work, R^T F^I R, the MO blocks and their transforms', h2e, the one-electron blocks, dm2, dm3, f3ca, f3ac and `rdm3`'s tile, δ, and the class walk's scratch; pinned, the strings' staging, the half-transform's slab and the host ends of the canonicalization, the transforms and the walk |
 //! | [`Nevpt2NacStep`] | host | none | the QD-NEVPT2 coupling, its pass's numerator and its CSF terms, `n_atom × 3` each, with `[nac] pieces` h_PQ, d^CAS and d^PT2; H_eff's spectrum, the gaps and the three Z-vectors' residuals and products | none |
 //! | [`Nevpt2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | Z, z and z^c, the class energies and the diagnostics on the host; on gpu0 the extra MO adjoint h̄, Λ and X | on gpu0: the strings, two sigmas' tables, the active-space integrals, γ and Γ, the Fock matrices, H's store and H̃'s response, h and B over every orbital, and `fb_mcscf::nevpt2::lagrangian::Spans`' (the builders' arrays and bars, the walk's, the block solve's and the gate's); pinned, their host ends and B's transform slab |
-//! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
-//! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
+//! | [`Multipoles`] | host | none | the method density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host: the SCF's density's, or under `[mp2]` the MP2 relaxed density's | the largest order's moment matrices, `n_ao²` a component, pinned |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -285,11 +284,10 @@ pub use steps::mp2::hessian::amplitudes::{Mp2HessianAmplitudesOutput, Mp2Hessian
 pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
 pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResponseStep};
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
-pub use steps::mp2::multipoles::Mp2MultipolesStep;
 pub use steps::mp2::options::{Mp2ResponseTable, Mp2Table};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
-pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
+pub use steps::multipoles::{Moments, Multipoles, MultipolesOutput};
 pub use steps::nevpt2::nac::{Nevpt2NacOutput, Nevpt2NacStep};
 pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
@@ -394,7 +392,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// `[gradient]` to `gradient` under the SCF, `mp2_gradient` under
 /// MP2, `ccsd_gradient` under CCSD and `casscf_gradient` under the CASSCF, `[nac]` to `casscf_nac` under
 /// the CASSCF alone and to `nevpt2_nac` beside `[nevpt2] quasi_degenerate`, `[hessian]` to `hessian`, `mp2_hessian` or `casscf_hessian`, `[multipoles]` to
-/// [`MultipolesStep`] or [`Mp2MultipolesStep`], which reads the MP2
+/// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>`, which reads the MP2
 /// relaxed density, and `[cubic]` to `cubic` under the SCF, by one
 /// `match` until the property traits are built. Every other
 /// table only tunes.
@@ -451,9 +449,9 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     // method has.
     let properties = [
         (
-            MultipolesStep::TABLE,
-            Some(of::<MultipolesStep>()),
-            Some(of::<Mp2MultipolesStep>()),
+            <Multipoles<Scf> as Entry>::TABLE,
+            Some(of::<Multipoles<Scf>>()),
+            Some(of::<Multipoles<Mp2>>()),
             None,
         ),
         (

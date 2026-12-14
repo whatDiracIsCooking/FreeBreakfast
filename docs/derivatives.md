@@ -53,7 +53,8 @@ them.
 ## The property steps
 
 State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
-and CCSD (#3930); the rest not built (#3931, #3933 to #3939). The spelling is
+and CCSD (#3930), `Multipoles<M>` for the SCF and MP2 (#3933); the rest
+not built (#3931, #3934 to #3939). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -113,8 +114,8 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
 
 **Each instantiation is one row of the registry's step list**
 ([`step.md`](step.md), "The registry"), `Gradient<Scf>` and
-`Gradient<Mp2>` two rows of one name, as `MultipolesStep` and
-`Mp2MultipolesStep` are today. A run plans one method, so it plans at
+`Gradient<Mp2>` two rows of one name, as `Multipoles<Scf>` and
+`Multipoles<Mp2>` are (#3933). A run plans one method, so it plans at
 most one row a name, and a lookup by name takes the one the plan holds.
 
 **A read takes the run's method's row.** The closure plans a step's read
@@ -326,7 +327,7 @@ A "none" is the refusal's ("The refusal", above).
 | `cross_pair_threshold` to `[df_hessian]` | #3928 |
 | `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 (built) |
 | `DfGradient<M>` for the SCF, MP2 and CCSD | #3931 |
-| `Multipoles<M>` | #3933 |
+| `Multipoles<M>` | #3933 (built) |
 | `Gradient<M>` for the SCF, MP2 and CCSD, and the refusal's shape | #3934 |
 | `DfHessian<M>` and `OneElectronHessian<M>` for the SCF and MP2 | #3935 |
 | The CASSCF and NEVPT2 gradients | #3936 |
