@@ -11,6 +11,19 @@
 //! derivative pass is run here; their physical values on
 //! `h2co_skew_sto3g` are the Hessian step's case.
 //!
+//! The inputs are drawn in the test's gauge, not the run's: the canonical
+//! orbitals' signs are the eigensolver's, and the root's its solver's, and
+//! each backend's library picks its own, so inputs fixed over the run's
+//! orbitals would be other inputs on another card and t_x another tangent
+//! (#3988). Each orbital's sign σ_p is read off its projection on a fixed
+//! random AO vector, and the root's off its projection on a fixed random
+//! one over the determinants ([`GAUGE`]); an input's (p, q) element is
+//! drawn times σ_p σ_q, z_c times the root's sign, and what the guard and
+//! the difference keep is taken back by the same signs. f, ḣ, Ḃ and κ are
+//! covariant under those signs (one-index transforms, f^(x) and κ_oo of a
+//! sign-conjugated f), so what is committed is the gauge's, the same on
+//! every card.
+//!
 //! - **f's off-diagonal inactive blocks stay zero to first order along
 //!   t_x** (`fs_off_diagonal_blocks_are_stationary_along_the_tangent`): the
 //!   committed five-point difference of f's core–core and virtual–virtual
@@ -61,6 +74,12 @@ const TAKEN: fd::Taken = fd::Taken {
     seed: 35_100,
     directions: [35_101, 35_102],
 };
+/// The seeds of the gauge's reference vectors: the orbitals', over the
+/// AOs, and the root's, over its determinants.
+const GAUGE: [u64; 2] = [35_103, 35_104];
+/// The least projection a sign is read from: rounding moves one by about
+/// 1e-13, so a projection past this cannot change sign between cards.
+const GAUGE_MARGIN: f64 = 1e-6;
 /// The coordinates of the run.
 const K: usize = 2;
 /// The difference against ‖f^(x)‖.
@@ -71,7 +90,8 @@ const TRANSFORM: f64 = 1e-12;
 const GUARD: f64 = 1e-9;
 
 /// What the probe saw: the point's f blocks and ε, each coordinate's
-/// ḣ, Ḃ and κ, the inputs, and under the generator the difference.
+/// ḣ, Ḃ and κ, the inputs, and under the generator the difference, f's
+/// blocks and the difference in the gauge, the rest the run's.
 #[derive(Default)]
 struct Got {
     f_core: Vec<f64>,
@@ -84,6 +104,8 @@ struct Got {
     kappa: Vec<f64>,
     recorded: usize,
     difference: Vec<Vec<f64>>,
+    /// The run's orbitals' signs against the gauge's, σ_p.
+    sigma: Vec<f64>,
 }
 
 /// The run's random inputs, `K` coordinates each.
@@ -137,25 +159,73 @@ fn symmetric(seed: u64, m: usize, scale: f64) -> Vec<f64> {
     out
 }
 
-fn inputs(s: &Shared<Write>, c: &[f64]) -> Inputs {
+/// The sign of `v`'s projection on the fixed random vector of `seed`.
+///
+/// # Panics
+/// If the projection is under [`GAUGE_MARGIN`], where it reads no sign.
+fn sign(seed: u64, v: &[f64]) -> f64 {
+    let along: f64 = fd::direction(seed, v.len())
+        .iter()
+        .zip(v)
+        .map(|(r, x)| r * x)
+        .sum();
+    assert!(
+        along.abs() >= GAUGE_MARGIN,
+        "a projection of {along:e} reads no sign"
+    );
+    along.signum()
+}
+
+/// `v` with the value at each orbital pair (p, q) of a column-major
+/// `m × m`, `slab` values a pair and as many matrices as `v` holds, times
+/// σ_p σ_q (`m` is `sigma`'s length): the map between the gauge and the
+/// run's orbitals, its own inverse.
+fn gauged(v: &[f64], sigma: &[f64], slab: usize) -> Vec<f64> {
+    let m = sigma.len();
+    v.iter()
+        .enumerate()
+        .map(|(e, x)| {
+            let pair = (e / slab) % (m * m);
+            x * sigma[pair % m] * sigma[pair / m]
+        })
+        .collect()
+}
+
+/// The run's inputs: drawn in the gauge, then taken to the run's orbitals
+/// by `sigma` and to its root `c` by `root`, its sign against the gauge's.
+fn inputs(s: &Shared<Write>, c: &[f64], sigma: &[f64], root: f64) -> Inputs {
     let f = s.functional();
     let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
+    let pairs = Pairs::new(m, f.counts.core, f.counts.act).unwrap();
     let mut out = Inputs::default();
     for j in 0..K {
         let seed = TAKEN.seed + 10 * j as u64;
-        out.h_x.extend(symmetric(seed, m, 1.0));
-        out.tau.extend(symmetric(seed + 1, m, 0.1));
+        out.h_x.extend(gauged(&symmetric(seed, m, 1.0), sigma, 1));
+        out.tau
+            .extend(gauged(&symmetric(seed + 1, m, 0.1), sigma, 1));
         let v = fd::direction(seed + 2, q * m * m);
+        let mut w = Vec::with_capacity(q * m * m);
         for pp in 0..m {
             for qq in 0..m {
                 for l in 0..q {
                     let (a, b) = (l + q * (pp + m * qq), l + q * (qq + m * pp));
-                    out.w.push(5.0 * (v[a] + v[b]));
+                    w.push(5.0 * (v[a] + v[b]));
                 }
             }
         }
-        out.z_o
-            .extend(fd::direction(seed + 3, count).iter().map(|x| 0.3 * x));
+        out.w.extend(gauged(&w, sigma, q));
+        let mut z_o: Vec<f64> = fd::direction(seed + 3, count)
+            .iter()
+            .map(|x| 0.3 * x)
+            .collect();
+        for pp in 0..m {
+            for qq in 0..pp {
+                if let Some(at) = pairs.position(pp, qq) {
+                    z_o[at] *= sigma[pp] * sigma[qq];
+                }
+            }
+        }
+        out.z_o.extend(z_o);
         let mut d = singlet(&s.alpha, &s.beta, &fd::direction(seed + 4, dim));
         let along: f64 = d.iter().zip(c).map(|(d, c)| d * c).sum();
         let norm = d
@@ -165,7 +235,7 @@ fn inputs(s: &Shared<Write>, c: &[f64]) -> Inputs {
             .sum::<f64>()
             .sqrt();
         for (d, c) in d.iter_mut().zip(c) {
-            *d = 0.1 * (*d - along * c) / norm;
+            *d = 0.1 * root * (*d - along * c) / norm;
         }
         out.z_c.extend(d);
     }
@@ -292,7 +362,21 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             let c = download(held, &p.vector, dim, &mut bufs.host)?;
             got.h_mo = download(held, &p.h_mo, m2, &mut bufs.host)?;
             got.b_mo = download(held, &p.b_mo, qm2, &mut bufs.host)?;
-            got.inputs = inputs(s, &c);
+            // The run's signs against the gauge's.
+            let n = s.dims.n_ao;
+            got.sigma = (0..m)
+                .map(|o| sign(GAUGE[0], &p.host_c[n * o..n * (o + 1)]))
+                .collect();
+            let root = sign(GAUGE[1], &c);
+            println!(
+                "the run's gauge: root {root:+}, orbitals {}",
+                got.sigma
+                    .iter()
+                    .map(|x| if *x > 0.0 { '+' } else { '-' })
+                    .collect::<String>()
+            );
+            got.inputs = inputs(s, &c, &got.sigma, root);
+            let sigma = got.sigma.clone();
             let i = &got.inputs;
             for (host, device) in [
                 (&i.h_x, &mut bufs.h_x),
@@ -395,9 +479,13 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                         &mut bufs.host,
                         &mut work,
                     )?;
+                    // In the gauge.
                     let core = download(held, &at.f_core, nc * nc, &mut bufs.host)?;
                     let virt = download(held, &at.f_virt, nv * nv, &mut bufs.host)?;
-                    Ok((core, virt))
+                    Ok((
+                        gauged(&core, &sigma[..nc], 1),
+                        gauged(&virt, &sigma[m - nv..], 1),
+                    ))
                 };
             (got.f_core, got.f_virt) = f_at(held, 0, 0.0)?;
             if s.extra {
@@ -437,17 +525,19 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
     }
 }
 
-/// The guard's quantity: f's blocks at the point, then each coordinate's
-/// ḣ, Ḃ and κ against fixed random weights.
+/// The guard's quantity, in the gauge: f's blocks at the point, then each
+/// coordinate's ḣ, Ḃ and κ against fixed random weights.
 fn guard_value(got: &Got) -> Vec<f64> {
     let mut v = got.f_core.clone();
     v.extend(&got.f_virt);
+    let m2 = got.sigma.len().pow(2);
     for (seed, of) in [
         (TAKEN.directions[0], &got.h_dot),
         (TAKEN.directions[1], &got.b_dot),
         (TAKEN.directions[0] + 1, &got.kappa),
     ] {
         let len = of.len() / K;
+        let of = &gauged(of, &got.sigma, len / m2);
         let weight = fd::direction(seed, len);
         for j in 0..K {
             v.push(
