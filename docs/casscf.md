@@ -434,8 +434,11 @@ selection's keys:
 | `dynamic_weights_beta` | none | β of the dynamic weights, Eh⁻¹ ("Dynamic weights") |
 
 and `start`, `"scf"` by default or `"input"`, an earlier run's
-orbitals and CI vectors read from `input` as the loop's start
-([`step_files.md`](step_files.md), "The CASSCF's start"). `[casci]`
+orbitals and CI vectors read from `input` as the loop's start, the
+orbitals carried into this run's overlap by Löwdin, the core, active and
+virtual blocks apart, so the earlier run may be at another geometry in
+the same basis ([`step_files.md`](step_files.md), "The CASSCF's
+start"). `[casci]`
 takes `start` too, `"input"` a `[casscf]` run's orbitals in the SCF's
 place, with no CI. The defaults of `conv_tol`, `conv_tol_grad` and
 `max_cycle` are the C++ tree's. Setup refuses, before anything is
@@ -542,7 +545,9 @@ set, never the C++ tree's numbers.
   against PySCF's DF-CASSCF at 1e-8 hartree, over PySCF's own 1e-9
   agreement of `mc1step` and `mc2step`; each with ‖g‖ under
   `conv_tol_grad` recomputed over the final CI. A restart from a run's own
-  files reaches its energy to 1e-10.
+  files reaches its energy to 1e-10; a start from them carried to a
+  geometry 0.02 bohr away reaches the run there from its own SCF to
+  1e-8, both converged at one stationary point.
 
 ## Measured
 
@@ -608,6 +613,26 @@ linear convergence the tests' mixed start shows (`tests/common/water.rs`,
 tolerance, an adaptive one or a coupled orbital and CI step buys the
 L-RSB's time back is #3998, measured over several molecules
 before any default moves.
+
+**A start carried from another geometry** (#3146). A `[casscf] start =
+"input"` from a run's files at a geometry 0.02 bohr away (one atom
+moved), against the same geometry's run from its own start, on the RTX
+3080, CUDA, the release binary, the card held; sigmas are the step's
+response's, in its solves and for H′ c, beside the CI's Davidson
+iterations:
+
+| Case | Start | Macro | Hx | J/K passes | CI iterations | Step sigmas | CASSCF s |
+|---|---|---|---|---|---|---|---|
+| Water 6-31G CAS(4,4), to ‖g‖ 1e-6 | its SCF | 8 | 33 | 104 | 67 | 424 | 0.14 |
+| | carried | 5 | 15 | 53 | 34 | 178 | 0.06 |
+| L-RSB SA(2)-CAS(12,12), to ‖g‖ 1e-7 | the π start, carried | 13 | 192 | 771 | 733 | 28144 | 1084 |
+| | converged, carried | 6 | 30 | 223 | 247 | 3969 | 204 |
+
+Each pair's weighted energies agree to 1e-12 hartree. The L-RSB's cold
+start is the π orbitals and CI guess its first run started from, carried
+too, since its SCF's frontier is not the π space. From the carried
+converged orbitals ‖g‖ starts at 2.3e-2, and no step reaches TRAH's
+16-micro-iteration cap.
 
 ## Where each piece is built
 

@@ -3,7 +3,7 @@
 //! [`fb_steps::run`], the chain from the run's own DF-RHF over the
 //! fixture's geometry, basis and cc-pVDZ-JKFIT, against PySCF's DF-CASSCF
 //! over the same aux set and the tree's basis JSON; the start from a run's
-//! own files; and the step's files' round trip (`docs/step_files.md`, "The
+//! own files, and from them at another geometry; and the step's files' round trip (`docs/step_files.md`, "The
 //! round-trip tests"). Every case of the fixture, `h2o_631g` and the ROHF
 //! starts among them, is `fb_mcscf::solve`'s from committed orbitals, in
 //! `fb-mcscf`'s `solve_device.rs`.
@@ -137,7 +137,13 @@ fn reaches_pyscf(case: &serde_json::Value, output: PathBuf) -> Run {
 /// started from its own `casscf_orbitals.npy` and `casscf_ci.npy`
 /// (`[casscf] start = "input"`, `active` left out, so the frontier over
 /// the file, its own space) reaches the first run's weighted energy at
-/// [`RESTART_BAR`], in the loop's fewest macro iterations, two.
+/// [`RESTART_BAR`], in the loop's fewest macro iterations, two. And at a
+/// geometry 0.02 bohr away (the first H along y), a start from the same
+/// files, carried into the displaced overlap, reaches the weighted energy
+/// of a run there from its own SCF at [`BAR`]: both converge to
+/// `conv_tol_grad` 1e-6 at one stationary point, the energy quadratic in
+/// what each leaves, ~1e-11, so the bar is the CASSCF's own. One case, so
+/// the file keeps one chain run for its target.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_start_from_its_own_files_reaches_its_energy() {
@@ -151,7 +157,7 @@ fn a_start_from_its_own_files_reaches_its_energy() {
         "start = \"input\"\n",
         Some(common::fresh_output("casscf_start_second")),
     );
-    config.input = Some(first_dir);
+    config.input = Some(first_dir.clone());
     // The file's columns are the first run's core, active space and
     // virtuals: the frontier over them is its own space.
     config.options_mut::<CasscfStep>().active.clear();
@@ -168,6 +174,38 @@ fn a_start_from_its_own_files_reaches_its_energy() {
     );
     assert!(miss <= RESTART_BAR, "|dE| = {miss:e} over {RESTART_BAR:e}");
     assert_eq!(second.macro_iterations(), 2, "it starts converged");
+    drop((first, second));
+    carried_from_another_geometry(&case, first_dir);
+}
+
+/// [`a_start_from_its_own_files_reaches_its_energy`]'s carried start: the
+/// run from `case`'s files in `first_dir` at a geometry 0.02 bohr away
+/// against a run there from its own SCF, at [`BAR`].
+// FULL CHAIN: the first run wrote the files the warm start reads.
+fn carried_from_another_geometry(case: &serde_json::Value, first_dir: PathBuf) {
+    let mut moved = case.clone();
+    moved["name"] = "h2o_631g_displaced".into();
+    let y = moved["atoms"][1]["coord"][1].as_f64().unwrap();
+    moved["atoms"][1]["coord"][1] = (y + 0.02).into();
+    let cold = run(config_of(&moved, "", None), Backing::Real).expect("the cold run");
+    let mut config = config_of(&moved, "start = \"input\"\n", None);
+    config.input = Some(first_dir);
+    config.options_mut::<CasscfStep>().active.clear();
+    let warm = run(config, Backing::Real).expect("the carried start");
+    let (cold, warm) = (cold.plan.output(CasscfStep), warm.plan.output(CasscfStep));
+    let miss = (warm.energy() - cold.energy()).abs();
+    println!(
+        "carried 0.02 bohr: E = {:.12}, |dE| = {miss:.1e}; macro iterations {} carried, {} from \
+         the SCF",
+        warm.energy(),
+        warm.macro_iterations(),
+        cold.macro_iterations()
+    );
+    assert!(miss <= BAR, "carried: |dE| = {miss:e} over {BAR:e}");
+    assert!(
+        warm.gradient_norm() < 1e-6,
+        "carried: |g| over conv_tol_grad"
+    );
 }
 
 /// The step's files' round trip: the load reads them back into the same

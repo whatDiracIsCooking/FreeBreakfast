@@ -92,7 +92,11 @@ pub enum CasscfStart {
     /// `casscf_ci.npy`, `dim × nroots`, read from `input`: its columns
     /// taken by `active` and the core as the SCF's would be (left out,
     /// `active` is the frontier, which over the file is its own core and
-    /// active columns), and its CI the first solve's guess. A start, not a
+    /// active columns), and its CI the first solve's guess. The orbitals
+    /// are carried into this run's overlap block by block, the core, the
+    /// active orbitals and the virtuals each orthonormalized by Löwdin
+    /// with the blocks before it projected out, so a file from a nearby
+    /// geometry in the same basis starts the loop there. A start, not a
     /// load: the loop runs from it. Setup refuses it with no `input`, and
     /// with either file missing or of another shape.
     Input,

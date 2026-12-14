@@ -2,8 +2,7 @@
 //! what it holds"): the state-averaged DF-CASSCF from the SCF's orbitals,
 //! over the SCF's fitted ERI. The port of `cpp-final:src/pipeline/casscf`
 //! over density fitting, by index alone (no AVAS, no Molden), its loop
-//! [`fb_mcscf::solve`]'s. This module is private, so rustdoc publishes no
-//! page for this header; the spec is on [`CasscfStep`]'s page.
+//! [`fb_mcscf::solve`]'s. A private module: the spec is [`CasscfStep`]'s.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), written at the step's
 //! end by default and read in place of the work by its load:
@@ -12,9 +11,9 @@
 //! the canonical C, `n_ao × n_ao`; `casscf_orbital_energies.npy`, F's
 //! diagonal over it; `casscf_ci.npy`, the roots' CI vectors, `dim ×
 //! nroots`; and `casscf_rdm1.npy`, each root's 1-RDM, `nroots × ncas ×
-//! ncas`. The orbitals and the CI are a later run's start (`[casscf]
-//! start = "input"`).
+//! ncas`. The orbitals and the CI are a later run's start.
 
+mod carry;
 pub mod gradient;
 pub mod hessian;
 pub mod options;
@@ -32,6 +31,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu, read_file};
@@ -43,10 +43,10 @@ use tenants::layout;
 /// through the [`EriManager`] alone, under its lock and every GPU's:
 ///
 /// 1. **The start**: the SCF's orbitals, or with `[casscf] start =
-///    "input"` an earlier run's `casscf_orbitals.npy` and its
-///    `casscf_ci.npy` as the first CI's guess, put in the active space's
-///    order (`[casscf] ncas`, `nelecas` and `active`, PySCF's `sort_mo`,
-///    0-based), as `[casci]` puts the SCF's;
+///    "input"` an earlier run's `casscf_orbitals.npy`, carried to this
+///    geometry, and its `casscf_ci.npy` as the first CI's guess, put in
+///    the active space's order (`[casscf] ncas`, `nelecas` and `active`,
+///    PySCF's `sort_mo`, 0-based), as `[casci]` puts the SCF's;
 /// 2. **the loop**, [`fb_mcscf::solve`]'s, at `[casscf] nroots`,
 ///    `weights` or `dynamic_weights_beta` (the weights set from the roots'
 ///    energies, [`fb_mcscf::dynamic_weights`]), `conv_tol`,
@@ -161,7 +161,7 @@ impl CasscfOutput {
 impl Step<MainBus> for CasscfStep {
     const NAME: &'static str = "casscf";
     type Output = CasscfOutput;
-    type Reads = (EriStep, CoreHamiltonianStep, ScfStep);
+    type Reads = (EriStep, CoreHamiltonianStep, ScfStep, OverlapStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfOutput> {
@@ -273,7 +273,8 @@ impl Step<MainBus> for CasscfStep {
         let mut guess = None;
         let strings;
         {
-            let stream = held.gpu(GPU0).stream();
+            let gpu = &*held.gpu(GPU0);
+            let stream = gpu.stream();
             match l.start {
                 None => out.space.rotate(stream, n, scf.c_device(), &mut out.c)?,
                 Some(s) => {
@@ -284,6 +285,8 @@ impl Step<MainBus> for CasscfStep {
                     // lease, and what reads it is on the same stream.
                     drop(stream.upload(&mut c, h_c)?);
                     out.space.rotate(stream, n, &c, &mut out.c)?;
+                    s.carry
+                        .run(gpu, scratch, view.read(OverlapStep).s(), &mut out.c)?;
                     let mut h_ci = scratch.pinned(GPU0, s.h_ci);
                     let shape = [block / options.nroots, options.nroots];
                     read_file::<Self>(shared, CI, &shape, &mut h_ci)?;

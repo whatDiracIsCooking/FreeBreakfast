@@ -8,18 +8,20 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Layout, Span};
 use fb_mcscf::solve;
 
+use super::carry::Carry;
 use super::options::{CasscfStart, dim};
 use super::{CasscfOutput, CasscfStep};
 use crate::bus::Shared;
 use fb_ci::strings::StringSpans;
 
 /// The start from `input`'s files: the orbitals' and the CI's host ends
-/// and device copies.
+/// and device copies, and the orbitals' carry into this run's overlap.
 pub(super) struct StartSpans {
     pub(super) c: Span<f64>,
     pub(super) ci: Span<f64>,
     pub(super) h_c: Span<f64>,
     pub(super) h_ci: Span<f64>,
+    pub(super) carry: Carry,
 }
 
 /// The step's scratch on gpu0: the start from `input`, the strings, the
@@ -39,22 +41,30 @@ pub(super) struct Tenants {
 /// gpu0.
 ///
 /// # Errors
-/// [`SigmaSpans::new`]'s and [`solve::Spans::new`]'s.
+/// `lwork`'s, [`SigmaSpans::new`]'s and [`solve::Spans::new`]'s.
 pub(super) fn layout(
     shared: &Shared,
     out: &CasscfOutput,
-    lwork: impl FnMut(usize) -> Result<usize>,
+    mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let (dims, space) = (&shared.dims, &out.space);
     let options = shared.options::<CasscfStep>();
     let (n, block) = (dims.n_ao, dim(space)? * options.nroots);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let start = (options.start == CasscfStart::Input).then(|| StartSpans {
-        c: device.span(n * n),
-        ci: device.span(block),
-        h_c: pinned.span(n * n),
-        h_ci: pinned.span(block),
-    });
+    let start = match options.start {
+        CasscfStart::Input => Some(StartSpans {
+            c: device.span(n * n),
+            ci: device.span(block),
+            h_c: pinned.span(n * n),
+            h_ci: pinned.span(block),
+            carry: Carry::new(
+                (&mut device, &mut pinned),
+                (n, space.n_core, space.n_act),
+                &mut lwork,
+            )?,
+        }),
+        CasscfStart::Scf => None,
+    };
     let (na, nb) = space.electrons;
     let strings = StringSpans::new(&mut device, &mut pinned, &out.sets, na != nb);
     let sigma = |device: &mut Layout| SigmaSpans::new(device, &out.sets.0, &out.sets.1);
