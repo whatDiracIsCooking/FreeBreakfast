@@ -92,6 +92,8 @@ pub struct Water {
     pub c: Vec<f64>,
     pub h: Vec<f64>,
     pub e_nuc: f64,
+    /// The active electrons, α and β.
+    pub electrons: (usize, usize),
 }
 
 /// A random orthogonal `n × n` matrix, row-major: `seed`'s rows by
@@ -179,6 +181,7 @@ impl Water {
             c,
             h: npy(doc["h"].as_str().expect("a file")),
             e_nuc: doc["e_nuc"].as_f64().expect("e_nuc"),
+            electrons: ELECTRONS,
         }
     }
 }
@@ -218,7 +221,7 @@ impl<E> Shared<E> {
                 virt: w.n_mo - w.n_core - w.n_act,
             },
             frozen: 0,
-            electrons: ELECTRONS.0 + ELECTRONS.1,
+            electrons: w.electrons.0 + w.electrons.1,
         }
     }
 
@@ -367,12 +370,27 @@ where
     E: Send + Sync + 'static,
     S: Step<Run<P, E>, Output = P>,
 {
+    run_on(Water::load(), ("cc-pvdz", "cc-pvdz-jkfit"), probe, extra)
+}
+
+/// [`run`] over another point, `water`, in the bases named `(basis,
+/// aux)`: a carried golden's (`common::reference_point`).
+pub fn run_on<P, E, S>(
+    water: Water,
+    (basis, aux): (&str, &str),
+    probe: S,
+    extra: E,
+) -> Plan<Run<P, E>>
+where
+    P: Send + Sync + 'static,
+    E: Send + Sync + 'static,
+    S: Step<Run<P, E>, Output = P>,
+{
     fb_core_gpu::check_library().unwrap();
-    let water = Water::load();
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&water.molecule).unwrap();
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
-    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let basis = place(fb_io::basis::resolve_basis(basis).unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis(aux).unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
     let packed = fb_integrals_host::df_metric::metric(&aux);
@@ -384,8 +402,8 @@ where
             metric[r + q * p] = v;
         }
     }
-    let alpha = StringSet::new(water.n_act, ELECTRONS.0).unwrap();
-    let beta = StringSet::new(water.n_act, ELECTRONS.1).unwrap();
+    let alpha = StringSet::new(water.n_act, water.electrons.0).unwrap();
+    let beta = StringSet::new(water.n_act, water.electrons.1).unwrap();
     let a = water.n_act;
     let order = (alpha.count() * beta.count())
         .max(a.pow(3))
@@ -487,6 +505,29 @@ fn read(
         .download(end, &part(from, 0, len))?
         .sync()?;
     Ok((end[..len].to_vec(), end))
+}
+
+/// The least projection a gauge's sign is read from: rounding moves one
+/// by about 1e-13, so a projection past this cannot change sign between
+/// cards.
+pub const GAUGE_MARGIN: f64 = 1e-6;
+
+/// The sign of `v`'s projection on the fixed random vector of `seed`
+/// (`common::fd::direction`), a gauge's choice (#3988).
+///
+/// # Panics
+/// If the projection is under [`GAUGE_MARGIN`], where it reads no sign.
+pub fn gauge_sign(seed: u64, v: &[f64]) -> f64 {
+    let along: f64 = fd::direction(seed, v.len())
+        .iter()
+        .zip(v)
+        .map(|(r, x)| r * x)
+        .sum();
+    assert!(
+        along.abs() >= GAUGE_MARGIN,
+        "a projection of {along:e} reads no sign"
+    );
+    along.signum()
 }
 
 /// The point's buffers on gpu0 and the tenants it carves: the
@@ -1289,6 +1330,12 @@ pub struct Sa {
     /// Whether the solve starts from [`Water`]'s mixed orbitals, set by
     /// [`Sa::full_solve`], in place of the committed point.
     from_one_root: bool,
+    /// The solve's start in place of the committed point, set by
+    /// [`Sa::started_at`]: C alone, the CI the solver's own guesses.
+    start: Option<Vec<f64>>,
+    /// The gauge's seeds, set by [`Sa::gauged`]: the orbitals' and the
+    /// roots' reference vectors.
+    gauge: Option<[u64; 2]>,
     /// The committed point's roots, the solve's CI guess.
     guess: DeviceBuf<f64>,
     c: DeviceBuf<f64>,
@@ -1346,6 +1393,12 @@ pub struct SaPoint<'p, 'a, 't> {
     pub staging: &'p mut Option<PinnedBuf<f64>>,
     pub work: &'p mut ActiveSpaceScratch<DeviceScratch<'a, f64>>,
     pub slab: &'p mut [f64],
+    /// F^I, F^A, F and the gradient at the canonical C, γ_SA's.
+    pub fock: &'p Matrices<'p>,
+    /// ppaa and papa at the canonical C, `n_mo² n_act²` each.
+    pub ppaa_papa: (Part<'p, f64>, Part<'p, f64>),
+    /// γ_SA (`n_act²`) and Γ_SA (`n_act⁴`) on gpu0.
+    pub rdms: (Part<'p, f64>, Part<'p, f64>),
 }
 
 /// The SA solve's gradient tolerance, and its macro iterations. SA3 from
@@ -1446,6 +1499,8 @@ impl Sa {
             conv_tol_grad: SA_CONV_TOL_GRAD,
             dynamic: None,
             from_one_root: false,
+            start: None,
+            gauge: None,
             guess: dev(nr * dim),
             c: dev(n * m),
             h: dev(n * n),
@@ -1497,6 +1552,26 @@ impl Sa {
     #[must_use]
     pub fn full_solve(mut self) -> Sa {
         self.from_one_root = true;
+        self
+    }
+
+    /// The solve started from `c` (`n_ao × n_mo`, the tree's AO order)
+    /// and the CI solver's own guesses, in place of the committed point.
+    #[must_use]
+    pub fn started_at(mut self, c: Vec<f64>) -> Sa {
+        self.start = Some(c);
+        self
+    }
+
+    /// The point in a fixed gauge (#3988): each canonical orbital's sign
+    /// that of its projection on the fixed random AO vector of `seeds[0]`,
+    /// and each root's that of its projection on the fixed random vector
+    /// of `seeds[1]` over its determinants ([`gauge_sign`]), so what a
+    /// test reads off it is the same on every card. The signs are set
+    /// before the integrals at the canonical orbitals are taken.
+    #[must_use]
+    pub fn gauged(mut self, seeds: [u64; 2]) -> Sa {
+        self.gauge = Some(seeds);
         self
     }
 
@@ -1563,10 +1638,12 @@ impl Sa {
         }
         self.strings = Some(strings);
         let mut staging = self.staging.take().expect("the staging is home");
-        let committed = (!self.from_one_root).then(|| self.committed((n * m, nr * dim)));
-        let (c0, ci0) = match &committed {
-            Some((c, ci)) => (&c[..], &ci[..]),
-            None => (&w.c[..], &[][..]),
+        let committed = (!self.from_one_root && self.start.is_none())
+            .then(|| self.committed((n * m, nr * dim)));
+        let (c0, ci0) = match (&committed, &self.start) {
+            (Some((c, ci)), _) => (&c[..], &ci[..]),
+            (None, Some(c)) => (&c[..], &[][..]),
+            (None, None) => (&w.c[..], &[][..]),
         };
         for (host, device) in [
             (c0, &mut self.c),
@@ -1608,6 +1685,22 @@ impl Sa {
         println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
         let (c_solved, back) = read(held, &self.c, n * m, staging)?;
         staging = back;
+        // The roots' signs in the gauge.
+        if let Some([_, roots]) = self.gauge {
+            let (mut host, back) = read(held, &self.roots, nr * dim, staging)?;
+            for root in host.chunks_exact_mut(dim) {
+                if gauge_sign(roots, root) < 0.0 {
+                    root.iter_mut().for_each(|v| *v = -*v);
+                }
+            }
+            staging = back;
+            staging[..nr * dim].copy_from_slice(&host);
+            staging = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(&mut self.roots, 0, nr * dim), staging)?
+                .sync()?;
+        }
         let energies = solution.roots.energies.clone();
         if let Some(dynamic) = self.dynamic {
             self.weights = dynamic.weights(&energies);
@@ -1718,6 +1811,22 @@ impl Sa {
             )?;
             staging = up.sync()?;
             self.staging_info = Some(host_info);
+            // The canonical orbitals' signs in the gauge.
+            if let Some([orbitals, _]) = self.gauge {
+                let (mut host, back) = read(held, &self.c, n * m, staging)?;
+                for column in host.chunks_exact_mut(n) {
+                    if gauge_sign(orbitals, column) < 0.0 {
+                        column.iter_mut().for_each(|v| *v = -*v);
+                    }
+                }
+                staging = back;
+                staging[..n * m].copy_from_slice(&host);
+                staging = held
+                    .gpu(0)
+                    .stream()
+                    .upload(&mut part_mut(&mut self.c, 0, n * m), staging)?
+                    .sync()?;
+            }
         }
 
         // h and B at the canonical C, H₀ there, g_SA and H, then H̃.
@@ -1798,6 +1907,12 @@ impl Sa {
                 staging: &mut self.staging,
                 work: &mut t.work,
                 slab: &mut self.slab,
+                fock: &matrices,
+                ppaa_papa: (
+                    part(&into.ppaa, 0, m * m * a * a),
+                    part(&into.papa, 0, m * m * a * a),
+                ),
+                rdms: (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
             },
         )
     }
