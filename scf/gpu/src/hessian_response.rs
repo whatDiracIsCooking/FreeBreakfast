@@ -16,10 +16,12 @@
 //! B^x_ai = −F^(x)_ai + ε_i S^x_ai + G(D_S^x)_ai
 //! ```
 //!
-//! `fb-steps`' `hessian_response` step is the wrapper: its lease's carve,
-//! its budget, its batch width, its files and its progress lines are its
-//! own, and it hands these functions the carved buffers, the guards and
-//! the step's stream on gpu0 ([`ForkStream`]), which their copies run on,
+//! [`run`] is the body, the four phases in order; `fb-steps`'
+//! `hessian_response` step is the wrapper (`docs/step.md`, "The step's
+//! side and the method crate's"): its budget, its batch width, its files
+//! and its progress lines' prefix are its own, and it hands [`run`] the
+//! layout, its lease, the guards and the step's stream on gpu0
+//! ([`ForkStream`]), which the phases' copies run on,
 //! forked from gpu0's stream behind the work a copy follows and joined
 //! back ahead of the work that reads it. Each batch's host round trip is a
 //! turn of a loop deciding on the host: its copies' `Pending` joined and
@@ -52,9 +54,11 @@ use crate::{GPU0, OP_N, OP_T, RIGHT, System};
 
 mod layout;
 mod products;
+mod run;
 mod solve;
 
 pub use layout::{ResponseSpans, ResponseTenants};
+pub use run::{Options, run};
 pub use solve::ResponseHeap;
 
 /// The dipole's right-hand sides, one a Cartesian component, the first

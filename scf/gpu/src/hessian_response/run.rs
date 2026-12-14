@@ -1,0 +1,342 @@
+//! The response part's body, the `hessian_response` step's: its four
+//! phases over one carve of the step's scratch ([`run`]).
+
+use std::fmt::Arguments;
+
+use fb_basis::BasisSet;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::Lease;
+use fb_core_gpu::device::{ForkStream, Part};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals_host::pool::HostPool;
+
+use super::{FirstDerivatives, ResponseHeap, ResponseSpans, columns};
+use crate::{GPU0, OrbitalHessian, Product};
+
+/// What the response part is run with: `[scf.response]`'s keys the body
+/// reads and `[eri] fp32_copy`, checked by the step's table.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// The CPHF's tolerance on each column's residual norm, the key's or
+    /// the readers' tighter ceiling, as the step resolves it.
+    pub tolerance: f64,
+    /// `[scf.response] max_iterations`: the most sweeps a batch's CPHF
+    /// takes.
+    pub max_iterations: usize,
+    /// `[eri] fp32_copy`: the early sweeps' products fp32, until the
+    /// solve restarts from U in fp64 (`docs/hessian.md`, "The solver").
+    pub fp32: bool,
+    /// `[scf.response] mo_store_product`: G(D_S^x) and the CPHF's products
+    /// from the MO store's blocks, where no explicit orbital Hessian
+    /// takes the products.
+    pub mo_store_product: bool,
+    /// The origin the moments are taken about, bohr.
+    pub origin: [f64; 3],
+}
+
+/// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
+/// "The equations", "Steps"), on gpu0 under the [`EriManager`]'s lock.
+/// With `x = 3 A + k` a nuclear coordinate, `X_pi = C_pᵀ X C_i` an MO
+/// block, the skeleton Fock derivative `F^(x) = T^x + V^x + J^(x) − ½
+/// K^(x)` at the SCF's D, `D_S^x = 2 C_o S^x_oo C_oᵀ` and `G = J − ½ K`
+/// over the fit:
+///
+/// ```text
+/// B^x_ai = −F^(x)_ai + ε_i S^x_ai + G(D_S^x)_ai
+/// M U^x  = B^x,      (M U)_ai = (ε_a − ε_i) U_ai + [C_vᵀ G(D_U) C_o]_ai
+/// H_resp = −2 (B̃^x·U^y + B̃^y·U^x) − 2 (Σ_xy + Σ_yx) + 2 Ω_xy + Θ_xy
+/// B̃^x = B^x + r^x,  r^x = B^x − M U^x
+/// Σ_xy = Σ_ij S^x_ij F^(y)_ij,  Ω_xy = Σ_ij S^x_ij S^y_ij (ε_i + ε_j),
+/// Θ_xy = 2 Σ_ij S^x_ij G(D_S^y)_ij
+/// M Z^e = M_e,vo,   d^x_e = M_e·U^x + Z^e·r^x
+/// ```
+///
+/// with `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)` and M_e the moment integrals
+/// of each Cartesian power e about `options.origin`, the dipole's
+/// three and, under `[scf.response] moment_derivatives` 2 or 3, the
+/// quadrupole's six and the octupole's ten. `B̃^x·U^y + B̃^y·U^x` is the
+/// symmetrized form stationary in both solutions, and `d^x_e`, the moment
+/// derivative's response term (`docs/hessian.md`, "Intensities"), in U
+/// and Z: each is off its exact value at second order in the solves'
+/// errors, `−r^x·M⁻¹ r^y` and `−r_Z^e·M⁻¹ r^x`, so `[scf.response] tolerance`
+/// is set from that bound (`docs/hessian.md`, "The equations", "The
+/// bars"). The moments' columns, 3, 9 or 19, join the last batch's CPHF. Both
+/// response densities are
+/// a left factor against C_o (`Density::Shared`): `C_o S^x_oo` for D_S^x,
+/// `2 C_v U` for D_U. A port of `cpp-final:src/hessian`'s
+/// `df_rhf_response` over `cpp-final:src/response/cphf`, batched.
+///
+/// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
+/// `3 s` coordinates, the layout's (`spans`), which the step sizes. The
+/// run is four phases, every one on gpu0's stream:
+///
+/// 1. **The MO stacks S_po and F_po**, inside the one
+///    [`EriManager::jk_derivative`] of the run, a lease's records being
+///    carved once a run: each run of atoms' S^x, T^x and V^x are gathered
+///    from `hessian_shell`'s store, built beside the SCF, on the host pool
+///    into pinned scratch and uploaded, as M¹ is once a run (past the
+///    host cap, where the store holds M¹ alone, built there instead by
+///    `one_electron_derivative`'s contracted forms, `docs/hessian.md`,
+///    "The one-electron store"),
+///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
+///    the host heap: [`mo_stacks`](super::mo_stacks).
+/// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
+///    through one [`EriManager::build_jk`], or with `[scf.response]
+///    mo_store_product` (the default) `S^x_oo` through
+///    [`EriManager::mo_occupied_product`] over the MO store's blocks,
+///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam:
+///    [`right_hand_sides`](super::right_hand_sides).
+/// 3. **The CPHF of the batch**, at once, by the lockstep preconditioned
+///    conjugate gradient, the preconditioner `(ε_a − ε_i)⁻¹`, each sweep's
+///    product [`EriManager::mo_rotation_product`] over the MO store's
+///    blocks, or with the key off one `build_jk` over the active columns'
+///    `2 C_v U` (`docs/hessian.md`, "The CPHF's product from the MO
+///    store"), or with `[scf.response] explicit_orbital_hessian`
+///    [`EriManager::orbital_hessian_product`] over its triangle, fp32 in
+///    the early sweeps with `[eri] fp32_copy` until the
+///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"), the last
+///    batch's with the moments' columns `M_e,vo` beside its coordinates
+///    (carried to the MO basis once before the first batch, an order at a
+///    time); U and `B̃ = B − (M U − B)`, from the solve's final residual
+///    vectors, to the heap. A direction with `p·Mp ≤ 0` is an unstable
+///    reference. After the last batch, `d^x_e` on the host from U, `B̃ −
+///    B`, Z and `M_e,vo`.
+/// 4. **The closing products**, a pair of batches at a time over the
+///    heap's stacks: `P = B̃ᵀ U + S_ooᵀ F_oo` and `Q = S_ooᵀ (G_oo + S_oo ∘
+///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
+///    symmetric by construction.
+///
+/// **The whole stacks, where the heap keeps them** (`[mp2]` with `[hessian]`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
+/// "The first-order response"): S^x, F^(x) and G(D^x) carried to
+/// `Cᵀ X C`, `n_mo × n_mo` a coordinate, `D^x = D_U^x − D_S^x` the total
+/// first-order density, and U's frozen-active block
+///
+/// ```text
+/// U^x_cj = (F^(x)_cj + G(D^x)_cj − ε_j S^x_cj) / (ε_j − ε_c)
+/// ```
+///
+/// for each frozen orbital c and active occupied j, `frozen` of them.
+/// In phase 1 each batch's AO S^x and F^(x) are carried in place a second
+/// time, against C, after the `C_o` blocks come down; after a batch's
+/// CPHF one more `build_jk`, over the left factors `2 C_v U − C_o S^x_oo`,
+/// gives G(D^x), carried likewise; and the frozen-active block is formed
+/// on the host from the stacks after the last batch. Each is its own
+/// turn, and no device or pinned byte is added: the carries go through
+/// the AO stacks' space and a pass's sums. Any other run computes none of
+/// it.
+///
+/// **The first-order Fock matrix, where the heap keeps it**
+/// (`docs/hessian.md`, "What it holds"): S^x and `F^[x] = F^(x) +
+/// G(D^x)` whole in the MO basis, every block, by the same carries as the
+/// whole stacks': S^x and F^(x) against C in phase 1, and G(D^x) from one
+/// `build_jk` a batch over `2 C_v U − C_o S^x_oo` after its CPHF, added
+/// to F^(x) on the host. No canonical condition is imposed, so the
+/// occupied and virtual diagonal blocks hold what `F^[x]` holds there. On
+/// the vir-occ block it meets the CPHF: `F^[x]_ai − ε_i S^x_ai + (ε_a −
+/// ε_i) U^x_ai = −r^x_ai`, `r^x = B^x − M U^x`. The field's columns are
+/// not its.
+///
+/// **The field's three columns, with the stacks** (`docs/mp2_hessian.md`,
+/// "The dipole derivative"): a field component F_c perturbs `h` by
+/// `h^[F] = μ_c`, with no overlap, three-center or metric derivative, so
+/// its right-hand side is `−μ_c,vo` and its solution `U^F_vo = −Z^c`, the
+/// dipole's own column. The heap keeps, whole in the MO basis, U^F over
+/// every orbital pair (`U^F_ov = Z^cᵀ`, the frozen-active block
+/// `U^F_kj = (μ_c + G(D^F))_kj / (ε_j − ε_k)`, `U^F_jk = −U^F_kj`, zero
+/// within the frozen, active and virtual blocks), `Cᵀ μ_c C` and
+/// `G(D^F)` at `D^F = −2 (C_v Z C_oᵀ + C_o Zᵀ C_vᵀ)`: μ carried beside
+/// its vo blocks before the first batch, and the field's three densities
+/// joining the last batch's pass for G(D^x), its left factors `−2 C_v
+/// Z^c`.
+///
+/// Each batch's host round trip is a turn of a loop deciding on the host:
+/// its copies' `Pending` joined and read once, after the turn's last
+/// enqueue (`turn_read!`); its copies run on `side`, the step's own
+/// stream on gpu0, forked from gpu0's behind the work they follow and
+/// joined back ahead of the work that reads them. The whole stacks, B and
+/// U are on the host heap; a batch of them is on the device
+/// (`docs/memory.md`, "Batched only"). Every GPU of the run takes its
+/// share of B's rows in the derivative J/K and each J/K pass
+/// (`docs/hessian.md`, "Every GPU"); the rest is gpu0's.
+///
+/// **What it is handed.** `spans`, carved from `scratch` once; the
+/// fitted `manager` of the ERI's dimensions `dims`, the orbital basis
+/// and the aux basis, and the host `pool`; the SCF's C on gpu0, `n_ao²`,
+/// its first `n_occ` columns occupied, and its orbital energies `eps`;
+/// `hessian_shell`'s store of the metric's first derivatives
+/// `metric_first` and where S^x, T^x and V^x come from (`derivatives`);
+/// the MO store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` where the plan
+/// holds it (`mo`); the molecule's `n_atom` atoms and the `frozen`
+/// orbitals of U's frozen-active block. The heap is the caller's: its
+/// stacks ([`ResponseHeap`], each kept stack empty where the plan keeps
+/// none), `response`, `3 n_atom × 3 n_atom`, the explicit orbital
+/// Hessian's triangle `store`, built here and its products taken where it
+/// is not empty, and `weights`, filled with the J/K weights of a pass of
+/// the batch's `3 s + m` densities. `progress` is given each line of the
+/// run's progress, as each run of atoms' stacks, the triangle and each
+/// batch's CPHF land; `step` names the step in the CPHF's errors. The
+/// caller holds the manager's lock and every GPU's.
+///
+/// Returns the most sweeps a batch's CPHF took, the most of them fp32,
+/// and the J/K passes the run made.
+///
+/// # Errors
+/// `InvalidConfig` where the products or the triangle are the MO
+/// store's and `mo` is `None`; the manager's calls' and the copies'
+/// failures; the CPHF's `MaxIterationsExceeded` after `max_iterations`
+/// sweeps of a batch, and its `Divergence` for a direction with `p·Mp ≤
+/// 0`, worded as an unstable reference.
+///
+/// # Panics
+/// [`ResponseSpans::carve`]'s, and the phases' if a staging slot is
+/// empty.
+///
+/// [`EriManager::jk_derivative`]: fb_integrals::df_eri::EriManager::jk_derivative
+/// [`EriManager::build_jk`]: fb_integrals::df_eri::EriManager::build_jk
+/// [`EriManager::mo_occupied_product`]: fb_integrals::df_eri::EriManager::mo_occupied_product
+/// [`EriManager::mo_rotation_product`]: fb_integrals::df_eri::EriManager::mo_rotation_product
+/// [`EriManager::orbital_hessian_product`]: fb_integrals::df_eri::EriManager::orbital_hessian_product
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the four phases, in order, and what each is handed"
+)]
+pub fn run(
+    held: &mut Held<'_>,
+    side: &ForkStream,
+    (spans, scratch): (ResponseSpans, &Lease<'_>),
+    (manager, dims, basis, aux): (&EriManager, &EriDims, &BasisSet, &BasisSet),
+    pool: &HostPool,
+    (c, eps): (Part<'_, f64>, &[f64]),
+    (metric_first, derivatives): (&[f64], FirstDerivatives<'_>),
+    mo: Option<(&[f64], &[f64], &[f64])>,
+    (n_atom, frozen): (usize, usize),
+    (step, options): (&str, &Options),
+    (heap, response, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64], &mut [f64]),
+    mut progress: impl FnMut(Arguments<'_>),
+) -> Result<(usize, usize, usize)> {
+    // The run's constants: M¹, gathered from hessian_shell's store, ε_o
+    // tiled and E, then the CPHF's diagonal.
+    let constants = scope!("constants");
+    let mut t = spans.carve(scratch, held.gpu(GPU0), eps, (aux, metric_first, pool))?;
+    drop(constants);
+    let (n, o) = (t.n, t.o);
+    OrbitalHessian::weights(weights, 3 * t.atoms + columns(t.highest));
+    let ResponseHeap {
+        s_po,
+        f_po,
+        g_po,
+        b,
+        u,
+        stationary,
+        residuals,
+        moment_response,
+        polarizability,
+        whole: [s_whole, f_whole, g_whole],
+        frozen_active,
+        field,
+        first_order: [s_first, f_first],
+    } = heap;
+
+    // 1. S_po and F_po, a run of atoms at a time, inside the one
+    // derivative J/K; past the host cap the store holds M¹ alone, and
+    // each run's S^x, T^x and V^x are built.
+    let phase = scope!(info, "derivative J/K");
+    t.stacks(
+        held,
+        side,
+        (manager, dims, scratch),
+        (basis, aux, pool),
+        derivatives,
+        (c, n_atom),
+        (&mut *s_po, &mut *f_po),
+        [
+            [&mut *s_whole, &mut *f_whole],
+            [&mut *s_first, &mut *f_first],
+        ],
+        |atoms| {
+            progress(format_args!(
+                "derivative J/K of atoms {}..{} of {} done",
+                atoms.start, atoms.end, n_atom
+            ));
+        },
+    )?;
+    drop(phase);
+
+    // 2 and 3, the moments' right-hand sides once, then a batch at a
+    // time: G and B, then the batch's CPHF.
+    let phase = scope!(info, "response");
+    let [u_field, mu_field, g_field] = field;
+    t.moments(held, side, (basis, pool), (c, options.origin), mu_field)?;
+    let blocks = || mo.ok_or_else(|| Error::config("the plan does not hold the MO store"));
+    // The explicit orbital Hessian, once before the first batch, from
+    // the MO store `mo_store` built.
+    let triangle = if store.is_empty() {
+        None
+    } else {
+        let _build = scope!(info, "orbital Hessian");
+        let width = manager.orbital_hessian(dims, held, (o, n - o), blocks()?, store)?;
+        progress(format_args!(
+            "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
+            8 * store.len()
+        ));
+        Some(&*store)
+    };
+    // The CPHF's products and G(D_S^x) from the MO store, with
+    // `[scf.response] mo_store_product`.
+    let mo_blocks = options.mo_store_product.then(blocks).transpose()?;
+    let product = match (triangle, mo_blocks) {
+        (Some(store), _) => Product::Triangle(store),
+        (None, Some(blocks)) => Product::MoStore(blocks),
+        (None, None) => Product::Fitted,
+    };
+    let passes = manager.passes();
+    let stop = (options.tolerance, options.max_iterations, options.fp32);
+    let heap = ResponseHeap {
+        s_po: &mut *s_po,
+        f_po: &mut *f_po,
+        g_po: &mut *g_po,
+        b,
+        u: &mut *u,
+        stationary: &mut *stationary,
+        residuals,
+        moment_response,
+        polarizability,
+        whole: [s_whole, f_whole, g_whole],
+        frozen_active,
+        field: [u_field, mu_field, g_field],
+        first_order: [s_first, f_first],
+    };
+    let (sweeps, fp32_sweeps) = t.solve(
+        held,
+        side,
+        (manager, dims, basis),
+        product,
+        mo_blocks.map(|(oo, vo, _)| (oo, vo)),
+        (c, eps, weights),
+        (n_atom, frozen),
+        (step, stop),
+        heap,
+        |atoms, sweeps, fp32_sweeps| {
+            progress(format_args!(
+                "CPHF of atoms {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
+                atoms.start, atoms.end, n_atom,
+            ));
+        },
+    )?;
+    let passes = manager.passes() - passes;
+    drop(phase);
+
+    // 4. The closing products and H_resp.
+    t.products(
+        held,
+        side,
+        n_atom,
+        (s_po, f_po, g_po),
+        (u, stationary),
+        response,
+    )?;
+    Ok((sweeps, fp32_sweeps, passes))
+}
