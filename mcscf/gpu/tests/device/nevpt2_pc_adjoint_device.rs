@@ -66,6 +66,8 @@
 //!   `class_energies`' kind and message (Sr's metric has no positive
 //!   eigenvalue), and Sr with every virtual at one mode's pole, and just
 //!   beside it, refused by the class's reverse with `class_energy`'s.
+//! - **The fixed walk at its own multipliers is the reverse**: the case
+//!   below says how.
 
 #![allow(
     clippy::disallowed_methods,
@@ -88,7 +90,8 @@ use fb_mcscf::nevpt2::pc::{
     ClassEnergies, ClassEnergy, class_energies, class_energies_scratch, class_energy, scratch,
 };
 use fb_mcscf::nevpt2::pc_adjoint::{
-    adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch, class_energy_adjoint,
+    Held, adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch,
+    class_energy_adjoint, class_energy_walk, matrices_len,
 };
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -1084,4 +1087,178 @@ fn writes_the_difference_references() {
         );
     }
     fd::write(TEST, &TAKEN, &cases);
+}
+
+/// The fixed walk's bars against the reverse's, relative to the largest.
+const FIXED: f64 = 1e-12;
+
+/// `class_energy_walk` of `class` at `p`, whole: with `fixed` none the own
+/// walk, its S, K and S₁ into `keep`; with it the fixed walk at the held
+/// set and, when `mats`, the held matrices. The energy, what it ran at,
+/// and the bars as `adjoint`'s.
+fn walk(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (c, frozen, floor): (&Counts, usize, f64),
+    (class, p): (Class, &Point),
+    fixed: Option<(&Held, Option<&DeviceBuf<f64>>)>,
+    keep: Option<&mut DeviceBuf<f64>>,
+) -> (ClassEnergy, Held, Vec<Vec<f64>>) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, frozen, p);
+    let lens: Vec<usize> = p.fields[..10].iter().map(Vec::len).collect();
+    let mut bufs: Vec<DeviceBuf<f64>> = lens
+        .iter()
+        .map(|&l| upload(budget, stream, &vec![0.0; l]))
+        .collect();
+    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut e_core = vec![0.0; c.core];
+    let mut e_virt = vec![0.0; c.virt];
+    let batch = Batch::Width(0);
+    let (dev, pinned) = adjoint_scratch(class, c, batch, lwork(gpu, c)).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    let len = matrices_len(class, c);
+    let (got, held) = {
+        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..] else {
+            unreachable!()
+        };
+        let mut bars = EnergyBars {
+            h1e: part_mut(h1e, 0, lens[0]),
+            h2e: part_mut(h2e, 0, lens[1]),
+            h1e_v_sr: part_mut(sr, 0, lens[2]),
+            h1e_v_si: part_mut(si, 0, lens[3]),
+            h1e_v_sir: part_mut(sir, 0, lens[4]),
+            dm1: part_mut(dm1, 0, lens[5]),
+            dm2: part_mut(dm2, 0, lens[6]),
+            dm3: part_mut(dm3, 0, lens[7]),
+            f3ca: part_mut(f3ca, 0, lens[8]),
+            f3ac: part_mut(f3ac, 0, lens[9]),
+            e_core: &mut e_core,
+            e_virt: &mut e_virt,
+        };
+        let mut lambda = part_mut(&mut lambda, 0, p.b.len());
+        let inputs = card.inputs(p);
+        let fixed = fixed.map(|(h, m)| (h, m.map(|m| part(m, 0, len))));
+        let mut keep = keep.map(|k| part_mut(k, 0, len));
+        class_energy_walk(
+            gpu,
+            class,
+            c,
+            &card.blocks,
+            &inputs,
+            (batch, floor),
+            fixed,
+            &mut bars,
+            (&mut lambda, frozen),
+            (keep.as_mut(), true),
+            (&mut host, &mut host_info),
+            &mut work,
+            &mut info,
+        )
+        .unwrap()
+    };
+    let mut out: Vec<Vec<f64>> = bufs
+        .iter()
+        .zip(&lens)
+        .map(|(b, &l)| download(budget, stream, b, l))
+        .collect();
+    out.push(e_core);
+    out.push(e_virt);
+    out.push(download(budget, stream, &lambda, p.b.len()));
+    (got, held, out)
+}
+
+/// **The fixed walk at its own multipliers is the reverse** (#3985): on
+/// the CASSCF's CAS(4,4), whose Sijr, Srsi, Srs and Sij drop no mode, and
+/// on CAS(8,8) at the floor's 3.5e-3, where every class but Sijrs drops
+/// real modes and so the fixed walk's span bar, at the held V and σ, is
+/// in its bars. Per class, the own walk's report held, its S, K and S₁
+/// kept: the fixed walk at them, and at its own inputs' rebuilt S, K and
+/// S₁, against `class_energy_adjoint`'s bars, every bar within 1e-12 of
+/// the largest. With the matrices held it is the reverse's arithmetic,
+/// the same sums; rebuilt, the builders' atomics move S, K and S₁ by
+/// ε of themselves, and with U and the multipliers held no solve
+/// amplifies it, so the bars move by about ε of the largest. The energy
+/// at the held set is the reverse's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fixed_walk_at_its_own_multipliers_is_the_reverse() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let four = [Class::Sijr, Class::Srsi, Class::Srs, Class::Sij];
+    let seven = [
+        Class::Sr,
+        Class::Si,
+        Class::Sijr,
+        Class::Srsi,
+        Class::Srs,
+        Class::Sij,
+        Class::Sir,
+    ];
+    for (v, classes, drops) in [(&ALONE[1], &four[..], false), (&WHOLE[2], &seven[..], true)] {
+        let (c, at) = load(v);
+        let run = (&c, v.frozen, v.floor);
+        for &class in classes {
+            let (reference, _, rb) =
+                adjoint(&budget, &gpu, run, Of::One(class), &at, Batch::Width(0)).unwrap();
+            let reference = &reference[0];
+            let mut mats = budget.device::<f64>(0, matrices_len(class, &c));
+            let (own, held, ob) = walk(&budget, &gpu, run, (class, &at), None, Some(&mut mats));
+            let m = held.lambda.len();
+            assert_eq!(
+                own.dropped > 0,
+                drops,
+                "{} {class:?} drops {} modes",
+                v.key,
+                own.dropped
+            );
+            assert_eq!(held.sigma.len() - m, own.dropped);
+            assert_eq!(held.y.len(), held.y_bar.len());
+            let shares = if class == Class::Srsi { 2 } else { 1 };
+            assert_eq!(held.y.len(), shares * held.delta.len() * m);
+            let largest = rb.iter().flatten().fold(0.0_f64, |x, b| x.max(b.abs()));
+            assert!(largest > 0.0, "{} {class:?} has no bar", v.key);
+            let fixed = walk(
+                &budget,
+                &gpu,
+                run,
+                (class, &at),
+                Some((&held, Some(&mats))),
+                None,
+            );
+            let rebuilt = walk(&budget, &gpu, run, (class, &at), Some((&held, None)), None);
+            for (what, got, bars) in [
+                ("own", &own, &ob),
+                ("fixed", &fixed.0, &fixed.2),
+                ("rebuilt", &rebuilt.0, &rebuilt.2),
+            ] {
+                let worst = rb
+                    .iter()
+                    .flatten()
+                    .zip(bars.iter().flatten())
+                    .fold(0.0_f64, |x, (a, b)| x.max((a - b).abs()));
+                let de = (got.energy - reference.energy).abs();
+                eprintln!(
+                    "{} {class:?} {what}: bars {worst:.1e} off the reverse's, of the largest \
+                     {largest:.1e}; energy {de:.1e} off; dropped {}",
+                    v.key, got.dropped
+                );
+                assert!(
+                    worst <= FIXED * largest,
+                    "{} {class:?}'s {what} walk is {worst:e} off the reverse's bars, of {largest:e}",
+                    v.key
+                );
+                assert!(
+                    de <= FIXED * reference.energy.abs() && got.dropped == reference.dropped,
+                    "{} {class:?}'s {what} walk's energy is {de:e} off",
+                    v.key
+                );
+            }
+        }
+    }
 }

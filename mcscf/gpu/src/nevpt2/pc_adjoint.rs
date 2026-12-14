@@ -83,6 +83,25 @@
 //! are unspecified. Sijrs is SC's ([`super::sc_adjoint`]'s reverse, its
 //! energy alone returned).
 //!
+//! # The fixed walk
+//!
+//! Given the solve, every bar above is a polynomial in the inputs: `T = S
+//! U` and `t1 = S₁ᵀ U`, the slab einsums' adjoints against `ȳ`, `U M Uᵀ`
+//! and `T̄ Uᵀ + U M_Δ Uᵀ` onto K and S, and the span bar `Y` over `V`, σ
+//! and `Ū`. The *fixed walk* is that walk with no solve: U, λ, V and σ,
+//! `ȳ`, M, M_Δ and the orbital energies' bars are a caller's [`Held`],
+//! and S, K and S₁ either held too, the base build's (one set of
+//! matrices at the base inputs, so the walks there read what U, V and σ
+//! came from), or its own inputs', built and symmetrized as the solve
+//! builds them. Its bars are linear in the held multipliers and, at held
+//! U, polynomials along a line of the inputs, which is what the
+//! Hessian-vector product differentiates (`docs/nevpt2_hessian.md`,
+//! "The Hessian-vector product"). [`class_energy_walk`] runs it, and runs
+//! the own walk with what it ran at and read reported (y and each
+//! tuple's Δ beside the multipliers), its S, K and S₁ kept; at its own
+//! multipliers and matrices the fixed walk is the own walk's arithmetic.
+//! It takes no bra.
+//!
 //! # PC-QD
 //!
 //! The coupling of the pair (I, J), `C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}`
@@ -149,9 +168,9 @@ use fb_recipes::einsum::{Block, permute};
 use super::integrals::{Counts, MoBlocks, slab, slab_adjoint};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::pc::{
-    ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Walk, dispatch, finish,
-    h1e_v_dims, matrices, n1, one_body, regroup_scratch, shares, sizes, slab_dims, t_dims, t1_dims,
-    transition_matrices, tuples, walked, y_dims,
+    ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Solved, Walk, dispatch,
+    finish, h1e_v_dims, matrices, n1, one_body, regroup_scratch, shares, sizes, slab_dims, t_dims,
+    t1_dims, transition_matrices, tuples, walked, y_dims,
 };
 use super::qd::states;
 use super::sc::{Batch, Class, EnergyInputs, without_overlap};
@@ -496,6 +515,179 @@ where
     Ok(own)
 }
 
+/// What a class's walk ran at and read (the module's "The fixed walk"):
+/// the held set a fixed walk takes in place of its own solve and
+/// multipliers. Rows are the whole extent's, each tuple's `m` modes in
+/// [`super::pc`]'s tuple order, `m` the kept count.
+#[derive(Clone, Debug, Default)]
+pub struct Held {
+    /// U, `d × m` column-major.
+    pub u: Vec<f64>,
+    /// K′'s eigenvalues λ, ascending, `m` of them.
+    pub lambda: Vec<f64>,
+    /// S's eigenvectors V, `d × d` column-major, the dropped first.
+    pub v: Vec<f64>,
+    /// S's eigenvalues σ, ascending, `d` of them.
+    pub sigma: Vec<f64>,
+    /// The read `y`, Srsi's exchange rows after its own.
+    pub y: Vec<f64>,
+    /// Each tuple's Δ.
+    pub delta: Vec<f64>,
+    /// `ȳ`, laid as `y`.
+    pub y_bar: Vec<f64>,
+    /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major.
+    pub m: Vec<f64>,
+    /// `M_Δ = Σ_t Δ_t a_t w_tᵀ`, `m × m` column-major.
+    pub m_delta: Vec<f64>,
+    /// The bar on the core orbital energies.
+    pub core_bar: Vec<f64>,
+    /// The bar on the virtual orbital energies.
+    pub virt_bar: Vec<f64>,
+}
+
+impl Held {
+    /// `InvalidConfig` unless every field a fixed walk reads is its
+    /// length for `class` over `counts`, and `mats`, the held matrices'
+    /// length, [`matrices_len`].
+    fn fits(&self, class: Class, counts: &Counts, mats: Option<usize>) -> Status {
+        let (d, extent) = sizes(class, counts);
+        let m = self.lambda.len();
+        let rows = shares(class) * tuples(class, counts, extent) * m;
+        let want = [
+            ("U", self.u.len(), d * m),
+            ("V", self.v.len(), d * d),
+            ("σ", self.sigma.len(), d),
+            ("ȳ", self.y_bar.len(), rows),
+            ("M", self.m.len(), m * m),
+            ("M_Δ", self.m_delta.len(), m * m),
+            ("the core bar", self.core_bar.len(), counts.core),
+            ("the virtual bar", self.virt_bar.len(), counts.virt),
+            (
+                "the matrices",
+                mats.unwrap_or(0),
+                if mats.is_some() {
+                    matrices_len(class, counts)
+                } else {
+                    0
+                },
+            ),
+        ];
+        if m == 0 || m > d {
+            return Err(Error::config(format!(
+                "nevpt2 PC {class:?} fixed walk: {m} kept modes of {d}"
+            )));
+        }
+        match want.iter().find(|(_, got, len)| got != len) {
+            Some((what, got, len)) => Err(Error::config(format!(
+                "nevpt2 PC {class:?} fixed walk: {what} is {got} doubles, not {len}"
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The doubles of a class's S, K and S₁ held one after another: `d²`
+/// each of S and K, symmetrized, then S₁, row-major `d × n1`; none for
+/// Sijrs.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_adjoint::matrices_len;
+/// use fb_mcscf::nevpt2::sc::Class;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(matrices_len(Class::Sijr, &counts), 2 * 9);
+/// assert_eq!(matrices_len(Class::Sr, &counts), 2 * 27 * 27 + 27 * 3);
+/// ```
+#[must_use]
+pub fn matrices_len(class: Class, counts: &Counts) -> usize {
+    let d = sizes(class, counts).0;
+    2 * d * d + d * n1(class, counts.act)
+}
+
+/// [`class_energy_adjoint`] of `class` but Sijrs, through the walk the
+/// fixed walk shares (the module's "The fixed walk"). With `held` none it
+/// is [`class_energy_adjoint`]'s walk at its own solve, and its S, K and
+/// S₁ go into `keep`, [`matrices_len`] doubles, when given. With `held`,
+/// it is the fixed walk at the held set and, when given, the held
+/// matrices at the base inputs, else its own inputs' S, K and S₁. It
+/// returns the class's energy at the multipliers it ran at, and, with
+/// `report`, what it ran at and read, else an empty [`Held`]. Its scratch
+/// is [`adjoint_scratch`]'s.
+///
+/// # Errors
+/// [`class_energy_adjoint`]'s; `InvalidConfig` for Sijrs (SC's, with no
+/// solve) or a held set or matrices of the wrong lengths.
+///
+/// # Panics
+/// [`class_energy_adjoint`]'s.
+#[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's, and the held set, the kept matrices and the report"
+)]
+#[track_caller]
+pub fn class_energy_walk<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    (batch, floor): (Batch, f64),
+    held: Option<(&Held, Option<Part<'_, f64>>)>,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    (keep, report): (Option<&mut PartMut<'_, f64>>, bool),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, Held)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    if class == Class::Sijrs {
+        return Err(Error::config(
+            "nevpt2 PC fixed walk: Sijrs is SC's, with no solve to hold",
+        ));
+    }
+    if let Some(k) = &keep
+        && k.len() < matrices_len(class, counts)
+    {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} fixed walk: the kept matrices' buffer is {} doubles, under {}",
+            k.len(),
+            matrices_len(class, counts)
+        )));
+    }
+    let (mut no_bars, mut scratch) = split_at_mut(scratch, 0);
+    let ket = Ket {
+        inputs,
+        weight: 1.0,
+        bras: &[],
+    };
+    let (own, _, out) = walk_back(
+        gpu,
+        class,
+        counts,
+        blocks,
+        &ket,
+        (batch, floor),
+        held,
+        bars,
+        (&mut no_bars, 0),
+        (lambda, frozen),
+        (host, host_info),
+        (keep, report),
+        &mut scratch,
+        info,
+    )?;
+    Ok((own, out))
+}
+
 /// A class with no perturber, or Sijrs's walk but its energy.
 fn none() -> ClassEnergy {
     ClassEnergy {
@@ -556,14 +748,6 @@ fn build(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's, the ket's bras and their bars"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the class's intermediates, its solve, its bras' T, its walk backwards and the bars after it, in order"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the host's multipliers, a double a tuple and mode, as the forward's amplitudes"
-)]
 #[track_caller]
 fn reverse<H, I>(
     gpu: &GpuResources,
@@ -584,12 +768,78 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let (own, couplings, _) = walk_back(
+        gpu,
+        class,
+        counts,
+        blocks,
+        ket,
+        (batch, floor),
+        None,
+        bars,
+        (pair_bars, plen),
+        (lambda, frozen),
+        (host, host_info),
+        (None, false),
+        scratch,
+        info,
+    )?;
+    Ok((own, couplings))
+}
+
+/// The walk [`reverse`] and [`class_energy_walk`] share: with `held` none,
+/// [`reverse`]'s, at the multipliers its own solve gives; with `held`, the
+/// fixed walk (the module's "The fixed walk"), no bra beside it. Its
+/// matrices go into `keep` (an own walk's, [`matrices_len`] doubles), and
+/// with `report` what it ran at and read comes back filled; else the
+/// returned [`Held`] is empty.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's, the ket's bras and their bars, and the held set"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the class's intermediates, its solve, its bras' T, its walk backwards and the bars after it, in order"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the host's multipliers, a double a tuple and mode, as the forward's amplitudes"
+)]
+#[track_caller]
+fn walk_back<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    ket: &Ket<'_, '_>,
+    (batch, floor): (Batch, f64),
+    fixed: Option<(&Held, Option<Part<'_, f64>>)>,
+    bars: &mut EnergyBars<'_>,
+    (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (keep, report): (Option<&mut PartMut<'_, f64>>, bool),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, Vec<f64>, Held)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     let inputs = ket.inputs;
     let nbra = ket.bras.len();
     let (n, nc) = (counts.act, counts.core);
     let (d, extent) = sizes(class, counts);
     if tuples(class, counts, extent) == 0 {
-        return Ok((none(), vec![0.0; nbra]));
+        return Ok((none(), vec![0.0; nbra], Held::default()));
+    }
+    if fixed.is_some() && nbra > 0 {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} fixed walk: {nbra} bras beside it, where it takes none"
+        )));
+    }
+    if let Some((h, mats)) = &fixed {
+        h.fits(class, counts, mats.as_ref().map(DeviceSlice::len))?;
     }
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
@@ -678,12 +928,89 @@ where
         host,
         host_info,
     };
-    let solved = walk.solve_class(class, &get, d, floor, (&mut t, &mut t1), &mut region, info)?;
+    let mut seen = Held::default();
+    let d2 = d * d;
+    let solved = match &fixed {
+        None => {
+            let solved =
+                walk.solve_class(class, &get, d, floor, (&mut t, &mut t1), &mut region, info)?;
+            // The solve's S, K and S₁, V and σ, where `solve_class` left
+            // them in its region: S and K symmetrized at 0 and d², V at
+            // 2d², σ at 7d², S₁ at 7d² + 3d.
+            if let Some(keep) = keep {
+                let on = gpu.stream();
+                let s1_at = 7 * d2 + 3 * d;
+                for (to, from, len) in [(0, 0, d2), (d2, d2, d2), (2 * d2, s1_at, d * n1)] {
+                    let mut to = part_mut(keep, to, len);
+                    on.copy_device(&mut to, &part(&region, from, len))?;
+                }
+            }
+            if report {
+                seen.v = walk.read(&part(&region, 2 * d2, d2), <[f64]>::to_vec)?;
+                seen.sigma = walk.read(&part(&region, 7 * d2, d), <[f64]>::to_vec)?;
+            }
+            solved
+        }
+        Some((h, _)) => {
+            let m = h.lambda.len();
+            let dropped = d - m;
+            let s_max = h.sigma[d - 1];
+            Solved {
+                lambda: h.lambda.clone(),
+                dropped,
+                cut: if dropped > 0 {
+                    h.sigma[dropped - 1] / s_max
+                } else {
+                    0.0
+                },
+                kept: h.sigma[dropped] / s_max,
+                u: h.u.clone(),
+            }
+        }
+    };
     let m = solved.lambda.len();
     let mi = dispatch(class, m)?;
     let mut u = part_mut(&mut u, 0, d * m);
     walk.put(&mut u, solved.u.iter().copied())?;
     let u = part(&u, 0, d * m);
+    // A fixed walk's T = S U and t1 = S₁ᵀ U over the held matrices, or
+    // its own inputs' (the module's "The fixed walk").
+    if let Some((_, mats)) = &fixed {
+        let (mut s_own, mut rest) = split_at_mut(&mut region, d2);
+        let (mut k_own, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut s1_own, mut rest) = split_at_mut(&mut rest, d * n1);
+        let (mut raw_s, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut raw_k, mut work) = split_at_mut(&mut rest, d2);
+        let (s, s1) = match mats {
+            Some(x) => (part(x, 0, d2), part(x, 2 * d2, d * n1)),
+            None => {
+                rebuilt(
+                    &walk,
+                    class,
+                    &get,
+                    (&mut s_own, &mut k_own, &mut s1_own),
+                    (&mut raw_s, &mut raw_k),
+                    &mut work,
+                )?;
+                (part(&s_own, 0, d2), part(&s1_own, 0, d * n1))
+            }
+        };
+        let mut t = part_mut(&mut t, 0, d * m);
+        gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &s, di, 0.0, &mut t, mi)?;
+        if n1 > 0 {
+            let n1i = dispatch(class, n1)?;
+            let mut t1 = part_mut(&mut t1, 0, n1 * m);
+            gpu.gemm(
+                OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, &mut t1, mi,
+            )?;
+        }
+    }
+    let rows_all = tuples(class, counts, extent) * m;
+    let sh_all = shares(class);
+    if report {
+        seen.y = vec![0.0; sh_all * rows_all];
+        seen.y_bar = vec![0.0; sh_all * rows_all];
+    }
     let on = gpu.stream();
     on.zero(&mut made_bar)?;
     let mut t_bar = part_mut(&mut t_bar, 0, d * m);
@@ -764,8 +1091,10 @@ where
     let mut couplings = vec![0.0; nbra];
     let mut g = Vec::new();
     let mut poles = Poles::new();
-    let mut core_bar = vec![0.0; counts.core];
-    let mut virt_bar = vec![0.0; counts.virt];
+    let (mut core_bar, mut virt_bar) = match &fixed {
+        None => (vec![0.0; counts.core], vec![0.0; counts.virt]),
+        Some((h, _)) => (h.core_bar.clone(), h.virt_bar.clone()),
+    };
     let slabs_len = |nb: usize| -> usize {
         walked(class)
             .iter()
@@ -857,37 +1186,56 @@ where
             &mut g,
             &mut poles,
         );
-        let mut back = Multipliers {
-            weight: ket.weight,
-            y_bar: vec![0.0; sh * rows],
-            g: vec![0.0; rows],
-            g_delta: vec![0.0; rows],
-            w: vec![0.0; rows],
-            bras: &weights,
-            ys: &ysh,
-            ys_bar: vec![0.0; nbra * rows],
-            couplings: &mut couplings,
-            core_bar: &mut core_bar,
-            virt_bar: &mut virt_bar,
-        };
-        back.walk(counts, inputs, class, (b0, b1), &yh, &solved.lambda);
-        walk.put(&mut y_bar, back.y_bar.iter().copied())?;
-        walk.put(&mut gs, back.g.iter().copied())?;
-        walk.put(&mut gd, back.g_delta.iter().copied())?;
-        walk.put(&mut ws, back.w.iter().copied())?;
-        if nbra > 0 {
-            walk.put(&mut ys_bar, back.ys_bar.iter().copied())?;
+        // The batch's rows in the whole extent's, share by share.
+        let first = tuples(class, counts, b0) * m;
+        let whole = |s: usize| s * rows_all + first..s * rows_all + first + rows;
+        if report {
+            for s in 0..sh {
+                seen.y[whole(s)].copy_from_slice(&yh[s * rows..(s + 1) * rows]);
+            }
+            seen.delta.extend(deltas(inputs, class, (b0, b1)));
         }
-        // M += Σ_t a_t w_tᵀ and M_Δ += Σ_t Δ_t a_t w_tᵀ, each row-major
-        // count × m read column-major as its m × count transpose.
-        let w_rows = part(&ws, 0, rows);
-        for (of, to) in [
-            (part(&gs, 0, rows), &mut mgg),
-            (part(&gd, 0, rows), &mut mgg_delta),
-        ] {
-            gpu.gemm(
-                OP_N, OP_T, mi, mi, ci, 1.0, &of, mi, &w_rows, mi, 1.0, to, mi,
-            )?;
+        if let Some((h, _)) = &fixed {
+            let y_bar_of = (0..sh).flat_map(|s| h.y_bar[whole(s)].iter().copied());
+            walk.put(&mut y_bar, y_bar_of)?;
+        } else {
+            let mut back = Multipliers {
+                weight: ket.weight,
+                y_bar: vec![0.0; sh * rows],
+                g: vec![0.0; rows],
+                g_delta: vec![0.0; rows],
+                w: vec![0.0; rows],
+                bras: &weights,
+                ys: &ysh,
+                ys_bar: vec![0.0; nbra * rows],
+                couplings: &mut couplings,
+                core_bar: &mut core_bar,
+                virt_bar: &mut virt_bar,
+            };
+            back.walk(counts, inputs, class, (b0, b1), &yh, &solved.lambda);
+            if report {
+                for s in 0..sh {
+                    seen.y_bar[whole(s)].copy_from_slice(&back.y_bar[s * rows..(s + 1) * rows]);
+                }
+            }
+            walk.put(&mut y_bar, back.y_bar.iter().copied())?;
+            walk.put(&mut gs, back.g.iter().copied())?;
+            walk.put(&mut gd, back.g_delta.iter().copied())?;
+            walk.put(&mut ws, back.w.iter().copied())?;
+            if nbra > 0 {
+                walk.put(&mut ys_bar, back.ys_bar.iter().copied())?;
+            }
+            // M += Σ_t a_t w_tᵀ and M_Δ += Σ_t Δ_t a_t w_tᵀ, each row-major
+            // count × m read column-major as its m × count transpose.
+            let w_rows = part(&ws, 0, rows);
+            for (of, to) in [
+                (part(&gs, 0, rows), &mut mgg),
+                (part(&gd, 0, rows), &mut mgg_delta),
+            ] {
+                gpu.gemm(
+                    OP_N, OP_T, mi, mi, ci, 1.0, &of, mi, &w_rows, mi, 1.0, to, mi,
+                )?;
+            }
         }
         // The one-body einsum backwards: t̄1, and h1e_v's bar (Si's on its
         // dense copy, permuted back into the strided block); each bra's
@@ -1005,6 +1353,14 @@ where
         b0 = b1;
     }
     poles.check(class, d)?;
+    if let Some((h, _)) = &fixed {
+        walk.put(&mut mgg, h.m.iter().copied())?;
+        walk.put(&mut mgg_delta, h.m_delta.iter().copied())?;
+    }
+    if report {
+        seen.m = walk.read(&mgg, <[f64]>::to_vec)?;
+        seen.m_delta = walk.read(&mgg_delta, <[f64]>::to_vec)?;
+    }
     let (t_bar, t1_bar, mgg, mgg_delta) = (
         part(&t_bar, 0, d * m),
         part(&t1_bar, 0, n1 * m),
@@ -1074,6 +1430,25 @@ where
     let (mut s_bar, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut sym, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut s1_bar, mut work) = split_at_mut(&mut rest, d * n1);
+    // A fixed walk's span bar, at the held V and σ, into `sym` while z
+    // and K̄ are free.
+    let held_span = match &fixed {
+        Some((h, mats)) if solved.dropped > 0 => {
+            span_at(
+                &mut walk,
+                class,
+                &get,
+                (u, m),
+                (t_bar, t1_bar, mgg),
+                (h, mats.as_ref()),
+                &mut sym,
+                (&mut z, &mut k_bar),
+                &mut work,
+            )?;
+            true
+        }
+        _ => false,
+    };
     gpu.gemm(
         OP_N, OP_N, di, mi, mi, 1.0, &u, di, &mgg, mi, 0.0, &mut z, di,
     )?;
@@ -1094,7 +1469,12 @@ where
     gpu.gemm(
         OP_N, OP_T, di, di, mi, 1.0, &z, di, &u, di, 1.0, &mut s_bar, di,
     )?;
-    if solved.dropped > 0 {
+    if held_span {
+        gpu.geam(
+            OP_N, OP_N, di, di, 1.0, &s_bar, di, 1.0, &sym, di, &mut z, di,
+        )?;
+        gpu.stream().copy_device(&mut s_bar, &z)?;
+    } else if fixed.is_none() && solved.dropped > 0 {
         span_bar(
             &mut walk,
             class,
@@ -1240,6 +1620,17 @@ where
     for (to, v) in bars.e_virt.iter_mut().zip(&virt_bar) {
         *to += v;
     }
+    if report {
+        seen.u.clone_from(&solved.u);
+        seen.lambda.clone_from(&solved.lambda);
+        seen.core_bar = core_bar;
+        seen.virt_bar = virt_bar;
+        if let Some((h, _)) = &fixed {
+            seen.v.clone_from(&h.v);
+            seen.sigma.clone_from(&h.sigma);
+            seen.y_bar.clone_from(&h.y_bar);
+        }
+    }
     Ok((
         ClassEnergy {
             energy,
@@ -1250,7 +1641,193 @@ where
             g,
         },
         couplings,
+        seen,
     ))
+}
+
+/// Δ of each tuple of the batch `[b0, b1)`, in [`super::pc`]'s order, as
+/// [`Multipliers::walk`] reads it.
+fn deltas(inputs: &EnergyInputs<'_>, class: Class, (b0, b1): (usize, usize)) -> Vec<f64> {
+    let (ec, ev) = (inputs.e_core, inputs.e_virt);
+    let (rv, rc) = (
+        &ev[b0.min(ev.len())..b1.min(ev.len())],
+        &ec[b0.min(ec.len())..b1.min(ec.len())],
+    );
+    let mut out = Vec::new();
+    match class {
+        Class::Sr => out.extend(rv.iter().copied()),
+        Class::Si => out.extend(rc.iter().map(|e| -e)),
+        Class::Sijr => {
+            for &e_r in rv {
+                for &e_j in ec {
+                    out.extend(ec.iter().map(|&e_i| e_r - e_j - e_i));
+                }
+            }
+        }
+        Class::Srsi => {
+            for &e_r in rv {
+                for &e_s in ev {
+                    out.extend(ec.iter().map(|&e_i| e_r + e_s - e_i));
+                }
+            }
+        }
+        Class::Srs => {
+            for &e_r in rv {
+                out.extend(ev.iter().map(|&e_s| e_r + e_s));
+            }
+        }
+        Class::Sij => {
+            for &e_i in rc {
+                out.extend(ec.iter().map(|&e_j| -(e_i + e_j)));
+            }
+        }
+        Class::Sir => {
+            for &e_r in rv {
+                out.extend(ec.iter().map(|&e_i| e_r - e_i));
+            }
+        }
+        Class::Sijrs => {}
+    }
+    out
+}
+
+/// The class's S and K, symmetrized, and its S₁, built from its
+/// intermediates `get` as the solve builds them, into `s`, `k` and `s1`;
+/// `raw` two `d²` temporaries, `work` the regrouping's scratch past a
+/// third.
+#[track_caller]
+fn rebuilt<'m, H, I>(
+    walk: &Walk<'_, '_, H, I>,
+    class: Class,
+    get: &impl Fn(Intermediate) -> Part<'m, f64>,
+    (s, k, s1): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    (raw_s, raw_k): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let gpu = walk.gpu;
+    let d = sizes(class, walk.counts).0;
+    let di = dispatch(class, d)?;
+    let (mut tmp, mut work) = split_at_mut(work, d * d);
+    walk.regroup(class, get, true, (raw_s, raw_k, s1), &mut tmp, &mut work)?;
+    gpu.geam(
+        OP_N, OP_T, di, di, 0.5, &*raw_s, di, 0.5, &*raw_s, di, s, di,
+    )?;
+    gpu.geam(
+        OP_N, OP_T, di, di, 0.5, &*raw_k, di, 0.5, &*raw_k, di, k, di,
+    )
+}
+
+/// The fixed walk's span bar Y (the module's "The fixed walk"): the kept
+/// span's rotation at the held V and σ, `span_bar`'s with no eigensolve,
+/// over the held S, K and S₁ `mats` or the class's own, into `y` (`d²`),
+/// `z` and `kb` two `d²` temporaries, `region` the rest.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "span_bar's, the held set and the tenants"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the coefficients on the host, a double a dropped and kept pair"
+)]
+#[track_caller]
+fn span_at<'m, H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    class: Class,
+    get: &impl Fn(Intermediate) -> Part<'m, f64>,
+    (u, m): (Part<'_, f64>, usize),
+    (t_bar, t1_bar, mgg): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h, mats): (&Held, Option<&Part<'_, f64>>),
+    y: &mut impl DeviceSliceMut<f64>,
+    (z, kb): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let gpu = walk.gpu;
+    let n1 = n1(class, walk.counts.act);
+    let d = sizes(class, walk.counts).0;
+    let nd = d - m;
+    let (di, mi, ndi) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, nd)?,
+    );
+    let d2 = d * d;
+    let (mut s_own, mut rest) = split_at_mut(region, d2);
+    let (mut k_own, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut s1_own, mut rest) = split_at_mut(&mut rest, d * n1);
+    let (mut v, mut work) = split_at_mut(&mut rest, d2);
+    let (s, k, s1) = match mats {
+        Some(x) => (part(x, 0, d2), part(x, d2, d2), part(x, 2 * d2, d * n1)),
+        None => {
+            rebuilt(
+                walk,
+                class,
+                get,
+                (&mut s_own, &mut k_own, &mut s1_own),
+                (&mut *z, &mut *kb),
+                &mut work,
+            )?;
+            (
+                part(&s_own, 0, d2),
+                part(&k_own, 0, d2),
+                part(&s1_own, 0, d * n1),
+            )
+        }
+    };
+    walk.put(&mut v, h.v.iter().copied())?;
+    let v_n = part(&v, 0, d * nd);
+    let v_k = part(&v, d * nd, d * m);
+
+    // Ū = S T̄ + S₁ t̄1 + K U (M + Mᵀ), d × m, into z; K U into kb.
+    gpu.gemm(OP_N, OP_T, di, mi, di, 1.0, &s, di, &t_bar, mi, 0.0, z, di)?;
+    if n1 > 0 {
+        let n1i = dispatch(class, n1)?;
+        gpu.gemm(
+            OP_T, OP_T, di, mi, n1i, 1.0, &s1, n1i, &t1_bar, mi, 1.0, z, di,
+        )?;
+    }
+    gpu.gemm(OP_N, OP_N, di, mi, di, 1.0, &k, di, &u, di, 0.0, kb, di)?;
+    gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &*kb, di, &mgg, mi, 1.0, z, di)?;
+    gpu.gemm(OP_N, OP_T, di, mi, mi, 1.0, &*kb, di, &mgg, mi, 1.0, z, di)?;
+    // G = (V_nᵀ Ū) (Uᵀ V_k), n_d × m: V_nᵀ Ū into y, Uᵀ V_k into kb, G
+    // into z.
+    gpu.gemm(OP_T, OP_N, ndi, mi, di, 1.0, &v_n, di, &*z, di, 0.0, y, ndi)?;
+    gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &u, di, &v_k, di, 0.0, kb, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, 1.0, &*y, ndi, &*kb, mi, 0.0, z, ndi,
+    )?;
+    // Ψ = G ⊘ (σ_l − σ_n), a pair within σ's round-off zero.
+    let sigma = &h.sigma;
+    let floor = f64::EPSILON * (d as f64).sqrt() * sigma[d - 1];
+    let mut psi = part_mut(z, 0, nd * m);
+    let divided = walk.read(&psi, |g| {
+        let mut out = g.to_vec();
+        for l in 0..m {
+            for k in 0..nd {
+                let gap = sigma[nd + l] - sigma[k];
+                let e = &mut out[k + nd * l];
+                *e = if gap > floor { *e / gap } else { 0.0 };
+            }
+        }
+        out
+    })?;
+    walk.put(&mut psi, divided.into_iter())?;
+    // Y = V_n Ψ V_kᵀ: V_n Ψ into kb.
+    gpu.gemm(
+        OP_N, OP_N, di, mi, ndi, 1.0, &v_n, di, &psi, ndi, 0.0, kb, di,
+    )?;
+    gpu.gemm(OP_N, OP_T, di, di, mi, 1.0, &*kb, di, &v_k, di, 0.0, y, di)
 }
 
 /// `T̄ Uᵀ` into `s_bar` (column-major `d × d`: T̄ row-major `d × m` is the
