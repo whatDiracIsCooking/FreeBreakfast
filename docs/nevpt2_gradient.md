@@ -791,6 +791,40 @@ holds two such tiles at once, the hand-off's transition tile through the
 walk and a root's own after it. No tenant grows as `n_act⁴ n_det`
 (#3941).
 
+**The step says its scratch by group.** `mem_budget` logs at `debug`
+(`log_level = "debug"`, `--budget-only` too) gpu0's device and pinned
+scratch by group of tenants, each the bytes its layout grew by, so the
+groups sum to what the budget table declares; the Lagrangian's builders'
+arrays and their bars by name, and its one scratch by the four users it
+is the most of (`fb_mcscf::nevpt2::lagrangian::Spans::parts`). Over
+c5adacc2 (#3803), PC, cc-pVDZ / cc-pVDZ-JKFIT, `--budget-only` on the
+RTX 3080, in GiB, the strings and sigmas (at most 1 MiB) left out:
+
+| Group | Decapentaene CAS(10,10), one root | QD, two roots | Its coupling | L-RSB SA(2)-CAS(12,12), QD state 1 | Its coupling |
+|---|---|---|---|---|---|
+| AOs, aux | 200, 976 | | | 530, 2578 | |
+| The active-space integrals | 0.109 | 0.109 | 0.109 | 1.061 | 1.061 |
+| The RDMs, the Fock matrices, H's store | 0.098 | 0.098 | 0.098 | 0.395 | 0.395 |
+| H̃'s response | 0.077 | 0.078 | 0.078 | 0.425 | 0.425 |
+| h and B over every orbital, `n_aux n_mo²` | 0.291 | 0.291 | 0.291 | 5.400 | 5.400 |
+| The sums' h̄, Λ and X, Λ `n_aux n_mo²` | 0.291 | 0.291 | 0.291 | 5.400 | 5.400 |
+| The Lagrangian's | 1.176 | 1.918 | 1.918 | 15.979 | 15.979 |
+| of it the builders' arrays; their bars | 0.117; 0.117 | 0.177; 0.162 | 0.177; 0.162 | 1.964; 1.920 | 1.964; 1.920 |
+| of it the one scratch, the most of: | 0.759 | 1.392 | 1.392 | 10.795 | 10.795 |
+| the adjoint's (Λ's copy, `n_aux n_mo²`, and the RDM tiles) | 0.530 | 1.392 | 1.392 | 5.931 | 5.931 |
+| the walk's (`WALK_BYTES`) | 0.759 | 0.883 | 0.883 | 1.000 | 1.000 |
+| z^c's (two `n_aux n_mo²` products) | 0.582 | 0.582 | 0.582 | 10.795 | 10.795 |
+| A coupling's | | | 0.138 | | 0.268 |
+| **Device** | **2.042** | **2.785** | **2.924** | **28.660** | **28.929** |
+| Pinned: B's host end; the Lagrangian's (Λ's way down); the rest | 0.291; 0.308; 0.077 | 0.291; 0.311; 0.077 | 0.291; 0.311; 0.082 | 5.395; 5.580; 0.751 | 5.395; 5.580; 0.816 |
+
+Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
+measured"), the RDM adjoints' tile at every determinant. Past it, what
+grows with the molecule is `n_aux n_mo²`: B, Λ, Λ's copy in the
+adjoint's scratch and z^c's two products, and their host ends, 0.29 GiB
+a copy on decapentaene and 5.4 GiB on L-RSB, the departure above and
+#3942's to batch. The `n_act⁶` arrays and the walk are under 2 GiB each.
+
 ## The bars
 
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
@@ -929,7 +963,8 @@ context and the loaded kernel modules, the derivative kernels' among
 them, which nothing budgets: nothing the three steps allocate goes past
 its layout. `nevpt2_response`'s own scratch is 3.6 to 4.1 MiB on water,
 11.0 GiB on decapentaene's one root and 20.6 GiB (20.8 GiB with the
-coupling) on its two, and 9.9 GiB on gly5.
+coupling) on its two, and 9.9 GiB on gly5; since #3941's tile cap
+decapentaene's PC declares 2.0, 2.8 and 2.9 GiB ("What it holds").
 
 - **The Z-vector is every size's largest stage**: 61 % of water's
   `nevpt2_response`, 52 % of decapentaene's and 53 % of gly5's at one

@@ -308,6 +308,8 @@ pub struct Spans {
     w_act: Span<f64>,
     packed: Span<f64>,
     scratch: Span<f64>,
+    /// What `scratch` is the most of, [`Spans::parts`]' last four.
+    users: [usize; 4],
     sigma: SigmaSpans,
     block: BlockSpans,
     host: Span<f64>,
@@ -493,6 +495,7 @@ impl Spans {
             w_act: device.span(act * act),
             packed: device.span(count),
             scratch: device.span(scratch),
+            users: [ad, walk.0, sd, zd],
             sigma,
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
             host: pinned.span(host),
@@ -500,6 +503,26 @@ impl Spans {
             gate: GateSpans::new(device, pinned, f, dims, (dim, count), qd.then_some(roots)),
             overlaps: qd.then(|| device.span(roots * roots)),
         })
+    }
+
+    /// The device doubles of the layout's largest tenants, each named, for
+    /// a breakdown of the caller's scratch: the builders' arrays and their
+    /// bars (dm3's, f3ca's and f3ac's, `n_act⁶` each, among them), then the
+    /// four users of the one scratch, which is the most of them: the
+    /// adjoint's ([`Functional::adjoint_scratch`]'s, with QD
+    /// [`qd_adjoint::adjoint_scratch`]'s), the class walk's, the orbital
+    /// source's and z^c's ([`zc::adjoint_scratch`]'s).
+    #[must_use]
+    pub fn parts(&self) -> [(&'static str, usize); 6] {
+        let [adjoint, walk, source, zc] = self.users;
+        [
+            ("the builders' arrays", self.arrays.len()),
+            ("their bars", self.bars.len()),
+            ("the adjoint's", adjoint),
+            ("the walk's", walk),
+            ("the source's", source),
+            ("z^c's", zc),
+        ]
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
