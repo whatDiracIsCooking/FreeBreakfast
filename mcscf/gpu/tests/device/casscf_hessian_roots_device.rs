@@ -79,11 +79,13 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, FIELD_TERMS,
-    FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response, dipole_derivative,
-    stack_columns, total,
+    FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response_with,
+    dipole_derivative, stack_columns, total,
 };
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
+use fb_mcscf::nevpt2::hessian_share::{every_pair, share};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
@@ -116,6 +118,12 @@ const CONTROL_BAR: f64 = 1e-2;
 /// The dipole derivative less the field's eliminated pairs' term: more
 /// than ten times [`DIPOLE_BAR`], e.
 const DIPOLE_CONTROL_BAR: f64 = 10.0 * DIPOLE_BAR;
+/// E_ρ's share at one-hot ρ against the root's response places at z = 0,
+/// of their largest element.
+const SHARE_BAR: f64 = 1e-9;
+/// E_ρ's share at ρ = ½ (e₀ + e₁) against the one-hot shares' average, of
+/// its largest element.
+const LINEAR_BAR: f64 = 1e-10;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 /// The origin of the dipole integrals.
@@ -172,6 +180,9 @@ struct Job {
     ci: Vec<f64>,
     root: usize,
     z: (Vec<f64>, Vec<f64>, Vec<f64>),
+    /// E_ρ's ρ in place of the root's one-hot weights, z zero, and its
+    /// share taken ([`run_at`]).
+    rho: Option<Vec<f64>>,
 }
 
 struct Shared {
@@ -200,6 +211,9 @@ impl Shared {
         Pairs::new(n, nc, a).expect("the space fits").count()
     }
     fn one_hot(&self) -> Vec<f64> {
+        if let Some(rho) = &self.job.rho {
+            return rho.clone();
+        }
         let mut one_hot = vec![0.0; self.job.weights.len()];
         one_hot[self.job.root] = 1.0;
         one_hot
@@ -456,7 +470,7 @@ impl Step<Run> for BodyS {
                 nx * theta,
                 nx * count,
                 nx * dim * r,
-                nx * (r - 1),
+                nx * rotating_pairs(&s.one_hot()).filter(|&p| p).count(),
             ]
             .map(|len| vec![0.0; len]),
             hamiltonian: vec![0.0; nx * r * r],
@@ -559,7 +573,14 @@ struct Cp {
     residuals: Vec<f64>,
     rho: f64,
     spans: Option<CpTenants>,
+    /// E_ρ's share over the coordinates' CP columns, `n3²`, under
+    /// [`run_at`]; its v, y and host end.
+    share: Vec<f64>,
+    share_bufs: Option<ShareBufs>,
 }
+
+/// E_ρ's share's v and y on gpu0 and its host end.
+type ShareBufs = (DeviceBuf<f64>, DeviceBuf<f64>, Option<PinnedBuf<f64>>);
 
 #[derive(Clone, Copy)]
 struct CpS;
@@ -609,6 +630,15 @@ impl Step<Run> for CpS {
             residuals: vec![0.0; nx],
             rho: 0.0,
             spans: Some(spans),
+            share: vec![0.0; n3 * n3],
+            share_bufs: j.rho.as_ref().map(|_| {
+                let len = n3 * (s.count() + s.dim() * r);
+                (
+                    budget.device(0, len),
+                    budget.device(0, len),
+                    Some(budget.pinned(0, len)),
+                )
+            }),
         })
     }
 
@@ -670,6 +700,8 @@ impl Step<Run> for CpS {
             residuals,
             rho,
             spans,
+            share: share_into,
+            share_bufs,
         } = out;
         let mut into = CpOutput {
             lambda_orbital: lambda_o,
@@ -693,7 +725,42 @@ impl Step<Run> for CpS {
             });
         };
         let spans = spans.take().expect("the spans are home");
-        cp_response(x, held, (spans, lease), first, &mut into)
+        // E_ρ's share at the plan's ρ over the coordinates' CP columns,
+        // their Θ in x's layout, the root's right-hand sides at ρ.
+        let (count, rows, n3) = (s.count(), dim * r, 3 * n_atom);
+        let mut take = |held: &mut Held<'_>,
+                        relaxed: &mut RelaxedHessian<'_, '_>,
+                        (l_o, l_c, l_t): (&[f64], &[f64], &[f64])|
+         -> Status {
+            let rho = j.rho.as_deref().expect("a share's ρ");
+            let (v, y, io) = share_bufs.as_mut().expect("a share's buffers");
+            let rotating = rotating_pairs(rho).filter(|&p| p).count();
+            let rhs = sa_terms::Rhs {
+                orbital: &root_o[..n3 * count],
+                ci: &root_c[..n3 * rows],
+                theta: &root_t[..n3 * rotating],
+                weights: rho,
+            };
+            share_into.fill(0.0);
+            share(
+                held,
+                relaxed,
+                rho,
+                (
+                    &l_o[..n3 * count],
+                    &l_c[..n3 * rows],
+                    &every_pair(&j.weights, l_t, n3),
+                ),
+                (count, rows),
+                &rhs,
+                n3,
+                (v, y),
+                io,
+                share_into,
+            )
+        };
+        let hook = j.rho.is_some().then_some(&mut take as &mut _);
+        cp_response_with(x, held, (spans, lease), first, &mut into, hook)
     }
 
     no_files!();
@@ -799,12 +866,19 @@ fn job(doc: &serde_json::Value, order: &[usize], name: &str, root: usize) -> Job
         ci: array(arrays, "ci"),
         root,
         z: (z_o, array(ra, "z_ci"), z_theta),
+        rho: None,
         case,
     }
 }
 
 /// The plan of one job, `(case, root)`, budgeted and run.
-fn run((name, root): (&str, usize)) -> Plan<Run> {
+fn run(job: (&str, usize)) -> Plan<Run> {
+    run_at(job, None)
+}
+
+/// [`run`] at E_ρ's `rho` in place of the root's one-hot weights, z zero,
+/// with its share taken, or as [`run`] with `None`.
+fn run_at((name, root): (&str, usize), rho: Option<Vec<f64>>) -> Plan<Run> {
     let doc = json("casscf_hessian.json");
     let first = &doc["cases"][0];
     let atoms = (first["atoms"].as_array().expect("atoms").iter())
@@ -829,7 +903,15 @@ fn run((name, root): (&str, usize)) -> Plan<Run> {
     let size = |key: &str| first[key].as_u64().expect("a size") as usize;
     let electrons = floats(&first["nelecas"]);
     let orbitals = (size("nmo"), size("ncore"), size("ncas"));
-    let job = job(&doc, &order, name, root);
+    let mut job = job(&doc, &order, name, root);
+    if rho.is_some() {
+        job.z = (
+            vec![0.0; job.z.0.len()],
+            vec![0.0; job.z.1.len()],
+            vec![0.0; job.z.2.len()],
+        );
+        job.rho = rho;
+    }
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
@@ -1282,4 +1364,58 @@ fn every_state_averages_root_matches_the_fixture() {
         ("h2o_631g_sa3_unequal", 0),
         ("h2o_631g_sa3_unequal", 1),
     ]);
+}
+
+/// E_ρ's share (`fb_mcscf::nevpt2::hessian_share::share`, the QD
+/// Hessian's, `docs/nevpt2_hessian.md`, "The QD Hessian") on (0.5, 0.5)'s
+/// point, x its coordinates' CP columns with the equal pair's Θ a slot at
+/// 0: at ρ one-hot on each root the root's `lxlambda_lambda`, its
+/// transpose and `root_hessian` run in the same plan at z = 0 (its `exy` the share's
+/// first place itself, its `third` zero there and its `rotation` the
+/// eliminated pair's, which x carries instead) within 1e-9 of their
+/// largest element; and at ρ = ½ (e₀ + e₁) the two one-hot shares'
+/// average within 1e-10 of the one-hot shares' largest, the share linear
+/// in ρ (½ (e₀ + e₁) is the average's own weights, where G_ρ · λ and
+/// λ · H̃_ρ λ cancel to the CP residual, so the share's own largest is no
+/// scale). Each is one plan's, so nothing is committed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
+    let mut shares = Vec::new();
+    for (root, rho) in [(0, [1.0, 0.0]), (1, [0.0, 1.0]), (0, [0.5, 0.5])] {
+        let plan = run_at(("h2o_631g_sa2", root), Some(rho.to_vec()));
+        let s = &plan.bus().shared;
+        let (body, cp) = (plan.output(BodyS), plan.output(CpS));
+        if rho[root] == 1.0 {
+            let got = hessian(s, &body, &cp);
+            let x2 = cp.share.len();
+            let part = |name: &str| {
+                let at = SA_TERMS.iter().position(|t| *t == name).expect("a part");
+                &got.parts[at * x2..(at + 1) * x2]
+            };
+            // L_xλ Λ, its transpose and Λᵀ ∇²E_I Λ, as the response sums them.
+            let (lxl, n3) = (part("lxlambda_lambda"), 3 * s.n_atom());
+            let want: Vec<f64> = (part("root_hessian").iter().enumerate())
+                .map(|(at, root)| lxl[at] + lxl[(at % n3) * n3 + at / n3] + root)
+                .collect();
+            let off = gap(&cp.share, &want) / largest(&want);
+            println!("ρ = e_{root}: the share {off:.1e} off the root's response at z = 0");
+            assert!(off <= SHARE_BAR, "ρ = e_{root}: {off:e} past {SHARE_BAR:e}");
+        }
+        shares.push(cp.share.clone());
+    }
+    let average: Vec<f64> = (shares[0].iter())
+        .zip(&shares[1])
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect();
+    // ½ (e₀ + e₁) is the average's own weights, where the share cancels to
+    // the CP solve's residual (λ = −H̃⁻¹ G at those weights): the scale is
+    // the one-hot shares'.
+    let scale = largest(&shares[0]).max(largest(&shares[1]));
+    let off = gap(&shares[2], &average) / scale;
+    println!("ρ = ½ (e₀ + e₁): {off:.1e} off the one-hot shares' average");
+    assert!(
+        off <= LINEAR_BAR,
+        "linear in ρ: {off:e} past {LINEAR_BAR:e}"
+    );
 }

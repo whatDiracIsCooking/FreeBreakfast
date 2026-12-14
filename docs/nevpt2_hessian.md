@@ -57,7 +57,9 @@ energy's and the gradient's modules do. The Hessian adds:
   and their QD forms.
 - **`hessian_tangents`** (#3351, #3356, #3364): the parameter responses
   κ_oo and θ, and the total tangent t_x.
-- **`hessian`** (#3360, #3361, #3364, #3366, #3367, #3369): the
+- **`hessian_share`** (#3361): E_ρ's three places' response share, the
+  CP right-hand side at ρ and x H̃_ρ x, x with every pair's rotation.
+- **`hessian`** (#3360, #3364, #3366, #3367, #3369): the
   assembly's NEVPT2 parts, the closed forms of term (ii), the
   degenerate pairs' terms and the dynamic corrections.
 

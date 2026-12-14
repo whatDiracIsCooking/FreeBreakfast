@@ -118,6 +118,7 @@ use fb_recipes::pcg::{Pcg, Solver};
 
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
+use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T};
 
@@ -645,15 +646,59 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             && eq!(y_theta.len(), theta.len()),
         "theta and y_theta hold a rotation a rotating pair a column"
     )]
+    pub fn apply_coupled(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        (x_o, x_c, theta): (&Part<'_, f64>, &Part<'_, f64>, &[f64]),
+        (y_o, y_c, y_theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
+    ) -> Status {
+        self.apply_coupled_with(
+            held,
+            k,
+            Rotations::Unequal,
+            (x_o, x_c, theta),
+            (y_o, y_c, y_theta),
+        )
+    }
+
+    /// [`RelaxedHessian::apply_coupled`] with Θ at the pairs `slots` names
+    /// at the weights H̃ was built at, in pair order: at
+    /// [`Rotations::Unequal`] the rotating pairs, `apply_coupled` itself;
+    /// at [`Rotations::Every`] every pair r < s, an equal pair's rotation
+    /// row `c_s · H′(x_o) c_r + (E_s − E_r) Θ_sr` as a rotating one's, for
+    /// a functional E_SA does not hold stationary along it (the QD
+    /// Hessian's E_ρ, `docs/nevpt2_hessian.md`, "The QD Hessian").
+    ///
+    /// # Errors
+    /// H's product's, an enqueue's, a launch's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(le!(1, k) && le!(k, self.t.shape.k), "a column, at most the layout's block")]
+    #[debug_requires(
+        le!(k * self.pairs.count(), x_o.len())
+            && le!(k * self.pairs.count(), y_o.len())
+            && le!(k * self.t.shape.roots * self.t.shape.full(), x_c.len())
+            && le!(k * self.t.shape.roots * self.t.shape.full(), y_c.len()),
+        "x_o and y_o hold k columns of pairs, x_c and y_c k of the roots' full layout"
+    )]
+    #[debug_requires(
+        eq!(theta.len(), k * slots.slots(self.weights))
+            && eq!(y_theta.len(), theta.len()),
+        "theta and y_theta hold a rotation a pair of slots a column"
+    )]
     #[allow(
         clippy::too_many_lines,
         reason = "the three blocks of rows, step by step"
     )]
     #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
-    pub fn apply_coupled(
+    pub fn apply_coupled_with(
         &mut self,
         held: &mut Held<'_>,
         k: usize,
+        slots: Rotations,
         (x_o, x_c, theta): (&Part<'_, f64>, &Part<'_, f64>, &[f64]),
         (y_o, y_c, y_theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
     ) -> Status {
@@ -668,7 +713,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let rotations = || {
             (0..r)
                 .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
-                .zip(rotating_pairs(weights))
+                .zip(slots.pairs(weights))
                 .filter_map(|(pair, rotates)| rotates.then_some(pair))
         };
         #[allow(
