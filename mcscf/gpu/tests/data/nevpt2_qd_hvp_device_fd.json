@@ -1,0 +1,45 @@
+{
+  "cases": {
+    "h6_631g_sa2/projector": {
+      "difference": [
+        [
+          -9.842470774750941,
+          -0.6926194434806395
+        ],
+        [
+          -0.6926194425057967,
+          -6.624354936102973
+        ]
+      ],
+      "value": [
+        -0.05095841420431478
+      ]
+    },
+    "h6_631g_sa2/symmetric": {
+      "difference": [
+        [
+          -6.730050893353656,
+          -2.00043233035944
+        ],
+        [
+          -2.0004323303570715,
+          -11.097570074867965
+        ]
+      ],
+      "value": [
+        -0.04368937137283088
+      ]
+    }
+  },
+  "directions": [
+    33541,
+    33542
+  ],
+  "h": 3.90625e-6,
+  "provenance": {
+    "card": "NVIDIA GeForce RTX 3080",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_qd_hvp_device::writes_the_difference_references --test-threads=1",
+    "revision": "92d7be05603f-dirty"
+  },
+  "seed": 33540
+}
