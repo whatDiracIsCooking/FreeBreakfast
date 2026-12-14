@@ -3,25 +3,14 @@
 //! four groups E3, E2, E1 and E0 that `one_electron_cubic`, `df_cubic` and
 //! `cubic_response` left on the host, the full Cartesian tensor
 //! `E^xyz = ∂³E / ∂x ∂y ∂z`, `(3 n_atom)³` in hartree/bohr³ at
-//! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k` in the atoms' order; its
-//! largest asymmetry under a permutation of its indices, which
-//! symmetrizing discards; its symmetrized form, each orbit's mean, exactly
-//! symmetric; and its largest sum over the atoms on an index, the
-//! translational sum rule's residual, as `hessian` reports and symmetrizes
-//! its own. Then the cubic force constants in the Hessian's normal modes,
-//!
-//! ```text
-//! Φ_ijk = Σ_xyz L_xi L_yj L_zk E^xyz,   L = M^(−1/2) V
-//! ```
-//!
-//! over the internal modes of the `hessian` step's harmonic analysis, run
-//! again here on its total (the same eigensolve, so the same modes in the
-//! same order), in hartree/(bohr³ Da^(3/2)): one transform on gpu0, three
-//! gemms over the tensor, a contraction an index; and, in the modes'
-//! reduced (dimensionless) coordinates `q_i = √ω_i Q_i`, `φ_ijk = Φ_ijk
-//! / √(|ω_i ω_j ω_k|)` in cm⁻¹, ω in atomic units (`V = ½ Σ ω_i q_i² +
-//! ⅙ Σ φ_ijk q_i q_j q_k`, the convention of the VPT2 literature). An
-//! imaginary mode enters by its modulus.
+//! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k` in the atoms' order,
+//! with its checks and its symmetrized form, as `hessian` reports and
+//! symmetrizes its own; then the cubic force constants in the Hessian's
+//! normal modes, over the internal modes of the `hessian` step's harmonic
+//! analysis, run again here on its total (the same eigensolve, so the
+//! same modes in the same order). The body is [`fb_scf::cubic`]'s:
+//! [`sum_groups`], then [`normal_modes`]; its module doc has the
+//! equations.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), its list in
 //! [`record`], written by the generic write when it writes (on by
@@ -34,11 +23,10 @@
 //! again; a load beside `[cubic] terms` is refused at setup.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_recipes::harmonic::Harmonic;
-use fb_recipes::harmonic::cubic::{ModeSpans, sum_rule, symmetrize, to_modes};
+use fb_scf::cubic::{normal_modes, normal_modes_tenants, sum_groups};
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -125,19 +113,6 @@ struct Record {
     sum_rule: f64,
 }
 
-/// The step's scratch on gpu0: the harmonic analysis's at syevd's
-/// `lwork`, its pinned landing of V and its modes L, `(3 n_atom)²` each,
-/// then the transform's ([`ModeSpans`]). One layout for `mem_budget`'s
-/// declaration and the body's carving.
-fn layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, [Span<f64>; 2], ModeSpans) {
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
-    let x = 3 * dims.n_atom;
-    let landing = [pinned.span(x * x), pinned.span(x * x)];
-    let modes = ModeSpans::new(&mut device, &mut pinned, dims.n_atom);
-    (device, pinned, harmonic, landing, modes)
-}
-
 impl Step<MainBus> for CubicStep {
     const NAME: &'static str = "cubic";
     type Output = CubicOutput;
@@ -187,7 +162,7 @@ impl Step<MainBus> for CubicStep {
             )));
         };
         let lwork = shared.syevd_lwork(budget, x)?;
-        let (device, pinned, ..) = layout(&shared.dims, lwork);
+        let (device, pinned, ..) = normal_modes_tenants(shared.dims.n_atom, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
@@ -220,10 +195,10 @@ impl Step<MainBus> for CubicStep {
     ) -> Status {
         {
             let _sum = scope!("sum and symmetrize");
-            sum_groups(out, view);
+            sum(out, view);
         }
         let _modes = scope!(info, "normal modes");
-        normal_modes(out, view, held, scratch)
+        modes(out, view, held, scratch)
     }
 
     /// The tensor and its two checks read by the generic load in place of
@@ -241,7 +216,7 @@ impl Step<MainBus> for CubicStep {
     ) -> Status {
         files::load(out, view, held, streams, scratch)?;
         let _modes = scope!(info, "normal modes");
-        normal_modes(out, view, held, scratch)
+        modes(out, view, held, scratch)
     }
 
     fn write(
@@ -255,79 +230,44 @@ impl Step<MainBus> for CubicStep {
     }
 }
 
-/// The four groups' sum into `out`, each group under `[cubic] terms`, its
-/// asymmetry, its symmetrized form and its sum rule.
-fn sum_groups(out: &mut CubicOutput, view: &View<'_, MainBus, CubicStep>) {
+/// The four groups' sum into `out` by [`sum_groups`], each group under
+/// `[cubic] terms`, its asymmetry, its symmetrized form and its sum rule.
+fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, CubicStep>) {
     let one = view.read(OneElectronCubicStep);
     let response = view.read(CubicResponseStep);
     let fit = view.read(DfCubicStep);
-    let (third, second) = (one.third(), one.second());
-    let parts = [fit.e3(), fit.e2(), fit.e1()];
-    let group = |g: usize, i: usize| match g {
-        0 => third.iter().map(|t| t[i]).sum::<f64>() + parts[0][0][i] + parts[0][1][i],
-        1 => second.iter().map(|t| t[i]).sum::<f64>() + parts[1][0][i] + parts[1][1][i],
-        2 => response.e1()[i] + parts[2][0][i] + parts[2][1][i],
-        _ => response.e0()[i],
-    };
-    let norm = |a: &[f64]| a.iter().map(|e| e * e).sum::<f64>().sqrt();
-    out.parts = parts.map(|[j, k]| [norm(j), norm(k)]);
-    let len = out.total.len();
-    for (i, v) in out.total.iter_mut().enumerate() {
-        *v = (0..GROUPS.len()).map(|g| group(g, i)).sum();
-    }
-    if let Some(groups) = out.groups.as_mut() {
-        for (g, slab) in groups.chunks_exact_mut(len.max(1)).enumerate() {
-            for (i, v) in slab.iter_mut().enumerate() {
-                *v = group(g, i);
-            }
-        }
-    }
     let x = 3 * view.shared().dims.n_atom;
-    out.asymmetry = symmetrize(&mut out.total, x);
-    out.sum_rule = sum_rule(&out.total, x);
+    (out.parts, out.asymmetry, out.sum_rule) = sum_groups(
+        x,
+        (one.third(), one.second()),
+        [fit.e3(), fit.e2(), fit.e1()],
+        (response.e1(), response.e0()),
+        (&mut out.total, out.groups.as_deref_mut()),
+    );
 }
 
-/// The harmonic analysis of the `hessian` step's total on gpu0, with its
-/// internal modes L, then `Φ = Σ L L L E` by `fb_recipes`'
-/// [`to_modes`].
+/// The harmonic analysis of the `hessian` step's total on gpu0 and `Φ` of
+/// `out`'s tensor by [`normal_modes`], into `out`.
 ///
 /// # Errors
-/// The analysis's; an enqueue's or the read's.
-fn normal_modes(
+/// [`normal_modes`]'.
+fn modes(
     out: &mut CubicOutput,
     view: &View<'_, MainBus, CubicStep>,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
 ) -> Status {
     let shared = view.shared();
-    let hessian = view.read(HessianStep);
-    let x = 3 * shared.dims.n_atom;
-    let gpu = held.gpu(GPU0);
-    let lwork = gpu.syevd_lwork(x)?;
-    let (_, _, harmonic, [h_v, h_l], modes) = layout(&shared.dims, lwork);
-    let mut h_l = scratch.pinned(GPU0, h_l);
-    let vibrations = harmonic.analyse(
-        gpu,
+    let molecule = &shared.molecule;
+    out.n_modes = normal_modes(
+        held.gpu(GPU0),
         scratch,
-        (&shared.molecule.masses(), &shared.molecule.positions()),
-        hessian.total(),
-        &mut out.frequencies,
-        None,
-        Some((h_v, &mut h_l[..])),
+        (&molecule.masses(), &molecule.positions()),
+        (view.read(HessianStep).total(), &out.total),
+        shared.dims.n_atom,
+        (&mut out.frequencies, &mut out.modes, &mut out.phi),
     )?;
-    let m = vibrations.modes;
-    out.n_modes = m;
-    out.modes[..x * m].copy_from_slice(&h_l[..x * m]);
-    if m == 0 {
-        return Ok(());
-    }
-    to_modes(
-        gpu,
-        (scratch, modes),
-        (&out.total, h_l),
-        (x, m),
-        &mut out.phi,
-    )
+    Ok(())
 }
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").

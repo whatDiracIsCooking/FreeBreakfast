@@ -651,6 +651,8 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | The tensor against the references | `steps/tests/device/cubic_device.rs` | #2807 |
 | The measured table | "What a run measured" | #2808 |
 | The four steps onto `compute`, `load` and `write`, their files one list | `steps/src/steps/cubes.rs`, `steps/src/steps/cubic.rs`, `steps/src/steps/cubic/record.rs` | #2917 |
+| The bodies of `one_electron_cubic` and `cubic_response` to `fb-scf` | `scf/gpu/src/cubic.rs` | #3926 |
+| The bodies of `df_cubic` and `cubic` to `fb-scf` | `scf/gpu/src/cubic/fit.rs`, `scf/gpu/src/cubic/tensor.rs` | #3929 |
 
 ### What a run measured
 

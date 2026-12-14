@@ -9,16 +9,11 @@
 //! doc has the groups, the passes and what they hold); this step is its
 //! wrapper: the run's width, the budget, its first line and the files.
 //!
-//! **The run's width** is the widest, at most `3 n_atom` coordinates,
-//! whose caller's buffers on gpu0 ([`EriManager::cubic_first_order_work`],
-//! the pair's `C^z`, `c^z` transposed and the row-dots, and X) fit beside
-//! the call's least ([`EriManager::cubic_first_order_least`]) within the
-//! Hessian's limit, `[eri] mem_per_gpu` or its default, which unset holds
-//! a run of one coordinate ([`DfCubicStep::mem_per_gpu`]; "The runs'
-//! widths come from `[eri] mem_per_gpu`"). A width changes only which
-//! coordinates share a derivative transform or a pass, and a coordinate's
-//! slices then only by the order of the kernels' atomic adds. The run
-//! logs one line of it before its first group, the width and the bytes it
+//! **The run's width** is planned by `fb-scf`'s [`fit_width`], whose
+//! module doc has what it holds, within the Hessian's limit, `[eri]
+//! mem_per_gpu` or its default, which unset holds a run of one coordinate
+//! ([`DfCubicStep::mem_per_gpu`]; "The runs' widths come from `[eri]
+//! mem_per_gpu`"). The run logs one line of it before its first group, the width and the bytes it
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
 //! short of every one, as `hessian_response` logs its batch; then a line,
 //! flushed, as E3 and each run's E2 and E1 fit terms end: the stamps time them.
@@ -34,10 +29,11 @@ use std::marker::PhantomData;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CubicFitSpans, EriManager};
+use fb_scf::cubic::{fit_bytes, fit_width};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -96,37 +92,23 @@ impl DfCubicOutput {
     }
 }
 
-/// The run's width: the widest coordinates ([`widest`]), one to `3
-/// n_atom` with 32-bit BLAS extents, whose [`DfCubicStep::mem_per_gpu`]
-/// is within the Hessian's limit ([`eri_limit`]) on the device, its pinned
-/// not fitted; 0 when one coordinate's is not, which `mem_budget` refuses.
+/// The run's width, [`fit_width`] within the Hessian's limit
+/// ([`eri_limit`]): 0 without an aux basis or when one coordinate's
+/// bytes are not within it, which `mem_budget` refuses.
 fn width(shared: &Shared, n_gpus: usize) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 0;
     };
     let dims = &shared.dims;
-    let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
-    let limit = eri_limit(shared);
-    let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-    let admissible: Vec<usize> = (1..=3 * dims.n_atom)
-        .filter(|&w| {
-            fits_i32((n * o).checked_mul(w))
-                && fits_i32((q * q).checked_mul(w))
-                && fits_i32((q * o).checked_mul(o))
-                && fits_i32(w.checked_mul(w))
-        })
-        .collect();
-    let bytes = |w| (DfCubicStep::mem_per_gpu(dims, aux, n_gpus, w) as usize, 0);
-    widest(&admissible, (limit, limit), bytes).unwrap_or(0)
+    let at = (dims.n_atom, dims.n_beta);
+    fit_width(&dims.eri, aux, at, n_gpus, eri_limit(shared))
 }
 
 impl DfCubicStep {
     /// The `[eri] mem_per_gpu` its runs of `width` coordinates take on
-    /// `n_gpus` GPUs, bytes: the larger of the first-order call's least
-    /// ([`EriManager::cubic_first_order_least`]) and the three-centre
-    /// walk's ([`EriManager::three_center_walk_least`]) beside gpu0's
-    /// buffers of a pair of such runs. The step's width is the widest whose bytes the
-    /// key holds, and unset the key's default holds a width of one.
+    /// `n_gpus` GPUs, bytes: [`fit_bytes`]. The step's width is the
+    /// widest whose bytes the key holds, and unset the key's default holds
+    /// a width of one.
     ///
     /// ```
     /// use fb_steps::DfCubicStep;
@@ -143,10 +125,7 @@ impl DfCubicStep {
     /// ```
     #[must_use]
     pub fn mem_per_gpu(d: &Dims, aux: &BasisSet, n_gpus: usize, width: usize) -> u64 {
-        let first = EriManager::cubic_first_order_least(&d.eri, aux, d.n_beta, n_gpus).0;
-        let walk = EriManager::three_center_walk_least(&d.eri, aux, d.n_beta).0;
-        let own = EriManager::rhf_cubic_fit_bytes(&d.eri, (d.n_atom, d.n_beta), width);
-        (first.max(walk) as u64).saturating_add(own)
+        fit_bytes(&d.eri, aux, (d.n_atom, d.n_beta), n_gpus, width)
     }
 }
 
