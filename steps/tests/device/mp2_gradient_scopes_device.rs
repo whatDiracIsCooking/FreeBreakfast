@@ -53,10 +53,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
             ("pass two", &["rows", "gamma", "launches"]),
         ],
     ),
-    (
-        "mp2_gradient",
-        &[("one-electron terms", &[]), ("metric terms", &[])],
-    ),
+    ("mp2_gradient", &[("metric terms", &[])]),
 ];
 
 /// The MP2 gradient's steps say where their `run` went: each step's

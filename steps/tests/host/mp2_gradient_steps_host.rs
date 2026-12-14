@@ -3,9 +3,10 @@
 //! planned and budgeted dry, and its refusals, each an `Error` value.
 //!
 //! - Water with its core frozen: the plan is the chain to the SCF,
-//!   `mp2_pairs`, `mp2` and the five gradient steps, and none of the DF-RHF
-//!   gradient's; `mp2_gradient` writes by default and the other four do
-//!   not; the budget charges the store and its partner, `n_aux n_occ
+//!   `mp2_pairs`, `mp2`, the five gradient steps and MP2's `densities`
+//!   and `one_electron_gradient`, and neither the DF-RHF gradient's
+//!   `df_gradient` nor its `gradient`; `mp2_gradient` writes by default
+//!   and the other six do not; the budget charges the store and its partner, `n_aux n_occ
 //!   n_mo` doubles each; `mp2` reads `mp2_density`, whose walk gives the
 //!   energy, and `mp2_density` reads `scf` and `mp2_pairs` alone.
 //! - `[mp2] load = true` is `mp2`'s load, refused at setup for its missing
@@ -69,8 +70,9 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
     error
 }
 
-/// Water's chain planned and budgeted dry, `mp2` and the five steps and
-/// none of the DF-RHF gradient's, and the store and its partner charged.
+/// Water's chain planned and budgeted dry, `mp2`, the five steps and
+/// MP2's two property steps, neither `df_gradient` nor `gradient`, and the
+/// store and its partner charged.
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
@@ -84,13 +86,15 @@ fn waters_chain_is_planned_and_budgeted() {
         "mp2_density",
         "mp2_lagrangian",
         "mp2_response",
+        "densities",
+        "one_electron_gradient",
         "mp2_df_gradient",
         "mp2_gradient",
     ];
     for step in tail {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in ["one_electron_gradient", "df_gradient", "gradient"] {
+    for step in ["df_gradient", "gradient"] {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
     let dims = &plan.bus().shared().dims;

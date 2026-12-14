@@ -1,7 +1,8 @@
 //! The `ccsd_gradient` step (`docs/ccsd_gradient.md`, "The gradient",
-//! "Steps"), a host step: the one-electron terms at the relaxed and the
-//! energy-weighted densities, the metric's `Σ W_PQ d(P|Q)/dR`, the
-//! nuclear repulsion's and the sum.
+//! "Steps"), a host step: the metric's `Σ W_PQ d(P|Q)/dR` and the sum,
+//! with `one_electron_gradient`'s terms at the relaxed and the
+//! energy-weighted densities (`docs/derivatives.md`, "The property
+//! steps").
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default where
 //! planned: `gradient.npy`, `n_atom × 3` in C order, and
@@ -10,18 +11,22 @@
 //! and whose `sum_over_atoms`, `max_abs`, `rms` and `terms` are a
 //! report's. A load beside `[gradient] terms` is refused at setup.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
+use fb_integrals_host::df_gradient::{sum, two_electron_term};
 use serde::Deserialize;
 
 use super::{CcsdDfGradientStep, CcsdLambdaStep, CcsdResponseStep};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::densities::Ccsd;
 use crate::steps::gradient::{FILE, RECORD, TERMS, record, terms};
 use crate::steps::mp2::gradient::refuse_beside_terms;
+use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
@@ -102,6 +107,7 @@ impl Step<MainBus> for CcsdGradientStep {
         ScfStep,
         CcsdLambdaStep,
         CcsdResponseStep,
+        OneElectronGradient<Ccsd>,
         CcsdDfGradientStep,
     );
     type Request = ();
@@ -111,7 +117,7 @@ impl Step<MainBus> for CcsdGradientStep {
     }
 
     /// The gradient on the heap, and the six terms under `[gradient]
-    /// terms`; no scratch: the densities are `ccsd_response`'s.
+    /// terms`; no scratch.
     ///
     /// # Errors
     /// `InvalidConfig` for a load beside `[gradient] terms`.
@@ -128,8 +134,8 @@ impl Step<MainBus> for CcsdGradientStep {
     }
 
     /// Inside the host pool `fb_integrals_host::df_gradient`'s
-    /// one-electron terms at D_rel,AO and W_AO and its two-electron term
-    /// at each W of the pass; then its sum.
+    /// two-electron term at each W of the pass; then its sum with
+    /// `one_electron_gradient`'s four terms.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -145,13 +151,8 @@ impl Step<MainBus> for CcsdGradientStep {
         let scf = view.read(ScfStep);
         let lambda = view.read(CcsdLambdaStep);
         let response = view.read(CcsdResponseStep);
+        let one = view.read(OneElectronGradient::<Ccsd>(PhantomData));
         let pass = view.read(CcsdDfGradientStep);
-        let (basis, molecule) = (&shared.basis, &shared.molecule);
-        let stage = scope!("one-electron terms");
-        let [kinetic, potential, overlap, nuclear] = shared
-            .host_pool()
-            .install(|| one_electron_terms(basis, molecule, response.d_ao(), response.w_ao()));
-        drop(stage);
         let stage = scope!("metric terms");
         let (coulomb, exchange) = shared.host_pool().install(|| {
             (
@@ -162,12 +163,12 @@ impl Step<MainBus> for CcsdGradientStep {
         });
         drop(stage);
         let terms = [
-            Some(kinetic.as_slice()),
-            Some(&potential),
-            Some(&overlap),
-            Some(&coulomb),
+            Some(one.kinetic()),
+            Some(one.potential()),
+            Some(one.overlap()),
+            Some(coulomb.as_slice()),
             exchange.as_deref(),
-            Some(&nuclear),
+            Some(one.nuclear_repulsion()),
         ];
         sum(&terms, &mut out.total, out.terms.as_deref_mut());
         out.residual = scf.residual();

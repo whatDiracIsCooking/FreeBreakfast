@@ -4,7 +4,8 @@
 //! `Error` value naming its table.
 //!
 //! - The plan is `scf`'s chain, `mo_store`, `ccsd` and the gradient's
-//!   five steps, with no `one_electron_gradient` and no `df_gradient`;
+//!   five steps, with CCSD's `densities` and `one_electron_gradient` and no
+//!   `df_gradient`;
 //!   `ccsd_df_gradient` declares the manager's tenants on every GPU and
 //!   the store and its partner, `n_aux n_mo²` each, on the heap. The
 //!   example's budget and report lines are
@@ -65,12 +66,14 @@ fn waters_gradient_plans_the_whole_chain() {
         "ccsd_lambda",
         "ccsd_density",
         "ccsd_response",
+        "densities",
+        "one_electron_gradient",
         "ccsd_df_gradient",
         "ccsd_gradient",
     ] {
         assert!(names.contains(&step), "{step}: {names:?}");
     }
-    for step in ["one_electron_gradient", "df_gradient", "gradient"] {
+    for step in ["df_gradient", "gradient"] {
         assert!(!names.contains(&step), "{step}: {names:?}");
     }
     let ledger = run.plan.bus().ledger();

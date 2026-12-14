@@ -22,17 +22,18 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
-    Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
-    HessianResponseStep, HessianResponseTable, HessianShellStep, HessianShellTable, HessianStep,
-    HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
+    Config, CoreHamiltonianStep, Densities, DfGradientStep, DfHessianStep, EriStep, GradientStep,
+    GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep, HessianShellTable,
+    HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
     Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
-    Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep, OneElectronGradientStep,
-    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ResponseHessianStep, ScfStep, plan,
+    Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep, OneElectronGradient,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ResponseHessianStep, Scf, ScfStep,
+    plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 30] = [
+const STEPS: [&str; 31] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -41,7 +42,8 @@ const STEPS: [&str; 30] = [
     <EriStep as Step<MainBus>>::NAME,
     <ScfStep as Step<MainBus>>::NAME,
     <LocalizationStep as Step<MainBus>>::NAME,
-    <OneElectronGradientStep as Step<MainBus>>::NAME,
+    <Densities<Scf> as Step<MainBus>>::NAME,
+    <OneElectronGradient<Scf> as Step<MainBus>>::NAME,
     <DfGradientStep as Step<MainBus>>::NAME,
     <GradientStep as Step<MainBus>>::NAME,
     <OneElectronHessianStep as Step<MainBus>>::NAME,
@@ -69,11 +71,12 @@ const STEPS: [&str; 30] = [
 /// its step is planned and planning nothing; `hessian_response`'s,
 /// `[scf.response]`, `hessian_shell`'s and `mp2_response`'s tune their
 /// steps too, the rest hold `load` and `write` alone.
-const STEP_TABLES: [&str; 21] = [
+const STEP_TABLES: [&str; 22] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
     "metric",
+    "densities",
     "one_electron_gradient",
     "df_gradient",
     "one_electron_hessian",
@@ -612,11 +615,11 @@ fn a_run_is_its_tables() {
 
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let scf = "overlap core_hamiltonian guess orthogonalizer metric eri scf";
-    let hessian = "mo_store one_electron_gradient df_gradient gradient hessian_shell \
+    let hessian = "mo_store densities one_electron_gradient df_gradient gradient hessian_shell \
                    hessian_response response_hessian one_electron_hessian df_hessian \
                    hessian";
-    let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response \
-                        mp2_df_gradient mp2_gradient";
+    let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response densities \
+                        one_electron_gradient mp2_df_gradient mp2_gradient";
     let recorded = [
         ("casci", format!("{scf} casci")),
         ("casscf", format!("{scf} casscf")),
@@ -667,8 +670,8 @@ fn a_run_is_its_tables() {
         (
             "ccsd_gradient",
             format!(
-                "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response ccsd_df_gradient \
-                 ccsd_gradient"
+                "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response densities \
+                 one_electron_gradient ccsd_df_gradient ccsd_gradient"
             ),
         ),
         ("conventional_rhf", scf.to_owned()),
@@ -680,7 +683,7 @@ fn a_run_is_its_tables() {
         ("eom_ccsd", format!("{scf} mo_store ccsd eom")),
         (
             "gradient",
-            format!("{scf} one_electron_gradient df_gradient gradient"),
+            format!("{scf} densities one_electron_gradient df_gradient gradient"),
         ),
         ("guess", "guess".to_owned()),
         ("hessian", format!("{scf} {hessian}")),

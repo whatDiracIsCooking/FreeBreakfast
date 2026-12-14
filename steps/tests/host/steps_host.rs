@@ -33,6 +33,7 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use fb_basis::{Shell, ShellStamp};
@@ -48,10 +49,10 @@ use fb_core_gpu::flow::{
 use common::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
-    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, DfHessianStep, EriManager, EriStep, GradientStep,
-    GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
-    OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
-    plan,
+    CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessianStep, EriManager, EriStep,
+    GradientStep, GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus,
+    MetricStep, OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, Scf,
+    ScfStep, plan,
 };
 
 const ALIGN: u64 = 256;
@@ -633,9 +634,9 @@ fn a_closed_shell_ions_dry_budget_is_the_neutrals() {
     assert_eq!(ion_table, neutral_table);
 }
 
-/// The chain to the SCF and the `one_electron_gradient` step after it,
-/// the step alone of `"gradient"`'s DAG, over water at `charge` and
-/// `multiplicity`, set up dry.
+/// The chain to the SCF and the `densities` and `one_electron_gradient`
+/// steps after it, the SCF's, alone of `"gradient"`'s DAG, over water at
+/// `charge` and `multiplicity`, set up dry.
 fn one_electron_gradient_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::flow::Plan<MainBus> {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\nmultiplicity = {multiplicity}\n\
@@ -651,46 +652,51 @@ fn one_electron_gradient_plan(charge: i32, multiplicity: i32) -> fb_core_gpu::fl
         .add(MetricStep)
         .add(EriStep)
         .add(ScfStep)
-        .add(OneElectronGradientStep);
+        .add(Densities::<Scf>(PhantomData))
+        .add(OneElectronGradient::<Scf>(PhantomData));
     dag.build(MainBus::setup(config, Backing::Dry).unwrap())
         .unwrap()
 }
 
-/// The `one_electron_gradient` step, dry: a host step, its one scratch
-/// region W's `n_ao²` doubles pinned beside gpu0 and none on the device;
-/// an open shell refused `Unsupported` in its `mem_budget`, naming the
-/// step.
+/// The SCF's `one_electron_gradient` step, dry: a host step with no
+/// scratch, reading `densities`, a gpu0 step whose one scratch region is
+/// D's and W's `n_ao²` doubles each, their staging, pinned beside gpu0,
+/// and none on the device; an open shell refused `Unsupported` in the
+/// SCF's `densities`' `mem_budget`, naming the step.
 #[test]
-fn the_one_electron_gradient_is_a_host_step_with_ws_scratch() {
+fn the_one_electron_gradient_is_a_host_step_and_densities_stages_d_and_w() {
     let plan = one_electron_gradient_plan(0, 1);
     let shared = plan.bus().shared();
     assert_eq!(
-        <OneElectronGradientStep as Step<MainBus>>::placement(shared),
+        <OneElectronGradient<Scf> as Step<MainBus>>::placement(shared),
         Placement::Host
+    );
+    assert_eq!(
+        <Densities<Scf> as Step<MainBus>>::placement(shared),
+        Placement::Gpu0
     );
     plan.budget(&Executor::new(2)).unwrap();
     let n = plan.bus().shared().dims.n_ao;
-    let mut w = Layout::new();
-    w.span::<f64>(n * n);
-    let regions: Vec<_> = plan
-        .bus()
-        .ledger()
-        .regions()
-        .into_iter()
-        .filter(|r| r.step == "one_electron_gradient")
-        .map(|r| (r.gpu, r.kind, r.bytes))
-        .collect();
-    assert_eq!(regions, [(0, Kind::Pinned, aligned(w.bytes()))]);
+    let mut staging = Layout::new();
+    staging.span::<f64>(n * n);
+    staging.span::<f64>(n * n);
+    let regions = |step: &str| -> Vec<_> {
+        (plan.bus().ledger().regions().into_iter())
+            .filter(|r| r.step == step)
+            .map(|r| (r.gpu, r.kind, r.bytes))
+            .collect()
+    };
+    assert_eq!(regions("one_electron_gradient"), []);
+    assert_eq!(
+        regions("densities"),
+        [(0, Kind::Pinned, aligned(staging.bytes()))]
+    );
 
     let error = one_electron_gradient_plan(1, 2)
         .budget(&Executor::new(2))
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    assert!(
-        error.message.contains("one_electron_gradient"),
-        "{}",
-        error.message
-    );
+    assert!(error.message.contains("densities"), "{}", error.message);
 }
 
 /// `[scf]` with `[gradient]` over water at `multiplicity`, with the
@@ -739,7 +745,13 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let edges = plan.edges();
     let steps: Vec<_> = edges.iter().map(|(name, _)| *name).collect();
-    for step in ["scf", "one_electron_gradient", "df_gradient", "gradient"] {
+    for step in [
+        "scf",
+        "densities",
+        "one_electron_gradient",
+        "df_gradient",
+        "gradient",
+    ] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
     // `df_gradient` reads `mo_store` optionally, and a gradient alone does
@@ -757,7 +769,8 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     // Nor `hessian_shell`, which the gradient's two host steps read
     // optionally: they contract their own integrals.
     assert!(!steps.contains(&"hessian_shell"), "{steps:?}");
-    assert_eq!(reads("one_electron_gradient"), ["scf"]);
+    assert_eq!(reads("densities"), ["scf"]);
+    assert_eq!(reads("one_electron_gradient"), ["densities"]);
     assert_eq!(
         reads("gradient"),
         ["scf", "one_electron_gradient", "df_gradient"]

@@ -10,6 +10,8 @@
 //! whose `residual` a load reads and whose `sum_over_atoms`, `max_abs`,
 //! `rms` and `terms` are a report's, never read back.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
@@ -21,9 +23,10 @@ use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::ccsd::CcsdStep;
+use crate::steps::densities::Scf;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mp2::Mp2Step;
-use crate::steps::one_electron_gradient::OneElectronGradientStep;
+use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
@@ -189,7 +192,7 @@ impl Step<MainBus> for GradientStep {
     type Output = GradientOutput;
     type Reads = (
         ScfStep,
-        OneElectronGradientStep,
+        OneElectronGradient<Scf>,
         DfGradientStep,
         Option<HessianShellStep>,
     );
@@ -237,7 +240,7 @@ impl Step<MainBus> for GradientStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
-        let one = view.read(OneElectronGradientStep);
+        let one = view.read(OneElectronGradient::<Scf>(PhantomData));
         let pass = view.read(DfGradientStep);
         let store = view.read_optional(HessianShellStep);
         let first = store.as_ref().map(|store| store.metric_first());

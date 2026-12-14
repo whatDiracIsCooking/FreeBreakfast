@@ -9,6 +9,7 @@ pub mod core_hamiltonian;
 pub mod cubes;
 pub mod cubic;
 pub mod cubic_response;
+pub mod densities;
 pub mod df_cubic;
 pub mod eom;
 pub mod eri;

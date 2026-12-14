@@ -102,6 +102,8 @@ fn waters_chain_is_planned_and_budgeted() {
         "mp2_density",
         "mp2_lagrangian",
         "mp2_response",
+        "densities",
+        "one_electron_gradient",
         "mp2_df_gradient",
         "mp2_gradient",
         "hessian_shell",
@@ -115,7 +117,6 @@ fn waters_chain_is_planned_and_budgeted() {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
     for step in [
-        "one_electron_gradient",
         "df_gradient",
         "gradient",
         "one_electron_hessian",

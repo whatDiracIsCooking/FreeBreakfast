@@ -1,17 +1,17 @@
-//! The one-electron part of the closed-shell gradient, at the SCF's
-//! converged orbitals: `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
-//! repulsion's derivative, each `n_atom × 3` in hartree/bohr at `3 A + k`,
-//! in the atoms' order (`docs/gradient.md`, "The equations"). D is the
-//! SCF's host copy; W = 2 C_occ diag(ε_occ) C_occᵀ is formed on the host
-//! into the step's pinned scratch from the SCF's host orbitals and
-//! energies. The three derivatives are `fb-integrals-host`'s, each
-//! contracted with its matrix inside the host integrals' pool, and write
-//! nothing but their `n_atom × 3`. Where the plan holds `hessian_shell`
-//! with its first derivatives (a Hessian's), an optional read, the three
-//! are its stores contracted with D and W instead, and no integral is
-//! computed (`docs/hessian.md`, "The one-electron store"); a gradient
-//! alone plans no store. A host step: no GPU, no library, no lock, so the
-//! executor runs it beside the device work.
+//! `one_electron_gradient` (`docs/derivatives.md`, "The property steps"),
+//! one body over every method: the one-electron part of the gradient at
+//! its method's D and W, `densities`', which it reads alone:
+//! `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative,
+//! each `n_atom × 3` in hartree/bohr at `3 A + k`, in the atoms' order
+//! (`docs/gradient.md`, "The equations"), by
+//! `fb_integrals_host::df_gradient`'s `one_electron_terms` inside the host
+//! integrals' pool, which write nothing but their `n_atom × 3`. Where the
+//! plan holds `hessian_shell` with its first derivatives (a Hessian's), an
+//! optional read, the three are its stores contracted with D and W
+//! instead, and no integral is computed (`docs/hessian.md`, "The
+//! one-electron store"); a gradient alone plans no store. A host step: no
+//! GPU, no library, no lock, no scratch, so the executor runs it beside
+//! the device work.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`
@@ -21,20 +21,22 @@
 //! load reads them in place of the integrals, and a loaded step writes the
 //! bytes it read.
 
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, staging};
+use std::marker::PhantomData;
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
-use fb_scf::energy_weighted_density;
+use fb_integrals_host::df_gradient::one_electron_terms;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::Entry;
+use crate::steps::densities::{Densities, DensitiesOutput, Method};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
-use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0};
 
-/// The step.
+/// The `one_electron_gradient` step of method `M`, one blanket impl.
 #[derive(Clone, Copy)]
-pub struct OneElectronGradientStep;
+pub struct OneElectronGradient<M>(pub PhantomData<M>);
 
 /// The four terms on the host, each `n_atom × 3` at `3 A + k`, hartree/bohr.
 pub struct OneElectronGradientOutput {
@@ -78,34 +80,22 @@ const FILES: [&str; 4] = [
     "nuclear_repulsion_gradient.npy",
 ];
 
-impl Step<MainBus> for OneElectronGradientStep {
+impl<M: Method> Step<MainBus> for OneElectronGradient<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+{
     const NAME: &'static str = "one_electron_gradient";
     type Output = OneElectronGradientOutput;
-    type Reads = (ScfStep, Option<HessianShellStep>);
+    type Reads = (Densities<M>, Option<HessianShellStep>);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronGradientOutput> {
         &bus.one_electron_gradient
     }
 
-    /// The four terms on the heap, `3 n_atom` doubles each, and W's
-    /// `n_ao²` in the pinned scratch, the host's one scratch kind.
-    ///
-    /// # Errors
-    /// `Unsupported` for an open shell: W is the closed shell's.
+    /// The four terms on the heap, `3 n_atom` doubles each.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OneElectronGradientOutput> {
-        let dims = &shared.dims;
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "the {} step takes a closed shell, not {} alpha and {} beta electrons",
-                Self::NAME,
-                dims.n_alpha,
-                dims.n_beta
-            )));
-        }
-        let n = dims.n_ao;
-        budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
-        let terms = 3 * dims.n_atom;
+        let terms = 3 * shared.dims.n_atom;
         Ok(OneElectronGradientOutput {
             kinetic: budget.heap(terms),
             potential: budget.heap(terms),
@@ -119,50 +109,38 @@ impl Step<MainBus> for OneElectronGradientStep {
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        scratch: &Lease<'_>,
+        _: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let scf = view.read(ScfStep);
-        let n = shared.dims.n_ao;
-        let mut w = scratch.pinned(GPU0, staging(n * n).1);
-        energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
-        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-        let basis = &shared.basis;
+        let densities = view.read(Densities::<M>(PhantomData));
+        let (d, w) = (densities.d(), densities.w());
+        let (basis, molecule) = (&shared.basis, &shared.molecule);
         // The store, where the plan holds it with its first derivatives.
         let store = view
             .read_optional(HessianShellStep)
             .filter(|_| holds_first_derivatives(shared));
-        let (kinetic, potential, overlap) = shared.host_pool().install(|| match &store {
+        let [kinetic, potential, overlap, nuclear] = shared.host_pool().install(|| match &store {
             Some(store) => {
                 let layout = store.layout();
-                (
-                    layout.contract_invariant_first(store.kinetic_first(), scf.d()),
-                    layout.contract_potential_en_first(store.potential_first(), scf.d()),
-                    layout.contract_invariant_first(store.overlap_first(), &w),
-                )
+                let mut overlap = layout.contract_invariant_first(store.overlap_first(), w);
+                for x in &mut overlap {
+                    *x = -*x;
+                }
+                [
+                    layout.contract_invariant_first(store.kinetic_first(), d),
+                    layout.contract_potential_en_first(store.potential_first(), d),
+                    overlap,
+                    fb_basis::molecule::nuclear_repulsion_gradient(molecule),
+                ]
             }
-            None => (
-                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, scf.d()),
-                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
-                    basis,
-                    &charges,
-                    scf.d(),
-                ),
-                fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, &w),
-            ),
+            None => one_electron_terms(basis, molecule, d, w),
         });
         out.kinetic.copy_from_slice(&kinetic);
         out.potential.copy_from_slice(&potential);
-        for (o, s) in out.overlap.iter_mut().zip(&overlap) {
-            *o = -s;
-        }
-        out.nuclear_repulsion
-            .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_gradient(
-                &shared.molecule,
-            ));
+        out.overlap.copy_from_slice(&overlap);
+        out.nuclear_repulsion.copy_from_slice(&nuclear);
         Ok(())
     }
-
     fn load(
         out: &mut OneElectronGradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -185,7 +163,11 @@ impl Step<MainBus> for OneElectronGradientStep {
 }
 
 /// The four terms' files (the module doc's "Its files"), each in C order.
-impl Entry for OneElectronGradientStep {
+impl<M: Method> Entry for OneElectronGradient<M>
+where
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+{
+    const METHOD: Option<&'static str> = Some(M::ENERGY);
     type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<File<OneElectronGradientOutput>> {
         let shape = Vec::from([dims.n_atom, 3]);

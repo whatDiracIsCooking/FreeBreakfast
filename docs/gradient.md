@@ -800,10 +800,14 @@ What these steps share with every method's derivatives, the property
 steps they are folded into and the density contract, is
 [`derivatives.md`](derivatives.md)'s.
 
-Three steps of `fb-steps`, after the SCF:
+Four steps of `fb-steps`, after the SCF:
 
-- **`one_electron_gradient`**, a host step: at the converged
-  closed-shell SCF, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
+- **`densities`**, `Densities<Scf>`, a gpu0 step with no lock: the
+  closed-shell SCF's D, copied, and W = 2 C_occ diag(ε_occ) C_occᵀ formed
+  on the host, both uploaded to gpu0 ([`derivatives.md`](derivatives.md),
+  "Two slots").
+- **`one_electron_gradient`**, `OneElectronGradient<Scf>`, a host step:
+  at `densities`' D and W, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
   repulsion's derivative, each `n_atom × 3`, on the host pool, from
   `hessian_shell`'s first derivatives where the plan holds them (below). It takes no
   lock, so the executor runs it beside the device work.

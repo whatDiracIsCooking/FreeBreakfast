@@ -311,8 +311,8 @@ planned, so it charges its pair phase's scratch either way, as
 phase runs after `mp2_density`, beside the chain's later steps:
 
 ```text
-scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
-                              └ mp2
+scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─┬ mp2_df_gradient ─────────────────┬ mp2_gradient
+                              └ mp2                            └ densities ─ one_electron_gradient ┘
 ```
 
 | Step | What it does | Its `Output` | Built by |
@@ -321,10 +321,11 @@ scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df
 | `mp2_lagrangian` | `fb_mp2::Lagrangian::run`: Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
 | `mp2_response` | `fb_mp2::x_without_z` on the host; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W by `fb_mp2::relaxed_densities`, P in the MO basis by `fb_mp2::relaxed_mo` | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
 | `mp2_df_gradient` | `fb_mp2::DfGradient::run`: the two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599 |
-| `mp2_gradient` | A host step: the one-electron terms at D_rel and W, `Σ W_PQ d(P\|Q)`, dV_nn, the sum, by `fb_integrals_host::df_gradient` | The gradient, its terms | #2599 |
+| `densities` | `Densities<Mp2>`, a gpu0 step with no lock: D_rel = D + P_AO and `mp2_response`'s W, on the host and uploaded to gpu0 | D_rel, W | #3930 |
+| `one_electron_gradient` | `OneElectronGradient<Mp2>`, the property's one host step: the one-electron terms at `densities`' D_rel and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms | #3930 |
+| `mp2_gradient` | A host step: `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient` | The gradient, its terms | #2599, #3930 |
 
-`one_electron_gradient` and `df_gradient` do not run in this chain: the
-first reads the SCF's D and W, the second is the k = `n_occ` case.
+`df_gradient` does not run in this chain: it is the k = `n_occ` case.
 
 ## Config
 
@@ -366,7 +367,9 @@ aux batch's rows.
 | `mp2_lagrangian` | Γ transposed, `n_aux n_act n_vir`, for Λᵛ's pass, refused by name when the three slabs pass the host cap; Λ° `n_ao n_act` and Λᵛ `n_ao n_vir`; the four Y; P⁰ and `G(P⁰_AO)`, `n_ao²` each; ℓ `n_vir n_occ` | The pass's batches, tenants of the ERI buffer: `r (n_col + n_ao² + n_r n_l + n_ao n_l)`, widest at Λᵛ, `n_l = n_vir`; the `build_jk`'s; on gpu0 the back-transforms of P⁰ and G, `4 n_ao² + n_vir n_occ` |
 | `mp2_response` | z, `n_vir n_occ`; P in the MO basis, P_AO and W, `n_ao²` each | On gpu0: the CPHF's system at one column, its left factor and `G C_occ`, `n_ao n_occ` each, one J/K sum of `n_ao²`, the diagonal and the solver's four vectors, `n_vir n_occ` each; and the assembly's, read once at the end: ℓ and z; P_AO, `G(P⁰_AO)`, X, `C X` and W, `n_ao²` each; `C_occ diag(ε)`, `C_occᵀ G C_occ` and `C_occ` times it |
 | `mp2_df_gradient` | S⁰, then the store, and T: `n_aux n_occ n_mo` each, charged and refused past the host cap with B_ia, Γ_ia and its transposed copy; W_PQ `n_aux²`; d and d_rel, `n_aux` each | The transforms' and pass two's batches in the ERI buffer, a batch of pass two `r (n_col + n_ao² + n_ao n_occ + n_occ n_mo)`, Y `r n_ao n_occ` since the right factor is contracted first; the fit's chunk; what `three_center_scratch` gives at the two Coulomb pairs past `fit_scratch`'s, which no k moves; on gpu0 beside them D̄, `C D̄` and D_rel, `n_ao²` each, and D̄'s and D_rel's pinned ends |
-| `mp2_gradient` | The terms, `3 n_atom` each; D_rel, `n_ao²`, in its pinned scratch | Nothing |
+| `densities` | D_rel and W, `n_ao²` each, and their pinned staging | On gpu0 D_rel and W, `n_ao²` each |
+| `one_electron_gradient` | The four terms, `3 n_atom` each | Nothing |
+| `mp2_gradient` | The terms, `3 n_atom` each | Nothing |
 
 The `eri` step makes the ERI buffer at the largest least of the plan's
 calls: the transform at the blocks `n_mo` by `n_occ`, the Lagrangian's
@@ -540,8 +543,8 @@ Each step's scopes, gly5 then gly10:
 | `fit` (`trsm` 0.60 s, 7.78 s; `product` 0.55 s, 6.85 s) | 1.32 s | 15.87 s |
 | `coulomb`, d, d_rel and Wᴶ | 0.10 s | 2.04 s |
 | `pass two` (`gamma` 0.25 s, 3.83 s; `launches` 1.07 s, 4.68 s) | 1.41 s | 9.09 s |
-| `mp2_gradient`: `one-electron terms` | 0.70 s | 4.05 s |
-| `metric terms` | 0.02 s | 0.05 s |
+| `mp2_gradient`: `one-electron terms`, since #3930 the `one_electron_gradient` step's run, beside the DF pass | 0.70 s | 4.05 s |
+| `mp2_gradient`: `metric terms` | 0.02 s | 0.05 s |
 
 What the tables say:
 
