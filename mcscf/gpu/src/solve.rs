@@ -95,13 +95,14 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::Preconditioner;
+use std::time::Instant;
 
 use crate::canonical;
 use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::orbital_pairs::Pairs;
-use crate::relaxed_hessian::{RelaxedHessian, Responding, Response};
+use crate::relaxed_hessian::{RelaxedHessian, Responding, Response, ResponseCounts};
 use crate::rotation;
 use crate::{OP_N, home};
 
@@ -195,6 +196,16 @@ pub struct Iteration {
     /// The manager's J/K passes in this iteration: the integrals', the
     /// Fock's, H's diagonal's and the products'.
     pub jk_passes: usize,
+    /// Of those, the step's: H's diagonal's and the products'.
+    pub step_jk_passes: usize,
+    /// What the step's products cost the CI response (#3751): its block
+    /// solves, their sweeps and the sigmas they and H′ took. Zero when
+    /// converged or rejected.
+    pub response: ResponseCounts,
+    /// The iteration's wall seconds on the host, the step's among them.
+    pub seconds: f64,
+    /// The step's wall seconds: H̃'s setup and TRAH's solve.
+    pub step_seconds: f64,
     /// False when the energy rose past 1e-11 hartree over the last
     /// accepted iteration and these orbitals were dropped.
     pub accepted: bool,
@@ -306,6 +317,32 @@ pub fn resolved(
         )));
     }
     Ok(weights.to_vec())
+}
+
+/// The step's cost at macro iteration `cycle` (#3751): TRAH's micro
+/// iterations and H̃'s columns, the CI response's block solves, their
+/// sweeps (in all, a solve on average, and the most), the sigma vectors
+/// they and H′ took, the step's J/K passes, and the seconds.
+fn log_step(cycle: usize, record: &Iteration) {
+    let r = record.response;
+    #[allow(clippy::cast_precision_loss, reason = "counts")]
+    let mean = r.sweeps as f64 / r.solves.max(1) as f64;
+    log::info!(
+        "mcscf: macro {cycle:3}  step: micro {}  Hx {}  response solves {}  sweeps {} (mean \
+         {mean:.1}, most {})  sigmas {} in the solves + {} for H'c  J/K {} of {}  step {:.3} s of \
+         {:.3} s",
+        record.micro_iterations,
+        record.hessian_products,
+        r.solves,
+        r.sweeps,
+        r.most_sweeps,
+        r.solve_sigmas,
+        r.derivative_sigmas,
+        record.step_jk_passes,
+        record.jk_passes,
+        record.step_seconds,
+        record.seconds
+    );
 }
 
 /// What a solve is over.
@@ -707,6 +744,7 @@ impl<'t> Tenants<'t> {
         let mut trial_norm = 0.0_f64;
         let mut guess = ci_guess;
         for cycle in 1..=options.max_cycle {
+            let started = Instant::now();
             let passes = manager.passes();
             // 1. The integrals at C, H₀ into the sigma.
             let e_core = self.integrals(&over, held, &*c, sigma)?;
@@ -778,6 +816,10 @@ impl<'t> Tenants<'t> {
                 micro_iterations: 0,
                 hessian_products: 0,
                 jk_passes: 0,
+                step_jk_passes: 0,
+                response: ResponseCounts::default(),
+                seconds: 0.0,
+                step_seconds: 0.0,
                 accepted: true,
             };
 
@@ -792,6 +834,7 @@ impl<'t> Tenants<'t> {
                 record.accepted = false;
                 record.trust_radius = radius;
                 record.jk_passes = manager.passes() - passes;
+                record.seconds = started.elapsed().as_secs_f64();
                 iterations.push(record);
                 log::info!(
                     "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  \
@@ -813,6 +856,7 @@ impl<'t> Tenants<'t> {
             }
             if done {
                 record.jk_passes = manager.passes() - passes;
+                record.seconds = started.elapsed().as_secs_f64();
                 iterations.push(record);
                 log::info!(
                     "mcscf: converged in {cycle} macro iterations: E = {:.12}  |g| = {:.3e}",
@@ -847,15 +891,21 @@ impl<'t> Tenants<'t> {
                 .copy_device(&mut self.c_accepted, &part(&*c, 0, n * m))?;
 
             // 6. The step over H̃ at C, and the trial C exp(κ(x)).
-            let (newton, products) =
+            let (stepping, step_passes) = (Instant::now(), manager.passes());
+            let (newton, products, response_counts) =
                 self.newton(&over, held, (&*sigma, response), (&*c, &point), &*vectors)?;
+            record.step_seconds = stepping.elapsed().as_secs_f64();
+            record.step_jk_passes = manager.passes() - step_passes;
             let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
             step = Some((s_new, newton));
             trial_norm = newton.mu.abs() * s_new.length;
             record.micro_iterations = newton.micro;
             record.hessian_products = products;
+            record.response = response_counts;
             record.jk_passes = manager.passes() - passes;
+            record.seconds = started.elapsed().as_secs_f64();
             iterations.push(record);
+            log_step(cycle, &record);
             log::info!(
                 "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  dw = \
                  {moved:.1e}  ci {}  micro {}  Hx {products}  step {:.3e} in {radius:.3e}, \
@@ -1034,7 +1084,7 @@ impl<'t> Tenants<'t> {
         (sigma, response): (&Sigma, &mut Sigma<'t>),
         (c, point): (&impl DeviceSlice<f64>, &Point),
         vectors: &impl DeviceSlice<f64>,
-    ) -> Result<(Newton, usize)> {
+    ) -> Result<(Newton, usize, ResponseCounts)> {
         let _scope = scope!("step");
         let s = self.shape;
         let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
@@ -1107,7 +1157,7 @@ impl<'t> Tenants<'t> {
         );
         *h_hessian = Some(diagonal);
         let newton = newton?;
-        Ok((newton, products))
+        Ok((newton, products, relaxed.counts()))
     }
 
     /// `c = C_accepted exp(κ(t u))`, u the tail of TRAH's Ritz vector.
