@@ -192,24 +192,43 @@ fn revision() -> String {
     }
 }
 
-/// The card's name, as its vendor's tool prints it; `host` where none
-/// answers.
+/// The card's name, as the vendor tool of the build's backend prints it
+/// (`FB_KERNELS_BACKEND`, `kernel_lib.rs`): on a HIP build `rocm-smi`'s
+/// "Card Series" of GPU 0, as `devtools/metrics.py` reads it; on a CUDA
+/// build `nvidia-smi`'s name of GPU 0. On a host with both vendors' cards
+/// it names the backend's card, not the first tool to answer. `host` where
+/// the tool does not answer.
 fn card() -> String {
-    for (tool, args) in [
-        (
+    let run = |tool: &str, args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new(tool).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let name = if env!("FB_KERNELS_BACKEND") == "HIP" {
+        // A header row, then one row a card: `card0,<Card Series>,...`.
+        run("rocm-smi", &["--showproductname", "--csv"]).and_then(|text| {
+            let mut rows = text.lines().map(str::trim).filter(|l| !l.is_empty());
+            let header: Vec<&str> = rows.next()?.split(',').collect();
+            let at = header
+                .iter()
+                .position(|h| h.eq_ignore_ascii_case("Card Series"))?;
+            rows.find(|r| r.starts_with("card0,"))
+                .and_then(|r| r.split(',').nth(at))
+                .map(|n| n.trim().to_owned())
+        })
+    } else {
+        run(
             "nvidia-smi",
-            &["--query-gpu=name", "--format=csv,noheader", "-i", "0"][..],
-        ),
-        ("rocm-smi", &["--showproductname"][..]),
-    ] {
-        if let Ok(out) = std::process::Command::new(tool).args(args).output()
-            && out.status.success()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
-                return line.to_owned();
-            }
-        }
-    }
-    "host".to_owned()
+            &["--query-gpu=name", "--format=csv,noheader", "-i", "0"],
+        )
+        .and_then(|text| {
+            text.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(str::to_owned)
+        })
+    };
+    name.filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "host".to_owned())
 }
