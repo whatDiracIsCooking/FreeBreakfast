@@ -26,6 +26,7 @@ use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::casscf::gradient::sum::CasscfGradientRecord;
 use crate::steps::ccsd::gradient::{CcsdLambdaStep, CcsdResponseStep};
 use crate::steps::densities::{Ccsd, Densities, DensitiesOutput, Method, Mp2, Scf};
 use crate::steps::hessian_shell::HessianShellStep;
@@ -117,15 +118,21 @@ impl GradientHook for Ccsd {
 }
 
 /// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr; its
-/// six terms under `[gradient] terms`; the SCF's final commutator, which
+/// terms under `[gradient] terms`; the SCF's final commutator, which
 /// `gradient.json` records beside it; and the method's hook's fields,
-/// each where the method has it.
+/// each where the method has it; of `Gradient<Casscf>`, the CASSCF's
+/// record in their place ([`CasscfGradientRecord`]).
 pub struct GradientOutput {
-    total: HeapSlab<f64>,
-    terms: Option<HeapSlab<f64>>,
-    residual: f64,
-    lambda_update: Option<f64>,
-    response_residual: Option<f64>,
+    pub(crate) total: HeapSlab<f64>,
+    pub(crate) terms: Option<HeapSlab<f64>>,
+    pub(crate) residual: f64,
+    pub(crate) lambda_update: Option<f64>,
+    pub(crate) response_residual: Option<f64>,
+    /// The terms' names, in [`GradientOutput::terms`]' order: the six of
+    /// `fb_integrals_host::df_gradient`, or the CASSCF's five.
+    pub(crate) names: &'static [&'static str],
+    /// The CASSCF's record; none under the others.
+    pub(crate) casscf: Option<CasscfGradientRecord>,
 }
 
 impl GradientOutput {
@@ -139,14 +146,17 @@ impl GradientOutput {
     /// (`Σ D dT`), `potential` (`Σ D dV`), `overlap` (`−Σ W dS`),
     /// `coulomb` and `exchange` (each its three-center and its metric
     /// part: the SCF's exchange that of `−¼ tr(D K)`, MP2's the store's
-    /// with its Γ, CCSD's the store's whole, its `coulomb` zero),
-    /// `nuclear_repulsion`, at the method's D and W; none without, and none
-    /// for a loaded step, whose load refuses the key.
+    /// with its Γ, CCSD's the store's whole, its `coulomb` zero), the
+    /// CASSCF's `two_electron` in their place (the pass's three-center
+    /// term and `Σ W_PQ d(P|Q)`), `nuclear_repulsion`, at the method's D
+    /// and W; none without, and none for a loaded step, whose load refuses
+    /// the key.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.total.len();
+        let names = self.names;
         self.terms
             .iter()
-            .flat_map(move |t| TERMS.iter().zip(t.chunks_exact(len.max(1))))
+            .flat_map(move |t| names.iter().zip(t.chunks_exact(len.max(1))))
             .map(|(name, term)| (*name, term))
     }
 
@@ -167,6 +177,12 @@ impl GradientOutput {
     #[must_use]
     pub fn response_residual(&self) -> Option<f64> {
         self.response_residual
+    }
+
+    /// The CASSCF's record, `Gradient<Casscf>`'s; none under the others.
+    #[must_use]
+    pub fn casscf(&self) -> Option<&CasscfGradientRecord> {
+        self.casscf.as_ref()
     }
 }
 
@@ -228,6 +244,8 @@ where
             residual: f64::NAN,
             lambda_update: None,
             response_residual: None,
+            names: &TERMS,
+            casscf: None,
         })
     }
 

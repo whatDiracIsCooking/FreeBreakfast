@@ -51,12 +51,13 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_steps::{CasscfGradientStep, Config, run};
+use fb_steps::{Casscf, Config, Gradient, run};
 
 /// Every term and the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -139,17 +140,18 @@ fn matches_pyscf(name: &str) {
     config.set_table("gradient", "terms = true\n").unwrap();
     config.output = None;
     let ran = run(config, Backing::Real).expect("the chain runs");
-    let out = ran.plan.output(CasscfGradientStep);
+    let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
+    let casscf = out.casscf().expect("the CASSCF's record");
     let root = &case["roots"][0];
     let energy = root["energy"].as_f64().unwrap();
-    let miss = (out.energy() - energy).abs();
+    let miss = (casscf.energy() - energy).abs();
     println!(
         "{name}: E = {:.12}, |dE| = {miss:.1e}, |g| = {:.1e}",
-        out.energy(),
-        out.gradient_norm()
+        casscf.energy(),
+        casscf.gradient_norm()
     );
     assert!(miss <= ENERGY_BAR, "{name}: |dE| = {miss:e}");
-    assert!(out.gradient_norm() < CONV_TOL_GRAD, "{name}: |g|");
+    assert!(casscf.gradient_norm() < CONV_TOL_GRAD, "{name}: |g|");
     let terms: Vec<(&str, &[f64])> = out.terms().collect();
     assert_eq!(terms.len(), TERMS.len(), "{name}: the terms apart");
     let named = (terms.iter().map(|(n, t)| (*n, *t))).chain([("total", out.total())]);
@@ -223,14 +225,15 @@ fn state_average(
         .unwrap();
     config.output = None;
     let ran = run(config, Backing::Real).expect("the chain runs");
-    let out = ran.plan.output(CasscfGradientStep);
-    let miss = (out.energy() - energy).abs();
-    let (residual, products) = out.response().expect("a state average's Z-vector");
+    let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
+    let casscf = out.casscf().expect("the CASSCF's record");
+    let miss = (casscf.energy() - energy).abs();
+    let (residual, products) = casscf.response().expect("a state average's Z-vector");
     println!(
         "{name} root {root}: E = {:.12}, |dE| = {miss:.1e}, |g| = {:.1e}, Z-vector residual \
          {residual:.1e} in {products} products",
-        out.energy(),
-        out.gradient_norm()
+        casscf.energy(),
+        casscf.gradient_norm()
     );
     assert!(miss <= ENERGY_BAR, "{name} root {root}: |dE| = {miss:e}");
     assert!(

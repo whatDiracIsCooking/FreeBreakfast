@@ -35,10 +35,10 @@ own, and three a Hessian's.
 
 | The gradient's piece | SCF | MP2 | CCSD | CASSCF, NEVPT2 |
 |---|---|---|---|---|
-| D and W | `Densities<Scf>` reads the SCF's D and builds W | `Densities<Mp2>` forms D_rel and reads W from `mp2_response` | `Densities<Ccsd>` reads them from `ccsd_response` | `casscf_df_gradient` builds them on gpu0 |
-| One-electron terms | `OneElectronGradient<Scf>`, a host step | `OneElectronGradient<Mp2>` | `OneElectronGradient<Ccsd>` | inside `casscf_gradient` |
-| The fitted half | `DfGradient<Scf>`: `EriManager::gradient` at the occupied factor | `DfGradient<Mp2>`: two transforms and Γ, then `three_center` | `DfGradient<Ccsd>`: `gradient_stores` | `casscf_df_gradient`: `EriManager::active_space`, then `gradient_stores` |
-| Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `casscf_gradient`, NEVPT2's behind `nevpt2_response` |
+| D and W | `Densities<Scf>` reads the SCF's D and builds W | `Densities<Mp2>` forms D_rel and reads W from `mp2_response` | `Densities<Ccsd>` reads them from `ccsd_response` | `Densities<Casscf>` copies `DfGradient<Casscf>`'s, which its pass builds on gpu0 with the store |
+| One-electron terms | `OneElectronGradient<Scf>`, a host step | `OneElectronGradient<Mp2>` | `OneElectronGradient<Ccsd>` | `OneElectronGradient<Casscf>` |
+| The fitted half | `DfGradient<Scf>`: `EriManager::gradient` at the occupied factor | `DfGradient<Mp2>`: two transforms and Γ, then `three_center` | `DfGradient<Ccsd>`: `gradient_stores` | `DfGradient<Casscf>`: `EriManager::active_space`, then `gradient_stores` |
+| Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `Gradient<Casscf>`, an impl of its own; NEVPT2's the same behind `nevpt2_response` |
 
 The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
 the SCF, `mp2_df_hessian` and `mp2_hessian` beside them under MP2, and
@@ -56,7 +56,9 @@ State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
 and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
 `Multipoles<M>` for the SCF and MP2 (#3933), `Gradient<M>` for the SCF,
 MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
-SCF (#3935); the rest not built (#3936 to #3939, #3953, #3954). The spelling is
+SCF (#3935), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
+and `Gradient<M>` for the CASSCF, NEVPT2's gradient through them
+(#3936); the rest not built (#3937 to #3939, #3953, #3954). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -125,26 +127,28 @@ by name in the instantiation of the run's method, each row carrying its
 method (`Entry::METHOD`, `None` for a step of one impl, planned under
 every method), and the report and `of` look a row up the same way; with
 no method table the SCF's (built, #3930: `densities` and
-`one_electron_gradient` under the SCF, MP2 and CCSD).
+`one_electron_gradient` under the SCF, MP2 and CCSD). A run of NEVPT2,
+which has no gradient rows of its own, takes the CASSCF's
+(`registry::over`, built, #3936).
 
 **The run's method picks the row.** A flat property table requests the
 instantiation of the run's method, which replaces the `match` on the
 method in `requests` ([`step.md`](step.md), "Targets and
 intermediates"). NEVPT2's gradient and Hessian are `Gradient<Casscf>`
-and `Hessian<Casscf>` behind `nevpt2_response`, as they are
-`casscf_gradient` and `casscf_hessian` today; NEVPT2's coupling is
+and `Hessian<Casscf>` behind `nevpt2_response` (the gradient built,
+#3936; the Hessian `casscf_hessian` today); NEVPT2's coupling is
 `Nac<Nevpt2>`.
 
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
-`[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]` and
-`[ccsd_df_gradient]` into `[df_gradient]`, `[mp2_df_hessian]` into
+`[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
+`[ccsd_df_gradient]` and `[casscf_df_gradient]` into `[df_gradient]`, `[mp2_df_hessian]` into
 `[df_hessian]`, `[mp2_hessian]` and `[casscf_hessian]` into `[hessian]`,
 and `[nevpt2_nac]` into `[nac]`: each old name refused by name, the
 message giving the new one, as a moved key is ([`step.md`](step.md), "A
 key lives with its step"). Each folded table ends one of rule 1's listed
 exceptions ([`step.md`](step.md), "The four rules"). Built for
-`[df_gradient]` (#3931) and for `[mp2_gradient]` and `[ccsd_gradient]`
-(#3934).
+`[df_gradient]` (#3931), for `[mp2_gradient]` and `[ccsd_gradient]`
+(#3934), and for `[casscf_gradient]` and `[casscf_df_gradient]` (#3936).
 
 ### The refusal
 
@@ -227,8 +231,9 @@ State: built (GitHub milestone 63: #2937, #2938, #2939). They are
 
 ### Two slots
 
-State: `densities` built (#3930); `df_gradient` built for the SCF, MP2
-and CCSD (#3931), its cross sides as a kept part not built (#3953).
+State: `densities` built (#3930; the CASSCF's #3936); `df_gradient`
+built for the SCF, MP2 and CCSD (#3931) and the CASSCF (#3936), its
+cross sides as a kept part not built (#3953).
 
 **`densities` holds D and W**, `n_ao²` each, on the host and on gpu0,
 filled by the method's `Densities<M>`. The one-electron steps read it
@@ -244,7 +249,7 @@ not the general contract's.
 
 | Item | SCF | MP2 | CCSD | CASSCF |
 |---|---|---|---|---|
-| D, W | the SCF's D; W = 2 C_occ diag(ε_occ) C_occᵀ | D_rel = D + P_AO and W from `mp2_response` | D_rel,AO and W_AO from `ccsd_response` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned |
+| D, W | the SCF's D; W = 2 C_occ diag(ε_occ) C_occᵀ | D_rel = D + P_AO and W from `mp2_response` | D_rel,AO and W_AO from `ccsd_response` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned, built by `DfGradient<Casscf>`'s pass with its store and copied by `Densities<Casscf>` |
 | Coulomb pairs | one, built by the manager | two: (d, D_rel) and (d_rel − d, D) | none | the pairs of [`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs" |
 | Non-Coulomb part | factors: C_occ, scale −1 | a store: Γ at (C_occ, C), its separable exchange folded in | a store: `S⁰ = −½ Γ3_rel` at (C, C), its partner B | a store at (C_occ, C) |
 | Cross sides | the fitted occupied pairs, twice, or localized | the plain fit at (C_occ, C) and the separable one at (C_occ, C D̄) | no Hessian | its own pass ("What a method implements with its own body", below) |
@@ -330,7 +335,7 @@ contract no second method fills. `Cubic<Scf>` is its target.
 
 | Step | SCF | MP2 | CCSD | CASSCF | NEVPT2 |
 |---|---|---|---|---|---|
-| `Densities<M>` | own | own | own | own | `Densities<Casscf>` at `nevpt2_response`'s multipliers |
+| `Densities<M>` | own | own | own | own: `DfGradient<Casscf>`'s D and W | `Densities<Casscf>` at `nevpt2_response`'s multipliers |
 | `OneElectronGradient<M>` | blanket | blanket | blanket | blanket | as the CASSCF |
 | `DfGradient<M>` | own: one `gradient` call at factors | own: two transforms and Γ, then the stores-form twin | own: `gradient_stores` | own: `EriManager::active_space`, the RDMs and the generalized Fock, then `gradient_stores` | as the CASSCF |
 | `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
@@ -357,7 +362,7 @@ A "none" is the refusal's ("The refusal", above).
 | `DfHessian<M>` and `OneElectronHessian<M>` for the SCF | #3935 (built) |
 | `df_gradient`'s cross sides as a kept part the Hessian requests | #3953 |
 | MP2's hook of `DfHessian<M>`, `OneElectronHessian<Mp2>`, `[mp2_df_hessian]` folded | #3954 |
-| The CASSCF and NEVPT2 gradients | #3936 |
+| The CASSCF and NEVPT2 gradients | #3936 (built) |
 | `Hessian<M>` for the SCF and MP2 | #3937 |
 | `Nac<M>` | #3938 |
 | The CASSCF Hessian | #3939 |

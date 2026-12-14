@@ -54,10 +54,11 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfGradientStep, CasscfStep, Config, Nevpt2ResponseStep, run};
+use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nevpt2ResponseStep, run};
 
 /// A directional value's least bar against the Richardson references,
 /// hartree/bohr (the module's "The bars").
@@ -131,8 +132,9 @@ fn state_gradient(label: &str, config: Config) -> (Vec<f64>, f64, Vec<f64>) {
     }
     drop(response);
     let roots = ran.plan.output(CasscfStep).energies().to_vec();
-    let out = ran.plan.output(CasscfGradientStep);
-    (roots, out.energy(), out.total().to_vec())
+    let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
+    let energy = out.casscf().expect("the CASSCF's record").energy();
+    (roots, energy, out.total().to_vec())
 }
 
 /// `g`'s translational sums and its torque Σ_A R_A × g_A about the origin

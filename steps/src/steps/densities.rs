@@ -1,10 +1,10 @@
 //! `densities` (`docs/derivatives.md`, "Two slots"): D and W, the density
 //! contract's zeroth order, `n_ao²` each, column-major, on the host and on
 //! gpu0, which the one-electron steps read alone. The methods are unit
-//! structs, [`Scf`], [`Mp2`] and [`Ccsd`], each a [`Method`], and each
+//! structs, [`Scf`], [`Mp2`], [`Ccsd`] and [`Casscf`], each a [`Method`], and each
 //! fills the slot with an impl of its own of [`Densities<M>`], with its
 //! own `Reads` (`docs/derivatives.md`, "The property steps"), one to a
-//! file (`scf.rs`, `mp2.rs`, `ccsd.rs`):
+//! file (`scf.rs`, `mp2.rs`, `ccsd.rs`, `casscf.rs`):
 //!
 //! - **`Densities<Scf>`**: the SCF's D, copied, since an `Output` holds no
 //!   lease, and W = 2 C_occ diag(ε_occ) C_occᵀ formed on the host from its
@@ -15,6 +15,10 @@
 //!   (`docs/mp2_gradient.md`, "The energy-weighted density").
 //! - **`Densities<Ccsd>`**: `ccsd_response`'s D_rel,AO and W_AO
 //!   (`docs/ccsd_gradient.md`, "The relaxed densities and W").
+//! - **`Densities<Casscf>`**: `DfGradient<Casscf>`'s D and W of its first
+//!   pass, which [`fb_mcscf::gradient`]'s body builds with the store, at
+//!   `casscf_response`'s or `nevpt2_response`'s multipliers where planned
+//!   (`docs/casscf_gradient.md`, "The gradient").
 //!
 //! Each is a gpu0 step with no lock: the two products are formed or
 //! copied on the host, into the `Output`'s heap copies, then staged in the
@@ -35,10 +39,12 @@ use fb_core_gpu::flow::{Step, StepStreams, upload};
 use crate::bus::{Dims, MainBus, Shared};
 use crate::files::{File, HostArray};
 use crate::steps::GPU0;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::scf::ScfStep;
 
+mod casscf;
 mod ccsd;
 mod mp2;
 mod scf;
@@ -65,6 +71,12 @@ pub struct Mp2;
 #[derive(Clone, Copy)]
 pub struct Ccsd;
 
+/// The DF-CASSCF, whose impls NEVPT2's gradient takes behind
+/// `nevpt2_response` (`docs/derivatives.md`, "One registry row an
+/// instantiation").
+#[derive(Clone, Copy)]
+pub struct Casscf;
+
 impl Method for Scf {
     const ENERGY: &'static str = <ScfStep as Step<MainBus>>::NAME;
 }
@@ -75,6 +87,10 @@ impl Method for Mp2 {
 
 impl Method for Ccsd {
     const ENERGY: &'static str = <CcsdStep as Step<MainBus>>::NAME;
+}
+
+impl Method for Casscf {
+    const ENERGY: &'static str = <CasscfStep as Step<MainBus>>::NAME;
 }
 
 /// The `densities` step of method `M`, one impl a method.

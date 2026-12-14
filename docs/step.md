@@ -153,12 +153,12 @@ Two facts of a method are all a step needs:
   generic over the method, with one bus slot and one file set, which holds
   because a run plans the properties of one method. Built for
   `[multipoles]` (#3933) and `[gradient]` under the SCF, MP2 and CCSD
-  (#3934): the table requests the property's registry row of the run's
-  method ([`derivatives.md`](derivatives.md), "One registry row an
-  instantiation"). **Until the rest are generic, a flat property table
-  maps to its target step in one function**, `unfolded`, a `match` on the
-  run's method: `[gradient]` to `casscf_gradient` under the CASSCF
-  (`[casscf]`, #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
+  (#3934) and the CASSCF and NEVPT2 (#3936, NEVPT2's the CASSCF's row
+  behind `nevpt2_response`): the table requests the property's registry
+  row of the run's method ([`derivatives.md`](derivatives.md), "One
+  registry row an instantiation"). **Until the rest are generic, a flat
+  property table maps to its target step in one function**, `unfolded`,
+  a `match` on the run's method: `[hessian]` to `casscf_hessian` under the
   CASSCF (#3108; a state average's root #3380; a dynamically weighted one #3111), and `[nac]` to `casscf_nac` under the
   CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
   implements no property, under the CASSCF for every flat property
@@ -293,14 +293,10 @@ the last row is.
 
 **Rule 1's listed exceptions**, each until the property traits are built:
 
-- **A flat property table under MP2, the CASSCF or NEVPT2 requests a
+- **A flat property table under MP2 or the CASSCF requests a
   step that has a table of its own.** `[hessian]` requests
-  `mp2_hessian` under MP2, `[gradient]` and `[hessian]` request
-  `casscf_gradient` and `casscf_hessian` under the CASSCF, and
-  `[gradient]` requests `casscf_gradient` under `[nevpt2]`, behind
-  `nevpt2_response` in `casscf_response`'s place (#3327, #3530;
-  [`nevpt2_gradient.md`](nevpt2_gradient.md), "Steps"), by the `match`
-  above, so one table names a step of another name; that
+  `mp2_hessian` under MP2 and `casscf_hessian` under the CASSCF, by the
+  `match` above, so one table names a step of another name; that
   table gives the step `terms` alone, its `load` and `write` refused
   beside the method, the files being the step's own table's.
 - **`[nac]` is the table of `casscf_nac`**, a property the CASSCF alone
@@ -537,7 +533,7 @@ wanted it, its readers testing for an empty `Output`.
   without asking the plan. The item is `fn requests(shared: &Shared) ->
   Vec<&'static str>` of `Entry`, the optional reads it asks for by name,
   none by default (#2922). `[mo_store]` setting `write` or `load`
-  requests nothing. `casscf_df_gradient` and `casscf_df_hessian` request
+  requests nothing. The CASSCF's `df_gradient` and `casscf_df_hessian` request
   `casscf_response` from `[casscf] nroots` past one (#3088, #3380), so
   a state average's gradient and Hessian plan its z, and the steps after
   them read it as an optional read.
@@ -657,8 +653,8 @@ types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
 gradient's five and the Hessian's four (#2918); and the DF-RHF
 gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
-so (#3064, #3067), as are the CASSCF gradient's `casscf_df_gradient` and
-`casscf_gradient` (#3087), `casscf_response` (#3088; its dynamically
+so (#3064, #3067), as are the CASSCF gradient's `df_gradient` and
+`gradient` (#3087, folded #3936), `casscf_response` (#3088; its dynamically
 weighted solves #3090) and `casscf_nac` (#3091), and the CASSCF
 Hessian's `casscf_df_hessian` (#3107), `casscf_hessian_response` and
 `casscf_hessian` (#3108). The bus says which

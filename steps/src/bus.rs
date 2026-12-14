@@ -32,10 +32,8 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
-use crate::steps::casscf::gradient::df::CasscfDfGradientOutput;
 use crate::steps::casscf::gradient::nac::CasscfNacOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
-use crate::steps::casscf::gradient::sum::CasscfGradientOutput;
 use crate::steps::casscf::hessian::CasscfDfHessianOutput;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
 use crate::steps::casscf::hessian::sum::CasscfHessianOutput;
@@ -782,11 +780,13 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 4] = [
+const FOLDED: [(&str, &str); 6] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
     ("ccsd_gradient", "gradient"),
+    ("casscf_df_gradient", "df_gradient"),
+    ("casscf_gradient", "gradient"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1018,8 +1018,6 @@ pub struct MainBus {
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
-    pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
-    pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
     pub(crate) casscf_nac: Slot<CasscfNacOutput>,
     pub(crate) nevpt2_nac: Slot<Nevpt2NacOutput>,
     pub(crate) casscf_df_hessian: Slot<CasscfDfHessianOutput>,
@@ -1224,8 +1222,6 @@ impl MainBus {
             ccsd_response: Slot::new(),
             eom: Slot::new(),
             casscf_response: Slot::new(),
-            casscf_df_gradient: Slot::new(),
-            casscf_gradient: Slot::new(),
             casscf_nac: Slot::new(),
             nevpt2_nac: Slot::new(),
             casscf_df_hessian: Slot::new(),

@@ -1,7 +1,7 @@
 //! What dynamic weights add to `casscf_response` (`docs/casscf_gradient.md`,
 //! "Dynamic weights"): one Z-vector a root at its own g_r, the
 //! correction u ([`fb_mcscf::dynamic_response`]) and the mix v = e_I + u's
-//! multipliers, Σ_s v_s of the roots', which `casscf_df_gradient` takes
+//! multipliers, Σ_s v_s of the roots', which `DfGradient<Casscf>` takes
 //! with v as the fixed-weight Lagrangian's at the converged weights; of a
 //! coupling u for b = g^(IJ) and one more solve at g^(IJ) + Σ_s u_s g_s,
 //! the transition functional's plus Σ_s u_s E_s, in a module of its own

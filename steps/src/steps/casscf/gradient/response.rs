@@ -50,7 +50,7 @@ use super::tenants::{columns, response_layout, space_of};
 
 /// The `casscf_response` step: on gpu0 under the manager's lock and every
 /// GPU's, H̃'s J and K through the manager on every GPU. Planned where
-/// `casscf_df_gradient` asks for it, beside a `[casscf]` of more than one
+/// `DfGradient<Casscf>` asks for it, beside a `[casscf]` of more than one
 /// root; not in a one-root plan.
 #[derive(Clone, Copy)]
 pub struct CasscfResponseStep;

@@ -6,7 +6,7 @@
 //! signed CI through `[casscf] start = "input"`, then `casscf_response`
 //! (one Z-vector a root, the correction u and the mix v = e_I + u; of the
 //! coupling u for g^(IJ) and one more solve at g^(IJ) + Σ_s u_s g_s),
-//! `casscf_df_gradient` and `casscf_gradient` or `casscf_nac`
+//! `df_gradient` and `gradient` or `casscf_nac`
 //! (`docs/casscf_gradient.md`, "Dynamic weights", "The bars").
 //!
 //! **The bars, by analysis, one run each.** PySCF has no dynamically
@@ -48,13 +48,12 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_steps::{
-    CasscfGradientStep, CasscfNacStep, CasscfResponseStep, CasscfStep, Config, Run, run,
-};
+use fb_steps::{Casscf, CasscfNacStep, CasscfResponseStep, CasscfStep, Config, Gradient, Run, run};
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
 const CONV_TOL_GRAD: f64 = 1e-9;
@@ -181,7 +180,7 @@ fn directional(
         assert!(*residual <= RESPONSE_TOLERANCE, "a residual {residual:e}");
     }
     let along = rows(&file["direction"]);
-    let gradient = ran.plan.output(CasscfGradientStep);
+    let gradient = ran.plan.output(Gradient::<Casscf>(PhantomData));
     let slope = gradient
         .total()
         .iter()

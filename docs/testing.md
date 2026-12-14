@@ -381,7 +381,7 @@ each file's outcome.
 - **A chain run** is a case that runs a plan on the card (a real
   `Backing`, a plan's `execute`, `fb_steps::run`, a replay). Its target is
   the most specific step table it names or reads past the chain to the
-  SCF (`casscf_gradient` over `casscf`). A run whose subject is a facility
+  SCF (`gradient` over `casscf`). A run whose subject is a facility
   of the wrapper (logical GPUs, forced batches, a ring of one, the
   executor's width, a replay, the allocation record, the step's stage
   report, its host-wait count, a device or host cap the budget reads, a

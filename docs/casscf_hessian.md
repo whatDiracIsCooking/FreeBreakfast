@@ -618,7 +618,7 @@ MO basis; that is a new manager call, not built.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[hessian]` beside `[casscf]` | | The Hessian of one root; its files are `[casscf_hessian]`'s, as the gradient's are `[casscf_gradient]`'s |
+| `[hessian]` beside `[casscf]` | | The Hessian of one root; its files are `[casscf_hessian]`'s until `Hessian<Casscf>` (#3939) folds it as the gradient's folded into `[gradient]` (#3936) |
 | `[hessian] root` | 0 | The root; past the last, or other than a `[gradient] root` beside it (`casscf_response` solves one root's z), is `InvalidConfig` at its line, and so is the key beside any method but `[casscf]`. `casscf_response`, `casscf_df_hessian` and `casscf_hessian` read it |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's bound on its unreduced true residual ("The bound on the response tolerance"); not positive is `InvalidConfig` |
 | `[hessian] terms` | | As the DF-RHF Hessian reads it ([`hessian.md`](hessian.md), "Config"): which terms `hessian.json` lists |

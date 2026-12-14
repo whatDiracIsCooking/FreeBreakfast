@@ -2,18 +2,18 @@
 //! `docs/casscf_gradient.md`, "Config"): the plan and its refusals, each an
 //! `Error` value from setup or a dry budget.
 //!
-//! - Water's CAS(4,4) with `[gradient]` plans `casscf_df_gradient` and
-//!   `casscf_gradient` after `casscf`, and not the DF-RHF gradient's
-//!   steps, and budgets dry; of two roots `casscf_response` before them,
-//!   which one root does not plan.
+//! - Water's CAS(4,4) with `[gradient]` plans the CASSCF's `df_gradient`,
+//!   `densities`, `one_electron_gradient` and `gradient` after `casscf`,
+//!   and budgets dry; of two roots `casscf_response` before them, which
+//!   one root does not plan.
 //! - With `dynamic_weights_beta` two roots plan `casscf_response` before
 //!   the two steps, and budget dry; one root plans the state-specific
 //!   chain, the key changing nothing.
 //! - `[gradient] root` past the last root, a non-positive `[casscf]
 //!   response_tolerance`, and `[gradient] root` under the SCF's gradient,
 //!   each `InvalidConfig` naming the key.
-//! - `[gradient] load` or `write` beside `[casscf]`, whose gradient's files
-//!   are `[casscf_gradient]`'s, `InvalidConfig`.
+//! - `[gradient] write` beside `[casscf]`, the CASSCF's gradient's table,
+//!   taken.
 //! - `[casscf_response] load` beside a `[casscf]` that does not load, in
 //!   the gradient's plan, at dynamic weights and in the coupling's,
 //!   `InvalidConfig` naming both keys; taken with `[casscf] load` too.
@@ -52,25 +52,22 @@ fn refused(what: &str, result: Result<Run>) -> Error {
     error
 }
 
-/// The gradient's two steps after the CASSCF, and no DF-RHF gradient step.
+/// The gradient's four property steps after the CASSCF, the CASSCF's.
 #[test]
-fn the_casscf_gradient_plans_its_two_steps() {
+fn the_casscf_gradient_plans_its_property_steps() {
     let run = dry("", "", "[gradient]\nterms = true\n").unwrap();
     println!("{}", run.table);
+    let steps = planned(&run);
     for step in [
         "scf",
         "eri",
         "casscf",
-        "casscf_df_gradient",
-        "casscf_gradient",
+        "df_gradient",
+        "densities",
+        "one_electron_gradient",
+        "gradient",
     ] {
-        assert!(run.table.contains(step), "{step}: {}", run.table);
-    }
-    let steps: Vec<_> = (run.plan.edges().into_iter())
-        .map(|(name, _)| name)
-        .collect();
-    for step in ["df_gradient", "gradient", "one_electron_gradient"] {
-        assert!(!steps.contains(&step), "{step}: {steps:?}");
+        assert!(steps.contains(&step), "{step}: {steps:?}");
     }
 }
 
@@ -89,7 +86,7 @@ fn a_state_average_plans_its_response() {
     let run = dry("", casscf, "[gradient]\nroot = 1\n").unwrap();
     println!("{}", run.table);
     let steps = planned(&run);
-    for step in ["casscf_response", "casscf_df_gradient", "casscf_gradient"] {
+    for step in ["casscf_response", "df_gradient", "gradient"] {
         assert!(steps.contains(&step), "{step}: {steps:?}");
     }
     let one = dry("", "", "[gradient]\n").unwrap();
@@ -148,21 +145,20 @@ fn dynamic_weights_plan_the_response_and_one_root_does_not() {
     let run = dry("", casscf, "[gradient]\nroot = 1\n").unwrap();
     println!("{}", run.table);
     let steps = planned(&run);
-    for step in ["casscf_response", "casscf_df_gradient", "casscf_gradient"] {
+    for step in ["casscf_response", "df_gradient", "gradient"] {
         assert!(steps.contains(&step), "{step}: {steps:?}");
     }
     let one = dry("", "dynamic_weights_beta = 3.0\n", "[gradient]\n").unwrap();
     let steps = planned(&one);
     assert!(!steps.contains(&"casscf_response"), "{steps:?}");
-    assert!(steps.contains(&"casscf_gradient"), "{steps:?}");
+    assert!(steps.contains(&"gradient"), "{steps:?}");
 }
 
-/// `[gradient] write` under `[casscf]`: the files are `[casscf_gradient]`'s.
+/// `[gradient] write` under `[casscf]`: the CASSCF's gradient's table,
+/// taken.
 #[test]
-fn a_gradient_write_beside_the_casscf_is_refused() {
-    let error = refused("write", dry("", "", "[gradient]\nwrite = true\n"));
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.contains("[casscf_gradient]"), "{error}");
+fn a_gradient_write_beside_the_casscf_is_taken() {
+    dry("", "", "[gradient]\nwrite = true\n").expect("[gradient] write under [casscf]");
 }
 
 /// `[casscf_response] load` beside a `[casscf]` that does not load,

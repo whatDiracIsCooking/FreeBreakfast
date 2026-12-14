@@ -1,4 +1,4 @@
-//! The scratch of `casscf_df_gradient` ([`Tenants`]) and of
+//! The scratch of `DfGradient<Casscf>` ([`Tenants`]) and of
 //! `casscf_response` ([`ResponseTenants`]), each one layout for
 //! `mem_budget`'s declaration and the body's carving, and the space they
 //! are laid out over, in a module of its own beside the steps, which
@@ -253,7 +253,7 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
     }
 }
 
-/// The length of `casscf_df_gradient`'s store and of its partner, each
+/// The length of `DfGradient<Casscf>`'s store and of its partner, each
 /// on the heap: `n_aux × n_occ × n_occ` for one root, `n_aux × n_occ ×
 /// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`, and
 /// `n_aux × n_mo × n_mo` beside an extra MO adjoint ([`extra`],
@@ -300,7 +300,7 @@ pub(in crate::steps::casscf) fn pass_store_len(
         })
 }
 
-/// `casscf_df_gradient`'s calls' least of the ERI buffer over `gpus`
+/// `DfGradient<Casscf>`'s calls' least of the ERI buffer over `gpus`
 /// GPUs, device and pinned bytes: the active-space integrals'
 /// ([`EriManager::active_space_least`]), the Fock's pass of two densities
 /// over the occupied orbitals ([`EriManager::jk_least`]) and the
@@ -327,14 +327,14 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
     Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
 }
 
-/// Whether `casscf_df_gradient`'s pass takes `nevpt2_response`'s extra MO
+/// Whether `DfGradient<Casscf>`'s pass takes `nevpt2_response`'s extra MO
 /// adjoint: `[gradient]` beside `[nevpt2]` (`docs/nevpt2_gradient.md`,
 /// "The derivative pass"), its store then `n_aux × n_mo × n_mo`.
 pub(in crate::steps::casscf) fn extra(shared: &Shared) -> bool {
     shared.config.written::<crate::steps::nevpt2::Nevpt2Step>()
 }
 
-/// The step whose multipliers `casscf_df_gradient`'s pass takes, an
+/// The step whose multipliers `DfGradient<Casscf>`'s pass takes, an
 /// optional read it asks for: `nevpt2_response`'s beside `[nevpt2]`
 /// ([`extra`]), `casscf_response`'s of a state average, none at one root.
 pub(super) fn multipliers(shared: &Shared) -> Option<&'static str> {
