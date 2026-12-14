@@ -120,9 +120,16 @@ fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run)
 /// Water's one-electron terms written, then loaded: the seven files each
 /// the term's bytes, the loaded `Output` bitwise, the cubic after it at
 /// its bar.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `waters_cubic_round_trips_through_its_files` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
+    if common::fast_tests() {
+        return;
+    }
     round_trip::<OneElectronCubicStep>(
         "cubic_files_device_one_electron",
         &[
@@ -168,9 +175,16 @@ fn waters_loaded_df_cubic_gives_the_same_cubic() {
 /// Water's response groups written, then loaded: the two files each the
 /// group's bytes, the loaded `Output` bitwise, the cubic after it at its
 /// bar.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `waters_cubic_round_trips_through_its_files` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_cubic_response_gives_the_same_cubic() {
+    if common::fast_tests() {
+        return;
+    }
     round_trip::<CubicResponseStep>(
         "cubic_files_device_response",
         &["cubic_response_e1.npy", "cubic_response_e0.npy"],

@@ -286,8 +286,15 @@ fn every_pair(case: &str, contraction: &str) {
 }
 
 /// SC: every pair against both oracles, and `nac.json` read back.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): `examples.rs`'
+/// `qd_nevpt2_nac_example`, the coupling's chain through the binary, is its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sc_coupling_is_the_brute_force_and_the_differences() {
+    if common::fast_tests() {
+        return;
+    }
     every_pair(RING, "sc");
 }
