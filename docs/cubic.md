@@ -462,7 +462,7 @@ The verdicts:
 Hessian, then the cubic. A multiplicity above 1 is refused in setup, as
 the Hessian refuses it, and so is a basis past the cubic kernels' reach,
 `Unsupported` through `EriManager::derivatives_reach`'s cubic arm; so is
-`[hessian] cross_pair_threshold`, whose localized pairs the first-order
+`[df_hessian] cross_pair_threshold`, whose localized pairs the first-order
 stores do not take. An optional `[cubic]` table:
 
 | Key | Default | Meaning |

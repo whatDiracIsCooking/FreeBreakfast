@@ -7,9 +7,10 @@
 //! `x = 3 A + k`, in hartree/bohr², in the atoms' order. What the two
 //! share is here: the bytes the Hessian's
 //! batches are sized within and the cross terms' columns, which the `eri`
-//! step reads too, the origin the moments are taken about, and `[hessian]`
-//! ([`HessianTable`]), the `hessian` step's options, whose
-//! `cross_pair_threshold` `df_hessian` reads.
+//! step reads too, the origin the moments are taken about, `[hessian]`
+//! ([`HessianTable`]), the `hessian` step's options, and `[df_hessian]`
+//! ([`DfHessianTable`]), `df_hessian`'s, here since `df.rs` would pass
+//! the step files' length cap with it.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), listed in each step's
 //! module, are each step's one declared list (`Entry::files`), written
@@ -39,6 +40,7 @@ use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 
+use df::DfHessianStep;
 pub use request::ResponseRequest;
 use sum::HessianStep;
 
@@ -48,9 +50,10 @@ use sum::HessianStep;
 /// holds the gradient too, whose `[gradient]` keys keep their defaults
 /// but for `terms`, which `[hessian] terms` turns on. The
 /// CPHF's keys and the moments' order are `[scf.response]`'s
-/// ([`HessianResponseTable`](crate::HessianResponseTable)), and the
+/// ([`HessianResponseTable`](crate::HessianResponseTable)), the
 /// one-electron store's bytes `[hessian_shell]`'s
-/// ([`HessianShellTable`](crate::HessianShellTable)): each is refused
+/// ([`HessianShellTable`](crate::HessianShellTable)), and the cross
+/// terms' screen `[df_hessian]`'s ([`DfHessianTable`]): each is refused
 /// here by name, the message saying where it went (`docs/step.md`,
 /// "A key lives with its step"). Setup refuses an open shell,
 /// `Unsupported` at the line of `[molecule]`'s spin, and a key out of
@@ -65,7 +68,7 @@ use sum::HessianStep;
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.options::<HessianStep>();
-/// assert_eq!((table.terms, table.cross_pair_threshold), (false, None));
+/// assert!(!table.terms);
 /// assert!(!config.options::<GradientStep>().terms);
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
@@ -90,19 +93,6 @@ pub struct HessianTable {
     /// ([`Terms`](crate::Terms)). Default false: the sum
     /// alone.
     pub terms: bool,
-    /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
-    /// cross terms drop an occupied pair: set, positive, the cross terms
-    /// run over Pipek-Mezey orbitals sorted along the molecule's long
-    /// axis, each batch of columns over the rows that have a pair at or
-    /// past τ with one of its columns, gathered (`docs/hessian.md`, "The
-    /// passes", item 2). Absent, the default, every pair in the canonical
-    /// orbitals: no τ keeps a bar on every molecule, since the dropped
-    /// pairs' sum grows with its length and the pair norms do not bound
-    /// it (`docs/hessian.md`, "The bars"). `df_hessian` reads it, the one
-    /// listed exception to a key living with its reader until the third
-    /// milestone moves it to `[df_hessian]` (`docs/step.md`, "A key
-    /// lives with its step").
-    pub cross_pair_threshold: Option<f64>,
     /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based,
     /// below `[casscf] nroots`: `casscf_response`'s, `casscf_df_hessian`'s
     /// and the sum's at a state average (`docs/casscf_hessian.md`,
@@ -127,14 +117,11 @@ impl Table for HessianTable {
     }
 
     /// Where the config asks for the Hessian: refuse an open shell,
-    /// `Unsupported` at `[molecule]`'s spin line, and a
-    /// `cross_pair_threshold` that is not a positive finite number,
-    /// `InvalidConfig` naming the key; beside `[casscf]`, the CASSCF's
-    /// refusals (`casscf::hessian`'s `refused`), and beside any other
-    /// method a `root`, `InvalidConfig` naming the key; beside `[mp2]`,
-    /// whose Hessian's files are `[mp2_hessian]`'s and which takes
-    /// `[hessian]`'s `terms` alone, a load or write and a
-    /// `cross_pair_threshold`.
+    /// `Unsupported` at `[molecule]`'s spin line; beside `[casscf]`, the
+    /// CASSCF's refusals (`casscf::hessian`'s `refused`), and beside any
+    /// other method a `root`, `InvalidConfig` naming the key; beside
+    /// `[mp2]`, whose Hessian's files are `[mp2_hessian]`'s and which
+    /// takes `[hessian]`'s `terms` alone, a load or write.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<HessianStep>() {
             return Ok(());
@@ -147,14 +134,6 @@ impl Table for HessianTable {
             )));
         }
         let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
-        if let Some(tau) = self.cross_pair_threshold
-            && !(tau > 0.0 && tau.is_finite())
-        {
-            return Err(Error::config(format!(
-                "{at}: [hessian] cross_pair_threshold = {tau}, which is not a positive finite \
-                 number"
-            )));
-        }
         if config.written::<crate::CasscfStep>() {
             return crate::steps::casscf::hessian::refused(self, config, at);
         }
@@ -173,13 +152,74 @@ impl Table for HessianTable {
                  [mp2_hessian]'s"
             )));
         }
-        if self.cross_pair_threshold.is_some() {
-            return Err(Error::unsupported(format!(
-                "{at}: [hessian] cross_pair_threshold beside [mp2], whose cross terms are over its separable density's \
-                 partnered factors, every pair"
-            )));
-        }
         Ok(())
+    }
+}
+
+/// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
+/// ([`DfHessianStep`](crate::DfHessianStep)), every key at its default
+/// when absent (`docs/hessian.md`, "Config"). It tunes and plans nothing:
+/// it is read where the SCF's Hessian is planned, and refused, as a table
+/// whose step the plan does not hold, beside `[mp2]` or `[casscf]`, whose
+/// Hessians are other steps'. Setup refuses a `cross_pair_threshold` that
+/// is not a positive finite number, `InvalidConfig` naming the key.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, DfHessianStep};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<DfHessianStep>().cross_pair_threshold, None);
+/// let text = format!("{base}[df_hessian]\ncross_pair_threshold = 1e-6\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<DfHessianStep>().cross_pair_threshold, Some(1e-6));
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DfHessianTable {
+    /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
+    /// cross terms drop an occupied pair: set, positive, the cross terms
+    /// run over Pipek-Mezey orbitals sorted along the molecule's long
+    /// axis, each batch of columns over the rows that have a pair at or
+    /// past τ with one of its columns, gathered (`docs/hessian.md`, "The
+    /// passes", item 2). Absent, the default, every pair in the canonical
+    /// orbitals: no τ keeps a bar on every molecule, since the dropped
+    /// pairs' sum grows with its length and the pair norms do not bound
+    /// it (`docs/hessian.md`, "The bars").
+    pub cross_pair_threshold: Option<f64>,
+    /// Whether the `df_hessian` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `df_hessian` step writes its files at its end; absent,
+    /// the step's default, false ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Table for DfHessianTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Refuse a `cross_pair_threshold` that is not a positive finite
+    /// number, `InvalidConfig` at the table's line naming the key.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        let Some(tau) = self.cross_pair_threshold else {
+            return Ok(());
+        };
+        if tau > 0.0 && tau.is_finite() {
+            return Ok(());
+        }
+        let at = config.tables.at(DfHessianStep::TABLE).unwrap_or_default();
+        Err(Error::config(format!(
+            "{at}: [df_hessian] cross_pair_threshold = {tau}, which is not a positive finite \
+             number"
+        )))
     }
 }
 

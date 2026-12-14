@@ -787,7 +787,7 @@ const RETIRED: [(&str, &str, &str); 1] = [(
 /// A key that moved to the table of the step that reads it, by table, with
 /// its new spelling (`docs/step.md`, "A key lives with its step"): its
 /// refusal names where it went, not an unknown field.
-const MOVED: [(&str, &str, &str); 7] = [
+const MOVED: [(&str, &str, &str); 8] = [
     ("hessian", "tolerance", "[scf.response] tolerance"),
     ("hessian", "max_iterations", "[scf.response] max_iterations"),
     (
@@ -809,6 +809,11 @@ const MOVED: [(&str, &str, &str); 7] = [
         "hessian",
         "one_electron_bytes",
         "[hessian_shell] one_electron_bytes",
+    ),
+    (
+        "hessian",
+        "cross_pair_threshold",
+        "[df_hessian] cross_pair_threshold",
     ),
     ("mp2", "response_tolerance", "[mp2_response] tolerance"),
 ];

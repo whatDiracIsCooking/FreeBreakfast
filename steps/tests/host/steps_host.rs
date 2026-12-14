@@ -2137,21 +2137,21 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
 }
 
-/// The Hessian's values refused at their line: a `[hessian]
+/// The Hessian's values refused at their line: a `[df_hessian]
 /// cross_pair_threshold` not positive and a `[scf.response]
-/// moment_derivatives` past the octupole `InvalidConfig`; and a
-/// `cross_pair_threshold` beside `[mp2]`, whose
-/// cross terms are over every pair, `Unsupported`.
+/// moment_derivatives` past the octupole `InvalidConfig`; and
+/// `[df_hessian]` beside `[mp2]`, whose Hessian plans no `df_hessian`,
+/// `InvalidConfig` as a table the plan does not hold.
 #[test]
 fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
     for (what, calculation, key, kind, names) in [
         (
             "a negative threshold",
             "[scf]\n[hessian]\n",
-            "[hessian]\ncross_pair_threshold = -1.0",
+            "[df_hessian]\ncross_pair_threshold = -1.0",
             ErrorKind::InvalidConfig,
             &[
-                "[hessian] cross_pair_threshold = -1",
+                "[df_hessian] cross_pair_threshold = -1",
                 "not a positive finite",
             ][..],
         ),
@@ -2165,9 +2165,9 @@ fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
         (
             "a threshold under the MP2 Hessian",
             "[mp2]\n[hessian]\n",
-            "[hessian]\ncross_pair_threshold = 1e-6",
-            ErrorKind::Unsupported,
-            &["[hessian] cross_pair_threshold beside [mp2]"][..],
+            "[df_hessian]\ncross_pair_threshold = 1e-6",
+            ErrorKind::InvalidConfig,
+            &["[df_hessian] is set, but the plan does not hold step 'df_hessian'"][..],
         ),
     ] {
         let config = water_config(

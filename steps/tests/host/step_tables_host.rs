@@ -22,14 +22,14 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
-    Config, CoreHamiltonianStep, Densities, DfGradientStep, DfHessianStep, EriStep, GradientStep,
-    GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep, HessianShellTable,
-    HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
-    Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
-    Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep, OneElectronGradient,
-    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ResponseHessianStep, Scf, ScfStep,
-    plan,
+    Config, CoreHamiltonianStep, Densities, DfGradientStep, DfHessianStep, DfHessianTable, EriStep,
+    GradientStep, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
+    HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
+    MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep,
+    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep,
+    Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep,
+    OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep,
+    ResponseHessianStep, Scf, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
@@ -366,6 +366,10 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
         let table = c.options::<HessianShellStep>();
         [table, &HessianShellTable::default()].map(|t| format!("{t:?}"))
     };
+    let df_hessian: Options = |c| {
+        let table = c.options::<DfHessianStep>();
+        [table, &DfHessianTable::default()].map(|t| format!("{t:?}"))
+    };
     let mp2_response: Options = |c| {
         let table = c.options::<Mp2ResponseStep>();
         [table, &Mp2ResponseTable::default()].map(|t| format!("{t:?}"))
@@ -424,6 +428,15 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
             "one_electron_bytes",
             "0",
             shell,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "cross_pair_threshold",
+            "df_hessian",
+            "cross_pair_threshold",
+            "1e-6",
+            df_hessian,
         ),
         (
             &mp2,

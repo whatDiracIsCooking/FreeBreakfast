@@ -309,8 +309,6 @@ the last row is.
   is `[nevpt2_nac]` (#3334), and refuses it under every other method.
 - **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
   name**, `multipoles`.
-- **`[hessian] cross_pair_threshold`** stays in the sum's table though
-  `df_hessian` reads it ("A key lives with its step").
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`
@@ -346,7 +344,7 @@ three steps before the refactor's second milestone, which moved them:
 | `moment_derivatives` | The response and the sum | `[scf.response]`; the sum reads the response's `Output` |
 | `first_order_fock` | Set by the cubic run for the response | No key: the cubic's kept-parts request ("Demands and requests") |
 | `one_electron_bytes` | `hessian_shell`, whose store it caps | `[hessian_shell]` |
-| `cross_pair_threshold` | `df_hessian` | Stays in `[hessian]`, the one listed exception: its move to `[df_hessian]`, with the step redrawn, is not built |
+| `cross_pair_threshold` | `df_hessian` | `[df_hessian]` (built, #3928) |
 | `terms`, `load`, `write` | The sum step | Stay in `[hessian]` |
 
 - **The response's table is `[scf.response]`**, the `TABLE` of the step

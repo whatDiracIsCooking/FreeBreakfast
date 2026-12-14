@@ -25,6 +25,7 @@ load = false
 write = false
 
 [df_hessian]           # load: read the explicit pass's terms from the input's files; write: them, off by default
+cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
 load = false
 write = false
 
@@ -47,6 +48,5 @@ write = false
 
 [hessian]              # requests the Hessian of the run's method: the chain to the SCF, the gradient, then the Hessian; a closed shell only
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
-cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true
