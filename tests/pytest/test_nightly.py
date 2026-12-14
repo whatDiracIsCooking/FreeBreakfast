@@ -251,13 +251,22 @@ def test_nightly_waits_on_a_held_card(tmp_path: Path) -> None:
         GPU_FOREIGN_VRAM_PCT="101",
     )
     (tmp_path / "locks").mkdir()
+    # The holder's command writes `done` as its last act. flock(1) drops the
+    # lock only after that command has exited (its descriptor closes when
+    # flock(1) and any child sharing it have exited), so the file exists
+    # before the lock is free, on every order of flock(1)'s release and its
+    # own exit. Whether flock(1) has exited yet is no evidence either way
+    # (#3974).
+    done = tmp_path / "done"
     holder = subprocess.Popen(
         [
             "flock",
             str(tmp_path / "locks" / "cuda.1.lock"),
             sys.executable,
             "-c",
-            "import time; time.sleep(1.5)",
+            "import pathlib, sys, time; time.sleep(1.5);"
+            " pathlib.Path(sys.argv[1]).write_text('done')",
+            str(done),
         ]
     )
     # Until flock(1) holds it, the test would race the holder.
@@ -274,7 +283,7 @@ def test_nightly_waits_on_a_held_card(tmp_path: Path) -> None:
     card = gates.Card("cuda", cfg)
     card.vram = lambda: "?"
     with card:
-        assert holder.poll() is not None, "entered while the holder held the card"
+        assert done.exists(), "entered while the holder held the card"
     holder.wait()
     assert time.monotonic() - start > 0.5
 
