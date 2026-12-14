@@ -27,7 +27,7 @@ use crate::steps::gradient::Terms;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput, DfRecord, files_of, report};
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// `mp2_df_gradient.json`'s name.
 const DF_RECORD: &str = "mp2_df_gradient.json";
@@ -36,15 +36,15 @@ const FILES: [&str; 2] = ["mp2_three_center_gradient.npy", "mp2_metric_weight.np
 /// The fitted store's file, `n_aux × n_occ × n_mo`.
 const STORE_FILE: &str = "mp2_fitted_store.npy";
 
-/// The barred cross side's two host ends, D̄ and D′, `n_ao²` each, pinned
-/// on gpu0 past `t`'s tenants at `n` AOs: the pinned bytes with them, and
-/// their spans. One layout for `mem_budget`'s declaration, where the
-/// cross sides are kept, and the body's carving.
-fn staging(t: &fb_mp2::DfGradient, n: usize) -> (usize, [Span<f64>; 2]) {
+/// The barred cross side's density D′'s host end, `n_ao²`, pinned on gpu0
+/// past `t`'s tenants at `n` AOs: the pinned bytes with it, and its span.
+/// One layout for `mem_budget`'s declaration, where the cross sides are
+/// kept, and the body's carving.
+fn staging(t: &fb_mp2::DfGradient, n: usize) -> (usize, Span<f64>) {
     let mut pinned = Layout::new();
     let _: Span<u8> = pinned.span(t.bytes(GPU0).1);
-    let spans = [pinned.span(n * n), pinned.span(n * n)];
-    (pinned.bytes(), spans)
+    let span = pinned.span(n * n);
+    (pinned.bytes(), span)
 }
 
 /// `DfGradient<Mp2>`, all-GPU under the manager's lock, reading the
@@ -100,10 +100,10 @@ impl Step<MainBus> for DfGradient<Mp2> {
 
     /// On the heap S⁰ (then the store) and T, charged whole, the terms,
     /// W_PQ and the two Coulomb vectors, and with the cross sides d′; on
-    /// gpu0 with them `C D̄` and D′. On every GPU the fit's and pass
-    /// two's scratch, and on gpu0 beside them D̄, `C D̄` and D_rel
-    /// ([`fb_mp2::DfGradient::new`]), then with the cross sides D̄'s and
-    /// D′'s host ends (`staging`). The manager's lock and every GPU's; the
+    /// gpu0 with them `C D̄`, which the body forms there, and D′. On every
+    /// GPU the fit's and pass two's scratch, and on gpu0 beside them D̄,
+    /// `C D̄` where it is not kept, and D_rel ([`fb_mp2::DfGradient::new`]),
+    /// then with the cross sides D′'s host end (`staging`). The manager's lock and every GPU's; the
     /// transforms', the fit's and pass two's batches are tenants of the
     /// ERI buffer, which the `eri` step makes at the least this step
     /// demands of it.
@@ -170,7 +170,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
                 )));
             }
         };
-        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n));
+        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n), hessian);
         for gpu in 0..budget.gpus() {
             let (device, mut pinned) = t.bytes(gpu);
             if gpu == GPU0 && hessian {
@@ -206,9 +206,9 @@ impl Step<MainBus> for DfGradient<Mp2> {
     }
 
     /// [`fb_mp2::DfGradient::run`] over the response's densities and the density
-    /// phase's Γ; with the cross sides, the barred side's d′ on the host,
-    /// D̄ and D′ formed on the host and uploaded to gpu0 into D′'s buffer
-    /// in turn, and `C D̄` by a gemm between them; then the widths' line.
+    /// phase's Γ, which with the cross sides forms `C D̄` in its kept
+    /// buffer; then the barred side's d′ on the host and D′ formed on the
+    /// host and uploaded to gpu0; then the widths' line.
     ///
     /// # Errors
     /// `Unsupported` for an `n_ao` past a gemm's dimension; the manager's,
@@ -228,8 +228,12 @@ impl Step<MainBus> for DfGradient<Mp2> {
         let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
         let manager = view.read(EriStep);
         let exchange = out.exchange.as_mut().map(|(g, w)| [&mut g[..], &mut w[..]]);
-        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n));
-        let [h_bar, h_prime] = staging(&t, n).1;
+        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n), out.barred.is_some());
+        let h_prime = staging(&t, n).1;
+        let (kept, barred) = match out.barred.as_mut() {
+            Some(([right, density], fit)) => (Some(right), Some((density, fit))),
+            None => (None, None),
+        };
         let [transform, partner, w] = t.run(
             held,
             scratch,
@@ -250,45 +254,21 @@ impl Step<MainBus> for DfGradient<Mp2> {
             ],
             [&mut out.three_center[..], &mut out.w[..]],
             exchange,
+            kept,
         )?;
         out.width = w;
-        if let Some(([right, density], fit)) = out.barred.as_mut() {
+        if let Some((density, fit)) = barred {
             let stage = scope!("cross sides");
-            let (mut h_bar, mut h_prime) =
-                (scratch.pinned(GPU0, h_bar), scratch.pinned(GPU0, h_prime));
-            h_bar.copy_from_slice(response.p_mo());
-            for i in 0..o {
-                h_bar[i + n * i] += 1.0;
-            }
+            let mut h_prime = scratch.pinned(GPU0, h_prime);
             for ((x, d), p) in h_prime.iter_mut().zip(scf.d()).zip(response.p_ao()) {
                 *x = d + 2.0 * p;
             }
             for ((f, d), e) in fit.iter_mut().zip(&*out.d).zip(&*out.d_rel) {
                 *f = d + 2.0 * e;
             }
-            let gpu = held.gpu(GPU0);
-            let dn = i32::try_from(n)
-                .map_err(|_| Error::unsupported(format!("{n} is past a gemm's dimension")))?;
-            // Nothing rewrites the host ends: the `Pending`s are dropped,
-            // the bytes carved to the step's end, and the stream orders
-            // D̄'s upload, the gemm and D′'s upload over D̄.
-            drop(gpu.stream().upload(density, h_bar)?);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                dn,
-                dn,
-                dn,
-                1.0,
-                scf.c_device(),
-                dn,
-                &*density,
-                dn,
-                0.0,
-                right,
-                dn,
-            )?;
-            drop(gpu.stream().upload(density, h_prime)?);
+            // Nothing rewrites the host end: the `Pending` is dropped and
+            // the bytes carved to the step's end.
+            drop(held.gpu(GPU0).stream().upload(density, h_prime)?);
             stage.end([held.gpu(GPU0).stream()])?;
         }
         log_widths::<Self>(

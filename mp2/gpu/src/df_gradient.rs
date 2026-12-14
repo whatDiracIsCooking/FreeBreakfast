@@ -10,9 +10,9 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
-use fb_core::le;
-use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, part, wwr_blas_operation};
+use fb_core::{eq, le};
+use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, Span};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
@@ -27,9 +27,11 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 /// carves: at the start of each kind on every GPU the fit's and pass
 /// two's scratch ([`EriManager::three_center_scratch`] past
 /// [`EriManager::fit_scratch`]), then on gpu0 alone D̄ in the MO basis,
-/// `C D̄` and D_rel on the device and D̄'s and D_rel's host ends pinned.
+/// `C D̄`, unless the caller lends it, and D_rel on the device and D̄'s
+/// and D_rel's host ends pinned.
 pub struct DfGradient {
     n: usize,
+    lent: bool,
     device: usize,
     pinned: usize,
     manager: (usize, usize),
@@ -61,9 +63,10 @@ fn av_add(
 
 impl DfGradient {
     /// The tenants at the ERI's dimensions `dims`, `n_atom` atoms and `n`
-    /// AOs.
+    /// AOs; with `lent`, no `C D̄`, which [`Self::run`] then forms in the
+    /// buffer its caller lends.
     #[must_use]
-    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize)) -> DfGradient {
+    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize), lent: bool) -> DfGradient {
         let n2 = n * n;
         let manager = EriManager::three_center_scratch(
             dims,
@@ -74,10 +77,13 @@ impl DfGradient {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(manager.0);
         let _: Span<u8> = pinned.span(manager.1);
-        let (d_bar, left, d_rel) = (device.span(n2), device.span(n2), device.span(n2));
+        let d_bar = device.span(n2);
+        let left = device.span(if lent { 0 } else { n2 });
+        let d_rel = device.span(n2);
         let (h_d_bar, h_d_rel) = (pinned.span(n2), pinned.span(n2));
         DfGradient {
             n,
+            lent,
             device: device.bytes(),
             pinned: pinned.bytes(),
             manager,
@@ -131,7 +137,9 @@ impl DfGradient {
     /// The three-center term, its tenants carved from `scratch`, and the
     /// aux batches of the two transforms and of pass two, in rows. On gpu0
     /// D̄, the unit matrix on the occupied block plus the relaxed density
-    /// P in the MO basis, D_rel = D + P_AO, and `C D̄`; S⁰'s first term
+    /// P in the MO basis, D_rel = D + P_AO, and `C D̄`, in `kept` where the
+    /// caller lends it (`n × n`, the layout [`Self::new`] cut `lent`) and
+    /// left there on return; S⁰'s first term
     /// `T D̄` and T, two calls of [`EriManager::transform`], each against
     /// C_occ on the right and on the host when it returns; −2 Γ into S⁰'s
     /// active-virtual block on the host; the fit ([`EriManager::fit`]), S⁰
@@ -165,9 +173,10 @@ impl DfGradient {
     /// is carved twice in one run.
     #[debug_requires(le!(frozen, o), "no more frozen orbitals than occupied ones")]
     #[debug_requires(le!(o, self.n), "no more occupied orbitals than AOs")]
+    #[debug_requires(eq!(kept.is_some(), self.lent), "C D̄ is lent where the layout was cut for it")]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores and the terms"
+        reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores, the terms and C D̄"
     )]
     pub fn run<C: DeviceSlice<f64>, D: DeviceSlice<f64>>(
         self,
@@ -181,6 +190,7 @@ impl DfGradient {
         stores: [&mut [f64]; 4],
         [three_center, w]: [&mut [f64]; 2],
         exchange: Option<[&mut [f64]; 2]>,
+        kept: Option<&mut DeviceBuf<f64>>,
     ) -> Result<[usize; 3]> {
         let (n, q) = (self.n, dims.n_aux);
         let (n2, a, v) = (n * n, o - frozen, n - o);
@@ -200,7 +210,14 @@ impl DfGradient {
             *x = d + p;
         }
         let mut d_bar = scratch.device(GPU0, self.d_bar);
-        let mut left = scratch.device(GPU0, self.left);
+        let mut own;
+        let mut left = match kept {
+            Some(kept) => part_mut(kept, 0, n2),
+            None => {
+                own = scratch.device(GPU0, self.left);
+                part_mut(&mut own, 0, n2)
+            }
+        };
         let mut d_rel = scratch.device(GPU0, self.d_rel);
         {
             let gpu = held.gpu(GPU0);

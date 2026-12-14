@@ -27,7 +27,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              3.11 MiB     1.37 MiB     4.31 MiB
 scratch (packed)           3.54 MiB     1.87 MiB            -
-  plain sum                7.39 MiB     3.91 MiB            -
+  plain sum                7.39 MiB     3.90 MiB            -
   lower bound              3.54 MiB     1.87 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -37,7 +37,7 @@ cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 3.54 MiB, plain sum 7.39 MiB, lower bound 3.54 MiB (mp2_hessian_amplitudes)
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
-  df_gradient            363.25 KiB at offset 0 B
+  df_gradient            358.75 KiB at offset 0 B
   df_hessian             593.75 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   hessian                  3.00 KiB at offset 0 B
@@ -52,10 +52,10 @@ scratch device 0: packed 3.54 MiB, plain sum 7.39 MiB, lower bound 3.54 MiB (mp2
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 1.87 MiB, plain sum 3.91 MiB, lower bound 1.87 MiB (densities + mp2_hessian_amplitudes)
+scratch pinned 0: packed 1.87 MiB, plain sum 3.90 MiB, lower bound 1.87 MiB (densities + mp2_hessian_amplitudes)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 1.86 MiB
-  df_gradient            148.00 KiB at offset 0 B
+  df_gradient            143.50 KiB at offset 0 B
   df_hessian             357.50 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
