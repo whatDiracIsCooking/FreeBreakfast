@@ -120,9 +120,27 @@
 //! same functional `sc_adjoint` and the gradient's multipliers do. `vector`
 //! must be a unit vector, within 1e-10 on |c|².
 //!
-//! The partners and the five parts are not built (#4013): a call with a
-//! partner, or with `parts`, is refused. The directions go through in one
-//! pass, all held at once ([`sc_hessian_product_scratch`]).
+//! # Partners
+//!
+//! Along a pair of directions that both populate an empty perturber, the
+//! class walk takes the pair's mean η and scores it by ρ_τ
+//! ([`class_energies_hvp_partnered`], `docs/nevpt2_hessian.md`, "SC"). A
+//! caller hands one partner a direction, laid out as the directions are:
+//! its ċ is projected off c the same way, its [`builders_tangent`] is
+//! built once beside the directions', and the walk along direction k takes
+//! partner k. Where no perturber is empty a partner changes nothing, bit
+//! for bit: the walk reads its tables only past the population floor.
+//!
+//! # Batched from the budget
+//!
+//! The directions are taken in chunks, the widest the caller's scratch
+//! holds past [`sc_hessian_product_scratch`]'s head and work: a direction
+//! is one set of the head's per-direction share, a partnered one two. Each
+//! chunk runs the whole product over its directions, the base point's
+//! adjoint again, so a chunk's directions see the same arithmetic as in
+//! one pass, and the class energies, Φ and the reports are the first
+//! chunk's and every chunk's in order. The five parts are #4018's: a call
+//! with `parts` is refused.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
@@ -1179,13 +1197,16 @@ pub struct ScHessianProduct {
 }
 
 /// The `(device, pinned, host work)` doubles of scratch
-/// [`sc_hessian_product`] takes at `f`'s shape over `count` directions,
-/// the sigma `sigma` lays out and the walk's `batch`: the held head (the
-/// builders' value and every direction's tangent, Ē and one direction's
-/// Ė, the base adjoint, the projected u, 𝒲 and a dot) beside the more of
-/// [`Functional::adjoint_tangent_scratch`]'s at SC's walks and
-/// [`phi_tangent_scratch`]'s, which take the rest in turn; the host end
-/// the more of theirs; and the host work [`zc::adjoint`]'s.
+/// [`sc_hessian_product`] takes at `f`'s shape over `count` sets, the
+/// sigma `sigma` lays out and the walk's `batch`, a direction one set and
+/// a partnered direction two (its partner's tangent beside its own): the
+/// held head (the builders' value twice, Ē and one direction's Ė, the base
+/// adjoint, 𝒲 and a dot, and a set's tangent and projected u each) beside
+/// the more of [`Functional::adjoint_tangent_scratch`]'s at SC's walks and
+/// [`phi_tangent_scratch`]'s, which take the rest in turn; the host end the
+/// more of theirs; and the host work [`zc::adjoint`]'s. A smaller scratch
+/// is taken in chunks of directions (the module's "Batched from the
+/// budget"), at least one direction's.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -1214,25 +1235,40 @@ pub fn sc_hessian_product_scratch(
     batch: Batch,
 ) -> Result<(usize, usize, usize)> {
     let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let zc = zc::adjoint_scratch(f, 1, sigma);
+    let (work, pinned) = product_work(f, n_det, batch, zc)?;
+    Ok((
+        product_fixed(f, n_det) + count * product_set(f, n_det) + work,
+        pinned,
+        zc.2,
+    ))
+}
+
+/// The `(device, pinned)` doubles past the held head: the more of the
+/// adjoint's tangent's at SC's walks and Φ's tangent's, `zc` being
+/// [`zc::adjoint_scratch`]'s at one root.
+fn product_work(
+    f: &Functional,
+    n_det: usize,
+    batch: Batch,
+    zc: (usize, usize, usize),
+) -> Result<(usize, usize)> {
     let (ad, ap) = class_energies_adjoint_scratch(&f.counts, batch)?;
     let (hd, hp) = class_energies_hvp_scratch(&f.counts, batch)?;
     let (td, tp) = f.adjoint_tangent_scratch(n_det, (ad.max(hd), ap.max(hp)))?;
-    let (pd, ph, pw) = phi_tangent_scratch(f, sigma);
-    Ok((product_held(f, n_det, count) + td.max(pd), tp.max(ph), pw))
+    Ok((td.max(phi_held(f, n_det) + zc.0), tp.max(zc.1)))
 }
 
-/// [`sc_hessian_product`]'s held head over `n_det` determinants and
-/// `count` directions.
-fn product_held(f: &Functional, n_det: usize, count: usize) -> usize {
+/// The held head's part no set takes: the builders' value and the
+/// partners' (the same arrays), Ē, Ė, the base adjoint, 𝒲 and a dot.
+fn product_fixed(f: &Functional, n_det: usize) -> usize {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
-    (1 + count) * f.outputs_len()
-        + 2 * f.arrays_len()
-        + m * m
-        + q * m * m
-        + n_det
-        + count * n_det
-        + a * a
-        + 1
+    2 * f.outputs_len() + 2 * f.arrays_len() + m * m + q * m * m + n_det + a * a + 1
+}
+
+/// One set's share of the held head: its tangent and its projected u.
+fn product_set(f: &Functional, n_det: usize) -> usize {
+    f.outputs_len() + n_det
 }
 
 /// SC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c) at the
@@ -1244,22 +1280,29 @@ fn product_held(f: &Functional, n_det: usize, count: usize) -> usize {
 /// `sigma` the caller's over the same strings (its integrals are left
 /// [`zc::adjoint`]'s). The directions are stacked as [`adjoint_tangent`]
 /// takes them, ċ any vector: direction k's ḣ at `k n_mo²`, Ḃ at
-/// `k n_aux n_mo²` and ċ at `k n_det`. `partners` must be empty and
-/// `parts` false (#4013). Per direction the product goes into `product`,
-/// [`product_len`] doubles a direction laid out field by field over the
-/// directions: every ḣ̄ (`n_mo²` each), then every Λ̇, ẏ, Ẋ and Ȧ, ḣ̄ and
-/// Λ̇ in [`sc_adjoint`]'s layouts, ẏ F's (on the sphere), Ẋ and Ȧ
-/// [`source_tangent`]'s. It returns the class energies, Φ and each
-/// direction's [`EmptyReport`]. `scratch`, the host end and `work` hold
-/// [`sc_hessian_product_scratch`]'s at `count`.
+/// `k n_aux n_mo²` and ċ at `k n_det`. `partners` is empty, or one partner
+/// a direction laid out the same way, projected the same way, and handed
+/// to [`class_energies_hvp_partnered`] with its direction (the module's
+/// "Partners"); `parts` must be false (#4018). Per direction the product
+/// goes into `product`, [`product_len`] doubles a direction laid out field
+/// by field over the directions: every ḣ̄ (`n_mo²` each), then every Λ̇,
+/// ẏ, Ẋ and Ȧ, ḣ̄ and Λ̇ in [`sc_adjoint`]'s layouts, ẏ F's (on the
+/// sphere), Ẋ and Ȧ [`source_tangent`]'s. It returns the class energies,
+/// Φ and each direction's [`EmptyReport`], its `defects` its partner's.
+/// The host end and `work` hold [`sc_hessian_product_scratch`]'s; the
+/// directions are taken in chunks of the most `scratch` holds (the
+/// module's "Batched from the budget"), all of them in one at
+/// [`sc_hessian_product_scratch`]'s over every set.
 ///
 /// # Errors
-/// `InvalidConfig`, before the adjoint runs, for a `partners` that is not
-/// empty, `parts`, a scratch under [`sc_hessian_product_scratch`]'s held
-/// head, an extent past the BLAS's 32-bit dispatch, or a `vector` whose
-/// |c|² is more than 1e-10 from 1; then [`adjoint_tangent`]'s, the walks',
-/// [`zc::adjoint`]'s, [`phi_tangent`]'s and [`source_tangent`]'s; a gemv's,
-/// a read's, a copy's or a permute's failure.
+/// `InvalidConfig`, before the adjoint runs, for `parts`, a `partners`
+/// neither empty nor one a direction, a scratch under one direction's (two
+/// sets where partnered), an extent past the BLAS's 32-bit dispatch, or a
+/// `vector` whose |c|² is more than 1e-10 from 1; then
+/// [`adjoint_tangent`]'s, the walks' (a partner pair refused `Numerical`),
+/// [`builders_tangent`]'s, [`zc::adjoint`]'s, [`phi_tangent`]'s and
+/// [`source_tangent`]'s; a gemv's, a read's, a copy's or a permute's
+/// failure.
 ///
 /// # Panics
 /// [`adjoint_tangent`]'s; if the host end is not home: an earlier read
@@ -1290,10 +1333,6 @@ fn product_held(f: &Functional, n_det: usize, count: usize) -> usize {
     clippy::too_many_arguments,
     reason = "the integrals, the strings and sigma, the root, z, the batch, the directions, the partners, the product and the three scratches"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the refusals, the projection, the adjoint's tangent, Φ's, X and A, and the sphere's terms, in order"
-)]
 #[track_caller]
 pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -1309,24 +1348,153 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ScHessianProduct> {
-    const WHO: &str = "nevpt2::sc_hessian_product";
-    if !partners.0.is_empty() || !partners.1.is_empty() || !partners.2.is_empty() || parts {
+    if parts {
         return Err(Error::config(format!(
-            "{WHO}: the partners and the parts are not built (#4013): {} partner doubles, \
-             parts {parts}",
-            partners.0.len()
+            "{WHO}: the parts are not built (#4018)"
         )));
     }
+    let (m, q) = (f.n_mo(), f.counts.aux);
+    let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
+    let count = directions.0.len() / m2;
+    let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
+    let lens =
+        |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
+    if partnered && lens(&partners) != lens(&directions) {
+        return Err(Error::config(format!(
+            "{WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and {} of \
+             ċ for {count} directions",
+            partners.0.len(),
+            partners.1.len(),
+            partners.2.len()
+        )));
+    }
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        1,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = product_work(f, n_det, batch, zc)?;
+    let (fixed, per) = (
+        product_fixed(f, n_det),
+        (1 + usize::from(partnered)) * product_set(f, n_det),
+    );
+    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
+    if (count > 0 && width == 0) || scratch.len() < fixed + need {
+        return Err(Error::config(format!(
+            "{WHO}: the scratch is {} doubles, under the {} one direction takes",
+            scratch.len(),
+            fixed + need + per
+        )));
+    }
+
+    let (mut ht, mut rest) = split_at_mut(product, count * m2);
+    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
+    let (mut yt, mut rest) = split_at_mut(&mut rest, count * n_det);
+    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
+    let sizes = (m2, bq, n_det);
+    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    let mut reports = Vec::with_capacity(count);
+    let mut first = None;
+    let mut k = 0;
+    loop {
+        let w = width.min(count - k);
+        let got = chunk(
+            gpu,
+            f,
+            (h_mo, b_mo),
+            (&mut *sigma, strings),
+            (vector, z, batch),
+            (
+                stacked(&directions, (k, w), sizes),
+                stacked(&partners, (k, w), sizes),
+            ),
+            (
+                &mut part_mut(&mut ht, k * m2, w * m2),
+                &mut part_mut(&mut lt, k * bq, w * bq),
+                &mut part_mut(&mut yt, k * n_det, w * n_det),
+                &mut part_mut(&mut xt, k * m2, w * m2),
+                &mut part_mut(&mut at, k * m2, w * m2),
+            ),
+            (&mut *host, &mut *work),
+            scratch,
+        )?;
+        reports.extend(got.reports);
+        first.get_or_insert((got.energies, got.phi));
+        k += w;
+        if k >= count {
+            break;
+        }
+    }
+    let (energies, phi) = first.ok_or_else(|| Error::config(format!("{WHO}: no chunk ran")))?;
+    Ok(ScHessianProduct {
+        energies,
+        phi,
+        reports,
+    })
+}
+
+/// Directions `k .. k + w` of the stacked `d` (ḣ, Ḃ, ċ), each at its
+/// `sizes`; an empty `d` stays empty.
+fn stacked<'a>(
+    d: &'a (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    (k, w): (usize, usize),
+    (m2, bq, n_det): (usize, usize, usize),
+) -> (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>) {
+    let take = |p: &'a Part<'a, f64>, l: usize| match p.is_empty() {
+        true => part(p, 0, 0),
+        false => part(p, k * l, w * l),
+    };
+    (take(&d.0, m2), take(&d.1, bq), take(&d.2, n_det))
+}
+
+/// [`sc_hessian_product`]'s name in its errors.
+const WHO: &str = "nevpt2::sc_hessian_product";
+
+/// One chunk of [`sc_hessian_product`]'s directions, each with its partner
+/// where `partners` is not empty, into the chunk's fields of the product.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sc_hessian_product's, the product's five fields apart"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the projection, the partners' tangent, the adjoint's tangent, Φ's, X and A, and the sphere's terms, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the directions and partners, the product's five fields"
+)]
+#[track_caller]
+fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (vector, z, batch): (Part<'_, f64>, Part<'_, f64>, Batch),
+    (directions, partners): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ),
+    (ht, lt, yt, xt, at): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+    ),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ScHessianProduct> {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
     let count = directions.0.len() / m2;
-    let held = product_held(f, n_det, count);
-    if scratch.len() < held {
-        return Err(Error::config(format!(
-            "{WHO}: the scratch is {} doubles, under the {held} its head holds",
-            scratch.len()
-        )));
-    }
+    let partnered = !partners.0.is_empty();
+    let n_p = usize::from(partnered) * count;
     let ni = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "{WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -1335,13 +1503,16 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     let (outputs, arrays) = (f.outputs_len(), f.arrays_len());
     let (mut value, mut rest) = split_at_mut(scratch, outputs);
+    let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
     let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
+    let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n_p * outputs);
     let (mut bars, mut rest) = split_at_mut(&mut rest, arrays);
     let (mut bar_dot, mut rest) = split_at_mut(&mut rest, arrays);
     let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
     let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
     let (mut y, mut rest) = split_at_mut(&mut rest, n_det);
     let (mut u, mut rest) = split_at_mut(&mut rest, count * n_det);
+    let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * n_det);
     let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
     let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
     let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>| -> Result<f64> {
@@ -1349,7 +1520,7 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         Ok(read(gpu, host, &dot)?[0])
     };
 
-    // The unit root, and each u = ċ − (c·ċ) c.
+    // The unit root, and each u = ċ − (c·ċ) c, the partners' alike.
     let norm2 = inner(&vector, &vector)?;
     if (norm2 - 1.0).abs() > UNIT {
         return Err(Error::config(format!(
@@ -1357,24 +1528,47 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )));
     }
     let (h_dot, b_dot, c_dot) = directions;
-    #[allow(clippy::disallowed_methods, reason = "a double a direction")]
-    let mut along = Vec::with_capacity(count);
     let one = Block::whole(&[n_det]);
-    for k in 0..count {
-        let cd = part(&c_dot, k * n_det, n_det);
-        let ck = inner(&vector, &cd)?;
-        let mut uk = part_mut(&mut u, k * n_det, n_det);
-        gpu.stream().copy_device(&mut uk, &cd)?;
-        permute(gpu, -ck, (&vector, &one), 1.0, (&mut uk, &one))?;
-        along.push(ck);
-    }
+    let mut project =
+        |from: &Part<'_, f64>, to: &mut PartMut<'_, f64>, n: usize| -> Result<Vec<f64>> {
+            #[allow(clippy::disallowed_methods, reason = "a double a direction")]
+            let mut along = Vec::with_capacity(n);
+            for k in 0..n {
+                let cd = part(from, k * n_det, n_det);
+                let ck = inner(&vector, &cd)?;
+                let mut uk = part_mut(to, k * n_det, n_det);
+                gpu.stream().copy_device(&mut uk, &cd)?;
+                permute(gpu, -ck, (&vector, &one), 1.0, (&mut uk, &one))?;
+                along.push(ck);
+            }
+            Ok(along)
+        };
+    let along = project(&c_dot, &mut u, count)?;
+    project(&partners.2, &mut p_u, n_p)?;
+
+    // The partners' builders' tangent, handed to the walk with their
+    // directions, one a direction in order.
+    let partner_outputs = match partnered {
+        true => {
+            builders_tangent(
+                gpu,
+                f,
+                (h_mo, b_mo),
+                strings,
+                &vector,
+                (partners.0, partners.1, part(&p_u, 0, n_p * n_det)),
+                (&mut p_value, &mut p_tangents),
+                host,
+                &mut work_d,
+            )?
+            .1
+        }
+        false => Vec::new(),
+    };
+    let mut next = 0;
 
     // E_corr's adjoint and its tangent along (ḣ, Ḃ, u).
     let len_y = count * n_det;
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, len_y);
-    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
     let counts = f.counts;
     let (energies, reports) = adjoint_tangent(
         gpu,
@@ -1403,13 +1597,26 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
              lambda,
              host: &mut Option<H>,
              scratch| {
+                let partner = partner_outputs
+                    .get(next)
+                    .map(|p| (p.built.blocks(), p.built.inputs()));
+                next += 1;
+                let direction = (dot.blocks(), dot.inputs());
+                let one;
+                let list: &[_] = match &partner {
+                    Some((blocks, inputs)) => {
+                        one = [(blocks, inputs)];
+                        &one
+                    }
+                    None => &[],
+                };
                 class_energies_hvp_partnered(
                     gpu,
                     &counts,
                     &x.blocks(),
                     &x.inputs(),
-                    (&dot.blocks(), &dot.inputs()),
-                    &[],
+                    (&direction.0, &direction.1),
+                    list,
                     batch,
                     bars,
                     lambda,
@@ -1421,7 +1628,7 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         ),
         (&mut value, &mut tangents, &mut bars, &mut bar_dot),
         (&mut h_bar, &mut lambda, &mut y),
-        (&mut ht, &mut lt, &mut yt),
+        (&mut *ht, &mut *lt, &mut *yt),
         host,
         &mut work_d,
     )?;
@@ -1447,7 +1654,7 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         vector,
         z,
         (b_dot, part(&u, 0, len_y)),
-        (&mut lt, &mut yt),
+        (&mut *lt, &mut *yt),
         (&mut *host, &mut *work),
         &mut work_d,
     )?;
@@ -1457,8 +1664,8 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (h_mo, b_mo),
         (part(&h_bar, 0, m2), part(&lambda, 0, bq)),
         (h_dot, b_dot),
-        (part(&ht, 0, count * m2), part(&lt, 0, count * bq)),
-        (&mut xt, &mut at),
+        (part(&*ht, 0, count * m2), part(&*lt, 0, count * bq)),
+        (&mut *xt, &mut *at),
     )?;
 
     // The sphere's terms: ẏ ← P ẏ − u (c·y) − c (u·y) − (c·ċ) P y.
@@ -1471,8 +1678,8 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     for (k, &ck) in along.iter().enumerate() {
         let uk = part(&u, k * n_det, n_det);
         let uy = inner(&uk, &yv)?;
-        let c_ydot = inner(&vector, &part(&yt, k * n_det, n_det))?;
-        let mut yk = part_mut(&mut yt, k * n_det, n_det);
+        let c_ydot = inner(&vector, &part(&*yt, k * n_det, n_det))?;
+        let mut yk = part_mut(yt, k * n_det, n_det);
         let c_scale = -c_ydot - uy + ck * cy;
         permute(gpu, c_scale, (&vector, &one), 1.0, (&mut yk, &one))?;
         permute(gpu, -cy, (&uk, &one), 1.0, (&mut yk, &one))?;

@@ -235,7 +235,7 @@ pub fn adjoint_scratch(f: &Functional, roots: usize, sigma: &SigmaSpans) -> (usi
 }
 
 /// [`adjoint_scratch`]'s, over the sigma's dimension, scratch and staging.
-fn lens(
+pub(super) fn lens(
     f: &Functional,
     roots: usize,
     (n_det, work, staging): (usize, usize, usize),
