@@ -546,9 +546,16 @@ fn across(devices: &[i32]) {
 
 /// Two logical GPUs of one card, plain and at forced batches on a ring of
 /// one, and one GPU at forced batches, each against the plain one-GPU run.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_gpus_of_one_card_and_forced_batches_give_one_gpus_hessian() {
+    if fast_tests() {
+        return;
+    }
     across(&[0, 0]);
 }
 
@@ -884,9 +891,16 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
 /// residuals' sum and the right-hand sides' rounding: at most
 /// `(Σ_A r_A + √N ε Σ_A (λ_max ‖U^A‖ + r_A)) / λ_min`, N = `n_aux n_ao²`
 /// the terms a derivative J/K element sums.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `gradient_device.rs`' `the_default_screen_keeps_the_gradient`, over the
+/// same two runs, is its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
+    if fast_tests() {
+        return;
+    }
     let none = at_defaults(Some(0.0), true, true);
     let screened = at_defaults(None, true, true);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");

@@ -320,9 +320,16 @@ fn least() -> (u64, u64) {
 /// mem_per_gpu` and the least `[eri] mem_per_gpu` beside it, and at the
 /// plain limits on two logical GPUs of one card, each against the plain
 /// run within [`BAR`].
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `waters_gradient_with_its_core_frozen_matches_the_reference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let plain = ran(chain("h2o_ccpvdz", 1));
     let want = plain

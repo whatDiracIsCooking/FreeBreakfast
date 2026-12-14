@@ -175,9 +175,16 @@ fn water(limit: Option<u64>, devices: &[i32]) -> (Vec<f64>, Run) {
 /// Two logical GPUs of one card, and one GPU at the least `[ccsd]
 /// mem_per_gpu`, the Λ phase's blocks of one orbital with `B̃_vv`
 /// streamed, against the plain one-GPU run at [`BAR`].
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `water_with_all_electrons_matches_pyscfs_lambda` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_and_the_narrowest_blocks_give_the_plain_runs_lambda() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let (plain, run) = water(None, &[0]);
     assert!(run.plan.output(CcsdLambdaStep).widths().1, "B_vv resident");

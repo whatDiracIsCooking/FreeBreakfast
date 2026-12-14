@@ -642,9 +642,19 @@ nothing; CI does.
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below) |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
+
+**The push gate's 300 s covers a single crate's selection** (#2830): the
+crates one changed crate selects, itself and its reverse dependents that
+link, on both cards. The slowest such selection sets the bar, `fb-steps`
+alone today and then `fb-scf` with `fb-steps`, and a selection past it is
+cut by moving cases behind `fast_tests` ("Slow cases"), never by
+loosening a bar. **A push that changes `core/gpu/` is exempt**: `fb-core-gpu`
+is a dependency of every crate that links, so its push re-tests all of
+them, about 700 s on the gfx1200 (2026-12-14). Those pushes are rare and
+touch everything, so they keep the whole tier 4 rather than a budget.
 
 **A pytest case's dependency group decides its home** (#2812). `dev` is
 every job's; a case that needs numpy alone imports it through
@@ -2065,6 +2075,48 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
   skew H₂CO SA3 with its C and O 1s frozen, SC beside PC (#3911);
   `frozen_core_states_are_the_differences_pc`, PC's alone, is its fast
+  representative.
+- `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_gradient`
+  (`tests/device/ccsd_gradient_device.rs`), `[ccsd]` with `[gradient]` on
+  water with its core frozen at the least `[ccsd]` and `[eri]
+  mem_per_gpu` and on two logical GPUs of one card against the plain run
+  (#2830); `waters_gradient_with_its_core_frozen_matches_the_reference` is
+  its family's representative. The check matches a case by its function
+  name, so `tests/device/mp2_gradient_device.rs`' case of the same name, a
+  gate case that does not read the switch, is passed over with it.
+- `fb-steps`' `two_logical_gpus_and_the_narrowest_blocks_give_the_plain_runs_lambda`
+  (`tests/device/ccsd_lambda_device.rs`), water's λ on two logical GPUs of
+  one card and at the least `[ccsd] mem_per_gpu` against the plain run
+  (#2830); `water_with_all_electrons_matches_pyscfs_lambda` is its
+  family's representative.
+- `fb-steps`' `h8_ring_sc_coupling_is_the_brute_force_and_the_differences`
+  (`tests/device/qd_nevpt2_nac_device.rs`), the QD-NEVPT2 coupling's chain
+  run over the H₈ ring's every pair at SC against both oracles (#2830);
+  its numbers are `fb-mcscf`'s, and `examples.rs`' `qd_nevpt2_nac_example`,
+  the coupling's chain through the binary, is its representative.
+- `fb-steps`' `casscf_sa_hessian_example` (`tests/device/examples.rs`),
+  `casscf_sa_hessian.toml` through the binary, a root of water's (0.7,
+  0.3) average (#2830); `casscf_hessian_device.rs`'
+  `a_partly_equal_averages_total_matches_the_fixture`, a state-averaged
+  root's Hessian through the same steps, is its representative.
+- `fb-steps`' `two_gpus_of_one_card_and_forced_batches_give_one_gpus_hessian`
+  (`tests/device/hessian_device.rs`), `[scf]` with `[hessian]` on two
+  logical GPUs of one card and at forced batches against one GPU's plain
+  run (#2830); `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
+  representative.
+- `fb-steps`' `the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms`
+  (`tests/device/hessian_device.rs`), the stretched water dimer's Hessian
+  at the default `[eri] schwarz_threshold` against the unscreened one, and
+  U's sum over the atoms (#2830); `gradient_device.rs`'
+  `the_default_screen_keeps_the_gradient`, which runs the same two
+  Hessians (`common::dimer::at_defaults`), is its representative.
+- `fb-steps`' `waters_loaded_one_electron_cubic_gives_the_same_cubic`
+  (`tests/device/cubic_files_device.rs`), `one_electron_cubic`'s round trip
+  (#2830); `waters_cubic_round_trips_through_its_files` is its family's
+  representative.
+- `fb-steps`' `waters_loaded_cubic_response_gives_the_same_cubic`
+  (`tests/device/cubic_files_device.rs`), `cubic_response`'s round trip
+  (#2830); `waters_cubic_round_trips_through_its_files` is its family's
   representative.
 
 libtest has no skipped state, so a returned case counts as passed; the

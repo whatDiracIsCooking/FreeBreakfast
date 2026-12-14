@@ -1372,9 +1372,17 @@ fn casscf_hessian_example() {
 /// products, the CP columns' record, three frequencies, the dipole
 /// derivative and an intensity a frequency; the values are
 /// `casscf_hessian_device.rs`'s.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `casscf_hessian_device.rs`'
+/// `a_partly_equal_averages_total_matches_the_fixture` is its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
     let dir = ran("example_casscf_sa_hessian", "casscf_sa_hessian.toml");
     let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
     assert_eq!(h.shape, [9, 9], "water's coordinates square");
