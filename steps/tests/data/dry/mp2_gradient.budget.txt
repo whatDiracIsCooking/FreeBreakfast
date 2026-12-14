@@ -5,11 +5,11 @@ core_hamiltonian           4.50 KiB            -            -
 densities                  9.00 KiB            -     9.00 KiB
 df_gradient                       -            -   324.51 KiB
 eri                        2.22 MiB   602.25 KiB          0 B
+gradient                          -            -         72 B
 guess                      4.50 KiB            -            -
 metric                   105.12 KiB            -            -
 mp2                               -            -        256 B
 mp2_density                       -            -    75.02 KiB
-mp2_gradient                      -            -         72 B
 mp2_lagrangian                    -            -    87.44 KiB
 mp2_pairs                         -            -    68.88 KiB
 mp2_response                      -            -    14.24 KiB

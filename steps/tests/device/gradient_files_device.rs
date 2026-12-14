@@ -31,7 +31,7 @@ use fb_core_gpu::flow::Bus;
 use std::marker::PhantomData;
 
 use fb_steps::{
-    Config, Densities, DfGradient, GradientStep, OneElectronGradient, Run, Scf, ScfStep, run,
+    Config, Densities, DfGradient, Gradient, OneElectronGradient, Run, Scf, ScfStep, run,
 };
 
 use common::max_abs_difference;
@@ -69,7 +69,12 @@ fn rows_file_holds(run: &Run, file: &str, g: &[f64]) {
 /// The gradient after the loaded step against the one that ran, at
 /// [`GRADIENT_BAR`].
 fn same_gradient(name: &str, ran: &Run, loaded: &Run) {
-    let g = |run: &Run| run.plan.output(GradientStep).total().to_vec();
+    let g = |run: &Run| {
+        run.plan
+            .output(Gradient::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let off = max_abs_difference(&g(loaded), &g(ran));
     println!("{name}: max |g_loaded - g| = {off:.2e} (bar {GRADIENT_BAR:e})");
     assert!(!off.is_nan() && off <= GRADIENT_BAR, "{name}: {off:e}");
@@ -240,15 +245,15 @@ fn waters_loaded_df_gradient_gives_the_same_gradient() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_gradient_round_trips_through_its_files() {
-    let (ran, loaded) = common::round_trip::<GradientStep>(
+    let (ran, loaded) = common::round_trip::<Gradient<Scf>>(
         &format!("{WATER}[gradient]\n"),
         Backing::Real,
         "gradient_files_device_gradient",
         &["gradient.json", "gradient.npy"],
     );
     let (a, b) = (
-        ran.plan.output(GradientStep),
-        loaded.plan.output(GradientStep),
+        ran.plan.output(Gradient::<Scf>(PhantomData)),
+        loaded.plan.output(Gradient::<Scf>(PhantomData)),
     );
     rows_file_holds(&ran, "gradient.npy", a.total());
     assert!(bitwise(b.total(), a.total()), "the loaded gradient");

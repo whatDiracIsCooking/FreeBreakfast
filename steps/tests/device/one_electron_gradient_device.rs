@@ -56,7 +56,7 @@ use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_steps::{
-    CoreHamiltonianStep, Densities, DfGradient, EriStep, GradientStep, GuessStep, HessianShellStep,
+    CoreHamiltonianStep, Densities, DfGradient, EriStep, Gradient, GuessStep, HessianShellStep,
     MainBus, MetricStep, OneElectronGradient, OrthogonalizerStep, OverlapStep, Scf, ScfStep,
 };
 use serde_json::Value;
@@ -176,7 +176,7 @@ fn waters_gradient_from_the_store_is_the_contracted_forms() {
         .add(Densities::<Scf>(PhantomData))
         .add(OneElectronGradient::<Scf>(PhantomData))
         .add(DfGradient::<Scf>(PhantomData))
-        .add(GradientStep);
+        .add(Gradient::<Scf>(PhantomData));
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).unwrap())
@@ -277,7 +277,7 @@ fn waters_gradient_from_the_store_is_the_contracted_forms() {
         .map(|t| t.iter().map(|v| v.abs()).sum::<f64>())
         .fold(0.0_f64, f64::max);
     total_bar += 6.0 * f64::EPSILON * magnitude;
-    let off = max_abs_difference(plan.output(GradientStep).total(), &want);
+    let off = max_abs_difference(plan.output(Gradient::<Scf>(PhantomData)).total(), &want);
     report += &format!("; total {off:.1e} (bar {total_bar:.1e}, the metric's {metric_bar:.1e})");
     println!("{report}");
     assert!(off <= total_bar, "{report}");

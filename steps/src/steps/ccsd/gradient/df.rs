@@ -28,8 +28,8 @@ use crate::files::{self, File, read_back};
 use crate::steps::ccsd::cut::{Cut, cut_of};
 use crate::steps::densities::{Ccsd, Method};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::Terms;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput, DfRecord, files_of, report};
-use crate::steps::gradient::terms;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::mp2::gradient::{fit_least, refuse_beside_terms};
 use crate::steps::scf::ScfStep;
@@ -73,7 +73,7 @@ impl Step<MainBus> for DfGradient<Ccsd> {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, MoStoreStep, CcsdResponseStep);
-    type Request = ();
+    type Request = Terms;
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -156,7 +156,10 @@ impl Step<MainBus> for DfGradient<Ccsd> {
         Ok(DfGradientOutput {
             three_center: budget.heap(atoms),
             w: budget.heap(q * q),
-            exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
+            exchange: budget
+                .request::<Terms>()
+                .0
+                .then(|| (budget.heap(atoms), budget.heap(q * q))),
             store: budget.heap(len),
             partner: budget.heap(len),
             len,

@@ -246,7 +246,8 @@ fn the_gradients_chain_takes_the_energy_from_mp2_density() {
                 config.set_table("mp2", "").unwrap();
             }
             config.set_table("gradient", "").unwrap();
-            *config.options_mut::<fb_steps::GradientStep>() = fb_steps::GradientTable::default();
+            *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() =
+                fb_steps::GradientTable::default();
         }
         config.sync_stages = true;
         let dir = common::fresh_output(name);

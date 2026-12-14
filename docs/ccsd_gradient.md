@@ -27,7 +27,7 @@ contraction with B.
 | The Z-vector | `M z = ℓ` as `mp2_response` solves its own: the CPHF's operator as one function (#2592, `fb_scf::cphf`) and `fb_recipes::pcg`, one column from zero, to `[ccsd_response] tolerance` 1e-10 | One right-hand side against the RHF orbital Hessian, the DF-MP2 gradient's solve with its ℓ replaced |
 | The derivative integrals | Through the store: `EriManager::gradient_stores` at `n_mo × n_mo` with both factors C, the store `S⁰ = −½ Γ3_rel`, its partner the fitted MO B, the scale `s = −1`, no Coulomb pair; swept once over the total Γ ("The store"). `df_gradient` and `one_electron_gradient` do not run in this chain | The gradient is linear in Γ3. The separable part is already in Γ3 and the store is `n_mo × n_mo` whatever is put in it, so a Coulomb pair would save nothing; the prototype's `derivatives.rs` is this call by hand |
 | The partner | The MO store's three blocks ([`memory.md`](memory.md), "The MO store") unpacked on the host into the store's layout, `n_aux n_mo²`; no transform call | The fitted B in the orbitals is already the run's: `mo_store` is in the chain for the amplitudes |
-| The config | `[ccsd]` with `[gradient]`, reading `[ccsd]` ([`ccsd.md`](ccsd.md), "Config"), `[ccsd_lambda]` (its `tolerance`, 1e-9), `[ccsd_response]` (its `tolerance`, 1e-10) and `[gradient]`'s `terms`; the gradient's files are the `ccsd_gradient` step's table's, `[ccsd_gradient]` | No aux set of the method's own ([`mp2.md`](mp2.md), "The energy"); a step's files are its own table's ([`step_files.md`](step_files.md), "Config"), as under `[mp2]` with `[gradient]` |
+| The config | `[ccsd]` with `[gradient]`, reading `[ccsd]` ([`ccsd.md`](ccsd.md), "Config"), `[ccsd_lambda]` (its `tolerance`, 1e-9), `[ccsd_response]` (its `tolerance`, 1e-10) and `[gradient]`, whose `load` and `write` are CCSD's `gradient`'s (`Gradient<Ccsd>`), the folded `[ccsd_gradient]` refused by name | No aux set of the method's own ([`mp2.md`](mp2.md), "The energy"); a step's files are its own table's ([`step_files.md`](step_files.md), "Config"), as under `[mp2]` with `[gradient]` |
 | The reference | The dense script's Richardson difference of its own energy and PySCF's `solve_lambda` and `make_rdm1` on the same fitted integrals | PySCF has no DF-CCSD gradient: its `grad.ccsd` contracts the four-center integrals' derivatives, 3.2e-5 hartree/bohr off on water (the prototype's README). The same approximation is the reference ([`testing.md`](testing.md), "Correctness") |
 
 ## The equations
@@ -334,7 +334,7 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
 | `df_gradient` | `DfGradient<Ccsd>` ([`derivatives.md`](derivatives.md), "Two slots"): the partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ | #3180, #3931 |
 | `densities` | `Densities<Ccsd>`, a gpu0 step with no lock: `ccsd_response`'s `D_rel,AO` and `W_AO`, on the host and uploaded to gpu0 | D_rel,AO, W_AO | #3930 |
 | `one_electron_gradient` | `OneElectronGradient<Ccsd>`, the property's one host step: the one-electron terms at `densities`' D and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms | #3930 |
-| `ccsd_gradient` | A host step: `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient` | The gradient, its terms | #3180, #3930 |
+| `gradient`, `Gradient<Ccsd>` | A host step, the blanket sum (`docs/derivatives.md`, "The property steps"): `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient`; its hook Λ's last update and the Z-vector's residual | The gradient, its terms | #3180, #3930, #3934 |
 
 The DF-RHF gradient's `gradient` does not run in this chain. The
 references, generated and committed, are #3172's; the timings #3181's.
@@ -361,10 +361,8 @@ its example set it.
 
 Setup refuses what `[ccsd]` and `[scf]` with `[gradient]` refuse, a
 tolerance that is not positive and a `[ccsd_lambda] max_iterations` of 0
-(`InvalidConfig` naming the key), and a
-`load` or `write` in `[gradient]` (`InvalidConfig` at that table's line,
-naming `[ccsd_gradient]`). Each of the five steps has its `[<step>]`
-table of `load` and `write`; `ccsd_gradient` writes `gradient.npy` and
+(`InvalidConfig` naming the key). Each of the five steps has its `[<step>]`
+table of `load` and `write`, the sum's `[gradient]`; CCSD's `gradient` writes `gradient.npy` and
 `gradient.json` as the RHF gradient does, with the response's residual
 as `response_residual`, and the other four steps' files are off by
 default.
@@ -381,7 +379,7 @@ In doubles. `w` is an occupied block's width and `v_b` a virtual block's.
 | `df_gradient` | S⁰, then the fitted store, and the partner, `n_aux n_mo²` each beside Γ3 and Γ3_rel, all four charged and refused past the host cap; W_PQ `n_aux²` | `gradient_stores`' batches in the ERI buffer at k = `n_mo` |
 | `densities` | D_rel,AO and W_AO, `n_ao²` each, copied, and their pinned staging | On gpu0 D_rel,AO and W_AO, `n_ao²` each |
 | `one_electron_gradient` | The four terms, `3 n_atom` each | Nothing |
-| `ccsd_gradient` | The terms, `3 n_atom` each | Nothing |
+| `gradient` | The terms, `3 n_atom` each | Nothing |
 
 ## The bars
 
@@ -396,7 +394,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks | 1e-9 | Λ's convergence, 1e-9 | #3171, #3175 |
 | The sum over atoms, per axis | 1e-8 | translational invariance by the arithmetic alone, the energy's noise over h | #3171, #3180 |
 | The six terms of `[gradient] terms` against the total | 1e-13 | the adds' rounding | #3180 |
-| The SCF's gradient by the same path: D_HF, its Γ3 and W through `ccsd_response`, CCSD's `df_gradient` and `ccsd_gradient` against the run's own DF-RHF `gradient` step | 1e-8 hartree/bohr | the two passes' rounding and the DF-RHF gradient's own pairs against the store at `n_mo × n_mo`; it holds every factor and sign of the derivative part | #3180 |
+| The SCF's gradient by the same path: D_HF, its Γ3 and W through `ccsd_response`, CCSD's `df_gradient` and `gradient` against the run's own DF-RHF `gradient` | 1e-8 hartree/bohr | the two passes' rounding and the DF-RHF gradient's own pairs against the store at `n_mo × n_mo`; it holds every factor and sign of the derivative part | #3180 |
 | The true residual of z | 1e-9 | ten times the tolerance | #3179 |
 | z, D_rel and W against the dense equations at the run directory's water (`ccsd_response.json`), in the AO basis | 1e-8 in the largest element | the unrelaxed density's bar: ℓ is linear in F^g, and M is the SCF's orbital Hessian; the solve's 1e-10 under it | #3179 |
 | The SCF's densities through the response: z, and W against the SCF's energy-weighted density | 0 exactly; 1e-10 | ℓ = 0 stops the solve before its first sweep; W the assembly's rounding | #3179 |

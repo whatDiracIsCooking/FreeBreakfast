@@ -21,8 +21,10 @@ commutator_tolerance = 1e-10
 [mp2]                  # the run's method
 frozen_core = true     # default true: the chemical core by element
 
-[gradient]             # requests MP2's gradient: the chain to the SCF, the MP2 energy, then its gradient; a closed shell only; its terms alone, the files being [mp2_gradient]'s
+[gradient]             # requests MP2's gradient: the chain to the SCF, the MP2 energy, then its gradient; a closed shell only
 terms = false          # default false: gradient.json holds each of the six terms too
+load = false           # load: read gradient.npy and gradient.json from the input; write: them, on by default
+write = true
 
 [mp2_density]          # load: read Γ_ia and the unrelaxed density from the input's files; write: them, off by default
 load = false
@@ -40,7 +42,3 @@ write = false
 [df_gradient]          # MP2's; load: read the three-center term, W_PQ and the fitted store; write: them, off by default
 load = false
 write = false
-
-[mp2_gradient]         # load: read gradient.npy and gradient.json from the input; write: them, on by default
-load = false
-write = true

@@ -13,7 +13,7 @@ has a row in [`rules/mp2.md`](rules/mp2.md), "The DF-MP2 gradient".
 
 | Question | Decision | Why |
 |---|---|---|
-| The config | `[mp2]` with `[gradient]`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`), `[mp2_response]` (the Z-vector's `tolerance`) and `[gradient]`'s `terms`; the gradient's files are the `mp2_gradient` step's table's, `[mp2_gradient]` | No new method table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy"). A step's files are its own table's ([`step_files.md`](step_files.md), "Config"), so `[gradient]`'s `load` and `write`, the DF-RHF `gradient` step's, are refused beside the calculation rather than read for another step |
+| The config | `[mp2]` with `[gradient]`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`), `[mp2_response]` (the Z-vector's `tolerance`) and `[gradient]`, whose `load` and `write` are MP2's `gradient`'s (`Gradient<Mp2>`; [`derivatives.md`](derivatives.md), "One registry row an instantiation") | No new method table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy"). A step's files are its own table's ([`step_files.md`](step_files.md), "Config"); the folded `[mp2_gradient]` is refused by name |
 | The three-center term | One pass two over the total Γ, no HF fast path beside a general one. Pass two's store is `n_aux × n_occ × k` against a right factor of k columns, with a list of Coulomb pairs. The DF-RHF gradient is k = `n_occ` with one pair; this chain is k = `n_mo` with two | The gradient is linear in Γ, so `ssgeri3` is swept once. `df_gradient` as a step does not run in this chain |
 | The density phase's walk | By occupied block I over every active orbital, not `I ≥ J` (#2664) | P_ij's share of a row needs the row's tiles against every block J together ("The amplitudes and the densities"), and a tile formed once is held by the one task that formed it. The `I ≥ J` walk forms a tile for one of its two rows, so the other's P_ij share wants it formed again, every ordered tile as this walk forms them, or held across tasks, the whole t, `n_act² n_vir²` doubles, 32.5 GiB at gly10. Its Γ_J written by two tasks would reduce as the pair phase's energies do, a share a block pair added on the host in pair order, but no flop is saved for it to serve. The only tile a row holds twice is in its own diagonal block, `w / (2 n_act)` of V's gemms, under 1 % of the phase at gly10's widths of 4 to 6. Each Γ_I is one task's and written once, so the result does not depend on the GPU count by construction |
 | What the Lagrangian reads | AO B, in two passes of one call, with no `(ab\|Q)` store and not #2490's MO store | Reading the MO store where a run has built it is a later change |
@@ -323,7 +323,7 @@ scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─┬ df_
 | `df_gradient` | `DfGradient<Mp2>` ([`derivatives.md`](derivatives.md), "Two slots"), `fb_mp2::DfGradient::run`: the two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599, #3931 |
 | `densities` | `Densities<Mp2>`, a gpu0 step with no lock: D_rel = D + P_AO and `mp2_response`'s W, on the host and uploaded to gpu0 | D_rel, W | #3930 |
 | `one_electron_gradient` | `OneElectronGradient<Mp2>`, the property's one host step: the one-electron terms at `densities`' D_rel and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms | #3930 |
-| `mp2_gradient` | A host step: `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient` | The gradient, its terms | #2599, #3930 |
+| `gradient`, `Gradient<Mp2>` | A host step, the blanket sum (`docs/derivatives.md`, "The property steps"): `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient`; its hook the Z-vector's residual | The gradient, its terms | #2599, #3930, #3934 |
 
 The SCF's `DfGradient<Scf>` does not run in this chain: it is the k =
 `n_occ` case.
@@ -345,11 +345,10 @@ relaxed density, and its `multipoles.json` holds the SCF's record alone. It read
 
 Setup refuses what `[mp2]` and `[scf]` with `[gradient]` refuse, a
 `[mp2_response] tolerance` that is not positive, `InvalidConfig` naming
-the key, and a `load` or `write` in `[gradient]`, `InvalidConfig` at
-that table's line. `[mp2] response_tolerance`, where the key was, is
+the key. `[mp2] response_tolerance`, where the key was, is
 refused by name at its line, saying it is `[mp2_response] tolerance`
 now ([`step.md`](step.md), "A key lives with its step"). Each of the five steps has its `[<step>]` table of `load`
-and `write`; `mp2_gradient` writes `gradient.npy` and `gradient.json` as
+and `write`, the sum's `[gradient]`; MP2's `gradient` writes `gradient.npy` and `gradient.json` as
 the RHF gradient does ([`gradient.md`](gradient.md), "What a run
 writes"), with the response's residual beside the SCF's as
 `response_residual`, and the other four steps' files are off by default.
@@ -370,7 +369,7 @@ aux batch's rows.
 | `df_gradient` | S⁰, then the store, and T: `n_aux n_occ n_mo` each, charged and refused past the host cap with B_ia, Γ_ia and its transposed copy; W_PQ `n_aux²`; d and d_rel, `n_aux` each | The transforms' and pass two's batches in the ERI buffer, a batch of pass two `r (n_col + n_ao² + n_ao n_occ + n_occ n_mo)`, Y `r n_ao n_occ` since the right factor is contracted first; the fit's chunk; what `three_center_scratch` gives at the two Coulomb pairs past `fit_scratch`'s, which no k moves; on gpu0 beside them D̄, `C D̄` and D_rel, `n_ao²` each, and D̄'s and D_rel's pinned ends |
 | `densities` | D_rel and W, `n_ao²` each, and their pinned staging | On gpu0 D_rel and W, `n_ao²` each |
 | `one_electron_gradient` | The four terms, `3 n_atom` each | Nothing |
-| `mp2_gradient` | The terms, `3 n_atom` each | Nothing |
+| `gradient` | The terms, `3 n_atom` each | Nothing |
 
 The `eri` step makes the ERI buffer at the largest least of the plan's
 calls: the transform at the blocks `n_mo` by `n_occ`, the Lagrangian's
@@ -656,5 +655,5 @@ the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 | Λ, a three-index density against AO B | `fb-integrals`, `integrals/gpu/src/df_eri/`, beside `transform.rs` | #2594 |
 | Pass two over a store of k columns and Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2595 |
 | The fit over a caller's store and `W[A, B]` | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2596 |
-| The five steps, the config, the example | `fb-steps`, `steps/src/steps/mp2/gradient/`, one step to a file (`density.rs`'s `Mp2DensityStep`, `lagrangian.rs`'s `Mp2LagrangianStep`, `response.rs`'s `Mp2ResponseStep`, `df.rs`'s `DfGradient<Mp2>`, `sum.rs`'s `Mp2GradientStep`) and their shared helpers in `mod.rs`, `bus.rs` (`Calculation::Mp2Gradient`), `lib.rs` (`plan`), each step's `demands` of `eri`; `examples/mp2_gradient.toml`; the cases `steps/tests/device/mp2_gradient_device.rs` and `mp2_gradient_steps_host.rs` | #2597, #2598, #2599 |
+| The five steps, the config, the example | `fb-steps`, `steps/src/steps/mp2/gradient/`, one step to a file (`density.rs`'s `Mp2DensityStep`, `lagrangian.rs`'s `Mp2LagrangianStep`, `response.rs`'s `Mp2ResponseStep`, `df.rs`'s `DfGradient<Mp2>`; the sum is `gradient/sum.rs`'s `Gradient<Mp2>`) and their shared helpers in `mod.rs`, `bus.rs` (`Calculation::Mp2Gradient`), `lib.rs` (`plan`), each step's `demands` of `eri`; `examples/mp2_gradient.toml`; the cases `steps/tests/device/mp2_gradient_device.rs` and `mp2_gradient_steps_host.rs` | #2597, #2598, #2599 |
 | The timings | this page, "What a run measured" | #2600 |

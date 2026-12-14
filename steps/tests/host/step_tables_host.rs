@@ -15,6 +15,7 @@
 )]
 
 use crate::common;
+use fb_steps::Mp2;
 
 use std::path::PathBuf;
 
@@ -23,9 +24,9 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, Densities, DfGradient, DfHessianStep, DfHessianTable, EriStep,
-    GradientStep, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
+    Gradient, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
     HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
-    MoStoreStep, Mp2DensityStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
+    MoStoreStep, Mp2DensityStep, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
     Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles, OneElectronGradient, OneElectronHessianStep,
     OrthogonalizerStep, OverlapStep, ResponseHessianStep, Scf, ScfStep, plan,
@@ -44,7 +45,7 @@ const STEPS: [&str; 30] = [
     <Densities<Scf> as Step<MainBus>>::NAME,
     <OneElectronGradient<Scf> as Step<MainBus>>::NAME,
     <DfGradient<Scf> as Step<MainBus>>::NAME,
-    <GradientStep as Step<MainBus>>::NAME,
+    <Gradient<Scf> as Step<MainBus>>::NAME,
     <OneElectronHessianStep as Step<MainBus>>::NAME,
     <DfHessianStep as Step<MainBus>>::NAME,
     <HessianResponseStep as Step<MainBus>>::NAME,
@@ -55,7 +56,7 @@ const STEPS: [&str; 30] = [
     <Mp2DensityStep as Step<MainBus>>::NAME,
     <Mp2LagrangianStep as Step<MainBus>>::NAME,
     <Mp2ResponseStep as Step<MainBus>>::NAME,
-    <Mp2GradientStep as Step<MainBus>>::NAME,
+    <Gradient<Mp2> as Step<MainBus>>::NAME,
     <HessianShellStep as Step<MainBus>>::NAME,
     <MoStoreStep as Step<MainBus>>::NAME,
     <Multipoles<Scf> as Step<MainBus>>::NAME,
@@ -69,7 +70,7 @@ const STEPS: [&str; 30] = [
 /// its step is planned and planning nothing; `hessian_response`'s,
 /// `[scf.response]`, `hessian_shell`'s and `mp2_response`'s tune their
 /// steps too, the rest hold `load` and `write` alone.
-const STEP_TABLES: [&str; 21] = [
+const STEP_TABLES: [&str; 20] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -84,7 +85,6 @@ const STEP_TABLES: [&str; 21] = [
     "mp2_density",
     "mp2_lagrangian",
     "mp2_response",
-    "mp2_gradient",
     "hessian_shell",
     "mo_store",
     "mp2_df_hessian",
@@ -96,14 +96,13 @@ const STEP_TABLES: [&str; 21] = [
 /// The steps whose kind is not an intermediate's, which write by default
 /// wherever they are planned: the methods' energies, the properties'
 /// targets and the bound steps.
-const RESULTS: [&str; 8] = [
+const RESULTS: [&str; 7] = [
     "scf",
     "localization",
     "gradient",
     "hessian",
     "mp2",
     "multipoles",
-    "mp2_gradient",
     "mp2_hessian",
 ];
 
@@ -469,21 +468,30 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 /// A method's table of a property step folded into the property's one
 /// table is refused by name at its line, giving the new table
 /// (`docs/derivatives.md`, "One registry row an instantiation"):
-/// `[mp2_df_gradient]` and `[ccsd_df_gradient]` are `[df_gradient]`, which
-/// parses under each method.
+/// `[mp2_df_gradient]` and `[ccsd_df_gradient]` are `[df_gradient]`, and
+/// `[mp2_gradient]` and `[ccsd_gradient]` are `[gradient]`, whose `load`
+/// and `write` parse under each method.
 #[test]
 fn each_folded_table_is_refused_naming_the_propertys_table() {
     for method in ["[mp2]\n", "[ccsd]\n"] {
         let base = format!("{MOLECULE}{ERI}{method}[gradient]\n");
-        let config = parse(&format!("{base}[df_gradient]\nwrite = true\n"));
+        let config = parse(&format!(
+            "{base}write = false\n[df_gradient]\nwrite = true\n"
+        ));
         assert!(config.writes("df_gradient"), "{method}");
-        for old in ["mp2_df_gradient", "ccsd_df_gradient"] {
+        assert!(!config.writes("gradient"), "{method}");
+        for (old, now) in [
+            ("mp2_df_gradient", "df_gradient"),
+            ("ccsd_df_gradient", "df_gradient"),
+            ("mp2_gradient", "gradient"),
+            ("ccsd_gradient", "gradient"),
+        ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
             assert_eq!(error.kind, ErrorKind::InvalidConfig);
             assert_eq!(
                 error.message,
-                format!("config:{line}: [{old}] is now [df_gradient]")
+                format!("config:{line}: [{old}] is now [{now}]")
             );
         }
     }
@@ -584,15 +592,23 @@ fn each_refusal_names_its_table_at_its_line() {
         "{message}"
     );
 
-    let (kind, message) = refusal("[mp2]\n[cubic]\n");
-    assert_eq!(kind, ErrorKind::InvalidConfig);
-    assert!(
-        message.starts_with(&format!(
-            "{} [cubic] asks for the cubic of the run's method, mp2, which has none",
-            at(1)
-        )),
-        "{message}"
-    );
+    // A property the run's method does not implement, in the one shape of
+    // `docs/derivatives.md`, "The refusal": the methods that do read from
+    // the registry's rows.
+    for (tables, want) in [
+        (
+            "[mp2]\n[cubic]\n",
+            "[cubic]: mp2 has no third derivative (implemented by: scf)",
+        ),
+        (
+            "[mp2]\n[nac]\n",
+            "[nac]: mp2 has no nonadiabatic coupling (implemented by: casscf)",
+        ),
+    ] {
+        let (kind, message) = refusal(tables);
+        assert_eq!(kind, ErrorKind::InvalidConfig);
+        assert_eq!(message, format!("{} {want}", at(1)));
+    }
 
     for property in ["gradient", "hessian", "cubic", "multipoles"] {
         let (kind, message) = refusal(&format!("[{property}]\n"));
@@ -652,7 +668,7 @@ fn a_run_is_its_tables() {
                    hessian_response response_hessian one_electron_hessian df_hessian \
                    hessian";
     let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response densities \
-                        one_electron_gradient df_gradient mp2_gradient";
+                        one_electron_gradient df_gradient gradient";
     let recorded = [
         ("casci", format!("{scf} casci")),
         ("casscf", format!("{scf} casscf")),
@@ -704,7 +720,7 @@ fn a_run_is_its_tables() {
             "ccsd_gradient",
             format!(
                 "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response densities \
-                 one_electron_gradient df_gradient ccsd_gradient"
+                 one_electron_gradient df_gradient gradient"
             ),
         ),
         ("conventional_rhf", scf.to_owned()),

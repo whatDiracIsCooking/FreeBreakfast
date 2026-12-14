@@ -25,7 +25,9 @@ energy_tolerance = 1e-11
 amplitude_tolerance = 1e-9
 
 [gradient]             # requests CCSD's gradient: the chain to the SCF, the CCSD energy, then its gradient's steps; a closed shell only
-terms = false          # default false: the gradient alone; true: gradient.json also holds its six terms (load and write are [ccsd_gradient]'s)
+terms = false          # default false: the gradient alone; true: gradient.json also holds its six terms
+load = false           # load: read gradient.json and gradient.npy from the input instead of the sum
+write = true           # default true: gradient.json and gradient.npy
 
 [ccsd_lambda]          # Λ, the multipliers; within [ccsd] mem_per_gpu, its DIIS ring [ccsd] diis_space
 tolerance = 1e-9       # default 1e-9: the bound on the largest element of the last Jacobi update over [λ1, λ2]
@@ -45,7 +47,3 @@ write = false          # absent or false: nothing, the default; true: ccsd_respo
 [df_gradient]          # CCSD's: the derivative integrals over Γ3_rel, one pass of the ERI manager's store under its lock
 load = false           # load: read ccsd_df_gradient.json, the three-center term and W_PQ from the input instead of the pass
 write = false          # absent or false: nothing, the default; true: ccsd_df_gradient.json, the three-center term and W_PQ
-
-[ccsd_gradient]        # the one-electron terms, Σ W_PQ d(P|Q), dV_nn and the sum, on the host
-load = false           # load: read gradient.json and gradient.npy from the input instead of the sum
-write = true           # default true: gradient.json and gradient.npy

@@ -17,7 +17,8 @@ use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::HessianStep;
 
 /// The CASSCF gradient's two-electron pass and its one-electron densities
@@ -205,7 +206,7 @@ impl CasscfResponseOutput {
 /// The root whose multipliers `casscf_response` solves: `[gradient]
 /// root`, else `[hessian] root`, 0 by default.
 pub(in crate::steps::casscf) fn root(config: &Config) -> usize {
-    (config.options::<GradientStep>().root)
+    (config.options::<Gradient<Scf>>().root)
         .or(config.options::<HessianStep>().root)
         .unwrap_or(0)
 }

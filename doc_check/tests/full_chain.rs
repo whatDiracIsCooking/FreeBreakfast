@@ -21,7 +21,7 @@
 //! line's end, or `[casci]` or `[casscf]`; one of those tables set in
 //! code (`set_table("gradient", …)`) or built (`GradientTable::default()`,
 //! `…Table {`); or a downstream step added to a `Dag`
-//! (`.add(GradientStep)`, a property step's instantiation
+//! (`.add(HessianStep)`, a property step's instantiation
 //! `.add(OneElectronGradient::<`). It is a text scan, and sees only those
 //! spellings: a config built by a helper of another file, a table parsed
 //! from a string that names none, or a table in a raw string, is not seen;
@@ -39,7 +39,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 45] = [
+const MARKERS: [&str; 44] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -55,7 +55,7 @@ const MARKERS: [&str; 45] = [
     ".add(Densities::<",
     ".add(OneElectronGradient::<",
     ".add(DfGradient::<",
-    ".add(GradientStep)",
+    ".add(Gradient::<",
     ".add(OneElectronHessianStep)",
     ".add(DfHessianStep)",
     ".add(HessianResponseStep)",
@@ -65,7 +65,6 @@ const MARKERS: [&str; 45] = [
     ".add(Mp2DensityStep)",
     ".add(Mp2LagrangianStep)",
     ".add(Mp2ResponseStep)",
-    ".add(Mp2GradientStep)",
     ".add(MoStoreStep)",
     ".add(Multipoles::<",
     ".add(Mp2DfHessianStep)",
@@ -91,17 +90,17 @@ const MARKERS: [&str; 45] = [
 /// struct over the method `fb-steps` declares, added as
 /// `.add(Densities::<Scf>(PhantomData))` (`docs/derivatives.md`, "The
 /// property steps").
-const PROPERTY_STEPS: [&str; 4] = [
+const PROPERTY_STEPS: [&str; 5] = [
     "Densities",
     "OneElectronGradient",
     "DfGradient",
+    "Gradient",
     "Multipoles",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 23] = [
+const STEPS: [&str; 21] = [
     "LocalizationStep",
-    "GradientStep",
     "OneElectronHessianStep",
     "DfHessianStep",
     "HessianResponseStep",
@@ -111,7 +110,6 @@ const STEPS: [&str; 23] = [
     "Mp2DensityStep",
     "Mp2LagrangianStep",
     "Mp2ResponseStep",
-    "Mp2GradientStep",
     "MoStoreStep",
     "Mp2DfHessianStep",
     "Mp2HessianAmplitudesStep",

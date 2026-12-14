@@ -40,12 +40,13 @@
 )]
 
 use crate::common;
+use fb_steps::Scf;
 use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
-    Ccsd, CcsdDensityStep, CcsdGradientStep, CcsdStep, Config, DfGradient, EriStep, GradientStep,
-    MoStoreStep, Run, ScfStep, run,
+    Ccsd, CcsdDensityStep, CcsdStep, Config, DfGradient, EriStep, Gradient, MoStoreStep, Run,
+    ScfStep, run,
 };
 use serde_json::Value;
 
@@ -96,7 +97,7 @@ fn ran(config: Config) -> Run {
     let start = std::time::Instant::now();
     let run = run(config, Backing::Real).expect("the gradient runs");
     {
-        let out = run.plan.output(CcsdGradientStep);
+        let out = run.plan.output(Gradient::<Ccsd>(PhantomData));
         println!(
             "the chain in {:.1?}: pass two's batches of {} rows; SCF commutator {:.1e}, Λ's \
              last update {:.1e}, the Z-vector's residual {:.1e}",
@@ -105,8 +106,8 @@ fn ran(config: Config) -> Run {
                 .output(DfGradient::<Ccsd>(PhantomData))
                 .aux_batch_width(),
             out.residual(),
-            out.lambda_update(),
-            out.response_residual()
+            out.lambda_update().expect("CCSD's field"),
+            out.response_residual().expect("CCSD's field")
         );
     }
     run
@@ -118,7 +119,7 @@ fn check(name: &str, dir: &str, frozen: usize) {
     let _card = common::hold_the_card();
     let case = case(name);
     let run = ran(chain(dir, frozen));
-    let out = run.plan.output(CcsdGradientStep);
+    let out = run.plan.output(Gradient::<Ccsd>(PhantomData));
     let g = out.total();
     let reference = flat(&case["gradient"]);
     assert_eq!(g.len(), reference.len(), "{name}: n_atom × 3");
@@ -176,9 +177,9 @@ fn carbon_monoxides_gradient_matches_the_reference() {
 fn the_six_terms_sum_to_the_total() {
     let _card = common::hold_the_card();
     let mut config = chain("h2o_ccpvdz", 1);
-    config.options_mut::<GradientStep>().terms = true;
+    config.options_mut::<Gradient<Scf>>().terms = true;
     let run = ran(config);
-    let g = run.plan.output(CcsdGradientStep);
+    let g = run.plan.output(Gradient::<Ccsd>(PhantomData));
     let names: Vec<&str> = g.terms().map(|(name, _)| name).collect();
     assert_eq!(
         names,
@@ -227,7 +228,10 @@ fn the_scf_densities_give_the_scfs_gradient() {
     let scf_gradient = {
         let run = run(common::loaded("h2o_ccpvdz", "[gradient]\n"), Backing::Real)
             .expect("the DF-RHF gradient runs");
-        run.plan.output(GradientStep).total().to_vec()
+        run.plan
+            .output(Gradient::<Scf>(PhantomData))
+            .total()
+            .to_vec()
     };
     let dir = common::fresh_output("ccsd_gradient_scf");
     let mut config = chain("h2o_ccpvdz", 0);
@@ -277,7 +281,7 @@ fn the_scf_densities_give_the_scfs_gradient() {
     config.input = Some(dir.clone());
     config.output = Some(common::fresh_output("ccsd_gradient_scf_loaded"));
     let second = ran(config);
-    let out = second.plan.output(CcsdGradientStep);
+    let out = second.plan.output(Gradient::<Ccsd>(PhantomData));
     let g = out.total();
     let off = common::max_abs_difference(g, &scf_gradient);
     println!(
@@ -321,7 +325,11 @@ fn least() -> (u64, u64) {
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
     let _card = common::hold_the_card();
     let plain = ran(chain("h2o_ccpvdz", 1));
-    let want = plain.plan.output(CcsdGradientStep).total().to_vec();
+    let want = plain
+        .plan
+        .output(Gradient::<Ccsd>(PhantomData))
+        .total()
+        .to_vec();
     let (ccsd, eri) = least();
     println!("the least [ccsd] mem_per_gpu = {ccsd}, [eri] mem_per_gpu = {eri}");
     let mut narrow = chain("h2o_ccpvdz", 1);
@@ -331,13 +339,14 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
         let run = ran(config);
-        let out = run.plan.output(CcsdGradientStep);
+        let out = run.plan.output(Gradient::<Ccsd>(PhantomData));
         let g = out.total();
         let off = common::max_abs_difference(g, &want);
         println!("{what}: {off:.1e} off the plain run");
         assert!(g.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(
-            out.lambda_update() <= 1e-9 && out.response_residual() <= 1e-9,
+            out.lambda_update().is_some_and(|u| u <= 1e-9)
+                && out.response_residual().is_some_and(|r| r <= 1e-9),
             "{what}: every solve converged"
         );
         assert!(off <= BAR, "{what}: {off:e}");
@@ -383,14 +392,14 @@ fn the_two_electron_terms_round_trip_through_their_files() {
     assert_eq!(bits(a.w()), bits(b.w()), "W_PQ");
     assert_eq!(a.aux_batch_width(), b.aux_batch_width(), "the width");
     let off = common::max_abs_difference(
-        first.plan.output(CcsdGradientStep).total(),
-        loaded.plan.output(CcsdGradientStep).total(),
+        first.plan.output(Gradient::<Ccsd>(PhantomData)).total(),
+        loaded.plan.output(Gradient::<Ccsd>(PhantomData)).total(),
     );
     println!("the gradient over the loaded terms: {off:.1e} off the first run's");
     assert!(off <= BAR, "the downstream gradient, {off:e}");
 }
 
-/// `ccsd_gradient`'s files written, then loaded by a second plan: the
+/// CCSD's `gradient`'s files written, then loaded by a second plan: the
 /// gradient and the record's three residuals bit for bit; a step nothing
 /// reads, so no downstream product.
 // FULL CHAIN: the round trip runs the calculation it writes and loads.
@@ -398,19 +407,19 @@ fn the_two_electron_terms_round_trip_through_their_files() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_gradient_round_trips_through_its_files() {
     let _card = common::hold_the_card();
-    let (first, loaded) = common::round_trip::<CcsdGradientStep>(
-        &format!("{WATER}[ccsd_gradient]\n"),
+    let (first, loaded) = common::round_trip::<Gradient<Ccsd>>(
+        &format!("{}[gradient]\n", WATER.replace("[gradient]\n", "")),
         Backing::Real,
         "ccsd_gradient",
         &["gradient.json", "gradient.npy"],
     );
     let (a, b) = (
-        first.plan.output(CcsdGradientStep),
-        loaded.plan.output(CcsdGradientStep),
+        first.plan.output(Gradient::<Ccsd>(PhantomData)),
+        loaded.plan.output(Gradient::<Ccsd>(PhantomData)),
     );
     assert_eq!(bits(a.total()), bits(b.total()), "the gradient");
     for (what, x, y) in [
-        ("residual", a.residual(), b.residual()),
+        ("residual", Some(a.residual()), Some(b.residual())),
         ("lambda_update", a.lambda_update(), b.lambda_update()),
         (
             "response_residual",
@@ -418,6 +427,7 @@ fn the_gradient_round_trips_through_its_files() {
             b.response_residual(),
         ),
     ] {
-        assert_eq!(x.to_bits(), y.to_bits(), "{what}");
+        assert!(x.is_some(), "{what}");
+        assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits), "{what}");
     }
 }

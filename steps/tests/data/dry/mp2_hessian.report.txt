@@ -9,7 +9,7 @@ mp2: E = 0.000000000000 hartree; SCS E_corr = 0.000000000000, E = 0.000000000000
 mp2_lagrangian: Λ° and Λᵛ in aux batches of at most 0 and 0 rows; max |ℓ| = 0.000000e0
 mp2_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
 df_gradient: aux batches of at most 0 of 116 rows, fused
-mp2_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
 mp2_df_hessian: max |explicit part| = 0.000000e0 hartree/bohr²
 mp2_hessian_amplitudes: batches of 3 of 3 atoms, the phase resident in blocks of 4, 9 perturbations a pass; max |amplitudes' part| = 0.000000e0 hartree/bohr²
 mp2_hessian_response: derivative runs of 3 of 3 atoms; max |response part| = 0.000000e0 hartree/bohr²

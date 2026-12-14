@@ -9,7 +9,8 @@ use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::nac::CasscfNacStep;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nevpt2::Nevpt2Step;
 
 /// `[nevpt2_response]`: its `load` and `write` alone, the step's other
@@ -50,10 +51,10 @@ impl Table for Nevpt2ResponseTable {
         if super::nac::states(config).is_some() {
             return coupling(config, dims);
         }
-        if !(config.written::<GradientStep>() && config.written::<Nevpt2Step>()) {
+        if !(config.written::<Gradient<Scf>>() && config.written::<Nevpt2Step>()) {
             return Ok(());
         }
-        let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
+        let at = config.tables.at(Gradient::<Scf>::TABLE).unwrap_or_default();
         let refused = |why: String| {
             Err(Error::config(format!(
                 "{at}: [gradient] beside [nevpt2] {why}"
@@ -77,7 +78,7 @@ impl Table for Nevpt2ResponseTable {
                  the QD gradient's, with quasi_degenerate"
             ));
         }
-        if let Some(root) = config.options::<GradientStep>().root.filter(|&r| r != 0) {
+        if let Some(root) = config.options::<Gradient<Scf>>().root.filter(|&r| r != 0) {
             return refused(format!(
                 "with [gradient] root = {root}: without quasi_degenerate, root 0 alone"
             ));

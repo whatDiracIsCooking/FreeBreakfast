@@ -120,13 +120,15 @@
 )]
 
 use crate::common;
+use fb_steps::Scf;
+use std::marker::PhantomData;
 
 use fb_basis::molecule::atom::Element;
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, EriManager, EriStep, GradientStep, GradientTable, HessianResponseStep, HessianStep,
+    Config, EriManager, EriStep, Gradient, GradientTable, HessianResponseStep, HessianStep,
     HessianTable, MainBus, ScfStep, run,
 };
 use serde_json::{Value, json};
@@ -267,7 +269,7 @@ fn config(case: &Value, full: bool) -> Config {
     let mut config = common::reference_config(case, "hessian_");
     config.set_table("hessian", "").unwrap();
     *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     tight(&mut config);
     config
 }
@@ -294,7 +296,9 @@ fn hessian_on(
     eri.mem_per_gpu = mem;
     eri.ring = ring;
     config.options_mut::<fb_steps::HessianStep>().terms = terms;
-    config.options_mut::<fb_steps::GradientStep>().terms = terms;
+    config
+        .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
+        .terms = terms;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     for line in run.report() {
         println!("{line}");
@@ -308,7 +312,11 @@ fn hessian_on(
     let out = run.plan.output(HessianStep);
     let found = Found {
         total: out.total().to_vec(),
-        gradient: run.plan.output(GradientStep).total().to_vec(),
+        gradient: run
+            .plan
+            .output(Gradient::<Scf>(PhantomData))
+            .total()
+            .to_vec(),
         terms: out.terms().map(|(name, t)| (name, t.to_vec())).collect(),
         asymmetry: out.asymmetry(),
         sum_rule: out.sum_rule(),
@@ -555,11 +563,14 @@ fn gradient(case: &Value) -> Vec<f64> {
     // FULL CHAIN: a displaced geometry, which no run directory holds.
     let mut config = common::reference_config(case, "hessian_difference_");
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     tight(&mut config);
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     assert!(run.plan.output(ScfStep).converged());
-    run.plan.output(GradientStep).total().to_vec()
+    run.plan
+        .output(Gradient::<Scf>(PhantomData))
+        .total()
+        .to_vec()
 }
 
 /// `case` with its atoms moved by `by` along `v`, bohr, named `name`.

@@ -58,7 +58,8 @@ use fb_core_gpu::budget::HeapSlab;
 
 use crate::bus::Config;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::gradient::sum::GradientStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::HessianTable;
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
@@ -84,8 +85,8 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
             casscf.nroots
         )));
     }
-    let gradient = config.options::<GradientStep>().root.unwrap_or(0);
-    if config.written::<GradientStep>() && gradient != root {
+    let gradient = config.options::<Gradient<Scf>>().root.unwrap_or(0);
+    if config.written::<Gradient<Scf>>() && gradient != root {
         return Err(Error::config(format!(
             "{at}: [hessian] root = {root} beside [gradient] root = {gradient}: casscf_response \
              solves one root's z, so the two are one root"

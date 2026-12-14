@@ -62,17 +62,17 @@ use sum::HessianStep;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, GradientStep, HessianStep};
+/// use fb_steps::{Config, Gradient, HessianStep, Scf};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.options::<HessianStep>();
 /// assert!(!table.terms);
-/// assert!(!config.options::<GradientStep>().terms);
+/// assert!(!config.options::<Gradient<Scf>>().terms);
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
-/// assert!(config.options::<HessianStep>().terms && !config.options::<GradientStep>().terms);
+/// assert!(config.options::<HessianStep>().terms && !config.options::<Gradient<Scf>>().terms);
 /// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:8: unknown field `cphf`"), "{}", error.message);

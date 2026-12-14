@@ -1,155 +1,131 @@
-//! `gradient` (`docs/gradient.md`, "Steps"), a host step: the metric's
-//! `Σ W d(P|Q)/dR` at the pass's W, the sum of every term with
-//! `one_electron_gradient`'s, and the products. Where the plan holds
-//! `hessian_shell`, an optional read, the metric's term is its `M¹`
-//! contracted with W, and no integral is computed (`docs/hessian.md`,
-//! "The one-electron store").
+//! `gradient` (`docs/derivatives.md`, "The property steps";
+//! `docs/gradient.md`, "Steps"), a host step: [`Gradient<M>`], one
+//! blanket impl over every method with a [`GradientHook`], the SCF's, MP2's
+//! and CCSD's. It sums the metric's `Σ W d(P|Q)/dR` at the pass's W with
+//! `one_electron_gradient`'s terms and `df_gradient`'s three-center term,
+//! each its method's, and the record's fields are the method's hook's.
+//! Where the plan holds `hessian_shell`, an optional read, the metric's
+//! term is its `M¹` contracted with W, and no integral is computed
+//! (`docs/hessian.md`, "The one-electron store").
 //!
 //! **Its files** (the parent module's "Their files"), on by default:
 //! `gradient.npy`, the total, and `gradient.json` ([`record`](super::record)),
-//! whose `residual` a load reads and whose `sum_over_atoms`, `max_abs`,
-//! `rms` and `terms` are a report's, never read back.
+//! whose `residual` (the SCF's) and the hook's fields, MP2's
+//! `response_residual`, CCSD's `lambda_update` and `response_residual`, a
+//! load reads, and whose `sum_over_atoms`, `max_abs`, `rms` and `terms`
+//! are a report's, never read back.
 
 use std::marker::PhantomData;
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
-use crate::registry::Table;
-use crate::steps::casscf::CasscfStep;
-use crate::steps::ccsd::CcsdStep;
-use crate::steps::densities::Scf;
+use crate::steps::ccsd::gradient::{CcsdLambdaStep, CcsdResponseStep};
+use crate::steps::densities::{Ccsd, Densities, DensitiesOutput, Method, Mp2, Scf};
 use crate::steps::hessian_shell::HessianShellStep;
-use crate::steps::mp2::Mp2Step;
+use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
-use super::df::DfGradient;
-use super::{FILE, RECORD, TERMS, Terms, check_record, largest_and_rms, record};
+use super::df::{DfGradient, DfGradientOutput};
+use super::{FILE, GradientTable, RECORD, TERMS, Terms, check_record, largest_and_rms, record};
 
-/// The `gradient` step.
+/// The `gradient` step of method `M`: one blanket impl over every method
+/// with a [`GradientHook`].
 #[derive(Clone, Copy)]
-pub struct GradientStep;
+pub struct Gradient<M>(pub PhantomData<M>);
 
-/// `[gradient]`: the analytic nuclear gradient of the closed-shell
-/// DF-RHF, every key at its default when absent (`docs/gradient.md`,
-/// "Config"). Setup refuses an open shell, `Unsupported` at the line of
-/// `[molecule]`'s spin: the gradient is the closed shell's. An unknown key
-/// is refused as parsing refuses one, naming it and its line.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::{Config, GradientStep};
-///
-/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.options::<GradientStep>().terms);
-/// let text = format!("{base}[gradient]\nterms = true\n");
-/// let config = Config::parse(&text, Path::new(".")).unwrap();
-/// assert!(config.options::<GradientStep>().terms);
-/// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
-///     .unwrap_err();
-/// assert!(error.message.starts_with("config:8: unknown field `fused`"), "{}", error.message);
-/// ```
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct GradientTable {
-    /// The terms apart: the gradient pass split into its Coulomb and
-    /// exchange parts, and `gradient.json` holding each of the six terms
-    /// beside their sum. Default false: one fused pass, the sum alone.
-    pub terms: bool,
-    /// The CASSCF's root whose gradient `[gradient]` asks for under
-    /// `[casscf]`, 0-based, below `[casscf] nroots`; of a state average, the
-    /// root's at the averaged orbitals (`docs/casscf_gradient.md`,
-    /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
-    /// line, under any other method.
-    pub root: Option<usize>,
-    /// Whether the `gradient` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `gradient` step writes its files at its end, `gradient.json` and `gradient.npy`;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
+/// The method's part of [`Gradient<M>`]'s body (`docs/derivatives.md`,
+/// "What a method implements with its own body"): `gradient.json`'s fields
+/// past the SCF's `residual`, read from its view, whose `Reads` holds each
+/// method's steps as optional reads. None by default, the SCF's; MP2's is
+/// `mp2_response`'s residual, CCSD's `ccsd_lambda`'s last update and
+/// `ccsd_response`'s residual.
+pub trait GradientHook: Method {
+    /// The method's fields into `out` from `view`, the sum's.
+    fn fields<S>(_out: &mut GradientOutput, _view: &View<'_, MainBus, S>)
+    where
+        S: Step<
+                MainBus,
+                Reads = (
+                    ScfStep,
+                    OneElectronGradient<Self>,
+                    DfGradient<Self>,
+                    Option<HessianShellStep>,
+                    Option<Mp2ResponseStep>,
+                    Option<CcsdLambdaStep>,
+                    Option<CcsdResponseStep>,
+                ),
+            >,
+    {
+    }
 }
 
-impl Table for GradientTable {
-    fn load(&self) -> bool {
-        self.load
-    }
+impl GradientHook for Scf {}
 
-    fn write(&self) -> Option<bool> {
-        self.write
+impl GradientHook for Mp2 {
+    /// `mp2_response`'s true residual.
+    fn fields<S>(out: &mut GradientOutput, view: &View<'_, MainBus, S>)
+    where
+        S: Step<
+                MainBus,
+                Reads = (
+                    ScfStep,
+                    OneElectronGradient<Mp2>,
+                    DfGradient<Mp2>,
+                    Option<HessianShellStep>,
+                    Option<Mp2ResponseStep>,
+                    Option<CcsdLambdaStep>,
+                    Option<CcsdResponseStep>,
+                ),
+            >,
+    {
+        out.response_residual = view.read_optional(Mp2ResponseStep).map(|r| r.residual());
     }
+}
 
-    /// Where the config asks for the gradient: under `[mp2]`, `[casscf]`
-    /// or `[ccsd]`, whose gradients' files are `[mp2_gradient]`'s,
-    /// `[casscf_gradient]`'s and `[ccsd_gradient]`'s, a load or write refused, `[gradient]` giving
-    /// them `terms` alone. Under `[casscf]`, a `root` past the last root
-    /// refused, `InvalidConfig` naming the key. Otherwise a `root` refused,
-    /// `InvalidConfig` naming the key, and an open shell, `Unsupported` at
-    /// `[molecule]`'s spin line; the CASSCF's RDMs are spin-summed, so its
-    /// ROHF start is taken.
-    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.written::<GradientStep>() {
-            return Ok(());
-        }
-        let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
-        for (written, method) in [
-            (config.written::<Mp2Step>(), Mp2Step::NAME),
-            (config.written::<CasscfStep>(), CasscfStep::NAME),
-            (config.written::<CcsdStep>(), CcsdStep::NAME),
-        ] {
-            if written && (self.load || self.write.is_some()) {
-                return Err(Error::config(format!(
-                    "{at}: [gradient] load or write beside [{method}], whose gradient's files \
-                     are [{method}_gradient]'s"
-                )));
-            }
-        }
-        if config.written::<CasscfStep>() {
-            let casscf = config.options::<CasscfStep>();
-            let root = self.root.unwrap_or(0);
-            if root >= casscf.nroots {
-                let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
-                return Err(Error::config(format!(
-                    "{at}: [gradient] root = {root}: past the last of [casscf]'s {} roots, \
-                     0-based",
-                    casscf.nroots
-                )));
-            }
-            return Ok(());
-        }
-        if let Some(root) = self.root {
-            return Err(Error::config(format!(
-                "{at}: [gradient] root = {root}: a root is the CASSCF's, and the run's method \
-                 is not [casscf]; remove the key"
-            )));
-        }
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [gradient] is the closed-shell DF-RHF \
-                 gradient",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
-        Ok(())
+impl GradientHook for Ccsd {
+    /// Λ's last Jacobi update, its largest element, and `ccsd_response`'s
+    /// true residual.
+    fn fields<S>(out: &mut GradientOutput, view: &View<'_, MainBus, S>)
+    where
+        S: Step<
+                MainBus,
+                Reads = (
+                    ScfStep,
+                    OneElectronGradient<Ccsd>,
+                    DfGradient<Ccsd>,
+                    Option<HessianShellStep>,
+                    Option<Mp2ResponseStep>,
+                    Option<CcsdLambdaStep>,
+                    Option<CcsdResponseStep>,
+                ),
+            >,
+    {
+        out.lambda_update = view
+            .read_optional(CcsdLambdaStep)
+            .map(|l| l.convergence().0);
+        out.response_residual = view.read_optional(CcsdResponseStep).map(|r| r.residual());
     }
 }
 
 /// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr; its
-/// six terms under `[gradient] terms`; and the SCF's final commutator,
-/// which `gradient.json` records beside it.
+/// six terms under `[gradient] terms`; the SCF's final commutator, which
+/// `gradient.json` records beside it; and the method's hook's fields,
+/// each where the method has it.
 pub struct GradientOutput {
     total: HeapSlab<f64>,
     terms: Option<HeapSlab<f64>>,
     residual: f64,
+    lambda_update: Option<f64>,
+    response_residual: Option<f64>,
 }
 
 impl GradientOutput {
@@ -162,8 +138,10 @@ impl GradientOutput {
     /// Under `[gradient] terms`, each term by its name: `kinetic`
     /// (`Σ D dT`), `potential` (`Σ D dV`), `overlap` (`−Σ W dS`),
     /// `coulomb` and `exchange` (each its three-center and its metric
-    /// part, exchange's that of `−¼ tr(D K)`), `nuclear_repulsion`; none
-    /// without, and none for a loaded step, whose load refuses the key.
+    /// part: the SCF's exchange that of `−¼ tr(D K)`, MP2's the store's
+    /// with its Γ, CCSD's the store's whole, its `coulomb` zero),
+    /// `nuclear_repulsion`, at the method's D and W; none without, and none
+    /// for a loaded step, whose load refuses the key.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.total.len();
         self.terms
@@ -178,23 +156,46 @@ impl GradientOutput {
     pub fn residual(&self) -> f64 {
         self.residual
     }
+
+    /// CCSD's: Λ's last Jacobi update, its largest element.
+    #[must_use]
+    pub fn lambda_update(&self) -> Option<f64> {
+        self.lambda_update
+    }
+
+    /// MP2's and CCSD's: the Z-vector's true residual.
+    #[must_use]
+    pub fn response_residual(&self) -> Option<f64> {
+        self.response_residual
+    }
 }
 
-/// The field of `gradient.json` a load reads. Its `sum_over_atoms`,
-/// `max_abs`, `rms` and `terms` are a report's, never read back.
+/// The fields of `gradient.json` a load reads: the SCF's residual, and the
+/// hook's where the record has them. Its `sum_over_atoms`, `max_abs`,
+/// `rms` and `terms` are a report's, never read back.
 #[derive(Deserialize)]
 struct Record {
     residual: f64,
+    lambda_update: Option<f64>,
+    response_residual: Option<f64>,
 }
 
-impl Step<MainBus> for GradientStep {
+impl<M: Method> Step<MainBus> for Gradient<M>
+where
+    M: GradientHook,
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+    DfGradient<M>: Step<MainBus, Output = DfGradientOutput, Request = Terms>,
+{
     const NAME: &'static str = "gradient";
     type Output = GradientOutput;
     type Reads = (
         ScfStep,
-        OneElectronGradient<Scf>,
-        DfGradient<Scf>,
+        OneElectronGradient<M>,
+        DfGradient<M>,
         Option<HessianShellStep>,
+        Option<Mp2ResponseStep>,
+        Option<CcsdLambdaStep>,
+        Option<CcsdResponseStep>,
     );
     type Request = ();
 
@@ -205,7 +206,7 @@ impl Step<MainBus> for GradientStep {
     /// The pass's terms apart under `[gradient] terms`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         on.request(
-            DfGradient::<Scf>(PhantomData),
+            DfGradient::<M>(PhantomData),
             Terms(shared.options::<Self>().terms),
         );
     }
@@ -224,13 +225,16 @@ impl Step<MainBus> for GradientStep {
         Ok(GradientOutput {
             total: budget.heap(len),
             terms: options.terms.then(|| budget.heap(TERMS.len() * len)),
-            residual: 0.0,
+            residual: f64::NAN,
+            lambda_update: None,
+            response_residual: None,
         })
     }
 
     /// `fb_integrals_host::df_gradient`'s two-electron term at each W of
     /// the pass inside the host pool, from `hessian_shell`'s `M¹` where the
-    /// plan holds it, then its sum of the six terms.
+    /// plan holds it, then its sum of the six terms; then the hook's
+    /// fields.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -243,10 +247,11 @@ impl Step<MainBus> for GradientStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
-        let one = view.read(OneElectronGradient::<Scf>(PhantomData));
-        let pass = view.read(DfGradient::<Scf>(PhantomData));
+        let one = view.read(OneElectronGradient::<M>(PhantomData));
+        let pass = view.read(DfGradient::<M>(PhantomData));
         let store = view.read_optional(HessianShellStep);
         let first = store.as_ref().map(|store| store.metric_first());
+        let stage = scope!("metric terms");
         let (coulomb, exchange) = shared.host_pool().install(|| {
             (
                 two_electron_term(aux, first, pass.three_center(), pass.w()),
@@ -254,6 +259,7 @@ impl Step<MainBus> for GradientStep {
                     .map(|(g, w)| two_electron_term(aux, first, g, w)),
             )
         });
+        drop(stage);
         let terms = [
             Some(one.kinetic()),
             Some(one.potential()),
@@ -264,6 +270,7 @@ impl Step<MainBus> for GradientStep {
         ];
         sum(&terms, &mut out.total, out.terms.as_deref_mut());
         out.residual = view.read(ScfStep).residual();
+        M::fields(out, view);
         Ok(())
     }
 
@@ -289,18 +296,36 @@ impl Step<MainBus> for GradientStep {
 }
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Its files").
-impl Entry for GradientStep {
+impl<M: Method> Entry for Gradient<M>
+where
+    M: GradientHook,
+    Densities<M>: Step<MainBus, Output = DensitiesOutput>,
+    DfGradient<M>: Step<MainBus, Output = DfGradientOutput, Request = Terms>,
+{
     type Options = GradientTable;
     const KIND: StepKind = StepKind::Property;
+    const METHOD: Option<&'static str> = Some(M::ENERGY);
 
     fn files(_: &Config, dims: &Dims) -> Vec<File<GradientOutput>> {
         let total: HostArray<GradientOutput> = (|out| &out.total, |out| &mut out.total);
         Vec::from([
             File::<GradientOutput>::record(
                 RECORD,
-                |out, _| record(out.total(), &[("residual", out.residual)], out.terms()),
+                |out, _| {
+                    let fields = [
+                        ("residual", Some(out.residual)),
+                        ("lambda_update", out.lambda_update),
+                        ("response_residual", out.response_residual),
+                    ];
+                    let fields: Vec<_> = (fields.into_iter())
+                        .filter_map(|(name, value)| Some((name, value?)))
+                        .collect();
+                    record(out.total(), &fields, out.terms())
+                },
                 |out, _, record| {
-                    out.residual = read_back::<Self, Record>(RECORD, record)?.residual;
+                    let r: Record = read_back::<Self, _>(RECORD, record)?;
+                    (out.residual, out.lambda_update, out.response_residual) =
+                        (r.residual, r.lambda_update, r.response_residual);
                     Ok(())
                 },
             ),

@@ -151,17 +151,20 @@ Two facts of a method are all a step needs:
   property.** `[gradient]` requests the gradient of the run's method, and
   the method says which step that is. There is one step type a property,
   generic over the method, with one bus slot and one file set, which holds
-  because a run plans the properties of one method. That is not built.
-  **Until the property traits exist, a flat property table
-  maps to its target step in one function**, a `match` on the run's
-  method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
-  under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
-  #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
+  because a run plans the properties of one method. Built for
+  `[multipoles]` (#3933) and `[gradient]` under the SCF, MP2 and CCSD
+  (#3934): the table requests the property's registry row of the run's
+  method ([`derivatives.md`](derivatives.md), "One registry row an
+  instantiation"). **Until the rest are generic, a flat property table
+  maps to its target step in one function**, `unfolded`, a `match` on the
+  run's method: `[gradient]` to `casscf_gradient` under the CASSCF
+  (`[casscf]`, #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
   CASSCF (#3108; a state average's root #3380; a dynamically weighted one #3111), and `[nac]` to `casscf_nac` under the
   CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
   implements no property, under the CASSCF for every flat property
   table but `[gradient]`, `[hessian]` and `[nac]`, and under every other method for
-  `[nac]`, the table is refused by the missing-property message.
+  `[nac]`, the table is refused by the missing-property message
+  ([`derivatives.md`](derivatives.md), "The refusal").
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
   their own options, the same meaning under any run's method.
@@ -291,8 +294,8 @@ the last row is.
 **Rule 1's listed exceptions**, each until the property traits are built:
 
 - **A flat property table under MP2, the CASSCF or NEVPT2 requests a
-  step that has a table of its own.** `[gradient]` and `[hessian]`
-  request `mp2_gradient` and `mp2_hessian` under MP2, `[gradient]` and `[hessian]` request
+  step that has a table of its own.** `[hessian]` requests
+  `mp2_hessian` under MP2, `[gradient]` and `[hessian]` request
   `casscf_gradient` and `casscf_hessian` under the CASSCF, and
   `[gradient]` requests `casscf_gradient` under `[nevpt2]`, behind
   `nevpt2_response` in `casscf_response`'s place (#3327, #3530;
@@ -492,7 +495,8 @@ What #2906 settled:
   outside asking what an `Option` on `Config` answered by being there.
 - **The table sits beside the step**, in the step's file, or where that
   file is at its length's ceiling (`doc_check/tests/step_file_length.rs`)
-  in the module its family shares: `[hessian]` in `hessian/mod.rs`,
+  in the module its family shares: `[hessian]` in `hessian/mod.rs`, `[gradient]`,
+  every `Gradient<M>`'s `Options`, in `gradient/mod.rs`,
   `[cubic]` in `cubes.rs`; or, where the step's file has no such module
   beside it, in an `options` module of its own under the step's
   directory: `[eri]` in `eri/options.rs`, `[scf]` in `scf/options.rs`,

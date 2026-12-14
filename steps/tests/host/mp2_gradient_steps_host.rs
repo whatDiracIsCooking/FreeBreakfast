@@ -12,8 +12,8 @@
 //! - `[mp2] load = true` is `mp2`'s load, refused at setup for its missing
 //!   `mp2.json`; `[mp2_density] load = true` asks for its three files
 //!   alone.
-//! - Setup refuses an open shell, `[eri] mode = "conventional"` and a
-//!   `[gradient] load` or `write`, whose files are `[mp2_gradient]`'s.
+//! - Setup refuses an open shell and `[eri] mode = "conventional"`;
+//!   `[gradient] write = false` is MP2's `gradient`'s.
 //! - The budget refuses `[df_gradient] write` beside `[gradient]
 //!   terms`, an `[eri] mem_per_gpu` a byte under the least of the plan's
 //!   calls, naming the key (on water setup's J/K least is the largest), and gly10's store and partner past a 9 GiB host
@@ -77,7 +77,7 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
-    assert!(config.writes("mp2_gradient") && !config.writes("df_gradient"));
+    assert!(config.writes("gradient") && !config.writes("df_gradient"));
     assert!(!config.writes("mp2_density") && !config.writes("mp2_response"));
     let plan = dry(config).expect("water's plan budgets");
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
@@ -90,12 +90,11 @@ fn waters_chain_is_planned_and_budgeted() {
         "densities",
         "one_electron_gradient",
         "df_gradient",
-        "mp2_gradient",
+        "gradient",
     ];
     for step in tail {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    assert!(!steps.contains(&"gradient"), "{steps:?}");
     let dims = &plan.bus().shared().dims;
     let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
     assert_eq!((q, o, n), (116, 5, 24));
@@ -134,10 +133,10 @@ fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     );
 }
 
-/// Setup refuses what `"mp2"` and `"gradient"` refuse, and a `[gradient]`
-/// load or write.
+/// Setup refuses what `"mp2"` and `"gradient"` refuse; `[gradient] write`
+/// is MP2's `gradient`'s.
 #[test]
-fn setup_refuses_an_open_shell_the_conventional_mode_and_gradients_files() {
+fn setup_refuses_an_open_shell_and_the_conventional_mode() {
     let open = text("h2o.xyz", "charge = 1\nmultiplicity = 2\n", "", "");
     let error = refused("an open shell", config(&open).and_then(dry));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
@@ -149,16 +148,8 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_gradients_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("conventional"), "{error}");
 
-    for key in ["load = true", "write = true"] {
-        let spelled = text("h2o.xyz", "", "", &format!("[gradient]\n{key}\n"));
-        let error = refused(key, config(&spelled).and_then(dry));
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        assert!(
-            error.message.contains("[gradient] load or write")
-                && error.message.contains("[mp2_gradient]"),
-            "{error}"
-        );
-    }
+    let spelled = text("h2o.xyz", "", "", "[gradient]\nwrite = false\n");
+    assert!(!config(&spelled).expect("the config").writes("gradient"));
 }
 
 /// The budget refuses a write of MP2's `df_gradient` beside `[gradient]

@@ -25,10 +25,12 @@
 )]
 
 use crate::common;
+use fb_steps::Scf;
+use std::marker::PhantomData;
 
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{EriManager, GradientStep, GradientTable, ScfStep, run};
+use fb_steps::{EriManager, Gradient, GradientTable, ScfStep, run};
 use serde_json::Value;
 
 use common::max_abs_difference;
@@ -65,7 +67,7 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     // iterations, is part of what is compared.
     let mut config = common::reference_config(&water(), "gradient_gpus_");
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     config.resources.devices = devices.to_vec();
     let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
@@ -91,7 +93,13 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());
     let iterations = scf.iterations();
-    (run.plan.output(GradientStep).total().to_vec(), iterations)
+    (
+        run.plan
+            .output(Gradient::<Scf>(PhantomData))
+            .total()
+            .to_vec(),
+        iterations,
+    )
 }
 
 /// The calculation on each of `runs` against the one-GPU run, within

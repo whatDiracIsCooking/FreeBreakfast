@@ -50,9 +50,9 @@ use common::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessianStep, EriManager, EriStep,
-    GradientStep, GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus,
-    MetricStep, OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, Scf,
-    ScfStep, plan,
+    Gradient, GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
+    OneElectronGradient, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, Scf, ScfStep,
+    plan,
 };
 
 const ALIGN: u64 = 256;
@@ -735,7 +735,7 @@ fn gradient_config(
 fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let (_, config) = gradient_config("h2o_gradient.toml", 1, "");
     let config = config.unwrap();
-    let gradient = config.options::<fb_steps::GradientStep>();
+    let gradient = config.options::<fb_steps::Gradient<fb_steps::Scf>>();
     assert!(!gradient.terms);
     let eri = config.options::<EriStep>();
     assert_eq!((eri.mem_per_gpu, eri.ring), (None, 2));
@@ -778,7 +778,7 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     assert!(!steps.contains(&"localization"), "{steps:?}");
     let shared = plan.bus().shared();
     assert_eq!(
-        <GradientStep as Step<MainBus>>::placement(shared),
+        <Gradient<Scf> as Step<MainBus>>::placement(shared),
         Placement::Host
     );
     plan.budget(&Executor::new(2)).unwrap();
@@ -815,7 +815,8 @@ fn an_open_shell_and_an_unknown_gradient_key_are_refused() {
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     let at = format!(
-        "{}:4: [molecule] multiplicity = 2: [gradient] is the closed-shell",
+        "{}:4: [gradient]: scf at multiplicity = 2 has no gradient (implemented by: scf at \
+         multiplicity = 1)",
         path.display()
     );
     assert!(error.message.starts_with(&at), "{}", error.message);
@@ -1614,7 +1615,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let table = config.options::<fb_steps::HessianResponseStep>();
     assert_eq!((table.tolerance, table.max_iterations), (None, 100));
     assert!(!config.options::<fb_steps::HessianStep>().terms);
-    assert!(!config.options::<fb_steps::GradientStep>().terms);
+    assert!(!config.options::<fb_steps::Gradient<fb_steps::Scf>>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     // The gradient's two host steps read the store the plan holds.
     for (step, reads) in plan.edges() {
@@ -1737,7 +1738,12 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
         (plan.bus().ledger().heap_total(), dims)
     };
     let (_, config) = hessian_config("h2o_hessian_terms.toml", 1, "[hessian]\nterms = true\n");
-    assert!(!config.unwrap().options::<fb_steps::GradientStep>().terms);
+    assert!(
+        !config
+            .unwrap()
+            .options::<fb_steps::Gradient<fb_steps::Scf>>()
+            .terms
+    );
     let (plain, dims) = heap("h2o_hessian_plain.toml", "");
     let (split, _) = heap("h2o_hessian_split.toml", "[hessian]\nterms = true\n");
     let (x, q) = (3 * dims.n_atom, dims.eri.n_aux);
@@ -2248,7 +2254,7 @@ fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
             "mp2_lagrangian.npy",
         ),
         ("[mp2]\n[gradient]\n", "mp2_response", "mp2_response.json"),
-        ("[mp2]\n[gradient]\n", "mp2_gradient", "gradient.json"),
+        ("[mp2]\n[gradient]\n", "gradient", "gradient.json"),
         (
             "[mp2]\n[hessian]\n",
             "mp2_df_hessian",
