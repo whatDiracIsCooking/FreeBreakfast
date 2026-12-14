@@ -39,6 +39,7 @@ use crate::steps::cubic::CubicStep;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
+use crate::steps::mp2::Mp2Step;
 
 use crate::steps::densities::Scf;
 use df::DfHessian;
@@ -160,10 +161,11 @@ impl Table for HessianTable {
 /// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
 /// ([`DfHessian`](crate::DfHessian)), every key at its default
 /// when absent (`docs/hessian.md`, "Config"). It tunes and plans nothing:
-/// it is read where the SCF's Hessian is planned, and refused, as a table
-/// whose step the plan does not hold, beside `[mp2]` or `[casscf]`, whose
-/// Hessians are other steps'. Setup refuses a `cross_pair_threshold` that
-/// is not a positive finite number, `InvalidConfig` naming the key.
+/// it is read where the SCF's or MP2's Hessian is planned, and refused, as
+/// a table whose step the plan does not hold, beside `[casscf]`, whose
+/// Hessian is other steps'. Setup refuses a `cross_pair_threshold` that
+/// is not a positive finite number, and one beside `[mp2]`, whose cross
+/// terms take every pair, `InvalidConfig` naming the key.
 ///
 /// ```
 /// use std::path::Path;
@@ -208,18 +210,25 @@ impl Table for DfHessianTable {
     }
 
     /// Refuse a `cross_pair_threshold` that is not a positive finite
-    /// number, `InvalidConfig` at the table's line naming the key.
+    /// number, or one beside `[mp2]`, `InvalidConfig` at the table's line
+    /// naming the key.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let Some(tau) = self.cross_pair_threshold else {
             return Ok(());
         };
-        if tau > 0.0 && tau.is_finite() {
-            return Ok(());
-        }
         let at = config
             .tables
             .at(DfHessian::<Scf>::TABLE)
             .unwrap_or_default();
+        if config.written::<Mp2Step>() {
+            return Err(Error::config(format!(
+                "{at}: [df_hessian] cross_pair_threshold = {tau} screens the SCF's occupied \
+                 pairs; [mp2]'s cross terms take every pair"
+            )));
+        }
+        if tau > 0.0 && tau.is_finite() {
+            return Ok(());
+        }
         Err(Error::config(format!(
             "{at}: [df_hessian] cross_pair_threshold = {tau}, which is not a positive finite \
              number"
@@ -268,15 +277,17 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
     }
 }
 
-/// The occupied columns of the cross terms' batch the ERI buffer holds:
-/// the widest, from one to `n_occ` ([`widest`]), whose
-/// [`EriManager::hessian_least`] is within the Hessian's limit
-/// ([`eri_limit`]) on the device; 0 when not even one is,
-/// which `df_hessian` refuses. `df_hessian` demands this many's least of
-/// the `eri` step, which makes the manager at it, so the two agree.
+/// The columns of the cross terms' batch the ERI buffer holds, each
+/// `side` of the store's (one for a store that is its own partner, two
+/// for one with a partner of its own): the widest, from one to `n_occ`
+/// ([`widest`]), whose [`EriManager::hessian_least`] at `side` times it is
+/// within the Hessian's limit ([`eri_limit`]) on the device; 0 when not
+/// even one is, which `df_hessian` refuses. `df_hessian` demands this
+/// many's least of the `eri` step, which makes the manager at it, so the
+/// two agree.
 ///
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
-pub(crate) fn cross_columns(shared: &Shared) -> usize {
+pub(crate) fn cross_columns(shared: &Shared, side: usize) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 0;
     };
@@ -286,7 +297,7 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
     // The buffer's pinned staging is not fitted: the batch is the device's.
     widest(&columns, (limit, limit), |s| {
         (
-            EriManager::hessian_least(&dims.eri, aux, dims.n_beta, s).0,
+            EriManager::hessian_least(&dims.eri, aux, dims.n_beta, side * s).0,
             0,
         )
     })

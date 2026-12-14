@@ -60,16 +60,19 @@
 //! over MP2); `[mp2]` with `[gradient]` plans the seven after
 //! `mp2_pairs` and `mp2`, the property steps over MP2 (`docs/derivatives.md`,
 //! "The property steps"; `docs/mp2_gradient.md`, "Steps").
-//! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
-//! `mp2_response` and `df_gradient`; `mp2_hessian_amplitudes` reads
+//! The DF-MP2 Hessian's explicit part is `one_electron_hessian`'s and
+//! `df_hessian`'s over MP2 (`OneElectronHessian<Mp2>`, `DfHessian<Mp2>`,
+//! the SCF's reads with `densities` and `df_gradient` MP2's), and the
+//! sum's; `mp2_hessian_amplitudes` reads
 //! `eri`, `metric`, `scf`, `hessian_shell`, `hessian_response`,
 //! `mp2_pairs` and `mp2_density`; `mp2_hessian_response` reads `eri`,
 //! `scf`, `overlap`, `hessian_shell`, `hessian_response`, `mp2_density`,
 //! `mp2_response` and `mp2_hessian_amplitudes`; and `mp2_hessian` reads
-//! `hessian_response`, `mp2_response`, `gradient` and the three.
+//! `hessian_response`, `mp2_response`, `gradient`, `df_gradient`,
+//! `one_electron_hessian`, `df_hessian` and the two.
 //! `[mp2]` with `[hessian]` plans the gradient's chain,
 //! `hessian_shell`, `hessian_response` with the `mo_store` its options ask
-//! for, and the four, and not
+//! for, `one_electron_hessian`, `df_hessian` and the three, and not
 //! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
 //! With `[ccsd]`, the run's method, `ccsd` reads `scf` and `mo_store`,
 //! which it plans (`docs/ccsd.md`, "Steps"); `[ccsd]` with `[gradient]`
@@ -134,7 +137,7 @@
 //! | [`Gradient`] | host | none | the gradient of the SCF, MP2, CCSD or the CASSCF, `n_atom × 3`, under `[gradient] terms` its six terms (the CASSCF's five), and the method's hook's fields; the CASSCF's record ([`CasscfGradientRecord`]): its root's energy, ‖g‖ and weights | none |
 //! | [`OneElectronHessian`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each, at `densities`' D and W | past the host cap, a run's second derivatives, pinned |
 //! | [`HessianShellStep`] | host | none | the one-electron second and first derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), M¹'s by aux shell pair, and their layout, on the host heap | none |
-//! | [`DfHessian`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
+//! | [`DfHessian`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pairs' fitted vectors, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the CPHF's U, B, `B̃` and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U and the CPHF's vectors; their pinned staging |
 //! | [`ResponseHessianStep`] | gpu0 | gpu0 | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, on the host | on gpu0, [`fb_scf::hessian_response::ProductSpans`]': E, a batch of atoms' U and `B̃`, the packed occupied blocks and the three products; pinned, their staging and H_resp's host end |
 //! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
@@ -145,7 +148,6 @@
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `ccsd` reads it or `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[scf.response] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
-//! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, which the fit's B, Γ and B̃^x take after it, and the fit's product, `n_aux²`, and pinned their host ends |
 //! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
 //! | [`Mp2HessianStep`] | gpu0 | gpu0 | the DF-MP2 Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the CPHF's and the Z-vector's records, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
@@ -273,7 +275,6 @@ pub use steps::mp2::gradient::{
     Mp2ResponseStep,
 };
 pub use steps::mp2::hessian::amplitudes::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
-pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
 pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResponseStep};
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
 pub use steps::mp2::options::{Mp2ResponseTable, Mp2Table};

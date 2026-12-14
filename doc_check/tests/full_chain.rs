@@ -39,7 +39,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 44] = [
+const MARKERS: [&str; 43] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -67,7 +67,6 @@ const MARKERS: [&str; 44] = [
     ".add(Mp2ResponseStep)",
     ".add(MoStoreStep)",
     ".add(Multipoles::<",
-    ".add(Mp2DfHessianStep)",
     ".add(Mp2HessianAmplitudesStep)",
     ".add(Mp2HessianResponseStep)",
     ".add(Mp2HessianStep)",
@@ -101,7 +100,7 @@ const PROPERTY_STEPS: [&str; 7] = [
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 19] = [
+const STEPS: [&str; 18] = [
     "LocalizationStep",
     "HessianResponseStep",
     "HessianStep",
@@ -111,7 +110,6 @@ const STEPS: [&str; 19] = [
     "Mp2LagrangianStep",
     "Mp2ResponseStep",
     "MoStoreStep",
-    "Mp2DfHessianStep",
     "Mp2HessianAmplitudesStep",
     "Mp2HessianResponseStep",
     "Mp2HessianStep",

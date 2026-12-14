@@ -39,10 +39,9 @@ const FIT: &[&str] = &["upload", "product", "trsm", "download", "weight"];
 /// Each step's top-level scopes, in order.
 const STEPS: [(&str, &[Phase]); 4] = [
     (
-        "mp2_df_hessian",
+        "df_hessian",
         &[
-            ("densities", Count::Times(2), &[]),
-            ("one-electron and metric terms", Count::Times(1), &[]),
+            ("metric derivative", Count::Times(1), &[]),
             (
                 "three-center and cross terms",
                 Count::Times(1),
@@ -85,6 +84,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
     (
         "mp2_hessian",
         &[
+            ("metric terms", Count::Times(1), &[]),
             ("sum and symmetrize", Count::Times(1), &[]),
             ("dipole derivative", Count::Times(1), &[]),
             ("harmonic analysis", Count::Times(1), &[]),

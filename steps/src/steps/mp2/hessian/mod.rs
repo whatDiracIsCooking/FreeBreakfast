@@ -1,5 +1,6 @@
 //! The DF-MP2 Hessian's steps (`docs/mp2_hessian.md`, "Steps"), one a
-//! file: `mp2_df_hessian`, the explicit part ([`df`]);
+//! file, past the explicit part, which is `one_electron_hessian`'s,
+//! `df_hessian`'s and the sum's:
 //! `mp2_hessian_amplitudes`, the amplitudes' part ([`amplitudes`]);
 //! `mp2_hessian_response`, the response part ([`response`]); and
 //! `mp2_hessian`, their sum ([`sum`]).
@@ -12,7 +13,6 @@
 //! both parts call are `fb_mp2::hessian`'s (#3827).
 
 pub mod amplitudes;
-pub mod df;
 pub mod response;
 pub mod sum;
 

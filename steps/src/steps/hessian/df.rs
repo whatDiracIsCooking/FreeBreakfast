@@ -20,7 +20,7 @@ use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriManager, HessianInto, Localized, ResidentScratch};
@@ -151,15 +151,17 @@ where
     }
 
     /// The cross terms' least of the ERI buffer, a batch of
-    /// `cross_columns`' columns ([`EriManager::hessian_least`]).
+    /// `cross_columns`' columns, each [`HessianSides::SIDE_COLUMNS`] of
+    /// the store's ([`EriManager::hessian_least`]).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {
             return;
         };
-        let columns = cross_columns(shared);
+        let columns = cross_columns(shared, M::SIDE_COLUMNS);
         if columns > 0 {
-            let (device, pinned) = EriManager::hessian_least(&d.eri, aux, d.n_beta, columns);
+            let (device, pinned) =
+                EriManager::hessian_least(&d.eri, aux, d.n_beta, M::SIDE_COLUMNS * columns);
             on.bytes(EriStep, device, pinned);
         }
     }
@@ -202,7 +204,7 @@ where
         }
         aux_basis::<Self>(shared)?;
         EriManager::derivatives_reach(&shared.dims.eri)?;
-        if cross_columns(shared) == 0 {
+        if cross_columns(shared, M::SIDE_COLUMNS) == 0 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no batch of one occupied \
                  column of the {} cross terms; raise it",
@@ -213,7 +215,7 @@ where
         for gpu in 0..budget.gpus() {
             let (mut device, mut pinned, m1) = pass_layout(shared, M::PAIRS, gpu);
             if m1.is_some() {
-                M::tenants(shared, (&mut device, &mut pinned));
+                M::tenants(shared, (&mut device, &mut pinned))?;
             }
             budget.scratch(gpu, Kind::Device, device.bytes());
             budget.scratch(gpu, Kind::Pinned, pinned.bytes());
@@ -266,7 +268,9 @@ where
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
         drop(metric);
         out.pairs = o * o;
+        let mut k = 0_usize;
         let mut pass = |held: &mut Held<'_>, contract: HessianContract<'_>| {
+            k = contract.store.right.len() / dims.n_ao.max(1);
             let HessianContract {
                 coulomb,
                 store,
@@ -303,10 +307,10 @@ where
         let columns = manager.hessian_columns();
         log_widths::<Self>(
             format_args!(
-                "the cross terms in {} batches of at most {columns} of the {o} occupied columns",
-                o.div_ceil(columns.max(1))
+                "the cross terms in {} batches of at most {columns} of the store's {k} columns",
+                k.div_ceil(columns.max(1))
             ),
-            columns == 1 && 1 < o,
+            columns == 1 && 1 < k,
         );
         if shared.options::<Self>().cross_pair_threshold.is_some() {
             log::info!(

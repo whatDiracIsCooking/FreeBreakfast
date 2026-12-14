@@ -389,7 +389,8 @@ steps! {
     one_electron_gradient::OneElectronGradient<Mp2>,
     gradient::df::DfGradient<Mp2>,
     gradient::sum::Gradient<Mp2>,
-    mp2::hessian::df::Mp2DfHessianStep,
+    one_electron_hessian::OneElectronHessian<Mp2>,
+    hessian::df::DfHessian<Mp2>,
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
     mp2::hessian::sum::Mp2HessianStep,
@@ -618,7 +619,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 62, "the steps");
+        assert_eq!(steps, 63, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -685,7 +686,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 62, "the step tables the registry parses");
+        assert_eq!(parsed, 63, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
