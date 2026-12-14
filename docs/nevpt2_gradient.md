@@ -754,7 +754,8 @@ and the energy's own refusals, fewer than two roots with
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
 gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic
-weights `dynamic_weights_beta`, `weights`, `mix` and each solve's residual.
+weights `dynamic_weights_beta`, `weights`, `mix` and each solve's residual;
+a load beside `[nevpt2]` requires the NEVPT2 fields (#3971).
 `nac.json` holds `states`, the eigenvalues and R, the gaps, `max_zeta`,
 each solve's residual, with `pieces` the four pieces, and with dynamic
 weights `dynamic_weights_beta`, `weights` and the three functionals'

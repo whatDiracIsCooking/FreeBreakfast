@@ -5,8 +5,10 @@
 //! without the key would read as the fused ones, so `[df_gradient] write`
 //! beside it is `InvalidConfig` naming `[df_gradient]`, not a file that
 //! loads wrong. A `[gradient] load` under `[mp2]` or `[ccsd]` refuses a
-//! `gradient.json` without the method's hook fields, naming the first.
-//! The round trip itself is `gradient_files_device.rs`'s.
+//! `gradient.json` without the method's hook fields, naming the first,
+//! and under `[casscf]` one without the fields its plan writes, a state
+//! average's response and `[nevpt2]`'s record. The round trip itself is
+//! `gradient_files_device.rs`'s.
 
 use crate::common;
 
@@ -99,6 +101,61 @@ fn a_gradient_load_requires_the_methods_hook_fields() {
     ] {
         let loaded = dry(method, record);
         assert!(loaded.is_ok(), "{method}: {record}: {:?}", loaded.err());
+    }
+    std::fs::remove_dir_all(&input).unwrap();
+}
+
+/// A CASSCF `gradient.json` load requires the fields the run's plan
+/// writes (`Gradient<Casscf>`'s read-back): water's `gradient.json` and
+/// `gradient.npy` in `input`, `[gradient] load` at a dry setup. A one-root
+/// record is refused under a state average naming `response_residual`,
+/// and under `[nevpt2]` naming `contraction`, the NEVPT2 record's first
+/// field; a state average's record lacking `response_products` is refused
+/// naming it. The one-root record loads at one root, the state average's
+/// under its state average, and NEVPT2's beside `[nevpt2]`.
+#[test]
+fn a_casscf_gradient_load_requires_the_plans_record_fields() {
+    let input = common::fresh_output("gradient_files_host_casscf_fields");
+    std::fs::create_dir(&input).unwrap();
+    fb_io::npy::write_npy(&input.join("gradient.npy"), &[3, 3], &[0.0; 9]).unwrap();
+    let dry = |tables: &str, record: &str| {
+        std::fs::write(input.join("gradient.json"), record).unwrap();
+        let text = format!(
+            "[casscf]\nncas = 4\nnelecas = 4\n{tables}[gradient]\nload = true\n\
+             [molecule]\nxyz = \"h2o.xyz\"\n\
+             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
+        );
+        let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+        (config.output, config.input) = (None, Some(input.clone()));
+        run(config, Backing::Dry)
+    };
+    let (averaged, nevpt2) = ("nroots = 2\n", "[nevpt2]\n");
+    let one = r#"{"energy": -76.1, "gradient_norm": 1e-7, "root": 0, "weights": [1.0]}"#;
+    let partial = r#"{"energy": -76.1, "gradient_norm": 1e-7, "root": 0, "weights": [0.5, 0.5],
+                      "response_residual": 1e-9}"#;
+    let sa = r#"{"energy": -76.1, "gradient_norm": 1e-7, "root": 0, "weights": [0.5, 0.5],
+                 "response_residual": 1e-9, "response_products": 12}"#;
+    let pt2 = r#"{"energy": -76.3, "gradient_norm": 1e-7, "root": 0, "weights": [1.0],
+                  "contraction": "sc", "e_casscf": -76.1, "e_corr": -0.2, "max_zc": 1e-3,
+                  "min_inactive_gap": 0.5, "asymmetry": [0, 0, 0, 0, 0, 0]}"#;
+    for (tables, record, field) in [
+        (averaged, one, "response_residual"),
+        (averaged, partial, "response_products"),
+        (nevpt2, one, "contraction"),
+    ] {
+        let Err(error) = dry(tables, record) else {
+            panic!("{tables}: {record} is refused");
+        };
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+        assert_eq!(
+            error.message,
+            format!("[gradient] load = true: 'gradient.json': missing field `{field}`"),
+            "{tables}: {record}"
+        );
+    }
+    for (tables, record) in [("", one), (averaged, sa), (nevpt2, pt2)] {
+        let loaded = dry(tables, record);
+        assert!(loaded.is_ok(), "{tables}: {record}: {:?}", loaded.err());
     }
     std::fs::remove_dir_all(&input).unwrap();
 }
