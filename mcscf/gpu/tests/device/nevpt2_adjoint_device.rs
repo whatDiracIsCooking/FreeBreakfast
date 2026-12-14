@@ -48,6 +48,12 @@
 //!   largest term at the step.
 //!   `sc_adjoint`'s energies are `sc_energy`'s within 1e-12 hartree and its
 //!   ε the builders' within 1e-12 of the largest.
+//! - **In tiles against one**: `sc_adjoint` again under `with_tile_cap`,
+//!   `rdm3_adjoint` in two tiles and its forward whole, against the whole
+//!   vector's one tile: the class energies and h̄ within 1e-13 of their
+//!   largest element, and y and Λ within 1e-13 of their term scales, upper
+//!   bounds of the magnitudes each element sums, as tiling reorders those
+//!   sums.
 //! - **h̄ and every Λ_L symmetric exactly**: they are symmetrized last, so a
 //!   reader of X sees no antisymmetric part the directions do not move.
 //! - **`orbital_source`'s X against the five-point difference of
@@ -92,7 +98,9 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
-use fb_mcscf::nevpt2::adjoint::{Functional, builders, orbital_source, sc_adjoint, sc_energy};
+use fb_mcscf::nevpt2::adjoint::{
+    Functional, builders, orbital_source, sc_adjoint, sc_energy, with_tile_cap,
+};
 use fb_mcscf::nevpt2::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
 };
@@ -135,6 +143,17 @@ const GAUGE: f64 = 1e-9;
 /// The class energies at the undisplaced point against the stored ones,
 /// hartree.
 const GUARD: f64 = 1e-11;
+/// The tile cap of the tiled run: `rdm3`'s tile of all 36 determinants
+/// at CAS(4,4), `2 n² + n⁴` doubles each, so the forward is the whole
+/// run's operation for operation, and `rdm3_adjoint`, at `4 n² + 2 n⁴` a
+/// determinant with the f3 bars, takes two tiles of 18: the tiled run's
+/// differences are the adjoint's alone.
+const TILE_CAP: usize = 36 * (2 * 16 + 256) * size_of::<f64>();
+/// The tiled run against the whole one (`docs/nevpt2_gradient.md`, "The
+/// bars"): of the largest element where no tiled sum reaches (the class
+/// energies, h̄), else of the quantity's term scale (y, Λ), a depth
+/// constant of about 900 times u = 2⁻⁵³.
+const TILED: f64 = 1e-13;
 
 /// A direction of (h, B, c): h symmetric `n_mo²`, each B_L symmetric over
 /// its orbital pair in B_MO's `[p][q][Q]` layout, and the CI vector's.
@@ -488,6 +507,31 @@ struct Adjoint {
     transition: Vec<f64>,
 }
 
+/// What `sc_adjoint` under [`TILE_CAP`] read back: the class energies,
+/// h̄, Λ and y.
+struct Tiled {
+    /// y's term scale, an upper bound of `Σ |bar · term|` over any one
+    /// element's products:
+    /// `2 ‖c‖₁ (8 Σ|dm3̄| + 16 n² max|(tu|vw)| (Σ|f3cā| + Σ|f3ac̄|))`, each
+    /// y_K being `Σ_K' (A_KK' + A_K'K) c_K'` over the
+    /// bars' elements, with a coupling coefficient of three E_pq in the
+    /// determinant basis at most 2³ (each a sum of two spin terms of ±1)
+    /// and of four, f3's, at most 2⁴ beside an (tu|vw) summed over n².
+    scale: f64,
+    /// Λ's: `2 n² max|B_aa| · 16 ‖c‖₁² (Σ|f3cā| + Σ|f3ac̄|)`. (tu|vw)'s
+    /// bar, the one tiled sum Λ takes, sums `f3̄_e ⟨c|E⁴|c⟩` over the f3
+    /// bars' elements and every determinant pair, at most `16 ‖c‖₁² Σ|f3̄|`
+    /// in magnitude; h2e's adjoint carries it onto `Λ_L,tu` against
+    /// `B_L,vw` over the n² pairs vw, twice for the two halves of (tu|vw).
+    lambda_scale: f64,
+    /// dm1's run in the arrays at the offset the scale's reads assume.
+    dm1: Vec<f64>,
+    energies: Vec<f64>,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    y: Vec<f64>,
+}
+
 /// `sc_energy` at the undisplaced point and at `TAKEN`'s stencil, by
 /// direction, at −2h, −h, h and 2h.
 struct Stencil {
@@ -534,6 +578,8 @@ struct ProbeOutput {
     rdm12: (Vec<f64>, Vec<f64>),
     got: Vec<Got>,
     adjoints: Vec<Adjoint>,
+    /// `sc_adjoint` again under [`TILE_CAP`], by frozen count.
+    tiled: Vec<Tiled>,
     stencils: Vec<Stencil>,
 }
 
@@ -759,6 +805,7 @@ impl Step<Run> for Probe {
             rdm12: (Vec::new(), Vec::new()),
             got: Vec::new(),
             adjoints: Vec::new(),
+            tiled: Vec::new(),
             stencils: Vec::new(),
         })
     }
@@ -1004,6 +1051,46 @@ impl Step<Run> for Probe {
                 &mut out.staging,
                 &mut out.scratch,
             )?;
+            // y's term scale ([`Tiled::scale`]) from the bars rdm3_adjoint
+            // read, dm3's, f3ca's and f3ac's after the traces', and
+            // (tu|vw), at their runs in the arrays' layout; dm1's run read
+            // too, to hold the offsets to the builders' γ.
+            let (a4, a6) = (a.pow(4), a.pow(6));
+            let (cw, v) = (f.frozen + counts.core, counts.virt);
+            let blocks = q * (a * a + cw * a + v * a + cw * v + v * counts.core + cw * cw + cw + v);
+            let at_dm3 = blocks + a * a + cw * cw + 2 * a4;
+            let bars = download(
+                held,
+                &part(&out.bars, at_dm3, 3 * a6),
+                3 * a6,
+                &mut out.staging,
+            )?;
+            let eri = download(
+                held,
+                &part(&out.arrays, at_dm3 - a4, a4),
+                a4,
+                &mut out.staging,
+            )?;
+            let at_dm1 = at_dm3 + 3 * a6 + a4;
+            let dm1_run = download(
+                held,
+                &part(&out.arrays, at_dm1, a * a),
+                a * a,
+                &mut out.staging,
+            )?;
+            let b_aa = download(
+                held,
+                &part(&out.arrays, 0, a * a * q),
+                a * a * q,
+                &mut out.staging,
+            )?;
+            let sum = |x: &[f64]| x.iter().map(|v| v.abs()).sum::<f64>();
+            let max = |x: &[f64]| x.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            let c_one = sum(&host_c);
+            let n2 = (a * a) as f64;
+            let scale =
+                2.0 * c_one * (8.0 * sum(&bars[..a6]) + 16.0 * n2 * max(&eri) * sum(&bars[a6..]));
+            let lambda_scale = 2.0 * n2 * max(&b_aa) * 16.0 * c_one * c_one * sum(&bars[a6..]);
             orbital_source(
                 manager,
                 (&s.dims, &s.basis),
@@ -1041,6 +1128,50 @@ impl Step<Run> for Probe {
                 x: download(held, &out.x, m2, &mut out.staging)?,
                 a: download(held, &out.a, m2, &mut out.staging)?,
                 transition: download(held, &out.transition, a * a, &mut out.staging)?,
+            });
+            // Again under a cap of seven determinants' adjoint tile.
+            let gpu = held.gpu(0);
+            let (energies, _) = with_tile_cap(TILE_CAP, || {
+                sc_adjoint(
+                    gpu,
+                    &f,
+                    (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq)),
+                    sets,
+                    &part(&out.vector, 0, dim),
+                    |built, bars, lambda, host, scratch| {
+                        class_energies_adjoint(
+                            gpu,
+                            &counts,
+                            &built.blocks(),
+                            &built.inputs(),
+                            Batch::Width(0),
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        )
+                    },
+                    (
+                        &mut part_mut(&mut out.arrays, 0, len),
+                        &mut part_mut(&mut out.bars, 0, len),
+                    ),
+                    (
+                        &mut part_mut(&mut out.h_bar, 0, m2),
+                        &mut part_mut(&mut out.lambda, 0, bq),
+                        &mut part_mut(&mut out.y, 0, dim),
+                    ),
+                    &mut out.staging,
+                    &mut out.scratch,
+                )
+            })?;
+            out.tiled.push(Tiled {
+                scale,
+                lambda_scale,
+                dm1: dm1_run,
+                energies: classes(&energies),
+                h_bar: download(held, &out.h_bar, m2, &mut out.staging)?,
+                lambda: download(held, &out.lambda, bq, &mut out.staging)?,
+                y: download(held, &out.y, dim, &mut out.staging)?,
             });
             let Some(step) = s.step else {
                 continue;
@@ -1404,6 +1535,81 @@ fn the_adjoints_match_the_difference_of_sc_energy_with_and_without_a_frozen_core
                  {DIFFERENCE:e} of {largest:e}"
             );
         }
+    }
+}
+
+/// `sc_adjoint` with `rdm3_adjoint` in two tiles under [`TILE_CAP`] (its
+/// forward in one, the whole run's), against the whole vector's one tile:
+/// the class energies and h̄, which no tiled sum reaches, within [`TILED`]
+/// of their largest element; y and Λ within [`TILED`] of their term scales
+/// ([`Tiled::scale`], [`Tiled::lambda_scale`]), as tiling changes the
+/// gemms' shapes and so each element's order of summation, whose rounding
+/// is a depth constant times u = 2⁻⁵³ times the sum of the products'
+/// magnitudes; all-electron and frozen.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_adjoint_in_several_tiles_is_the_one_tiles_with_and_without_a_frozen_core() {
+    let plan = run(None);
+    let probe = plan.output(Probe);
+    let dim = plan.bus().shared.dim();
+    assert_eq!(
+        dim, 36,
+        "CAS(4,4)'s determinants: the adjoint's two tiles of 18"
+    );
+    assert_eq!(probe.tiled.len(), probe.adjoints.len());
+    let same = |what: &str, got: &[f64], want: &[f64]| {
+        assert_eq!(got.len(), want.len(), "{what}'s length");
+        let of = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let off = got
+            .iter()
+            .zip(want)
+            .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!("{what}: tiled off whole by {off:.2e} of {of:.3e}");
+        assert!(of > 0.0 && off <= TILED * of, "{what}: {off:e} of {of:e}");
+    };
+    for (tiled, whole) in probe.tiled.iter().zip(&probe.adjoints) {
+        let fr = whole.frozen;
+        same(
+            &format!("frozen {fr}: the class energies"),
+            &tiled.energies,
+            &classes(&whole.energies),
+        );
+        same(&format!("frozen {fr}: h̄"), &tiled.h_bar, &whole.h_bar);
+        let off = tiled
+            .lambda
+            .iter()
+            .zip(&whole.lambda)
+            .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!(
+            "frozen {fr}: Λ: tiled off whole by {off:.2e}, {:.2e} of its term scale {:.3e}",
+            off / tiled.lambda_scale,
+            tiled.lambda_scale
+        );
+        assert!(
+            tiled.lambda.len() == whole.lambda.len() && off <= TILED * tiled.lambda_scale,
+            "frozen {fr}: Λ: {off:e} of the term scale {:e}",
+            tiled.lambda_scale
+        );
+        close(
+            &format!("frozen {fr}: dm1 at the scale's offsets"),
+            &tiled.dm1,
+            &probe.got.iter().find(|g| g.frozen == fr).unwrap().dm1,
+        );
+        let off = tiled
+            .y
+            .iter()
+            .zip(&whole.y)
+            .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!(
+            "frozen {fr}: y: tiled off whole by {off:.2e}, {:.2e} of its term scale {:.3e}",
+            off / tiled.scale,
+            tiled.scale
+        );
+        assert!(
+            tiled.y.len() == whole.y.len() && off <= TILED * tiled.scale,
+            "frozen {fr}: y: {off:e} of the term scale {:e}",
+            tiled.scale
+        );
     }
 }
 
