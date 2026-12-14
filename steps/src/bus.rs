@@ -56,6 +56,7 @@ use crate::steps::gradient::df::DfGradientOutput;
 use crate::steps::gradient::sum::GradientOutput;
 use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::df::DfHessianOutput;
+use crate::steps::hessian::response::ResponseHessianOutput;
 use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::MetricOutput;
@@ -985,6 +986,7 @@ pub struct MainBus {
     pub(crate) df_cubic: Slot<DfCubicOutput>,
     pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
+    pub(crate) response_hessian: Slot<ResponseHessianOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) casci: Slot<CasciOutput>,
     pub(crate) casscf: Slot<CasscfOutput>,
@@ -1193,6 +1195,7 @@ impl MainBus {
             df_cubic: Slot::new(),
             df_hessian: Slot::new(),
             hessian_response: Slot::new(),
+            response_hessian: Slot::new(),
             stability: Slot::new(),
             casci: Slot::new(),
             casscf: Slot::new(),

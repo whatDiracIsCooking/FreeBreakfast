@@ -363,7 +363,8 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
 | Where the DF-MP2 Hessian's chain requests them: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
 | Where the cubic's steps request them: S^x and `F^[x] = F^(x) + G(D^x)` whole, `Cᵀ X C` | `2 × n_mo² 3 n_atom` | Host heap, whole, `HessianResponseOutput::first_order`; carried as the DF-MP2 chain's stacks are, no device or pinned byte added |
-| B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
+| B, `B̃` and U | `3 × n_vir n_occ 3 n_atom` | Host heap, whole; each an `Output` |
+| The closing products' P, Q and R, H_resp's host end; a batch's U, `B̃` and packed occupied blocks | `3 (3 n_atom)²`; `2 n_vir n_occ 3 s + 6 n_occ² 3 s` | Device scratch on gpu0, `response_hessian`'s own, its batch the widest within the Hessian's limit |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
 | A response pass's left factors and sums, `k = 3 s + 3` | `k (n_ao n_occ + n_ao²)`; one sum, not k, with the products from the MO store and no whole stacks | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
 
@@ -741,19 +742,31 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
   gathered from `hessian_shell`'s store, then the right-hand sides a
-  batch of atoms at a time, the CPHF, and the closing products, each a
-  phase of `fb_scf::hessian_response::ResponseTenants` (`stacks`,
-  `moments` and `solve`, `products`) over the step's scratch, laid out
-  by `ResponseSpans`; the step reads the MO store, builds the explicit
-  orbital Hessian and writes the files. Its `Output` is `H_resp`, U on the host heap, each column's
-  true residual, the most sweeps a batch took, the J/K passes and the
-  atoms a batch; with `[scf.response] explicit_orbital_hessian`, the explicit
-  orbital Hessian's triangle, built from `mo_store`'s blocks before the
-  first batch. U is an `Output` for its file,
-  `orbital_response.npy`; the moments' derivatives read
+  batch of atoms at a time and the CPHF, each a phase of
+  `fb_scf::hessian_response::ResponseTenants` (`stacks`, `moments` and
+  `solve`) over the step's scratch, laid out by `ResponseSpans`; the step
+  reads the MO store, builds the explicit orbital Hessian and writes the
+  files. Its `Output` is U, B and `B̃` on the host heap, the MO stacks
+  over every coordinate, each column's true residual, the most sweeps a
+  batch took, the J/K passes and the atoms a batch; with `[scf.response]
+  explicit_orbital_hessian`, the explicit orbital Hessian's triangle,
+  built from `mo_store`'s blocks before the first batch. U is an `Output`
+  for its file, `orbital_response.npy`, and `B̃` for
+  `cphf_stationary_right_hand_side.npy`, so a loaded response gives
+  `response_hessian` what a run does; the moments' derivatives read
   `moment_response`.
+- **`response_hessian`**, on gpu0 under its lock (`[scf.response_hessian]`,
+  `load` and `write`): stage 4 of the response part, the SCF's own step
+  ([`derivatives.md`](derivatives.md), "The Hessian's steps"), the
+  closing products over `hessian_response`'s U, `B̃` and MO stacks, a
+  column batch of atoms then each row batch against it, and `H_resp = R
+  + Rᵀ`, in scratch of its own laid out by
+  `fb_scf::hessian_response::ProductSpans`, its batch the widest within
+  the Hessian's limit. It reads `scf` and `hessian_response`, and only
+  `hessian` reads it. Its `Output` is H_resp, its file
+  `response_hessian.npy`.
 - **`hessian`**, on gpu0 under its lock: `Σ W d²(P|Q)` in the host pool at each W, the
-  five terms, their sum, its asymmetry and its symmetrized form; the
+  five terms, the response part `response_hessian`'s, their sum, its asymmetry and its symmetrized form; the
   dipole derivative from U ("Intensities"); then the harmonic analysis
   with the IR intensities, whose one `3 n_atom` eigensolve is gpu0's.
   The host terms are `fb_integrals_host::df_hessian`'s (`sum`,
@@ -1628,7 +1641,8 @@ fit but exchange, whose term is thirty times smaller.
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `integrals/gpu/tests/device/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `integrals/gpu/tests/device/jk_derivative_device.rs` |
 | The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-scf`, `scf/gpu/src/cphf.rs`, over `fb_recipes::pcg` (#2592, moved by #2878); its case in `scf/gpu/tests/cphf_device.rs`, on water's committed orbitals (#2882) |
-| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its four phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its chain case `steps/tests/device/hessian_response_device.rs`, its numbers' `scf/gpu/tests/cphf_device.rs` (#3671) |
+| `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its three phases `fb-scf`'s, `scf/gpu/src/hessian_response.rs` and `hessian_response/` (#3642, #3670); its chain case `steps/tests/device/hessian_response_device.rs`, its numbers' `scf/gpu/tests/cphf_device.rs` (#3671) |
+| `response_hessian`, stage 4 of the response part as the SCF's own step | `fb-steps`, `steps/src/steps/hessian/response.rs`; its body `fb-scf`'s `ProductSpans`, `scf/gpu/src/hessian_response/products.rs` (#3932); its cases those of `hessian_response` |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/device/hessian_device.rs` and `steps/tests/device/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/device/hessian_device.rs` (#2160) |

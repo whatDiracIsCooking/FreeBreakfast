@@ -15,7 +15,6 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::{components, moment_into};
 
-use super::layout::small;
 use super::{DIPOLE, ResponseTenants, batches, columns, right_hand_sides, to_mo};
 use crate::{GPU0, OP_N, OP_T, Product};
 
@@ -258,8 +257,7 @@ impl ResponseTenants<'_> {
         let keep = !whole[0].is_empty();
         let first = !f_first.is_empty();
         let carry = keep || first;
-        let [l_eps, _] = small(o, 3 * self.atoms);
-        let d_eps = part(&self.small, 0, l_eps);
+        let d_eps = part(&self.small, 0, o * 3 * self.atoms);
         let (mut sweeps_most, mut fp32_most) = (0, 0);
         for atoms in batches(n_atom, self.atoms) {
             let _batch = scope!(trace, "batch");

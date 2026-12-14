@@ -1,13 +1,15 @@
 //! The closed-shell DF-RHF Hessian's response part on gpu0
-//! (`docs/hessian.md`, "The equations", "Steps"), in four phases over one
+//! (`docs/hessian.md`, "The equations", "Steps"), in three phases over one
 //! layout of the step's scratch ([`ResponseSpans`], carved into
 //! [`ResponseTenants`]): the MO stacks S_po and F_po inside the run's one
 //! derivative J/K call ([`ResponseTenants::stacks`] over [`mo_stacks`]);
 //! the moments' right-hand sides ([`ResponseTenants::moments`]), then a
 //! batch at a time its G and B ([`right_hand_sides`]), the CPHF's
 //! right-hand sides, and its CPHF by [`System::solve_with`]
-//! ([`ResponseTenants::solve`], into a [`ResponseHeap`]); and the closing
-//! products and H_resp ([`ResponseTenants::products`]). With `x = 3 A + k` a
+//! ([`ResponseTenants::solve`], into a [`ResponseHeap`]). Its stage 4, the
+//! closing products and H_resp, is the SCF's own step's body, over
+//! scratch of its own ([`ProductSpans`]; `docs/derivatives.md`, "The
+//! Hessian's steps"). With `x = 3 A + k` a
 //! nuclear coordinate, `X_po = C_pᵀ X C_o` an MO block, the skeleton Fock
 //! derivative `F^(x) = T^x + V^x + J^(x) − ½ K^(x)` at the SCF's D,
 //! `D_S^x = 2 C_o S^x_oo C_oᵀ` and `G = J − ½ K` over the fit:
@@ -16,7 +18,7 @@
 //! B^x_ai = −F^(x)_ai + ε_i S^x_ai + G(D_S^x)_ai
 //! ```
 //!
-//! [`run`] is the body, the four phases in order; `fb-steps`'
+//! [`run`] is the body, the three phases in order; `fb-steps`'
 //! `hessian_response` step is the wrapper (`docs/step.md`, "The step's
 //! side and the method crate's"): its budget, its batch width, its files
 //! and its progress lines' prefix are its own, and it hands [`run`] the
@@ -58,6 +60,7 @@ mod run;
 mod solve;
 
 pub use layout::{ResponseSpans, ResponseTenants};
+pub use products::ProductSpans;
 pub use run::{Options, run};
 pub use solve::ResponseHeap;
 

@@ -5,19 +5,20 @@
 //! every test binary of the steps installs (`tests/common`).
 //!
 //! **The bars, by analysis, one run.** What a load reads from a file is
-//! bitwise: the response part, U and the residuals are the bytes the first
-//! run wrote, read back with no arithmetic between them,
+//! bitwise: U and the residuals are the bytes the first run wrote, read back with no arithmetic between them,
 //! `hessian_response.json`'s `sweeps` and `passes` are integers, and its
 //! moments' response terms and residuals, the dipole's, the quadrupole's
 //! and the octupole's under `[scf.response] moment_derivatives = 3`, are
 //! doubles written in their shortest round-tripping form and read back
 //! exactly (`float_roundtrip`). The MO
-//! stacks and B have no accessor: the helper holds the loaded run's
-//! files, written from the `Output` it read, to the first run's bytes,
-//! which the first run wrote from its own. The Hessian after the loaded
-//! step is held to `hessian_device.rs`'s bar of one run against another
-//! of the tree, 1e-10 of its largest element, not bitwise: the loading run
-//! makes the SCF, the gradient and the explicit pass again on the card.
+//! stacks, B and `B̃` have no public accessor: the helper holds the loaded
+//! run's files, written from the `Output` it read, to the first run's
+//! bytes, which the first run wrote from its own. The Hessian after the
+//! loaded step is held to `hessian_device.rs`'s bar of one run against
+//! another of the tree, 1e-10 of its largest element, not bitwise: the
+//! loading run makes the SCF, the gradient and the explicit pass again on
+//! the card, and `response_hessian` forms H_resp from the loaded stacks
+//! and `B̃`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -50,13 +51,13 @@ const OCTUPOLE: &str = "[scf.response]\nmoment_derivatives = 3\n";
 /// The step's files.
 const FILES: [&str; 8] = [
     "hessian_response.json",
-    "response_hessian.npy",
     "orbital_response.npy",
     "cphf_residuals.npy",
     "overlap_derivative_mo.npy",
     "fock_derivative_mo.npy",
     "overlap_density_two_electron_mo.npy",
     "cphf_right_hand_side.npy",
+    "cphf_stationary_right_hand_side.npy",
 ];
 
 /// Whether `a` and `b` hold the same bits.
@@ -75,7 +76,7 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 
 /// Water's response written, then loaded, its moments' columns through
 /// the octupole's: each file the `Output`'s bytes in C order; the loaded
-/// response part, U, residuals, the moments' response terms and
+/// U, residuals, the moments' response terms and
 /// residuals, sweeps and passes bitwise; the Hessian after it at its bar.
 /// A `hessian_response.json` that is not the record, or that holds no
 /// octupole's response term, is refused at a dry setup.
@@ -95,11 +96,9 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         ran.plan.output(HessianResponseStep),
         loaded.plan.output(HessianResponseStep),
     );
-    file_holds(&ran, FILES[1], &[x, x], a.response());
-    file_holds(&ran, FILES[2], &[x, o, n - o], a.u());
-    file_holds(&ran, FILES[3], &[x], a.residuals());
+    file_holds(&ran, FILES[1], &[x, o, n - o], a.u());
+    file_holds(&ran, FILES[2], &[x], a.residuals());
     for (what, got, want) in [
-        ("response part", b.response(), a.response()),
         ("U", b.u(), a.u()),
         ("residuals", b.residuals(), a.residuals()),
     ] {
@@ -130,7 +129,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         "the CPHF's record and the batch"
     );
     println!(
-        "water: the loaded response part, U, residuals and moments' response bitwise; {} \
+        "water: the loaded U, residuals and moments' response bitwise; {} \
          sweeps, {} passes",
         b.sweeps(),
         b.passes()

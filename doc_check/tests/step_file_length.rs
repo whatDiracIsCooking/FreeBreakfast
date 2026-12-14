@@ -33,7 +33,7 @@ const CAP: usize = 400;
 /// length then as its ceiling. It may only shrink.
 const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/hessian/sum.rs", 523),
-    ("steps/src/steps/hessian_response.rs", 1076),
+    ("steps/src/steps/hessian_response.rs", 1070),
     ("steps/src/steps/mp2/gradient/response.rs", 469),
     ("steps/src/steps/mp2/hessian/amplitudes.rs", 487),
     ("steps/src/steps/mp2/hessian/response.rs", 411),

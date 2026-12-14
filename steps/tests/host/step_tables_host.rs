@@ -28,11 +28,11 @@ use fb_steps::{
     Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
     Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep, OneElectronGradientStep,
-    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ResponseHessianStep, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 29] = [
+const STEPS: [&str; 30] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -47,6 +47,7 @@ const STEPS: [&str; 29] = [
     <OneElectronHessianStep as Step<MainBus>>::NAME,
     <DfHessianStep as Step<MainBus>>::NAME,
     <HessianResponseStep as Step<MainBus>>::NAME,
+    <ResponseHessianStep as Step<MainBus>>::NAME,
     <HessianStep as Step<MainBus>>::NAME,
     <Mp2PairsStep as Step<MainBus>>::NAME,
     <Mp2Step as Step<MainBus>>::NAME,
@@ -149,6 +150,7 @@ fn table(step: &str) -> String {
     match step {
         "stability" | "localization" => format!("scf.{step}"),
         "hessian_response" => "scf.response".to_owned(),
+        "response_hessian" => "scf.response_hessian".to_owned(),
         _ => step.to_owned(),
     }
 }
@@ -611,7 +613,8 @@ fn a_run_is_its_tables() {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let scf = "overlap core_hamiltonian guess orthogonalizer metric eri scf";
     let hessian = "mo_store one_electron_gradient df_gradient gradient hessian_shell \
-                   hessian_response one_electron_hessian df_hessian hessian";
+                   hessian_response response_hessian one_electron_hessian df_hessian \
+                   hessian";
     let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response \
                         mp2_df_gradient mp2_gradient";
     let recorded = [

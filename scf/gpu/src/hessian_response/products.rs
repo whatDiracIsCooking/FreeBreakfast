@@ -1,58 +1,167 @@
-//! Phase 4 of the response part: the closing products over the heap's
-//! stacks, a column batch then each row batch against it, and
-//! `H_resp = R + Rᵀ`.
+//! Stage 4 of the response part, the SCF's own step's body
+//! (`docs/derivatives.md`, "The Hessian's steps"): the closing products
+//! over the response's stacks on the host heap, in scratch of their own
+//! ([`ProductSpans`]), and `H_resp = R + Rᵀ`.
 
 use std::ops::Range;
 
+use contracts::debug_requires;
 use fb_core::error_handling::Status;
-use fb_core_gpu::device::{ForkStream, part, part_mut};
+use fb_core::{fits_i32, le};
+use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::device::{ForkStream, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 
-use super::layout::small;
-use super::{ResponseTenants, batches};
+use super::batches;
 use crate::{GPU0, LEFT, OP_N, OP_T};
 
-impl ResponseTenants<'_> {
-    /// Phase 4 over the `n_atom` atoms' coordinates, from the heap's
-    /// stacks ([`ResponseHeap`](super::ResponseHeap)'s layouts): `P = B̃ᵀ U
-    /// + S_ooᵀ F_oo` and `Q = S_ooᵀ (G_oo + S_oo ∘ E)`, `E_ij = ε_i + ε_j`,
-    /// a column batch of the layout's atoms then each row batch against
-    /// it, then `H_resp = R + Rᵀ` with `R = −2 P + Q`, symmetric by
-    /// construction, into `response`, `3 n_atom × 3 n_atom`, element
-    /// `(x, y)` at `x 3 n_atom + y`.
+/// The closing products' scratch on gpu0 for column and row batches of
+/// `atoms` atoms, `w = 3 atoms` coordinates: `E_ij = ε_i + ε_j` and its
+/// host end; a batch's U, then each row batch's `B̃`, `n_vir n_occ w`; the
+/// packed occupied blocks, `n_occ² w` each, a row batch's S_oo and a
+/// column batch's S_oo, F_oo, G_oo, `S_oo ∘ E` and `W = G_oo + S_oo ∘ E`;
+/// P, Q and R, `(3 n_atom)²` each, and H_resp's host end; and the pinned
+/// staging, a batch's U or `B̃` and its S_oo, F_oo and G_oo. One layout
+/// for the step's `mem_budget` and its body ([`ProductSpans::run`]).
+pub struct ProductSpans {
+    device: Layout,
+    pinned: Layout,
+    /// The AOs, the occupied orbitals, the molecule's atoms and the atoms
+    /// a batch.
+    n: usize,
+    o: usize,
+    n_atom: usize,
+    atoms: usize,
+    e: Span<f64>,
+    h_e: Span<f64>,
+    u: Span<f64>,
+    b: Span<f64>,
+    oo: [Span<f64>; 6],
+    products: [Span<f64>; 3],
+    h_products: Span<f64>,
+    /// U or `B̃`, then S_oo, F_oo and G_oo.
+    stage: [Span<f64>; 4],
+}
+
+impl ProductSpans {
+    /// The layout at `n` AOs and `o` occupied orbitals, over `n_atom`
+    /// atoms in batches of `atoms`.
+    #[debug_requires(
+        le!(1, o) && le!(o + 1, n) && le!(1, atoms) && le!(atoms, n_atom),
+        "an occupied and a virtual orbital, and a batch of the molecule's atoms"
+    )]
+    #[debug_requires(
+        fits_i32!((3 * n_atom).checked_mul(3 * n_atom)),
+        "the products fit a 32-bit index"
+    )]
+    #[debug_requires(
+        fits_i32!((3 * atoms).checked_mul(n * o)),
+        "a batch's blocks fit a 32-bit index"
+    )]
+    #[must_use]
+    pub fn new((n, o): (usize, usize), (n_atom, atoms): (usize, usize)) -> ProductSpans {
+        let (vo, oo, w, x) = ((n - o) * o, o * o, 3 * atoms, 3 * n_atom);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let (e, h_e) = (device.span(oo), pinned.span(oo));
+        let (u, b) = (device.span(w * vo), device.span(w * vo));
+        let oo_blocks = std::array::from_fn(|_| device.span(w * oo));
+        let products = std::array::from_fn(|_| device.span(x * x));
+        let h_products = pinned.span(x * x);
+        let stage = std::array::from_fn(|i| pinned.span(w * if i == 0 { vo } else { oo }));
+        ProductSpans {
+            device,
+            pinned,
+            n,
+            o,
+            n_atom,
+            atoms,
+            e,
+            h_e,
+            u,
+            b,
+            oo: oo_blocks,
+            products,
+            h_products,
+            stage,
+        }
+    }
+
+    /// gpu0's device scratch the layout takes, bytes.
+    #[must_use]
+    pub fn device_bytes(&self) -> usize {
+        self.device.bytes()
+    }
+
+    /// gpu0's pinned scratch the layout takes, bytes.
+    #[must_use]
+    pub fn pinned_bytes(&self) -> usize {
+        self.pinned.bytes()
+    }
+
+    /// The closing products, carved from `scratch` on gpu0 once: `P = B̃ᵀ U
+    /// + S_ooᵀ F_oo` and `Q = S_ooᵀ (G_oo + S_oo ∘ E)`, `E_ij = ε_i + ε_j`
+    /// from the orbital energies `eps`, a column batch then each row batch
+    /// against it, then `H_resp = R + Rᵀ` with `R = −2 P + Q`, symmetric by
+    /// construction, into `response`, `3 n_atom × 3 n_atom`, element `(x,
+    /// y)` at `x 3 n_atom + y` (`docs/hessian.md`, "The equations"). The
+    /// stacks are the response part's on the host heap
+    /// ([`ResponseHeap`](super::ResponseHeap)'s layouts): S_po, F_po and
+    /// G_po, `n_ao n_occ` a coordinate, and U and `B̃`, `n_vir n_occ` a
+    /// coordinate. Its copies run on `side`, the step's stream on gpu0,
+    /// forked from gpu0's behind the work they follow and joined back
+    /// ahead of the work that reads them; each batch's host round trip is
+    /// a turn (`turn_read!`). The caller holds gpu0's lock.
     ///
     /// # Errors
     /// An enqueue's or a read's failure.
     ///
     /// # Panics
-    /// If a staging slot is empty: a phase kept its block.
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
     #[allow(clippy::too_many_lines, reason = "the two batch loops and the sum")]
-    pub fn products(
-        &mut self,
-        held: &mut Held<'_>,
-        side: &ForkStream,
-        n_atom: usize,
+    #[debug_requires(le!(self.o, eps.len()), "an energy an occupied orbital")]
+    pub fn run(
+        self,
+        (held, side, scratch): (&mut Held<'_>, &ForkStream, &Lease<'_>),
+        eps: &[f64],
         (s_po, f_po, g_po): (&[f64], &[f64], &[f64]),
         (u, stationary): (&[f64], &[f64]),
         response: &mut [f64],
     ) -> Status {
         let _products = scope!(info, "products");
-        let (n, o, x) = (self.n, self.o, 3 * n_atom);
+        let (n, o, n_atom, x) = (self.n, self.o, self.n_atom, 3 * self.n_atom);
         let vo = (n - o) * o;
         let o2 = o * o;
-        // In range: the layout's batch held its extents to i32.
+        // In range: the layout's contracts held its extents to i32.
         let (oo_i, vo_i, xi) = (o2 as i32, vo as i32, x as i32);
-        let [l_eps, l_e] = small(o, 3 * self.atoms);
-        let e = part(&self.small, l_eps, l_e);
-        let [oo_sa, oo_sc, oo_fc, oo_gc, oo_t, oo_wc] = &mut self.oo;
-        let [p_acc, q_acc, r_acc] = &mut self.products;
+        let mut e = scratch.device(GPU0, self.e);
+        let mut h_e = scratch.pinned(GPU0, self.h_e);
+        for i in 0..o {
+            for j in 0..o {
+                h_e[i + o * j] = eps[i] + eps[j];
+            }
+        }
+        // Nothing rewrites E's host end, which stays carved to the
+        // step-end sync.
+        drop(held.gpu(GPU0).stream().upload(&mut e, h_e)?);
+        let mut d_u = scratch.device(GPU0, self.u);
+        let mut d_b = scratch.device(GPU0, self.b);
+        let [
+            mut oo_sa,
+            mut oo_sc,
+            mut oo_fc,
+            mut oo_gc,
+            mut oo_t,
+            mut oo_wc,
+        ] = self.oo.map(|s| scratch.device(GPU0, s));
+        let [mut p_acc, mut q_acc, mut r_acc] = self.products.map(|s| scratch.device(GPU0, s));
+        let mut stage = self.stage.map(|s| Some(scratch.pinned(GPU0, s)));
         for cols in batches(n_atom, self.atoms) {
             let (c0, wc) = (3 * cols.start, 3 * cols.len());
             let wci = wc as i32;
-            let [h_u, h_s, h_f] = self.stage.each_mut().map(|s| s.take().expect("staged"));
-            let (mut h_u, mut h_s, mut h_f) = (h_u, h_s, h_f);
-            let mut h_g = self.stage_mo.take().expect("staged");
+            let [h_u, h_s, h_f, h_g] = stage.each_mut().map(|s| s.take().expect("staged"));
+            let (mut h_u, mut h_s, mut h_f, mut h_g) = (h_u, h_s, h_f, h_g);
             h_u[..wc * vo].copy_from_slice(&u[c0 * vo..(c0 + wc) * vo]);
             pack_oo(s_po, (n, o), c0..c0 + wc, &mut h_s);
             pack_oo(f_po, (n, o), c0..c0 + wc, &mut h_f);
@@ -61,29 +170,17 @@ impl ResponseTenants<'_> {
             side.fork_from(gpu.stream())?;
             let up = side.stream();
             let ups = up
-                .upload(&mut part_mut(&mut self.u, 0, wc * vo), h_u)?
-                .join(up.upload(&mut part_mut(oo_sc, 0, wc * o2), h_s)?)?
-                .join(up.upload(&mut part_mut(oo_fc, 0, wc * o2), h_f)?)?
-                .join(up.upload(&mut part_mut(oo_gc, 0, wc * o2), h_g)?)?;
+                .upload(&mut part_mut(&mut d_u, 0, wc * vo), h_u)?
+                .join(up.upload(&mut part_mut(&mut oo_sc, 0, wc * o2), h_s)?)?
+                .join(up.upload(&mut part_mut(&mut oo_fc, 0, wc * o2), h_f)?)?
+                .join(up.upload(&mut part_mut(&mut oo_gc, 0, wc * o2), h_g)?)?;
             side.record_join()?;
             side.join_into(gpu.stream())?;
-            gpu.dgmm(LEFT, oo_i, wci, &*oo_sc, oo_i, &e, &mut *oo_t, oo_i)?;
+            gpu.dgmm(LEFT, oo_i, wci, &oo_sc, oo_i, &e, &mut oo_t, oo_i)?;
             gpu.geam(
-                OP_N,
-                OP_N,
-                oo_i,
-                wci,
-                1.0,
-                &*oo_gc,
-                oo_i,
-                1.0,
-                &*oo_t,
-                oo_i,
-                &mut *oo_wc,
-                oo_i,
+                OP_N, OP_N, oo_i, wci, 1.0, &oo_gc, oo_i, 1.0, &oo_t, oo_i, &mut oo_wc, oo_i,
             )?;
             let (((h_u, h_s), h_f), h_g) = turn_read!(ups)?;
-            self.stage_mo = Some(h_g);
             let (mut h_b, mut h_sa) = (h_u, h_s);
             for rows in batches(n_atom, self.atoms) {
                 let (a0, wa) = (3 * rows.start, 3 * rows.len());
@@ -94,8 +191,8 @@ impl ResponseTenants<'_> {
                 side.fork_from(gpu.stream())?;
                 let up = side.stream();
                 let ups = up
-                    .upload(&mut part_mut(&mut self.b, 0, wa * vo), h_b)?
-                    .join(up.upload(&mut part_mut(oo_sa, 0, wa * o2), h_sa)?)?;
+                    .upload(&mut part_mut(&mut d_b, 0, wa * vo), h_b)?
+                    .join(up.upload(&mut part_mut(&mut oo_sa, 0, wa * o2), h_sa)?)?;
                 side.record_join()?;
                 side.join_into(gpu.stream())?;
                 let at = a0 + x * c0;
@@ -107,12 +204,12 @@ impl ResponseTenants<'_> {
                     wci,
                     vo_i,
                     1.0,
-                    &self.b,
+                    &d_b,
                     vo_i,
-                    &self.u,
+                    &d_u,
                     vo_i,
                     0.0,
-                    &mut part_mut(p_acc, at, block),
+                    &mut part_mut(&mut p_acc, at, block),
                     xi,
                 )?;
                 gpu.gemm(
@@ -122,12 +219,12 @@ impl ResponseTenants<'_> {
                     wci,
                     oo_i,
                     1.0,
-                    &*oo_sa,
+                    &oo_sa,
                     oo_i,
-                    &*oo_fc,
+                    &oo_fc,
                     oo_i,
                     1.0,
-                    &mut part_mut(p_acc, at, block),
+                    &mut part_mut(&mut p_acc, at, block),
                     xi,
                 )?;
                 gpu.gemm(
@@ -137,50 +234,28 @@ impl ResponseTenants<'_> {
                     wci,
                     oo_i,
                     1.0,
-                    &*oo_sa,
+                    &oo_sa,
                     oo_i,
-                    &*oo_wc,
+                    &oo_wc,
                     oo_i,
                     0.0,
-                    &mut part_mut(q_acc, at, block),
+                    &mut part_mut(&mut q_acc, at, block),
                     xi,
                 )?;
                 (h_b, h_sa) = turn_read!(ups)?;
             }
-            self.stage = [Some(h_b), Some(h_sa), Some(h_f)];
+            stage = [Some(h_b), Some(h_sa), Some(h_f), Some(h_g)];
         }
         // H_resp = R + Rᵀ, R = −2 P + Q: exactly symmetric.
         let gpu = held.gpu(GPU0);
         gpu.geam(
-            OP_N,
-            OP_N,
-            xi,
-            xi,
-            -2.0,
-            &*p_acc,
-            xi,
-            1.0,
-            &*q_acc,
-            xi,
-            &mut *r_acc,
-            xi,
+            OP_N, OP_N, xi, xi, -2.0, &p_acc, xi, 1.0, &q_acc, xi, &mut r_acc, xi,
         )?;
         gpu.geam(
-            OP_N,
-            OP_T,
-            xi,
-            xi,
-            1.0,
-            &*r_acc,
-            xi,
-            1.0,
-            &*r_acc,
-            xi,
-            &mut *p_acc,
-            xi,
+            OP_N, OP_T, xi, xi, 1.0, &r_acc, xi, 1.0, &r_acc, xi, &mut p_acc, xi,
         )?;
-        let h = self.h_products.take().expect("staged");
-        let h = turn_read!(gpu.stream().download(h, &*p_acc)?)?;
+        let h = scratch.pinned(GPU0, self.h_products);
+        let h = turn_read!(gpu.stream().download(h, &p_acc)?)?;
         response.copy_from_slice(&h[..x * x]);
         Ok(())
     }

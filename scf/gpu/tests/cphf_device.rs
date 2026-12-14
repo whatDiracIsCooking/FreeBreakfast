@@ -26,13 +26,15 @@
 //!   `orbitals_reference.py`'s `h2o_ccpvdz` row): ℓ's two-electron part
 //!   added by one J/K pass of the system, z solved from zero, and z's block
 //!   in the AO basis against `tests/data/ccsd_response.json` within 1e-8.
-//! - **The response part's four phases** (`fb_scf::hessian_response`, the
-//!   functions `fb-steps`' `hessian_response` calls), on the same two
+//! - **The response part's three phases and its closing products**
+//!   (`fb_scf::hessian_response`, the functions `fb-steps`'
+//!   `hessian_response` and `response_hessian` call), on the same two
 //!   molecules at the committed orbitals: a probe step lays out
 //!   `ResponseSpans`, carves it and runs `stacks` (S^x, T^x and V^x built
-//!   a batch at a time over the point charges), `moments`, `solve` and
-//!   `products`, the MO store and the triangle from the manager where its
-//!   products take them. H_resp against PySCF's
+//!   a batch at a time over the point charges), `moments` and `solve`, the
+//!   MO store and the triangle from the manager where its products take
+//!   them; a second, on gpu0, lays out `ProductSpans` at the same batch
+//!   and runs the closing products over the first's stacks. H_resp against PySCF's
 //!   (`hessian_response_<m>_response.npy`) within 1e-7 hartree/bohr² and
 //!   its asymmetry within 1e-13 of its largest element; one atom a batch
 //!   and the fitted passes against the plain run within 1e-10 of max |H|,
@@ -95,7 +97,9 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
 use fb_integrals_host::pool::HostPool;
-use fb_scf::hessian_response::{DIPOLE, FirstDerivatives, ResponseHeap, ResponseSpans, columns};
+use fb_scf::hessian_response::{
+    DIPOLE, FirstDerivatives, ProductSpans, ResponseHeap, ResponseSpans, columns,
+};
 use fb_scf::{Cphf, OrbitalHessian, Product};
 
 /// The absolute tolerance on the column's residual norm.
@@ -183,6 +187,7 @@ struct Run {
     eri: Slot<Eri>,
     probe: Slot<Solved>,
     responder: Slot<Responded>,
+    producer: Slot<Vec<f64>>,
 }
 
 impl Bus for Run {
@@ -647,6 +652,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
         eri: Slot::new(),
         probe: Slot::new(),
         responder: Slot::new(),
+        producer: Slot::new(),
     })
 }
 
@@ -895,7 +901,6 @@ struct Responded {
     /// products take them.
     mo: [Vec<f64>; 4],
     triangle: Vec<f64>,
-    response: Vec<f64>,
     sweeps: usize,
     fp32_sweeps: usize,
     passes: usize,
@@ -963,7 +968,6 @@ impl Step<Run> for Responder {
             first_order: [Vec::new(), Vec::new()],
             mo: mo.map(|len| vec![f64::NAN; len]),
             triangle: vec![f64::NAN; triangle],
-            response: vec![f64::NAN; x * x],
             sweeps: 0,
             fp32_sweeps: 0,
             passes: 0,
@@ -1071,13 +1075,86 @@ impl Step<Run> for Responder {
             |_, _, _| {},
         )?;
         out.passes = manager.passes() - passes;
-        t.products(
-            held,
-            side,
-            n_atom,
-            (&out.s_po, &out.f_po, &out.g_po),
-            (&out.u, &out.stationary),
-            &mut out.response,
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The closing products, the SCF's own step's body, over the responder's
+/// stacks: H_resp, `3 n_atom × 3 n_atom`, on gpu0 in scratch of its own at
+/// the responder's batch.
+#[derive(Clone, Copy)]
+struct Producer;
+
+/// The closing products' layout at the case's setup.
+fn product_spans(s: &Shared, r: &Setup) -> ProductSpans {
+    let n_atom = s.molecule.atoms().len();
+    ProductSpans::new((s.dims.n_ao, s.nocc), (n_atom, r.atoms))
+}
+
+impl Step<Run> for Producer {
+    const NAME: &'static str = "response_hessian probe";
+    type Output = Vec<f64>;
+    type Reads = (Responder,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Vec<f64>> {
+        &bus.producer
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::Gpu0
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Vec<f64>> {
+        let r = s.response.expect("a response case");
+        let layout = product_spans(s, &r);
+        budget.scratch(0, Kind::Device, layout.device_bytes());
+        budget.scratch(0, Kind::Pinned, layout.pinned_bytes());
+        budget.locks([LockId::Gpu(0)]);
+        let x = 3 * s.molecule.atoms().len();
+        Ok(vec![f64::NAN; x * x])
+    }
+
+    fn compute(
+        out: &mut Vec<f64>,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = s.response.expect("a response case");
+        let stacks = view.read(Responder);
+        let side = streams
+            .gpus()
+            .iter()
+            .find(|g| g.gpu() == 0)
+            .and_then(|g| g.streams().first())
+            .expect("the probe's stream on gpu0");
+        product_spans(s, &r).run(
+            (held, side, scratch),
+            &s.eps,
+            (&stacks.s_po, &stacks.f_po, &stacks.g_po),
+            (&stacks.u, &stacks.stationary),
+            out,
         )
     }
     fn load(
@@ -1128,7 +1205,7 @@ fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run>
         b: Box::new(|_, _| (Vec::new(), 1)),
     };
     let mut dag = Dag::new();
-    dag.add(EriS).add(Responder);
+    dag.add(EriS).add(Responder).add(Producer);
     let plan = dag.build(bus(&case, Some(setup))).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -1145,21 +1222,22 @@ fn atoms(m: &str) -> usize {
     }
 }
 
-/// `out`'s H_resp against PySCF's (`hessian_response_<m>_response.npy`)
+/// `plan`'s H_resp against PySCF's (`hessian_response_<m>_response.npy`)
 /// within [`H_BAR`], and its asymmetry within [`SYMMETRY_BAR`] of its
 /// largest element.
-fn h_against_pyscf(what: &str, m: &str, out: &Responded) {
+fn h_against_pyscf(what: &str, m: &str, plan: &fb_core_gpu::flow::Plan<Run>) {
     let x = 3 * atoms(m);
+    let (out, response) = (plan.output(Responder), plan.output(Producer));
     let h_ref = read(
         &format!("hessian_response_{m}_response.npy"),
         &[x, x],
         RESPONSE,
     );
-    let h_err = max_abs_difference(&out.response, &h_ref);
-    let largest = max_abs(&out.response);
+    let h_err = max_abs_difference(&response, &h_ref);
+    let largest = max_abs(&response);
     let asymmetry = (0..x)
         .flat_map(|r| (0..x).map(move |c| (r, c)))
-        .map(|(r, c)| (out.response[r * x + c] - out.response[c * x + r]).abs())
+        .map(|(r, c)| (response[r * x + c] - response[c * x + r]).abs())
         .fold(0.0, f64::max);
     println!(
         "{what}: {} sweeps ({} fp32), {} J/K passes; |H - H_pyscf| {h_err:.1e} of max \
@@ -1234,7 +1312,7 @@ fn plain(m: &str) -> Setup {
 fn formaldehydes_response_matches_pyscf() {
     let plan = responded("h2co", 8, plain("h2co"));
     let out = plan.output(Responder);
-    h_against_pyscf("h2co", "h2co", &out);
+    h_against_pyscf("h2co", "h2co", &plan);
     assert_eq!(out.passes, 0, "the products are the MO store's");
 }
 
@@ -1250,9 +1328,10 @@ fn formaldehydes_response_matches_pyscf() {
 fn waters_response_matches_pyscf_and_one_atom_a_batch() {
     let plan = responded("h2o", 5, plain("h2o"));
     let plain_out = plan.output(Responder);
-    h_against_pyscf("h2o", "h2o", &plain_out);
+    h_against_pyscf("h2o", "h2o", &plan);
     assert_eq!(plain_out.passes, 0, "the products are the MO store's");
-    let largest = max_abs(&plain_out.response);
+    let plain_h = plan.output(Producer);
+    let largest = max_abs(&plain_h);
     let one = responded(
         "h2o",
         5,
@@ -1261,7 +1340,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
             ..plain("h2o")
         },
     );
-    let off = max_abs_difference(&one.output(Responder).response, &plain_out.response);
+    let off = max_abs_difference(&one.output(Producer), &plain_h);
     println!("h2o at one atom a batch: |H - H_plain| {off:.1e}");
     assert!(
         off <= BATCH_BAR * largest,
@@ -1275,8 +1354,8 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
             ..plain("h2o")
         },
     );
+    let off = max_abs_difference(&fitted.output(Producer), &plain_h);
     let fitted = fitted.output(Responder);
-    let off = max_abs_difference(&fitted.response, &plain_out.response);
     println!(
         "h2o on the fitted passes: {} sweeps, {} passes; |H - H_store| {off:.1e}",
         fitted.sweeps, fitted.passes
@@ -1324,7 +1403,7 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
             "{what}: a true residual of {largest:e}"
         );
         u_against_pyscf(&what, "h2o", (s.dims.n_ao, s.nocc), &s.c, &out);
-        h_against_pyscf(&what, "h2o", &out);
+        h_against_pyscf(&what, "h2o", &plan);
     }
 }
 
