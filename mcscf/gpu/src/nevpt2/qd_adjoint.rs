@@ -84,6 +84,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
+use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
@@ -797,9 +798,12 @@ where
     stream.zero(y)?;
     let mut bars = part_mut(bars, 0, bars_len);
     stream.zero(&mut bars)?;
-    let qd = builders(
-        gpu, f, weights, integrals, strings, vectors, arrays, host, scratch,
-    )?;
+    let qd = {
+        let _builders = scope!("qd builders");
+        builders(
+            gpu, f, weights, integrals, strings, vectors, arrays, host, scratch,
+        )?
+    };
     let lens: Vec<usize> = qd
         .built
         .shape
@@ -955,6 +959,7 @@ impl Reverse<'_, '_, '_> {
                 .collect::<Result<Vec<EnergyBars<'_>>>>()?;
             let (mut pass, mut work) = split_at_mut(scratch, handoff);
             let mut transition = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                let _handoff = scope!("hand-off");
                 let [dm1_b, dm2_b, dm3_b] = got;
                 let [_, dm2, dm3] = qd.pair(bra, ket);
                 let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
@@ -985,6 +990,7 @@ impl Reverse<'_, '_, '_> {
                 add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
             };
             let mut lambda = part_mut(lambda, 0, m * m * q);
+            let _walk = scope!("qd walk backwards");
             walk(
                 qd,
                 &mut bars,

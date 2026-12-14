@@ -117,7 +117,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
@@ -829,6 +829,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     let mut kets: Vec<Vec<Vec<f64>>> = vec![vec![Vec::new(); 8]; n];
     if n > 1 {
         for (j, ket) in kets.iter_mut().enumerate() {
+            let _ket = scope!("ket forward");
             for &(k, class) in &walks {
                 let inputs = &pairs[at(j, j)];
                 ket[k] = class_energy(gpu, class, counts, blocks, inputs, batch, host, &mut work)?
@@ -849,6 +850,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
         for i in 0..j {
             let mut norms: [Vec<Vec<f64>>; 2] = [vec![Vec::new(); 8], vec![Vec::new(); 8]];
             for (o, (bra, ket)) in [(i, j), (j, i)].into_iter().enumerate() {
+                let _pair = scope!("pair backwards");
                 gpu.stream().zero(&mut pair_bars)?;
                 let (mut dm1, mut rest) = split_at_mut(&mut pair_bars, n2);
                 let (mut dm2, mut dm3) = split_at_mut(&mut rest, n4);
@@ -948,6 +950,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     let shared = &mut first[0];
     let mut own: Vec<Vec<ClassEnergy>> = Vec::new();
     for j in 0..n {
+        let _own = scope!("own backwards");
         let mut on = joined(&mut *shared, j.checked_sub(1).map(|r| &mut rest[r]));
         let mut classes = Vec::new();
         for (k, &class) in Class::ALL.iter().enumerate() {
@@ -980,6 +983,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
         .iter()
         .position(|&c| c == Class::Sijrs)
         .unwrap_or(2);
+    let _sijrs = scope!("sijrs backwards");
     let seed = Seed::Own {
         weight: trace,
         a: &[],
@@ -1189,6 +1193,15 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                 &mut energy,
                 1,
             )?;
+            // Every bar below is the weight's multiple, so at a weight of
+            // zero (QD at a coupling's W^PQ, tr W^PQ = R_P · R_Q = 0) the
+            // batch adds nothing past its norm and energy. Walked, its 1 × 1
+            // batched products at α = 0 are a cuBLAS memset a batch, n_core²
+            // n_virt² host launches: 24 s of decapentaene's 32 s walk (#3802).
+            if weight == 0.0 {
+                b0 = b1;
+                continue;
+            }
             let mut bar = part_mut(&mut prod, 0, len);
             let back = laid.permuted(&[1, 2, 0, 3]);
             let raw = Block::whole(&[nb, nv, nc, nv]);
