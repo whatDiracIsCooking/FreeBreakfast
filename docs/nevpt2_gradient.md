@@ -818,7 +818,18 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
-gpu0, as the energy's MO blocks are; the slabs are never held whole.
+gpu0, as the energy's MO blocks are; the slabs are never held whole
+(batching B and Λ themselves through the walks is #3984). **What works
+on them is batched**: Λ's copy for its symmetrization a batch of aux
+rows at a time, Λ on its way down to the orbital source term a batch of
+its orbital columns (Λ_L's second index, the slowest of B_MO's layout,
+so a batch is one run, and `EriManager::lambda` takes it over those
+columns alone), and z^c's two products, D B^L and z B^L and then
+D B^L z, a batch of aux rows (`fb_mcscf::nevpt2::zc::adjoint_batched`).
+Each is declared at the whole tensor where that is under 512 MiB and
+else at the widest batch under it, never under one row or column, the
+RDM tiles' cap (`TILE_BYTES`, narrowed by a test's `with_tile_cap`)
+(#3942).
 
 **The `n_act⁶` arrays are held whole, and the tile that forms them is
 capped.** dm3, f3ca and f3ac and their bars (PC diagonalizes dm3
@@ -860,6 +871,16 @@ RTX 3080, in GiB, the strings and sigmas (at most 1 MiB) left out:
 | **Device** | **2.042** | **2.785** | **2.924** | **28.660** | **28.929** |
 | Pinned: B's host end; the Lagrangian's (Λ's way down); the rest | 0.291; 0.308; 0.077 | 0.291; 0.311; 0.077 | 0.291; 0.311; 0.082 | 5.395; 5.580; 0.751 | 5.395; 5.580; 0.816 |
 
+Over #3942, L-RSB's SA(2) at QD state 1, `--budget-only` on the RTX 3080,
+in GiB: at CAS(12,12) the Lagrangian's one scratch is the adjoint's,
+1.976 (the hand-off's RDM tile beside the walk's), z^c's 0.582 and the
+source's 0.002, so the Lagrangian's is 7.160 and the device 19.841
+(gradient) and 20.109 (coupling); pinned 7.329 and 7.393, the
+Lagrangian's host end 1.182. At CAS(6,6) the device is 16.510 and 16.534
+and pinned 6.688 and 6.692, from 25.796, 25.820, 11.086 and 11.089. What
+is left past a 10 GiB card is B and Λ whole, 5.4 GiB each, and B's host
+end, #3984's.
+
 Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
 measured"), the RDM adjoints' tile at every determinant. Past it, what
 grows with the molecule is `n_aux n_mo²`: B, Λ, Λ's copy in the
@@ -887,6 +908,7 @@ keeps a factor over that.
 | Every adjoint (the RDMs', each class walk's, E(h, B, c)'s, E[W]'s, Φ's), ⟨bars, direction⟩ | the five-point difference of its forward along the direction | 1e-7 relative to the largest term | the difference's truncation and rounding |
 | The DF adjoints, the transition `rdm3`'s, (tu\|vw)'s bar | duality against the forward | 1e-12 relative | exact in arithmetic, linear or bilinear |
 | A walk in batches, an adjoint in tiles | whole | 1e-13; for the tiled RDM adjoint's y and Λ, of their term scale (below) | the same sums |
+| Λ's copy, its read-back and z^c's products in aux or column batches | whole | Λ's symmetrization exact; X, Φ, Λ^Φ, 𝒲 and y^c each element within 2 γ_K of its magnitudes' sum (below) | the same products, summed in another order |
 | z^c's stationarity; ∂E[W]/∂w_r against ⟨γ̄_SA, γ_r⟩ | the five-point difference | 1e-8 | the difference's truncation |
 | Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
 | The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |
@@ -924,6 +946,22 @@ moved h̄ and Λ by 3e-14 to 3e-13 of their largest element and y by 9e-17 to
 sums, carried through the walk's adjoint, which no term scale bounds. The
 forward's tiles are held where they are formed, `rdm3`'s tiles against one
 at 1e-13 (`fb-ci`), and through the class energies here.
+
+**The `n_aux n_mo²` batches** (#3942) are held against the whole under
+`with_tile_cap`. Λ's symmetrization is the same two products an element
+in any batch, so it is unchanged. Λ read back in batches of columns
+changes the order in which each element of D = Σ_L B^L_AO C Λ_L takes
+its K = n_aux n_ao + n_mo products, and z^c's batches the order of f's
+and 𝒲's sums over the aux rows and the gemms' shapes in each row's own.
+Each side is within γ_K = K u / (1 − K u) of the sum of its products'
+magnitudes T of the exact value, so the two within 2 γ_K T: X within
+`2 |C|ᵀ (2 γ_K + 2 γ_{n_ao+2}) T_D`, T_D = Σ_L |B^L_AO| |C| |Λ_L|;
+Λ^Φ within 2 γ_{2 n_mo + 4} of `|g| |z| + |w| |D| + ½ (|D| |B_L| |z| + its
+transpose)`; f and 𝒲 within 2 γ_K, K = n_aux (n_mo + 1) + n_mo + 1, of
+`|h| + Σ |g_L| |B_L| + ½ Σ |B_L| |D| |B_L|` and `Σ |w_L| |B_L| + ½ Σ
+|B_L| |z| |B_L|`, with |D| ≤ 2 on the core's diagonal and the active
+block; Φ and y^c through them. On water's CAS(4,4) the run measures X at
+under 1e-3 of its bar, 𝒲 at 4e-5 and y^c at 1e-6, and Λ^Φ unchanged.
 
 ## What a run measured
 

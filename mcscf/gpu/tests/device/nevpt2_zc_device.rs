@@ -26,6 +26,13 @@
 //!   within 1e-10 of itself (the roots are the solver's at a 1e-12
 //!   residual in each process). h̄ is z bitwise, Λ exactly symmetric and
 //!   𝒲 symmetric within 1e-14 of its largest.
+//! - **In aux batches against whole**
+//!   (`phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots`):
+//!   `zc::adjoint_batched` under `with_tile_cap` ([`BATCH_CAP`], seventeen
+//!   batches of seven aux rows) against `zc::adjoint` at the same z, one
+//!   root and three: h̄ bitwise, and Φ, Λ^Φ, 𝒲 and y^c element by element
+//!   within twice γ_K of an upper bound of the magnitudes each sums
+//!   ([`bars`]), K its longest chain of sums.
 //! - **Stationarity**
 //!   (`each_inactive_pair_of_phi_cancels_its_a_at_the_canonical_point`):
 //!   the core and the virtuals canonicalized over f at the three roots'
@@ -71,7 +78,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
-use fb_mcscf::nevpt2::adjoint::{Functional, orbital_source};
+use fb_mcscf::nevpt2::adjoint::{Functional, orbital_source, with_tile_cap};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 
@@ -110,6 +117,10 @@ const DIFFERENCE: f64 = 1e-7;
 const STATIONARY: f64 = 1e-8;
 /// Φ at the undisplaced point against the stored one, relative.
 const GUARD: f64 = 1e-10;
+/// The tile's cap that puts `zc::adjoint_batched`'s two products in
+/// batches of seven aux rows at water's 24 orbitals, 2 · 24² doubles a
+/// row: seventeen batches of its 116.
+const BATCH_CAP: usize = 1 << 16;
 
 /// The two cases: root 0 alone at weight 1, and the three roots.
 const CASES: [(&str, &[f64]); 2] = [("adjoint/roots1", &[1.0]), ("adjoint/roots3", &WEIGHTS)];
@@ -461,6 +472,149 @@ struct Adjoint {
     x: Vec<f64>,
     /// Φ at −2h, −h, h and 2h along each direction, then along θ.
     stencil: Vec<[f64; 4]>,
+    /// `zc::adjoint_batched` in batches of seven aux rows.
+    batched: Option<Batched>,
+}
+
+/// What `zc::adjoint_batched` under [`BATCH_CAP`] read back, and its bars
+/// against `zc::adjoint`'s ([`bars`]).
+struct Batched {
+    phi: f64,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    y: Vec<f64>,
+    w_act: Vec<f64>,
+    bars: Bars,
+}
+
+/// The most the batched Φ, Λ, 𝒲 and y may differ from the whole, element
+/// by element, by analysis ([`bars`]).
+struct Bars {
+    phi: f64,
+    lambda: Vec<f64>,
+    w_act: Vec<f64>,
+    y: Vec<f64>,
+}
+
+/// γ_k = k u / (1 − k u), u = 2⁻⁵³: the bound on a sum of k products'
+/// rounding, of the sum of their magnitudes, in any order.
+fn depth(k: usize) -> f64 {
+    let ku = k as f64 * f64::EPSILON / 2.0;
+    ku / (1.0 - ku)
+}
+
+/// `a b`, row-major `m × m`.
+fn product(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
+    let mut out = vec![0.0; m * m];
+    for x in 0..m {
+        for k in 0..m {
+            let v = a[x * m + k];
+            if v != 0.0 {
+                for y in 0..m {
+                    out[x * m + y] += v * b[k * m + y];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The bars of `zc::adjoint_batched` against `zc::adjoint` at z, the roots
+/// `c` at `weights` and `host`'s integrals, over `a` active orbitals. Each
+/// computes its quantity's sums in some order, so each is within γ_K of
+/// the sum of its products' magnitudes, T, of the exact value, and the two
+/// within 2 γ_K T of each other, K the longest chain of sums an element
+/// takes: the batches change the order of f's and 𝒲's sums over the aux
+/// rows, and the gemms' shapes in each row's own. The magnitudes are
+/// bounded from |B|, |z|, |h| and |D| ≤ 2 on the core's diagonal and over
+/// the active block (|γ_tu| ≤ √(γ_tt γ_uu) ≤ 2), so g and w by
+/// `Σ |D| |B_L|` and `Σ |z| |B_L|`:
+///
+/// - Λ^Φ_L: `|g_L| |z| + |w_L| |D| + ½ (|D| |B_L| |z| + its transpose)`,
+///   K = 2 n_mo + 4 (two products of n_mo terms and three additions);
+/// - f: `|h| + Σ_L |g_L| |B_L| + ½ Σ_L |B_L| |D| |B_L|`, and 𝒲's active
+///   block `Σ_L |w_L| |B_L| + ½ Σ_L |B_L| |z| |B_L|`, K = n_aux (n_mo + 1)
+///   + n_mo + 1; Φ = ⟨z, f⟩ then within `Σ |z| (2 γ_K + 2 γ_{n_mo²}) T_f`;
+/// - y^c_r, w_r times the sigma of 𝒲 + 𝒲ᵀ on c_r, each `(E_tu c)_K` at
+///   most 2 max|c_r| (two spin terms): `w_r 2 max|c_r| Σ_tu (Δ_tu +
+///   2 γ_{2 n_act² + 1} T_tu)`, T_tu and Δ_tu the operator's magnitude and
+///   difference from 𝒲's.
+fn bars(host: &Host<'_>, z: &[f64], (a, weights, c): (usize, &[f64], &[f64])) -> Bars {
+    let (m, q, nc) = (host.m, host.q, host.n_core);
+    let mut d = vec![0.0; m * m];
+    for i in 0..nc {
+        d[i * m + i] = 2.0;
+    }
+    for t in nc..nc + a {
+        for u in nc..nc + a {
+            d[t * m + u] = 2.0;
+        }
+    }
+    let z: Vec<f64> = z.iter().map(|v| v.abs()).collect();
+    let mut lambda = vec![0.0; q * m * m];
+    let mut f: Vec<f64> = host.h.iter().map(|v| v.abs()).collect();
+    let mut w_act = vec![0.0; a * a];
+    let mut b = vec![0.0; m * m];
+    for l in 0..q {
+        for (k, v) in b.iter_mut().enumerate() {
+            *v = host.b(k / m, k % m, l).abs();
+        }
+        let g: f64 = d.iter().zip(&b).map(|(x, y)| x * y).sum();
+        let w: f64 = z.iter().zip(&b).map(|(x, y)| x * y).sum();
+        let (db, zb) = (product(&d, &b, m), product(&z, &b, m));
+        let (dbz, bdb, bzb) = (
+            product(&db, &z, m),
+            product(&b, &db, m),
+            product(&b, &zb, m),
+        );
+        for x in 0..m {
+            for y in 0..m {
+                let k = x * m + y;
+                lambda[k * q + l] = g * z[k] + w * d[k] + 0.5 * (dbz[k] + dbz[y * m + x]);
+                f[k] += g * b[k] + 0.5 * bdb[k];
+            }
+        }
+        for t in 0..a {
+            for u in 0..a {
+                let k = (nc + t) * m + nc + u;
+                w_act[t + a * u] += w * b[k] + 0.5 * bzb[k];
+            }
+        }
+    }
+    let k_sums = q * (m + 1) + m + 1;
+    let phi = z
+        .iter()
+        .zip(&f)
+        .map(|(x, t)| x * t * (2.0 * depth(k_sums) + 2.0 * depth(m * m)))
+        .sum();
+    let lambda: Vec<f64> = lambda.iter().map(|t| 2.0 * depth(2 * m + 4) * t).collect();
+    let delta: Vec<f64> = w_act.iter().map(|t| 2.0 * depth(k_sums) * t).collect();
+    let operator: f64 = (0..a * a)
+        .map(|k| {
+            let (t, u) = (k % a, k / a);
+            let (dt, tt) = (
+                delta[t + a * u] + delta[u + a * t],
+                w_act[t + a * u] + w_act[u + a * t],
+            );
+            dt + 2.0 * depth(2 * a * a + 1) * tt
+        })
+        .sum();
+    let dim = c.len() / weights.len();
+    let y = (0..c.len())
+        .map(|k| {
+            let r = k / dim;
+            let largest = c[r * dim..][..dim]
+                .iter()
+                .fold(0.0_f64, |l, v| l.max(v.abs()));
+            weights[r] * 2.0 * largest * operator
+        })
+        .collect();
+    Bars {
+        phi,
+        lambda,
+        w_act: delta,
+        y,
+    }
 }
 
 /// The stationarity's point, and under the generator its stencil.
@@ -746,7 +900,8 @@ impl Host<'_> {
 }
 
 /// `zc::adjoint` at h, B and the first `weights.len()` roots, the adjoints
-/// zeroed first, and its Φ.
+/// zeroed first, and its Φ; with a `cap`, `zc::adjoint_batched` under
+/// `with_tile_cap(cap)`.
 #[allow(clippy::too_many_arguments, reason = "the probe's buffers")]
 fn adjoint_at(
     held: &mut Held<'_>,
@@ -757,6 +912,7 @@ fn adjoint_at(
     weights: &[f64],
     (h, b, c): (&[f64], &[f64], &[f64]),
     work: &mut [f64],
+    cap: Option<usize>,
 ) -> Result<f64> {
     let r = &s.reference;
     let (m, q, a) = (r.n_mo, s.dims.n_aux, r.n_act);
@@ -772,22 +928,36 @@ fn adjoint_at(
     gpu.stream().zero(&mut h_bar)?;
     gpu.stream().zero(&mut lambda)?;
     gpu.stream().zero(&mut y)?;
-    zc::adjoint(
-        gpu,
-        &f,
-        (part(&out.h_mo, 0, m * m), part(&out.b_mo, 0, q * m * m)),
-        (sigma, sets),
-        (weights, part(&out.vectors, 0, len)),
-        part(&out.z, 0, m * m),
-        (
-            &mut h_bar,
-            &mut lambda,
-            &mut y,
-            &mut part_mut(&mut out.w_act, 0, a * a),
+    let integrals = (part(&out.h_mo, 0, m * m), part(&out.b_mo, 0, q * m * m));
+    let (vectors, z) = (part(&out.vectors, 0, len), part(&out.z, 0, m * m));
+    let mut w_act = part_mut(&mut out.w_act, 0, a * a);
+    let adjoints = (&mut h_bar, &mut lambda, &mut y, &mut w_act);
+    match cap {
+        None => zc::adjoint(
+            gpu,
+            &f,
+            integrals,
+            (sigma, sets),
+            (weights, vectors),
+            z,
+            adjoints,
+            (&mut out.staging, work),
+            &mut out.scratch,
         ),
-        (&mut out.staging, work),
-        &mut out.scratch,
-    )
+        Some(cap) => with_tile_cap(cap, || {
+            zc::adjoint_batched(
+                gpu,
+                &f,
+                integrals,
+                (sigma, sets),
+                (weights, vectors),
+                z,
+                adjoints,
+                (&mut out.staging, work),
+                &mut out.scratch,
+            )
+        }),
+    }
 }
 
 /// `orbital_source` over the adjoints in place, at the orbitals `c` on the
@@ -988,6 +1158,7 @@ impl Step<Run> for Probe {
                 weights,
                 (&host_h, &host_b, c),
                 &mut work,
+                None,
             )?;
             source(held, s, manager, out)?;
             let mut got = Adjoint {
@@ -999,7 +1170,28 @@ impl Step<Run> for Probe {
                 w_act: download(held, &out.w_act, a * a, &mut out.staging)?,
                 x: download(held, &out.x, m * m, &mut out.staging)?,
                 stencil: Vec::new(),
+                batched: None,
             };
+            // Again in batches of seven aux rows, `zc::adjoint_batched`.
+            let phi = adjoint_at(
+                held,
+                s,
+                out,
+                &mut t.response,
+                sets,
+                weights,
+                (&host_h, &host_b, c),
+                &mut work,
+                Some(BATCH_CAP),
+            )?;
+            got.batched = Some(Batched {
+                phi,
+                h_bar: download(held, &out.h_bar, m * m, &mut out.staging)?,
+                lambda: download(held, &out.lambda, q * m * m, &mut out.staging)?,
+                y: download(held, &out.y, len, &mut out.staging)?,
+                w_act: download(held, &out.w_act, a * a, &mut out.staging)?,
+                bars: bars(&host, &z, (a, weights, c)),
+            });
             if let Some(step) = s.step {
                 let moved = |base: &[f64], by: &[f64], x: f64| -> Vec<f64> {
                     base.iter().zip(by).map(|(v, w)| v + x * w).collect()
@@ -1022,6 +1214,7 @@ impl Step<Run> for Probe {
                                 &moved(c, &d.c, x),
                             ),
                             &mut work,
+                            None,
                         )?;
                     }
                     got.stencil.push(e);
@@ -1042,6 +1235,7 @@ impl Step<Run> for Probe {
                         weights,
                         (&h, &b, c),
                         &mut work,
+                        None,
                     )?;
                 }
                 got.stencil.push(e);
@@ -1103,6 +1297,7 @@ impl Step<Run> for Probe {
             &WEIGHTS,
             (&canon_h, &canon_b, c),
             &mut work,
+            None,
         )?;
         source(held, s, manager, out)?;
         let mut st = Stationary {
@@ -1125,6 +1320,7 @@ impl Step<Run> for Probe {
                         &WEIGHTS,
                         (&h, &b, c),
                         &mut work,
+                        None,
                     )?;
                 }
                 st.stencil.push(e);
@@ -1299,6 +1495,50 @@ fn phis_adjoint_matches_the_difference_of_phi_at_one_and_three_roots() {
             off <= DIFFERENCE * scale,
             "{name} along θ: {off:e} off the difference, past {DIFFERENCE:e} of {scale:e}"
         );
+    }
+}
+
+/// `zc::adjoint_batched` with its products in seventeen batches of seven
+/// aux rows ([`BATCH_CAP`]) against `zc::adjoint`'s whole, at one root
+/// and at three: h̄ is z in both, bitwise; Φ, every element of Λ^Φ, 𝒲 and
+/// y^c within [`bars`]', set by analysis from the products' magnitudes.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots() {
+    let plan = run(None);
+    let probe = plan.output(Probe);
+    assert_eq!(probe.adjoints.len(), CASES.len());
+    for adj in &probe.adjoints {
+        let name = adj.name;
+        let got = adj.batched.as_ref().expect("the batched run");
+        for (k, (g, w)) in got.h_bar.iter().zip(&adj.h_bar).enumerate() {
+            assert_eq!(g.to_bits(), w.to_bits(), "{name}: h̄ at {k}");
+        }
+        let off = (got.phi - adj.phi).abs();
+        println!(
+            "{name}: Φ batched {:.15e}, whole {:.15e}, off {off:.1e}, bar {:.1e}",
+            got.phi, adj.phi, got.bars.phi
+        );
+        assert!(off <= got.bars.phi, "{name}: Φ off by {off:e}");
+        for (what, batched, whole, bar) in [
+            ("Λ", &got.lambda, &adj.lambda, &got.bars.lambda),
+            ("𝒲", &got.w_act, &adj.w_act, &got.bars.w_act),
+            ("y", &got.y, &adj.y, &got.bars.y),
+        ] {
+            assert_eq!(batched.len(), whole.len());
+            let mut worst = 0.0_f64;
+            for (k, ((x, y), b)) in batched.iter().zip(whole).zip(bar).enumerate() {
+                let off = (x - y).abs();
+                assert!(
+                    off <= *b,
+                    "{name}: {what} at {k} off by {off:e}, past {b:e}"
+                );
+                if *b > 0.0 {
+                    worst = worst.max(off / b);
+                }
+            }
+            println!("{name}: {what}'s worst element at {worst:.1e} of its bar");
+        }
     }
 }
 

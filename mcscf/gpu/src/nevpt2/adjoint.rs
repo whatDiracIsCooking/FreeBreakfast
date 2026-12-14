@@ -171,13 +171,16 @@ use super::sc_adjoint::{
 };
 use crate::{OP_N, OP_T};
 
-/// The most bytes of the tile of determinants a declared scratch holds
-/// for `rdm3`, its adjoint or the transition one's: the whole vector's
-/// where it is under this, else the widest tile under it, never under one
-/// determinant's (`docs/nevpt2_gradient.md`, "What it holds"). Half the
-/// class walk's bound, as the QD adjoint holds two tiles at once, the
-/// hand-off's and a root's own; a bound, not a tuning: the `n_act⁶`
-/// arrays beside them are held whole.
+/// The most bytes of a tile a declared scratch holds: of determinants for
+/// `rdm3`, its adjoint or the transition one's, and of aux rows or
+/// orbital columns for an `n_aux n_mo²` tensor's batch, Λ's copy for its
+/// symmetrization, Λ on its way down to the orbital source term, and z^c's
+/// two products: the whole where it is under this, else the widest tile
+/// under it, never under one determinant's, row's or column's
+/// (`docs/nevpt2_gradient.md`, "What it holds"). Half the class walk's
+/// bound, as the QD adjoint holds two tiles at once, the hand-off's and a
+/// root's own; a bound, not a tuning: the `n_act⁶` arrays beside them are
+/// held whole.
 const TILE_BYTES: usize = 1 << 29;
 
 thread_local! {
@@ -188,10 +191,11 @@ thread_local! {
 
 /// Runs `f` with the tile cap at `bytes` on this thread in place of the
 /// 512 MiB, restoring it after, a panic included: the declarations and the
-/// builds inside `f` take tiles of determinants under `bytes`, never under
-/// one determinant's. For a test that forms the RDMs in several tiles
-/// against one (`docs/nevpt2_gradient.md`, "The bars"); a run never sets
-/// it.
+/// builds inside `f` take tiles of determinants, and batches of aux rows
+/// or orbital columns, under `bytes`, never under one determinant's,
+/// row's or column's. For a test that forms the RDMs in several tiles, and
+/// Λ's copy, its read-back and z^c's products in several batches, against
+/// one (`docs/nevpt2_gradient.md`, "The bars"); a run never sets it.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
@@ -227,6 +231,14 @@ pub(super) fn capped(n_det: usize, len: impl Fn(usize) -> usize) -> usize {
     let per = len(1) - len(0);
     let width = CAP.get() / size_of::<f64>() / per.max(1);
     len(width.clamp(1, n_det.max(1)))
+}
+
+/// The widest batch of `total` rows of `per` doubles each whose bytes are
+/// under the cap ([`TILE_BYTES`] unless [`with_tile_cap`] sets it), at
+/// most `total` and at least one: an `n_aux n_mo²` tensor's batch of aux
+/// rows or orbital columns.
+pub(super) fn rows(per: usize, total: usize) -> usize {
+    (CAP.get() / size_of::<f64>() / per.max(1)).clamp(1, total.max(1))
 }
 
 /// The front of `scratch` an RDM build or adjoint over `n_det`
@@ -348,9 +360,10 @@ impl Functional {
     /// a CI vector of `n_det` determinants beside its walk's, which reuses
     /// the one scratch in turn: the most of [`Self::builders_scratch`]'s,
     /// each term's adjoint's, `rdm3_adjoint`'s at a tile of every
-    /// determinant capped as the forward's, h2e's adjoint's, and Λ's copy, `n_aux n_mo²`, for its
-    /// symmetrization; and the host end's, the forward's, which holds ε's
-    /// bars going up.
+    /// determinant capped as the forward's, h2e's adjoint's, and Λ's copy
+    /// for its symmetrization, `n_mo²` an aux row, a batch of rows capped
+    /// as the tile; and the host end's, the forward's, which holds ε's bars
+    /// going up.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -376,7 +389,7 @@ impl Functional {
         let mut device = forward
             .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
             .max(h2e_scratch(s.a))
-            .max(s.q * m * m)
+            .max(rows(m * m, s.q) * m * m)
             .max(m * m);
         for build in BUILDS {
             for term in build.terms {
@@ -398,7 +411,8 @@ impl Functional {
 
     /// The `(device, pinned)` doubles of scratch [`orbital_source`] takes
     /// over `n_ao` AO functions: D on gpu0, `n_ao n_mo`; and its host end,
-    /// Λ on its way down beside D on its way up, `n_aux n_mo² + n_ao n_mo`.
+    /// a batch of Λ's orbital columns on its way down, `n_aux n_mo` a
+    /// column, capped as the tile, beside D on its way up, `n_ao n_mo`.
     /// The manager's pass takes its own, made at
     /// `EriManager::lambda_least(dims, (n_mo, n_mo))`.
     ///
@@ -415,8 +429,8 @@ impl Functional {
     /// ```
     #[must_use]
     pub fn source_scratch(&self, n_ao: usize) -> (usize, usize) {
-        let m = self.n_mo();
-        (n_ao * m, self.counts.aux * m * m + n_ao * m)
+        let (m, q) = (self.n_mo(), self.counts.aux);
+        (n_ao * m, rows(q * m, m) * q * m + n_ao * m)
     }
 }
 
@@ -1194,25 +1208,38 @@ pub(super) fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
 }
 
 /// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
-/// `copy`'s head: exactly symmetric, each pair the same two products
-/// summed.
+/// `copy`'s head, a batch of the last axis at a time, as many as `copy`
+/// holds and [`rows`] admits: exactly symmetric, each pair the same two
+/// products summed, so the batches change no element.
 pub(super) fn symmetrize(
     gpu: &GpuResources,
     x: &mut impl DeviceSliceMut<f64>,
     (n, rest): (usize, usize),
     copy: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let len = n * n * rest;
-    let mut tmp = part_mut(copy, 0, len);
-    gpu.stream().copy_device(&mut tmp, &part(x, 0, len))?;
-    let from = Block::whole(&[n, n, rest]).permuted(&[1, 0, 2]);
-    permute(
-        gpu,
-        0.5,
-        (&tmp, &from),
-        0.5,
-        (&mut part_mut(x, 0, len), &Block::whole(&[n, n, rest])),
-    )
+    let nn = n * n;
+    let width = rows(nn, rest).min(copy.len() / nn.max(1)).max(1);
+    let whole = [n, n, rest];
+    let mut at = 0;
+    while at < rest {
+        let w = width.min(rest - at);
+        let (block, packed) = (
+            Block::of(&whole, &[0, 0, at], &[n, n, w]),
+            Block::whole(&[n, n, w]),
+        );
+        let mut tmp = part_mut(copy, 0, nn * w);
+        permute(
+            gpu,
+            1.0,
+            (&part(&*x, 0, x.len()), &block),
+            0.0,
+            (&mut tmp, &packed),
+        )?;
+        let from = packed.permuted(&[1, 0, 2]);
+        permute(gpu, 0.5, (&tmp, &from), 0.5, (&mut *x, &block))?;
+        at += w;
+    }
+    Ok(())
 }
 
 /// The SC-NEVPT2 correlation energy E(h, B, c) and its adjoints (the
@@ -1600,17 +1627,20 @@ pub fn sc_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// functional reads, a frozen core's included; `h_mo` is `Cᵀ h_AO C`,
 /// `h_bar` h̄ (`n_mo²`) and `lambda` Λ (`n_aux n_mo²` in B_MO's layout),
 /// all on gpu0, as [`sc_adjoint`] leaves them. D is `EriManager::lambda`'s,
-/// Λ brought down through the host end as its slab over every orbital
-/// twice, against C; `scratch` and the host end hold
-/// [`Functional::source_scratch`]'s doubles. The manager is the one B_MO
+/// Λ brought down through the host end a batch of its orbital columns at
+/// a time (Λ_L's second index, the slowest of B_MO's layout, so a batch is
+/// one run of Λ), each batch the slab over every orbital and the batch's,
+/// against C, into the batch's columns of D; `scratch` and the host end
+/// hold [`Functional::source_scratch`]'s doubles, the batch the widest
+/// they and the tile's cap hold. The manager is the one B_MO
 /// was transformed from, made at a least holding
 /// `EriManager::lambda_least(dims, (n_mo, n_mo))`; it takes no lock: the
 /// manager's and the GPUs' come in `held`, as for `EriManager::lambda`.
 ///
 /// # Errors
-/// `InvalidConfig`, before anything is enqueued, for a `scratch` or a host
-/// end under [`Functional::source_scratch`]'s or an extent past the BLAS's
-/// 32-bit dispatch; `EriManager::lambda`'s; a copy's, a gemm's or a
+/// `InvalidConfig`, before anything is enqueued, for a `scratch` under
+/// D's, a host end under one column's beside D, or an extent past the
+/// BLAS's 32-bit dispatch; `EriManager::lambda`'s; a copy's, a gemm's or a
 /// permute's failure.
 ///
 /// # Panics
@@ -1647,7 +1677,7 @@ pub fn orbital_source<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (n, m, q) = (dims.n_ao, f.n_mo(), f.counts.aux);
-    let (need, pinned) = f.source_scratch(n);
+    let (need, pinned) = (n * m, q * m + n * m);
     let room = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
@@ -1664,18 +1694,26 @@ pub fn orbital_source<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         })
     };
     let (ni, mi) = (blas("n_ao", n)?, blas("n_mo", m)?);
-    let (len, nm) = (q * m * m, n * m);
+    let (column, nm) = (q * m, n * m);
+    let width = rows(column, m).min((room - nm) / column);
 
-    // Λ down: it is the manager's slab as it lies, (Q, r, l) at
-    // Q + n_aux (r + n_mo l), every orbital back-transformed and free.
-    let end = crate::home(host, "nevpt2 orbital source's");
-    let mut end = turn_read!(held.gpu(0).stream().download(end, &lambda)?)?;
-    {
-        let (slab, d) = end.split_at_mut(len);
-        manager.lambda(dims, basis, held, (&*slab, m), (c, m), &mut d[..nm])?;
+    // Λ down a batch of columns at a time: each is the manager's slab as
+    // it lies, (Q, r, l) at Q + n_aux (r + n_mo l), every orbital r
+    // back-transformed and the batch's l free, into D's columns l.
+    let mut end = crate::home(host, "nevpt2 orbital source's");
+    let mut at = 0;
+    while at < m {
+        let w = width.min(m - at);
+        let len = column * w;
+        let batch = part(&lambda, column * at, len);
+        end = turn_read!(held.gpu(0).stream().download(end, &batch)?)?;
+        let (slab, d) = end.split_at_mut(width * column);
+        let into = &mut d[n * at..n * (at + w)];
+        manager.lambda(dims, basis, held, (&slab[..len], w), (c, m), into)?;
+        at += w;
     }
     // D to the end's head, and up.
-    end.copy_within(len..len + nm, 0);
+    end.copy_within(width * column..width * column + nm, 0);
     let gpu = held.gpu(0);
     let mut d = part_mut(scratch, 0, nm);
     *host = Some(turn_read!(gpu.stream().upload(&mut d, end)?)?);

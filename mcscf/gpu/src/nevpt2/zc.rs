@@ -95,7 +95,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::Functional;
+use super::adjoint::{Functional, rows};
 use crate::{OP_N, OP_T};
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
@@ -537,4 +537,378 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let square = Block::whole(&[m, m]);
     permute(gpu, 1.0, (&z, &square), 1.0, (h_bar, &square))?;
     Ok(phi)
+}
+
+/// Φ = ⟨z, f⟩ of the module's "Φ's adjoints", returned, with its adjoints
+/// added onto the caller's: `h_bar` (`n_mo²`) += z, `lambda` (`n_aux n_mo²`
+/// in B_MO's `[p][q][Q]` layout) += Λ^Φ, exactly symmetric in the pair
+/// where it was, and `y` (the vectors' layout) += y^c, raw; and 𝒲
+/// (`n_act²`, symmetric, `𝒲_tu` at `t + n_act u`) written into `w_act`.
+/// `h_mo` is h (`n_mo²`) and `b_mo` B_MO over every orbital, `z` the
+/// multipliers ([`multipliers`]'), the roots `vectors`, `weights.len()`
+/// side by side in the sigma's full layout at those weights; one root is
+/// weight 1. Everything is on gpu0, enqueued on `gpu`'s stream; the
+/// sigma's integrals are left the one-body operator 𝒲 + 𝒲ᵀ's. Three reads:
+/// the γs, 𝒲 and Φ, and the sigma's staging's upload, each through the
+/// host end; `work` is host scratch, `scratch` device, each at least
+/// [`adjoint_batched_scratch`]'s.
+///
+/// [`adjoint`]'s arithmetic with B read a batch of aux rows at a time
+/// (`docs/nevpt2_gradient.md`, "What it holds"): g and w whole first, then
+/// each batch's rows of B packed, its products D B^L and z B^L and
+/// (D B^L z) formed in two batch-sized runs, its rows of Λ^Φ added onto
+/// the caller's and its terms of f and 𝒲 summed onto theirs. The batch is
+/// the widest `scratch` holds under the tile's cap
+/// ([`super::adjoint::with_tile_cap`]), never under one row; every
+/// element of Λ^Φ is a sum over its own aux row alone, and f's and 𝒲's
+/// take their sums over the rows in the batches' order.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a scratch under one
+/// aux row's, a host end or a host work under [`adjoint_batched_scratch`]'s,
+/// or an extent past the BLAS's 32-bit dispatch; an enqueue's, a read's, the sigma's or a BLAS call's
+/// failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo())
+        && eq!(z.len(), f.n_mo() * f.n_mo())
+        && eq!(h_bar.len(), f.n_mo() * f.n_mo()),
+    "h, z and h̄ are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo())
+        && eq!(lambda.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B and Λ are n_aux n_mo²"
+)]
+#[debug_requires(le!(1, f.counts.act), "an active orbital")]
+#[debug_requires(eq!(w_act.len(), f.counts.act * f.counts.act), "𝒲 is n_act²")]
+#[debug_requires(
+    !weights.is_empty() && weights.iter().all(|w| *w >= 0.0)
+        && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+    "the weights are an average: non-negative, summing to 1"
+)]
+#[debug_requires(
+    eq!(vectors.len(), weights.len() * sigma.dim(CiLayout::Full)) && eq!(y.len(), vectors.len()),
+    "a vector a weight, and y the vectors'"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the integrals, the sigma, the roots, z, the four adjoints and the three scratches"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the module's table, quantity by quantity"
+)]
+#[track_caller]
+pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    z: Part<'_, f64>,
+    (h_bar, lambda, y, w_act): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<f64> {
+    let (m, nc, a, q) = (
+        f.n_mo(),
+        f.frozen + f.counts.core,
+        f.counts.act,
+        f.counts.aux,
+    );
+    let roots = weights.len();
+    let n_det = sigma.dim(CiLayout::Full);
+    let sigma_work = sigma.scratch_len(CiLayout::Full);
+    let (need, pinned, host_work) =
+        batched_lens(f, roots, (n_det, sigma_work, sigma.staging_len()), 1);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < need || room < pinned || work.len() < host_work {
+        return Err(Error::config(format!(
+            "nevpt2 z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
+             work {}, under the {need}, {pinned} and {host_work} it takes",
+            scratch.len(),
+            work.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 z^c adjoint: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, mmi, qi, ai) = (
+        blas("n_mo", m)?,
+        blas("n_mo²", m * m)?,
+        blas("n_aux", q)?,
+        blas("n_act", a)?,
+    );
+    let (mm, aa) = (m * m, a * a);
+    let stream = gpu.stream();
+
+    let (mut d, mut rest) = split_at_mut(scratch, mm);
+    let (mut g, mut rest) = split_at_mut(&mut rest, q);
+    let (mut w, mut rest) = split_at_mut(&mut rest, q);
+    let (mut fock, mut rest) = split_at_mut(&mut rest, mm);
+    let (mut w_phi, mut rest) = split_at_mut(&mut rest, aa + 1);
+
+    // Each root's γ, down; γ_SA on the host, symmetrized, and D up.
+    {
+        let (mut gammas, mut sigma_scratch) = split_at_mut(&mut rest, aa * roots);
+        for r in 0..roots {
+            sigma.rdm1(
+                gpu,
+                strings.0,
+                strings.1,
+                CiLayout::Full,
+                &part(&vectors, r * n_det, n_det),
+                &mut part_mut(&mut gammas, r * aa, aa),
+                &mut sigma_scratch,
+            )?;
+        }
+        let end = crate::home(host, "nevpt2 z^c adjoint's");
+        let mut end = turn_read!(stream.download(end, &part(&gammas, 0, aa * roots))?)?;
+        let gamma = &mut work[..aa];
+        gamma.fill(0.0);
+        for (r, &weight) in weights.iter().enumerate() {
+            for (k, g) in gamma.iter_mut().enumerate() {
+                *g += weight * end[r * aa + k];
+            }
+        }
+        let dens = &mut end[..mm];
+        dens.fill(0.0);
+        for i in 0..nc {
+            dens[i * (m + 1)] = 2.0;
+        }
+        for t in 0..a {
+            for u in 0..a {
+                dens[(nc + t) + m * (nc + u)] = 0.5 * (gamma[t * a + u] + gamma[u * a + t]);
+            }
+        }
+        *host = Some(turn_read!(stream.upload(&mut d, end)?)?);
+    }
+
+    // g = B vec(D) and w = B vec(z), B an n_aux × n_mo² matrix.
+    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &d, 0.0, &mut g)?;
+    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &z, 0.0, &mut w)?;
+    stream.copy_device(&mut fock, &h_mo)?;
+    stream.zero(&mut part_mut(&mut w_phi, 0, aa))?;
+
+    // A batch of aux rows at a time, `width` the widest the two runs hold.
+    let width = rows(2 * mm, q).min(rest.len() / (2 * mm));
+    let (mut one, mut two) = split_at_mut(&mut rest, width * mm);
+    let whole = [m, m, q];
+    let mut q0 = 0;
+    while q0 < q {
+        let nb = width.min(q - q0);
+        let (wi, wmi) = (blas("an aux batch", nb)?, blas("its n_mo rows", nb * m)?);
+        let stride = (nb * m) as i64;
+        let (rows_of, packed) = (
+            Block::of(&whole, &[0, 0, q0], &[m, m, nb]),
+            Block::whole(&[m, m, nb]),
+        );
+        let (g_b, w_b) = (part(&g, q0, nb), part(&w, q0, nb));
+        let mut b = part_mut(&mut one, 0, nb * mm);
+        let mut left = part_mut(&mut two, 0, nb * mm);
+        // The batch's rows of B, `[p][r][Q]` over its rows.
+        permute(gpu, 1.0, (&b_mo, &rows_of), 0.0, (&mut b, &packed))?;
+        // 𝒲 = Σ_L w_L B_L,aa − ½ Σ_{L,r} B_L,rt (z B_L)_ru over the batch,
+        // as `adjoint`'s.
+        gpu.gemm_strided_batched(
+            OP_N, OP_N, wi, mi, mi, 1.0, &b, wi, stride, &z, mi, 0, 0.0, &mut left, wi, stride, mi,
+        )?;
+        {
+            let mut w_aa = part_mut(&mut w_phi, 0, aa);
+            let (at, len) = (nb * m * nc, nb * m * a);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ai,
+                ai,
+                wmi,
+                -0.5,
+                &part(&b, at, len),
+                wmi,
+                &part(&left, at, len),
+                wmi,
+                1.0,
+                &mut w_aa,
+                ai,
+            )?;
+            let at = nb * (nc + m * nc);
+            gpu.gemm_strided_batched(
+                OP_T,
+                OP_N,
+                ai,
+                1,
+                wi,
+                1.0,
+                &part(&b, at, b.len() - at),
+                wi,
+                stride,
+                &w_b,
+                wi,
+                0,
+                1.0,
+                &mut w_aa,
+                ai,
+                a as i64,
+                ai,
+            )?;
+        }
+        // f += Σ_L g_L B_L − ½ Σ_{L,r} B_L,rp (D B_L)_rq over the batch.
+        gpu.gemv(OP_T, wi, mmi, 1.0, &b, wi, &g_b, 1.0, &mut fock)?;
+        gpu.gemm_strided_batched(
+            OP_N, OP_N, wi, mi, mi, 1.0, &b, wi, stride, &d, mi, 0, 0.0, &mut left, wi, stride, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, wmi, -0.5, &b, wmi, &left, wmi, 1.0, &mut fock, mi,
+        )?;
+        // (D B_L z)_rq into the first run, B's rows done with; S = prod +
+        // prodᵀ per L into the second, exactly symmetric.
+        let mut prod = b;
+        gpu.gemm(
+            OP_N, OP_N, wmi, mi, mi, 1.0, &left, wmi, &z, mi, 0.0, &mut prod, wmi,
+        )?;
+        permute(gpu, 1.0, (&prod, &packed), 0.0, (&mut left, &packed))?;
+        permute(
+            gpu,
+            1.0,
+            (&prod, &packed.permuted(&[1, 0, 2])),
+            1.0,
+            (&mut left, &packed),
+        )?;
+        // The batch's Λ^Φ = g zᵀ + w Dᵀ − ½ S into the first run, and onto
+        // Λ's rows.
+        gpu.gemm(
+            OP_N, OP_T, wi, mmi, 1, 1.0, &g_b, wi, &z, mmi, 0.0, &mut prod, wi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, wi, mmi, 1, 1.0, &w_b, wi, &d, mmi, 1.0, &mut prod, wi,
+        )?;
+        permute(gpu, -0.5, (&left, &packed), 1.0, (&mut prod, &packed))?;
+        permute(gpu, 1.0, (&prod, &packed), 1.0, (&mut *lambda, &rows_of))?;
+        q0 += nb;
+    }
+    // Φ = ⟨z, f⟩, after 𝒲 in its read.
+    gpu.gemv(
+        OP_T,
+        mmi,
+        1,
+        1.0,
+        &z,
+        mmi,
+        &fock,
+        0.0,
+        &mut part_mut(&mut w_phi, aa, 1),
+    )?;
+    stream.copy_device(w_act, &part(&w_phi, 0, aa))?;
+
+    // 𝒲 and Φ down; 𝒲 + 𝒲ᵀ, row-major, the sigma's one-body operator.
+    let end = crate::home(host, "nevpt2 z^c adjoint's");
+    let end = turn_read!(stream.download(end, &w_phi)?)?;
+    let phi = end[aa];
+    let (operator, eri) = work[..aa + a.pow(4)].split_at_mut(aa);
+    for t in 0..a {
+        for u in 0..a {
+            operator[t * a + u] = end[t + a * u] + end[u + a * t];
+        }
+    }
+    eri.fill(0.0);
+    *host = Some(turn_read!(
+        sigma.set_integrals(stream, 0.0, operator, eri, end)?
+    )?);
+
+    // y^c: one sigma of the roots, each column added at its weight.
+    {
+        let (mut y_c, mut sigma_scratch) = split_at_mut(&mut rest, n_det * roots);
+        sigma.apply(
+            gpu,
+            strings.0,
+            strings.1,
+            CiLayout::Full,
+            &vectors,
+            &mut y_c,
+            &mut sigma_scratch,
+        )?;
+        let one = Block::whole(&[n_det]);
+        for (r, &weight) in weights.iter().enumerate() {
+            permute(
+                gpu,
+                weight,
+                (&part(&y_c, r * n_det, n_det), &one),
+                1.0,
+                (&mut part_mut(y, r * n_det, n_det), &one),
+            )?;
+        }
+    }
+    let square = Block::whole(&[m, m]);
+    permute(gpu, 1.0, (&z, &square), 1.0, (h_bar, &square))?;
+    Ok(phi)
+}
+
+/// The `(device, host end, host work)` doubles [`adjoint_batched`] takes:
+/// [`adjoint_scratch`]'s with its two `n_aux n_mo²` products a batch of
+/// aux rows each, the widest under the tile's cap
+/// ([`super::adjoint::with_tile_cap`]), never under one row.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::zc::{adjoint_batched_scratch, adjoint_scratch};
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1, electrons: 4 };
+/// // Ten rows fit the cap: one batch, the whole products'.
+/// assert_eq!(adjoint_batched_scratch(&f, 3, &sigma), adjoint_scratch(&f, 3, &sigma));
+/// // Two rows' bytes: the products a batch of two rows each.
+/// let (device, ..) = with_tile_cap(2 * 2 * 144 * 8, || adjoint_batched_scratch(&f, 3, &sigma));
+/// assert!(device < adjoint_scratch(&f, 3, &sigma).0);
+/// assert!(device >= 2 * 2 * 144);
+/// ```
+#[must_use]
+pub fn adjoint_batched_scratch(
+    f: &Functional,
+    roots: usize,
+    sigma: &SigmaSpans,
+) -> (usize, usize, usize) {
+    let m = f.n_mo();
+    batched_lens(
+        f,
+        roots,
+        (
+            sigma.dim(CiLayout::Full),
+            sigma.scratch_len(CiLayout::Full),
+            sigma.staging_len(),
+        ),
+        rows(2 * m * m, f.counts.aux),
+    )
+}
+
+/// [`lens`] with the two products `width` aux rows each.
+fn batched_lens(
+    f: &Functional,
+    roots: usize,
+    (n_det, work, staging): (usize, usize, usize),
+    width: usize,
+) -> (usize, usize, usize) {
+    let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
+    let held = 2 * m * m + 2 * q + a * a + 1;
+    let phases = (a * a * roots + work)
+        .max(2 * width * m * m)
+        .max(n_det * roots + work);
+    let host = (a * a * roots).max(m * m).max(a * a + 1).max(staging);
+    (held + phases, host, a * a + a.pow(4))
 }
