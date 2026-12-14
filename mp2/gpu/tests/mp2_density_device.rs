@@ -229,7 +229,7 @@ fn tenants(s: &Shared) -> Tenants {
 
 /// The gradient's three-center term's tenants at the system's dimensions.
 fn gradient_tenants(s: &Shared) -> DfGradient {
-    DfGradient::new(&s.dims, (s.basis.natoms() as usize, s.dims.n_ao))
+    DfGradient::new(&s.dims, (s.basis.natoms() as usize, s.dims.n_ao), false)
 }
 
 /// What the probe leaves: its gpu0 buffers, then every host result.
@@ -642,6 +642,7 @@ impl Step<Run> for Probe {
                 (&out.gamma, &p_mo, &out.p_ao),
                 [store, partner, d_vec, d_rel_vec],
                 [&mut out.three_center, &mut out.w],
+                None,
                 None,
             )?;
         }
