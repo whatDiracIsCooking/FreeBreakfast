@@ -2042,7 +2042,7 @@ fn the_stability_checks_refusals_when_planned() {
 /// `scf.json` of more follows than a run makes; `[cubic] load` beside
 /// `[cubic] terms` and `[mp2_hessian] load` beside `[hessian] terms`,
 /// whose groups and parts no file holds; and `[df_gradient] load`
-/// under `"mp2_hessian"` without `[mp2_df_hessian] load`, whose sides for
+/// under `"mp2_hessian"` without `[df_hessian] load`, whose sides for
 /// the Hessian no file holds.
 #[test]
 fn a_load_no_file_can_serve_is_refused_when_planned() {
@@ -2128,15 +2128,15 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
         "the MP2 gradient's sides",
         config,
         ErrorKind::InvalidConfig,
-        &["[df_gradient] load = true beside [mp2_df_hessian]"],
+        &["[df_gradient] load = true beside [df_hessian]"],
     );
 }
 
 /// The Hessian's values refused at their line: a `[df_hessian]
 /// cross_pair_threshold` not positive and a `[scf.response]
-/// moment_derivatives` past the octupole `InvalidConfig`; and
-/// `[df_hessian]` beside `[mp2]`, whose Hessian plans no `df_hessian`,
-/// `InvalidConfig` as a table the plan does not hold.
+/// moment_derivatives` past the octupole `InvalidConfig`; and a
+/// `[df_hessian] cross_pair_threshold` beside `[mp2]`, whose cross terms
+/// take every pair, `InvalidConfig`.
 #[test]
 fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
     for (what, calculation, key, kind, names) in [
@@ -2162,7 +2162,7 @@ fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
             "[mp2]\n[hessian]\n",
             "[df_hessian]\ncross_pair_threshold = 1e-6",
             ErrorKind::InvalidConfig,
-            &["[df_hessian] is set, but the plan does not hold step 'df_hessian'"][..],
+            &["[df_hessian] cross_pair_threshold = 0.000001 screens the SCF's occupied pairs"][..],
         ),
     ] {
         let config = water_config(
@@ -2246,8 +2246,8 @@ fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
         ("[mp2]\n[gradient]\n", "gradient", "gradient.json"),
         (
             "[mp2]\n[hessian]\n",
-            "mp2_df_hessian",
-            "mp2_explicit_hessian.npy",
+            "df_hessian",
+            "three_center_hessian.npy",
         ),
         (
             "[mp2]\n[hessian]\n",

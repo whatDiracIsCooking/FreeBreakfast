@@ -3,9 +3,9 @@
 //! budgeted dry, and its refusals, each an `Error` value.
 //!
 //! - Water with its core frozen: the plan is the gradient's chain,
-//!   `hessian_shell`, `mo_store`, `hessian_response` and the four DF-MP2
-//!   Hessian steps, and none of the DF-RHF gradient's or Hessian's other
-//!   steps; `mp2_gradient` and `mp2_hessian` write by default and the other
+//!   `hessian_shell`, `mo_store`, `hessian_response`, `one_electron_hessian`
+//!   and `df_hessian` over MP2 and the three DF-MP2 Hessian steps, and none
+//!   of the DF-RHF gradient's or Hessian's other steps; `mp2_gradient` and `mp2_hessian` write by default and the other
 //!   steps do not; `[scf.response] tolerance` is 1e-10 unless the table sets it;
 //!   `mp2` reads `mp2_density`, whose walk gives the energy, and
 //!   `mp2_density` reads `scf` and `mp2_pairs` alone.
@@ -25,7 +25,7 @@
 //!   with `[gradient]` alone does not.
 //! - `"mp2_gradient"` no longer reads the DF-MP2 Hessian's tables, which
 //!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
-//!   refused at parsing.
+//!   refused at parsing, and so is `[df_hessian]`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -82,9 +82,10 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
 }
 
 /// Water's chain planned and budgeted dry: the gradient's chain, the
-/// DF-RHF Hessian's response and the four DF-MP2 Hessian steps, and none
-/// of the DF-RHF gradient's or Hessian's others; the defaults' writes and
-/// the CPHF's tolerance.
+/// DF-RHF Hessian's response, `one_electron_hessian` and `df_hessian` over
+/// MP2 and the three DF-MP2 Hessian steps, and none of the DF-RHF
+/// gradient's or Hessian's others; the defaults' writes and the CPHF's
+/// tolerance.
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
@@ -92,7 +93,8 @@ fn waters_chain_is_planned_and_budgeted() {
     for step in [
         "df_gradient",
         "hessian_response",
-        "mp2_df_hessian",
+        "one_electron_hessian",
+        "df_hessian",
         "mp2_hessian_amplitudes",
         "mp2_hessian_response",
     ] {
@@ -116,14 +118,15 @@ fn waters_chain_is_planned_and_budgeted() {
         "hessian_shell",
         "mo_store",
         "hessian_response",
-        "mp2_df_hessian",
+        "one_electron_hessian",
+        "df_hessian",
         "mp2_hessian_amplitudes",
         "mp2_hessian_response",
         "mp2_hessian",
     ] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in ["one_electron_hessian", "df_hessian", "hessian"] {
+    for step in ["response_hessian", "hessian"] {
         assert!(!steps.contains(&step), "{step} in {steps:?}");
     }
     the_density_phase_gives_the_energy(&plan);
@@ -316,7 +319,7 @@ fn a_device_caps_refusal_names_the_mp2_grant_that_fits() {
 #[test]
 fn mp2_gradient_reads_no_hessian_table() {
     for table in [
-        "mp2_df_hessian",
+        "df_hessian",
         "mp2_hessian_amplitudes",
         "mp2_hessian_response",
         "mp2_hessian",

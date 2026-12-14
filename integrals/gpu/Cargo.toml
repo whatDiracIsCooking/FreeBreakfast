@@ -34,10 +34,12 @@ fb-recipes.workspace = true
 fb-integrals-sys.workspace = true
 # The warning of a batch width of one.
 log.workspace = true
-# The DF-RHF Hessian's M¹, gathered from hessian_shell's store on the host
-# pool (`EriManager::rhf_hessian`); and, in the tests, the host metric's
-# gradient and derivatives, against which the manager's derivative passes
-# are checked (tests/jk_derivative_device.rs and others).
+# The cubic's M¹, gathered from hessian_shell's store, its metric's
+# second and third derivatives and its one-electron first derivatives on
+# the host pool (src/df_eri/rhf_cubic*.rs); and, in the
+# tests, the host metric's gradient and derivatives, against which the
+# manager's derivative passes are checked (tests/jk_derivative_device.rs
+# and others).
 fb-integrals-host.workspace = true
 
 [dev-dependencies]

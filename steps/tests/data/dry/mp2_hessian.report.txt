@@ -10,7 +10,6 @@ mp2_lagrangian: Λ° and Λᵛ in aux batches of at most 0 and 0 rows; max |ℓ|
 mp2_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
 df_gradient: aux batches of at most 0 of 116 rows, fused
 gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
-mp2_df_hessian: max |explicit part| = 0.000000e0 hartree/bohr²
 mp2_hessian_amplitudes: batches of 3 of 3 atoms, the phase resident in blocks of 4, 9 perturbations a pass; max |amplitudes' part| = 0.000000e0 hartree/bohr²
 mp2_hessian_response: derivative runs of 3 of 3 atoms; max |response part| = 0.000000e0 hartree/bohr²
 mp2_hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest

@@ -57,12 +57,16 @@
 //!   water, 2.4e-8; and the CPHF and the Z-vector at 1e-10, first order in
 //!   their residuals, under 1e-9.
 //! - **`[hessian] terms` on water: the three parts sum to the
-//!   unsymmetrized total within 1e-12**, the adds' rounding.
+//!   unsymmetrized total within 1e-12**, the adds' rounding, and each is
+//!   its steps' within 1e-12 of its largest element: the explicit part
+//!   rebuilt from its eight pieces, its metric term formed again.
 //! - **The narrowest batches and two logical GPUs against the plain run,
 //!   1e-10 of the largest element**, the Hessian's and the dipole
 //!   derivative's: the same arithmetic but for the order of the sums. No
 //!   bitwise check.
-//! - **The four steps' round trips** through their files
+//! - **The four steps' round trips** (`df_hessian`'s over MP2,
+//!   `mp2_hessian_amplitudes`', `mp2_hessian_response`'s and
+//!   `mp2_hessian`'s) through their files
 //!   (`docs/step_files.md`, "The round-trip tests"), the chain run on
 //!   water in STO-3G over cc-pVDZ-JKFIT, the least basis the steps take.
 //!   What a load reads from a file is bitwise, the bytes the first run
@@ -94,7 +98,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan, Step};
 use fb_steps::{
-    Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
+    Config, DfHessian, EriStep, HessianResponseStep, MainBus, Mp2, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, Run, ScfStep,
 };
 use serde_json::Value;
@@ -368,14 +372,20 @@ fn the_three_parts_sum_to_the_total() {
     let names: Vec<&str> = h.terms().map(|(name, _)| name).collect();
     assert_eq!(names, ["explicit", "amplitudes", "response"]);
     let steps = [
-        plan.output(Mp2DfHessianStep).total().to_vec(),
+        crate::mp2_df_hessian_device::explicit(&plan),
         plan.output(Mp2HessianAmplitudesStep).rows().to_vec(),
         plan.output(Mp2HessianResponseStep).total().to_vec(),
     ];
     let x = (h.total().len() as f64).sqrt() as usize;
     let mut sum = vec![0.0; h.total().len()];
     for ((name, term), step) in h.terms().zip(&steps) {
-        assert_eq!(term, &step[..], "{name}: the step's part");
+        // The explicit part rebuilt from its pieces, its metric term
+        // formed again: the adds' rounding; the other two the steps' own.
+        let off = common::max_abs_difference(term, step);
+        assert!(
+            off <= TERMS_BAR * common::max_abs(step),
+            "{name}: the steps' part, {off:e}"
+        );
         sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
     }
     // The total is the sum symmetrized: each pair's mean.
@@ -667,24 +677,34 @@ fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
     assert_eq!(bits(b.field()), bits(a.field()), "the field's");
 }
 
-/// Water's explicit part written, then loaded: its terms and their sum
+/// Water's `df_hessian` over MP2 written, then loaded: its three terms
 /// bitwise; the Hessian after it at its bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-fn waters_loaded_mp2_df_hessian_gives_the_same_hessian() {
+fn waters_loaded_df_hessian_gives_the_same_hessian() {
     let _card = common::hold_the_card();
-    let (ran, loaded) =
-        round_trip_part::<Mp2DfHessianStep>("mp2_hessian_device_df", &["mp2_explicit_hessian.npy"]);
-    let (a, b) = (
-        ran.plan.output(Mp2DfHessianStep),
-        loaded.plan.output(Mp2DfHessianStep),
+    let (ran, loaded) = round_trip_part::<DfHessian<Mp2>>(
+        "mp2_hessian_device_df",
+        &[
+            "three_center_hessian.npy",
+            "coulomb_cross_hessian.npy",
+            "exchange_cross_hessian.npy",
+        ],
     );
-    assert_eq!(b.terms().count(), a.terms().count(), "the terms");
-    for ((name, want), (_, got)) in a.terms().zip(b.terms()) {
+    let step = DfHessian::<Mp2>(std::marker::PhantomData);
+    let (a, b) = (ran.plan.output(step), loaded.plan.output(step));
+    assert_eq!(
+        bits(b.three_center()),
+        bits(a.three_center()),
+        "three_center"
+    );
+    for (name, want, got) in [
+        ("coulomb_cross", a.cross()[0], b.cross()[0]),
+        ("exchange_cross", a.cross()[1], b.cross()[1]),
+    ] {
         assert_eq!(bits(got), bits(want), "{name}");
     }
-    assert_eq!(bits(b.total()), bits(a.total()), "the part");
 }
 
 /// Water's MP2 Hessian written, then loaded: `hessian.npy`'s total, the

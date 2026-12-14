@@ -673,9 +673,10 @@ The one-electron store's bytes are `hessian_shell`'s, in
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 
 The cross terms' screen is `df_hessian`'s, in `[df_hessian]`, a tuning
-table too, read where the SCF's Hessian is planned and refused beside
-`[mp2]` or `[casscf]`, whose Hessians plan no `df_hessian`, as any
-table of a step the plan does not hold is; beside `[cubic]` the key is
+table too, read where the SCF's or MP2's Hessian is planned and refused
+beside `[casscf]`, whose Hessian plans no `df_hessian`, as any table of
+a step the plan does not hold is; beside `[mp2]` the key is refused,
+`InvalidConfig`, MP2's cross terms taking every pair; beside `[cubic]` the key is
 refused, `Unsupported`, the first-order stores taking every pair
 ([`cubic.md`](cubic.md), "Config"):
 
@@ -750,7 +751,9 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, and densities)
   steps"): the generic body gathers M¹ and makes the one
   `fb_integrals::EriManager::hessian` call; the SCF's hook gives the
   pair `(d, D)` at `densities`' D and the pairs' store twice, or
-  localized under `[df_hessian] cross_pair_threshold`.
+  localized under `[df_hessian] cross_pair_threshold`. `DfHessian<Mp2>`
+  is the same body over MP2's hook ([`mp2_hessian.md`](mp2_hessian.md),
+  "Steps").
 - **`hessian_response`**, on every GPU under the manager's lock: the
   MO stacks inside the run's one derivative J/K call, S^x, h^x and M¹
   gathered from `hessian_shell`'s store, then the right-hand sides a

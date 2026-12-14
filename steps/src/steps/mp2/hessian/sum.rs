@@ -15,24 +15,32 @@
 //! derivative and the polarizability again from the steps before it,
 //! which still run.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian;
+use fb_integrals_host::df_metric_hessian::metric_hessian;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod analysis;
+
+use analysis::analyse;
+
 use super::amplitudes::Mp2HessianAmplitudesStep;
-use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
-use crate::steps::hessian::{ORIGIN, harmonic_layout, rows};
+use crate::steps::hessian::df::DfHessian;
+use crate::steps::hessian::{harmonic_layout, rows};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::Mp2ResponseStep;
+use crate::steps::one_electron_hessian::OneElectronHessian;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
 /// The three parts by name, in the order [`Mp2HessianOutput::terms`]
 /// holds them: `hessian.json`'s `terms` keys, the dense script's
@@ -57,9 +65,13 @@ const FILE: &str = "hessian.npy";
 /// H = H_explicit + H_amplitudes + H_response
 /// ```
 ///
-/// `mp2_df_hessian`'s, `mp2_hessian_amplitudes`' and
-/// `mp2_hessian_response`'s, each `3 n_atom × 3 n_atom` at `x 3 n_atom +
-/// y`, `x = 3 A + k`, in hartree/bohr². The step sums them, takes the
+/// the explicit part the one-electron terms at D_rel and W
+/// (`one_electron_hessian`'s), the explicit pass's three-center term and
+/// cross terms (`df_hessian`'s) and the metric's, `Σ W_PQ d²(P|Q)` at
+/// `df_gradient`'s weights, which the step forms on the host pool, the
+/// other two `mp2_hessian_amplitudes`' and `mp2_hessian_response`'s; each
+/// `3 n_atom × 3 n_atom` at `x 3 n_atom + y`, `x = 3 A + k`, in
+/// hartree/bohr². The step sums them, takes the
 /// sum's asymmetry `max |H − Hᵀ|` and keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, forms the
 /// dipole derivative (`docs/mp2_hessian.md`, "The dipole derivative"), at
@@ -204,7 +216,8 @@ impl Step<MainBus> for Mp2HessianStep {
         Mp2ResponseStep,
         crate::Gradient<crate::Mp2>,
         crate::DfGradient<crate::Mp2>,
-        Mp2DfHessianStep,
+        OneElectronHessian<crate::Mp2>,
+        DfHessian<crate::Mp2>,
         Mp2HessianAmplitudesStep,
         Mp2HessianResponseStep,
     );
@@ -216,7 +229,7 @@ impl Step<MainBus> for Mp2HessianStep {
 
     /// `df_gradient`'s cross sides (`docs/derivatives.md`, "Two slots").
     fn demands(_: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
-        let pass = crate::DfGradient::<crate::Mp2>(std::marker::PhantomData);
+        let pass = crate::DfGradient::<crate::Mp2>(PhantomData);
         on.request(pass, crate::Terms::hessian(false));
     }
 
@@ -267,11 +280,12 @@ impl Step<MainBus> for Mp2HessianStep {
         })
     }
 
-    /// The sum and its checks on the host, then the analysis on gpu0.
+    /// The metric's term on the host pool, the sum and its checks on the
+    /// host, then the analysis on gpu0.
     ///
     /// # Errors
-    /// The analysis's failures, its eigensolve's `Numerical`; the wrapper
-    /// names the step.
+    /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
+    /// eigensolve's `Numerical`; the wrapper names the step.
     fn compute(
         out: &mut Mp2HessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -279,7 +293,7 @@ impl Step<MainBus> for Mp2HessianStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        sum_parts(out, view);
+        sum_parts(out, view)?;
         analyse(out, view, held, scratch)
     }
 
@@ -306,89 +320,53 @@ impl Step<MainBus> for Mp2HessianStep {
     }
 }
 
-/// The step after the total and its checks, a run's and a load's alike:
-/// the records, the dipole derivative, the polarizability and the
-/// harmonic analysis on gpu0.
-///
-/// # Errors
-/// The analysis's failures, its eigensolve's `Numerical`.
-fn analyse(
-    out: &mut Mp2HessianOutput,
-    view: &View<'_, MainBus, Mp2HessianStep>,
-    held: &mut Held<'_>,
-    scratch: &Lease<'_>,
-) -> Status {
-    let shared = view.shared();
-    let x = 3 * shared.dims.n_atom;
-    if out.gradient_max_abs > STATIONARY {
-        log::warn!(
-            "step 'mp2_hessian': the gradient's largest component is {:.3e} hartree/bohr, \
-             above {STATIONARY:e}: the frequencies are not those of a stationary point",
-            out.gradient_max_abs
-        );
-    }
-    let cphf = view.read(HessianResponseStep);
-    (out.sweeps, out.passes) = (cphf.sweeps(), cphf.passes());
-    out.residual = cphf.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
-    let z = view.read(Mp2ResponseStep);
-    (out.z_residual, out.z_sweeps) = (z.residual(), z.sweeps());
-    dipole_derivative(out, view);
-    let lwork = held.gpu(GPU0).syevd_lwork(x)?;
-    let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
-    let _harmonic = scope!(info, "harmonic analysis");
-    let vibrations = harmonic.analyse(
-        held.gpu(GPU0),
-        scratch,
-        (&shared.molecule.masses(), &shared.molecule.positions()),
-        &out.total,
-        &mut out.frequencies,
-        Some((&out.dipole_derivative, &mut out.intensities)),
-        None,
-    )?;
-    (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
-    Ok(())
-}
-
 /// The three parts' sum into `out`, the parts under `[hessian] terms`,
 /// its asymmetry, its symmetrized form, its sum rule
 /// ([`df_hessian::sum`], [`df_hessian::symmetrize`],
 /// [`df_hessian::sum_rule`]) and the gradient's largest component: the
-/// step's work before the harmonic analysis.
-fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
-    let _sum = scope!("sum and symmetrize");
-    let x = 3 * view.shared().dims.n_atom;
-    let explicit = view.read(Mp2DfHessianStep);
+/// step's work before the harmonic analysis. The explicit part is eight
+/// pieces: the four one-electron terms, the three-center term, the
+/// metric's at `df_gradient`'s fused W_PQ ([`metric_hessian`] on the host
+/// pool) and the two cross terms.
+///
+/// # Errors
+/// `InvalidConfig` with no `[eri]`.
+fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) -> Status {
+    let shared = view.shared();
+    let (aux, x) = (aux_basis::<Mp2HessianStep>(shared)?, 3 * shared.dims.n_atom);
+    let one = view.read(OneElectronHessian::<crate::Mp2>(PhantomData));
+    let pass = view.read(crate::DfGradient::<crate::Mp2>(PhantomData));
+    let metric_scope = scope!("metric terms");
+    let metric = shared.host_pool().install(|| metric_hessian(aux, pass.w()));
+    drop(metric_scope);
+    let (_sum, df) = (
+        scope!("sum and symmetrize"),
+        view.read(DfHessian::<crate::Mp2>(PhantomData)),
+    );
+    let [cross_j, cross_k] = df.cross();
+    let explicit = [
+        one.kinetic(),
+        one.potential(),
+        one.overlap(),
+        one.nuclear_repulsion(),
+    ];
+    let explicit = [
+        &explicit[..],
+        &[df.three_center(), &metric, cross_j, cross_k],
+    ]
+    .concat();
     let amplitudes = view.read(Mp2HessianAmplitudesStep);
     let response = view.read(Mp2HessianResponseStep);
     df_hessian::sum(
-        [
-            &[explicit.total()],
-            &[amplitudes.rows()],
-            &[response.total()],
-        ],
+        [&explicit, &[amplitudes.rows()], &[response.total()]],
         &mut out.total,
         out.terms.as_deref_mut(),
     );
     out.asymmetry = df_hessian::symmetrize(&mut out.total, x);
     out.sum_rule = df_hessian::sum_rule(&out.total, x);
-    let gradient = view.read(crate::Gradient::<crate::Mp2>(std::marker::PhantomData));
+    let gradient = view.read(crate::Gradient::<crate::Mp2>(PhantomData));
     out.gradient_max_abs = gradient.total().iter().fold(0.0_f64, |m, g| m.max(g.abs()));
-}
-
-/// The dipole derivative and the polarizability into `out` (the step's
-/// doc): [`df_hessian::relaxed_dipole`] at the SCF's D and the response's
-/// P_AO with `mp2_hessian_response`'s field part.
-fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
-    let (shared, _scope) = (view.shared(), scope!("dipole derivative"));
-    let (scf, relaxed) = (view.read(ScfStep), view.read(Mp2ResponseStep));
-    df_hessian::relaxed_dipole(
-        (&shared.basis, &shared.molecule),
-        shared.host_pool(),
-        (scf.d(), relaxed.p_ao(), &mut out.d_rel),
-        ORIGIN,
-        view.read(Mp2HessianResponseStep).field(),
-        (&mut out.dipole_derivative, &mut out.polarizability),
-    );
+    Ok(())
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").

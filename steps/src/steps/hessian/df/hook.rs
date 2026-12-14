@@ -1,10 +1,10 @@
 //! `DfHessian<M>`'s hook, [`HessianSides`], what it hands the pass,
-//! [`HessianContract`], and the SCF's impl of it (the parent's module
-//! doc).
+//! [`HessianContract`], and the SCF's and MP2's impls of it (the parent's
+//! module doc).
 
 use std::marker::PhantomData;
 
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Step, View};
@@ -15,7 +15,7 @@ use fb_localization::block_layout;
 use super::DfHessian;
 use crate::bus::{MainBus, Shared};
 use crate::steps::GPU0;
-use crate::steps::densities::{Densities, Method, Scf};
+use crate::steps::densities::{Densities, Method, Mp2, Scf};
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian::pieces::{Localizing, localize};
 use crate::steps::overlap::OverlapStep;
@@ -32,10 +32,21 @@ pub trait HessianSides: Method {
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     const PAIRS: usize;
 
+    /// The ERI buffer's store columns a column of the cross terms' batch
+    /// takes ([`EriManager::hessian_least`]): one for a store that is its
+    /// own partner, the SCF's, two for one with a partner of its own,
+    /// MP2's.
+    ///
+    /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
+    const SIDE_COLUMNS: usize;
+
     /// Carves the method's tenants on gpu0 into `layouts`, device and pinned,
     /// past the pass's and M¹'s: what `mem_budget` declares, and the same
     /// spans [`HessianSides::sides`] carves again.
-    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout));
+    ///
+    /// # Errors
+    /// The method's refusals of the plan, `InvalidConfig`.
+    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout)) -> Result<()>;
 
     /// Fills the Coulomb pairs, the store and the two cross sides into
     /// the method's tenants (carved from `layouts`, as
@@ -110,9 +121,11 @@ fn scf_tenants(
 /// cross_pair_threshold`, against the localized `C U` with U and τ.
 impl HessianSides for Scf {
     const PAIRS: usize = 1;
+    const SIDE_COLUMNS: usize = 1;
 
-    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout)) {
+    fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout)) -> Result<()> {
         scf_tenants(shared, layouts);
+        Ok(())
     }
 
     fn sides(
@@ -163,6 +176,65 @@ impl HessianSides for Scf {
                 store: Store::new(pairs, c_o, c_o, -1.0),
                 sides: [side, side],
                 localized: localized.as_ref().map(|((_, u), tau)| (&u[..], *tau)),
+            },
+        )
+    }
+}
+
+/// MP2's hook (`docs/mp2_hessian.md`, "The Hessian"): its `df_gradient`'s
+/// store S against C_occ and C at s = −1, two Coulomb pairs, `(d, D_rel)`
+/// with D_rel `densities`' and `(d_rel − d, D)` with D the SCF's, and the
+/// two cross sides `df_gradient` keeps for the Hessian's sum
+/// ([`DfGradientOutput::cross_sides`]): `(L⁻ᵀ T, C_occ, C, (d, D))` and
+/// `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D′))`. No tenants of its own: what it
+/// hands the pass is the steps' it reads.
+///
+/// [`DfGradientOutput::cross_sides`]: crate::DfGradientOutput::cross_sides
+impl HessianSides for Mp2 {
+    const PAIRS: usize = 2;
+    const SIDE_COLUMNS: usize = 2;
+
+    /// None; refuses `[df_gradient] load` where `df_hessian` does not load,
+    /// the sides it keeps for the Hessian being in no file.
+    fn tenants(shared: &Shared, _: (&mut Layout, &mut Layout)) -> Result<()> {
+        if shared.options::<DfGradient<Mp2>>().load && !shared.options::<DfHessian<Mp2>>().load {
+            return Err(Error::config(format!(
+                "[{}] load = true beside [{}]: the sides it keeps for the Hessian are in no file",
+                <DfGradient<Mp2> as Step<MainBus>>::NAME,
+                <DfHessian<Mp2> as Step<MainBus>>::NAME
+            )));
+        }
+        Ok(())
+    }
+
+    fn sides(
+        view: &View<'_, MainBus, DfHessian<Self>>,
+        held: &mut Held<'_>,
+        _: &Lease<'_>,
+        _: (&mut Layout, &mut Layout),
+        pass: &mut dyn FnMut(&mut Held<'_>, HessianContract<'_>) -> Status,
+    ) -> Status {
+        let dims = &view.shared().dims;
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let scf = view.read(ScfStep);
+        let gradient = view.read(DfGradient::<Mp2>(PhantomData));
+        let densities = view.read(Densities::<Mp2>(PhantomData));
+        let (c, c_occ, d) = (
+            part(scf.c_device(), 0, n * n),
+            part(scf.c_device(), 0, n * o),
+            part(scf.d_device(), 0, n * n),
+        );
+        let sides = gradient.cross_sides(c, c_occ, d).ok_or_else(|| {
+            Error::config("df_gradient kept no cross sides: the plan has no Hessian's sum")
+        })?;
+        let [d_fit, d_diff] = gradient.coulomb_vectors();
+        pass(
+            held,
+            HessianContract {
+                coulomb: &[(d_fit, part(densities.d_gpu0(), 0, n * n)), (d_diff, d)],
+                store: Store::new(gradient.store(), c_occ, c, -1.0),
+                sides,
+                localized: None,
             },
         )
     }

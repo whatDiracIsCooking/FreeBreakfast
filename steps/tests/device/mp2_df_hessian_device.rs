@@ -1,6 +1,8 @@
-//! `mp2_df_hessian` on a card (tier 4, `docs/mp2_hessian.md`, "The
-//! Hessian", "The bars"): the DF-MP2 Hessian's explicit part through
-//! `[mp2]` with `[hessian]`'s own plan, against the dense
+//! The DF-MP2 Hessian's explicit part on a card (tier 4,
+//! `docs/mp2_hessian.md`, "The Hessian", "The bars"): its eight pieces,
+//! `one_electron_hessian`'s four and `df_hessian`'s three over MP2 and the
+//! metric's at `df_gradient`'s weights, summed as `mp2_hessian`'s sum
+//! sums them, through `[mp2]` with `[hessian]`'s own plan, against the dense
 //! script's (`data/mp2_hessian_dense.py`, `data/mp2_hessian_terms.json`:
 //! every equation of the page in NumPy over PySCF's integrals and the same
 //! fit).
@@ -34,7 +36,11 @@
 
 use crate::common;
 
-use fb_steps::{Config, EriStep, Mp2DfHessianStep};
+use std::marker::PhantomData;
+
+use fb_core_gpu::flow::{Bus, Plan};
+use fb_integrals_host::df_metric_hessian::metric_hessian;
+use fb_steps::{Config, DfGradient, DfHessian, EriStep, MainBus, Mp2, OneElectronHessian};
 use serde_json::Value;
 
 /// The bar on an element against the dense script's, of its largest.
@@ -66,28 +72,49 @@ fn water(frozen: usize) -> Config {
     common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), frozen)
 }
 
+/// The explicit part of `plan`, rebuilt from its eight pieces in the sum's
+/// order: the one-electron terms, the three-center term, the metric's
+/// `Σ W_PQ d²(P|Q)` at `df_gradient`'s weights and the two cross terms;
+/// each piece finite.
+pub(crate) fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
+    let one = plan.output(OneElectronHessian::<Mp2>(PhantomData));
+    let df = plan.output(DfHessian::<Mp2>(PhantomData));
+    let gradient = plan.output(DfGradient::<Mp2>(PhantomData));
+    let aux = plan.bus().shared().aux.as_ref().expect("[eri]'s aux basis");
+    let metric = metric_hessian(aux, gradient.w());
+    let [cross_j, cross_k] = df.cross();
+    let pieces: [(&str, &[f64]); 8] = [
+        ("kinetic", one.kinetic()),
+        ("potential", one.potential()),
+        ("overlap", one.overlap()),
+        ("nuclear_repulsion", one.nuclear_repulsion()),
+        ("three_center", df.three_center()),
+        ("metric", &metric),
+        ("coulomb_cross", cross_j),
+        ("exchange_cross", cross_k),
+    ];
+    for (name, piece) in pieces {
+        assert!(piece.iter().all(|x| x.is_finite()), "{name}: finite");
+        println!("{name}: largest {:.3e}", common::max_abs(piece));
+    }
+    (0..df.three_center().len())
+        .map(|i| pieces.iter().map(|(_, p)| p[i]).sum())
+        .collect()
+}
+
 /// The explicit part, every electron correlated and oxygen's 1s frozen,
-/// each within [`REFERENCE_BAR`] of the dense script's largest element;
-/// each of its eight terms finite.
+/// rebuilt from its pieces, each within [`REFERENCE_BAR`] of the dense
+/// script's largest element.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_explicit_part_matches_the_dense_script() {
     let _card = common::hold_the_card();
     for frozen in [0, 1] {
         let plan = common::planned_and_run(water(frozen));
-        let out = plan.output(Mp2DfHessianStep);
+        let got = explicit(&plan);
         let want = reference(frozen);
-        assert_eq!(out.total().len(), want.len(), "3 n_atom × 3 n_atom");
-        let names: Vec<&str> = out.terms().map(|(name, _)| name).collect();
-        assert_eq!(names.len(), 8, "{names:?}");
-        for (name, term) in out.terms() {
-            assert!(term.iter().all(|x| x.is_finite()), "{name}: finite");
-            println!(
-                "{frozen} frozen, {name}: largest {:.3e}",
-                common::max_abs(term)
-            );
-        }
-        let off = common::max_abs_difference(out.total(), &want);
+        assert_eq!(got.len(), want.len(), "3 n_atom × 3 n_atom");
+        let off = common::max_abs_difference(&got, &want);
         println!(
             "{frozen} frozen: the explicit part's largest {:.3e}, {off:.2e} off the dense \
              script's",
@@ -117,7 +144,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {
     }
     let _card = common::hold_the_card();
     let plain = common::planned_and_run(water(1));
-    let want = plain.output(Mp2DfHessianStep).total().to_vec();
+    let want = explicit(&plain);
     let largest = common::max_abs(&want);
     let mut narrow = water(1);
     narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
@@ -125,7 +152,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
         let plan = common::planned_and_run(config);
-        let got = plan.output(Mp2DfHessianStep).total().to_vec();
+        let got = explicit(&plan);
         let off = common::max_abs_difference(&got, &want);
         println!(
             "{what}: {off:.2e} off the plain run, of {largest:.3e}, {:.2e}",
