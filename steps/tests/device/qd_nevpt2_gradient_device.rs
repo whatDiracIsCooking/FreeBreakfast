@@ -57,6 +57,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nevpt2ResponseStep, run};
 
@@ -237,4 +238,39 @@ fn every_state_reaches_the_richardson_values(name: &str) {
 // numbers are `fb-mcscf`'s.
 fn h8_ring_sa3_states_are_the_richardson_values() {
     every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3");
+}
+
+/// Water's SA-2 CAS(4,4) over `active` [2, 3, 5, 6] at C₂ᵥ (`h2o.xyz`,
+/// cc-pVDZ / cc-pVDZ-JKFIT, from the RHF), at (0.5, 0.5) and at
+/// (0.7, 0.3) (#3579): the CASSCF converges to a saddle point of the
+/// averaged energy (#3404), H̃ negative along a rotation that breaks the
+/// mirror exchanging the H atoms, and QD state 0's SC gradient is refused
+/// by the block solve's probe column, a `Divergence` naming it, before
+/// any column is solved (`docs/nevpt2_gradient.md`, "The Z-vector's
+/// right-hand sides").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the refusal is the response's, after the run's own CASSCF
+// reaches the saddle; no committed run directory holds one.
+fn a_saddle_of_the_state_average_refuses_the_qd_gradient() {
+    for weights in ["0.5, 0.5", "0.7, 0.3"] {
+        let config = common::chain_with(
+            "h2o.xyz",
+            &format!(
+                "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\nnroots = 2\n\
+                 weights = [{weights}]\nconv_tol_grad = 1e-8\n[nevpt2]\ncontraction = \"sc\"\n\
+                 quasi_degenerate = true\n[gradient]\nroot = 0\n"
+            ),
+        );
+        let Err(e) = run(config, Backing::Real) else {
+            panic!("({weights}): the saddle's QD gradient ran");
+        };
+        println!("({weights}) refused: {}", e.message);
+        assert_eq!(e.kind, ErrorKind::Divergence, "({weights}): {}", e.message);
+        assert!(
+            e.message.contains("probe column"),
+            "({weights}): {}",
+            e.message
+        );
+    }
 }

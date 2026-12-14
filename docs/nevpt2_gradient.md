@@ -252,6 +252,13 @@ solve's unreduced check after it ([`casscf_gradient.md`](casscf_gradient.md),
 H_eff gap in [1e-2, 1] hartree, as the CASSCF coupling does. **A root of
 weight under 1e-8** (`ROTATION_WEIGHT_TOLERANCE`) has no CI row to divide
 into and is refused, `InvalidConfig` naming the weights, before the solve.
+**A saddle of the averaged energy** is refused by the block solve's probe
+column, its first solve, before any column: a `Divergence` naming it
+([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
+Lagrangian", the same function `casscf_response` runs). The point is the
+cause, not the right-hand side: water's SA-2 over `active` [2, 3, 5, 6]
+at C₂ᵥ (#3579) is refused there at (0.5, 0.5) and (0.7, 0.3), its QD
+rows as A₁ as the CASSCF gradient's.
 
 ### The symmetry gate
 
