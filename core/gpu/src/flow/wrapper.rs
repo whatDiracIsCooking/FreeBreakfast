@@ -331,9 +331,13 @@ pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant
 /// the wrapper has refilled the step's host scratch with NaN, as the next
 /// holder of those bytes would. A host step's uploads then carry NaN
 /// whatever the host's or the card's load, an order by dependency, not by
-/// time. A run with both set must fail under the NaN fill, which is what
-/// shows the sync is load-bearing. Without the feature neither exists and
-/// the wrapper always syncs.
+/// time. Either way the held work has run before the step's node ends
+/// ([`Hold::launch`] waits for it), so a reader finds the NaN, never the
+/// bytes its buffer held before, and nothing the hold put on the device
+/// outlives the step, its streams or its run's memory. A run with both set
+/// must fail under the NaN fill, which is what shows the sync is
+/// load-bearing. Without the feature neither exists and the wrapper always
+/// syncs.
 #[cfg(feature = "test-support")]
 pub mod controls {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -342,14 +346,13 @@ pub mod controls {
     use fb_core::error_handling::{Result, Status};
 
     use crate::budget::LockId;
-    use crate::device::{Capture, Launched};
+    use crate::device::{Capture, Stream};
     use crate::flow::StepStreams;
 
     static SKIP: AtomicBool = AtomicBool::new(false);
 
-    /// The devices whose host steps are held, and the graphs their holds
-    /// launched, kept until the hold is turned off.
-    static HOLD: Mutex<(Vec<i32>, Vec<Launched>)> = Mutex::new((Vec::new(), Vec::new()));
+    /// The devices whose host steps are held.
+    static HOLD: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
     /// Skip the step-end sync in every execute of the process from now on
     /// (`true`), or sync again (`false`).
@@ -362,18 +365,16 @@ pub mod controls {
     }
 
     /// Hold every host step's enqueues on the devices `physical` from now
-    /// on; `&[]` turns the hold off, waiting for the work the holds
-    /// launched. Call it between executes, never during one.
+    /// on; `&[]` turns the hold off. Call it between executes, never during
+    /// one.
     pub fn hold_host_steps(physical: &[i32]) {
-        let mut hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
-        hold.0 = physical.to_vec();
-        hold.1.clear();
+        *HOLD.lock().unwrap_or_else(PoisonError::into_inner) = physical.to_vec();
     }
 
     /// One host step's hold: a capture on its first stream on each held
-    /// GPU, put on the device by [`Hold::launch`].
+    /// GPU, beside that stream, put on the device by [`Hold::launch`].
     pub(crate) struct Hold<'s> {
-        captures: Vec<Capture<'s>>,
+        captures: Vec<(&'s Stream, Capture<'s>)>,
     }
 
     /// The hold of a step that took the locks `taken`, before its body:
@@ -386,16 +387,12 @@ pub mod controls {
     pub(crate) fn hold<'s>(streams: &'s StepStreams, taken: &[LockId]) -> Result<Hold<'s>> {
         let mut captures = Vec::new();
         if taken.is_empty() {
-            let physical = HOLD
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .0
-                .clone();
+            let physical = HOLD.lock().unwrap_or_else(PoisonError::into_inner).clone();
             for gpu in &streams.gpus {
                 if let Some(first) = gpu.streams.first().map(crate::device::ForkStream::stream)
                     && physical.contains(&first.physical())
                 {
-                    captures.push(first.capture()?);
+                    captures.push((first, first.capture()?));
                 }
             }
         }
@@ -404,25 +401,39 @@ pub mod controls {
 
     impl Hold<'_> {
         /// The held work put on the device, each capture's after the
-        /// stream's earlier work; its graphs kept until the hold is turned
-        /// off.
+        /// stream's earlier work, and waited for: it has run when this
+        /// returns, so it never outlives the step, its streams or the
+        /// run's memory, and a reader, which starts only after the step's
+        /// node ends, finds what it wrote. A launch whose wait fails is
+        /// leaked, its graph's executable never freed under work that may
+        /// still run.
         ///
         /// # Errors
-        /// The first launch's failure, after every launch was tried.
+        /// The first launch's or wait's failure, after every capture was
+        /// launched and waited for.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the step-end sync's negative control: its held work waited for before the step's node ends, a test-only host wait"
+        )]
         pub(crate) fn launch(self) -> Status {
             let mut status = Ok(());
-            for capture in self.captures {
+            let mut note = |s: Status| {
+                if status.is_ok() {
+                    status = s;
+                }
+            };
+            for (stream, capture) in self.captures {
                 match capture.launch() {
-                    Ok(launched) => HOLD
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .1
-                        .push(launched),
-                    Err(e) => {
-                        if status.is_ok() {
-                            status = Err(e);
+                    Ok(launched) => match stream.sync() {
+                        // The launch's own wait, in its drop, finds its
+                        // work done; then its executable is freed.
+                        Ok(()) => drop(launched),
+                        Err(e) => {
+                            std::mem::forget(launched);
+                            note(Err(e));
                         }
-                    }
+                    },
+                    Err(e) => note(Err(e)),
                 }
             }
             status

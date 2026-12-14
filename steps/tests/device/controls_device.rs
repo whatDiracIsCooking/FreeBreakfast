@@ -15,11 +15,12 @@
 //! - With the sync skipped, the wrapper refills the step's host scratch
 //!   with NaN as it releases, as the next holder of those bytes would, and
 //!   only then puts the held copies on the device, so they carry NaN
-//!   whatever the host's or the card's load. A reader finds each host
-//!   step's output either NaN, once the copy has landed, or as it was
-//!   allocated, which in this binary's first run (its only case, and the
-//!   first device work of its process) has never held that output. The
-//!   run fails.
+//!   whatever the host's or the card's load, and waits for them before the
+//!   step's node ends. A reader, which starts only after that, finds each
+//!   host step's output NaN, never what its buffer held before, which in
+//!   this binary may be an earlier case's water; and nothing the hold put
+//!   on the device outlives the run that made it, so the run fails as a
+//!   value, an `Err` or a wrong energy, never a fault of the process.
 //! - With the sync kept, the held work goes to the device before the sync,
 //!   so the hold changes nothing: the run gives water's energy to 1e-9 Eh
 //!   (`chain_device.rs`'s bar).
