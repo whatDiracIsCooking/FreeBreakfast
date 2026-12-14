@@ -8,5 +8,6 @@ mod common;
 mod dynamic_hessian;
 mod nevpt2_hessian_references;
 mod nevpt2_hessian_tangents;
+mod nevpt2_sc_hessian;
 mod nevpt2_tile_cap;
 mod ras;

@@ -1,0 +1,846 @@
+//! The single-state NEVPT2 Hessian's own parts, for the steps to assemble
+//! (`docs/nevpt2_hessian.md`, "The single-state assembly"): the port of the
+//! crate half of `cpp-final:src/hessian/df_sc_nevpt2.cpp`'s assembly and its
+//! README's
+//! "The SC-NEVPT2 Hessian" ("E_corr + Φ: what the HVP leaves", "The κ_oo
+//! rows", "Coordinates, and the empty perturbers", "Mixing inactive
+//! pairs"). Each part is over any adjoint (h̄, Λ) and source term X, so the
+//! QD Lagrangian's serves as well.
+//!
+//! # Coordinates
+//!
+//! The Hessian is in k coordinates q_i = Σ_x Q_ix R_x ([`Coordinates`]:
+//! orthonormal rows, the Cartesian ones when none), every bilinear part
+//! Q P Qᵀ ([`Coordinates::to_coordinates`]), and the product along each
+//! coordinate's own t_i = Σ_x Q_ix t_x. That is not bookkeeping: an empty
+//! SC perturber a direction populates takes the ray's limit at that
+//! direction's η, so the product is not linear in the direction there.
+//! [`accumulate`] takes the tangents' chunks of Cartesian coordinates
+//! (`hessian_tangents::tangents`' stacks) into the coordinates' stacks.
+//!
+//! # Σ ⟨t_A, product(t_B)⟩ and the partnered pairs
+//!
+//! [`sc_product_terms`] runs [`sc_hessian_product`] along every
+//! coordinate's t, pairs each product with every t_i (three gemvs: h̄'s,
+//! Λ's and y's), and reads each direction's [`EmptyReport`]. A coordinate
+//! **breaks the symmetry** when it populates an empty perturber against
+//! the **largest** population scale over the coordinates, not its own
+//! ([`breaking_pairs`]): the rows are orthonormal, so every coordinate has
+//! one size, and one that moves nothing (a rigid translation) has a
+//! round-off scale against which round-off populates everything. Every
+//! pair of breaking coordinates is taken again as each other's partners
+//! (the ray's limit at the pair's mean η, element (i, j) from the product
+//! along t_j partnered by t_i). A pair the walk refuses (its weighted ρ_τ
+//! past 1e-6) is collected, and when any is the call is `Numerical`,
+//! naming every refused pair: refused, never reported.
+//!
+//! # The rotation cross terms and the κ_oo rows
+//!
+//! Write N for the functional, I = (h_MO, B_MO) and O(M, κ) = κᵀ M + M κ.
+//! Along the one path C(R) exp(K), K = κ_nr + κ_oo, the product leaves
+//!
+//! ```text
+//! τκ_AB = ⟨N_I, O(I^A, κ^B) + O(I^B, κ^A)⟩
+//! κκ_AB = ⟨N_I, ½ O(O(I, κ^A), κ^B) + (A ↔ B)⟩
+//! ```
+//!
+//! For symmetric M, h̄ and Λ, ⟨N_I, O(M, κ)⟩ = ⟨κ, X(M)⟩ with
+//! X(M) = 2 (M_h h̄ + Σ_Q M_Q Λ_Q), X_N = X(I) the source term. Per
+//! coordinate: X(t_A) from t's ḣ and Ḃ; Y_A = X(O(I, κ^A)) =
+//! κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q; and X(I^A) = X(t_A) − Y_A. Then
+//!
+//! ```text
+//! τκ_AB = ⟨κ^B, X(I^A)⟩ + ⟨κ^A, X(I^B)⟩      κκ_AB = ½ (⟨κ^B, Y_A⟩ + ⟨κ^A, Y_B⟩)
+//! κ_oo row_AB = ½ (⟨κ_oo^B, [X_N, κ_nr^A]⟩ + ⟨κ_oo^A, [X_N, κ_nr^B]⟩)
+//! ```
+//!
+//! κ the total, each a Gram matrix of `n_mo²` stacks ([`rotation_terms`]).
+//! The κ_oo rows are Z · g's, by BCH's term on the mixed pairs and the
+//! Z-vector equation; E_cas's are zero at the converged CASSCF, and N's own
+//! κ_oo terms are in t's κ, so the product, τκ and κκ carry them. Each is
+//! symmetric by construction.
+//!
+//! # Mixing inactive pairs
+//!
+//! SC-NEVPT2 is not invariant to rotations among the core or among the
+//! virtual orbitals, and its energy is not smooth where a displacement
+//! mixes a near-degenerate inactive pair. A pair's 2 × 2 block
+//! [[ε_p, F t], [F t, ε_q]] has the half-width t_mix = g / 2|F| =
+//! 1 / 2|κ_oo,pq| of its avoided crossing. [`mixing_step`] refuses a
+//! coordinate with t_mix under [`MIX_STEP`], `Numerical`, naming the
+//! coordinate, its pair, the gap and t_mix, and saying "use PC-NEVPT2":
+//! closer than that the surface switches branch inside a vibrational or
+//! finite-difference step, and one analytic Hessian does not represent it.
+//! It reads κ_oo = κ − κ_nr and ε, before the product.
+//!
+//! | C++ (`free_breakfast::hessian`) | Here |
+//! |---|---|
+//! | the coordinates' checks and `to_coordinates` | [`Coordinates`] |
+//! | `accumulate` over `df_nevpt2_tangents`' chunks | [`accumulate`] |
+//! | step 4, the product and the pairs, `pair_with` | [`sc_product_terms`], [`breaking_pairs`] |
+//! | step 7, `x_of`, the Gram matrices | [`rotation_terms`] |
+//! | the mixing check, `kScNevpt2MixStep` | [`mixing_step`], [`MIX_STEP`] |
+//! | `kScNevpt2OrthonormalTolerance` | the module's private constant |
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::{eq, le};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
+};
+use fb_recipes::einsum::{Block, permute};
+
+use super::adjoint::{Functional, read};
+use super::hessian_product::{product_len, sc_hessian_product, sc_hessian_product_scratch};
+use super::sc::Batch;
+use super::sc_hvp::{EmptyReport, POPULATED};
+use crate::{OP_N, OP_T};
+
+/// The coordinates' rows are orthonormal to this (Q Qᵀ = 1), so that
+/// Q H Qᵀ is the Hessian in them.
+const ORTHONORMAL: f64 = 1e-10;
+
+/// The displacement, in bohr along a coordinate, within which a canonical
+/// inactive pair may not mix (t_mix = 1 / 2|κ_oo|, the module's "Mixing
+/// inactive pairs"): `cpp-final`'s `kScNevpt2MixStep`, #817's convention.
+pub const MIX_STEP: f64 = 1e-3;
+
+/// k coordinates q_i = Σ_x Q_ix R_x over `n_x` Cartesian ones, their rows
+/// orthonormal (the module's "Coordinates").
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian::Coordinates;
+///
+/// let c = Coordinates::cartesian(3);
+/// assert_eq!(c.k(), 3);
+/// let s = std::f64::consts::FRAC_1_SQRT_2;
+/// let q = Coordinates::new(vec![s, s, 0.0, s, -s, 0.0], 3).unwrap();
+/// // Q P Qᵀ of the identity is the identity.
+/// let p = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+/// let h = q.to_coordinates(&p);
+/// assert!((h[0] - 1.0).abs() < 1e-15 && h[1].abs() < 1e-15 && (h[3] - 1.0).abs() < 1e-15);
+/// assert!(Coordinates::new(vec![1.0, 1.0, 0.0], 3).is_err());
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Coordinates {
+    rows: Vec<f64>,
+    n_x: usize,
+}
+
+impl Coordinates {
+    /// The `n_x` Cartesian coordinates, Q the identity.
+    #[must_use]
+    pub fn cartesian(n_x: usize) -> Coordinates {
+        #[allow(clippy::disallowed_methods, reason = "Q, n_x² doubles on the host")]
+        let rows = (0..n_x * n_x)
+            .map(|k| f64::from(u8::from(k / n_x == k % n_x)))
+            .collect();
+        Coordinates { rows, n_x }
+    }
+
+    /// The coordinates whose rows are `rows`, row i at `i n_x`.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for rows that are not whole rows of `n_x`, none, or
+    /// not orthonormal within 1e-10, naming the pair.
+    pub fn new(rows: Vec<f64>, n_x: usize) -> Result<Coordinates> {
+        if n_x == 0 || rows.is_empty() || !rows.len().is_multiple_of(n_x) {
+            return Err(Error::config(format!(
+                "nevpt2 Hessian: {} coordinate doubles are not whole rows of {n_x}",
+                rows.len()
+            )));
+        }
+        let k = rows.len() / n_x;
+        for i in 0..k {
+            for j in 0..=i {
+                let s: f64 = (0..n_x)
+                    .map(|x| rows[i * n_x + x] * rows[j * n_x + x])
+                    .sum();
+                let want = f64::from(u8::from(i == j));
+                if (s - want).abs() > ORTHONORMAL || s.is_nan() {
+                    return Err(Error::config(format!(
+                        "nevpt2 Hessian: coordinates {i} and {j} have overlap {s:.3e}: not \
+                         orthonormal rows"
+                    )));
+                }
+            }
+        }
+        Ok(Coordinates { rows, n_x })
+    }
+
+    /// The coordinates' count, k.
+    #[must_use]
+    pub fn k(&self) -> usize {
+        self.rows.len() / self.n_x
+    }
+
+    /// Q, row i at `i n_x`: as a column-major `n_x × k` matrix, Qᵀ, the
+    /// operand [`accumulate`] takes.
+    #[must_use]
+    pub fn rows(&self) -> &[f64] {
+        &self.rows
+    }
+
+    /// Q P Qᵀ of a Cartesian `n_x × n_x` matrix `p` (column-major), `k × k`
+    /// column-major.
+    #[must_use]
+    #[debug_requires(eq!(p.len(), self.n_x * self.n_x), "P is n_x²")]
+    pub fn to_coordinates(&self, p: &[f64]) -> Vec<f64> {
+        let (k, n) = (self.k(), self.n_x);
+        let q = &self.rows;
+        #[allow(clippy::disallowed_macros, reason = "two k-sized products on the host")]
+        let mut qp = vec![0.0; k * n];
+        for y in 0..n {
+            for x in 0..n {
+                let pxy = p[x + n * y];
+                for i in 0..k {
+                    qp[i + k * y] += q[i * n + x] * pxy;
+                }
+            }
+        }
+        #[allow(clippy::disallowed_macros, reason = "two k-sized products on the host")]
+        let mut out = vec![0.0; k * k];
+        for j in 0..k {
+            for y in 0..n {
+                let qjy = q[j * n + y];
+                for i in 0..k {
+                    out[i + k * j] += qp[i + k * y] * qjy;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `stack += chunk · Qᵀ[x0 .. x0 + count]`: a chunk of `count` Cartesian
+/// coordinates' columns of `rows` doubles each (from `x0`, column-major,
+/// as `hessian_tangents::tangents` writes them) into the k coordinates'
+/// stack, `rows × k` column-major (the module's "Coordinates"). `q_t` is
+/// [`Coordinates::rows`] on gpu0, Qᵀ an `n_x × k` column-major matrix. One
+/// gemm on `gpu`'s stream.
+///
+/// # Errors
+/// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch; the
+/// gemm's failure.
+#[debug_requires(eq!(q_t.len() % n_x, 0), "Qᵀ is whole columns of n_x")]
+#[debug_requires(le!(x0 + count, n_x), "the chunk is within the coordinates")]
+#[debug_requires(eq!(chunk.len(), rows * count), "the chunk is count columns")]
+#[debug_requires(eq!(stack.len(), rows * (q_t.len() / n_x)), "the stack is k columns")]
+pub fn accumulate(
+    gpu: &GpuResources,
+    (q_t, n_x): (Part<'_, f64>, usize),
+    (x0, count): (usize, usize),
+    (chunk, rows): (Part<'_, f64>, usize),
+    stack: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let k = q_t.len() / n_x;
+    if count == 0 || k == 0 {
+        return Ok(());
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 Hessian: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (ri, ki, ci, ni) = (
+        blas("a stack's rows", rows)?,
+        blas("k", k)?,
+        blas("a chunk", count)?,
+        blas("n_x", n_x)?,
+    );
+    let q = part(&q_t, x0, (k - 1) * n_x + count);
+    gpu.gemm(
+        OP_N, OP_N, ri, ki, ci, 1.0, &chunk, ri, &q, ni, 1.0, stack, ri,
+    )
+}
+
+/// The smallest t_mix = 1 / 2|κ_oo,pq| over every coordinate and every
+/// core–core and virtual–virtual pair, κ_oo = κ − κ_nr (the module's
+/// "Mixing inactive pairs"): `kappa` and `kappa_nr` k stacks of `n_mo²`
+/// column-major (κ_pq at `p + n_mo q`) on the host, `epsilon` the orbital
+/// energies over every orbital, the core the first `core` orbitals and the
+/// active the next `act`. Infinite where nothing mixes.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian::mixing_step;
+///
+/// // Three orbitals, one core and one active: the virtual alone has no
+/// // pair, so nothing mixes.
+/// let kappa = vec![0.0, 1.0, 2.0, -1.0, 0.0, 3.0, -2.0, -3.0, 0.0];
+/// assert!(mixing_step(&kappa, &kappa, &[-1.0, 0.0, 1.0], (1, 1)).unwrap().is_infinite());
+/// ```
+///
+/// # Errors
+/// `Numerical` naming every coordinate whose t_mix is under [`MIX_STEP`],
+/// with its pair, the pair's gap and t_mix, saying "use PC-NEVPT2".
+#[debug_requires(
+    eq!(kappa.len(), kappa_nr.len()) && eq!(kappa.len() % (epsilon.len() * epsilon.len()), 0),
+    "κ and κ_nr are whole n_mo² stacks"
+)]
+#[debug_requires(le!(core + act, epsilon.len()), "the spaces are within the orbitals")]
+pub fn mixing_step(
+    kappa: &[f64],
+    kappa_nr: &[f64],
+    epsilon: &[f64],
+    (core, act): (usize, usize),
+) -> Result<f64> {
+    let m = epsilon.len();
+    let k = kappa.len() / (m * m);
+    let space = |p: usize| match p {
+        p if p < core => 0,
+        p if p < core + act => 1,
+        _ => 2,
+    };
+    let mut step = f64::INFINITY;
+    let mut refused = String::new();
+    for i in 0..k {
+        let (mut worst, mut at) = (0.0_f64, (0, 0));
+        for q in 0..m {
+            for p in 0..q {
+                if space(p) != space(q) || space(p) == 1 {
+                    continue;
+                }
+                let x = i * m * m + p + m * q;
+                let oo = (kappa[x] - kappa_nr[x]).abs();
+                if oo > worst {
+                    (worst, at) = (oo, (p, q));
+                }
+            }
+        }
+        let t_mix = 0.5 / worst;
+        step = step.min(t_mix);
+        if t_mix < MIX_STEP {
+            let (p, q) = at;
+            refused.push_str(&format!(
+                "; coordinate {i}: orbitals ({p}, {q}), gap {:.3e} Eh, t_mix {t_mix:.3e} bohr",
+                (epsilon[p] - epsilon[q]).abs()
+            ));
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(step),
+        false => Err(Error::numerical(format!(
+            "nevpt2 SC Hessian: SC-NEVPT2 has no Hessian along these coordinates: each mixes a \
+             canonical inactive pair within {MIX_STEP:e} bohr (t_mix = gap / 2|F^i_pq|), and SC \
+             is not invariant to that rotation, so its surface switches branch inside a \
+             vibrational or finite-difference step and one analytic Hessian does not represent \
+             it; use PC-NEVPT2{refused}"
+        ))),
+    }
+}
+
+/// The pairs (i, j), i < j, of coordinates that both break the symmetry
+/// (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered pairs"): a
+/// coordinate breaks it when its report's population is past
+/// [`POPULATED`] of the **largest** scale over every coordinate's report.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian::breaking_pairs;
+/// use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
+///
+/// let report = |population: f64, scale: f64| EmptyReport { population, scale, ..EmptyReport::default() };
+/// // A translation's round-off population against its own round-off
+/// // scale breaks nothing against the vibrations' scale.
+/// let reports = [report(1.0, 2.0), report(1e-29, 1e-28), report(0.5, 1.0), report(0.0, 1.0)];
+/// assert_eq!(breaking_pairs(&reports), vec![(0, 2)]);
+/// ```
+#[must_use]
+pub fn breaking_pairs(reports: &[EmptyReport]) -> Vec<(usize, usize)> {
+    let scale = reports.iter().fold(0.0_f64, |s, r| s.max(r.scale));
+    let breaks: Vec<bool> = reports
+        .iter()
+        .map(|r| r.population > POPULATED * scale)
+        .collect();
+    #[allow(clippy::disallowed_methods, reason = "a pair of coordinates each")]
+    let mut pairs = Vec::new();
+    for j in 0..reports.len() {
+        for i in 0..j {
+            if breaks[i] && breaks[j] {
+                pairs.push((i, j));
+            }
+        }
+    }
+    pairs
+}
+
+/// What [`sc_product_terms`] returns.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ProductTerms {
+    /// Σ ⟨t_i, product(t_j)⟩, `k × k` column-major, (i, j) at `i + k j`,
+    /// not symmetrized.
+    pub hvp: Vec<f64>,
+    /// The pairs taken again as each other's partners.
+    pub pairs: Vec<(usize, usize)>,
+    /// The largest accepted pair's weighted defect, 0 when none.
+    pub defect: f64,
+    /// Each coordinate's own report.
+    pub reports: Vec<EmptyReport>,
+}
+
+/// The `(device, pinned, host work)` doubles [`sc_product_terms`] takes
+/// over `k` coordinates: every coordinate's product, a pair's two
+/// directions and two partners and its two products, and the pairing's
+/// `k × k`, beside [`sc_hessian_product_scratch`]'s over the more of k and
+/// four sets; the host end holding at least `k²`.
+///
+/// # Errors
+/// [`sc_hessian_product_scratch`]'s.
+pub fn sc_product_terms_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    k: usize,
+    batch: Batch,
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(CiLayout::Full);
+    let (device, pinned, work) = sc_hessian_product_scratch(f, sigma, k.max(4), batch)?;
+    Ok((terms_held(f, n_det, k) + device, pinned.max(k * k), work))
+}
+
+/// [`sc_product_terms`]'s held head.
+fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
+    let (m2, bq) = (f.n_mo() * f.n_mo(), f.counts.aux * f.n_mo() * f.n_mo());
+    let len = product_len(f, n_det);
+    k * len + 4 * (m2 + bq + n_det) + 2 * len + k * k
+}
+
+/// Σ ⟨t_i, product(t_j)⟩ over the k coordinates' tangents (the module's
+/// "Σ ⟨t_A, product(t_B)⟩ and the partnered pairs"), SC's product at the
+/// point `(h_mo, b_mo, vector)` and the fixed multipliers `z` as
+/// [`sc_hessian_product`] takes them; `stacks` the coordinates' ḣ, Ḃ and
+/// ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0. Each
+/// product is paired with every t_i by three gemvs; every pair of
+/// [`breaking_pairs`] is taken again as each other's partners. `scratch`,
+/// the host end and `work` hold [`sc_product_terms_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch under [`sc_product_terms_scratch`]'s held
+/// head or a host end under k², or an extent past the BLAS's 32-bit
+/// dispatch; [`sc_hessian_product`]'s, but a pair's `Numerical`, which is
+/// collected: `Numerical` naming every refused pair with its message.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(stacks.1.len(), stacks.0.len() * f.counts.aux)
+        && eq!(stacks.2.len() * f.n_mo() * f.n_mo(), stacks.0.len() * vector.len()),
+    "the stacks are whole coordinates"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sc_hessian_product's, the stacks in place of the directions"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the products, their pairing, and the pairs, in order"
+)]
+#[track_caller]
+pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    integrals: (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (vector, z, batch): (Part<'_, f64>, Part<'_, f64>, Batch),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ProductTerms> {
+    let (m2, bq, n_det) = (
+        f.n_mo() * f.n_mo(),
+        f.counts.aux * f.n_mo() * f.n_mo(),
+        vector.len(),
+    );
+    let k = stacks.0.len() / m2;
+    let held = terms_held(f, n_det, k);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < held || room < k * k {
+        return Err(Error::config(format!(
+            "nevpt2 SC Hessian: the scratch is {} doubles and the host end {room}, under the \
+             {held} and {} its head and its pairing hold",
+            scratch.len(),
+            k * k
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 SC Hessian: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (m2i, bqi, ni, ki) = (
+        blas("n_mo²", m2)?,
+        blas("n_aux n_mo²", bq)?,
+        blas("n_det", n_det)?,
+        blas("k", k)?,
+    );
+    let len = product_len(f, n_det);
+    let (mut all, mut rest) = split_at_mut(scratch, k * len);
+    let (mut two, mut rest) = split_at_mut(&mut rest, 2 * (m2 + bq + n_det));
+    let (mut swap, mut rest) = split_at_mut(&mut rest, 2 * (m2 + bq + n_det));
+    let (mut pair_product, mut rest) = split_at_mut(&mut rest, 2 * len);
+    let (mut paired, mut work_d) = split_at_mut(&mut rest, k * k);
+    let none = part(&stacks.0, 0, 0);
+
+    let sizes = ((m2, bq, n_det), (m2i, bqi, ni, ki));
+
+    // Every coordinate's product, paired.
+    let whole = sc_hessian_product(
+        gpu,
+        f,
+        integrals,
+        (&mut *sigma, strings),
+        vector,
+        z,
+        batch,
+        stacks,
+        (none, none, none),
+        (&mut all, false),
+        (&mut *host, &mut *work),
+        &mut work_d,
+    )?;
+    #[allow(clippy::disallowed_macros, reason = "the k × k pairing on the host")]
+    let mut hvp = vec![0.0; k * k];
+    for j in 0..k {
+        let mut column = part_mut(&mut paired, 0, k);
+        pair_with(
+            gpu,
+            &stacks,
+            sizes,
+            (&part(&all, 0, k * len), (j, k)),
+            &mut column,
+        )?;
+        let got = read(gpu, host, &column)?;
+        hvp[k * j..k * (j + 1)].copy_from_slice(&got);
+    }
+
+    // The pairs, as each other's partners: directions (t_j, t_i), partners
+    // (t_i, t_j).
+    let pairs = breaking_pairs(&whole.reports);
+    let mut defect = 0.0_f64;
+    let mut refused = String::new();
+    for &(i, j) in &pairs {
+        {
+            let (mut th, mut rest) = split_at_mut(&mut two, 2 * m2);
+            let (mut tb, mut tc) = split_at_mut(&mut rest, 2 * bq);
+            let (mut sh, mut rest) = split_at_mut(&mut swap, 2 * m2);
+            let (mut sb, mut sc) = split_at_mut(&mut rest, 2 * bq);
+            let stream = gpu.stream();
+            for (stack, l, t, s) in [
+                (&stacks.0, m2, &mut th, &mut sh),
+                (&stacks.1, bq, &mut tb, &mut sb),
+                (&stacks.2, n_det, &mut tc, &mut sc),
+            ] {
+                stream.copy_device(&mut part_mut(t, 0, l), &part(stack, j * l, l))?;
+                stream.copy_device(&mut part_mut(t, l, l), &part(stack, i * l, l))?;
+                stream.copy_device(&mut part_mut(s, 0, l), &part(stack, i * l, l))?;
+                stream.copy_device(&mut part_mut(s, l, l), &part(stack, j * l, l))?;
+            }
+        }
+        let directions = (
+            part(&two, 0, 2 * m2),
+            part(&two, 2 * m2, 2 * bq),
+            part(&two, 2 * (m2 + bq), 2 * n_det),
+        );
+        let partners = (
+            part(&swap, 0, 2 * m2),
+            part(&swap, 2 * m2, 2 * bq),
+            part(&swap, 2 * (m2 + bq), 2 * n_det),
+        );
+        let got = sc_hessian_product(
+            gpu,
+            f,
+            integrals,
+            (&mut *sigma, strings),
+            vector,
+            z,
+            batch,
+            directions,
+            partners,
+            (&mut pair_product, false),
+            (&mut *host, &mut *work),
+            &mut work_d,
+        );
+        let got = match got {
+            Ok(got) => got,
+            Err(e) if e.kind == ErrorKind::Numerical => {
+                refused.push_str(&format!("; ({i}, {j}): {}", e.message));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        for report in &got.reports {
+            defect = report.defects.iter().fold(defect, |d, &x| d.max(x));
+        }
+        let product = part(&pair_product, 0, 2 * len);
+        for (u, (row, column)) in [(0, (i, j)), (1, (j, i))] {
+            let mut col = part_mut(&mut paired, 0, k);
+            pair_with(gpu, &stacks, sizes, (&product, (u, 2)), &mut col)?;
+            hvp[row + k * column] = read(gpu, host, &col)?[row];
+        }
+    }
+    if !refused.is_empty() {
+        return Err(Error::numerical(format!(
+            "nevpt2 SC Hessian: SC-NEVPT2 has no Hessian on these coordinate pairs: their empty \
+             perturbers' energy is not a quadratic form on the pair{refused}"
+        )));
+    }
+    Ok(ProductTerms {
+        hvp,
+        pairs,
+        defect,
+        reports: whole.reports,
+    })
+}
+
+/// `column` = ⟨t_i, P_j⟩ over every coordinate i: three gemvs over the
+/// `stacks` of ḣ, Ḃ and ċ against direction `j`'s h̄, Λ and y of a product
+/// of `count` directions laid out field by field.
+#[allow(
+    clippy::type_complexity,
+    reason = "the stacks, their sizes and the product, each spelled out once"
+)]
+fn pair_with(
+    gpu: &GpuResources,
+    stacks: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ((m2, bq, n_det), (m2i, bqi, ni, ki)): ((usize, usize, usize), (i32, i32, i32, i32)),
+    (product, (j, count)): (&Part<'_, f64>, (usize, usize)),
+    column: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (h_at, l_at, y_at) = (j * m2, count * m2 + j * bq, count * (m2 + bq) + j * n_det);
+    gpu.gemv(
+        OP_T,
+        m2i,
+        ki,
+        1.0,
+        &stacks.0,
+        m2i,
+        &part(product, h_at, m2),
+        0.0,
+        column,
+    )?;
+    gpu.gemv(
+        OP_T,
+        bqi,
+        ki,
+        1.0,
+        &stacks.1,
+        bqi,
+        &part(product, l_at, bq),
+        1.0,
+        column,
+    )?;
+    gpu.gemv(
+        OP_T,
+        ni,
+        ki,
+        1.0,
+        &stacks.2,
+        ni,
+        &part(product, y_at, n_det),
+        1.0,
+        column,
+    )
+}
+
+/// The rotation cross terms and the κ_oo rows (the module's "The rotation
+/// cross terms and the κ_oo rows"), each `k × k` column-major and
+/// symmetric by construction.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RotationTerms {
+    /// τκ.
+    pub tau: Vec<f64>,
+    /// κκ.
+    pub kappa: Vec<f64>,
+    /// The κ_oo rows.
+    pub kappa_oo: Vec<f64>,
+}
+
+/// The `(device, pinned)` doubles [`rotation_terms`] takes over `k`
+/// coordinates: X_N, X(t), Y, V and κ_oo (`n_mo²` a coordinate), a work
+/// `n_mo²`, κ Λ (`n_aux n_mo²`) and a Gram matrix; and a host end of k².
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian::rotation_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// assert_eq!(rotation_scratch(&f, 3), (2 * 121 + 4 * 3 * 121 + 10 * 121 + 9, 9));
+/// ```
+#[must_use]
+pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
+    let m2 = f.n_mo() * f.n_mo();
+    (2 * m2 + 4 * k * m2 + f.counts.aux * m2 + k * k, k * k)
+}
+
+/// The rotation cross terms τκ and κκ and the κ_oo rows over the k
+/// coordinates (the module's "The rotation cross terms and the κ_oo
+/// rows"), at the adjoint `(h_bar, lambda)` (`n_mo²` and `n_aux n_mo²`,
+/// symmetric, in `sc_adjoint`'s layouts: E_corr's and Φ's summed, or the
+/// QD Lagrangian's) and the point `(h_mo, b_mo)`; `stacks` the
+/// coordinates' ḣ and Ḃ (the total tangent's, `n_mo²` and `n_aux n_mo²` a
+/// coordinate) and κ (the total) and κ_nr (`n_mo²` column-major each), on
+/// gpu0. Per coordinate five gemms and a strided-batched one, then three
+/// Gram matrices, each down through the host end. `scratch` and the host
+/// end hold [`rotation_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch or a host end under [`rotation_scratch`]'s
+/// or an extent past the BLAS's 32-bit dispatch; a gemm's, a copy's, a
+/// permute's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(adjoint.0.len(), f.n_mo() * f.n_mo()),
+    "h and h̄ are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()) && eq!(adjoint.1.len(), b_mo.len()),
+    "B and Λ are n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(stacks.0.len() % h_mo.len(), 0)
+        && eq!(stacks.1.len() * h_mo.len(), stacks.0.len() * b_mo.len())
+        && eq!(stacks.2.len(), stacks.0.len())
+        && eq!(stacks.3.len(), stacks.0.len()),
+    "the stacks are whole coordinates"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "X_N, the per-coordinate stacks, and the three Gram matrices, in order"
+)]
+#[allow(clippy::type_complexity, reason = "the four stacks, spelled out once")]
+#[track_caller]
+pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    adjoint: (Part<'_, f64>, Part<'_, f64>),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<RotationTerms> {
+    let (m, q) = (f.n_mo(), f.counts.aux);
+    let (m2, bq) = (m * m, q * m * m);
+    let k = stacks.0.len() / m2;
+    let (need, pinned) = rotation_scratch(f, k);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < need || room < pinned {
+        return Err(Error::config(format!(
+            "nevpt2 rotation terms: the scratch is {} doubles and the host end {room}, under the \
+             {need} and {pinned} they take",
+            scratch.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 rotation terms: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, qi, qmi, m2i, ki) = (
+        blas("n_mo", m)?,
+        blas("n_aux", q)?,
+        blas("n_aux n_mo", q * m)?,
+        blas("n_mo²", m2)?,
+        blas("k", k)?,
+    );
+    let stride = (q * m) as i64;
+    let (h_bar, lambda) = adjoint;
+    let (t_h, t_b, kappa, kappa_nr) = stacks;
+
+    let (mut x_n, mut rest) = split_at_mut(scratch, m2);
+    let (mut x_t, mut rest) = split_at_mut(&mut rest, k * m2);
+    let (mut y, mut rest) = split_at_mut(&mut rest, k * m2);
+    let (mut v, mut rest) = split_at_mut(&mut rest, k * m2);
+    let (mut t_oo, mut rest) = split_at_mut(&mut rest, k * m2);
+    let (mut work, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut kl, mut gram_out) = split_at_mut(&mut rest, bq);
+
+    // X(M) = 2 (M_h h̄ + Σ_Q M_Q Λ_Q), M_B read as the (n_aux n_mo) × n_mo
+    // matrix of rows (Q, r) by its symmetry in the pair.
+    let x_of = |m_h: &Part<'_, f64>, m_b: &Part<'_, f64>, out: &mut PartMut<'_, f64>| -> Status {
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 2.0, m_h, mi, &h_bar, mi, 0.0, out, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, qmi, 2.0, m_b, qmi, &lambda, qmi, 1.0, out, mi,
+        )
+    };
+    x_of(&h_mo, &b_mo, &mut x_n)?;
+    let x_n = part(&x_n, 0, m2);
+    for i in 0..k {
+        let ki_ = part(&kappa, i * m2, m2);
+        let nr = part(&kappa_nr, i * m2, m2);
+        x_of(
+            &part(&t_h, i * m2, m2),
+            &part(&t_b, i * bq, bq),
+            &mut part_mut(&mut x_t, i * m2, m2),
+        )?;
+        // Y_i = κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q, (Λ_Q κᵀ) per slab as
+        // Λ's [Q, q] slab times κᵀ.
+        let mut yi = part_mut(&mut y, i * m2, m2);
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, mi, 1.0, &ki_, mi, &x_n, mi, 0.0, &mut yi, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 1.0, &h_mo, mi, &ki_, mi, 0.0, &mut work, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 2.0, &work, mi, &h_bar, mi, 1.0, &mut yi, mi,
+        )?;
+        gpu.gemm_strided_batched(
+            OP_N, OP_T, qi, mi, mi, 1.0, &lambda, qi, stride, &ki_, mi, 0, 0.0, &mut kl, qi,
+            stride, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &kl, qmi, 1.0, &mut yi, mi,
+        )?;
+        // V_i = X_N κ_nr − κ_nr X_N.
+        let mut vi = part_mut(&mut v, i * m2, m2);
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 1.0, &x_n, mi, &nr, mi, 0.0, &mut vi, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, -1.0, &nr, mi, &x_n, mi, 1.0, &mut vi, mi,
+        )?;
+    }
+    // X(I^i) = X(t_i) − Y_i, and κ_oo = κ − κ_nr.
+    let flat = Block::whole(&[k * m2]);
+    permute(gpu, -1.0, (&y, &flat), 1.0, (&mut x_t, &flat))?;
+    gpu.stream().copy_device(&mut t_oo, &kappa)?;
+    permute(gpu, -1.0, (&kappa_nr, &flat), 1.0, (&mut t_oo, &flat))?;
+
+    // (i, j) = ⟨a_i, b_j⟩ over two stacks of k columns of n_mo².
+    let mut gram = |a: &Part<'_, f64>, b: &Part<'_, f64>| -> Result<Vec<f64>> {
+        let mut out = part_mut(&mut gram_out, 0, k * k);
+        gpu.gemm(
+            OP_T, OP_N, ki, ki, m2i, 1.0, a, m2i, b, m2i, 0.0, &mut out, ki,
+        )?;
+        read(gpu, host, &out)
+    };
+    let g_tau = gram(&kappa, &part(&x_t, 0, k * m2))?;
+    let g_kappa = gram(&kappa, &part(&y, 0, k * m2))?;
+    let g_oo = gram(&part(&t_oo, 0, k * m2), &part(&v, 0, k * m2))?;
+    let sym = |g: &[f64], scale: f64| -> Vec<f64> {
+        (0..k * k)
+            .map(|at| scale * (g[at] + g[(at % k) * k + at / k]))
+            .collect()
+    };
+    Ok(RotationTerms {
+        tau: sym(&g_tau, 1.0),
+        kappa: sym(&g_kappa, 0.5),
+        kappa_oo: sym(&g_oo, 0.5),
+    })
+}

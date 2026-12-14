@@ -46,6 +46,9 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **The single-state Hessian's parts** ([`hessian`]): the coordinates,
+//!   Σ ⟨t, product t⟩ with SC's partnered pairs, the rotation cross terms
+//!   and κ_oo rows, and SC's mixing refusal, for the steps to assemble.
 //! - **The adjoint's tangent** ([`hessian_product`]): the tangent of
 //!   [`adjoint::sc_adjoint`]'s h̄, Λ and y along directions of (h, B),
 //!   forward over the reverse pass, the class walk's second order passed
@@ -76,6 +79,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod hessian;
 pub mod hessian_product;
 pub mod hessian_tangents;
 pub mod integrals;
