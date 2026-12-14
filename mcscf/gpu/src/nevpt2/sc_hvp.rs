@@ -30,8 +30,8 @@
 //!   base point's (P, Q) held, along ẋ.
 //!
 //! A perturber the energy's guard drops (|N| ≤ 1e-14) takes neither, as the
-//! energy leaves it; one that a direction populates is a later piece's (the
-//! empty perturbers, `docs/nevpt2_hessian.md`, "SC").
+//! energy leaves it; one that the direction populates takes the ray's
+//! limit (below, "Empty perturbers").
 //!
 //! **A one-function class** (Srs at two active electrons, Sij at two active
 //! holes; [`super::sc`], "The walk") has E = Σ_t N_t c_t, c_t = −1 / (Δ_t +
@@ -99,6 +99,58 @@
 //! Seven reverse walks a direction, the analytic one giving the class's
 //! norm and energy.
 //!
+//! # Empty perturbers
+//!
+//! **Empty** is the energy's guard, |N| ≤ 1e-14 at the point
+//! (`docs/nevpt2_gradient.md`, "Perturbers empty by symmetry"): a null-norm
+//! perturber the guard keeps is not empty, and its conditioning is the
+//! Hessian's refusal, not this rule's. A one-function class has no guard.
+//! At a symmetric point a perturber can be empty by symmetry, N, H and
+//! their gradients zero, and a direction that breaks the symmetry
+//! populates it at second order, where its energy is homogeneous of degree
+//! two (`docs/nevpt2_hessian.md`, "SC"). The rule is in the finish every
+//! finished class shares, so it holds for each but Sijrs, which has none.
+//!
+//! - **The second tables**, N^uu and H^uu along the direction u, are the
+//!   seven-point second difference of what the base point's and the six
+//!   shifted passes' finishes read, `(Σ_k w_k (A(k s) + A(−k s)) − 490
+//!   A(0)) / 180 s²`, `w = (270, −27, 2)`: exact, since N and H are
+//!   polynomials of degree at most six along a line (above), and the
+//!   stencil is exact through degree seven; so, as the first derivative's,
+//!   no generated reference holds them. Across a pair (u, v), N^vv and
+//!   H^vv come from six passes along v at its own step, and N^uv = (N^ww −
+//!   N^uu − N^vv) / 2 by polarization over w = u + v, six passes at
+//!   min(s_u, s_v) / 2, which keeps the widest rung within a twentieth of
+//!   each group; H^uv likewise. Those passes are at zero multipliers.
+//! - **Populated**: N^uu above [`POPULATED`] of the direction's population
+//!   scale, the larger of its largest |N^uu| and the largest |N| over (8
+//!   s)² over every finished perturber ([`EmptyReport::scale`]; one class's
+//!   alone in [`class_energy_hvp`]). A perturber empty by spin stays empty
+//!   along every direction of that spin, its N^uu round-off under the
+//!   floor: it is never populated, takes no partner and is not refused.
+//! - **The ray's limit** along u: the finish's multipliers at their limit,
+//!   P̄ = 2T̄ + ΔT̄² and Q̄ = T̄², T̄ = −1 / (Δ + η) at η = H^uu / N^uu
+//!   (`cpp-final`'s K6), in six more shifted passes along u at those
+//!   multipliers alone; the bars are linear in them, so this is the
+//!   fixed-multiplier term's share at the combined multipliers. Its share
+//!   of ½ ⟨u, HVP u⟩ is ½ N^uu T̄, the quadratic form there: E along the
+//!   ray is −(s² N^uu / 2) / (Δ + η) to second order. No multipliers'
+//!   tangent is taken on it, its N, Ṅ and Ḣ zero.
+//! - **Partners** ([`class_energies_hvp_partnered`]): along a pair (u, v)
+//!   both populating a perturber, it takes the mean η (over u and every
+//!   partner populating it), and is scored, at unit populations c = N^uv /
+//!   √(N^uu N^vv), κ = H^uv / √(N^uu N^vv), η_w = H^ww / N^ww and η their
+//!   mean, by ρ_τ = max(|η_u − η_v|, 2 |κ − c η|) / |Δ + η|, zero exactly
+//!   when H is proportional to N on the pair, weighted by its share of the
+//!   pair's Hessian, √(N^uu N^vv) / |Δ + η| over S, the largest such share
+//!   over every finished perturber (a kept one's η its own). Past 1e-6 the
+//!   pair is refused, every refused perturber of the call named in one
+//!   error. Sijrs is in neither scale: it has no finish to read.
+//!
+//! Deciding which coordinates break the symmetry, against the largest
+//! scale over the coordinates, and taking breaking pairs again as each
+//! other's partners, is the assembly's.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `class_energies_hvp` along one direction, one class | [`class_energy_hvp`] |
@@ -110,6 +162,8 @@
 //! | `class_energies_tangent`'s (Ṅ, Ḣ, Δ̇) | the shifted passes' reads, by the exact weights |
 //! | `fixed_adjoint_tangent`, `line_derivative`, `line_step`, `kLineWeights` | the shifted passes at the rungs' multipliers |
 //! | `single_function_ratio_dot`, the block bars' tangent | the one-function class's (a, b) and (ȧ, ḃ) |
+//! | `class_energies_hvp` with `partners`, `ClassEnergiesHvp` | [`class_energies_hvp_partnered`], [`EmptyReport`] |
+//! | `second_tables`, `empty_defect`, `kEmptyPopulationFloor`, `kEmptyDefectTolerance` | the shifted passes' reads by the seven-point second difference, ρ_τ, [`POPULATED`], 1e-6 |
 
 use std::ops::DerefMut;
 
@@ -198,12 +252,14 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
 /// (δ's unread), [`class_energy_hvp`] the module's two terms: the tangent of
 /// every bar [`class_energy_adjoint`](super::sc_adjoint::class_energy_adjoint)
 /// gives, added onto `bars`, and of Λ's, added onto `lambda` (Λ's layout,
-/// the frozen orbitals before the correlated frame). Its slabs are walked
-/// `batch` of the batch axis at a time; `scratch` and `host` hold
+/// the frozen orbitals before the correlated frame). An empty perturber the
+/// direction populates takes the ray's limit (the module's "Empty
+/// perturbers"), against the class's own population scale. Its slabs are
+/// walked `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles. It returns the class's norm, energy and
 /// amplitudes at `inputs`, as the forward's, from the base point's reads.
 /// It synchronizes a few times a slab, eight walks a call (Sijrs's
-/// seven).
+/// seven), and six more when an empty perturber is populated.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch`
@@ -244,10 +300,6 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the direction"
 )]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the multipliers and the reads' tangents, a double a perturber, as the reverse's own finish"
-)]
 #[track_caller]
 pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -262,11 +314,635 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    if !walked(class, counts) {
-        return Ok(ClassEnergy::none());
+    let (energy, line) = class_hvp(
+        gpu,
+        class,
+        counts,
+        (blocks, inputs),
+        direction,
+        batch,
+        bars,
+        (&mut *lambda, frozen),
+        host,
+        scratch,
+    )?;
+    let lines: Vec<(Class, Line)> = line.map(|l| (class, l)).into_iter().collect();
+    empties(
+        gpu,
+        counts,
+        (blocks, inputs),
+        (direction, &[]),
+        batch,
+        &lines,
+        bars,
+        (lambda, frozen),
+        host,
+        scratch,
+    )?;
+    Ok(energy)
+}
+
+/// What one direction's product did with the empty perturbers (the
+/// module's "Empty perturbers"), the walk's per-direction report.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EmptyReport {
+    /// Per class in [`Class::ALL`]'s order, the empty perturbers the
+    /// direction populated, each given the ray's limit, by its index in
+    /// the amplitudes' order.
+    pub populated: [Vec<usize>; 8],
+    /// The largest N^uu over those, 0 when none.
+    pub population: f64,
+    /// The direction's population scale: the larger of its largest
+    /// |N^uu| over every finished perturber and the largest |N| over
+    /// (8 s)², `s` its step; 0 when nothing is empty. A perturber is
+    /// populated past [`POPULATED`] of it.
+    pub scale: f64,
+    /// Per partner, in the order given, the weighted defect: max ρ_τ w_t
+    /// / S over the empty perturbers both populate, 0 when none do.
+    pub defects: Vec<f64>,
+}
+
+/// An empty perturber is populated by a direction when its N^uu is above
+/// this fraction of the direction's population scale ([`EmptyReport`]):
+/// between the round-off a direction that keeps the symmetry leaves on it
+/// and the smallest real population (`cpp-final`'s
+/// `kEmptyPopulationFloor`).
+pub const POPULATED: f64 = 1e-10;
+
+/// A pair is refused past this weighted defect (`docs/nevpt2_hessian.md`,
+/// "SC").
+const DEFECT: f64 = 1e-6;
+
+/// The whole walk's product with its partners: [`class_energy_hvp`] of
+/// each of the eight classes in [`Class::ALL`]'s order along `direction`,
+/// over the one `scratch` and `host`, which hold
+/// [`class_energies_hvp_scratch`]'s doubles, the tangent of the SC
+/// correlation energy's bars added onto `bars` and onto Λ, the empty
+/// perturbers read against the walk's one population scale, and each of
+/// `partners` scored against `direction` on the empty perturbers both
+/// populate (the module's "Empty perturbers"). It returns the forward's
+/// [`class_energies`](super::sc::class_energies) at `inputs` and the
+/// direction's [`EmptyReport`]. Each partner costs twelve walks of each
+/// finished class when an empty perturber is populated, none otherwise.
+///
+/// # Errors
+/// [`class_energy_hvp`]'s, the first class's to fail; `Numerical` naming
+/// every partner, class, perturber and ρ_τ whose weighted defect is past
+/// 1e-6, in one error, with no ray's limit taken.
+///
+/// # Panics
+/// [`class_energy_hvp`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energies_hvp's and the partners"
+)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "eight class energies and their lines' reads, a double a perturber"
+)]
+#[track_caller]
+pub fn class_energies_hvp_partnered<
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    direction: (&MoBlocks<D>, &EnergyInputs<'_>),
+    partners: &[(&MoBlocks<D>, &EnergyInputs<'_>)],
+    batch: Batch,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergies, EmptyReport)> {
+    let mut classes = Vec::with_capacity(Class::ALL.len());
+    let mut lines = Vec::new();
+    for &class in &Class::ALL {
+        let (energy, line) = class_hvp(
+            gpu,
+            class,
+            counts,
+            (blocks, inputs),
+            direction,
+            batch,
+            bars,
+            (&mut *lambda, frozen),
+            host,
+            scratch,
+        )?;
+        classes.push(energy);
+        lines.extend(line.map(|l| (class, l)));
     }
+    let report = empties(
+        gpu,
+        counts,
+        (blocks, inputs),
+        (direction, partners),
+        batch,
+        &lines,
+        bars,
+        (lambda, frozen),
+        host,
+        scratch,
+    )?;
+    Ok((eight(classes)?, report))
+}
+
+/// The `(device, pinned)` doubles of scratch [`class_energies_hvp`] takes
+/// over `counts` at `batch`: the most of the eight classes'
+/// [`hvp_scratch`], since each class takes the one scratch in turn.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class};
+/// use fb_mcscf::nevpt2::sc_hvp::{class_energies_hvp_scratch, hvp_scratch};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let all = class_energies_hvp_scratch(&counts, Batch::Budget).unwrap();
+/// let sir = hvp_scratch(Class::Sir, &counts, Batch::Budget).unwrap();
+/// assert!(sir.0 <= all.0 && sir.1 <= all.1);
+/// ```
+///
+/// # Errors
+/// [`hvp_scratch`]'s.
+pub fn class_energies_hvp_scratch(counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+        let (cd, cp) = hvp_scratch(class, counts, batch)?;
+        Ok((d.max(cd), p.max(cp)))
+    })
+}
+
+/// The whole walk's product: [`class_energies_hvp_partnered`] along
+/// `direction` with no partner, over the one `scratch` and `host`, which
+/// hold [`class_energies_hvp_scratch`]'s doubles, the tangent of the SC
+/// correlation energy's bars added onto `bars` and onto Λ; it returns the
+/// forward's [`class_energies`](super::sc::class_energies) at `inputs`.
+///
+/// # Errors
+/// [`class_energy_hvp`]'s, the first class's to fail.
+///
+/// # Panics
+/// [`class_energy_hvp`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_hvp's but the class"
+)]
+#[track_caller]
+pub fn class_energies_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    direction: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    batch: Batch,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergies> {
+    class_energies_hvp_partnered(
+        gpu,
+        counts,
+        blocks,
+        inputs,
+        direction,
+        &[],
+        batch,
+        bars,
+        (lambda, frozen),
+        host,
+        scratch,
+    )
+    .map(|(energies, _)| energies)
+}
+
+/// One finished class's reads along a line: the base point's, each rung's
+/// in [`LINE`]'s order (+ then −), and the step.
+struct Line {
+    base: Report,
+    rungs: Vec<Report>,
+    step: f64,
+}
+
+impl Line {
+    /// Whether perturber `t` is one the energy's guard drops: |N| ≤ 1e-14,
+    /// never a one-function class's.
+    fn guarded(&self, t: usize) -> bool {
+        self.base.eta.is_none() && self.base.norm[t].abs() <= NUMERICAL_ZERO
+    }
+
+    /// η at perturber `t` where it is kept: its H / N, or a one-function
+    /// class's ⟨X, Y⟩ / S.
+    fn eta(&self, t: usize) -> f64 {
+        match self.base.eta {
+            Some((xy, s)) => xy / s,
+            None => self.base.h[t] / self.base.norm[t],
+        }
+    }
+
+    /// The second derivatives along the line, (N's, H's), every perturber.
+    fn second(&self) -> (Vec<f64>, Vec<f64>) {
+        (
+            second(&self.base.norm, &self.rungs, |r| &r.norm, self.step),
+            second(&self.base.h, &self.rungs, |r| &r.h, self.step),
+        )
+    }
+}
+
+/// The seven-point second difference over a line's reads, `(Σ_k w_k (A(k
+/// s) + A(−k s)) − 490 A(0)) / 180 s²`, `w = (270, −27, 2)`, exact for A a
+/// polynomial of degree at most seven, so for N and H (the module's
+/// "Empty perturbers").
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a table a perturber, as the reverse's own finish"
+)]
+fn second(at: &[f64], rungs: &[Report], of: impl Fn(&Report) -> &Vec<f64>, s: f64) -> Vec<f64> {
+    const W: [f64; 3] = [270.0, -27.0, 2.0];
+    let mut out: Vec<f64> = at.iter().map(|x| -490.0 * x).collect();
+    for (k, w) in W.iter().enumerate() {
+        for r in &rungs[2 * k..2 * k + 2] {
+            for (o, x) in out.iter_mut().zip(of(r)) {
+                *o += w * x;
+            }
+        }
+    }
+    let scale = 180.0 * s * s;
+    out.iter_mut().for_each(|o| *o /= scale);
+    out
+}
+
+/// One empty perturber's second tables along a pair (u, v): N^ww and H^ww
+/// for w = u, v, and the cross N^uv and H^uv.
+#[derive(Clone, Copy)]
+struct Pair {
+    nuu: f64,
+    huu: f64,
+    nvv: f64,
+    hvv: f64,
+    nuv: f64,
+    huv: f64,
+}
+
+impl Pair {
+    /// ρ_τ = max(|η_u − η_v|, 2 |κ − c η|) / |Δ + η| at unit populations,
+    /// c = N^uv / √(N^uu N^vv), κ = H^uv / √(N^uu N^vv), η_w = H^ww / N^ww
+    /// and η their mean: zero exactly when H is proportional to N on the
+    /// pair, and the same under a rescaling of either direction.
+    fn defect(&self, delta: f64) -> f64 {
+        let root = (self.nuu * self.nvv).sqrt();
+        let (eta_u, eta_v) = (self.huu / self.nuu, self.hvv / self.nvv);
+        let eta = 0.5 * (eta_u + eta_v);
+        let off = (self.huv / root - self.nuv / root * eta).abs();
+        (eta_u - eta_v).abs().max(2.0 * off) / (delta + eta).abs()
+    }
+}
+
+/// The largest |N| over `lines`' base reads.
+fn largest_norm(lines: &[(Class, Line)]) -> f64 {
+    lines
+        .iter()
+        .flat_map(|(_, l)| &l.base.norm)
+        .fold(0.0_f64, |m, x| m.max(x.abs()))
+}
+
+/// A direction's population scale ([`EmptyReport::scale`]) over `lines`
+/// at the step `s`, its second tables of N `n`.
+fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>], s: f64) -> f64 {
+    n.iter()
+        .flatten()
+        .fold(largest_norm(lines) / (64.0 * s * s), |m, x| m.max(x.abs()))
+}
+
+/// The empty perturbers of the finished classes' `lines` along `direction`
+/// (the module's "Empty perturbers"): the population, each partner's
+/// score and refusal, then the ray's limit's six shifted passes of each
+/// class with a populated one, onto `bars` and Λ.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk's point, its direction and partners, and the reverse's"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the population, the partners' scores and the ray's limit, in the order they gate"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the tables and the multipliers, a double a perturber, as the reverse's own finish"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the direction and its partners, as the walk takes them"
+)]
+#[track_caller]
+fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    (direction, partners): (
+        (&MoBlocks<D>, &EnergyInputs<'_>),
+        &[(&MoBlocks<D>, &EnergyInputs<'_>)],
+    ),
+    batch: Batch,
+    lines: &[(Class, Line)],
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<EmptyReport> {
+    let mut report = EmptyReport {
+        defects: vec![0.0; partners.len()],
+        ..EmptyReport::default()
+    };
+    let any = lines
+        .iter()
+        .any(|(_, l)| (0..l.base.norm.len()).any(|t| l.guarded(t)));
+    let Some(s_u) = lines.first().map(|(_, l)| l.step) else {
+        return Ok(report);
+    };
+    if !any {
+        return Ok(report);
+    }
+    let (n_u, h_u): (Vec<Vec<f64>>, Vec<Vec<f64>>) = lines.iter().map(|(_, l)| l.second()).unzip();
+    report.scale = population_scale(lines, &n_u, s_u);
+    let populated = |k: usize, t: usize, n: &[Vec<f64>], scale: f64| {
+        lines[k].1.guarded(t) && n[k][t] > POPULATED * scale
+    };
+    // η's sum and count on each populated perturber: u's, then each
+    // partner's that populates it too.
+    let mut eta: Vec<Vec<(f64, f64)>> = lines
+        .iter()
+        .map(|(_, l)| vec![(0.0, 0.0); l.base.norm.len()])
+        .collect();
+    for (k, (class, l)) in lines.iter().enumerate() {
+        let at = Class::ALL.iter().position(|c| c == class).unwrap_or(0);
+        for t in 0..l.base.norm.len() {
+            if populated(k, t, &n_u, report.scale) {
+                report.populated[at].push(t);
+                report.population = report.population.max(n_u[k][t]);
+                eta[k][t] = (h_u[k][t] / n_u[k][t], 1.0);
+            }
+        }
+    }
+    if report.population == 0.0 {
+        return Ok(report);
+    }
+
+    // Each partner: its second tables and (u + v)'s, by zero-multiplier
+    // passes; N^uv = (N^(u+v)(u+v) − N^uu − N^vv) / 2, H^uv likewise.
+    let mut refused = Vec::new();
+    for (j, &v) in partners.iter().enumerate() {
+        let s_v = {
+            let (_, mut work) = split_at_mut(scratch, 0);
+            line_step(gpu, point, v, false, host, &mut work)?
+        };
+        let Some(s_v) = s_v else { continue };
+        let s_uv = s_u.min(s_v) / 2.0;
+        let mut n_v = Vec::with_capacity(lines.len());
+        let mut h_v = Vec::with_capacity(lines.len());
+        let mut n_x = Vec::with_capacity(lines.len());
+        let mut h_x = Vec::with_capacity(lines.len());
+        for (class, l) in lines {
+            for (along, s, n, h) in [
+                (&[(v, 1.0)][..], s_v, &mut n_v, &mut h_v),
+                (&[(direction, 1.0), (v, 1.0)][..], s_uv, &mut n_x, &mut h_x),
+            ] {
+                let rungs = rungs(
+                    gpu,
+                    *class,
+                    counts,
+                    point,
+                    along,
+                    (batch, s),
+                    None,
+                    bars,
+                    (&mut *lambda, frozen),
+                    host,
+                    scratch,
+                )?;
+                let line = Line {
+                    base: Report {
+                        norm: l.base.norm.clone(),
+                        h: l.base.h.clone(),
+                        delta: l.base.delta.clone(),
+                        eta: l.base.eta,
+                    },
+                    rungs,
+                    step: s,
+                };
+                let (nn, hh) = line.second();
+                n.push(nn);
+                h.push(hh);
+            }
+        }
+        let scale_v = population_scale(lines, &n_v, s_v);
+        let pair = |k: usize, t: usize| Pair {
+            nuu: n_u[k][t],
+            huu: h_u[k][t],
+            nvv: n_v[k][t],
+            hvv: h_v[k][t],
+            nuv: 0.5 * (n_x[k][t] - n_u[k][t] - n_v[k][t]),
+            huv: 0.5 * (h_x[k][t] - h_u[k][t] - h_v[k][t]),
+        };
+        let both = |k: usize, t: usize| {
+            populated(k, t, &n_u, report.scale) && populated(k, t, &n_v, scale_v)
+        };
+        // S: the largest share √|N^uu N^vv| / |Δ + η| over every finished
+        // perturber, η its own, or an empty one's mean.
+        let mut share_scale = 0.0_f64;
+        for (k, (_, l)) in lines.iter().enumerate() {
+            for t in 0..l.base.norm.len() {
+                let p = pair(k, t);
+                let eta = if !l.guarded(t) {
+                    l.eta(t)
+                } else if both(k, t) {
+                    0.5 * (p.huu / p.nuu + p.hvv / p.nvv)
+                } else {
+                    continue;
+                };
+                share_scale =
+                    share_scale.max((p.nuu * p.nvv).abs().sqrt() / (l.base.delta[t] + eta).abs());
+            }
+        }
+        for (k, ((class, l), eta)) in lines.iter().zip(&mut eta).enumerate() {
+            for (t, e) in eta.iter_mut().enumerate() {
+                if !both(k, t) {
+                    continue;
+                }
+                let p = pair(k, t);
+                let delta = l.base.delta[t];
+                let mean = 0.5 * (p.huu / p.nuu + p.hvv / p.nvv);
+                let rho = p.defect(delta);
+                let weighted = rho * (p.nuu * p.nvv).sqrt() / (delta + mean).abs() / share_scale;
+                report.defects[j] = report.defects[j].max(weighted);
+                if weighted > DEFECT {
+                    refused.push(format!(
+                        "partner {j}, {class:?} perturber {t}: rho_tau {rho:.3e}, weighted \
+                         {weighted:.3e}"
+                    ));
+                }
+                *e = (e.0 + p.hvv / p.nvv, e.1 + 1.0);
+            }
+        }
+    }
+    if !refused.is_empty() {
+        return Err(Error::numerical(format!(
+            "nevpt2 SC Hessian-vector product: {} empty perturber(s) (|N| <= 1e-14) the \
+             direction and a partner both populate have H not proportional to N on the pair, \
+             their weighted defect past {DEFECT:e}; the energy has no Hessian on those pairs: \
+             {}",
+            refused.len(),
+            refused.join("; ")
+        )));
+    }
+
+    // The ray's limit: P̄ = 2T̄ + ΔT̄², Q̄ = T̄², T̄ = −1 / (Δ + η), at
+    // fixed multipliers along u.
+    for (k, (class, l)) in lines.iter().enumerate() {
+        let count = l.base.norm.len();
+        let (mut p, mut q) = (vec![0.0; count], vec![0.0; count]);
+        let mut any = false;
+        for t in 0..count {
+            let (sum, n) = eta[k][t];
+            if n == 0.0 {
+                continue;
+            }
+            let delta = l.base.delta[t];
+            let tbar = -1.0 / (delta + sum / n);
+            p[t] = 2.0 * tbar + delta * tbar * tbar;
+            q[t] = tbar * tbar;
+            any = true;
+        }
+        if any {
+            rungs(
+                gpu,
+                *class,
+                counts,
+                point,
+                &[(direction, 1.0)],
+                (batch, s_u),
+                Some((&p, &q, (0.0, 0.0))),
+                bars,
+                (&mut *lambda, frozen),
+                host,
+                scratch,
+            )?;
+        }
+    }
+    Ok(report)
+}
+
+/// The six shifted passes of `class`'s reverse at fixed multipliers along
+/// the line Σ_i c_i ẋ_i of `along`'s directions `ẋ_i` and coefficients
+/// `c_i`, at the step `s`: at the rung's share of `multipliers` (`(p, q,
+/// (a, b))`, the bars at fixed multipliers differentiated by the exact
+/// weights, onto `bars` and Λ), or at none (the reads alone). It returns
+/// each rung's reads in [`LINE`]'s order, + then −.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the reverse's, the line and the multipliers"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the multipliers as the fixed seed takes them"
+)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "six reads and the rung's multipliers, a double a perturber, as the reverse's own finish"
+)]
+#[track_caller]
+fn rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    along: &[((&MoBlocks<D>, &EnergyInputs<'_>), f64)],
+    (batch, s): (Batch, f64),
+    multipliers: Option<(&[f64], &[f64], (f64, f64))>,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<Report>> {
     let lens = shifted_lens(counts);
     let shifted_len: usize = lens.iter().sum();
+    let (mut held, mut work) = split_at_mut(scratch, shifted_len);
+    let mut out = Vec::with_capacity(2 * LINE.len());
+    for (k, w) in LINE {
+        for sign in [1.0, -1.0] {
+            let t = sign * k * s;
+            let c = sign * w / (2.0 * k * s);
+            let scaled = |x: &[f64]| -> Vec<f64> { x.iter().map(|x| c * x).collect() };
+            let (p, q, eta) = multipliers.map_or_else(
+                || (Vec::new(), Vec::new(), (0.0, 0.0)),
+                |(p, q, (a, b))| (scaled(p), scaled(q), (c * a, c * b)),
+            );
+            let seed = Seed::Fixed {
+                p: &p,
+                q: &q,
+                r: &[],
+                eta,
+            };
+            let e_core = moved(inputs.e_core, along, t, |d| d.e_core);
+            let e_virt = moved(inputs.e_virt, along, t, |d| d.e_virt);
+            let (at_inputs, at_blocks) = shift(
+                gpu,
+                &lens,
+                (blocks, inputs),
+                along,
+                t,
+                &mut held,
+                (&e_core, &e_virt),
+            )?;
+            out.push(fixed(
+                gpu,
+                class,
+                counts,
+                &at_blocks,
+                &at_inputs,
+                batch,
+                seed,
+                bars,
+                (&mut *lambda, frozen),
+                host,
+                &mut work,
+            )?);
+        }
+    }
+    Ok(out)
+}
+
+/// [`class_energy_hvp`] but the empty perturbers' ray's limit: the
+/// module's two terms with every empty perturber at zero multipliers, and
+/// the class's line (its reads, for the empty perturbers), none for Sijrs,
+/// a class not walked, or a direction that moves nothing. Its errors are
+/// [`class_energy_hvp`]'s.
+#[allow(clippy::too_many_arguments, reason = "class_energy_hvp's")]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the multipliers and the reads' tangents, a double a perturber, as the reverse's own finish"
+)]
+#[track_caller]
+fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    direction: (&MoBlocks<D>, &EnergyInputs<'_>),
+    batch: Batch,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergy, Option<Line>)> {
+    if !walked(class, counts) {
+        return Ok((ClassEnergy::none(), None));
+    }
+    let shifted_len: usize = shifted_lens(counts).iter().sum();
     let host_len = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < shifted_len + 8 || host_len < 8 {
         return Err(Error::config(format!(
@@ -276,19 +952,22 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             shifted_len + 8
         )));
     }
-    let (dot_inputs, dot_blocks) = (direction.1, direction.0);
-    let (mut held, mut work) = split_at_mut(scratch, shifted_len);
+    let (dot_blocks, dot_inputs) = direction;
     let sijrs = class == Class::Sijrs;
-    let step = line_step(
-        gpu,
-        (blocks, inputs),
-        (dot_blocks, dot_inputs),
-        sijrs,
-        host,
-        &mut work,
-    )?;
+    let step = {
+        let (_, mut work) = split_at_mut(scratch, shifted_len);
+        line_step(
+            gpu,
+            (blocks, inputs),
+            (dot_blocks, dot_inputs),
+            sijrs,
+            host,
+            &mut work,
+        )?
+    };
     if sijrs {
-        return sijrs_hvp(
+        let (mut held, mut work) = split_at_mut(scratch, shifted_len);
+        let energy = sijrs_hvp(
             gpu,
             counts,
             (blocks, inputs),
@@ -298,7 +977,8 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (lambda, frozen),
             host,
             (&mut held, &mut work),
-        );
+        )?;
+        return Ok((energy, None));
     }
 
     // The base point's reads, at zero multipliers.
@@ -308,19 +988,22 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         r: &[],
         eta: (0.0, 0.0),
     };
-    let base = fixed(
-        gpu,
-        class,
-        counts,
-        blocks,
-        inputs,
-        batch,
-        none,
-        bars,
-        (&mut *lambda, frozen),
-        host,
-        &mut work,
-    )?;
+    let base = {
+        let (_, mut work) = split_at_mut(scratch, shifted_len);
+        fixed(
+            gpu,
+            class,
+            counts,
+            blocks,
+            inputs,
+            batch,
+            none,
+            bars,
+            (&mut *lambda, frozen),
+            host,
+            &mut work,
+        )?
+    };
     let m = Multipliers::at(&base);
 
     // The shifted passes: the bars at fixed (P, Q, a, b), and the reads'
@@ -332,45 +1015,25 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         delta: vec![0.0; count],
         eta: base.eta.map(|_| (0.0, 0.0)),
     };
+    let mut line = None;
     if let Some(s) = step {
-        for (k, w) in LINE {
-            for sign in [1.0, -1.0] {
+        let reads = rungs(
+            gpu,
+            class,
+            counts,
+            (blocks, inputs),
+            &[(direction, 1.0)],
+            (batch, s),
+            Some((&m.p, &m.q, m.eta)),
+            bars,
+            (&mut *lambda, frozen),
+            host,
+            scratch,
+        )?;
+        for ((k, w), pair) in LINE.iter().zip(reads.chunks(2)) {
+            for (sign, read) in [1.0, -1.0].iter().zip(pair) {
                 let t = sign * k * s;
                 let c = sign * w / (2.0 * k * s);
-                let p: Vec<f64> = m.p.iter().map(|x| c * x).collect();
-                let q: Vec<f64> = m.q.iter().map(|x| c * x).collect();
-                let seed = Seed::Fixed {
-                    p: &p,
-                    q: &q,
-                    r: &[],
-                    eta: (c * m.eta.0, c * m.eta.1),
-                };
-                let e_core = moved(inputs.e_core, dot_inputs.e_core, t);
-                let e_virt = moved(inputs.e_virt, dot_inputs.e_virt, t);
-                let read = {
-                    let (at_inputs, at_blocks) = shift(
-                        gpu,
-                        &lens,
-                        (blocks, inputs),
-                        (dot_blocks, dot_inputs),
-                        t,
-                        &mut held,
-                        (&e_core, &e_virt),
-                    )?;
-                    fixed(
-                        gpu,
-                        class,
-                        counts,
-                        &at_blocks,
-                        &at_inputs,
-                        batch,
-                        seed,
-                        bars,
-                        (&mut *lambda, frozen),
-                        host,
-                        &mut work,
-                    )?
-                };
                 if read.norm.len() != count || read.eta.is_some() != base.eta.is_some() {
                     return Err(Error::numerical(format!(
                         "nevpt2 {class:?} Hessian-vector product: the walk at the rung {t:e} \
@@ -403,6 +1066,7 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 }
             }
         }
+        line = Some(reads);
     }
 
     // The multipliers' tangent at the base point, R's included.
@@ -413,85 +1077,26 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         r: &tangent.r,
         eta: tangent.eta,
     };
-    fixed(
-        gpu,
-        class,
-        counts,
-        blocks,
-        inputs,
-        batch,
-        seed,
-        bars,
-        (&mut *lambda, frozen),
-        host,
-        &mut work,
-    )?;
-    Ok(m.energy)
-}
-
-/// The `(device, pinned)` doubles of scratch [`class_energies_hvp`] takes
-/// over `counts` at `batch`: the most of the eight classes'
-/// [`hvp_scratch`], since each class takes the one scratch in turn.
-///
-/// ```
-/// use fb_mcscf::nevpt2::integrals::Counts;
-/// use fb_mcscf::nevpt2::sc::{Batch, Class};
-/// use fb_mcscf::nevpt2::sc_hvp::{class_energies_hvp_scratch, hvp_scratch};
-///
-/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
-/// let all = class_energies_hvp_scratch(&counts, Batch::Budget).unwrap();
-/// let sir = hvp_scratch(Class::Sir, &counts, Batch::Budget).unwrap();
-/// assert!(sir.0 <= all.0 && sir.1 <= all.1);
-/// ```
-///
-/// # Errors
-/// [`hvp_scratch`]'s.
-pub fn class_energies_hvp_scratch(counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
-    Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
-        let (cd, cp) = hvp_scratch(class, counts, batch)?;
-        Ok((d.max(cd), p.max(cp)))
-    })
-}
-
-/// The whole walk's product: [`class_energy_hvp`] of each of the eight
-/// classes in [`Class::ALL`]'s order along `direction`, over the one
-/// `scratch` and `host`, which hold [`class_energies_hvp_scratch`]'s
-/// doubles, the tangent of the SC correlation energy's bars added onto
-/// `bars` and onto Λ; it returns the forward's
-/// [`class_energies`](super::sc::class_energies) at `inputs`.
-///
-/// # Errors
-/// [`class_energy_hvp`]'s, the first class's to fail.
-///
-/// # Panics
-/// [`class_energy_hvp`]'s.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "class_energy_hvp's but the class"
-)]
-#[track_caller]
-pub fn class_energies_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
-    inputs: &EnergyInputs<'_>,
-    direction: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    batch: Batch,
-    bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<ClassEnergies> {
-    let classes: Vec<ClassEnergy> = Class::ALL
-        .iter()
-        .map(|&class| {
-            let lambda = (&mut *lambda, frozen);
-            class_energy_hvp(
-                gpu, class, counts, blocks, inputs, direction, batch, bars, lambda, host, scratch,
-            )
-        })
-        .collect::<Result<_>>()?;
-    eight(classes)
+    {
+        let (_, mut work) = split_at_mut(scratch, shifted_len);
+        fixed(
+            gpu,
+            class,
+            counts,
+            blocks,
+            inputs,
+            batch,
+            seed,
+            bars,
+            (&mut *lambda, frozen),
+            host,
+            &mut work,
+        )?;
+    }
+    let line = line
+        .zip(step)
+        .map(|(rungs, step)| Line { base, rungs, step });
+    Ok((m.energy, line))
 }
 
 /// [`class_energy_hvp`] of Sijrs (the module's "Sijrs"): the six shifted
@@ -523,7 +1128,7 @@ fn sijrs_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     gpu,
                     &lens,
                     (blocks, inputs),
-                    (dot_blocks, dot_inputs),
+                    &[((dot_blocks, dot_inputs), 1.0)],
                     t,
                     held,
                     (inputs.e_core, inputs.e_virt),
@@ -689,24 +1294,59 @@ fn whole_blocks(b: &MoBlocks<impl DeviceSlice<f64>>) -> [Part<'_, f64>; 4] {
     [&b.aa, &b.ca, &b.va, &b.cv].map(|x| part(x, 0, x.len()))
 }
 
-/// `x + t ẋ` on the host.
-fn moved(x: &[f64], dot: &[f64], t: f64) -> Vec<f64> {
-    x.iter().zip(dot).map(|(a, b)| a + t * b).collect()
+/// `x + Σ_i t c_i ẋ_i` on the host, `ẋ_i` each of `along`'s directions'
+/// field `of`, in `along`'s order.
+fn moved<D: DeviceSlice<f64>>(
+    x: &[f64],
+    along: &[((&MoBlocks<D>, &EnergyInputs<'_>), f64)],
+    t: f64,
+    of: impl for<'a> Fn(&'a EnergyInputs<'_>) -> &'a [f64],
+) -> Vec<f64> {
+    let mut out = x.to_vec();
+    for &((_, d), c) in along {
+        for (a, b) in out.iter_mut().zip(of(d)) {
+            *a += c * t * b;
+        }
+    }
+    out
 }
 
-/// The inputs and blocks moved by `t` along the direction, into `held`
-/// (laid as `lens`, each field at its whole length, the input's own
-/// length used), with the moved orbital energies `e`; δ is the inputs'.
+/// The fields [`shift`] moves, in its order: [`EnergyInputs`]' on the
+/// device but δ, then the five B blocks whole.
+fn fields<'a>(b: &'a MoBlocks<impl DeviceSlice<f64>>, i: &EnergyInputs<'a>) -> [Part<'a, f64>; 15] {
+    [
+        i.h1e,
+        i.h2e,
+        i.h1e_v_sr,
+        i.h1e_v_si,
+        i.h1e_v_sir,
+        i.dm1,
+        i.dm2,
+        i.dm3,
+        i.f3ca,
+        i.f3ac,
+        part(&b.aa, 0, b.aa.len()),
+        part(&b.ca, 0, b.ca.len()),
+        part(&b.va, 0, b.va.len()),
+        part(&b.cv, 0, b.cv.len()),
+        part(&b.vc, 0, b.vc.len()),
+    ]
+}
+
+/// The inputs and blocks moved by `t` along the line Σ_i c_i ẋ_i of
+/// `along`'s directions and coefficients, into `held` (laid as `lens`,
+/// each field at its whole length, the input's own length used), with the
+/// moved orbital energies `e`; δ is the inputs'.
 #[allow(
     clippy::type_complexity,
     reason = "the moved inputs and the moved blocks, as the reverse takes them"
 )]
 #[track_caller]
-fn shift<'h, 'i>(
+fn shift<'h, 'i, D: DeviceSlice<f64>>(
     gpu: &GpuResources,
     lens: &[usize; 15],
     (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'i>),
-    (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    along: &[((&MoBlocks<D>, &EnergyInputs<'_>), f64)],
     t: f64,
     held: &'h mut PartMut<'_, f64>,
     (e_core, e_virt): (&'h [f64], &'h [f64]),
@@ -714,48 +1354,21 @@ fn shift<'h, 'i>(
 where
     'i: 'h,
 {
-    let from: [(Part<'_, f64>, Part<'_, f64>); 15] = [
-        (inputs.h1e, dot_inputs.h1e),
-        (inputs.h2e, dot_inputs.h2e),
-        (inputs.h1e_v_sr, dot_inputs.h1e_v_sr),
-        (inputs.h1e_v_si, dot_inputs.h1e_v_si),
-        (inputs.h1e_v_sir, dot_inputs.h1e_v_sir),
-        (inputs.dm1, dot_inputs.dm1),
-        (inputs.dm2, dot_inputs.dm2),
-        (inputs.dm3, dot_inputs.dm3),
-        (inputs.f3ca, dot_inputs.f3ca),
-        (inputs.f3ac, dot_inputs.f3ac),
-        (
-            part(&blocks.aa, 0, blocks.aa.len()),
-            part(&dot_blocks.aa, 0, dot_blocks.aa.len()),
-        ),
-        (
-            part(&blocks.ca, 0, blocks.ca.len()),
-            part(&dot_blocks.ca, 0, dot_blocks.ca.len()),
-        ),
-        (
-            part(&blocks.va, 0, blocks.va.len()),
-            part(&dot_blocks.va, 0, dot_blocks.va.len()),
-        ),
-        (
-            part(&blocks.cv, 0, blocks.cv.len()),
-            part(&dot_blocks.cv, 0, dot_blocks.cv.len()),
-        ),
-        (
-            part(&blocks.vc, 0, blocks.vc.len()),
-            part(&dot_blocks.vc, 0, dot_blocks.vc.len()),
-        ),
-    ];
+    let from = fields(blocks, inputs);
+    let dots: Vec<([Part<'_, f64>; 15], f64)> =
+        along.iter().map(|&((b, i), c)| (fields(b, i), c)).collect();
     let mut at = 0;
     let mut runs = [(0, 0); 15];
-    for (k, (x, d)) in from.iter().enumerate() {
+    for (k, x) in from.iter().enumerate() {
         let len = x.len().min(lens[k]);
         runs[k] = (at, len);
         if len > 0 {
             let mut to = part_mut(held, at, len);
             let whole = Block::whole(&[len]);
             permute(gpu, 1.0, (x, &whole), 0.0, (&mut to, &whole))?;
-            permute(gpu, t, (d, &whole), 1.0, (&mut to, &whole))?;
+            for (d, c) in &dots {
+                permute(gpu, c * t, (&d[k], &whole), 1.0, (&mut to, &whole))?;
+            }
         }
         at += lens[k];
     }
@@ -859,4 +1472,42 @@ fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(ratio
         .is_finite()
         .then(|| (ratio / 64.0).log2().round().exp2()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pair;
+
+    /// The tables of (u, k u): N and H scale by k² along k u and by k
+    /// across the pair.
+    fn proportional(nuu: f64, huu: f64, k: f64) -> Pair {
+        Pair {
+            nuu,
+            huu,
+            nvv: k * k * nuu,
+            hvv: k * k * huu,
+            nuv: k * nuu,
+            huv: k * huu,
+        }
+    }
+
+    /// ρ_τ is zero on a proportional pair (u, 2u) and positive on a
+    /// generic one (the module's "Empty perturbers", Partners).
+    #[test]
+    fn the_partner_score_is_zero_on_a_proportional_pair_and_positive_on_a_generic_one() {
+        let delta = 0.75;
+        assert_eq!(proportional(0.5, -0.125, 2.0).defect(delta), 0.0);
+        let rounded = proportional(0.37, 0.051, 2.0).defect(delta);
+        assert!(rounded <= 4.0 * f64::EPSILON, "{rounded:e}");
+        let generic = Pair {
+            nuu: 0.5,
+            huu: -0.125,
+            nvv: 0.3,
+            hvv: 0.2,
+            nuv: 0.1,
+            huv: 0.05,
+        };
+        let rho = generic.defect(delta);
+        assert!(rho > 0.1, "{rho:e}");
+    }
 }
