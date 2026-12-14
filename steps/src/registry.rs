@@ -379,7 +379,7 @@ steps! {
     one_electron_cubic::OneElectronCubicStep,
     df_cubic::DfCubicStep,
     cubic_response::CubicResponseStep,
-    cubic::CubicStep,
+    cubic::Cubic<Scf>,
     mp2::Mp2PairsStep,
     mp2::Mp2Step,
     mp2::gradient::Mp2DensityStep,

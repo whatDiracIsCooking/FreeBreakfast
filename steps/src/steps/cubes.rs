@@ -13,9 +13,9 @@ use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray};
-use crate::registry::Table;
+use crate::registry::{STEPS, Table};
 use crate::steps::Entry;
-use crate::steps::cubic::CubicStep;
+use crate::steps::cubic::Cubic;
 use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
@@ -55,22 +55,23 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 /// default when absent. It requests the cubic of the run's method, the
 /// SCF's, whose plan holds the Hessian, of whose response its steps request the first-order stacks
 /// and a tighter tolerance ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
-/// open shell, at `[molecule]`'s spin line; a basis past the cubic
+/// open shell, at `[molecule]`'s spin line, in the one shape of a property's
+/// refusal; a basis past the cubic
 /// kernels' reach
 /// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[df_hessian] cross_pair_threshold`,
 /// whose localized pairs the first-order stores do not take.
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, CubicStep};
+/// use fb_steps::{Config, Cubic, Scf};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.options::<CubicStep>().terms);
+/// assert!(!config.options::<Cubic<Scf>>().terms);
 /// let set = format!("{base}[cubic]\nterms = true\n");
 /// let config = Config::parse(&set, Path::new(".")).unwrap();
-/// assert!(config.options::<CubicStep>().terms);
+/// assert!(config.options::<Cubic<Scf>>().terms);
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -97,17 +98,33 @@ impl Table for CubicTable {
         self.write
     }
 
-    /// Where the config asks for the cubic: refuse an open shell and
-    /// `[df_hessian] cross_pair_threshold`, `Unsupported`, and a basis past
-    /// [`EriManager::cubic_reach`].
+    /// Where the config asks for the cubic: the run's method's own refusal
+    /// of the reference first; then, under a method of [`Cubic<M>`](Cubic),
+    /// an open shell refused, `Unsupported` at `[molecule]`'s spin line, in
+    /// the one shape of `docs/derivatives.md`, "The refusal"; `[df_hessian]
+    /// cross_pair_threshold` refused, `Unsupported`; and a basis past
+    /// [`EriManager::cubic_reach`]. Under any other method the plan's
+    /// refusal of the property is the one.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.written::<CubicStep>() {
+        if !config.written::<Cubic<Scf>>() {
+            return Ok(());
+        }
+        // The method's own refusal of the reference first: a reference the
+        // method refuses is no property's.
+        if let Some(row) = config.method() {
+            (row.check)(config, dims)?;
+        }
+        let method = config.method().map(|row| row.name);
+        let implemented = (STEPS.iter())
+            .any(|r| r.table == Cubic::<Scf>::TABLE && r.method.is_some() && r.method == method);
+        if !implemented {
             return Ok(());
         }
         if dims.n_alpha != dims.n_beta {
+            let method = method.unwrap_or_default();
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [cubic] is the closed-shell DF-RHF cubic \
-                 force constants",
+                "{}: [cubic]: {method} at multiplicity = {} has no third derivative \
+                 (implemented by: {method} at multiplicity = 1)",
                 config.molecule.at, config.molecule.multiplicity
             )));
         }
@@ -126,7 +143,7 @@ impl Table for CubicTable {
             )));
         }
         if config.written::<EriStep>() && config.options::<EriStep>().mode == EriMode::Df {
-            let at = config.tables.at(CubicStep::TABLE).unwrap_or_default();
+            let at = config.tables.at(Cubic::<Scf>::TABLE).unwrap_or_default();
             EriManager::cubic_reach(&dims.eri)
                 .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;
         }

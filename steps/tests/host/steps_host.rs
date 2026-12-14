@@ -1756,6 +1756,28 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
     }
 }
 
+/// `[scf]` with `[cubic]` at an open shell: `Unsupported` in setup at
+/// `[molecule]`'s spin line, in the one shape of `docs/derivatives.md`, "The
+/// refusal", the cubic's table check under `Cubic<Scf>`'s method.
+#[test]
+fn the_cubics_open_shell_is_refused_in_the_one_shape() {
+    let (path, config) = read_config(
+        "h2o_cation_cubic.toml",
+        "[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = 1\nmultiplicity = 2\n\
+         [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[cubic]\n",
+    );
+    let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
+        panic!("an open shell's cubic");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    let want = format!(
+        "{}:4: [cubic]: scf at multiplicity = 2 has no third derivative (implemented by: scf \
+         at multiplicity = 1)",
+        path.display()
+    );
+    assert_eq!(error.message, want);
+}
+
 /// `[scf]` with `[hessian]`'s refusals: an open shell `Unsupported` in
 /// setup at `[molecule]`'s spin line, in the one shape of
 /// `docs/derivatives.md`, "The refusal"; an

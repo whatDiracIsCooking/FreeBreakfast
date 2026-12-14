@@ -59,7 +59,8 @@ MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
 SCF (#3935) and MP2 (#3954), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
 and `Gradient<M>` for the CASSCF, NEVPT2's gradient through them
 (#3936), `Nac<M>` for the CASSCF and NEVPT2 (#3938), `Hessian<M>` for
-the SCF and MP2 (#3937); the rest not built (#3939). The spelling is
+the SCF and MP2 (#3937), `Cubic<Scf>` (#3964); the rest not built
+(#3939). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -158,13 +159,15 @@ for `[nevpt2_nac]` (#3938), for `[mp2_df_hessian]` (#3954), and for
 State: built (#3934). `requests` (`steps/src/lib.rs`) takes a flat
 property table's row of the run's method, and for a property not yet one
 generic step a method its target from one map, `unfolded`, until its
-issue folds it; the methods listed are every method whose row or map
-entry there is. The gradient's open-shell refusal is `[gradient]`'s table
-check under a method of `Gradient<M>`, after that method's own check of
-the reference, whose refusal comes first; the Hessian's and the cubic's
-stay in their sums' table checks until `Cubic<M>` (#3929). The
-Hessian's is `[hessian]`'s table check under every method, after that
-method's own check of the reference, in the same shape (built, #3937).
+issue folds it, the CASSCF's Hessian alone (#3939); the methods listed are
+every method whose row or map entry there is. The gradient's open-shell
+refusal is `[gradient]`'s table check under a method of `Gradient<M>`,
+after that method's own check of the reference, whose refusal comes
+first. The Hessian's is `[hessian]`'s table check under every method,
+after that method's own check of the reference, in the same shape (built,
+#3937). The cubic's is `[cubic]`'s table check under a method of
+`Cubic<M>`, after that method's own check of the reference, in the same
+shape (built, #3964).
 
 **A property the run's method does not implement is refused in one
 shape:** the table, the method, and the methods that implement it, at
@@ -345,8 +348,8 @@ built for the SCF and MP2 (#3937).
 
 ### The cubic
 
-State: the cubic built (milestone 60); its bodies' move not built
-(#3926, #3929).
+State: built: the cubic (milestone 60), its bodies in `fb_scf::cubic`
+(#3926, #3929), and `Cubic<Scf>`, its target (#3964).
 
 **The cubic is a move, not onto the contract.** Its four steps keep
 fixed `Reads` on the SCF's steps and their bodies move to `fb-scf`, and
@@ -376,7 +379,8 @@ A "none" is the refusal's ("The refusal", above).
 |---|---|
 | This page, its rows, the probe | #3925 |
 | The argument types, the stores-form twin, no Coulomb pair | #2939, #2938, #2937 (built) |
-| The cubic's bodies to `fb-scf` | #3926, #3929 |
+| The cubic's bodies to `fb-scf` | #3926, #3929 (built) |
+| `Cubic<M>`, its open-shell refusal in the one shape | #3964 (built) |
 | `hessian_response`'s body to `fb-scf`; its stage 4 as the SCF's own step | #3927, #3932 |
 | `cross_pair_threshold` to `[df_hessian]` | #3928 |
 | `Densities<M>` and `OneElectronGradient<M>` for the SCF, MP2 and CCSD | #3930 (built) |
