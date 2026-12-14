@@ -32,12 +32,11 @@ const CAP: usize = 400;
 /// The files over [`CAP`] today, from the repository root, each with its
 /// length then as its ceiling. It may only shrink.
 const CEILINGS: &[(&str, usize)] = &[
-    ("steps/src/steps/hessian/sum.rs", 523),
+    ("steps/src/steps/hessian/sum.rs", 492),
     ("steps/src/steps/hessian_response.rs", 1070),
     ("steps/src/steps/mp2/gradient/response.rs", 469),
     ("steps/src/steps/mp2/hessian/amplitudes.rs", 487),
     ("steps/src/steps/mp2/hessian/response.rs", 411),
-    ("steps/src/steps/mp2/hessian/sum.rs", 430),
     ("steps/src/steps/scf/mod.rs", 686),
     ("steps/src/steps/scf/stability.rs", 459),
 ];

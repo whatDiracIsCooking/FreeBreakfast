@@ -377,7 +377,7 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`,
 /// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`,
 /// `[mo_store]`,
-/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`):
+/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`):
 /// its `load` and `write` alone (`docs/step_files.md`, "Config"). None is
 /// required. In a run with a method it only tunes, and a table whose step
 /// the plan does not hold is refused at its line, `InvalidConfig`
@@ -779,7 +779,7 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 8] = [
+const FOLDED: [(&str, &str); 9] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
@@ -788,6 +788,7 @@ const FOLDED: [(&str, &str); 8] = [
     ("casscf_gradient", "gradient"),
     ("nevpt2_nac", "nac"),
     ("mp2_df_hessian", "df_hessian"),
+    ("mp2_hessian", "hessian"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1037,7 +1038,6 @@ pub struct MainBus {
         Slot<crate::steps::mp2::hessian::amplitudes::Mp2HessianAmplitudesOutput>,
     pub(crate) mp2_hessian_response:
         Slot<crate::steps::mp2::hessian::response::Mp2HessianResponseOutput>,
-    pub(crate) mp2_hessian: Slot<crate::steps::mp2::hessian::sum::Mp2HessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::scf::localization::tests::ProbeOutput>,
@@ -1237,7 +1237,6 @@ impl MainBus {
             multipoles: Slot::new(),
             mp2_hessian_amplitudes: Slot::new(),
             mp2_hessian_response: Slot::new(),
-            mp2_hessian: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))

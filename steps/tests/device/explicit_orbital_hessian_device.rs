@@ -45,13 +45,15 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
-    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, HessianStep,
-    MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, ScfStep, plan, run,
+    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, Hessian, HessianResponseStep,
+    MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, Scf, ScfStep, plan,
+    run,
 };
 use serde_json::Value;
 
@@ -155,7 +157,7 @@ fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found 
         println!("{line}");
     }
     let response = run.plan.output(HessianResponseStep);
-    let out = run.plan.output(HessianStep);
+    let out = run.plan.output(Hessian::<Scf>(PhantomData));
     Found {
         total: out.total().to_vec(),
         dipole: out.dipole_derivative().to_vec(),
@@ -261,7 +263,12 @@ fn waters_loaded_mo_store_gives_the_same_hessian() {
     ] {
         assert!(!want.is_empty() && bitwise(got, want), "the loaded {what}");
     }
-    let h = |run: &Run| run.plan.output(HessianStep).total().to_vec();
+    let h = |run: &Run| {
+        run.plan
+            .output(Hessian::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let largest = max_abs(&h(&ran));
     let off = max_abs_difference(&h(&loaded), &h(&ran));
     println!(

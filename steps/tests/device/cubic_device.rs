@@ -104,6 +104,7 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use std::f64::consts::SQRT_2;
 use std::path::Path;
@@ -112,8 +113,8 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep, GradientTable,
-    HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
+    Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep, GradientTable, Hessian,
+    HessianResponseStep, HessianTable, Scf, ScfStep, run,
 };
 use serde_json::Value;
 
@@ -269,7 +270,7 @@ fn check(name: &str) {
     // The guard: the run's Hessian against the reference's centre.
     let epsilon = case["epsilon"].as_f64().unwrap();
     let moved = max_abs_difference(
-        run.plan.output(HessianStep).total(),
+        run.plan.output(Hessian::<Scf>(PhantomData)).total(),
         &flattened(&case["hessian"]),
     );
     assert!(
@@ -401,7 +402,7 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     config.set_table("cubic", "").unwrap();
     // What a parsed `[cubic]` sets, set after the parse.
     *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
-    *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
+    *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable::default();
     config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);
     *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();
     if let Some(t) = t {

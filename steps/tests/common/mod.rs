@@ -232,7 +232,7 @@ fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
 pub fn loaded(case: &str, tables: &str) -> Config {
     let mut config = fixture_config(case, &format!("input = \"{case}\"\n"), tables);
     config.options_mut::<ScfStep>().load = true;
-    if config.written::<fb_steps::HessianStep>() {
+    if config.written::<fb_steps::Hessian<fb_steps::Scf>>() {
         config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     }
     config
@@ -590,7 +590,7 @@ pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
-    if !config.written::<fb_steps::HessianStep>() {
+    if !config.written::<fb_steps::Hessian<fb_steps::Scf>>() {
         config.set_table("hessian", "").unwrap();
     }
     config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);

@@ -33,7 +33,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
-use crate::steps::hessian::sum::HessianStep;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Entry, GPU0, StepKind, read_record};
 
@@ -117,7 +117,7 @@ impl Step<MainBus> for CubicStep {
     const NAME: &'static str = "cubic";
     type Output = CubicOutput;
     type Reads = (
-        HessianStep,
+        Hessian<crate::Scf>,
         OneElectronCubicStep,
         DfCubicStep,
         CubicResponseStep,
@@ -263,7 +263,11 @@ fn modes(
         held.gpu(GPU0),
         scratch,
         (&molecule.masses(), &molecule.positions()),
-        (view.read(HessianStep).total(), &out.total),
+        (
+            view.read(Hessian::<crate::Scf>(std::marker::PhantomData))
+                .total(),
+            &out.total,
+        ),
         shared.dims.n_atom,
         (&mut out.frequencies, &mut out.modes, &mut out.phi),
     )?;

@@ -26,7 +26,7 @@
 //! `hessian_response`'s whole MO stacks, charged only under
 //! `[mp2]` with `[hessian]`; and the plan's refusals of a stability
 //! check it cannot run or load, of a load no file can serve, of
-//! `[hessian]` values out of range or beside `"mp2_hessian"`, and of
+//! `[hessian]` values out of range, and of
 //! helium in STO-3G, which has no virtual orbital, under MP2 and the MO
 //! store; each loading MP2 step naming the file an empty `input` lacks,
 //! and a loaded `mp2_response` under `"mp2_hessian"`.
@@ -50,7 +50,7 @@ use common::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessian, EriManager, EriStep, Gradient,
-    GuessStep, HessianResponseStep, HessianShellStep, HessianStep, MainBus, MetricStep,
+    GuessStep, Hessian, HessianResponseStep, HessianShellStep, MainBus, MetricStep,
     OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep, Scf, ScfStep, plan,
 };
 
@@ -1603,7 +1603,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let config = config.unwrap();
     let table = config.options::<fb_steps::HessianResponseStep>();
     assert_eq!((table.tolerance, table.max_iterations), (None, 100));
-    assert!(!config.options::<fb_steps::HessianStep>().terms);
+    assert!(!config.options::<fb_steps::Hessian<fb_steps::Scf>>().terms);
     assert!(!config.options::<fb_steps::Gradient<fb_steps::Scf>>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     // The gradient's two host steps read the store the plan holds.
@@ -1637,7 +1637,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
             Placement::AllGpus,
         ),
         (
-            <HessianStep as Step<MainBus>>::placement(shared),
+            <Hessian<Scf> as Step<MainBus>>::placement(shared),
             Placement::Gpu0,
         ),
     ] {
@@ -1757,7 +1757,8 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
 }
 
 /// `[scf]` with `[hessian]`'s refusals: an open shell `Unsupported` in
-/// setup at `[molecule]`'s spin line, by `[hessian]`'s own check; an
+/// setup at `[molecule]`'s spin line, in the one shape of
+/// `docs/derivatives.md`, "The refusal"; an
 /// unknown `[hessian]` key and a tolerance of 0 `InvalidConfig` naming the
 /// key and the line; and, when budgeted, an `[eri] mem_per_gpu` whose ERI
 /// buffer holds no batch of one atom, `Unsupported` naming the key and its
@@ -1771,7 +1772,8 @@ fn the_hessians_refusals() {
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     let at = format!(
-        "{}:4: [molecule] multiplicity = 2: [hessian] is the closed-shell",
+        "{}:4: [hessian]: scf at multiplicity = 2 has no Hessian (implemented by: scf at \
+         multiplicity = 1)",
         path.display()
     );
     assert!(error.message.starts_with(&at), "{}", error.message);
@@ -2040,7 +2042,8 @@ fn the_stability_checks_refusals_when_planned() {
 /// A load the plan refuses before anything runs, `InvalidConfig` naming
 /// the step's table and why, each over files of the right shapes: an
 /// `scf.json` of more follows than a run makes; `[cubic] load` beside
-/// `[cubic] terms` and `[mp2_hessian] load` beside `[hessian] terms`,
+/// `[cubic] terms` and `[hessian] load` beside `[hessian] terms` under
+/// MP2,
 /// whose groups and parts no file holds; and `[df_gradient] load`
 /// under `"mp2_hessian"` without `[df_hessian] load`, whose sides for
 /// the Hessian no file holds.
@@ -2100,13 +2103,13 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
         "h2o_mp2_hessian_load_terms.toml",
         "[mp2]\n[hessian]\n",
         Some(&input),
-        "[hessian]\nterms = true\n[mp2_hessian]\nload = true\n",
+        "[hessian]\nterms = true\nload = true\n",
     );
     refused_naming(
         "the MP2 Hessian's terms",
         config,
         ErrorKind::InvalidConfig,
-        &["[mp2_hessian] load = true: [hessian] terms = true"],
+        &["[hessian] load = true: [hessian] terms = true"],
     );
 
     let input = input_dir(

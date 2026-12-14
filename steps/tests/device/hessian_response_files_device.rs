@@ -26,11 +26,12 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, HessianResponseStep, HessianStep, Run, run};
+use fb_steps::{Config, Hessian, HessianResponseStep, Run, Scf, run};
 
 use common::{max_abs, max_abs_difference};
 
@@ -135,7 +136,12 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         b.passes()
     );
 
-    let h = |run: &Run| run.plan.output(HessianStep).total().to_vec();
+    let h = |run: &Run| {
+        run.plan
+            .output(Hessian::<Scf>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let largest = max_abs(&h(&ran));
     let off = max_abs_difference(&h(&loaded), &h(&ran));
     println!(

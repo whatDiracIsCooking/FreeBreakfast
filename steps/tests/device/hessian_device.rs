@@ -128,7 +128,7 @@ use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, EriManager, EriStep, Gradient, GradientTable, HessianResponseStep, HessianStep,
+    Config, EriManager, EriStep, Gradient, GradientTable, Hessian, HessianResponseStep,
     HessianTable, MainBus, ScfStep, run,
 };
 use serde_json::{Value, json};
@@ -268,7 +268,7 @@ fn config(case: &Value, full: bool) -> Config {
     // from the SAD guess.
     let mut config = common::reference_config(case, "hessian_");
     config.set_table("hessian", "").unwrap();
-    *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
+    *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable::default();
     *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
     tight(&mut config);
     config
@@ -295,7 +295,9 @@ fn hessian_on(
     let eri = config.options_mut::<EriStep>();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
-    config.options_mut::<fb_steps::HessianStep>().terms = terms;
+    config
+        .options_mut::<fb_steps::Hessian<fb_steps::Scf>>()
+        .terms = terms;
     config
         .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
         .terms = terms;
@@ -309,7 +311,7 @@ fn hessian_on(
     let de = scf.energy() - case["energy"].as_f64().unwrap_or(f64::NAN);
     let response = run.plan.output(HessianResponseStep);
     let atoms = response.atoms();
-    let out = run.plan.output(HessianStep);
+    let out = run.plan.output(Hessian::<Scf>(PhantomData));
     let found = Found {
         total: out.total().to_vec(),
         gradient: run
@@ -997,7 +999,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     }
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     let response = run.plan.output(HessianResponseStep);
-    let out = run.plan.output(HessianStep);
+    let out = run.plan.output(Hessian::<Scf>(PhantomData));
     let shared = run.plan.bus().shared();
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);

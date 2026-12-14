@@ -5,14 +5,15 @@
 //! - Water with its core frozen: the plan is the gradient's chain,
 //!   `hessian_shell`, `mo_store`, `hessian_response`, `one_electron_hessian`
 //!   and `df_hessian` over MP2 and the three DF-MP2 Hessian steps, and none
-//!   of the DF-RHF gradient's or Hessian's other steps; `mp2_gradient` and `mp2_hessian` write by default and the other
+//!   of the DF-RHF gradient's or Hessian's other steps, `response_hessian`
+//!   among them; `gradient` and `hessian` write by default and the other
 //!   steps do not; `[scf.response] tolerance` is 1e-10 unless the table sets it;
 //!   `mp2` reads `mp2_density`, whose walk gives the energy, and
 //!   `mp2_density` reads `scf` and `mp2_pairs` alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"`, a
-//!   `[hessian] load` or `write`, whose files are `[mp2_hessian]`'s, a
-//!   `[scf.response] moment_derivatives` past the dipole, and a `[gradient]`,
-//!   which the calculation does not read.
+//!   `[hessian] load` with no input, the folded `[mp2_hessian]` naming
+//!   `[hessian]`, and a `moment_derivatives` past the dipole, in
+//!   `[scf.response]` and in `[hessian]`, where it no longer is.
 //! - gly5 under a device cap 256 MiB under what its plan takes at the
 //!   defaults (#2757's overage on the RTX 3080): with `[mp2] mem_per_gpu`
 //!   unset the plan is refused, `Allocation`, naming the key and the value
@@ -89,7 +90,7 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
     let config = config(&text("h2o.xyz", "", "", "")).unwrap();
-    assert!(config.writes("mp2_hessian") && config.writes("gradient"));
+    assert!(config.writes("hessian") && config.writes("gradient"));
     for step in [
         "df_gradient",
         "hessian_response",
@@ -122,13 +123,11 @@ fn waters_chain_is_planned_and_budgeted() {
         "df_hessian",
         "mp2_hessian_amplitudes",
         "mp2_hessian_response",
-        "mp2_hessian",
+        "hessian",
     ] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    for step in ["response_hessian", "hessian"] {
-        assert!(!steps.contains(&step), "{step} in {steps:?}");
-    }
+    assert!(!steps.contains(&"response_hessian"), "{steps:?}");
     the_density_phase_gives_the_energy(&plan);
 }
 
@@ -208,8 +207,10 @@ fn a_set_tolerance_is_kept() {
     assert_eq!(request.tolerance(set), 1e-10);
 }
 
-/// Setup refuses what MP2's gradient and the SCF's Hessian refuse, a
-/// `[hessian]` load or write and a moment's derivative past none; a
+/// Setup refuses what MP2's gradient and the SCF's Hessian refuse, the
+/// folded `[mp2_hessian]` naming `[hessian]`, whose `load` and `write`
+/// are MP2's Hessian's now, and a moment's derivative past the dipole,
+/// `[scf.response]`'s key and `[hessian]`'s old spelling of it; a
 /// `[gradient]` beside it requests MP2's gradient, which the plan holds.
 #[test]
 fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
@@ -224,16 +225,26 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("conventional"), "{error}");
 
-    for key in ["load = true", "write = true"] {
-        let spelled = text("h2o.xyz", "", "", &format!("[hessian]\n{key}\n"));
-        let error = refused(key, config(&spelled).and_then(dry));
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        assert!(
-            error.message.contains("[hessian] load or write")
-                && error.message.contains("[mp2_hessian]"),
-            "{error}"
-        );
-    }
+    let spelled = text("h2o.xyz", "", "", "[mp2_hessian]\nwrite = true\n");
+    let error = refused("[mp2_hessian]", config(&spelled).and_then(dry));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.ends_with("[mp2_hessian] is now [hessian]"),
+        "{error}"
+    );
+    let spelled = text("h2o.xyz", "", "", "[hessian]\nwrite = false\n");
+    assert!(!config(&spelled).unwrap().writes("hessian"));
+
+    let spelled = text("h2o.xyz", "", "", "[hessian]\nmoment_derivatives = 2\n");
+    let error = refused(
+        "[hessian] moment_derivatives",
+        config(&spelled).and_then(dry),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("[scf.response] moment_derivatives"),
+        "{error}"
+    );
 
     let spelled = text(
         "h2o.xyz",
@@ -322,7 +333,6 @@ fn mp2_gradient_reads_no_hessian_table() {
         "df_hessian",
         "mp2_hessian_amplitudes",
         "mp2_hessian_response",
-        "mp2_hessian",
     ] {
         let spelled = format!(
             "[mp2]\n[gradient]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \

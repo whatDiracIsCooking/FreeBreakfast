@@ -154,8 +154,9 @@ Two facts of a method are all a step needs:
   because a run plans the properties of one method. Built for
   `[multipoles]` (#3933), `[gradient]` under the SCF, MP2 and CCSD
   (#3934) and the CASSCF and NEVPT2 (#3936, NEVPT2's the CASSCF's row
-  behind `nevpt2_response`), and `[nac]` under the CASSCF and NEVPT2
-  (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`): the table requests the
+  behind `nevpt2_response`), `[nac]` under the CASSCF and NEVPT2
+  (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`), and `[hessian]` under the
+  SCF and MP2 (#3937, `Hessian<Scf>` and `Hessian<Mp2>`): the table requests the
   property's registry row of the run's method
   ([`derivatives.md`](derivatives.md), "One registry row an
   instantiation"). **Until the rest are generic, a flat property table
@@ -294,12 +295,13 @@ the last row is.
 
 **Rule 1's listed exceptions**, each until the property traits are built:
 
-- **A flat property table under MP2 or the CASSCF requests a
-  step that has a table of its own.** `[hessian]` requests
-  `mp2_hessian` under MP2 and `casscf_hessian` under the CASSCF, by the
-  `match` above, so one table names a step of another name; that
-  table gives the step `terms` alone, its `load` and `write` refused
-  beside the method, the files being the step's own table's.
+- **A flat property table under the CASSCF requests a step that has a
+  table of its own.** `[hessian]` requests `casscf_hessian` under the
+  CASSCF, by the `match` above, so one table names a step of another
+  name; that table gives the step `terms` alone, its `load` and `write`
+  refused beside the method, the files being the step's own table's.
+  Under MP2 the exception ended with `Hessian<M>` (#3937): `[hessian]`
+  requests `Hessian<Mp2>`, its `load` and `write` that step's.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`
@@ -735,8 +737,8 @@ SCF's, the stability check's, the localization's and the multipoles', while `cub
 own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
-parts' sums) or runs the rest of its work on it (`mp2_hessian`'s
-harmonic analysis, as `hessian`'s and `casscf_hessian`'s do, the
+parts' sums) or runs the rest of its work on it (`hessian`'s
+harmonic analysis, every method's, as `casscf_hessian`'s does, the
 intensities from the dipole derivative it read) keeps a `load` body that calls
 the generic one first; `hessian_response`'s rebuilds its J/K weights
 before it. A file the `Output` holds only at a reader's request

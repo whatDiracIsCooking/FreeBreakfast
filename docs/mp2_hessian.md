@@ -20,7 +20,7 @@ rule it states has a row in [`rules/mp2.md`](rules/mp2.md), "The DF-MP2 Hessian"
 | A perturbation | Generic: a first-order `B_ia` and the first-order Fock matrix's active-occupied and virtual blocks. A nuclear coordinate and a field component are its two cases | One response phase and one loop serve the Hessian and the dipole derivative; a field has no derivative integrals and no fit response, only rotations |
 | The field's slot in the dipole derivative | The second perturbation: `H_(x, F_c)`, x a nuclear coordinate. No response phase runs for a field in the dipole derivative, and its amplitudes' part is zero; the polarizability, both slots a field, takes one response phase over the three components ("The polarizability") | The element is symmetric in its two slots at exact amplitudes and U, and at a CPHF residual the two agree too (the dense check, 2e-15). With the field second, its first-order amplitudes and Γ never enter: the response part reads the field's U^F, μ, G(D^F) and one `lambda` call's K^F beside the nuclear stacks, where the field first would cost three more response phases and the amplitudes' part's `fit` and pass two |
 | What outlives a batch of atoms | Host stacks of at most `n_mo² × 3 n_atom`, and the Hessian's rows | Nothing of `3 n_atom × n_aux n_act n_vir` is held: a batch's first-order Γ is contracted at once through the gradient's calls |
-| The steps after the gradient's chain | `one_electron_hessian` and `df_hessian` over MP2 (`OneElectronHessian<Mp2>`, `DfHessian<Mp2>`), `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`, after `hessian_response`; `response_hessian` and `hessian` do not run | The explicit part is `df_hessian`'s at the relaxed densities and the total Γ, a store of k = `n_mo` columns, MP2's hook of it ([`derivatives.md`](derivatives.md), "The Hessian's steps"); the RHF's response is in the Lagrangian's terms |
+| The steps after the gradient's chain | `one_electron_hessian` and `df_hessian` over MP2 (`OneElectronHessian<Mp2>`, `DfHessian<Mp2>`), `mp2_hessian_amplitudes`, `mp2_hessian_response` and `hessian` over MP2 (`Hessian<Mp2>`), after `hessian_response`; `response_hessian` does not run | The explicit part is `df_hessian`'s at the relaxed densities and the total Γ, a store of k = `n_mo` columns, MP2's hook of it ([`derivatives.md`](derivatives.md), "The Hessian's steps"); the RHF's response is in the Lagrangian's terms |
 | The cost | About `3 n_atom` times the MP2-specific part of a gradient, stated and not tuned, and a derivative J/K at P's two factors of `n_mo` columns once, a walk a block of their columns where the ERI buffer does not hold them whole | Each perturbation runs a density phase and the gradient's three-index contraction once; the response part's derivative integrals at P are one walk over every coordinate; performance is a later milestone (#2635 measures it) |
 | The reference | A Richardson central difference of the dense analytic gradient and relaxed dipole (`steps/tests/data/mp2_hessian_dense.py`), generated and committed by #2624 | The installed PySCF has no analytic DF-MP2 gradient or Hessian ([`mp2_gradient.md`](mp2_gradient.md), "The bars"); the dense gradient is held to that page's Richardson references |
 
@@ -163,7 +163,7 @@ H = H_explicit + H_amplitudes + H_response
 ```
 
 **The explicit part**, `one_electron_hessian`'s and `df_hessian`'s over
-MP2 and the metric's term in `mp2_hessian`'s sum: every fixed-orbital
+MP2 and the metric's term in MP2's `hessian` sum: every fixed-orbital
 second derivative at the relaxed densities and the total Γ.
 
 ```text
@@ -323,7 +323,7 @@ P^(F)_ij, P^(F)_ab and `Y^(F)` at `Γ^(F) = R^F`; no `fit`, pass two or
 Ω runs for a field, its row of the amplitudes' part being zero. The three
 columns join the stacks' last, and `mp2_hessian_response` forms the
 `3 × 3` block of the field's rows against its columns beside the dipole
-derivative's. `mp2_hessian` keeps each pair's mean: the element is
+derivative's. MP2's `hessian` keeps each pair's mean: the element is
 symmetric at exact amplitudes and U, and its asymmetry is the solves'
 residuals at first order.
 
@@ -355,7 +355,7 @@ scf ─ hessian_response ──────────────────�
 | `df_hessian` | `DfHessian<Mp2>`, the one blanket impl over MP2's hook: the explicit pass over MP2's `df_gradient`'s store and Coulomb pairs `(d, D_rel)` and `(d_rel − d, D)`, D_rel `densities`' gpu0 copy, and the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which MP2's `df_gradient` fits beside S⁰ in its one `fit` call and keeps where the Hessian's sum requests them, on every GPU; M¹ gathered from `hessian_shell` | H_explicit's three-center and two cross terms | #2626, #2629, #2632, #3829, #3954 |
 | `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, the step's fit on gpu0 and `three_center`; after the last, the field's K^F, then its three components' response phase, P^(F) and Y^(F) | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks, the field's three columns last | #2627, #2628, #2631, #2741 |
 | `mp2_hessian_response` | #2630's call over the store of Γ alone and the derivative J/K at P (#2711), each a run of atoms at a time and carried to the MO basis on gpu0; each coordinate's U^x against D̄, W, P and `G(P)` by gemms on gpu0; the terms' traces on the host. No linear system | H_response, by term | #2630, #2633, #2711 |
-| `mp2_hessian` | A host step and gpu0's eigensolve: the metric's term `Σ W_PQ d²(P\|Q)` at `df_gradient`'s W_PQ on the host pool, the sum, its explicit part eight pieces, its asymmetry and symmetrised form (`fb_integrals_host::df_hessian`'s `sum`, `symmetrize` and `sum_rule`, the DF-RHF Hessian's), the dipole derivative (the nuclei's charges, the explicit part at D_rel on the host pool and `mp2_hessian_response`'s field column) and the polarizability (its field rows), both `df_hessian::relaxed_dipole`, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636, #2741, #3830 |
+| `hessian`, `Hessian<Mp2>` | A host step and gpu0's eigensolve, the one Hessian sum over MP2's hook, `HessianHook` ([`derivatives.md`](derivatives.md), "The Hessian's steps"): the metric's term `Σ W_PQ d²(P\|Q)` at `df_gradient`'s W_PQ on the host pool, the sum, its explicit part eight pieces, its asymmetry and symmetrised form (`fb_integrals_host::df_hessian`'s `sum`, `symmetrize` and `sum_rule`, the DF-RHF Hessian's), the dipole derivative (the nuclei's charges, the explicit part at D_rel on the host pool and `mp2_hessian_response`'s field column) and the polarizability (its field rows), both `df_hessian::relaxed_dipole`, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636, #2741, #3830, #3937 |
 
 ## Config
 
@@ -375,12 +375,14 @@ and the tables of the steps it shares with the DF-RHF Hessian,
 | `[scf.response] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), as under `[scf]` with `[hessian]`: unset, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
 | `[mp2] mem_per_gpu` | 2 GiB | The MP2 phases' grant on a GPU, `mp2_density`'s and the amplitudes' batch and phase ([`mp2_gradient.md`](mp2_gradient.md), "Config"). A plan a device cap refuses is refused, `Allocation`, never planned again ([`step.md`](step.md), "Planning is one pass"); unset, the refusal names the key and the most to set it to, `set [mp2] mem_per_gpu = N` or less, N the most of the default grant either phase takes less the bytes the plan is over, where N holds each phase's least (`fb_steps::run`). A plan at N may still be refused, naming the key again. Set, it is kept and a plan past the cap refused as any other |
 
-Setup refuses what `[mp2]` with `[gradient]` and `[scf]` with `[hessian]` refuse, and a `load`
-or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
-table's line: the Hessian's files are the `mp2_hessian` step's table's,
-`[mp2_hessian]`. A `[scf.response] moment_derivatives` other than 1 is refused
+Setup refuses what `[mp2]` with `[gradient]` and `[scf]` with `[hessian]`
+refuse. `[hessian]`'s `load` and `write` are MP2's Hessian's, the one
+sum's (`Hessian<Mp2>`, [`derivatives.md`](derivatives.md), "The
+Hessian's steps"), and `[mp2_hessian]`, which held them, is refused by
+name, `InvalidConfig`, the message naming `[hessian]`. A
+`[scf.response] moment_derivatives` other than 1 is refused
 `Unsupported`: no moment's derivative past the dipole's is formed. Each new
-step has its `[<step>]` table of `load` and `write`; `mp2_hessian`
+step has its `[<step>]` table of `load` and `write`; MP2's `hessian`
 writes `hessian.npy` and `hessian.json` as the DF-RHF Hessian does
 ([`hessian.md`](hessian.md), "What a run writes"), with the Z-vector's
 record `z_vector` beside the CPHF's, `terms` the three parts here
@@ -402,7 +404,7 @@ In doubles. s is a batch's atoms, `3 s` its coordinates; `n = 3 n_atom`.
 | `df_hessian` | Reads MP2's `df_gradient`'s two slabs kept, `2 n_aux n_occ n_mo + n_aux n_act n_vir` each, holding the store and the sides c and `L⁻ᵀ T D̄`, and d and `d_rel − d`, `n_aux` each, charged there; its three terms, `n²` each, and `one_electron_hessian`'s four. A smaller footprint is #2696's follow-up | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of columns at a time, one column a side at the least; on gpu0 M¹ and, kept by `df_gradient`, `C D̄` and D′ |
 | `mp2_hessian_amplitudes` | The rows, `n²`; P^(x)_ij `n_act² (n + 3)`, P^(x)_ab `n_vir² (n + 3)`; the first-order Y, `n_mo (n_act + n_vir) (n + 3)`; the rotated stack with the field's, `n_mo n_vir (n + 3)` | A batch's `B̃^x` and Γ^(x), `3 s n_aux n_act n_vir` each, within `[mp2] mem_per_gpu` and the ERI buffer; the gradient's calls' batches |
 | `mp2_hessian_response` | Seven stacks, `n_mo² n` each: U^x, `U^x D̄`, `U^x W`, `U^x P`, `G(P) U^x`, Zns^x and `G^[x](P)`, the first five with the field's three columns; the terms, `8 n²`, and the field's, `8 · 3 (n + 3)` | The two derivative calls' batches in the ERI buffer, the derivative J/K at P a block of P's factors' columns at a time, one column of each at the least (#2746); on gpu0 a run's `3 s` slabs and their MO images, `n_mo²` each, M¹ and the MO-basis D̄, W, P and `G(P)` |
-| `mp2_hessian` | The sum, the dipole derivative and the polarizability, `n²`, `3 n` and 9; D_rel, `n_ao²` | The harmonic analysis's eigensolve on gpu0 |
+| `hessian` | The sum, the dipole derivative and the polarizability, `n²`, `3 n` and 9 (the polarizability inline in its `Output`); D_rel, `n_ao²` | The harmonic analysis's eigensolve on gpu0 |
 
 Nothing holds `3 n_atom × n_aux n_act n_vir`: a batch's first-order
 `B_ia` and Γ are dropped once its rows and stacks are on the host.
@@ -504,7 +506,7 @@ binary, card and geometry at its defaults ([`hessian.md`](hessian.md),
 | `mp2_df_hessian`, since `df_hessian` and `one_electron_hessian` over MP2 (#3954) | 1.88 s | 19.7 % | 32.79 s | 2.8 % | 365 KiB; 54 MiB of scratch |
 | `mp2_hessian_amplitudes` | 4.15 s | **43.4 %** | 1091.87 s | **91.8 %** | **4.32 GiB**; **2.20 GiB** of scratch, cut from `[mp2] mem_per_gpu`'s 2 GiB |
 | `mp2_hessian_response` | 0.87 s | 9.1 % | 11.64 s | 1.0 % | 369 MiB; 158 MiB of scratch |
-| `mp2_hessian` | 0.001 s | 0.0 % | 0.003 s | 0.0 % | 163 KiB; 1.1 MiB of scratch |
+| `hessian` (then `mp2_hessian`) | 0.001 s | 0.0 % | 0.003 s | 0.0 % | 163 KiB; 1.1 MiB of scratch |
 
 gly3's plan holds 5.94 GiB of heap and 2.25 GiB pinned on the host, and
 4.70 GiB on the device of the defaulted cap's 4.90 GiB, its scratch
@@ -513,7 +515,7 @@ packed to 2.58 GiB; glycine's, 394 MiB and 988 MiB.
 The four steps' scopes, glycine then gly3; a count is how often the scope
 closed, once a batch or once a coordinate. #2636 and #2741, merged
 since, add the amplitudes' `the field's first-order amplitudes` (the
-field's K^F, response phase and Y) and `mp2_hessian`'s `dipole
+field's K^F, response phase and Y) and MP2's `hessian`'s `dipole
 derivative`, which these runs do not have:
 
 | Step, scope | glycine | gly3 |
@@ -533,7 +535,7 @@ derivative`, which these runs do not have:
 | `derivative J/K at P` | 0.40 s | 5.86 s |
 | `products`, the stacks on gpu0 | 0.01 s | 0.06 s |
 | `terms`, the pairwise traces on the host | 0.07 s | 2.68 s |
-| `mp2_hessian`: `sum and symmetrize`; `harmonic analysis` | 0.00 s; 0.00 s | 0.00 s; 0.00 s |
+| `hessian` (then `mp2_hessian`): `sum and symmetrize`; `harmonic analysis` | 0.00 s; 0.00 s | 0.00 s; 0.00 s |
 
 **gly5 is an estimate, and does not plan on this card at the
 defaults** (#2746). `mp2_hessian_response`'s derivative J/K at P's two
@@ -745,6 +747,6 @@ What the tables say:
 | The orbital response U^x, F̃^x's blocks, the first-order Y, a coordinate's fit and the response phase's run, which both parts call | `fb-mp2`, `mp2/gpu/src/hessian.rs` (`fb_mp2::hessian`), moved from `steps/src/steps/mp2/hessian/{mod,amplitudes}.rs` | #3827 |
 | The explicit part | `fb-steps`: MP2's hook of `DfHessian<M>` in `steps/src/steps/hessian/df/hook.rs`, `OneElectronHessian<M>` in `steps/src/steps/one_electron_hessian.rs`, the metric's term in `mp2/hessian/sum.rs`; the pass `EriManager::hessian` in `fb-integrals` | #2632, #3829, #3954 |
 | `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2/hessian/response.rs`; its body is `fb_mp2::hessian::response_part` since #3828 | #2633 |
-| `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2/hessian/sum.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
+| MP2's `hessian`, the config, the example | `fb-steps`, `steps/src/steps/hessian/sum.rs` (`Hessian<M>`), `steps/src/steps/mp2/hessian/sum.rs` (MP2's hook), `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634, #3937 |
 | The timings | this page, "What a run measured" | #2635 |
 | The dipole derivative and the intensities | `fb-steps`: the field's columns in `hessian_response.rs`, K^F and the field's terms in `mp2/hessian/amplitudes.rs` and `response.rs`, the sum and the call of `fb_recipes::harmonic`'s analysis (`recipes/gpu/src/harmonic.rs`, moved by #2872) in `mp2/hessian/sum.rs` | #2636 |

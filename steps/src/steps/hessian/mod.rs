@@ -2,7 +2,7 @@
 //! "Steps"): `df_hessian` ([`df`]), the [`EriManager`]'s explicit pass
 //! and cross terms, `response_hessian` ([`response`]) on gpu0, the
 //! response part's closing products, and `hessian` ([`sum`]) on gpu0, the
-//! sum of the five terms and the products. Every term and the sum are
+//! sum of the method's terms and the products, `Hessian<M>`. Every term and the sum are
 //! `3 n_atom × 3 n_atom`, element `(x, y)` at `x 3 n_atom + y` with
 //! `x = 3 A + k`, in hartree/bohr², in the atoms' order. What the two
 //! share is here: the bytes the Hessian's
@@ -28,6 +28,7 @@ pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, widest};
+use fb_core_gpu::flow::Step;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
@@ -41,16 +42,16 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 use crate::steps::mp2::Mp2Step;
 
-use crate::steps::densities::Scf;
-use df::DfHessian;
+use crate::steps::densities::{Mp2, Scf};
+use df::{DfHessian, HessianSides};
 pub use request::ResponseRequest;
-use sum::HessianStep;
+use sum::Hessian;
 
-/// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
-/// every key at its default when absent (`docs/hessian.md`, "Config").
-/// It requests the Hessian of the run's method; under the SCF the plan
-/// holds the gradient too, whose `[gradient]` keys keep their defaults
-/// but for `terms`, which `[hessian] terms` turns on. The
+/// `[hessian]`: the analytic nuclear Hessian of the run's method, every
+/// key at its default when absent (`docs/hessian.md`, "Config"), every
+/// `Hessian<M>`'s `Options`. It requests the Hessian of the run's method;
+/// the plan holds the gradient too, whose `[gradient]` keys keep their
+/// defaults. The
 /// CPHF's keys and the moments' order are `[scf.response]`'s
 /// ([`HessianResponseTable`](crate::HessianResponseTable)), the
 /// one-electron store's bytes `[hessian_shell]`'s
@@ -58,23 +59,24 @@ use sum::HessianStep;
 /// terms' screen `[df_hessian]`'s ([`DfHessianTable`]): each is refused
 /// here by name, the message saying where it went (`docs/step.md`,
 /// "A key lives with its step"). Setup refuses an open shell,
-/// `Unsupported` at the line of `[molecule]`'s spin, and a key out of
-/// range, `InvalidConfig` naming it; an unknown key is refused as parsing
+/// `Unsupported` at the line of `[molecule]`'s spin, in the one shape of
+/// `docs/derivatives.md`, "The refusal", and a key out of range,
+/// `InvalidConfig` naming it; an unknown key is refused as parsing
 /// refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, Gradient, HessianStep, Scf};
+/// use fb_steps::{Config, Gradient, Hessian, Scf};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// let table = config.options::<HessianStep>();
+/// let table = config.options::<Hessian<Scf>>();
 /// assert!(!table.terms);
 /// assert!(!config.options::<Gradient<Scf>>().terms);
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
-/// assert!(config.options::<HessianStep>().terms && !config.options::<Gradient<Scf>>().terms);
+/// assert!(config.options::<Hessian<Scf>>().terms && !config.options::<Gradient<Scf>>().terms);
 /// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:8: unknown field `cphf`"), "{}", error.message);
@@ -88,12 +90,12 @@ use sum::HessianStep;
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct HessianTable {
-    /// The terms apart: `hessian.json` holding each of the five terms
-    /// beside their sum, the explicit pass split into its Coulomb and
-    /// exchange parts, which the `hessian` step requests of `df_hessian`
-    /// and of `df_gradient`, whose split W the explicit part reads
-    /// ([`Terms`](crate::Terms)). Default false: the sum
-    /// alone.
+    /// The terms apart: `hessian.json` holding each of the method's terms
+    /// beside their sum, the SCF's five with the explicit pass split into
+    /// its Coulomb and exchange parts, which the `hessian` step requests
+    /// of `df_hessian` and of `df_gradient`, whose split W the explicit
+    /// part reads ([`Terms`](crate::Terms)), MP2's three parts. Default
+    /// false: the sum alone.
     pub terms: bool,
     /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based,
     /// below `[casscf] nroots`: `casscf_response`'s, `casscf_df_hessian`'s
@@ -118,24 +120,30 @@ impl Table for HessianTable {
         self.write
     }
 
-    /// Where the config asks for the Hessian: refuse an open shell,
-    /// `Unsupported` at `[molecule]`'s spin line; beside `[casscf]`, the
+    /// Where the config asks for the Hessian: the run's method's own
+    /// refusal of the reference first, then an open shell refused,
+    /// `Unsupported` at `[molecule]`'s spin line, in the one shape of
+    /// `docs/derivatives.md`, "The refusal"; beside `[casscf]`, the
     /// CASSCF's refusals (`casscf::hessian`'s `refused`), and beside any
-    /// other method a `root`, `InvalidConfig` naming the key; beside
-    /// `[mp2]`, whose Hessian's files are `[mp2_hessian]`'s and which
-    /// takes `[hessian]`'s `terms` alone, a load or write.
+    /// other method a `root`, `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.written::<HessianStep>() {
+        if !config.written::<Hessian<Scf>>() {
             return Ok(());
         }
+        // The method's own refusal of the reference first: a reference the
+        // method refuses is no property's.
+        if let Some(row) = config.method() {
+            (row.check)(config, dims)?;
+        }
         if dims.n_alpha != dims.n_beta {
+            let method = config.method().map_or(crate::ScfStep::NAME, |row| row.name);
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [hessian] is the closed-shell DF-RHF \
-                 Hessian",
+                "{}: [hessian]: {method} at multiplicity = {} has no Hessian (implemented by: \
+                 {method} at multiplicity = 1)",
                 config.molecule.at, config.molecule.multiplicity
             )));
         }
-        let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
+        let at = config.tables.at(Hessian::<Scf>::TABLE).unwrap_or_default();
         if config.written::<crate::CasscfStep>() {
             return crate::steps::casscf::hessian::refused(self, config, at);
         }
@@ -143,15 +151,6 @@ impl Table for HessianTable {
             return Err(Error::config(format!(
                 "{at}: [hessian] root = {root}: a root is the CASSCF's, and the run's method \
                  is not [casscf]; remove the key"
-            )));
-        }
-        if !crate::steps::mp2::hessian::planned(config) {
-            return Ok(());
-        }
-        if self.load || self.write.is_some() {
-            return Err(Error::config(format!(
-                "{at}: [hessian] load or write beside [mp2], whose Hessian's files are \
-                 [mp2_hessian]'s"
             )));
         }
         Ok(())
@@ -243,7 +242,9 @@ impl Table for DfHessianTable {
 /// pinned ([`batch_least`]), at the most any request makes it
 /// ([`ResponseRequest::FITTED`]), so no step needs the response's
 /// request to size within it, a cross terms' batch of one occupied
-/// column ([`EriManager::hessian_least`]), and with `[cubic]` within the
+/// column at the method's store columns ([`EriManager::hessian_least`]
+/// at [`HessianSides::SIDE_COLUMNS`], MP2's under `[mp2]` with
+/// `[hessian]`, the SCF's otherwise), and with `[cubic]` within the
 /// cubic kernels' reach `df_cubic`'s run of one coordinate beside its
 /// first-order call's least, at one GPU or several
 /// ([`DfCubicStep::mem_per_gpu`]).
@@ -263,7 +264,11 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
         (Some(limit), _) => limit,
         (None, Some(aux)) if EriManager::derivatives_reach(&dims.eri).is_ok() => {
             let run = batch_least(shared, &ResponseRequest::FITTED, aux, 1);
-            let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
+            let side = match crate::steps::mp2::hessian::planned(&shared.config) {
+                true => Mp2::SIDE_COLUMNS,
+                false => Scf::SIDE_COLUMNS,
+            };
+            let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, side).0;
             // The several GPUs' copies are the same at any count past one.
             let cubic = (shared.config.written::<CubicStep>()
                 && EriManager::cubic_reach(&dims.eri).is_ok())
@@ -318,8 +323,9 @@ pub(crate) fn rows(h: &[f64], x: usize) -> Value {
     )
 }
 
-/// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`,
-/// a Hessian step's with no moments' derivatives of its own.
+/// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`:
+/// a Hessian sum's first, the method's derivatives' after them
+/// ([`HessianHook::derivative_tenants`](sum::HessianHook::derivative_tenants)).
 pub(crate) fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);

@@ -53,7 +53,7 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `mp2_hessian`, `casscf_hessian` and `nac`.
+    /// `casscf_hessian` and `nac`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -375,7 +375,7 @@ steps! {
     hessian::response::ResponseHessianStep,
     one_electron_hessian::OneElectronHessian<Scf>,
     hessian::df::DfHessian<Scf>,
-    hessian::sum::HessianStep,
+    hessian::sum::Hessian<Scf>,
     one_electron_cubic::OneElectronCubicStep,
     df_cubic::DfCubicStep,
     cubic_response::CubicResponseStep,
@@ -393,7 +393,7 @@ steps! {
     hessian::df::DfHessian<Mp2>,
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
-    mp2::hessian::sum::Mp2HessianStep,
+    hessian::sum::Hessian<Mp2>,
     ccsd::CcsdStep,
     ccsd::gradient::CcsdLambdaStep,
     ccsd::gradient::CcsdDensityStep,
@@ -707,8 +707,9 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_hessian" | "nac"
-                | "casscf_hessian" => StepKind::Property,
+                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "casscf_hessian" => {
+                    StepKind::Property
+                }
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

@@ -24,12 +24,12 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, Densities, DfGradient, DfHessian, DfHessianTable, EriStep,
-    Gradient, GuessStep, HessianResponseStep, HessianResponseTable, HessianShellStep,
-    HessianShellTable, HessianStep, HessianTable, LocalizationStep, MainBus, MetricStep,
-    MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep,
-    Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table,
-    Multipoles, OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep,
-    ResponseHessianStep, Scf, ScfStep, plan,
+    Gradient, GuessStep, Hessian, HessianResponseStep, HessianResponseTable, HessianShellStep,
+    HessianShellTable, HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep,
+    Mp2DensityStep, Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2LagrangianStep,
+    Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles,
+    OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep, ResponseHessianStep,
+    Scf, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
@@ -50,7 +50,7 @@ const STEPS: [&str; 29] = [
     <DfHessian<Scf> as Step<MainBus>>::NAME,
     <HessianResponseStep as Step<MainBus>>::NAME,
     <ResponseHessianStep as Step<MainBus>>::NAME,
-    <HessianStep as Step<MainBus>>::NAME,
+    <Hessian<Scf> as Step<MainBus>>::NAME,
     <Mp2PairsStep as Step<MainBus>>::NAME,
     <Mp2Step as Step<MainBus>>::NAME,
     <Mp2DensityStep as Step<MainBus>>::NAME,
@@ -62,14 +62,14 @@ const STEPS: [&str; 29] = [
     <Multipoles<Scf> as Step<MainBus>>::NAME,
     <Mp2HessianAmplitudesStep as Step<MainBus>>::NAME,
     <Mp2HessianResponseStep as Step<MainBus>>::NAME,
-    <Mp2HessianStep as Step<MainBus>>::NAME,
+    <Hessian<Mp2> as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table was new with `load` and `write`, each read where
 /// its step is planned and planning nothing; `hessian_response`'s,
 /// `[scf.response]`, `hessian_shell`'s and `mp2_response`'s tune their
 /// steps too, the rest hold `load` and `write` alone.
-const STEP_TABLES: [&str; 19] = [
+const STEP_TABLES: [&str; 18] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -88,20 +88,18 @@ const STEP_TABLES: [&str; 19] = [
     "mo_store",
     "mp2_hessian_amplitudes",
     "mp2_hessian_response",
-    "mp2_hessian",
 ];
 
 /// The steps whose kind is not an intermediate's, which write by default
 /// wherever they are planned: the methods' energies, the properties'
 /// targets and the bound steps.
-const RESULTS: [&str; 7] = [
+const RESULTS: [&str; 6] = [
     "scf",
     "localization",
     "gradient",
     "hessian",
     "mp2",
     "multipoles",
-    "mp2_hessian",
 ];
 
 const MOLECULE: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
@@ -446,7 +444,7 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
         let [set, default] = options(&config);
         assert_ne!(set, default, "[{new}] {new_key} = {value}");
         assert_eq!(
-            format!("{:?}", config.options::<HessianStep>()),
+            format!("{:?}", config.options::<Hessian<Scf>>()),
             format!("{:?}", HessianTable::default())
         );
         assert_eq!(
@@ -488,6 +486,7 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("casscf_gradient", "gradient"),
             ("nevpt2_nac", "nac"),
             ("mp2_df_hessian", "df_hessian"),
+            ("mp2_hessian", "hessian"),
         ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
@@ -751,7 +750,7 @@ fn a_run_is_its_tables() {
             "mp2_hessian",
             format!(
                 "{scf} mo_store hessian_shell hessian_response {mp2_gradient} \
-                 one_electron_hessian df_hessian mp2_hessian_amplitudes mp2_hessian_response mp2_hessian"
+                 one_electron_hessian df_hessian mp2_hessian_amplitudes mp2_hessian_response hessian"
             ),
         ),
         ("multipoles", format!("{scf} multipoles")),

@@ -1,80 +1,42 @@
-//! The DF-MP2 Hessian's last step (`docs/mp2_hessian.md`, "Steps"):
-//! `mp2_hessian`, the three parts summed, the sum's asymmetry and its
-//! symmetrized form, its sum rule and the harmonic analysis on gpu0. This
-//! module is private, so rustdoc publishes no page for this header; the
-//! spec is on [`Mp2HessianStep`]'s page.
-//!
-//! **Its files** (`docs/step_files.md`, "Files"), on by default under
-//! `[mp2]` with `[hessian]`, read in place of the sum by its load:
-//! `hessian.npy`, the symmetrized total, symmetric, so its Fortran order is
-//! its rows', and `hessian.json`, as the DF-RHF Hessian's
-//! (`docs/hessian.md`, "What a run writes"), whose `asymmetry`, `sum_rule`
-//! and `gradient_max_abs` a load reads and whose `cphf`, `z_vector`,
-//! `frequencies`, `intensities`, `dipole_derivative`, `polarizability`
-//! and `terms` are a report's, never read back: a load forms the dipole
-//! derivative and the polarizability again from the steps before it,
-//! which still run.
+//! MP2's hook of the Hessian's sum, `Hessian<Mp2>` (`docs/mp2_hessian.md`,
+//! "Steps", "The Hessian"; `docs/derivatives.md`, "The Hessian's steps"):
+//! the three parts, the relaxed dipole's derivative and polarizability,
+//! and the Z-vector's record. The sum, its checks, the harmonic analysis
+//! and the files are `Hessian<M>`'s.
 
 use std::marker::PhantomData;
 
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::budget::{Layout, Lease};
+use fb_core_gpu::flow::{Step, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian;
-use fb_integrals_host::df_metric_hessian::metric_hessian;
-use serde::Deserialize;
-use serde_json::{Value, json};
-
-mod analysis;
-
-use analysis::analyse;
 
 use super::amplitudes::Mp2HessianAmplitudesStep;
 use super::response::Mp2HessianResponseStep;
-use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray, read_back};
+use crate::bus::{Dims, MainBus};
+use crate::steps::densities::Mp2;
+use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian::df::DfHessian;
-use crate::steps::hessian::{harmonic_layout, rows};
-use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
+use crate::steps::hessian::sum::{Hessian, HessianHook, HessianOutput};
 use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessian;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
-/// The three parts by name, in the order [`Mp2HessianOutput::terms`]
-/// holds them: `hessian.json`'s `terms` keys, the dense script's
-/// (`steps/tests/data/mp2_hessian_terms.json`).
-const TERMS: [&str; 3] = ["explicit", "amplitudes", "response"];
-
-/// The gradient's largest component, hartree/bohr, above which the run
-/// warns that the frequencies are not those of a stationary point, the
-/// DF-RHF Hessian's.
-const STATIONARY: f64 = 1e-4;
-
-/// `hessian.json`'s name.
-const RECORD: &str = "hessian.json";
-/// The Hessian's file, `3 n_atom × 3 n_atom`.
-const FILE: &str = "hessian.npy";
-
-/// The `mp2_hessian` step: a host step and gpu0's eigensolve under its
-/// lock, reading the gradient, the CPHF's and the Z-vector's records and
-/// the three parts (`docs/mp2_hessian.md`, "The Hessian"):
+/// MP2's hook (`docs/mp2_hessian.md`, "The Hessian"):
 ///
 /// ```text
 /// H = H_explicit + H_amplitudes + H_response
 /// ```
 ///
-/// the explicit part the one-electron terms at D_rel and W
-/// (`one_electron_hessian`'s), the explicit pass's three-center term and
-/// cross terms (`df_hessian`'s) and the metric's, `Σ W_PQ d²(P|Q)` at
-/// `df_gradient`'s weights, which the step forms on the host pool, the
-/// other two `mp2_hessian_amplitudes`' and `mp2_hessian_response`'s; each
-/// `3 n_atom × 3 n_atom` at `x 3 n_atom + y`, `x = 3 A + k`, in
-/// hartree/bohr². The step sums them, takes the
-/// sum's asymmetry `max |H − Hᵀ|` and keeps its symmetrized form, each
-/// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, forms the
-/// dipole derivative (`docs/mp2_hessian.md`, "The dipole derivative"), at
+/// the three parts by name, `explicit`, `amplitudes` and `response`
+/// (the dense script's, `steps/tests/data/mp2_hessian_terms.json`): the
+/// explicit part eight pieces, the one-electron terms at D_rel and W
+/// (`one_electron_hessian`'s four), the explicit pass's three-center
+/// term, the metric's at `df_gradient`'s fused W_PQ and the two cross
+/// terms (`df_hessian`'s), the other two `mp2_hessian_amplitudes`' and
+/// `mp2_hessian_response`'s; the passes never split. The dipole
+/// derivative (`docs/mp2_hessian.md`, "The dipole derivative"), at
 /// `x = 3 A + k`, the mixed derivative at a field component F_c,
 ///
 /// ```text
@@ -92,339 +54,91 @@ const FILE: &str = "hessian.npy";
 /// α_cd = ∂μ_c/∂F_d = −H_response(F_d, F_c)
 /// ```
 ///
-/// the explicit and amplitudes' parts zero, kept as each pair's mean; and
-/// runs the harmonic analysis on gpu0 as the DF-RHF `hessian` step
-/// does, with the IR intensities (`docs/hessian.md`, "Intensities"). The
-/// run warns when the gradient's largest component is above 1e-4
-/// hartree/bohr, since the frequencies are then not those of a stationary
-/// point; they are written always.
+/// the explicit and amplitudes' parts zero, kept as each pair's mean. Its
+/// extra fields are the Z-vector's record, `z_vector`'s `sweeps` and
+/// `residual`, and its heap the relaxed density `D_rel = D + P_AO`,
+/// `n_ao²`, the dipole's.
 ///
 /// [`Mp2HessianResponseOutput::field`]: crate::Mp2HessianResponseOutput::field
-#[derive(Clone, Copy)]
-pub struct Mp2HessianStep;
-
-/// The DF-MP2 Hessian on the host and what the run found of it: its parts
-/// under `[hessian] terms`, its checks, the CPHF's and the Z-vector's
-/// records and the frequencies.
-pub struct Mp2HessianOutput {
-    total: HeapSlab<f64>,
-    terms: Option<HeapSlab<f64>>,
-    frequencies: HeapSlab<f64>,
-    /// [`Mp2HessianOutput::dipole_derivative`], `3 n_atom × 3`.
-    dipole_derivative: HeapSlab<f64>,
-    /// [`Mp2HessianOutput::intensities`], a value per coordinate.
-    intensities: HeapSlab<f64>,
-    /// [`Mp2HessianOutput::polarizability`], `3 × 3`.
-    polarizability: HeapSlab<f64>,
-    /// The relaxed density `D_rel = D + P_AO`, `n_ao²`, the explicit term's.
-    d_rel: HeapSlab<f64>,
-    modes: usize,
-    projected: f64,
-    asymmetry: f64,
-    sum_rule: f64,
-    gradient_max_abs: f64,
-    sweeps: usize,
-    passes: usize,
-    residual: f64,
-    z_residual: f64,
-    z_sweeps: usize,
-}
-
-impl Mp2HessianOutput {
-    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
-    /// at `x 3 n_atom + y`: the three parts' sum symmetrized, exactly
-    /// symmetric.
-    #[must_use]
-    pub fn total(&self) -> &[f64] {
-        &self.total
-    }
-
-    /// Under `[hessian] terms`, each part by its name, as summed, before
-    /// symmetrizing: `explicit`, `amplitudes` and `response`; none
-    /// without.
-    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
-        let len = self.total.len().max(1);
-        self.terms
-            .iter()
-            .flat_map(move |t| TERMS.into_iter().zip(t.chunks_exact(len)))
-    }
-
-    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
-    /// negative: `3 n_atom − 6`, `3 n_atom − 5` for a linear molecule.
-    #[must_use]
-    pub fn frequencies(&self) -> &[f64] {
-        &self.frequencies[..self.modes]
-    }
-
-    /// The dipole moment's derivative by the nuclei, `∂μ_c/∂x` in e,
-    /// `3 n_atom × 3` at `3 x + c`, about the xyz frame's origin, the
-    /// electrons' charge −1 and the nuclei's Z.
-    #[must_use]
-    pub fn dipole_derivative(&self) -> &[f64] {
-        &self.dipole_derivative
-    }
-
-    /// The static polarizability, `α_cd = ∂μ_c/∂F_d` in bohr³, `3 × 3` at
-    /// `3 c + d`, the relaxed DF-MP2 dipole's response to a uniform field:
-    /// symmetric, each pair the mean of the part's two.
-    #[must_use]
-    pub fn polarizability(&self) -> &[f64] {
-        &self.polarizability
-    }
-
-    /// The internal modes' IR intensities, km/mol, in
-    /// [`Self::frequencies`]' order.
-    #[must_use]
-    pub fn intensities(&self) -> &[f64] {
-        &self.intensities[..self.modes]
-    }
-
-    /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
-    /// discards.
-    #[must_use]
-    pub fn asymmetry(&self) -> f64 {
-        self.asymmetry
-    }
-
-    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
-    #[must_use]
-    pub fn sum_rule(&self) -> f64 {
-        self.sum_rule
-    }
-
-    /// The gradient's largest component, hartree/bohr.
-    #[must_use]
-    pub fn gradient_max_abs(&self) -> f64 {
-        self.gradient_max_abs
-    }
-}
-
-/// The fields of `hessian.json` a load reads.
-#[derive(Deserialize)]
-struct Record {
-    asymmetry: f64,
-    sum_rule: f64,
-    gradient_max_abs: f64,
-}
-
-impl Step<MainBus> for Mp2HessianStep {
-    const NAME: &'static str = "mp2_hessian";
-    type Output = Mp2HessianOutput;
-    type Reads = (
-        ScfStep,
-        HessianResponseStep,
-        Mp2ResponseStep,
-        crate::Gradient<crate::Mp2>,
-        crate::DfGradient<crate::Mp2>,
-        OneElectronHessian<crate::Mp2>,
-        DfHessian<crate::Mp2>,
-        Mp2HessianAmplitudesStep,
-        Mp2HessianResponseStep,
-    );
-    type Request = ();
-
-    fn slot(bus: &MainBus) -> &Slot<Mp2HessianOutput> {
-        &bus.mp2_hessian
-    }
-
-    /// `df_gradient`'s cross sides (`docs/derivatives.md`, "Two slots").
-    fn demands(_: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
-        let pass = crate::DfGradient::<crate::Mp2>(PhantomData);
-        on.request(pass, crate::Terms::hessian(false));
-    }
-
-    fn placement(_: &Shared) -> Placement {
-        Placement::Gpu0
-    }
-
-    /// The harmonic analysis's scratch on gpu0 (syevd's work at order
-    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
-    /// intensities, the dipole derivative, the polarizability, the relaxed
-    /// density, `n_ao²`, and, under `[hessian] terms`, the three parts on the heap.
-    ///
-    /// # Errors
-    /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
-    /// query's failure.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianOutput> {
-        let options = shared.options::<crate::HessianStep>();
-        if shared.options::<Self>().load && options.terms {
-            return Err(Error::config(
-                "[mp2_hessian] load = true: [hessian] terms = true splits parts no file a load \
-                 reads holds; a load reads the total alone",
-            ));
-        }
-        let x = 3 * shared.dims.n_atom;
-        let lwork = shared.syevd_lwork(budget, x)?;
-        let (device, pinned, _) = harmonic_layout(&shared.dims, lwork);
-        budget.scratch(GPU0, Kind::Device, device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
-        budget.locks([fb_core_gpu::budget::LockId::Gpu(GPU0)]);
-        Ok(Mp2HessianOutput {
-            total: budget.heap(x * x),
-            terms: options.terms.then(|| budget.heap(TERMS.len() * x * x)),
-            frequencies: budget.heap(x),
-            dipole_derivative: budget.heap(DIPOLE * x),
-            intensities: budget.heap(x),
-            polarizability: budget.heap(DIPOLE * DIPOLE),
-            d_rel: budget.heap(shared.dims.n_ao * shared.dims.n_ao),
-            modes: 0,
-            projected: 0.0,
-            asymmetry: 0.0,
-            sum_rule: 0.0,
-            gradient_max_abs: 0.0,
-            sweeps: 0,
-            passes: 0,
-            residual: 0.0,
-            z_residual: 0.0,
-            z_sweeps: 0,
-        })
-    }
-
-    /// The metric's term on the host pool, the sum and its checks on the
-    /// host, then the analysis on gpu0.
-    ///
-    /// # Errors
-    /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
-    /// eigensolve's `Numerical`; the wrapper names the step.
-    fn compute(
-        out: &mut Mp2HessianOutput,
-        view: &View<'_, MainBus, Self>,
-        held: &mut Held<'_>,
-        _: &StepStreams,
-        scratch: &Lease<'_>,
-    ) -> Status {
-        sum_parts(out, view)?;
-        analyse(out, view, held, scratch)
-    }
-
-    /// The total and its checks from the files, then the rest as a run's.
-    fn load(
-        out: &mut Mp2HessianOutput,
-        view: &View<'_, MainBus, Self>,
-        held: &mut Held<'_>,
-        streams: &StepStreams,
-        scratch: &Lease<'_>,
-    ) -> Status {
-        files::load(out, view, held, streams, scratch)?;
-        analyse(out, view, held, scratch)
-    }
-
-    fn write(
-        out: &Mp2HessianOutput,
-        view: &View<'_, MainBus, Self>,
-        held: &mut Held<'_>,
-        streams: &StepStreams,
-        scratch: &Lease<'_>,
-    ) -> Status {
-        files::write(out, view, held, streams, scratch)
-    }
-}
-
-/// The three parts' sum into `out`, the parts under `[hessian] terms`,
-/// its asymmetry, its symmetrized form, its sum rule
-/// ([`df_hessian::sum`], [`df_hessian::symmetrize`],
-/// [`df_hessian::sum_rule`]) and the gradient's largest component: the
-/// step's work before the harmonic analysis. The explicit part is eight
-/// pieces: the four one-electron terms, the three-center term, the
-/// metric's at `df_gradient`'s fused W_PQ ([`metric_hessian`] on the host
-/// pool) and the two cross terms.
-///
-/// # Errors
-/// `InvalidConfig` with no `[eri]`.
-fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) -> Status {
-    let shared = view.shared();
-    let (aux, x) = (aux_basis::<Mp2HessianStep>(shared)?, 3 * shared.dims.n_atom);
-    let one = view.read(OneElectronHessian::<crate::Mp2>(PhantomData));
-    let pass = view.read(crate::DfGradient::<crate::Mp2>(PhantomData));
-    let metric_scope = scope!("metric terms");
-    let metric = shared.host_pool().install(|| metric_hessian(aux, pass.w()));
-    drop(metric_scope);
-    let (_sum, df) = (
-        scope!("sum and symmetrize"),
-        view.read(DfHessian::<crate::Mp2>(PhantomData)),
-    );
-    let [cross_j, cross_k] = df.cross();
-    let explicit = [
-        one.kinetic(),
-        one.potential(),
-        one.overlap(),
-        one.nuclear_repulsion(),
+impl HessianHook for Mp2 {
+    const TERMS: &'static [&'static str] = &["explicit", "amplitudes", "response"];
+    const SPLITS: bool = false;
+    const READS: &'static [&'static str] = &[
+        Mp2ResponseStep::NAME,
+        Mp2HessianAmplitudesStep::NAME,
+        Mp2HessianResponseStep::NAME,
     ];
-    let explicit = [
-        &explicit[..],
-        &[df.three_center(), &metric, cross_j, cross_k],
-    ]
-    .concat();
-    let amplitudes = view.read(Mp2HessianAmplitudesStep);
-    let response = view.read(Mp2HessianResponseStep);
-    df_hessian::sum(
-        [&explicit, &[amplitudes.rows()], &[response.total()]],
-        &mut out.total,
-        out.terms.as_deref_mut(),
-    );
-    out.asymmetry = df_hessian::symmetrize(&mut out.total, x);
-    out.sum_rule = df_hessian::sum_rule(&out.total, x);
-    let gradient = view.read(crate::Gradient::<crate::Mp2>(PhantomData));
-    out.gradient_max_abs = gradient.total().iter().fold(0.0_f64, |m, g| m.max(g.abs()));
-    Ok(())
-}
 
-/// `hessian.json` and `hessian.npy` (the module doc's "Its files").
-impl Entry for Mp2HessianStep {
-    type Options = crate::StepTable;
-    const KIND: StepKind = StepKind::Property;
-
-    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2HessianOutput>> {
-        let x = 3 * dims.n_atom;
-        let total: HostArray<Mp2HessianOutput> = (|out| &out.total, |out| &mut out.total);
-        Vec::from([
-            File::<Mp2HessianOutput>::record(RECORD, record, |out, _, record| {
-                let r: Record = read_back::<Self, _>(RECORD, record)?;
-                (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
-                    (r.asymmetry, r.sum_rule, r.gradient_max_abs);
-                Ok(())
-            }),
-            File::host(FILE, Vec::from([x, x]), false, total),
-        ])
+    fn terms(
+        out: &mut HessianOutput,
+        view: &View<'_, MainBus, Hessian<Self>>,
+        (metric, _): (&[f64], Option<&[f64]>),
+    ) -> Status {
+        let one = view.read(OneElectronHessian::<Mp2>(PhantomData));
+        let df = view.read(DfHessian::<Mp2>(PhantomData));
+        let (Some(amplitudes), Some(response)) = (
+            view.read_optional(Mp2HessianAmplitudesStep),
+            view.read_optional(Mp2HessianResponseStep),
+        ) else {
+            return Err(Error::config(
+                "MP2's Hessian reads mp2_hessian_amplitudes and mp2_hessian_response, which the \
+                 plan does not hold",
+            ));
+        };
+        let [cross_j, cross_k] = df.cross();
+        let explicit = [
+            one.kinetic(),
+            one.potential(),
+            one.overlap(),
+            one.nuclear_repulsion(),
+            df.three_center(),
+            metric,
+            cross_j,
+            cross_k,
+        ];
+        df_hessian::sum(
+            [&explicit, &[amplitudes.rows()], &[response.total()]],
+            &mut out.total,
+            out.terms.as_deref_mut(),
+        );
+        Ok(())
     }
 
-    fn lines(out: &Mp2HessianOutput, _: &Shared) -> Vec<String> {
-        let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
-        let modes = out.frequencies();
-        Vec::from([format!(
-            "mp2_hessian: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, sum rule \
-             {:.2e}; {} frequencies, {:.2} to {:.2} cm⁻¹, the rigid motions' eigenvalues {:.1e} \
-             of the largest",
-            out.asymmetry,
-            out.sum_rule,
-            modes.len(),
-            modes.first().copied().unwrap_or(0.0),
-            modes.last().copied().unwrap_or(0.0),
-            out.projected
-        )])
+    /// The dipole derivative and the polarizability
+    /// ([`df_hessian::relaxed_dipole`]) at the SCF's D and the response's
+    /// P_AO with `mp2_hessian_response`'s field part, D_rel into the heap.
+    fn derivatives(
+        out: &mut HessianOutput,
+        view: &View<'_, MainBus, Hessian<Self>>,
+        _: &Lease<'_>,
+        _: &mut Layout,
+    ) {
+        let (shared, _scope) = (view.shared(), scope!("dipole derivative"));
+        let (Some(relaxed), Some(response)) = (
+            view.read_optional(Mp2ResponseStep),
+            view.read_optional(Mp2HessianResponseStep),
+        ) else {
+            return;
+        };
+        let [dipole, ..] = &mut out.derivatives;
+        df_hessian::relaxed_dipole(
+            (&shared.basis, &shared.molecule),
+            shared.host_pool(),
+            (view.read(ScfStep).d(), relaxed.p_ao(), &mut out.d_rel),
+            ORIGIN,
+            response.field(),
+            (dipole, &mut out.polarizability),
+        );
     }
-}
 
-/// `hessian.json` from the `Output` (the module doc's "Its files").
-fn record(out: &Mp2HessianOutput, shared: &Shared) -> Value {
-    let x = 3 * shared.dims.n_atom;
-    let mut record = json!({
-        "asymmetry": out.asymmetry,
-        "sum_rule": out.sum_rule,
-        "cphf": { "sweeps": out.sweeps, "passes": out.passes, "residual": out.residual },
-        "z_vector": { "sweeps": out.z_sweeps, "residual": out.z_residual },
-        "frequencies": out.frequencies(),
-        "intensities": out.intensities(),
-        "dipole_derivative": rows(out.dipole_derivative(), DIPOLE),
-        "polarizability": rows(out.polarizability(), DIPOLE),
-        "gradient_max_abs": out.gradient_max_abs,
-    });
-    if out.terms.is_some() {
-        record["terms"] = out
-            .terms()
-            .map(|(name, t)| (name.to_owned(), rows(t, x)))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
+    fn heap(dims: &Dims) -> usize {
+        dims.n_ao * dims.n_ao
     }
-    record
+
+    /// `mp2_response`'s sweeps and true residual.
+    fn fields(out: &mut HessianOutput, view: &View<'_, MainBus, Hessian<Self>>) {
+        out.z_vector = view
+            .read_optional(Mp2ResponseStep)
+            .map(|z| (z.sweeps(), z.residual()));
+    }
 }

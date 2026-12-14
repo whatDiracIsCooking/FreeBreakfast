@@ -93,13 +93,14 @@
 )]
 
 use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan, Step};
 use fb_steps::{
-    Config, DfHessian, EriStep, HessianResponseStep, MainBus, Mp2, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, Run, ScfStep,
+    Config, DfHessian, EriStep, Hessian, HessianResponseStep, MainBus, Mp2,
+    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2Step, Run, ScfStep,
 };
 use serde_json::Value;
 
@@ -190,7 +191,7 @@ fn ammonium() -> Config {
 /// [`FREQUENCY_BAR`].
 fn check(name: &str, plan: &Plan<MainBus>) {
     let case = case(name);
-    let h = plan.output(Mp2HessianStep);
+    let h = plan.output(Hessian::<Mp2>(PhantomData));
     let reference = floats(&case["hessian"]);
     assert_eq!(h.total().len(), reference.len(), "{name}: 3 n_atom square");
     assert!(h.total().iter().all(|x| x.is_finite()), "{name}: finite");
@@ -269,7 +270,10 @@ fn check_dense(frozen: usize, plan: &Plan<MainBus>) {
         .find(|c| c["frozen"] == frozen)
         .unwrap();
     let want = floats(&case["dipole_derivative"]);
-    let got = plan.output(Mp2HessianStep).dipole_derivative().to_vec();
+    let got = plan
+        .output(Hessian::<Mp2>(PhantomData))
+        .dipole_derivative()
+        .to_vec();
     let off = common::max_abs_difference(&got, &want);
     println!("frozen {frozen}: dipole derivative {off:.2e} e off the dense script's");
     assert!(
@@ -290,7 +294,10 @@ fn check_polarizability(name: &str, plan: &Plan<MainBus>) {
         .find(|c| c["name"] == name)
         .unwrap_or_else(|| panic!("no case {name}"));
     let want = floats(&case["polarizability"]);
-    let got = plan.output(Mp2HessianStep).polarizability().to_vec();
+    let got = plan
+        .output(Hessian::<Mp2>(PhantomData))
+        .polarizability()
+        .to_vec();
     assert_eq!(got.len(), want.len(), "{name}: 3 × 3");
     let off = common::max_abs_difference(&got, &want);
     println!("{name}: polarizability {got:?}, {off:.2e} bohr³ off PySCF's finite field");
@@ -366,9 +373,11 @@ fn carbon_monoxides_hessian_matches_the_reference() {
 fn the_three_parts_sum_to_the_total() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 1);
-    config.options_mut::<fb_steps::HessianStep>().terms = true;
+    config
+        .options_mut::<fb_steps::Hessian<fb_steps::Scf>>()
+        .terms = true;
     let plan = common::planned_and_run(config);
-    let h = plan.output(Mp2HessianStep);
+    let h = plan.output(Hessian::<Mp2>(PhantomData));
     let names: Vec<&str> = h.terms().map(|(name, _)| name).collect();
     assert_eq!(names, ["explicit", "amplitudes", "response"]);
     let steps = [
@@ -413,8 +422,11 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
     }
     let _card = common::hold_the_card();
     let plain = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
-    let want = plain.output(Mp2HessianStep).total().to_vec();
-    let want_dipole = plain.output(Mp2HessianStep).dipole_derivative().to_vec();
+    let want = plain.output(Hessian::<Mp2>(PhantomData)).total().to_vec();
+    let want_dipole = plain
+        .output(Hessian::<Mp2>(PhantomData))
+        .dipole_derivative()
+        .to_vec();
     let mut narrow = loaded("h2o_skew_ccpvdz", 1);
     narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let (q, a, v) = {
@@ -426,7 +438,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
         let plan = common::planned_and_run(config);
-        let got = plan.output(Mp2HessianStep).total().to_vec();
+        let got = plan.output(Hessian::<Mp2>(PhantomData)).total().to_vec();
         let (off, largest) = (
             common::max_abs_difference(&got, &want),
             common::max_abs(&want),
@@ -434,7 +446,10 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
         println!("{what}: {off:.2e} off the plain run, of {largest:.3e}");
         assert!(got.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
-        let got = plan.output(Mp2HessianStep).dipole_derivative().to_vec();
+        let got = plan
+            .output(Hessian::<Mp2>(PhantomData))
+            .dipole_derivative()
+            .to_vec();
         let (off, largest) = (
             common::max_abs_difference(&got, &want_dipole),
             common::max_abs(&want_dipole),
@@ -518,8 +533,8 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         assert!(bitwise(got, want), "the loaded {what}");
     }
     let (want, got) = (
-        ran.plan.output(Mp2HessianStep),
-        again.plan.output(Mp2HessianStep),
+        ran.plan.output(Hessian::<Mp2>(PhantomData)),
+        again.plan.output(Hessian::<Mp2>(PhantomData)),
     );
     let largest = common::max_abs(want.total());
     let off = common::max_abs_difference(got.total(), want.total());
@@ -584,7 +599,7 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
         .explicit_orbital_hessian = Some(false);
     let store = common::planned_and_run(config);
     assert_eq!(held(&store), Some(false));
-    let [want, got] = [&triangle, &store].map(|p| p.output(Mp2HessianStep));
+    let [want, got] = [&triangle, &store].map(|p| p.output(Hessian::<Mp2>(PhantomData)));
     for (what, want, got) in [
         ("Hessian", want.total(), got.total()),
         (
@@ -615,7 +630,12 @@ fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
         name,
         files,
     );
-    let h = |run: &Run| run.plan.output(Mp2HessianStep).total().to_vec();
+    let h = |run: &Run| {
+        run.plan
+            .output(Hessian::<Mp2>(PhantomData))
+            .total()
+            .to_vec()
+    };
     let largest = common::max_abs(&h(&ran));
     let off = common::max_abs_difference(&h(&loaded), &h(&ran));
     println!(
@@ -720,8 +740,8 @@ fn waters_mp2_hessian_round_trips_through_its_files() {
     let _card = common::hold_the_card();
     // hessian.json's report is the loading run's: its read keys are
     // compared below, not its bytes.
-    let (ran, loaded) = common::round_trip_reporting::<Mp2HessianStep>(
-        &format!("{WATER}[mp2]\n[hessian]\n[mp2_hessian]\n"),
+    let (ran, loaded) = common::round_trip_reporting::<Hessian<Mp2>>(
+        &format!("{WATER}[mp2]\n[hessian]\n"),
         Backing::Real,
         "mp2_hessian_device_hessian",
         &["hessian.json", "hessian.npy"],
@@ -740,8 +760,8 @@ fn waters_mp2_hessian_round_trips_through_its_files() {
         );
     }
     let (a, b) = (
-        ran.plan.output(Mp2HessianStep),
-        loaded.plan.output(Mp2HessianStep),
+        ran.plan.output(Hessian::<Mp2>(PhantomData)),
+        loaded.plan.output(Hessian::<Mp2>(PhantomData)),
     );
     assert_eq!(bits(b.total()), bits(a.total()), "the Hessian");
     for (what, got, want) in [
