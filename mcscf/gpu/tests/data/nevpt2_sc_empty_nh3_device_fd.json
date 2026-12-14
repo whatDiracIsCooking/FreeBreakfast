@@ -1,0 +1,35 @@
+{
+  "cases": {
+    "nh3_cs_sto3g": {
+      "difference": [
+        [
+          -0.644754429642732
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0,
+        -0.024665342120215258,
+        -0.0008154811044238481,
+        -0.0009465011669087275,
+        -0.00020411799277918815,
+        -0.000730517799207067,
+        -0.007428954203902177,
+        0.04505068904122199,
+        -0.02179867222423467,
+        5.3354852088463316e-17
+      ]
+    }
+  },
+  "directions": [
+    39871,
+    39872
+  ],
+  "h": 0.000244140625,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_sc_empty_nh3_device::writes_the_difference_references --test-threads=1",
+    "revision": "6ca87390cd24-dirty"
+  },
+  "seed": 0
+}
