@@ -1,0 +1,25 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Si": {
+      "difference": [
+        [
+          -0.6013938914974865
+        ]
+      ],
+      "value": [
+        -0.12747285365713545
+      ]
+    }
+  },
+  "directions": [
+    33451,
+    33452
+  ],
+  "h": 0.00390625,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_sc_hvp_empty_device::writes_the_difference_references --test-threads=1",
+    "revision": "39758ec74e60-dirty"
+  },
+  "seed": 3345
+}

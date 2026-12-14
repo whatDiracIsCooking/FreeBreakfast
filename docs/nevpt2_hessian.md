@@ -613,11 +613,12 @@ Hessian reproduces a method's artefact exactly; it does not remove one.
 **Null-norm perturbers (#3430).** At a symmetric point some SC perturbers
 have a slab row the RDMs annihilate, so their N is rounding-sized, about
 1e-8, not zero, and the 1e-14 guard keeps them; their c = −N / (ΔN + H) is
-then a ratio of two rounding-sized numbers. #3430 decides whether the
-gradient at a symmetric geometry sees them. The Hessian takes whatever
-guard the energy and the gradient take, so the three differentiate one
-functional: such a perturber is empty to the rules above only if the
-energy's guard drops it, and otherwise it is the conditioning refusal's.
+then a ratio of two rounding-sized numbers. The guard is PySCF's absolute
+one and no relative one ([`nevpt2_gradient.md`](nevpt2_gradient.md),
+"Perturbers empty by symmetry"), and the Hessian takes it as the energy
+and the gradient do, so the three differentiate one functional: such a
+perturber is not empty to the rules above, and its conditioning is the
+conditioning refusal's.
 The Hessian's references at symmetric geometries (`nh3_cs_sto3g`,
 `hcn_sto3g`, the C2v water) are where it would show.
 
@@ -891,6 +892,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | SC's second order: the fixed-multiplier product of Sijr, Srsi, Srs and Sij | #3345 |
 | SC's second order: Sijrs's product | #3457 |
 | SC's second order: the empty perturbers over every class, and the walk's per-direction report | #3458 |
+| SC's empty perturbers on `nh3_cs_sto3g`'s symmetry-adapted coordinates: the populations and the refused pairs | #3987 |
 | `adjoint_xy`, the DF second derivative at an MO adjoint | #3346 |
 | The z terms at one root, I^x Z and Λᵀ T Λ, and the Z·g reference | #3347 |
 | The builders' tangent over a state average, with a weight tangent | #3348 |

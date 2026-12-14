@@ -85,7 +85,7 @@ use fb_mcscf::nevpt2::sc_hvp::{
 const TEST: &str = "nevpt2_sc_hvp_device";
 /// The step, the weight's seed and the directions' the reference was taken
 /// at.
-const TAKEN: fd::Taken = fd::Taken {
+pub(crate) const TAKEN: fd::Taken = fd::Taken {
     h: 9.765_625e-4,
     seed: 3345,
     directions: [33_451, 33_452],
@@ -113,7 +113,7 @@ const ENERGY: f64 = 1e-13;
 /// A variant: its key, its golden case, dm1's scale, whether its core and
 /// virtual orbitals are mixed, its step as a multiple of `TAKEN.h`, and its
 /// classes.
-struct Variant {
+pub(crate) struct Variant {
     key: &'static str,
     case: &'static str,
     dm1: f64,
@@ -122,7 +122,7 @@ struct Variant {
     classes: &'static [Class],
 }
 
-const VARIANTS: [Variant; 5] = [
+pub(crate) const VARIANTS: [Variant; 5] = [
     Variant {
         key: "cas44_casscf_mixed",
         case: "n2_ccpvdz_cas44_casscf_df",
@@ -220,7 +220,7 @@ fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     (a.shape, permuted(&a.data, &reversed, &axes))
 }
 
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+pub(crate) fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
     let len = values.len().max(1);
     let mut buf = budget.device::<f64>(0, len);
     let mut staged = budget.pinned::<f64>(0, len);
@@ -239,7 +239,7 @@ fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usi
     host[..len].to_vec()
 }
 
-fn ledger() -> Ledger {
+pub(crate) fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
@@ -265,14 +265,14 @@ const FIELDS: [&str; 12] = [
 
 /// A point of the inputs, or a direction or a bar of the same shape.
 #[derive(Clone)]
-struct Point {
-    fields: Vec<Vec<f64>>,
-    b: Vec<f64>,
+pub(crate) struct Point {
+    pub(crate) fields: Vec<Vec<f64>>,
+    pub(crate) b: Vec<f64>,
 }
 
 impl Point {
     /// `self + t d`.
-    fn moved(&self, d: &Point, t: f64) -> Point {
+    pub(crate) fn moved(&self, d: &Point, t: f64) -> Point {
         let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + t * y).collect();
         Point {
             fields: self
@@ -286,7 +286,7 @@ impl Point {
     }
 
     /// The products ⟨self, other⟩, field by field, then B's.
-    fn terms(&self, other: &Point) -> Vec<f64> {
+    pub(crate) fn terms(&self, other: &Point) -> Vec<f64> {
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
         let mut out: Vec<f64> = self
             .fields
@@ -300,7 +300,7 @@ impl Point {
 }
 
 /// A variant's undisplaced point and counts, all-electron.
-fn load(v: &Variant) -> (Counts, Point) {
+pub(crate) fn load(v: &Variant) -> (Counts, Point) {
     let dir = case_dir(v.case);
     let (aa_shape, _) = must(&dir, "B_aa");
     let (cv_shape, _) = must(&dir, "B_cv");
@@ -429,7 +429,7 @@ fn mix(p: &mut Point, c: &Counts) {
 
 /// The unit vector of `seed` shaped as `at`: each field and B a unit
 /// vector of its own.
-fn direction(seed: u64, at: &Point) -> Point {
+pub(crate) fn direction(seed: u64, at: &Point) -> Point {
     Point {
         fields: at
             .fields
@@ -493,8 +493,8 @@ fn corner(
 }
 
 /// A point (or a direction) on GPU 0.
-struct OnCard {
-    blocks: MoBlocks<DeviceBuf<f64>>,
+pub(crate) struct OnCard {
+    pub(crate) blocks: MoBlocks<DeviceBuf<f64>>,
     /// The fields but the orbital energies, then δ.
     arrays: Vec<DeviceBuf<f64>>,
     e_core: Vec<f64>,
@@ -502,7 +502,7 @@ struct OnCard {
 }
 
 impl OnCard {
-    fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
+    pub(crate) fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
         let (nc, n, nv) = (c.core, c.act, c.virt);
         let (a, v) = (nc, nc + n);
         let on = (c, v + nv);
@@ -527,7 +527,7 @@ impl OnCard {
         }
     }
 
-    fn inputs(&self, p: &Point) -> EnergyInputs<'_> {
+    pub(crate) fn inputs(&self, p: &Point) -> EnergyInputs<'_> {
         let a = &self.arrays;
         let w = |k: usize| part(&a[k], 0, p.fields[k].len());
         EnergyInputs {
@@ -551,7 +551,7 @@ impl OnCard {
 /// Zeroed bars on the card shaped as `p`, `run` handed them as
 /// `EnergyBars` and Λ, and their values brought back as a [`Point`] (Λ in
 /// B's place).
-fn with_bars<R>(
+pub(crate) fn with_bars<R>(
     budget: &Budget<'_>,
     stream: &Stream,
     p: &Point,
@@ -598,7 +598,13 @@ fn with_bars<R>(
 }
 
 /// `class_energy` of `class` at `p`, whole.
-fn energy(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, class: Class, p: &Point) -> f64 {
+pub(crate) fn energy(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    class: Class,
+    p: &Point,
+) -> f64 {
     let card = OnCard::new(budget, gpu.stream(), c, p);
     let (dev, pinned) = scratch(class, c, Batch::Width(0)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -652,7 +658,7 @@ fn adjoint(
 
 /// The product of `class` at `p` along `d` at `batch`, and its returned
 /// class energy.
-fn hvp(
+pub(crate) fn hvp(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
@@ -686,7 +692,12 @@ fn hvp(
 }
 
 /// The eight classes' energies at `p` by `class_energies`.
-fn energies(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, p: &Point) -> ClassEnergies {
+pub(crate) fn energies(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    p: &Point,
+) -> ClassEnergies {
     let card = OnCard::new(budget, gpu.stream(), c, p);
     let (dev, pinned) = class_energies_scratch(c, Batch::Width(0)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -736,7 +747,7 @@ fn walk_hvp(
 }
 
 /// The largest class energy's size.
-fn largest_class(e: &ClassEnergies) -> f64 {
+pub(crate) fn largest_class(e: &ClassEnergies) -> f64 {
     e.classes.iter().fold(0.0_f64, |m, x| m.max(x.energy.abs()))
 }
 
@@ -764,7 +775,7 @@ fn key(v: &Variant, class: Class) -> String {
     format!("{}/{class:?}", v.key)
 }
 
-fn largest(terms: &[f64]) -> f64 {
+pub(crate) fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
