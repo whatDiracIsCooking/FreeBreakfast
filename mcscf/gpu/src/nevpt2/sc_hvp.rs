@@ -5,8 +5,9 @@
 //! slab half (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's
 //! "The SC Hessian-vector product"), for the Hessian
 //! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"). One class's
-//! product is [`class_energy_hvp`], over the scratch [`hvp_scratch`] sizes:
-//! Sijrs's, Sijr's, Srsi's, Srs's and Sij's.
+//! product is [`class_energy_hvp`], over the scratch [`hvp_scratch`] sizes,
+//! and the whole walk's, every class in [`Class::ALL`]'s order, is
+//! [`class_energies_hvp`], over [`class_energies_hvp_scratch`]'s.
 //!
 //! # The two terms
 //!
@@ -46,8 +47,15 @@
 //! blocks) with the multipliers held, every N and H table is a polynomial
 //! of degree at most six (two slabs, each quadratic in B, around a block of
 //! degree at most two), Δ is linear, ⟨X, Y⟩ and S are polynomials, and the
-//! bars are of degree at most five. So the derivative along ẋ of each of
-//! them is
+//! bars are of degree at most five. Sr's, Si's and Sir's n⁶ intermediates
+//! are such blocks: each Dyall block and metric is linear in the RDMs and
+//! in `f3ca` and `f3ac` (each an input, never rebuilt from h2e) times at
+//! most one of `h1e` and `h2e`, so its tangent, and the tangent of the
+//! Dyall sweep that takes its bar back onto the inputs, is in the same
+//! shifted passes: each pass builds the intermediates from its own shifted
+//! inputs and sweeps them back at the rung's multipliers. Their Δ is the
+//! orbital energies' alone (ε_r, −ε_i, ε_r − ε_i), as every finished
+//! class's. So the derivative along ẋ of each of them is
 //!
 //! ```text
 //! Σ_k w_k (A(x + k s ẋ) − A(x − k s ẋ)) / 2ks,   k = 1, 2, 3,   w = (3/2, −3/5, 1/10)
@@ -93,7 +101,9 @@
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
-//! | `class_energies_hvp` along one direction, one class of Sijrs, Sijr, Srsi, Srs, Sij | [`class_energy_hvp`] |
+//! | `class_energies_hvp` along one direction, one class | [`class_energy_hvp`] |
+//! | `class_energies_hvp` along one direction, the eight classes | [`class_energies_hvp`] |
+//! | its Sr, Si and Sir tangent kernels over the n⁶ intermediates, the Dyall sweep's tangent | the shifted passes, each building the intermediates at its rung and sweeping them back |
 //! | `sijrs_tangent_kernel`, `sijrs_adjoint_tangent_kernel` | Sijrs's shifted reverse passes along Ḃ and its analytic walk along ε̇ |
 //! | its footprint | [`hvp_scratch`]: the shifted inputs beside [`adjoint_scratch`] |
 //! | `ScMultipliers`, `fixed_adjoint` | `Seed::Fixed` through the reverse's own walk |
@@ -114,7 +124,8 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, MoBlocks};
-use super::sc::{Batch, Class, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
+use super::qd::eight;
+use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, adjoint_scratch, fixed, reverse, sijrs_along, sijrs_along_scratch,
 };
@@ -126,8 +137,6 @@ const LINE: [(f64, f64); 3] = [(1.0, 1.5), (2.0, -0.6), (3.0, 0.1)];
 
 /// The classes [`class_energy_hvp`] takes through a finish at fixed
 /// multipliers; Sijrs's is its own (the module's "Sijrs").
-const TAKEN: [Class; 4] = [Class::Sijr, Class::Srsi, Class::Srs, Class::Sij];
-
 /// The device lengths of the shifted inputs over `counts`: the fields of
 /// [`EnergyInputs`] on the device but δ at their whole lengths, then the
 /// five B blocks.
@@ -197,7 +206,7 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
 /// seven).
 ///
 /// # Errors
-/// `Unsupported` for Sr, Si and Sir; `InvalidConfig` for `scratch`
+/// `InvalidConfig` for `scratch`
 /// or `host` under [`hvp_scratch`]'s; `Numerical` when a one-function class
 /// is one at some rung and not at another (the step moved dm1's trace past
 /// its rounding); the reverse's errors.
@@ -253,12 +262,6 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    if class != Class::Sijrs && !TAKEN.contains(&class) {
-        return Err(Error::unsupported(format!(
-            "nevpt2 {class:?} Hessian-vector product: only Sijrs's, Sijr's, Srsi's, Srs's and \
-             Sij's are built"
-        )));
-    }
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
@@ -424,6 +427,71 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut work,
     )?;
     Ok(m.energy)
+}
+
+/// The `(device, pinned)` doubles of scratch [`class_energies_hvp`] takes
+/// over `counts` at `batch`: the most of the eight classes'
+/// [`hvp_scratch`], since each class takes the one scratch in turn.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class};
+/// use fb_mcscf::nevpt2::sc_hvp::{class_energies_hvp_scratch, hvp_scratch};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let all = class_energies_hvp_scratch(&counts, Batch::Budget).unwrap();
+/// let sir = hvp_scratch(Class::Sir, &counts, Batch::Budget).unwrap();
+/// assert!(sir.0 <= all.0 && sir.1 <= all.1);
+/// ```
+///
+/// # Errors
+/// [`hvp_scratch`]'s.
+pub fn class_energies_hvp_scratch(counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+        let (cd, cp) = hvp_scratch(class, counts, batch)?;
+        Ok((d.max(cd), p.max(cp)))
+    })
+}
+
+/// The whole walk's product: [`class_energy_hvp`] of each of the eight
+/// classes in [`Class::ALL`]'s order along `direction`, over the one
+/// `scratch` and `host`, which hold [`class_energies_hvp_scratch`]'s
+/// doubles, the tangent of the SC correlation energy's bars added onto
+/// `bars` and onto Λ; it returns the forward's
+/// [`class_energies`](super::sc::class_energies) at `inputs`.
+///
+/// # Errors
+/// [`class_energy_hvp`]'s, the first class's to fail.
+///
+/// # Panics
+/// [`class_energy_hvp`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_hvp's but the class"
+)]
+#[track_caller]
+pub fn class_energies_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    direction: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    batch: Batch,
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergies> {
+    let classes: Vec<ClassEnergy> = Class::ALL
+        .iter()
+        .map(|&class| {
+            let lambda = (&mut *lambda, frozen);
+            class_energy_hvp(
+                gpu, class, counts, blocks, inputs, direction, batch, bars, lambda, host, scratch,
+            )
+        })
+        .collect::<Result<_>>()?;
+    eight(classes)
 }
 
 /// [`class_energy_hvp`] of Sijrs (the module's "Sijrs"): the six shifted

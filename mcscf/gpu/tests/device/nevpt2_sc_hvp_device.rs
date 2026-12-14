@@ -2,35 +2,60 @@
 //! from `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ:
 //!
-//! - **Each of Sijrs, Sijr, Srsi, Srs and Sij against the difference of
-//!   its bars**: the product along two random directions, each moving every
-//!   field of `EnergyInputs` but δ and every element of B in the MO basis
-//!   (the blocks the slabs read, B_vc as B_cv's corner), and Sijrs's also
-//!   along the first's orbital energies alone and its B alone, so its
-//!   analytic ε̇ part and its exact Ḃ part are each held on its own;
-//!   contracted with a
-//!   fixed random unit weight over every bar and Λ, against the committed
-//!   five-point difference of `class_energy_adjoint`'s bars contracted
-//!   with the same weight (`tests/data/nevpt2_sc_hvp_device_fd.json`, the
-//!   generator below), within 1e-7 of the contraction's largest term, the
+//! - **Each class against the difference of its bars**: the product along
+//!   two random directions, each moving every field of `EnergyInputs` but δ
+//!   and every element of B in the MO basis (the blocks the slabs read,
+//!   B_vc as B_cv's corner), and Sijrs's also along the first's orbital
+//!   energies alone and its B alone, so its analytic ε̇ part and its exact
+//!   Ḃ part are each held on its own; contracted with a fixed random unit
+//!   weight over every bar and Λ, against the committed five-point
+//!   difference of `class_energy_adjoint`'s bars contracted with the same
+//!   weight (`tests/data/nevpt2_sc_hvp_device_fd.json`, the generator
+//!   below), within 1e-7 of the contraction's largest term, the
 //!   field-by-field products. On the DF-CASSCF CAS(4,4), all-electron, with
 //!   its correlated core and virtual orbitals mixed by
 //!   `nevpt2_sc_adjoint_device.rs`'s fixed rotations (its golden point is
-//!   symmetric, where SC is not differentiable in some perturbers: #3430);
-//!   and Srs and Sij again on the DF-RHF CAS(4,4) with dm1 scaled to two
-//!   active electrons and to two active holes, so each one-function class's
-//!   η blocks are differentiated. The class energy and the contraction at
-//!   the undisplaced inputs are the guard, within 1e-12; the product's
-//!   returned energy is the forward's within 1e-13.
+//!   symmetric, where SC is not differentiable in some perturbers: #3430):
+//!   Sijrs, Sijr, Srsi, Srs and Sij, and Sr and Sir at a finer step. Si has
+//!   no perturber past the energy's guard there, and a direction populates
+//!   it at second order, the empty perturbers' rule (#3458), so Sr, Si and
+//!   Sir are held again on the DF-RHF CAS(8,8), mixed the same way, where
+//!   every perturber of every class is populated. Srs and Sij again on the
+//!   DF-RHF CAS(4,4) with dm1 scaled to two active electrons and to two
+//!   active holes, so each one-function class's η blocks are
+//!   differentiated. The class energy and the contraction at the
+//!   undisplaced inputs are the guard, within 1e-12; the product's returned
+//!   energy is the forward's within 1e-13.
 //! - **The step and the bar.** The bar is the difference's truncation `h⁴
-//!   A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`, A the contraction; at h =
-//!   2⁻¹⁰ the generator's own half-step ladder puts the first under 1e-8 of
-//!   the largest term on every case (3.3e-9 at worst, Sij at two active
-//!   holes). Sijrs's bars are rational in the orbital energies, a D of
-//!   order one, so its truncation along ε̇ is of the same order.
+//!   A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`, A the contraction, and each
+//!   variant's step is where the generator's half-step ladder puts the
+//!   first under the bar: h = 2⁻¹⁰ on the five classes and the scaled
+//!   states (3.3e-9 of the largest term at worst, Sij at two active holes);
+//!   h / 256 for Sr and Sir on the mixed CAS(4,4), whose slab rows of small
+//!   norm put the bars' radius of convergence along the directions at a few
+//!   1e-3 (Sr's ladder moved by units at h, and by 3.9e-9 at h / 256, 1.6e-8
+//!   of its largest term); and h / 16 on CAS(8,8) (Sr's 1.1e-9 at h, 1.2e-7
+//!   of its largest term, and 2.3e-12 at h / 16). Sijrs's bars are rational
+//!   in the orbital energies, a D of order one, so its truncation along ε̇
+//!   is of the same order.
 //! - **The product is symmetric**: ⟨u, HVP v⟩ against ⟨v, HVP u⟩ over the
 //!   two directions, each the pairing of the inputs' direction with the
 //!   product's bars and of B's with Λ's, within 1e-10 of the largest term.
+//! - **The whole walk**: `class_energies_hvp` over the eight classes on the
+//!   mixed CAS(8,8), symmetric as each class is, within 1e-10 of the
+//!   largest term; and ½ ⟨u, HVP u⟩ along each of the two directions
+//!   against the committed nine-point second difference of the eight class
+//!   energies' sum along it, halved, at k = `WALK` h = 2⁻⁹, within 1e-7 of
+//!   the largest class energy (7.4e-9 hartree). Its truncation is `k⁸
+//!   E⁽¹⁰⁾ / 3150`: the seven-point ladder's change falls as k⁶ from 2⁻⁷ to
+//!   2⁻⁹ (1.2e-5 then 1.8e-7 along the first direction, 1.9e-5 then 3.6e-7
+//!   along the second), the seven-point truncation at 2⁻⁹ about 5.7e-9 at
+//!   worst, and the nine-point stencil takes that k⁶ term out; its rounding `~ 6.5 σ_E / k²`, σ_E the
+//!   forward's rounding of the sum, is what the generator's ladder sees at k
+//!   / 2, 1.7e-9 and 3.4e-9, so about a quarter of that at k. The mixed
+//!   CAS(4,4) cannot hold it: Si's empty perturbers enter E's second order
+//!   (#3458), and Sr's small-norm rows leave no step where both the
+//!   truncation and the rounding of a second difference are under the bar.
 
 #![allow(
     clippy::disallowed_methods,
@@ -48,9 +73,14 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
-use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergy, EnergyInputs, class_energy, scratch};
+use fb_mcscf::nevpt2::sc::{
+    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies, class_energies_scratch,
+    class_energy, scratch,
+};
 use fb_mcscf::nevpt2::sc_adjoint::{EnergyBars, adjoint_scratch, class_energy_adjoint};
-use fb_mcscf::nevpt2::sc_hvp::{class_energy_hvp, hvp_scratch};
+use fb_mcscf::nevpt2::sc_hvp::{
+    class_energies_hvp, class_energies_hvp_scratch, class_energy_hvp, hvp_scratch,
+};
 
 const TEST: &str = "nevpt2_sc_hvp_device";
 /// The step, the weight's seed and the directions' the reference was taken
@@ -62,6 +92,14 @@ const TAKEN: fd::Taken = fd::Taken {
 };
 /// `nevpt2_sc_adjoint_device.rs`'s mixed variants' rotations.
 const MIXED_SEEDS: [u64; 2] = [777, 778];
+/// The whole walk's second difference is taken at `WALK` times `TAKEN.h`.
+const WALK: f64 = 2.0;
+/// The variant the whole walk is held on, and its key.
+const WALK_ON: usize = 2;
+const WALK_KEY: &str = "cas88_mixed/walk";
+/// ½ ⟨u, HVP u⟩ against the second difference, relative to the largest
+/// class energy.
+const SECOND: f64 = 1e-7;
 /// ⟨weight, product⟩ against the difference, relative to the largest term.
 const DIFFERENCE: f64 = 1e-7;
 /// ⟨u, HVP v⟩ against ⟨v, HVP u⟩, relative to the largest term.
@@ -73,21 +111,24 @@ const GUARD: f64 = 1e-12;
 const ENERGY: f64 = 1e-13;
 
 /// A variant: its key, its golden case, dm1's scale, whether its core and
-/// virtual orbitals are mixed, and its classes.
+/// virtual orbitals are mixed, its step as a multiple of `TAKEN.h`, and its
+/// classes.
 struct Variant {
     key: &'static str,
     case: &'static str,
     dm1: f64,
     mixed: bool,
+    step: f64,
     classes: &'static [Class],
 }
 
-const VARIANTS: [Variant; 3] = [
+const VARIANTS: [Variant; 5] = [
     Variant {
         key: "cas44_casscf_mixed",
         case: "n2_ccpvdz_cas44_casscf_df",
         dm1: 1.0,
         mixed: true,
+        step: 1.0,
         classes: &[
             Class::Sijrs,
             Class::Sijr,
@@ -96,12 +137,36 @@ const VARIANTS: [Variant; 3] = [
             Class::Sij,
         ],
     },
+    // Sr's and Sir's slab rows of small norm: the bars' radius of
+    // convergence along the directions is a few 1e-3, so their difference
+    // is taken at h / 256 (the module's "The step and the bar"). Si has no
+    // perturber past the guard here; a direction populates it at second
+    // order, the empty perturbers' (#3458).
+    Variant {
+        key: "cas44_casscf_mixed_fine",
+        case: "n2_ccpvdz_cas44_casscf_df",
+        dm1: 1.0,
+        mixed: true,
+        step: 1.0 / 256.0,
+        classes: &[Class::Sr, Class::Sir],
+    },
+    // Every perturber of every class populated and well conditioned: Si's
+    // check, and the whole walk's.
+    Variant {
+        key: "cas88_mixed",
+        case: "n2_ccpvdz_cas88_df",
+        dm1: 1.0,
+        mixed: true,
+        step: 1.0 / 16.0,
+        classes: &[Class::Sr, Class::Si, Class::Sir],
+    },
     // dm1's trace 2: Srs is a one-function class.
     Variant {
         key: "cas44_two_electrons",
         case: "n2_ccpvdz_cas44_df",
         dm1: 0.5,
         mixed: false,
+        step: 1.0,
         classes: &[Class::Srs],
     },
     // dm1's trace 6 of 8: Sij is.
@@ -110,6 +175,7 @@ const VARIANTS: [Variant; 3] = [
         case: "n2_ccpvdz_cas44_df",
         dm1: 1.5,
         mixed: false,
+        step: 1.0,
         classes: &[Class::Sij],
     },
 ];
@@ -619,6 +685,61 @@ fn hvp(
     })
 }
 
+/// The eight classes' energies at `p` by `class_energies`.
+fn energies(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, p: &Point) -> ClassEnergies {
+    let card = OnCard::new(budget, gpu.stream(), c, p);
+    let (dev, pinned) = class_energies_scratch(c, Batch::Width(0)).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let inputs = card.inputs(p);
+    class_energies(
+        gpu,
+        c,
+        &card.blocks,
+        &inputs,
+        Batch::Width(0),
+        &mut host,
+        &mut work,
+    )
+    .unwrap()
+}
+
+/// The whole walk's product at `p` along `d`, and its returned energies.
+fn walk_hvp(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    (p, d): (&Point, &Point),
+) -> (ClassEnergies, Point) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, p);
+    let dot = OnCard::new(budget, stream, c, d);
+    let (dev, pinned) = class_energies_hvp_scratch(c, Batch::Budget).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let (inputs, dot_inputs) = (card.inputs(p), dot.inputs(d));
+    with_bars(budget, stream, p, |bars, lambda| {
+        class_energies_hvp(
+            gpu,
+            c,
+            &card.blocks,
+            &inputs,
+            (&dot.blocks, &dot_inputs),
+            Batch::Budget,
+            bars,
+            (lambda, 0),
+            &mut host,
+            &mut work,
+        )
+        .unwrap()
+    })
+}
+
+/// The largest class energy's size.
+fn largest_class(e: &ClassEnergies) -> f64 {
+    e.classes.iter().fold(0.0_f64, |m, x| m.max(x.energy.abs()))
+}
+
 /// The fixed random unit weight the bars are contracted with, shaped as
 /// `at`.
 fn weight(at: &Point) -> Point {
@@ -690,7 +811,7 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 12);
 }
 
 #[test]
@@ -721,6 +842,54 @@ fn each_classs_product_is_symmetric() {
                 (sa - sb).abs()
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_whole_walk_is_symmetric_and_matches_the_second_difference() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(&VARIANTS[WALK_ON]);
+    let reference = fd::read(TEST, &TAKEN, WALK_KEY);
+    let forward = energies(&budget, &gpu, &c, &at);
+    fd::guard(TEST, &reference, &[forward.total], GUARD);
+    let scale = largest_class(&forward);
+    let [u, w] = TAKEN.directions.map(|s| direction(s, &at));
+    let (got, hu) = walk_hvp(&budget, &gpu, &c, (&at, &u));
+    assert!(
+        (got.total - forward.total).abs() <= ENERGY,
+        "the walk's energy {} is off the forward's {}",
+        got.total,
+        forward.total
+    );
+    let (_, hw) = walk_hvp(&budget, &gpu, &c, (&at, &w));
+    let (a, b) = (w.terms(&hu), u.terms(&hw));
+    let (sa, sb): (f64, f64) = (a.iter().sum(), b.iter().sum());
+    let big = largest(&a).max(largest(&b));
+    eprintln!(
+        "the walk: ⟨w, HVP u⟩ {sa:.15e}, ⟨u, HVP w⟩ {sb:.15e}, of the largest term {big:.1e}"
+    );
+    assert!(
+        (sa - sb).abs() <= SYMMETRY * big,
+        "the walk's product is {:e} off symmetric, past {SYMMETRY:e} of {big:e}",
+        (sa - sb).abs()
+    );
+    for (k, (d, hd)) in [(&u, &hu), (&w, &hw)].into_iter().enumerate() {
+        let half: f64 = 0.5 * d.terms(hd).iter().sum::<f64>();
+        let diff = reference.difference[k][0];
+        let off = (half - diff).abs();
+        eprintln!(
+            "the walk along direction {k}: ½ ⟨d, HVP d⟩ {half:.12e}, second difference \
+             {diff:.12e}, off {off:.1e} of the largest class energy {scale:.1e}"
+        );
+        assert!(
+            off <= SECOND * scale,
+            "the walk along direction {k} is {off:e} off the second difference, past \
+             {SECOND:e} of {scale:e}"
+        );
     }
 }
 
@@ -761,7 +930,8 @@ fn writes_the_difference_references() {
                         .collect();
                     (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * step)
                 };
-                let (one, half) = (at_step(h), at_step(h / 2.0));
+                let step = h * v.step;
+                let (one, half) = (at_step(step), at_step(step / 2.0));
                 eprintln!(
                     "{} {class:?}: the difference {one:.12e}, at h / 2 {half:.12e}",
                     v.key
@@ -778,5 +948,32 @@ fn writes_the_difference_references() {
             );
         }
     }
+    // The whole walk: ½ E'' of the eight classes' sum along each direction.
+    let (c, at) = load(&VARIANTS[WALK_ON]);
+    let total = |p: &Point| energies(&budget, &gpu, &c, p).total;
+    let mut difference = Vec::new();
+    for s in TAKEN.directions {
+        let d = direction(s, &at);
+        let at_step = |k: f64| -> f64 {
+            let f: Vec<f64> = (-4..=4)
+                .map(|t| total(&at.moved(&d, f64::from(t) * k)))
+                .collect();
+            let pair = |j: usize| f[4 - j] + f[4 + j];
+            (-9.0 * pair(4) + 128.0 * pair(3) - 1008.0 * pair(2) + 8064.0 * pair(1)
+                - 14350.0 * f[4])
+                / (10080.0 * k * k)
+        };
+        let k = WALK * h;
+        let (one, half) = (at_step(k), at_step(k / 2.0));
+        eprintln!("the walk: the second difference {one:.12e}, at k / 2 {half:.12e}");
+        difference.push(vec![one]);
+    }
+    cases.insert(
+        WALK_KEY.to_owned(),
+        fd::Case {
+            value: vec![total(&at)],
+            difference,
+        },
+    );
     fd::write(TEST, &TAKEN, &cases);
 }
