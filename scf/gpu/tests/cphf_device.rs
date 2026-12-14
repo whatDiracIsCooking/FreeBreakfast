@@ -1044,8 +1044,8 @@ impl Step<Run> for Responder {
         let blocks = (r.products != Products::Fitted).then_some((&oo[..], &vo[..]));
         let passes = manager.passes();
         let heap = ResponseHeap {
-            s_po: &out.s_po,
-            f_po: &out.f_po,
+            s_po: &mut out.s_po,
+            f_po: &mut out.f_po,
             g_po: &mut out.g_po,
             b: &mut out.b,
             u: &mut out.u,

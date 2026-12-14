@@ -31,10 +31,10 @@ use crate::{GPU0, OP_N, OP_T, Product};
 /// frozen-active block, the field's U^F, `Cᵀ μ C` and G(D^F), and the
 /// first-order pair S^x and `F^[x]`, `n_ao²` a coordinate or component.
 pub struct ResponseHeap<'a> {
-    /// S_po.
-    pub s_po: &'a [f64],
-    /// F_po.
-    pub f_po: &'a [f64],
+    /// S_po, filled by [`ResponseTenants::stacks`].
+    pub s_po: &'a mut [f64],
+    /// F_po, filled by [`ResponseTenants::stacks`].
+    pub f_po: &'a mut [f64],
     /// G_po.
     pub g_po: &'a mut [f64],
     /// B.
