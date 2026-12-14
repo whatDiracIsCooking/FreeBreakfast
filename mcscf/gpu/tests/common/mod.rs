@@ -5,8 +5,9 @@
 //! ([`pyscf_rows`]), a CI covector's singlet part ([`singlet`]), a
 //! step's device tables ([`Tables`]), the NEVPT2 Lagrangian's water
 //! point with its H̃ ([`water`]), a carried golden's reference point with
-//! its physical tangents ([`reference_point`]), and one derivative pass over its
-//! state-averaged point ([`pass`]).
+//! its physical tangents ([`reference_point`]), one derivative pass over its
+//! state-averaged point ([`pass`]), and the QD-NEVPT2 couplings' points
+//! ([`qd_point`]).
 
 #![allow(
     dead_code,
@@ -29,6 +30,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 pub mod fd;
 pub mod nevpt2_hessian;
 pub mod pass;
+pub mod qd_point;
 pub mod reference_point;
 pub mod water;
 

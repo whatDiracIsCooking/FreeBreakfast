@@ -46,6 +46,10 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **SC-QD-NEVPT2's second order** ([`qd_hvp`]): the couplings'
+//!   Hessian-vector product, the tangent of the QD reverse pass's bars
+//!   along directions of every pair's inputs, forward over it at fixed
+//!   multipliers, for the QD Hessian.
 //! - **The single-state Hessian's parts** ([`hessian`]): the coordinates,
 //!   Σ ⟨t, product t⟩ with SC's partnered pairs, the rotation cross terms
 //!   and κ_oo rows, and SC's mixing refusal, for the steps to assemble.
@@ -95,6 +99,7 @@ pub mod pc_adjoint;
 pub mod pc_hvp;
 pub mod qd;
 pub mod qd_adjoint;
+pub mod qd_hvp;
 pub mod sc;
 pub mod sc_adjoint;
 pub mod sc_hvp;
