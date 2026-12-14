@@ -46,6 +46,11 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **The parameter response and total tangent** ([`hessian_tangents`]):
+//!   κ_oo by one division a core or virtual pair from the builders'
+//!   tangent of f, under the degenerate-pair rule, and t_x of (h, B, c)
+//!   from the derivative integrals and the CP-CASSCF columns, for the
+//!   Hessian.
 //! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
@@ -67,6 +72,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod hessian_tangents;
 pub mod integrals;
 pub mod intermediates;
 pub mod lagrangian;
