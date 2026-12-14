@@ -569,6 +569,46 @@ falling 20 to 40 times an iteration, the step's Davidson solved to
 `trah`'s tenth of ‖g‖; four cases are more than two macro iterations
 over the C++ tree's, each a follow-up of #3066.
 
+**The step's response** (#3751). Each macro iteration's log line
+`mcscf: macro N  step: …` and `solve::Iteration`'s `response`,
+`step_jk_passes`, `seconds` and `step_seconds` count what a step costs:
+TRAH's micro-iterations and H̃'s columns, the CI response's block solves
+(one a root of weight each time TRAH applies H̃, which on the L-RSB
+is 15 times for its 16 columns), their `pcg` sweeps in all, on average and the most of one, the
+sigma vectors the solves and H′ c took, the step's J/K passes of the
+iteration's, and the seconds (`RelaxedHessian::counts`). On the RTX
+3080, CUDA, the release binary, the card held:
+
+| Case | Macro | Micro a step | Sweeps a solve, mean (most) | Sigmas a step | Step J/K of all | Step s of macro s |
+|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT, to ‖g‖ 1e-7 | 13 | 16 every step | 69 to 79 (83 to 91) | 2123 to 2415 | 61 of 64 | 74 to 83 of 85 to 94 |
+| Water CAS(4,4) SA3 equal, from the SCF, to 1e-8 | 8 | 3 or 4 | 4.3 to 9.8 (11) | 38 to 86 | 8 to 10 of 11 to 13 | 0.02 of 0.03 |
+| Water CAS(4,4) SA3 equal, from the one-root orbitals and a random CI guess, to 1e-8 | 10 | 4 to 6 | 13 to 14 (16) | 145 to 231 | 10 to 14 of 13 to 17 | 0.02 to 0.04 of 0.03 to 0.06 |
+| Water CAS(4,4) SA2 (0.7, 0.3) (`casscf_sa.toml`), to 1e-8 | 12 | 4 to 8 | 5 to 15 (16) | 42 to 226 | 10 to 18 of 13 to 21 | 0.01 to 0.03 of 0.02 to 0.03 |
+
+The L-RSB's CASSCF is 1106 s of a 1110 s run: 13 macro iterations, 12
+steps, each of 16 micro-iterations: the first converged at its sixteenth,
+the other eleven at TRAH's cap with the Davidson's residual 1.1 to 3.9
+times its tolerance, a tenth of ‖g‖. A step's 16 columns take 30 block
+solves of about 77 sweeps, so the response to 1e-8 is about 77 sigmas a
+root a column (the most 91), plus one for H′ c: the suspicion of about
+90 holds at the most and the mean is 15% under it. In one macro
+iteration's scopes at the debug level, the step is 75.9 s of 87.1 s, of
+which the 61 J/K passes' contractions are 19.7 s (16 the products', 45
+H's setup's and diagonal's), so about 56 s, three quarters of the step,
+is the response's 2123 sigmas and their CG, about 26 ms a sigma; the
+CI's three solves are 8.9 s and the integrals 13.5 s. ‖g‖ falls by 2.6 to
+4 a macro iteration from the fourth on, the linear rate of a step capped
+short of the Newton step. None of the water cases reaches the cap or the
+response's sweeps: their CI is 36 determinants. The SA3 from the
+one-root orbitals reached another solution, −75.732653 hartree against
+the SCF start's −75.808070, its roots from the guess's; neither is the
+linear convergence the tests' mixed start shows (`tests/common/water.rs`,
+`SA_CONV_TOL_GRAD`), which no config reaches. Whether a looser inner
+tolerance, an adaptive one or a coupled orbital and CI step buys the
+L-RSB's time back is #3998, measured over several molecules
+before any default moves.
+
 ## Where each piece is built
 
 | Piece | Issue |

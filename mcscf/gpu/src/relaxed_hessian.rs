@@ -347,6 +347,31 @@ impl Response {
     }
 }
 
+/// What a [`RelaxedHessian`]'s products have cost its CI response since
+/// it was built ([`RelaxedHessian::counts`]): the work of the module's
+/// steps 2 and 3, which H's J/K passes are not part of. Each column takes
+/// one product's H′; each root of weight one block solve over the
+/// product's columns, unless every column's right-hand side is already
+/// within its stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResponseCounts {
+    /// The columns of H̃ applied.
+    pub columns: usize,
+    /// The block solves the response took: at most one a root of weight
+    /// a product.
+    pub solves: usize,
+    /// Their sweeps, summed over the solves.
+    pub sweeps: usize,
+    /// The most sweeps of one solve.
+    pub most_sweeps: usize,
+    /// The CI vectors H₀'s sigma was applied to inside the solves: a
+    /// solve's sweeps over the columns still unconverged at each.
+    pub solve_sigmas: usize,
+    /// The CI vectors the H′ sigma was applied to, b = H′ c: a root a
+    /// nonzero column.
+    pub derivative_sigmas: usize,
+}
+
 /// The CI-relaxed Hessian at one point (the module's doc), its product a
 /// [`LinearOperator`] of order [`Pairs::count`]: [`Hessian`]'s, its J/K
 /// passes over every GPU, and the CI's response on gpu0's stream.
@@ -369,6 +394,8 @@ pub struct RelaxedHessian<'a, 't> {
     /// the block solve's room while it solves its columns
     /// (`crate::zvector`, "The block solve"), unbounded otherwise.
     pub(crate) bound: f64,
+    /// What its products have cost the response ([`Self::counts`]).
+    counts: ResponseCounts,
     /// The tenants, borrowed for the point and kept by the caller across
     /// points (a loop's macro iterations): F^I, ppaa and papa on their
     /// host ends, which [`RelaxedHessian::new`] reads them into.
@@ -457,6 +484,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             at: weights,
             tolerance: TOLERANCE,
             bound: f64::INFINITY,
+            counts: ResponseCounts::default(),
             t,
         })
     }
@@ -472,6 +500,14 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     #[must_use]
     pub fn response_tolerance(self, tolerance: f64) -> Self {
         RelaxedHessian { tolerance, ..self }
+    }
+
+    /// What the products of its [`LinearOperator::apply`] have cost the
+    /// CI response since it was built: the coupled product
+    /// ([`Self::apply_coupled`]) solves nothing and is not counted.
+    #[must_use]
+    pub fn counts(&self) -> ResponseCounts {
+        self.counts
     }
 
     /// z_c of column `column` of the last product, x its input: `‖x‖ δ`,
@@ -1032,7 +1068,9 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             *h_io = Some(turn_read!(pending)?);
             self.response
                 .apply(gpu, alpha, beta, layout, &*c, &mut bj, sigma_scratch)?;
+            self.counts.derivative_sigmas += r;
         }
+        self.counts.columns += k;
 
         // Each b's overlaps with the roots and its norm, then b off the
         // roots and that norm: one read.
@@ -1144,6 +1182,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                         li,
                     )?;
                 }
+                let mut solve_sigmas = 0;
                 let mut op = |held: &mut Held<'_>,
                               block: &[usize],
                               input: &Part<'_, f64>,
@@ -1152,6 +1191,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                  -> Status {
                     let gpu = held.gpu(GPU0);
                     let nc = block.len();
+                    solve_sigmas += nc;
                     let (ln, nci) = ((l * nc) as i32, nc as i32);
                     sigma.apply(gpu, alpha, beta, layout, input, output, sigma_scratch)?;
                     gpu.gemm(
@@ -1176,7 +1216,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                         li,
                     )
                 };
-                solver.solve(
+                let (sweeps, _) = solver.solve(
                     held,
                     "the CI-relaxed Hessian's response",
                     (&part(rhs, 0, l * k), &*ones),
@@ -1185,6 +1225,11 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                     &mut residuals[..k],
                     &mut op,
                 )?;
+                let counts = &mut self.counts;
+                counts.solves += 1;
+                counts.sweeps += sweeps;
+                counts.most_sweeps = counts.most_sweeps.max(sweeps);
+                counts.solve_sigmas += solve_sigmas;
             }
             let gpu = held.gpu(GPU0);
             for j in 0..k {
