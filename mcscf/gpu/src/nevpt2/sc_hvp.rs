@@ -371,7 +371,7 @@ pub const POPULATED: f64 = 1e-10;
 
 /// A pair is refused past this weighted defect (`docs/nevpt2_hessian.md`,
 /// "SC").
-const DEFECT: f64 = 1e-6;
+pub(super) const DEFECT: f64 = 1e-6;
 
 /// The whole walk's product with its partners: [`class_energy_hvp`] of
 /// each of the eight classes in [`Class::ALL`]'s order along `direction`,
@@ -520,22 +520,22 @@ pub fn class_energies_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// One finished class's reads along a line: the base point's, each rung's
 /// in [`LINE`]'s order (+ then −), and the step.
-struct Line {
-    base: Report,
-    rungs: Vec<Report>,
-    step: f64,
+pub(super) struct Line {
+    pub(super) base: Report,
+    pub(super) rungs: Vec<Report>,
+    pub(super) step: f64,
 }
 
 impl Line {
     /// Whether perturber `t` is one the energy's guard drops: |N| ≤ 1e-14,
     /// never a one-function class's.
-    fn guarded(&self, t: usize) -> bool {
+    pub(super) fn guarded(&self, t: usize) -> bool {
         self.base.eta.is_none() && self.base.norm[t].abs() <= NUMERICAL_ZERO
     }
 
     /// η at perturber `t` where it is kept: its H / N, or a one-function
     /// class's ⟨X, Y⟩ / S.
-    fn eta(&self, t: usize) -> f64 {
+    pub(super) fn eta(&self, t: usize) -> f64 {
         match self.base.eta {
             Some((xy, s)) => xy / s,
             None => self.base.h[t] / self.base.norm[t],
@@ -543,7 +543,7 @@ impl Line {
     }
 
     /// The second derivatives along the line, (N's, H's), every perturber.
-    fn second(&self) -> (Vec<f64>, Vec<f64>) {
+    pub(super) fn second(&self) -> (Vec<f64>, Vec<f64>) {
         (
             second(&self.base.norm, &self.rungs, |r| &r.norm, self.step),
             second(&self.base.h, &self.rungs, |r| &r.h, self.step),
@@ -577,13 +577,13 @@ fn second(at: &[f64], rungs: &[Report], of: impl Fn(&Report) -> &Vec<f64>, s: f6
 /// One empty perturber's second tables along a pair (u, v): N^ww and H^ww
 /// for w = u, v, and the cross N^uv and H^uv.
 #[derive(Clone, Copy)]
-struct Pair {
-    nuu: f64,
-    huu: f64,
-    nvv: f64,
-    hvv: f64,
-    nuv: f64,
-    huv: f64,
+pub(super) struct Pair {
+    pub(super) nuu: f64,
+    pub(super) huu: f64,
+    pub(super) nvv: f64,
+    pub(super) hvv: f64,
+    pub(super) nuv: f64,
+    pub(super) huv: f64,
 }
 
 impl Pair {
@@ -591,7 +591,7 @@ impl Pair {
     /// c = N^uv / √(N^uu N^vv), κ = H^uv / √(N^uu N^vv), η_w = H^ww / N^ww
     /// and η their mean: zero exactly when H is proportional to N on the
     /// pair, and the same under a rescaling of either direction.
-    fn defect(&self, delta: f64) -> f64 {
+    pub(super) fn defect(&self, delta: f64) -> f64 {
         let root = (self.nuu * self.nvv).sqrt();
         let (eta_u, eta_v) = (self.huu / self.nuu, self.hvv / self.nvv);
         let eta = 0.5 * (eta_u + eta_v);
@@ -610,7 +610,7 @@ fn largest_norm(lines: &[(Class, Line)]) -> f64 {
 
 /// A direction's population scale ([`EmptyReport::scale`]) over `lines`
 /// at the step `s`, its second tables of N `n`.
-fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>], s: f64) -> f64 {
+pub(super) fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>], s: f64) -> f64 {
     n.iter()
         .flatten()
         .fold(largest_norm(lines) / (64.0 * s * s), |m, x| m.max(x.abs()))
@@ -691,92 +691,29 @@ fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
         return Ok(report);
     }
 
-    // Each partner: its second tables and (u + v)'s, by zero-multiplier
-    // passes; N^uv = (N^(u+v)(u+v) − N^uu − N^vv) / 2, H^uv likewise.
+    // Each partner's score on the perturbers both populate; the mean η
+    // over u and every partner that populates it.
     let mut refused = Vec::new();
     for (j, &v) in partners.iter().enumerate() {
-        let s_v = {
-            let (_, mut work) = split_at_mut(scratch, 0);
-            line_step(gpu, point, v, false, host, &mut work)?
+        let Some(scores) = partner_scores(
+            gpu,
+            counts,
+            point,
+            (direction, v),
+            batch,
+            (lines, &n_u, &h_u, report.scale),
+            bars,
+            (&mut *lambda, frozen),
+            host,
+            scratch,
+        )?
+        else {
+            continue;
         };
-        let Some(s_v) = s_v else { continue };
-        let s_uv = s_u.min(s_v) / 2.0;
-        let mut n_v = Vec::with_capacity(lines.len());
-        let mut h_v = Vec::with_capacity(lines.len());
-        let mut n_x = Vec::with_capacity(lines.len());
-        let mut h_x = Vec::with_capacity(lines.len());
-        for (class, l) in lines {
-            for (along, s, n, h) in [
-                (&[(v, 1.0)][..], s_v, &mut n_v, &mut h_v),
-                (&[(direction, 1.0), (v, 1.0)][..], s_uv, &mut n_x, &mut h_x),
-            ] {
-                let rungs = rungs(
-                    gpu,
-                    *class,
-                    counts,
-                    point,
-                    along,
-                    (batch, s),
-                    None,
-                    bars,
-                    (&mut *lambda, frozen),
-                    host,
-                    scratch,
-                )?;
-                let line = Line {
-                    base: Report {
-                        norm: l.base.norm.clone(),
-                        h: l.base.h.clone(),
-                        delta: l.base.delta.clone(),
-                        eta: l.base.eta,
-                    },
-                    rungs,
-                    step: s,
-                };
-                let (nn, hh) = line.second();
-                n.push(nn);
-                h.push(hh);
-            }
-        }
-        let scale_v = population_scale(lines, &n_v, s_v);
-        let pair = |k: usize, t: usize| Pair {
-            nuu: n_u[k][t],
-            huu: h_u[k][t],
-            nvv: n_v[k][t],
-            hvv: h_v[k][t],
-            nuv: 0.5 * (n_x[k][t] - n_u[k][t] - n_v[k][t]),
-            huv: 0.5 * (h_x[k][t] - h_u[k][t] - h_v[k][t]),
-        };
-        let both = |k: usize, t: usize| {
-            populated(k, t, &n_u, report.scale) && populated(k, t, &n_v, scale_v)
-        };
-        // S: the largest share √|N^uu N^vv| / |Δ + η| over every finished
-        // perturber, η its own, or an empty one's mean.
-        let mut share_scale = 0.0_f64;
-        for (k, (_, l)) in lines.iter().enumerate() {
-            for t in 0..l.base.norm.len() {
-                let p = pair(k, t);
-                let eta = if !l.guarded(t) {
-                    l.eta(t)
-                } else if both(k, t) {
-                    0.5 * (p.huu / p.nuu + p.hvv / p.nvv)
-                } else {
-                    continue;
-                };
-                share_scale =
-                    share_scale.max((p.nuu * p.nvv).abs().sqrt() / (l.base.delta[t] + eta).abs());
-            }
-        }
-        for (k, ((class, l), eta)) in lines.iter().zip(&mut eta).enumerate() {
-            for (t, e) in eta.iter_mut().enumerate() {
-                if !both(k, t) {
-                    continue;
-                }
-                let p = pair(k, t);
-                let delta = l.base.delta[t];
-                let mean = 0.5 * (p.huu / p.nuu + p.hvv / p.nvv);
-                let rho = p.defect(delta);
-                let weighted = rho * (p.nuu * p.nvv).sqrt() / (delta + mean).abs() / share_scale;
+        for (((class, _), eta), scores) in lines.iter().zip(&mut eta).zip(&scores) {
+            for (t, (e, score)) in eta.iter_mut().zip(scores).enumerate() {
+                let Some(score) = score else { continue };
+                let (rho, weighted) = (score.rho, score.weighted);
                 report.defects[j] = report.defects[j].max(weighted);
                 if weighted > DEFECT {
                     refused.push(format!(
@@ -784,7 +721,7 @@ fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
                          {weighted:.3e}"
                     ));
                 }
-                *e = (e.0 + p.hvv / p.nvv, e.1 + 1.0);
+                *e = (e.0 + score.eta_v, e.1 + 1.0);
             }
         }
     }
@@ -833,6 +770,163 @@ fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
         }
     }
     Ok(report)
+}
+
+/// One partner's score on an empty perturber the direction and it both
+/// populate (the module's "Empty perturbers", Partners).
+#[derive(Clone, Copy)]
+pub(super) struct Score {
+    /// ρ_τ at unit populations.
+    pub(super) rho: f64,
+    /// ρ_τ weighted by the perturber's share of the pair's Hessian over S.
+    pub(super) weighted: f64,
+    /// The pair's mean η, ½ (η_u + η_v).
+    pub(super) eta: f64,
+    /// The partner's own η_v = H^vv / N^vv.
+    pub(super) eta_v: f64,
+}
+
+/// Partner `v`'s score against `direction` over the finished classes'
+/// `lines` at `point` (the module's "Empty perturbers", Partners): its
+/// second tables and (u + v)'s, by six zero-multiplier passes of each class
+/// along each, and per class and perturber its [`Score`] where both
+/// populate it, `None` elsewhere; `None` for a partner that does not move
+/// the walk's inputs. `n_u` and `h_u` are the direction's second tables and
+/// `scale` its population scale.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk's point, the pair and the direction's tables, and the reverse's"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the tables and the scores, a double a perturber, as the reverse's own finish"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the direction's tables and its population scale, as the walk reads them"
+)]
+#[track_caller]
+pub(super) fn partner_scores<
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    (direction, v): (
+        (&MoBlocks<D>, &EnergyInputs<'_>),
+        (&MoBlocks<D>, &EnergyInputs<'_>),
+    ),
+    batch: Batch,
+    (lines, n_u, h_u, scale): (&[(Class, Line)], &[Vec<f64>], &[Vec<f64>], f64),
+    bars: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Option<Vec<Vec<Option<Score>>>>> {
+    let Some(s_u) = lines.first().map(|(_, l)| l.step) else {
+        return Ok(None);
+    };
+    let populated = |k: usize, t: usize, n: &[Vec<f64>], scale: f64| {
+        lines[k].1.guarded(t) && n[k][t] > POPULATED * scale
+    };
+    // Its second tables and (u + v)'s, by zero-multiplier passes; N^uv =
+    // (N^(u+v)(u+v) − N^uu − N^vv) / 2, H^uv likewise.
+    let s_v = {
+        let (_, mut work) = split_at_mut(scratch, 0);
+        line_step(gpu, point, v, false, host, &mut work)?
+    };
+    let Some(s_v) = s_v else { return Ok(None) };
+    let s_uv = s_u.min(s_v) / 2.0;
+    let mut n_v = Vec::with_capacity(lines.len());
+    let mut h_v = Vec::with_capacity(lines.len());
+    let mut n_x = Vec::with_capacity(lines.len());
+    let mut h_x = Vec::with_capacity(lines.len());
+    for (class, l) in lines {
+        for (along, s, n, h) in [
+            (&[(v, 1.0)][..], s_v, &mut n_v, &mut h_v),
+            (&[(direction, 1.0), (v, 1.0)][..], s_uv, &mut n_x, &mut h_x),
+        ] {
+            let rungs = rungs(
+                gpu,
+                *class,
+                counts,
+                point,
+                along,
+                (batch, s),
+                None,
+                bars,
+                (&mut *lambda, frozen),
+                host,
+                scratch,
+            )?;
+            let line = Line {
+                base: Report {
+                    norm: l.base.norm.clone(),
+                    h: l.base.h.clone(),
+                    delta: l.base.delta.clone(),
+                    eta: l.base.eta,
+                },
+                rungs,
+                step: s,
+            };
+            let (nn, hh) = line.second();
+            n.push(nn);
+            h.push(hh);
+        }
+    }
+    let scale_v = population_scale(lines, &n_v, s_v);
+    let pair = |k: usize, t: usize| Pair {
+        nuu: n_u[k][t],
+        huu: h_u[k][t],
+        nvv: n_v[k][t],
+        hvv: h_v[k][t],
+        nuv: 0.5 * (n_x[k][t] - n_u[k][t] - n_v[k][t]),
+        huv: 0.5 * (h_x[k][t] - h_u[k][t] - h_v[k][t]),
+    };
+    let both = |k: usize, t: usize| populated(k, t, n_u, scale) && populated(k, t, &n_v, scale_v);
+    // S: the largest share √|N^uu N^vv| / |Δ + η| over every finished
+    // perturber, η its own, or an empty one's mean.
+    let mut share_scale = 0.0_f64;
+    for (k, (_, l)) in lines.iter().enumerate() {
+        for t in 0..l.base.norm.len() {
+            let p = pair(k, t);
+            let eta = if !l.guarded(t) {
+                l.eta(t)
+            } else if both(k, t) {
+                0.5 * (p.huu / p.nuu + p.hvv / p.nvv)
+            } else {
+                continue;
+            };
+            share_scale =
+                share_scale.max((p.nuu * p.nvv).abs().sqrt() / (l.base.delta[t] + eta).abs());
+        }
+    }
+    let scores = lines
+        .iter()
+        .enumerate()
+        .map(|(k, (_, l))| {
+            (0..l.base.norm.len())
+                .map(|t| {
+                    if !both(k, t) {
+                        return None;
+                    }
+                    let p = pair(k, t);
+                    let delta = l.base.delta[t];
+                    let mean = 0.5 * (p.huu / p.nuu + p.hvv / p.nvv);
+                    let rho = p.defect(delta);
+                    Some(Score {
+                        rho,
+                        weighted: rho * (p.nuu * p.nvv).sqrt() / (delta + mean).abs() / share_scale,
+                        eta: mean,
+                        eta_v: p.hvv / p.nvv,
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    Ok(Some(scores))
 }
 
 /// The six shifted passes of `class`'s reverse at fixed multipliers along

@@ -32,11 +32,12 @@
 //! - **At one root and W = 1** the call is `class_energies_hvp`: on each of
 //!   `h6_631g_sa2`'s roots alone, every bar within 1e-10 of the largest of
 //!   `class_energies_hvp`'s, and the energies within 1e-12.
-//! - **The partnered entry point with no partner** is the call: with no
-//!   empty perturber, `sc_effective_hamiltonian_hvp_partnered` gives
-//!   `sc_effective_hamiltonian_hvp`'s elements and bars to the last bit and
-//!   an empty report a direction; a partner is refused `Unsupported`
-//!   naming #4062, and a partner count other than none or one a direction
+//! - **The partnered entry point** is the call: with no empty perturber,
+//!   `sc_effective_hamiltonian_hvp_partnered` with no partner and with
+//!   `TAKEN`'s second direction as the partner gives
+//!   `sc_effective_hamiltonian_hvp`'s elements and bars to the last bit,
+//!   and a report a direction whose defects are empty, or zero with the
+//!   partner; a partner count other than none or one a direction is
 //!   `InvalidConfig`.
 
 #![allow(
@@ -556,42 +557,19 @@ fn at_one_root_and_unit_weight_it_is_class_energies_hvp() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_partnered_call_with_no_partner_is_the_call_and_a_partner_is_refused() {
+fn with_no_empty_tuple_the_partnered_call_is_the_call() {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let (c, at) = load(CASE);
     let dirs = [direction(TAKEN.directions[0], &at)];
+    let partner = [direction(TAKEN.directions[1], &at)];
     let [(_, w), _] = weights(at.n);
     let (want, wanted, _) = product(&budget, &gpu, &c, (&at, &w), &dirs, Call::Qd).unwrap();
-    let (got, bars, reports) =
-        product(&budget, &gpu, &c, (&at, &w), &dirs, Call::Partnered(&[])).unwrap();
     let bits = |b: &Bars| -> Vec<u64> { all(b).map(f64::to_bits).collect() };
-    assert!(
-        bits(&bars[0]) == bits(&wanted[0]),
-        "the partnered call moved the bars"
-    );
-    for (k, (x, y)) in got.iter().zip(&want).enumerate() {
-        assert_eq!(
-            x.total.to_bits(),
-            y.total.to_bits(),
-            "element {k}: {} against {}",
-            x.total,
-            y.total
-        );
-    }
-    assert_eq!(
-        reports,
-        [QdEmptyReport {
-            kets: vec![EmptyReport::default(); at.n],
-            ..QdEmptyReport::default()
-        }],
-        "nothing is empty"
-    );
-
-    let refused = |partners: &[Point]| {
-        product(
+    for (name, partners, slots) in [("no partner", &[][..], 0), ("a partner", &partner[..], 1)] {
+        let (got, bars, reports) = product(
             &budget,
             &gpu,
             &c,
@@ -599,14 +577,48 @@ fn the_partnered_call_with_no_partner_is_the_call_and_a_partner_is_refused() {
             &dirs,
             Call::Partnered(partners),
         )
-        .err()
-        .expect("a partner is refused")
-    };
-    let e = refused(&dirs);
-    eprintln!("one partner: {e}");
-    assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
-    assert!(e.to_string().contains("#4062"), "{e}");
-    let e = refused(&[dirs[0].clone(), dirs[0].clone()]);
+        .unwrap();
+        eprintln!("{name}: {reports:?}");
+        assert!(
+            bits(&bars[0]) == bits(&wanted[0]),
+            "{name}: the partnered call moved the bars"
+        );
+        for (k, (x, y)) in got.iter().zip(&want).enumerate() {
+            assert_eq!(
+                x.total.to_bits(),
+                y.total.to_bits(),
+                "{name}: element {k}: {} against {}",
+                x.total,
+                y.total
+            );
+        }
+        assert_eq!(
+            reports,
+            [QdEmptyReport {
+                kets: vec![
+                    EmptyReport {
+                        defects: vec![0.0; slots],
+                        ..EmptyReport::default()
+                    };
+                    at.n
+                ],
+                coupling_defects: vec![0.0; slots],
+                ..QdEmptyReport::default()
+            }],
+            "{name}: nothing is empty"
+        );
+    }
+
+    let e = product(
+        &budget,
+        &gpu,
+        &c,
+        (&at, &w),
+        &dirs,
+        Call::Partnered(&[partner[0].clone(), partner[0].clone()]),
+    )
+    .err()
+    .expect("two partners for one direction are refused");
     eprintln!("two partners for one direction: {e}");
     assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
 }
