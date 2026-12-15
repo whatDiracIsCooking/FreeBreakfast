@@ -17,6 +17,13 @@
 //!   rows (B symmetric) and B_cc's diagonal's added on the host.
 //! - All electron and with the lowest core orbital frozen, SC's eight
 //!   classes at one root.
+//! - **QD's** (`fb_mcscf::nevpt2::qd_adjoint::builders_streamed` and
+//!   `qd_adjoint_streamed` against `builders` and `qd_adjoint_rows`): two
+//!   roots at weights 0.6 and 0.4, so γ_SA's rebuild of g and ε (ε's terms
+//!   over B_cc and B_cv by the core's runs again) is not root 0's, h1e,
+//!   every `h1e_v_*` and ε_SA forward; Λ, h̄, every root's ȳ, γ̄_SA and
+//!   ∂E/∂w_r backwards, at a state's W and at a coupling's (trace 0), SC's
+//!   walk; each within the same bar.
 //!
 //! The inputs are random, as `nevpt2_lambda_host_device.rs`'s: h symmetric
 //! with its diagonal spread over the core, active and virtual orbitals,
@@ -40,8 +47,12 @@ use fb_mcscf::nevpt2::adjoint::{
     Functional, builders, builders_streamed, sc_adjoint_rows, sc_adjoint_streamed, with_tile_cap,
 };
 use fb_mcscf::nevpt2::integrals::{Counts, streamed_scratch};
+use fb_mcscf::nevpt2::qd_adjoint::{self, QdBuilt, qd_adjoint_rows, qd_adjoint_streamed};
 use fb_mcscf::nevpt2::sc::Batch;
-use fb_mcscf::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
+use fb_mcscf::nevpt2::sc_adjoint::{
+    class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
+    sc_effective_hamiltonian_adjoint_scratch,
+};
 
 use crate::common::fd;
 use crate::common::qd_point::{download, ledger, upload};
@@ -131,16 +142,26 @@ fn builders_by_core_rows_are_the_resident_builders() {
         h[p * m + p] += level;
     }
     let b = symmetric(40_721, m, AUX, 0.2);
-    let root = {
-        let v = fd::direction(40_722, dim);
+    let unit = |seed: u64| {
+        let v = fd::direction(seed, dim);
         let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
         v.iter().map(|x| x / norm).collect::<Vec<_>>()
     };
-    let (h_dev, b_dev, root_dev) = (
+    let root = unit(40_722);
+    // QD's two roots side by side, root 0 the SC case's.
+    let roots: Vec<f64> = root.iter().copied().chain(unit(40_723)).collect();
+    let (h_dev, b_dev, root_dev, roots_dev) = (
         upload(&budget, stream, &h),
         upload(&budget, stream, &b),
         upload(&budget, stream, &root),
+        upload(&budget, stream, &roots),
     );
+    // A state's W, u uᵀ, and a coupling's, ½ (u vᵀ + v uᵀ), u ⊥ v.
+    let (u, v) = ([0.8, 0.6], [-0.6, 0.8]);
+    let state: Vec<f64> = (0..4).map(|k| u[k / 2] * u[k % 2]).collect();
+    let pair: Vec<f64> = (0..4)
+        .map(|k| 0.5 * (u[k / 2] * v[k % 2] + v[k / 2] * u[k % 2]))
+        .collect();
     let whole = AUX * m * m;
     let gpu = &*gpu;
 
@@ -315,5 +336,176 @@ fn builders_by_core_rows_are_the_resident_builders() {
             &want.1,
             &download(&budget, stream, &part(&y, 0, dim)),
         );
+
+        // QD's two roots, forward and backwards at a state's W and a
+        // coupling's.
+        let (n, weights) = (2, [0.6, 0.4]);
+        let walk = sc_effective_hamiltonian_adjoint_scratch(&counts, WIDTH).unwrap();
+        let (qd_d, qd_p) =
+            with_tile_cap(cap, || qd_adjoint::adjoint_scratch(&f, dim, walk)).unwrap();
+        let (qs_d, qs_p) =
+            with_tile_cap(cap, || qd_adjoint::streamed_scratch(&f, dim, walk)).unwrap();
+        let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));
+        let mut host = Some(budget.pinned::<f64>(0, qd_p.max(qs_p).max(whole)));
+        let ((len, bars_len), (slen, sbars)) = (
+            qd_adjoint::arrays_len(&f, n),
+            qd_adjoint::streamed_lens(&f, n),
+        );
+        let (mut arrays, mut bars) = (
+            budget.device::<f64>(0, len.max(slen)),
+            budget.device::<f64>(0, bars_len.max(sbars)),
+        );
+        let vectors = part(&roots_dev, 0, n * dim);
+        let qd_outputs = |qd: &QdBuilt<'_>| {
+            let inputs = qd.pairs()[0];
+            let get = |p: fb_core_gpu::device::Part<'_, f64>| download(&budget, stream, &p);
+            (
+                [
+                    get(inputs.h1e),
+                    get(inputs.h1e_v_sr),
+                    get(inputs.h1e_v_si),
+                    get(inputs.h1e_v_sir),
+                ],
+                qd.epsilon().to_vec(),
+            )
+        };
+        let want = with_tile_cap(cap, || {
+            let qd = qd_adjoint::builders(
+                gpu,
+                &f,
+                &weights,
+                (h_mo, part(&b_dev, 0, whole)),
+                sets,
+                &vectors,
+                &mut arrays,
+                &mut host,
+                &mut scratch,
+            )
+            .unwrap();
+            qd_outputs(&qd)
+        });
+        let got = with_tile_cap(cap, || {
+            let qd = qd_adjoint::builders_streamed(
+                gpu,
+                &f,
+                &weights,
+                (h_mo, &b[..]),
+                sets,
+                &vectors,
+                &mut arrays,
+                &mut host,
+                &mut scratch,
+            )
+            .unwrap();
+            qd_outputs(&qd)
+        });
+        let case = format!("two roots, {frozen} frozen");
+        for (k, name) in ["h1e", "h1e_v_sr", "h1e_v_si", "h1e_v_sir"]
+            .iter()
+            .enumerate()
+        {
+            same(&case, name, &want.0[k], &got.0[k]);
+        }
+        same(&case, "ε_SA", &want.1, &got.1);
+
+        for (name, w) in [("a state's W", &state), ("a coupling's W", &pair)] {
+            let case = format!("two roots at {name}, {frozen} frozen");
+            let (mut h_bar, mut y) = (
+                budget.device::<f64>(0, m * m),
+                budget.device::<f64>(0, n * dim),
+            );
+            let mut resident = vec![f64::NAN; whole];
+            let want_qd = with_tile_cap(cap, || {
+                qd_adjoint_rows(
+                    gpu,
+                    &f,
+                    &weights,
+                    (h_mo, part(&b_dev, 0, whole)),
+                    sets,
+                    &vectors,
+                    |qd, energy_bars, blocks, transition, host, scratch| {
+                        sc_effective_hamiltonian_adjoint(
+                            gpu,
+                            &counts,
+                            &qd.blocks(),
+                            &qd.pairs(),
+                            w,
+                            WIDTH,
+                            energy_bars,
+                            blocks,
+                            transition,
+                            host,
+                            scratch,
+                        )
+                    },
+                    (&mut arrays, &mut bars),
+                    (&mut h_bar, &mut resident[..], &mut y),
+                    &mut host,
+                    &mut scratch,
+                )
+            })
+            .unwrap();
+            let want = (
+                download(&budget, stream, &part(&h_bar, 0, m * m)),
+                download(&budget, stream, &part(&y, 0, n * dim)),
+            );
+            let mut streamed = vec![f64::NAN; whole];
+            let got_qd = with_tile_cap(cap, || {
+                qd_adjoint_streamed(
+                    gpu,
+                    &f,
+                    &weights,
+                    (h_mo, &b[..]),
+                    sets,
+                    &vectors,
+                    |qd, source, energy_bars, blocks, transition, host, scratch| {
+                        sc_effective_hamiltonian_adjoint(
+                            gpu,
+                            &counts,
+                            source,
+                            &qd.pairs(),
+                            w,
+                            WIDTH,
+                            energy_bars,
+                            blocks,
+                            transition,
+                            host,
+                            scratch,
+                        )
+                    },
+                    (&mut arrays, &mut bars),
+                    (&mut h_bar, &mut streamed[..], &mut y),
+                    &mut host,
+                    (&mut part_mut(&mut stage, 0, 2 * slot), &mut stage_host),
+                    &mut scratch,
+                )
+            })
+            .unwrap();
+            let totals = |e: &[fb_mcscf::nevpt2::sc::ClassEnergies]| -> Vec<f64> {
+                e.iter().map(|c| c.total).collect()
+            };
+            same(
+                &case,
+                "H_MN",
+                &totals(&want_qd.walked),
+                &totals(&got_qd.walked),
+            );
+            same(&case, "ε_SA", &want_qd.epsilon, &got_qd.epsilon);
+            same(&case, "Λ", &resident, &streamed);
+            same(
+                &case,
+                "h̄",
+                &want.0,
+                &download(&budget, stream, &part(&h_bar, 0, m * m)),
+            );
+            same(
+                &case,
+                "ȳ",
+                &want.1,
+                &download(&budget, stream, &part(&y, 0, n * dim)),
+            );
+            same(&case, "γ̄_SA", &want_qd.gamma_bar, &got_qd.gamma_bar);
+            same(&case, "∂E/∂w", &want_qd.weight_bars, &got_qd.weight_bars);
+        }
     }
 }
