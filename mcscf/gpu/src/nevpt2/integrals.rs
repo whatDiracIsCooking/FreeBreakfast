@@ -128,7 +128,11 @@
 //! it once and walks the slabs one at a time, a slab's bar consumed by its
 //! call. [`h2e_adjoint`] and [`slab_adjoint`] add onto a [`LambdaTarget`]:
 //! the whole Λ, or the five block bars, which [`mo_blocks_adjoint_rows`]
-//! then adds onto Λ a run of its rows at a time. Each is the adjoint of
+//! then adds onto Λ a run of its rows at a time, or the streamed bars
+//! ([`StreamedBars`]): B_aa's, B_ca's and B_va's whole, and B_cv's and
+//! B_vc's each in a slot over a run of the block's rows, flushed onto Λ's
+//! host rows when a run leaves them ([`LambdaTarget::open`], which every
+//! adjoint calls before it seats a run). Each is the adjoint of
 //! the map **as written**: B_vc is read from Λ's (core, virtual) corner,
 //! B_cv's, never its (virtual, core) one; for
 //! a symmetric B the symmetric adjoint, `(Λ_Q + Λ_Qᵀ) / 2`, is the
@@ -362,7 +366,7 @@ struct Stage<'a, H> {
 }
 
 /// The doubles of each of a [`Streamed`]'s two device slots and of its
-/// pinned host end: B_cv whole where its bytes are under half the tile's
+/// pinned host end, and of a [`StreamedBars`]' the same: B_cv whole where its bytes are under half the tile's
 /// cap (`TILE_BYTES`, 512 MiB, unless `with_tile_cap` sets it), so the two
 /// slots are one tile's, else the most aux rows under that half, never
 /// under one row of B_cv's or B_vc's.
@@ -579,10 +583,13 @@ use seat::Mo;
 /// at its block's corner; or **the block bars**, a [`MoBlocks`] of device
 /// bars each its block's `[x][y][Q]` layout over the frame and
 /// [`Counts::lens`]' length, B_vc's its own, which [`mo_blocks_adjoint`]
-/// or [`mo_blocks_adjoint_rows`] then adds onto Λ. A `&mut` of either is
-/// one too, so a walk lends its target on. Each element gets the same
-/// products in the same order either way, but for B_vc's as X, which
-/// the whole Λ adds at B_cv's corner in turn with B_cv's.
+/// or [`mo_blocks_adjoint_rows`] then adds onto Λ; or **the streamed
+/// bars**, a [`StreamedBars`], B_cv's and B_vc's a run of rows at a time
+/// flushed onto Λ's host rows. A `&mut` of any is one too, so a walk lends
+/// its target on. Each element gets the same products in the same order
+/// every way, but for B_vc's as X, which the whole Λ adds at B_cv's corner
+/// in turn with B_cv's, and for a streamed slot that moves, whose flushes
+/// regroup the adds a walk makes onto an element.
 ///
 /// ```
 /// use fb_core_gpu::budget::DeviceBuf;
@@ -604,6 +611,20 @@ pub trait LambdaTarget {
     /// the pair lies swapped, B_vc's at B_cv's corner of the whole Λ, its
     /// rows of `x` then `n_aux` apart and its rows of `y` the stride.
     fn seat(&mut self, counts: &Counts, m: Mo, at: [usize; 2]) -> (PartMut<'_, f64>, usize, bool);
+
+    /// Ready block `m`'s bar for adds onto its rows `rows` of its first
+    /// orbital, before [`Self::seat`] seats them, on `gpu`'s stream: a
+    /// target that holds a bar a run of its rows at a time
+    /// ([`StreamedBars`]) moves its slot onto them. The whole Λ and the
+    /// block bars hold every row, so they do nothing.
+    ///
+    /// # Errors
+    /// A target's refusal of a run its slot does not hold, and its
+    /// flush's failure.
+    fn open(&mut self, gpu: &GpuResources, counts: &Counts, m: Mo, rows: Range<usize>) -> Status {
+        let _ = (gpu, counts, m, rows);
+        Ok(())
+    }
 }
 
 impl<D: DeviceSliceMut<f64>> LambdaTarget for (&mut D, usize) {
@@ -664,6 +685,194 @@ impl<T: LambdaTarget> LambdaTarget for &mut T {
 
     fn seat(&mut self, counts: &Counts, m: Mo, at: [usize; 2]) -> (PartMut<'_, f64>, usize, bool) {
         (**self).seat(counts, m, at)
+    }
+
+    fn open(&mut self, gpu: &GpuResources, counts: &Counts, m: Mo, rows: Range<usize>) -> Status {
+        (**self).open(gpu, counts, m, rows)
+    }
+}
+
+/// The walk's bars with B_cv's and B_vc's a run of their rows at a time
+/// (the module's "The adjoints"), a [`LambdaTarget`]: B_aa's, B_ca's and
+/// B_va's bars whole on gpu0, as a [`MoBlocks`] target holds them, and
+/// B_cv's and B_vc's each in a device slot over a run of the block's own
+/// first-orbital rows: every row where the slot holds the block, else as
+/// many as it holds from the first row a run opens. A run outside the
+/// slot's rows flushes the slot onto Λ's host rows, B_vc's onto B_cv's
+/// corner with its pair swapped back, and moves it there, zeroed; a run
+/// wider than the slot is refused. The flush adds, so a run returning to
+/// rows already flushed adds onto them again. [`Self::flush`] drains both
+/// slots, the owner's call after the walk; the resident bars stay the
+/// owner's to add onto Λ ([`mo_blocks_adjoint_rows`]).
+///
+/// Each slot is [`streamed_scratch`]'s doubles and the pinned host end
+/// one's, so the rows a [`Streamed`] source of the same slots hands a
+/// gemm, a run of X's or a tile of Y's, are rows a slot holds.
+///
+/// ```
+/// use fb_core_gpu::budget::PinnedBuf;
+/// use fb_mcscf::nevpt2::integrals::{LambdaTarget, StreamedBars};
+///
+/// fn onto(_: impl LambdaTarget) {}
+/// fn walk(bars: &mut StreamedBars<'_, PinnedBuf<f64>>) {
+///     onto(&mut *bars);
+/// }
+/// ```
+pub struct StreamedBars<'a, H> {
+    counts: Counts,
+    resident: [PartMut<'a, f64>; 3],
+    slots: [PartMut<'a, f64>; 2],
+    held: [Option<Range<usize>>; 2],
+    lambda: &'a mut [f64],
+    frozen: usize,
+    host: &'a mut Option<H>,
+}
+
+impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
+    /// The bars over the frame `counts` counts: B_aa's, B_ca's and B_va's
+    /// whole on gpu0, each its block's layout and [`Counts::lens`]'
+    /// length, which the walk adds onto; B_cv's and B_vc's through the two
+    /// `slots` and the host end `host`, each [`streamed_scratch`]'s
+    /// doubles, onto `lambda`, Λ on the host over every orbital, `frozen`
+    /// of them before the frame.
+    #[debug_requires(
+        slots.iter().all(|s| s.len() == slots[0].len())
+            && host.as_ref().is_none_or(|h| slots[0].len() <= h.len()),
+        "the slots are one length and the host end holds one"
+    )]
+    #[must_use]
+    pub fn new(
+        counts: Counts,
+        [aa, ca, va]: [PartMut<'a, f64>; 3],
+        slots: [PartMut<'a, f64>; 2],
+        (lambda, frozen): (&'a mut [f64], usize),
+        host: &'a mut Option<H>,
+    ) -> StreamedBars<'a, H> {
+        StreamedBars {
+            counts,
+            resident: [aa, ca, va],
+            slots,
+            held: [None, None],
+            lambda,
+            frozen,
+            host,
+        }
+    }
+
+    /// Both slots onto Λ's host rows, on `gpu`'s stream, then empty: what
+    /// the walk added onto B_cv's and B_vc's bars since their last flush.
+    /// Waits for the stream.
+    ///
+    /// # Errors
+    /// A read's failure.
+    pub fn flush(&mut self, gpu: &GpuResources) -> Status {
+        self.drain(gpu, 0)?;
+        self.drain(gpu, 1)
+    }
+
+    /// Slot `k`, B_cv's or B_vc's, down through the host end and added
+    /// onto Λ's rows, then empty.
+    fn drain(&mut self, gpu: &GpuResources, k: usize) -> Status {
+        let Some(rows) = self.held[k].take() else {
+            return Ok(());
+        };
+        let c = self.counts;
+        let m = [Mo::Cv, Mo::Vc][k];
+        let q = c.aux;
+        let [_, ny] = m.extents(&c);
+        let len = rows.len() * ny * q;
+        if len == 0 {
+            return Ok(());
+        }
+        let end = crate::home(self.host, "nevpt2 streamed bars'");
+        let end = turn_read!(gpu.stream().download(end, &part(&self.slots[k], 0, len))?)?;
+        let n_mo = self.frozen + c.core + c.act + c.virt;
+        let ([x0, y0], swapped) = m.corner(&c, self.frozen);
+        for (i, x) in rows.enumerate() {
+            for y in 0..ny {
+                let [p, r] = if swapped {
+                    [x0 + y, y0 + x]
+                } else {
+                    [x0 + x, y0 + y]
+                };
+                let (to, from) = ((p * n_mo + r) * q, (i * ny + y) * q);
+                for (l, b) in self.lambda[to..to + q].iter_mut().zip(&end[from..from + q]) {
+                    *l += b;
+                }
+            }
+        }
+        *self.host = Some(end);
+        Ok(())
+    }
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedBars<'_, H> {
+    fn fits(&self, counts: &Counts) -> bool {
+        let lens = counts.lens();
+        *counts == self.counts
+            && [lens.aa, lens.ca, lens.va]
+                .iter()
+                .zip(&self.resident)
+                .all(|(&len, bar)| bar.len() == len)
+            && self.lambda.len() == lambda_len(counts, self.frozen)
+    }
+
+    fn seat(
+        &mut self,
+        counts: &Counts,
+        m: Mo,
+        [x, y]: [usize; 2],
+    ) -> (PartMut<'_, f64>, usize, bool) {
+        let [_, ny] = m.extents(counts);
+        let line = ny * counts.aux;
+        let (bar, x) = match m {
+            Mo::Aa => (&mut self.resident[0], x),
+            Mo::Ca => (&mut self.resident[1], x),
+            Mo::Va => (&mut self.resident[2], x),
+            Mo::Cv | Mo::Vc => {
+                let k = usize::from(m == Mo::Vc);
+                let first = self.held[k].as_ref().map_or(0, |r| r.start);
+                (&mut self.slots[k], x - first)
+            }
+        };
+        (from(bar, x * line + y * counts.aux), line, false)
+    }
+
+    fn open(&mut self, gpu: &GpuResources, counts: &Counts, m: Mo, rows: Range<usize>) -> Status {
+        let k = match m {
+            Mo::Cv => 0,
+            Mo::Vc => 1,
+            _ => return Ok(()),
+        };
+        if rows.is_empty()
+            || self.held[k]
+                .as_ref()
+                .is_some_and(|h| h.start <= rows.start && rows.end <= h.end)
+        {
+            return Ok(());
+        }
+        let [nx, ny] = m.extents(counts);
+        let line = ny * counts.aux;
+        let room = self.slots[k].len() / line.max(1);
+        if rows.len() > room {
+            return Err(Error::config(format!(
+                "nevpt2 streamed bars: a run of {} rows of {}'s bar is past its slot of {room} \
+                 rows, streamed_scratch's under the tile cap (TILE_BYTES, 512 MiB, unless \
+                 with_tile_cap narrows it)",
+                rows.len(),
+                ["B_cv", "B_vc"][k],
+            )));
+        }
+        self.drain(gpu, k)?;
+        let held = if nx <= room {
+            0..nx
+        } else {
+            rows.start..(rows.start + room).min(nx)
+        };
+        gpu.stream()
+            .zero(&mut part_mut(&mut self.slots[k], 0, held.len() * line))?;
+        self.held[k] = Some(held);
+        Ok(())
     }
 }
 
@@ -1353,6 +1562,7 @@ fn reverse(
             // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
             // between the target's rows is under its length, a slice's,
             // so an i64.
+            lambda.open(gpu, counts, x, xr.clone())?;
             let (mut onto, line, swapped) = lambda.seat(counts, x, [xr.start, 0]);
             if swapped {
                 // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
@@ -1401,6 +1611,7 @@ fn reverse(
 
             // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart. Y is
             // never B_vc here, so never swapped.
+            lambda.open(gpu, counts, y, zr.clone())?;
             let (mut onto, line, _) = lambda.seat(counts, y, [zr.start, 0]);
             gpu.gemm_strided_batched(
                 OP_N,
