@@ -2438,6 +2438,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/cubic_files_device.rs`), `cubic_response`'s round trip
   (#2830); `waters_cubic_round_trips_through_its_files` is its family's
   representative.
+- `fb-mcscf`'s `a_two_column_block_pass_against_one_column_with_b_mostly_streamed`
+  (`tests/device/hessian_block_pass_timing_device.rs`), the orbital
+  Hessian's product at one column against two over a lent block on gly5
+  in cc-pVDZ / cc-pVDZ-JKFIT with B mostly streamed, a timing printed and
+  read by hand (#4164), checking none;
+  `relaxed_hessian_blocks_device.rs`'
+  `the_block_and_the_coupled_product_are_the_relaxed_hessians`, the block
+  against its columns alone, is its family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
