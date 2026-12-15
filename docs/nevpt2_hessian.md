@@ -736,10 +736,18 @@ first-order overlap with each bra M ≠ N, ρ = Eᵀ [V_nᵀ A′ − W Uᵀ A],
 W = V_nᵀ S′ U, in units of ε √d / kept over the modes that reach the cut
 within 1e-3 (`pc_lift::LIFT_STEP`). `PcQdLifts::refused` gives the blocks
 whose overlap is past 100 units (`pc_lift::LIFT_OVERLAP`) along a direction
-and its partner (the direction itself without one), each with both t*; the
-error that names them is its caller's (#3362, then #3370). The lifts are in
-the point's sign gauge (#1203): within one run they repeat, and nothing
-committed reads them.
+and its partner (the direction itself without one), each with both t*.
+`fb_mcscf::nevpt2::hessian_product`'s `qd_pc_hessian_product` (#3362) is
+SC-QD's product with this pair walk in its place, every pair at the floor:
+per direction the lifts before the walk, a direction whose blocks refuse
+`Numerical` naming every block with its coupling, class and both t*, and
+each direction's lifts returned; its partners pair directions for that
+refusal alone. Taking a refused chunk again a direction at a time and
+pairing such coordinates is its caller's (#3370). At one root, with no bra,
+the lifts are the one-root product's per |u|². The lifts are in the point's
+sign gauge (#1203): within one run they repeat, a root's sign flipped with
+its part of the direction and W's row and column leaves them and the
+product but that root's ẏ as they are, and nothing committed reads them.
 
 **Where it is built.** `[hessian] pc_floor` is `HessianTable::floor`,
 which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
