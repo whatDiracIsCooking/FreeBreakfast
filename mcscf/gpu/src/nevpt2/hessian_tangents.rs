@@ -48,9 +48,13 @@
 //! the floor along every coordinate as a [`Degenerate`], κ_oo left 0, and
 //! goes on: PC is invariant to the rotation and takes the pair's
 //! off-diagonal f in the Hessian itself ("A degenerate inactive pair").
-//! PC's reach is the floor here; its 1e-4 Eh reach and the clusters
-//! (`cpp-final`'s `pc_taken_pairs`) are #3369's, and the Hessian takes a
-//! recorded pair's terms by #3367's. An off-diagonal |f_pq| above 1e-8 at
+//! PC's reach is wider than the floor: [`taken_pairs`] takes every pair
+//! closer than [`REACH`], 1e-4 Eh, and every pair of a cluster such pairs
+//! chain together, up to [`CLUSTER`] orbitals; a larger cluster falls back
+//! to disjoint pairs under the reach, the closest first, its other pairs
+//! divided. A pair under the floor is recorded whatever the fallback
+//! leaves, so a cluster past [`CLUSTER`] that pairs under the floor still
+//! join is the Hessian's refusal. An off-diagonal |f_pq| above 1e-8 at
 //! the point is refused, `Numerical`: the orbitals are not canonical, and
 //! the division is f_pq = 0's stationarity only where f is diagonal.
 //!
@@ -121,7 +125,7 @@
 //! | the `consume` callback | the caller's `(h_dot, b_dot, kappa)`, read after the call |
 //! | the κ_oo loop, `kTangentGapFloor`, `kTangentZeroSource`, `kTangentCanonicalTolerance` | [`kappa_oo`], over [`super::zc`]'s `GAP_FLOOR` and `ZERO_SOURCE` and the module's canonical tolerance |
 //! | `DegeneratePair` | [`Degenerate`] |
-//! | `pc_taken_pairs`, `kPcPairReach` | not ported here: #3369 |
+//! | `pc_taken_pairs`, `kPcPairReach`, `kPcClusterLimit` | [`taken_pairs`], [`REACH`], [`CLUSTER`] |
 //! | h_MO and B_MO from AO h and B inside the call | the caller's, the point [`builders_tangent`] takes |
 //! | W^x transposed to B's layout by a `geam` | none: the derivative's W^x is in B_MO's layout |
 //! | `nevpt2_tangent_chunk_footprint`, `widest_fitting` | [`tangents_scratch`] at the caller's run |
@@ -156,6 +160,89 @@ use crate::{OP_N, OP_T};
 /// orbitals still canonical; a canonicalized CASSCF's sits at round-off.
 const CANONICAL: f64 = 1e-8;
 
+/// PC's reach, Eh: a core or virtual pair closer than this is left
+/// unrotated and taken by its off-diagonal f, never divided
+/// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"; `cpp-final`'s
+/// `kPcPairReach`, #1296). It sits between the two errors a pair can
+/// carry: the division's rounding, C / gap² left by its cancelling 1/gap²
+/// parts, past it at most 3e-11 Eh/bohr² on `nh3_near_631g`'s family and
+/// about 6e-9 at the Cope study's C, 200 times that one's; and the pair's
+/// terms' O(gap) bias, under it at most 5e-5 of their part, under 0.1 of
+/// a bar there.
+pub const REACH: f64 = 1e-4;
+
+/// The most orbitals one cluster of pairs under [`REACH`] is taken whole
+/// with (`docs/nevpt2_hessian.md`, "A degenerate inactive pair";
+/// `cpp-final`'s `kPcClusterLimit`, #1314): its m (m − 1) / 2 pairs take
+/// three products each and every two sharing an orbital one more, about
+/// m⁴ / 4, some 120 at six.
+pub const CLUSTER: usize = 6;
+
+/// The pairs `[p, q]`, q < p, indices into `eps`, one inactive block's
+/// orbital energies (the core's or the virtuals'), that PC's rule takes by
+/// their off-diagonal f, the closest first (the module's "The
+/// degenerate-pair rule"): every pair within a cluster, a run of orbitals
+/// that pairs closer than [`REACH`] chain together, those past the reach
+/// between its ends among them; within a cluster of more than [`CLUSTER`]
+/// orbitals only the pairs under the reach, each orbital in one at most.
+/// `cpp-final`'s `pc_taken_pairs`.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian_tangents::taken_pairs;
+///
+/// // 0, 1 and 2 a step of 2⁻¹⁴ Eh (6.1e-5) apart: one cluster, its ends'
+/// // 1.2e-4 taken too; 3 alone.
+/// let h = 2.0_f64.powi(-14);
+/// assert_eq!(taken_pairs(&[0.0, h, 2.0 * h, 1.0]), [[1, 0], [2, 1], [2, 0]]);
+/// // Seven in a chain: past six, disjoint pairs under the reach.
+/// let chain: Vec<f64> = (0..7).map(|o| f64::from(o) * h).collect();
+/// assert_eq!(taken_pairs(&chain), [[1, 0], [3, 2], [5, 4]]);
+/// ```
+#[must_use]
+pub fn taken_pairs(eps: &[f64]) -> Vec<[usize; 2]> {
+    // The clusters are runs of the sorted energies whose steps are under
+    // the reach: in one dimension, the components of the pairs under it.
+    let mut order: Vec<usize> = (0..eps.len()).collect();
+    order.sort_by(|&a, &b| eps[a].total_cmp(&eps[b]));
+    let mut close: Vec<(f64, usize, usize)> = Vec::new();
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "two flags an orbital of one block"
+    )]
+    let (mut past, mut used) = (vec![false; eps.len()], vec![false; eps.len()]);
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        while end < order.len() && eps[order[end]] - eps[order[end - 1]] < REACH {
+            end += 1;
+        }
+        let run = &order[start..end];
+        for (at, &a) in run.iter().enumerate() {
+            past[a] = run.len() > CLUSTER;
+            for &b in &run[..at] {
+                let gap = (eps[a] - eps[b]).abs();
+                if !past[a] || gap < REACH {
+                    close.push((gap, a.max(b), a.min(b)));
+                }
+            }
+        }
+        start = end;
+    }
+    close.sort_by(|a, b| (a.0.total_cmp(&b.0)).then((a.1, a.2).cmp(&(b.1, b.2))));
+    // Past the bound, each orbital in one pair at most, the closest first.
+    let mut taken = Vec::new();
+    for (_, p, q) in close {
+        if past[p] {
+            if used[p] || used[q] {
+                continue;
+            }
+            (used[p], used[q]) = (true, true);
+        }
+        taken.push([p, q]);
+    }
+    taken
+}
+
 /// A near-degenerate inactive pair PC took along one coordinate, its κ_oo
 /// left 0 (the module's "The degenerate-pair rule").
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,8 +265,8 @@ pub struct Degenerate {
 /// What [`tangents`] reports beside the stacks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Response {
-    /// PC's pairs under the floor, coordinate by coordinate; empty for SC,
-    /// which refuses them.
+    /// PC's taken pairs, [`taken_pairs`]' and those under the floor,
+    /// coordinate by coordinate; empty for SC, which refuses the floor's.
     pub degenerate: Vec<Degenerate>,
     /// The largest |κ_oo| written over the run.
     pub max_kappa_oo: f64,
@@ -192,8 +279,9 @@ pub struct Response {
 /// but κ_oo, each `(f_core, f_virt)` row-major as
 /// [`super::tangent::Outputs`] lays them out; `coordinate` names the
 /// coordinate, and `pc` takes PC's rule (the module's "The degenerate-pair
-/// rule"), recording its pairs onto `pairs`. Returns the largest |κ_oo|
-/// written.
+/// rule"), recording its pairs, [`taken_pairs`]' of each block and those
+/// under the floor, onto `pairs`, their κ_oo left 0. Returns the largest
+/// |κ_oo| written.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -210,6 +298,11 @@ pub struct Response {
 /// assert_eq!(kappa[1], -0.2 / 0.5); // κ_10 = −f^(x)_10 / (ε_1 − ε_0)
 /// assert_eq!((kappa[3], most), (0.2 / 0.5, 0.4));
 /// assert!(pairs.is_empty());
+/// // Under PC a pair 5e-5 Eh apart is within the reach: recorded, not divided.
+/// let close = [-1.0, 0.0, 0.0, -1.0 + 5e-5];
+/// let mut kappa = [0.0; 9];
+/// kappa_oo(&f, (&close, &[]), (&tangent, &[]), (0, true), &mut kappa, &mut pairs).unwrap();
+/// assert_eq!((kappa[1], pairs.len(), pairs[0].f), (0.0, 1, 0.2));
 /// ```
 ///
 /// # Errors
@@ -258,12 +351,18 @@ pub fn kappa_oo(
                 }
             }
         }
+        // PC's taken pairs over the block, sorted to be looked up.
+        let mut taken = match pc {
+            true => taken_pairs(&(0..width).map(eps).collect::<Vec<_>>()),
+            false => Vec::new(),
+        };
+        taken.sort_unstable();
         for p in 1..width {
             for q in 0..p {
                 let f_pq = 0.5 * (along[q + width * p] + along[p + width * q]);
                 let gap = eps(p) - eps(q);
                 let (op, oq) = (first + p, first + q);
-                if gap.abs() < GAP_FLOOR {
+                if gap.abs() < GAP_FLOOR || taken.binary_search(&[p, q]).is_ok() {
                     if pc {
                         pairs.push(Degenerate {
                             coordinate,

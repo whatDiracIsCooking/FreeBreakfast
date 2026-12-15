@@ -1,0 +1,23 @@
+# nh3_near_631g, the case of fb-mcscf's
+#   tests/data/nevpt2_hessian/nh3_near_631g.json:
+# its geometry, basis and active space: the C3v ammonia with H1 2e-6
+# bohr off along x, its virtual e pairs near-degenerate.
+# A test adds [hessian].
+[molecule]
+xyz = "nh3_near_631g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "6-31g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 7
+nelecas = 8
+conv_tol_grad = 1e-10
+[nevpt2]
+contraction = "pc"

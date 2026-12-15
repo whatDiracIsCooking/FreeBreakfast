@@ -33,15 +33,15 @@
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
 //! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, under PC
-//! `kept`, `lift_step`, `degenerate_pairs` and `rotation_shift`, and of a
-//! QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
+//! `kept`, `lift_step`, `degenerate_pairs`, `degenerate_clusters` and
+//! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
 //! [`files::PARTS`]' order, `11 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
 //! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
 //! and `mix_step` or PC's `pc_floor`, `kept`, `lift_step`,
-//! `degenerate_pairs` and `rotation_shift`, Q's rows `coordinates` under
+//! `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under
 //! `[hessian] coordinates`, of a QD state `state`, `w`, `rho`,
 //! `eigenvalues`, `max_theta`, `max_kappa_oo`, `max_zeta` and
 //! `term_ii_share`, and `terms` under `[hessian] terms`, PC's with

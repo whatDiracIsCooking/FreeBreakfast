@@ -1,0 +1,24 @@
+# hexatriene_sto3g, the case of fb-mcscf's
+#   tests/data/nevpt2_hessian/hexatriene_sto3g.json:
+# its geometry, basis and active space: all-trans hexatriene, CAS(6,6)
+# over the pi space, its terminal carbons' 1s pair 4.6e-7 Eh apart.
+# A test adds [hessian].
+[molecule]
+xyz = "hexatriene_sto3g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 6
+nelecas = 6
+active = [19, 20, 21, 22, 23, 24]
+conv_tol_grad = 1e-10
+[nevpt2]
+contraction = "pc"

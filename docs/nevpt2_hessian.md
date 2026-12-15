@@ -812,20 +812,38 @@ already carries the pair. The pairs, the part and the shift of E_corr in
 each turned basis against the canonical one are reported. SC keeps the
 1e-6 Eh rule and refuses: it is not invariant.
 
-**Where it is built.** At one root `fb_mcscf::nevpt2::hessian`'s
-`degenerate_pairs` gathers the pairs the tangents' rule records under its
-1e-6 Eh floor, every coordinate's, each once, and refuses `Unsupported` a
-cluster past six orbitals, naming them (all its pairs are under 1e-6 Eh,
-so there is no fallback to take); `degenerate_terms` reads the terms by
+**Where it is built.** The pairs are the tangents': under PC
+`fb_mcscf::nevpt2::hessian_tangents`' `kappa_oo` records, along every
+coordinate, every pair `taken_pairs` takes in each inactive block, every
+pair closer than `REACH`, 1e-4 Eh, and every pair of a cluster such pairs
+chain together, also those past the reach between its ends; within a
+cluster of more than `CLUSTER`, six, orbitals only the pairs under the
+reach, the closest first, each orbital in one at most, the rest divided;
+and beside them every pair under the 1e-6 Eh floor, whatever the fallback
+leaves. Each constant's doc comment carries its reason ("Where a pair is
+taken" and "A near-degenerate cluster" of `cpp-final:src/hessian/README.md`,
+#1296 and #1314). At one root `fb_mcscf::nevpt2::hessian`'s
+`degenerate_pairs` gathers the records, every coordinate's, each pair once,
+and refuses `Unsupported` a cluster (`clusters`, the orbitals its pairs
+join) past six orbitals, naming them, which only pairs under the floor can
+still join; `degenerate_terms` reads the terms by
 `pc_hessian_product` at the run's floor and z = 0 at the turned point
 (Uᵀ h U, Uᵀ B_Q U), C itself never turned, the pairing with every t_j
 by three gemvs at U · Uᵀ of h̄'s and each Λ_Q's change. It is
 `nevpt2_hessian_response`'s, after the product, the part `degenerate` in
 the coordinates and brought back as Qᵀ P Q like the product's; the
-report and `hessian.json` gain `degenerate_pairs` and `rotation_shift`
-(0 with no pair, where the path is not entered and the part is +0.0).
-PC's reach up to 1e-4 Eh, the clusters past the floor and the fallback to
-disjoint pairs are #3369's, and the QD form #3370's.
+report and `hessian.json` gain `degenerate_pairs`, `degenerate_clusters`
+and `rotation_shift` (empty, empty and 0 with no pair, where the path is
+not entered and the part is +0.0). The QD form is #3370's.
+
+**The product's floor at the cut (#1318).** Within one
+`pc_hessian_product` call every walk at the base inputs reads the base
+walk's S, K and S₁, its one store. Across the call's chunks of directions
+the store is refilled by each chunk's base walk, a departure from
+`cpp-final`'s one `PcMatrixStore` across chunks that #1318 measured at
+pc_plus (asymmetry 4.3e-9 against 1.6e-8 rebuilt). Every case here takes
+its directions in one chunk, so none shows it; the store held across the
+chunks is `hessian_product`'s (#4201).
 
 ## Open shells
 
@@ -961,8 +979,8 @@ but `[nevpt2]`; `pc_floor` negative or not finite, or under
 ([`nevpt2_gradient.md`](nevpt2_gradient.md), "Config"). `hessian.json`
 gains `contraction`, `pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the
 inactive gaps, the Z-vector's residual, the coordinates when given; SC's
-`defect`, `mix_step` and `rounding`; PC's `kept`, `lift_step` and the
-degenerate pairs and the turned bases' `rotation_shift` (SC's keys under
+`defect`, `mix_step` and `rounding`; PC's `kept`, `lift_step`, the
+degenerate pairs, their clusters and the turned bases' `rotation_shift` (SC's keys under
 SC alone and PC's under PC); a QD
 state's `state`, `w`, `rho`, `eigenvalues`, `gaps` (the divisions'
 table: `qd_gap`, `root_gap`, `edge_gap`, null where the CI has no
@@ -1101,7 +1119,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | PC's degenerate inactive pair | #3367 |
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
-| PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369 |
+| PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
 | One PC-QD state at fixed weights through the steps | #3370 |
 | The dynamically weighted QD Hessian through the steps | #3371 |
 | Open shells: a doublet's references and the Hessian through the steps | #3372 |

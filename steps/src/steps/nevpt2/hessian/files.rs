@@ -40,7 +40,8 @@ pub(crate) const PARTS: [&str; 11] = [
 /// What `nevpt2_hessian_response` found beside its parts: SC's defect,
 /// pairs and t_mix (0, 0 and null under PC, which takes no partners and
 /// has no mixing step), PC's kept eigenvalues, lift steps, degenerate
-/// pairs and rotation shift (absent under SC), and max |κ_oo|.
+/// pairs and their clusters and rotation shift (absent under SC), and max
+/// |κ_oo|.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Report {
     /// The largest accepted pair's weighted defect, 0 when none.
@@ -64,10 +65,15 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lift_step: Option<[Option<f64>; 8]>,
     /// Under PC, the inactive pairs `[p, q]` (q < p) its degenerate-pair
-    /// rule took, unrotated, their terms the `degenerate` part
-    /// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair").
+    /// rule took, unrotated, every pair under its 1e-4 Eh reach and every
+    /// pair of a cluster they chain together, their terms the `degenerate`
+    /// part (`docs/nevpt2_hessian.md`, "A degenerate inactive pair").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degenerate_pairs: Option<Vec<[usize; 2]>>,
+    /// Under PC, the orbitals each cluster of those pairs joins, each
+    /// ascending, a lone pair a cluster of two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degenerate_clusters: Option<Vec<Vec<usize>>>,
     /// Under PC, the largest |E_corr| shift of a basis turned within the
     /// pairs against the canonical one, hartree: round-off, PC being
     /// invariant to the turns; 0 with no pair.
@@ -331,6 +337,7 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["kept"] = json!(r.kept);
             record["lift_step"] = json!(r.lift_step);
             record["degenerate_pairs"] = json!(r.degenerate_pairs);
+            record["degenerate_clusters"] = json!(r.degenerate_clusters);
             record["rotation_shift"] = json!(r.rotation_shift);
         }
     }
