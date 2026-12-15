@@ -121,7 +121,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
+use super::integrals::{Counts, ExtBlock, LambdaTarget, MoBlocks, slab, slab_adjoint};
 use super::intermediates::{
     Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
 };
@@ -260,10 +260,10 @@ fn reverse_plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
 /// `class`'s norm, energy and amplitudes for the state `inputs` over the
 /// MO blocks `blocks` on gpu0, as [`class_energy`]
 /// gives them, and the class energy's raw partial derivatives added onto
-/// `bars` and onto Λ (the module's "The walk backwards"): `lambda` is Λ,
-/// `[p][q][Q]` over every orbital, and the frozen orbitals before the
-/// correlated frame `counts` counts
-/// ([`slab_adjoint`]'s). Its slabs are
+/// `bars` and onto Λ (the module's "The walk backwards"): `lambda` is the Λ
+/// target ([`LambdaTarget`]), Λ `[p][q][Q]` over every orbital and the
+/// frozen orbitals before the correlated frame `counts` counts, or the
+/// block bars. Its slabs are
 /// walked `batch` of the batch axis at a time, each read back through the
 /// host end `host`; `scratch` and `host` hold [`adjoint_scratch`]'s
 /// doubles. It synchronizes a few times a slab.
@@ -329,7 +329,7 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
@@ -355,7 +355,7 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     seed: Seed<'_>,
     bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
@@ -383,7 +383,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     seed: Seed<'_>,
     bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Report> {
@@ -421,7 +421,7 @@ pub(super) fn sijrs_along<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     along: (&[f64], &[f64]),
     bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
@@ -495,7 +495,7 @@ fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     seed: Seed<'_>,
     bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergy, Report)> {
@@ -586,14 +586,14 @@ pub fn class_energies_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergies> {
     let classes: Vec<ClassEnergy> = Class::ALL
         .iter()
         .map(|&class| {
-            let lambda = (&mut *lambda, frozen);
+            let lambda = &mut lambda;
             class_energy_adjoint(
                 gpu, class, counts, blocks, inputs, batch, bars, lambda, host, scratch,
             )
@@ -791,7 +791,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     w_bar: &[f64],
     batch: Batch,
     bars: &mut [EnergyBars<'_>],
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     mut transition: impl FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -889,7 +889,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
                             batch,
                             Seed::Transition(&bar),
                             &mut on,
-                            (&mut *lambda, frozen),
+                            &mut lambda,
                             host,
                             &mut work,
                         )?;
@@ -971,7 +971,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
                 batch,
                 seed,
                 &mut on,
-                (&mut *lambda, frozen),
+                &mut lambda,
                 host,
                 &mut work,
             )?);
@@ -997,7 +997,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
         batch,
         seed,
         &mut joined(shared, None),
-        (&mut *lambda, frozen),
+        &mut lambda,
         host,
         &mut work,
     )?;
@@ -1106,7 +1106,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         weight: f64,
         along: Option<(&[f64], &[f64])>,
         bars: &mut EnergyBars<'_>,
-        (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+        mut lambda: impl LambdaTarget,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<ClassEnergy> {
         let gpu = self.gpu;
@@ -1266,7 +1266,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                     ExtBlock::Sijrs,
                     b0..b1,
                     &bar,
-                    (&mut *lambda, frozen),
+                    &mut lambda,
                     &mut part_mut(&mut sum_ab, 0, 0),
                 )?;
                 // P's tangent −2 g ⊙ Ḋ θ / D³, g built again and laid.
@@ -1319,7 +1319,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                     ExtBlock::Sijrs,
                     b0..b1,
                     &bar,
-                    (&mut *lambda, frozen),
+                    &mut lambda,
                     &mut part_mut(&mut sum_ab, 0, 0),
                 )?;
                 // P = g ⊙ θ / D², laid [j][i][a][b].
@@ -1374,7 +1374,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
         step: usize,
         seed: Seed<'_>,
         bars: &mut EnergyBars<'_>,
-        (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+        mut lambda: impl LambdaTarget,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<(ClassEnergy, Report)> {
         let gpu = self.gpu;
@@ -1594,7 +1594,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
                             block,
                             b0..b1,
                             &bar,
-                            (&mut *lambda, frozen),
+                            &mut lambda,
                             &mut work,
                         )?;
                     }

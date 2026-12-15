@@ -86,7 +86,7 @@
 //! | `slab_footprint` | [`ExtBlock::scratch`] |
 //! | `h2e_adjoint`, `slab_adjoint`, `build_slab_adjoint` | [`h2e_adjoint`], [`slab_adjoint`]: a permute back and two strided-batched gemms |
 //! | `h2e_adjoint_footprint`, `slab_adjoint_footprint` | the forward's, [`h2e_scratch`] and [`ExtBlock::scratch`]: X's batch is contiguous, so never packed |
-//! | `mo_blocks_adjoint`, its two diagonal bars | [`mo_blocks_adjoint`]: permute-adds, B_cc's bar whole and B_vv's diagonal's, at a frame offset |
+//! | `mo_blocks_adjoint`, its two diagonal bars | [`mo_blocks_adjoint`]: permute-adds, B_cc's bar whole and B_vv's diagonal's, at a frame offset; [`mo_blocks_adjoint_rows`] over a run of Λ's rows |
 //! | `mo_blocks_adjoint_footprint` | none: B_vc's bar is added through a transposed block |
 //! | `batch_axis`, `block_shape` (both overloads) | [`ExtBlock::batch_axis`], [`ExtBlock::shape`] over [`Counts`] |
 //! | `SlabOperands`, `BlockOperand`, `slab_axes`, `slab_pair`, `pair_extents` | the private `Mo` and `ExtBlock`'s private methods |
@@ -99,8 +99,11 @@
 //! `cpp-final:src/nevpt2/density_fitting`): bars on the blocks, on `h2e` and on each slab, pulled back
 //! onto Λ ("Layouts"). **Every adjoint adds onto Λ**, so the caller zeroes
 //! it once and walks the slabs one at a time, a slab's bar consumed by its
-//! call. Each is the adjoint of the map **as written**: B_vc is read from
-//! Λ's (core, virtual) corner, B_cv's, never its (virtual, core) one; for
+//! call. [`h2e_adjoint`] and [`slab_adjoint`] add onto a [`LambdaTarget`]:
+//! the whole Λ, or the five block bars, which [`mo_blocks_adjoint_rows`]
+//! then adds onto Λ a run of its rows at a time. Each is the adjoint of
+//! the map **as written**: B_vc is read from Λ's (core, virtual) corner,
+//! B_cv's, never its (virtual, core) one; for
 //! a symmetric B the symmetric adjoint, `(Λ_Q + Λ_Qᵀ) / 2`, is the
 //! consumer's step.
 //!
@@ -228,14 +231,119 @@ impl<T> MoBlocks<T> {
     }
 }
 
-/// One of the MO blocks, as a slab's operand names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mo {
-    Aa,
-    Ca,
-    Va,
-    Cv,
-    Vc,
+/// The block names [`LambdaTarget`]'s methods take, public in a private
+/// module so the trait is the module's own to implement.
+mod seat {
+    /// One of the MO blocks, as a slab's operand names it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Mo {
+        /// B_aa.
+        Aa,
+        /// B_ca.
+        Ca,
+        /// B_va.
+        Va,
+        /// B_cv.
+        Cv,
+        /// B_vc.
+        Vc,
+    }
+}
+use seat::Mo;
+
+/// Where an adjoint adds its bars ([`h2e_adjoint`], [`slab_adjoint`], and
+/// the class walks backwards that call them; the module's "The
+/// adjoints"): **the whole Λ**, `(Λ, frozen)`, Λ `[p][q][Q]` over every
+/// orbital and the frozen orbitals before the correlated frame, each bar
+/// at its block's corner; or **the block bars**, a [`MoBlocks`] of device
+/// bars each its block's `[x][y][Q]` layout over the frame and
+/// [`Counts::lens`]' length, B_vc's its own, which [`mo_blocks_adjoint`]
+/// or [`mo_blocks_adjoint_rows`] then adds onto Λ. A `&mut` of either is
+/// one too, so a walk lends its target on. Each element gets the same
+/// products in the same order either way, but for B_vc's as X, which
+/// the whole Λ adds at B_cv's corner in turn with B_cv's.
+///
+/// ```
+/// use fb_core_gpu::budget::DeviceBuf;
+/// use fb_mcscf::nevpt2::integrals::{LambdaTarget, MoBlocks};
+///
+/// fn onto(_: impl LambdaTarget) {}
+/// fn both(lambda: &mut DeviceBuf<f64>, bars: &mut MoBlocks<DeviceBuf<f64>>) {
+///     onto((&mut *lambda, 2));
+///     onto(&mut *bars);
+/// }
+/// ```
+pub trait LambdaTarget {
+    /// Whether it is laid out over `counts`: Λ `n_aux n_mo²` over every
+    /// orbital, or each bar [`Counts::lens`]' length.
+    fn fits(&self, counts: &Counts) -> bool;
+
+    /// Block `m`'s bar from its element `(0, x, y)` on, `[x, y]` in the
+    /// block's own pair; the doubles between its rows of `x`; and whether
+    /// the pair lies swapped, B_vc's at B_cv's corner of the whole Λ, its
+    /// rows of `x` then `n_aux` apart and its rows of `y` the stride.
+    fn seat(&mut self, counts: &Counts, m: Mo, at: [usize; 2]) -> (PartMut<'_, f64>, usize, bool);
+}
+
+impl<D: DeviceSliceMut<f64>> LambdaTarget for (&mut D, usize) {
+    fn fits(&self, counts: &Counts) -> bool {
+        self.0.len() == lambda_len(counts, self.1)
+    }
+
+    fn seat(
+        &mut self,
+        counts: &Counts,
+        m: Mo,
+        [x, y]: [usize; 2],
+    ) -> (PartMut<'_, f64>, usize, bool) {
+        let (lambda, frozen) = (&mut *self.0, self.1);
+        let n_mo = frozen + counts.core + counts.act + counts.virt;
+        let ([x0, y0], swapped) = m.corner(counts, frozen);
+        let [p, r] = if swapped {
+            [x0 + y, y0 + x]
+        } else {
+            [x0 + x, y0 + y]
+        };
+        let line = n_mo * counts.aux;
+        (from(lambda, p * line + r * counts.aux), line, swapped)
+    }
+}
+
+impl<D: DeviceSliceMut<f64>> LambdaTarget for MoBlocks<D> {
+    fn fits(&self, counts: &Counts) -> bool {
+        let lens = counts.lens();
+        [Mo::Aa, Mo::Ca, Mo::Va, Mo::Cv, Mo::Vc]
+            .iter()
+            .all(|&m| self.get(m).len() == *lens.get(m))
+    }
+
+    fn seat(
+        &mut self,
+        counts: &Counts,
+        m: Mo,
+        [x, y]: [usize; 2],
+    ) -> (PartMut<'_, f64>, usize, bool) {
+        let [_, ny] = m.extents(counts);
+        let line = ny * counts.aux;
+        let bar = match m {
+            Mo::Aa => &mut self.aa,
+            Mo::Ca => &mut self.ca,
+            Mo::Va => &mut self.va,
+            Mo::Cv => &mut self.cv,
+            Mo::Vc => &mut self.vc,
+        };
+        (from(bar, x * line + y * counts.aux), line, false)
+    }
+}
+
+impl<T: LambdaTarget> LambdaTarget for &mut T {
+    fn fits(&self, counts: &Counts) -> bool {
+        (**self).fits(counts)
+    }
+
+    fn seat(&mut self, counts: &Counts, m: Mo, at: [usize; 2]) -> (PartMut<'_, f64>, usize, bool) {
+        (**self).seat(counts, m, at)
+    }
 }
 
 impl Mo {
@@ -725,9 +833,10 @@ fn build(
 /// Λ += the adjoint of [`h2e`] at `blocks`' B_aa for the bar `bar` on
 /// `h2e`, `n_act⁴` row-major, on `gpu`'s stream: the bar permuted back
 /// into `scratch` ([`h2e_scratch`]'s doubles), and two gemms onto B_aa's
-/// corner of Λ (the module's "The adjoints"). `lambda` is Λ and the frozen
-/// orbitals before the correlated frame `counts` counts, so the frame's
-/// Λ lands at the whole one's corner. Enqueue-only.
+/// corner of Λ (the module's "The adjoints"), or onto B_aa's bar:
+/// `lambda` is the [`LambdaTarget`], the whole Λ and the frozen orbitals
+/// before the correlated frame `counts` counts, so the frame's Λ lands at
+/// the whole one's corner, or the block bars. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -740,8 +849,8 @@ fn build(
     "the scratch holds h2e_scratch's doubles"
 )]
 #[debug_requires(
-    eq!(lambda.0.len(), lambda_len(counts, lambda.1)),
-    "Λ is n_aux n_mo² over every orbital"
+    lambda.fits(counts),
+    "Λ is n_aux n_mo² over every orbital, or each bar Counts::lens' length"
 )]
 #[track_caller]
 pub fn h2e_adjoint(
@@ -749,7 +858,7 @@ pub fn h2e_adjoint(
     counts: &Counts,
     blocks: &MoBlocks<impl DeviceSlice<f64>>,
     bar: &impl DeviceSlice<f64>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let operands = ([Mo::Aa, Mo::Aa], [0, 2, 1, 3]);
@@ -770,9 +879,10 @@ pub fn h2e_adjoint(
 /// stream: the bar permuted back into `scratch` ([`ExtBlock::scratch`]'s
 /// doubles at `range.len()`; none for Sijrs), and two gemms onto X's and
 /// Y's corners of Λ, both terms of the quadratic slab (the module's "The
-/// adjoints"). `lambda` is Λ and the frozen orbitals before the
-/// correlated frame `counts` counts. An empty slab or `n_aux = 0` adds
-/// nothing. Enqueue-only.
+/// adjoints"), or onto their bars: `lambda` is the [`LambdaTarget`], the
+/// whole Λ and the frozen orbitals before the correlated frame `counts`
+/// counts, or the block bars. An empty slab or `n_aux = 0` adds nothing.
+/// Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -802,8 +912,8 @@ pub fn h2e_adjoint(
     "X, Y and B_cv are Counts::lens' lengths"
 )]
 #[debug_requires(
-    eq!(lambda.0.len(), lambda_len(counts, lambda.1)),
-    "Λ is n_aux n_mo² over every orbital"
+    lambda.fits(counts),
+    "Λ is n_aux n_mo² over every orbital, or each bar Counts::lens' length"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -817,7 +927,7 @@ pub fn slab_adjoint(
     block: ExtBlock,
     range: Range<usize>,
     bar: &impl DeviceSlice<f64>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     reverse(
@@ -843,7 +953,7 @@ fn reverse(
     ([x, y], axes): ([Mo; 2], [usize; 4]),
     range: Range<usize>,
     bar: &impl DeviceSlice<f64>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // Y = B_vc is B_cv with C's last two axes swapped: slab axis k is then
@@ -884,9 +994,6 @@ fn reverse(
         dispatch("n_w", nw)?,
     );
     let run32 = dispatch("n_y n_z n_w", ny * cols)?;
-    let n_mo = frozen + counts.core + counts.act + counts.virt;
-    // A row of Λ, n_mo n_aux, under Λ's length, a slice's, so an i64.
-    let line = (n_mo * q) as i64;
 
     // C̄, C's layout [n_b][n_y][n_z][n_w]: the bar, or permuted back.
     let c_dims = [nb, ny, nz, nw];
@@ -906,11 +1013,11 @@ fn reverse(
     };
     let x_b = part(blocks.get(x), range.start * ny * q, rows * q);
     let y_all = part(blocks.get(y), 0, cols * q);
-    // Λ's element (0, p, r).
-    let at = |[p, r]: [usize; 2]| (p * n_mo + r) * q;
 
-    // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows.
-    let ([x0, y0], swapped) = x.corner(counts, frozen);
+    // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
+    // between the target's rows is under its length, a slice's, so an
+    // i64.
+    let (mut onto, line, swapped) = lambda.seat(counts, x, [range.start, 0]);
     if swapped {
         // B_vc's (r, i) lies at B_cv's (i, r): over i, the batch's r a
         // run of rows n_aux apart.
@@ -928,9 +1035,9 @@ fn reverse(
             run32,
             i64::from(cols32),
             1.0,
-            &mut from(lambda, at([x0, y0 + range.start])),
+            &mut onto,
             q32,
-            line,
+            line as i64,
             ny32,
         )?;
     } else {
@@ -949,15 +1056,16 @@ fn reverse(
             cols32,
             i64::from(run32),
             1.0,
-            &mut from(lambda, at([x0 + range.start, y0])),
+            &mut onto,
             q32,
-            line,
+            line as i64,
             nb32,
         )?;
     }
 
-    // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart.
-    let ([z0, w0], _) = y.corner(counts, frozen);
+    // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart. Y is never
+    // B_vc here, so never swapped.
+    let (mut onto, line, _) = lambda.seat(counts, y, [0, 0]);
     gpu.gemm_strided_batched(
         OP_N,
         OP_T,
@@ -972,9 +1080,9 @@ fn reverse(
         cols32,
         i64::from(nw32),
         1.0,
-        &mut from(lambda, at([z0, w0])),
+        &mut onto,
         q32,
-        line,
+        line as i64,
         nz32,
     )
 }
@@ -993,7 +1101,7 @@ fn from(slice: &mut impl DeviceSliceMut<f64>, offset: usize) -> PartMut<'_, f64>
 /// bar on B_vv's diagonal, `[a][Q]`, onto Λ's. `lambda` is Λ and the
 /// frozen orbitals before the correlated frame `counts` counts, so the
 /// five blocks land at the frame's corners. An empty bar adds nothing.
-/// Enqueue-only.
+/// Enqueue-only. It is [`mo_blocks_adjoint_rows`] over every row.
 ///
 /// # Errors
 /// A permute's failure.
@@ -1024,9 +1132,69 @@ pub fn mo_blocks_adjoint(
     vv_diagonal: &impl DeviceSlice<f64>,
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
 ) -> Status {
+    let n_mo = frozen + counts.core + counts.act + counts.virt;
+    mo_blocks_adjoint_rows(
+        gpu,
+        counts,
+        bars,
+        cc,
+        vv_diagonal,
+        (lambda, frozen),
+        0..n_mo,
+    )
+}
+
+/// [`mo_blocks_adjoint`] over the run `run` of Λ's rows alone: what of
+/// the bars falls in Λ's rows `p` in `run`, absolute over every orbital,
+/// added onto `rows`, those rows of Λ, `[p − run.start][q][Q]` over every
+/// `q`. So Λ is formed a run of rows at a time, from the block bars a
+/// walk added onto ([`LambdaTarget`]), and runs that tile every row add
+/// each element what the whole call adds. An empty run adds nothing.
+/// Enqueue-only.
+///
+/// # Errors
+/// A permute's failure.
+#[debug_requires(
+    [Mo::Aa, Mo::Ca, Mo::Va, Mo::Cv, Mo::Vc]
+        .iter()
+        .all(|&m| [0, *counts.lens().get(m)].contains(&bars.get(m).len())),
+    "each block's bar is Counts::lens' length or empty"
+)]
+#[debug_requires(
+    [0, counts.aux * (frozen + counts.core).pow(2)].contains(&cc.len()),
+    "B_cc's bar is n_aux (n_f + n_core)² or empty"
+)]
+#[debug_requires(
+    [0, counts.aux * counts.virt].contains(&vv_diagonal.len()),
+    "B_vv's diagonal's bar is n_aux n_virt or empty"
+)]
+#[debug_requires(
+    le!(run.start, run.end) && le!(run.end, frozen + counts.core + counts.act + counts.virt),
+    "the run lies in Λ's rows"
+)]
+#[debug_requires(
+    eq!(rows.len(), run.len() * (frozen + counts.core + counts.act + counts.virt) * counts.aux),
+    "the rows are n_mo n_aux each"
+)]
+#[track_caller]
+pub fn mo_blocks_adjoint_rows(
+    gpu: &GpuResources,
+    counts: &Counts,
+    bars: &MoBlocks<impl DeviceSlice<f64>>,
+    cc: &impl DeviceSlice<f64>,
+    vv_diagonal: &impl DeviceSlice<f64>,
+    (rows, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    run: Range<usize>,
+) -> Status {
     let q = counts.aux;
     let n_mo = frozen + counts.core + counts.act + counts.virt;
-    let whole = [n_mo, n_mo, q];
+    let whole = [run.len(), n_mo, q];
+    // The rows [x0, x0 + nx) of a bar at Λ's rows x0 on, as they meet the
+    // run: the bar's first row and Λ's, and how many.
+    let meet = |x0: usize, nx: usize| {
+        let (a, b) = (x0.max(run.start), (x0 + nx).min(run.end));
+        (a < b).then(|| (a - x0, a - run.start, b - a))
+    };
     for m in [Mo::Aa, Mo::Ca, Mo::Va, Mo::Cv, Mo::Vc] {
         let bar = bars.get(m);
         if bar.is_empty() {
@@ -1034,35 +1202,42 @@ pub fn mo_blocks_adjoint(
         }
         let [nx, ny] = m.extents(counts);
         let ([x0, y0], swapped) = m.corner(counts, frozen);
-        let mut from = Block::whole(&[nx, ny, q]);
-        if swapped {
-            from = from.permuted(&[1, 0, 2]);
-        }
-        let to = Block::of(&whole, &[x0, y0, 0], from.dims());
-        permute(gpu, 1.0, (bar, &from), 1.0, (&mut *lambda, &to))?;
+        // B_vc's rows of Λ are its second orbital's.
+        let (along, across) = if swapped { (ny, nx) } else { (nx, ny) };
+        let Some((first, at, n)) = meet(x0, along) else {
+            continue;
+        };
+        let from = if swapped {
+            Block::of(&[nx, ny, q], &[0, first, 0], &[nx, n, q]).permuted(&[1, 0, 2])
+        } else {
+            Block::of(&[nx, ny, q], &[first, 0, 0], &[n, ny, q])
+        };
+        let to = Block::of(&whole, &[at, y0, 0], &[n, across, q]);
+        permute(gpu, 1.0, (bar, &from), 1.0, (&mut *rows, &to))?;
     }
-    if !cc.is_empty() {
-        let n = frozen + counts.core;
-        let to = Block::of(&whole, &[0, 0, 0], &[n, n, q]);
+    let n = frozen + counts.core;
+    if !cc.is_empty()
+        && let Some((first, at, len)) = meet(0, n)
+    {
+        let from = Block::of(&[n, n, q], &[first, 0, 0], &[len, n, q]);
+        let to = Block::of(&whole, &[at, 0, 0], &[len, n, q]);
+        permute(gpu, 1.0, (cc, &from), 1.0, (&mut *rows, &to))?;
+    }
+    let nv = counts.virt;
+    if !vv_diagonal.is_empty()
+        && let Some((first, at, len)) = meet(n_mo - nv, nv)
+    {
+        // B_Q,aa at Q + n_aux (n_mo (a − p0) + a) of the rows: a row of
+        // n_aux every n_mo + 1 of theirs, from n_aux p0 on.
+        let shift = run.start * q;
+        let span = rows.len() - shift;
+        let to = Block::of(&[run.len(), (n_mo + 1) * q], &[at, 0], &[len, q]);
         permute(
             gpu,
             1.0,
-            (cc, &Block::whole(&[n, n, q])),
+            (vv_diagonal, &Block::of(&[nv, q], &[first, 0], &[len, q])),
             1.0,
-            (&mut *lambda, &to),
-        )?;
-    }
-    if !vv_diagonal.is_empty() {
-        // B_Q,aa at Q + n_aux (n_mo + 1) a: a row of n_aux every n_mo + 1
-        // of Λ's.
-        let nv = counts.virt;
-        let to = Block::of(&[n_mo, (n_mo + 1) * q], &[n_mo - nv, 0], &[nv, q]);
-        permute(
-            gpu,
-            1.0,
-            (vv_diagonal, &Block::whole(&[nv, q])),
-            1.0,
-            (lambda, &to),
+            (&mut part_mut(rows, shift, span), &to),
         )?;
     }
     Ok(())

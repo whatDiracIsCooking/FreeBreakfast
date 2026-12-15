@@ -166,7 +166,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, MoBlocks, slab, slab_adjoint};
+use super::integrals::{Counts, LambdaTarget, MoBlocks, slab, slab_adjoint};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::pc::{
     ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Solved, Walk, dispatch,
@@ -384,8 +384,9 @@ fn reverse_plan(
 /// gives them at `floor`, and the class energy's raw partial derivatives
 /// added onto `bars` and onto Λ (the module's "The solve backwards"),
 /// the kept span's rotation among them where the cut drops a mode:
-/// `lambda` is Λ, `[p][q][Q]` over every orbital, and the frozen orbitals
-/// before the correlated frame `counts` counts ([`slab_adjoint`]'s). Its
+/// `lambda` is the Λ target ([`LambdaTarget`]), Λ `[p][q][Q]` over every
+/// orbital and the frozen orbitals before the correlated frame `counts`
+/// counts, or the block bars. Its
 /// slabs are walked `batch` of the batch axis at a time, each read back
 /// through the host end `host`; `scratch` and `host` hold
 /// [`adjoint_scratch`]'s doubles at syevd's work over the class's orders,
@@ -464,7 +465,7 @@ pub fn class_energy_adjoint<H, I>(
     batch: Batch,
     floor: f64,
     bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -476,16 +477,7 @@ where
 {
     if class == Class::Sijrs {
         let of_sc = sc_adjoint::class_energy_adjoint(
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
-            bars,
-            (lambda, frozen),
-            host,
-            scratch,
+            gpu, class, counts, blocks, inputs, batch, bars, lambda, host, scratch,
         )?;
         return Ok(ClassEnergy {
             energy: of_sc.energy,
@@ -508,7 +500,7 @@ where
         floor,
         bars,
         (&mut no_bars, 0),
-        (lambda, frozen),
+        lambda,
         (host, host_info),
         &mut scratch,
         info,
@@ -640,7 +632,7 @@ pub fn class_energy_walk<H, I>(
     (batch, floor): (Batch, f64),
     held: Option<(&Held, Option<Part<'_, f64>>)>,
     bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     (keep, report): (Option<&mut PartMut<'_, f64>>, bool),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -680,7 +672,7 @@ where
         held,
         bars,
         (&mut no_bars, 0),
-        (lambda, frozen),
+        lambda,
         (host, host_info),
         (keep, report),
         &mut scratch,
@@ -760,7 +752,7 @@ fn reverse<H, I>(
     floor: f64,
     bars: &mut EnergyBars<'_>,
     (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: impl LambdaTarget,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
@@ -779,7 +771,7 @@ where
         None,
         bars,
         (pair_bars, plen),
-        (lambda, frozen),
+        lambda,
         (host, host_info),
         (None, false),
         scratch,
@@ -817,7 +809,7 @@ fn walk_back<H, I>(
     fixed: Option<(&Held, Option<Part<'_, f64>>)>,
     bars: &mut EnergyBars<'_>,
     (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     (keep, report): (Option<&mut PartMut<'_, f64>>, bool),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1346,7 +1338,7 @@ where
                 block,
                 b0..b1,
                 &part(&x_bar, 0, len),
-                (&mut *lambda, frozen),
+                &mut lambda,
                 &mut work,
             )?;
             at += len;
@@ -2269,7 +2261,7 @@ pub fn class_energies_adjoint<H, I>(
     batch: Batch,
     floor: f64,
     bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -2291,7 +2283,7 @@ where
                 batch,
                 floor,
                 bars,
-                (&mut *lambda, frozen),
+                &mut lambda,
                 host,
                 host_info,
                 scratch,
@@ -2494,7 +2486,7 @@ pub fn pc_effective_hamiltonian_adjoint<H, I>(
     batch: Batch,
     floor: f64,
     bars: &mut [EnergyBars<'_>],
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    mut lambda: impl LambdaTarget,
     mut transition: impl FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -2571,7 +2563,7 @@ where
                     floor,
                     &mut on,
                     (&mut pair_bars, plen),
-                    (&mut *lambda, frozen),
+                    &mut lambda,
                     (&mut *host, &mut *host_info),
                     &mut work,
                     &mut *info,
@@ -2614,7 +2606,7 @@ where
         batch,
         seed,
         &mut joined(shared, None),
-        (&mut *lambda, frozen),
+        &mut lambda,
         host,
         &mut work,
     )
