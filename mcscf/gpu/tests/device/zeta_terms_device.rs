@@ -1,6 +1,7 @@
-//! `fb_mcscf::zeta_terms` (tier 4): ζ's skeleton share ∂²T/∂R∂R of T =
-//! Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ at fixed parameters, the port of
-//! `cpp-final:src/hessian/df_qd_zeta.cpp`'s `lxy` (its README, "The zeta
+//! `fb_mcscf::zeta_terms` (tier 4): ζ's skeleton share ∂²T/∂R∂R and mixed
+//! share ∂²T/∂R∂λ of T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ at fixed parameters, the
+//! port of `cpp-final:src/hessian/df_qd_zeta.cpp`'s `lxy` and `lxlambda`
+//! (its README, "The zeta
 //! term"; `docs/nevpt2_hessian.md`, "The Z terms"), on `casscf_hessian.json`'s
 //! stretched water at `h2o_631g_sa2` and `h2o_631g_sa3`, 6-31G /
 //! cc-pVDZ-JKFIT CAS(4,4) over 3 core orbitals, their orbitals (rows into
@@ -9,7 +10,8 @@
 //!
 //! One step builds the manager's B; a second makes the active space, the
 //! average's RDMs and Fock matrices, and runs `zeta_terms::Tenants::lxy`
-//! a run of two atoms at a time, as a caller would, once an evaluation; a
+//! then `zeta_terms::Tenants::lxl` at its polarized halves, a run of two
+//! atoms at a time, as a caller would, once an evaluation; a
 //! third folds the reference ζ's transition RDMs by
 //! `gradient::Tenants::pair_rdms` at its pair matrix ½ 𝒵. Checked:
 //!
@@ -20,20 +22,30 @@
 //!   (`docs/nevpt2_hessian.md`, "The bars": ζ's three shares); the
 //!   generator refuses an entry whose error estimate is past a tenth of
 //!   that.
+//! - **∂²T/∂R∂λ**, each coordinate's covector contracted with each of the
+//!   reference's columns Λ_j, and with Λ_j restricted to the packed pairs,
+//!   the CI rows and the Θ slots, against its `lxl`, `lxl_orbital`,
+//!   `lxl_ci` and `lxl_theta` at the same bar on every element.
 //! - **The polarized RDMs**, ½ (RDM(+) − RDM(−)) at c ± C S, against
 //!   `pair_rdms` at ½ 𝒵, within 1e-12 of the largest element.
 //! - **On `h2o_631g_sa3`, four lines at 1e-12 absolute**: (a) ζ = 0 gives
 //!   zeros; (b) the share at ζ₁ + ζ₂ less the shares at ζ₁ and ζ₂, ζ₁ the
 //!   reference's and ζ₂ a second fixed one; (c) roots 0 and 2 swapped,
 //!   their CI vectors and ζ re-indexed; (d) root 1's sign flipped with
-//!   every ζ on a pair holding it.
+//!   every ζ on a pair holding it. For ∂²T/∂R∂λ, each line for both
+//!   shares, (c) and (d) after the layout's permutation and sign: the CI
+//!   blocks re-indexed and every Θ slot negated where the relabelling
+//!   reverses its pair; root 1's CI rows and the Θ slots on a pair holding
+//!   it negated.
 //!
 //! Every input is the fixture's or fixed here, none from a backend's
 //! eigensolver or generator, so the reference holds on either card.
 //!
 //! Measured on the RTX 3080 (CUDA): ∂²T/∂R∂R within 3.0e-11 of a largest
-//! 1.8e-2 on SA2 and 1.8e-10 of 3.4e-2 on SA3, the polarized RDMs within
-//! 1.1e-15 of `pair_rdms`, the four lines under 2e-14; 2.5 s for both.
+//! 1.8e-2 on SA2 and 1.8e-10 of 3.4e-2 on SA3, ∂²T/∂R∂λ's four blocks
+//! within 6.5e-12 of 1.4e-2 on SA2 and 1.3e-11 of 2.4e-2 on SA3, the
+//! polarized RDMs within 1.1e-15 of `pair_rdms`, the eight lines under
+//! 3e-14; 3.3 s for both.
 
 #![allow(
     clippy::disallowed_macros,
@@ -298,9 +310,12 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
     (sx, tx)
 }
 
-/// One evaluation's results: ∂²T/∂R∂R, γ^ζ and Γ^ζ.
+/// One evaluation's results: ∂²T/∂R∂R, ∂²T/∂R∂λ, γ^ζ and Γ^ζ.
 struct Share {
     lxy: Vec<f64>,
+    /// A column a coordinate in the operator's layout at every pair's
+    /// rotation.
+    lxl: Vec<f64>,
     gamma: Vec<f64>,
     gamma2: Vec<f64>,
 }
@@ -581,7 +596,25 @@ impl Step<Run> for ProbeS {
                 ),
                 &mut lxy,
             )?;
-            out.shares.push(Share { lxy, gamma, gamma2 });
+            let mut lxl = vec![f64::NAN; n3 * (count + dim * nr + nr * (nr - 1) / 2)];
+            share.lxl(
+                manager,
+                (&s.dims, (&s.basis, &s.aux)),
+                held,
+                (&mut walk, &mut response, (&sets.0, &sets.1)),
+                (&sx, &hx),
+                m1,
+                &point,
+                &evaluation.zeta,
+                &polarized,
+                &mut lxl,
+            )?;
+            out.shares.push(Share {
+                lxy,
+                lxl,
+                gamma,
+                gamma2,
+            });
         }
         out.staging = Some(staging);
         Ok(())
@@ -853,8 +886,46 @@ fn off(got: &[f64], want: &[f64]) -> f64 {
         .fold(0.0_f64, |w, (g, f)| w.max((g - f).abs()))
 }
 
-/// ∂²T/∂R∂R against the reference at [`BAR`], and the polarized RDMs
-/// against `pair_rdms` within [`EXACT`] of their largest element.
+/// ∂²T/∂R∂λ's covectors `lxl` (a column of `size` a coordinate) against
+/// `case`'s `lxl` and its three restrictions at [`BAR`], Λ_j masked to
+/// the packed pairs (`count` of them), the CI rows (`ci`) and the Θ slots.
+fn check_lxl(name: &str, lxl: &[f64], case: &serde_json::Value, (count, ci): (usize, usize)) {
+    let columns: Vec<Vec<f64>> = (case["columns"].as_array().expect("columns").iter())
+        .map(floats)
+        .collect();
+    let size = columns[0].len();
+    let n3 = lxl.len() / size;
+    assert_eq!(n3 * size, lxl.len(), "a column a coordinate");
+    let blocks = [
+        ("lxl", 0..size),
+        ("lxl_orbital", 0..count),
+        ("lxl_ci", count..count + ci),
+        ("lxl_theta", count + ci..size),
+    ];
+    for (key, rows) in blocks {
+        let want = matrix(&case[key]["value"]);
+        let k = columns.len();
+        let mut got = vec![0.0; n3 * k];
+        for x in 0..n3 {
+            let covector = &lxl[x * size..][..size];
+            for (j, column) in columns.iter().enumerate() {
+                got[x * k + j] = rows.clone().map(|i| covector[i] * column[i]).sum();
+            }
+        }
+        let (gap, top) = (off(&got, &want), largest(&want));
+        println!(
+            "{name} ∂²T/∂R∂λ {key}: off the difference by {gap:.2e} of max {top:.3e} (bar {BAR:.0e})"
+        );
+        assert!(
+            top > 0.0 && gap <= BAR,
+            "{name} ∂²T/∂R∂λ {key}: off by {gap:e}"
+        );
+    }
+}
+
+/// ∂²T/∂R∂R and ∂²T/∂R∂λ against the reference at [`BAR`], and the
+/// polarized RDMs against `pair_rdms` within [`EXACT`] of their largest
+/// element.
 fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
     let probe = plan.output(ProbeS);
     let share = &probe.shares[0];
@@ -862,6 +933,10 @@ fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
     let (gap, top) = (off(&share.lxy, &want), largest(&want));
     println!("{name} ∂²T/∂R∂R: off the difference by {gap:.2e} of max {top:.3e} (bar {BAR:.0e})");
     assert!(top > 0.0 && gap <= BAR, "{name} ∂²T/∂R∂R: off by {gap:e}");
+    let s = plan.bus().shared();
+    let (m, nc, a) = s.orbitals;
+    let count = Pairs::new(m, nc, a).expect("the pairs").count();
+    check_lxl(name, &share.lxl, case, (count, ci_dim(s) * s.weights.len()));
     let folded = &plan.output(PairsS).folded;
     for (what, got, want) in [
         ("γ^ζ", &share.gamma, &folded[0]),
@@ -942,4 +1017,52 @@ fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {
     line("b, linear in ζ", off(lxy(3), &sum));
     line("c, roots 0 and 2 swapped", off(lxy(4), lxy(0)));
     line("d, root 1's sign", off(lxy(5), lxy(0)));
+    // ∂²T/∂R∂λ's four lines, (c) and (d) after the layout's permutation
+    // and sign.
+    let s = plan.bus().shared();
+    let (m, nc, a) = s.orbitals;
+    let count = Pairs::new(m, nc, a).expect("the pairs").count();
+    let dim = ci_dim(s);
+    let size = count + 3 * dim + 3;
+    let lxl = |k: usize| &shares[k].lxl;
+    let line = |what: &str, gap: f64| {
+        println!("h2o_631g_sa3 ∂²T/∂R∂λ ({what}): {gap:.2e} (bar {EXACT:.0e})");
+        assert!(gap <= EXACT, "h2o_631g_sa3 ∂²T/∂R∂λ ({what}): {gap:e}");
+    };
+    line("a, ζ = 0", largest(lxl(1)));
+    let sum: Vec<f64> = (lxl(0).iter().zip(lxl(2))).map(|(x, y)| x + y).collect();
+    line("b, linear in ζ", off(lxl(3), &sum));
+    // Each column of `of` in the reference labelling: its CI block of root
+    // r from `roots[r]`'s, negated by `ci_sign[r]`, its Θ slot p from
+    // `slots[p]`'s, signed.
+    let relabel = |of: &[f64], roots: [usize; 3], ci_sign: [f64; 3], slots: [(usize, f64); 3]| {
+        let mut to = of.to_vec();
+        for (column, from) in to.chunks_exact_mut(size).zip(of.chunks_exact(size)) {
+            for r in 0..3 {
+                for i in 0..dim {
+                    column[count + roots[r] * dim + i] = ci_sign[r] * from[count + r * dim + i];
+                }
+            }
+            for (p, &(q, sign)) in slots.iter().enumerate() {
+                column[count + 3 * dim + q] = sign * from[count + 3 * dim + p];
+            }
+        }
+        to
+    };
+    // Swapped: new root r is old 2 − r; new (0, 1) is old (1, 2) reversed,
+    // (0, 2) old (0, 2) reversed, (1, 2) old (0, 1) reversed.
+    let swapped = relabel(
+        lxl(4),
+        [2, 1, 0],
+        [1.0; 3],
+        [(2, -1.0), (1, -1.0), (0, -1.0)],
+    );
+    line("c, roots 0 and 2 swapped", off(&swapped, lxl(0)));
+    let flipped = relabel(
+        lxl(5),
+        [0, 1, 2],
+        [1.0, -1.0, 1.0],
+        [(0, -1.0), (1, 1.0), (2, -1.0)],
+    );
+    line("d, root 1's sign", off(&flipped, lxl(0)));
 }
