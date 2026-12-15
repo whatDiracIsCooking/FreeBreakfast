@@ -49,6 +49,21 @@ fn expected(name: &str) -> Expected {
         "h2co_skew_ccpvdz_sa3_weighted" => (4, (4, 3), 3, qd(&[Pc], 3)),
         "h2co_skew_ccpvdz_sa3_w424" => (4, (4, 3), 3, qd(&[Sc], 3)),
         "h4_631g_sa2" => (4, (2, 2), 2, qd(&[Sc, Pc], 2)),
+        // SC's state 1 and pair cross over and are not laddered (#1093).
+        "h2nb_sto3g_sa2_hessian" => (
+            4,
+            (4, 3),
+            2,
+            [
+                (Sc, State(0)),
+                (Pc, State(0)),
+                (Pc, State(1)),
+                (Pc, Pair(0, 1)),
+            ]
+            .to_vec(),
+        ),
+        // The coupling case's system: C_01's ladders, no Hessian.
+        "h2nb_sto3g_sa2" => (4, (4, 3), 2, Vec::new()),
         "nh3_c3v_631g_sa2_degenerate" => {
             (4, (8, 7), 2, [(Pc, Pair(0, 1)), (Pc, Seam(0, 1))].to_vec())
         }
@@ -97,7 +112,8 @@ fn every_carried_case_reads_whole() {
         );
         // The degenerate-pair ladders, PC-QD state 1 for the two `qd_`, at
         // the step's default floor.
-        let degenerate = CASES[9..].contains(&name) || name.ends_with("_degenerate");
+        let first = CASES.iter().position(|c| *c == "nh3_c3v_631g").unwrap();
+        let degenerate = CASES[first..].contains(&name) || name.ends_with("_degenerate");
         let state = name.starts_with("qd_").then_some(1);
         assert_eq!(case.state, state, "{name}");
         assert_eq!(case.pc_floor, degenerate.then_some(1e-10), "{name}");
@@ -124,6 +140,8 @@ fn every_carried_case_reads_whole() {
             .collect();
         assert_eq!(found, hessians, "{name}");
         for h in &case.hessians {
+            let k = h.block.len();
+            assert!(h.block.iter().all(|&c| c < case.k()), "{name}");
             assert_eq!(h.hessian.len(), k * k, "{name}");
             assert_eq!(h.bar.len(), k * k, "{name}");
             assert!(h.hessian.iter().all(|v| v.is_finite()), "{name}");

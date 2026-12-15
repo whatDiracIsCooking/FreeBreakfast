@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// Every carried case, by file stem: the one-root ladders, the QD
 /// ladders, then the degenerate-pair ones.
-pub const CASES: [&str; 17] = [
+pub const CASES: [&str; 19] = [
     "h2co_skew_sto3g",
     "nh3_cs_sto3g",
     "h2co_neardeg_sto3g",
@@ -20,6 +20,8 @@ pub const CASES: [&str; 17] = [
     "h2co_skew_ccpvdz_sa3_w424",
     "nh3_c3v_631g_sa2_degenerate",
     "h4_631g_sa2",
+    "h2nb_sto3g_sa2",
+    "h2nb_sto3g_sa2_hessian",
     "nh3_c3v_631g",
     "nh3_near_631g",
     "nh3_split_631g",
@@ -49,12 +51,17 @@ pub enum Quantity {
     Seam(usize, usize),
 }
 
-/// One recorded Hessian, `k × k` row-major in the case's
-/// [`Case::coordinates`], hartree/bohr².
+/// One recorded Hessian, `b × b` row-major over its [`Hessian::block`]
+/// of the case's [`Case::coordinates`], hartree/bohr².
 #[derive(Debug)]
 pub struct Hessian {
     pub scheme: Scheme,
     pub quantity: Quantity,
+    /// The coordinates the ladder differenced, indices of the case's
+    /// rows: every one but where its `steps.<scheme>.coordinates` names
+    /// fewer (`h2nb_sto3g_sa2_hessian`'s, along whose others the surface
+    /// crosses over and does not ladder).
+    pub block: Vec<usize>,
     /// The finest rung's, symmetrized.
     pub hessian: Vec<f64>,
     /// Per element, the tolerance an analytic Hessian is held to.
@@ -149,12 +156,14 @@ fn pair(v: &Value) -> (usize, usize) {
     (usize_of(&p[0]), usize_of(&p[1]))
 }
 
-fn hessian(entry: &Value, scheme: Scheme, quantity: Quantity, k: usize) -> Hessian {
+fn hessian(entry: &Value, scheme: Scheme, quantity: Quantity, block: &[usize]) -> Hessian {
+    let b = block.len();
     Hessian {
         scheme,
         quantity,
-        hessian: square(&entry["hessian"], k),
-        bar: square(&entry["bar"], k),
+        block: block.to_vec(),
+        hessian: square(&entry["hessian"], b),
+        bar: square(&entry["bar"], b),
         failing_pairs: entry["failing_pairs"]
             .as_array()
             .map(|p| p.iter().map(pair).collect())
@@ -205,13 +214,28 @@ pub fn read(name: &str) -> Case {
         ("sc", Scheme::Sc),
         ("pc", Scheme::Pc),
     ];
+    let labels: Vec<&str> = doc["coordinates"]["labels"]
+        .as_array()
+        .map(|l| l.iter().map(|s| s.as_str().expect("a label")).collect())
+        .unwrap_or_default();
     let mut hessians = Vec::new();
     for (key, scheme) in schemes {
         let Some(entry) = doc.get(key).filter(|e| e.is_object()) else {
             continue;
         };
+        let block: Vec<usize> = match doc["steps"][key]["coordinates"].as_array() {
+            Some(rows) => rows
+                .iter()
+                .map(|r| {
+                    let r = r.as_str().expect("a label");
+                    let at = labels.iter().position(|l| *l == r);
+                    at.unwrap_or_else(|| panic!("{name}: no coordinate {r}"))
+                })
+                .collect(),
+            None => (0..k).collect(),
+        };
         if entry.get("hessian").is_some() {
-            hessians.push(hessian(entry, scheme, Quantity::Root, k));
+            hessians.push(hessian(entry, scheme, Quantity::Root, &block));
             continue;
         }
         for (list, of) in [("states", "state"), ("pairs", "pair"), ("seams", "seam")] {
@@ -227,7 +251,7 @@ pub fn read(name: &str) -> Case {
                         Quantity::Seam(p, q)
                     }
                 };
-                hessians.push(hessian(e, scheme, quantity, k));
+                hessians.push(hessian(e, scheme, quantity, &block));
             }
         }
     }

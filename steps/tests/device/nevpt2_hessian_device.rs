@@ -18,7 +18,9 @@
 //! `df_qd_sc_nevpt2_hessian_gpu.cpp` cases: `h2co_skew_ccpvdz_sa3`'s three
 //! states at equal weights and at 0.4/0.2/0.4 (`_w424`), slow; and
 //! `h4_631g_sa2`'s two (6-31G / cc-pVDZ-JKFIT, CAS(2,2)), state 0 the push
-//! gate's QD case, the cheapest. Each
+//! gate's QD case, the cheapest; and `h2nb_sto3g_sa2`'s state 0 (C2v,
+//! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
+//! `h2nb_sto3g_sa2_hessian`'s laddered block, slow. Each
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
@@ -939,4 +941,150 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
     for (x, r) in cp.residuals().iter().enumerate() {
         assert!(*r < 1e-10, "column {x}: residual {r:e}");
     }
+}
+
+/// The ladder's bar factor on `h2nb_sto3g_sa2_hessian`'s elements,
+/// `cpp-final`'s `kBars`: its SC bars are the floor, 1.7e-8
+/// hartree/bohr² at the largest, near the analytic Hessian's own solves.
+const H2NB_BARS: f64 = 2.0;
+/// The largest element allowed between two irreps, hartree/bohr²: C2v's
+/// zeros, to the solves' residuals through the first-order form.
+const ACROSS_IRREPS: f64 = 1e-9;
+
+/// QD state 0 of `h2nb_sto3g_sa2` (H₂N–B, STO-3G, CAS(4,3), SA2 over
+/// 1A1 and 1B2, SC) from its config in its golden's symmetry-adapted
+/// coordinates (#4153), `cpp-final`'s
+/// `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations` and the state-0
+/// halves of `CoupledA1B2RefusesStateOne` and `ScCoupledA1B2FlagsNoPair`:
+/// the CASSCF's roots the golden's within 1e-8 hartree each; no pair of
+/// coordinates partnered nor refused (#953's SC expected-refusal set is
+/// empty: the rigid translations, round-off directions, break no
+/// symmetry) and the defect 0; no element between two irreps past 1e-9;
+/// and every element of `h2nb_sto3g_sa2_hessian`'s SC state-0 block
+/// (every coordinate but B1 1, B2 1 and B2 2, along which SC's surface
+/// crosses over and does not ladder, #1093), the A1 vibrations' among
+/// them, within twice its bar, in the golden's frame Q H Qᵀ. State 1 is
+/// #4185's (SC's conditioning refusal).
+/// Slow (#4153): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let name = "h2nb_sto3g_sa2";
+    let golden = reference(name);
+    let whole = reference(&format!("{name}_hessian"));
+    assert_eq!(golden["coordinates"], whole["coordinates"], "one frame");
+    assert!(
+        golden["expected_refusals"]["sc"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "SC refuses nothing"
+    );
+    let q = rows(&golden["coordinates"]["vectors"]);
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        (v.as_array().unwrap().iter())
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (labels, irreps) = (
+        strings(&golden["coordinates"]["labels"]),
+        strings(&golden["coordinates"]["irreps"]),
+    );
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let text = format!(
+        "{text}contraction = \"sc\"\n[hessian]\nroot = 0\nterms = true\n{}",
+        key(&q)
+    );
+    let mut config = Config::parse(&text, &dir).unwrap();
+    let output = common::fresh_output("nevpt2_hessian_qd_h2nb_state0");
+    config.output = Some(output.clone());
+    let started = std::time::Instant::now();
+    let ran = run(config, Backing::Real).expect("state 0's run");
+    println!(
+        "{name} QD state 0's chain ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    for line in ran.report() {
+        println!("{line}");
+    }
+    let roots = whole["reference"]["casscf_energies"].as_array().unwrap();
+    let energies = ran.plan.output(CasscfStep).energies().to_vec();
+    assert_eq!(energies.len(), roots.len(), "the roots");
+    for (got, want) in energies.iter().zip(roots) {
+        let want = want.as_f64().unwrap();
+        println!("E_CASSCF {got:.12} against {want:.12}");
+        assert!((got - want).abs() <= ENERGY_BAR, "E_CASSCF {got}");
+    }
+    let report = ran.plan.output(Nevpt2HessianResponseStep).report();
+    println!(
+        "partnered pairs {}, defect {:.1e}",
+        report.pairs, report.defect
+    );
+    assert_eq!(report.pairs, 0, "no coordinate partnered");
+    assert!(report.defect == 0.0, "defect {:e}", report.defect);
+
+    let out = ran.plan.output(Nevpt2HessianStep);
+    let total = in_reference_frame(&golden, out.total());
+    let k = q.len();
+    let (mut across, mut across_at) = (0.0_f64, 0);
+    for e in (0..k * k).filter(|e| irreps[e / k] != irreps[e % k]) {
+        if total[e].abs() > across {
+            (across, across_at) = (total[e].abs(), e);
+        }
+    }
+    println!(
+        "largest element across irreps {across:.2e} at ({}, {}), max |H| {:.6e}",
+        labels[across_at / k],
+        labels[across_at % k],
+        common::max_abs(&total)
+    );
+    assert!(across <= ACROSS_IRREPS, "across irreps {across:e}");
+
+    let laddered = strings(&whole["steps"]["sc"]["coordinates"]);
+    let at: Vec<usize> = (laddered.iter())
+        .map(|l| labels.iter().position(|m| m == l).unwrap())
+        .collect();
+    let want = &whole["sc"]["states"][0];
+    assert_eq!(want["state"].as_u64(), Some(0), "the golden's state");
+    let (hessian, bar) = (rows(&want["hessian"]), rows(&want["bar"]));
+    assert_eq!(hessian.len(), at.len(), "the block");
+    let (mut worst, mut worst_at, mut a1) = (0.0_f64, (0, 0), 0.0_f64);
+    for (a, &i) in at.iter().enumerate() {
+        for (b, &j) in at.iter().enumerate() {
+            let miss = (total[i * k + j] - hessian[a][b]).abs() / bar[a][b];
+            if miss > worst {
+                (worst, worst_at) = (miss, (a, b));
+            }
+            if irreps[i] == "A1" && irreps[j] == "A1" && !labels[i].starts_with("T_") {
+                a1 = a1.max(miss);
+            }
+        }
+    }
+    let (a, b) = worst_at;
+    println!(
+        "worst element ({}, {}): {:.10} against {:.10}, {worst:.3} of its bar {:.2e} \
+         (allowed {H2NB_BARS}); the A1 vibrations' worst {a1:.3}; asymmetry {:.2e}, sum rule \
+         {:.2e}",
+        laddered[a],
+        laddered[b],
+        total[at[a] * k + at[b]],
+        hessian[a][b],
+        bar[a][b],
+        out.asymmetry(),
+        out.sum_rule()
+    );
+    assert!(
+        worst <= H2NB_BARS,
+        "({}, {}) at {worst} of its bar",
+        laddered[a],
+        laddered[b]
+    );
 }
