@@ -55,7 +55,7 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`pc_lift`** (#4041): PC's Schur lift ("PC"), each class's ℓ and t*
   along a path of the CI vector, over the base walk's null modes.
 - **`hessian_product`** (#3355, #3992, #3993, #3994, #4013, #4018,
-  #3358, #3359, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
+  #3358, #3359, #4089, #4090, #4088, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
   and their QD forms.
 - **`hessian_tangents`** (#3351, #3356, #3364): the parameter responses
   κ_oo and θ, and the total tangent t_x.
@@ -981,7 +981,10 @@ memory beside the budget's charge, all on CUDA on one card.
 | The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356; its checks at equal weights on water #4015, at partly equal ones #4016, on the named systems #3981 |
 | PC-QD's effective Hamiltonian's product | #3357 |
 | `pc_hessian_product` and the lift's report | #3358 |
-| `qd_sc_hessian_product` at any W, with the weight slot | #3359 |
+| `qd_adjoint_tangent`, the QD body: the tangent of E[W]'s adjoint at fixed weights along (ḣ, Ḃ, {ċ_r}), the pair walk's second order passed in | #3359 |
+| `qd_sc_hessian_product` at fixed weights: Φ^SA's tangent, X and A, the root set's terms, the report | #4089 |
+| `qd_sc_hessian_product` against the five-point difference | #4090 |
+| `qd_sc_hessian_product`'s weight slot ẇ and the weight derivative's tangent | #4088 |
 | τκ, κκ, the κ_oo rows, the mixing refusal, the coordinates and Σ ⟨t, product t⟩ with the partnered pairs | #3360 |
 | The assembly's difference on `h2co_skew_sto3g` and `nh3_cs_sto3g`'s A′–A″ block | #4022 |
 | E_ρ's three places, and x with every pair's rotation | #3361 |

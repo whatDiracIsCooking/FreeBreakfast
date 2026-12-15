@@ -68,7 +68,7 @@
 //! | `qd_sc_energy`, `qd_pc_energy` | [`builders`], then the caller's `sc_effective_hamiltonian` or `pc_effective_hamiltonian` |
 //! | `qd_adjoint`, `qd_sc_adjoint`, `qd_pc_adjoint`, `qd_adjoints` | [`qd_adjoint`], the walk passed in, one W a call |
 //! | `check_weights` | none: the functional is defined at any weights, ∂E/∂w_r its derivative off their sum's 1 |
-//! | `QdBuilderBars`, `QdFixedBars` | not ported: the Hessian's (#3341) |
+//! | `QdBuilderBars`, `QdFixedBars` | not ported here: the kept bars of [`super::hessian_product::qd_adjoint_tangent`] |
 //! | the walk's transition callback | the hand-off [`qd_adjoint`] gives the walk |
 
 use std::ops::DerefMut;
@@ -277,7 +277,7 @@ pub(super) fn traces(
     clippy::too_many_arguments,
     reason = "the sizes, δ, the two operands and the three bars"
 )]
-fn traces_adjoint(
+pub(super) fn traces_adjoint(
     gpu: &GpuResources,
     (a, per_electron): (usize, f64),
     delta: Part<'_, f64>,
