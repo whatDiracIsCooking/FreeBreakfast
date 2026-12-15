@@ -63,6 +63,17 @@
 //! d and g are the Coulomb densities of the whole core and of the active
 //! space. 5. ε comes down to the host, whose finish reads it.
 //!
+//! **Streamed** ([`builders_streamed`], [`sc_adjoint_streamed`]), B_cv,
+//! B_vc and B_cc are never formed on gpu0: B_cc's diagonal comes out of
+//! B's row batches as B_vv's does, d is `jl,j->l` over it, and the six
+//! terms over B_cv or B_cc (h1e_v_sr's, both of h1e_v_sir's, h1e_v_si's
+//! `jtl,jil`, and ε's two dots) are added a run of the whole core's rows
+//! at a time, the run's rows of B up from its host end, ε_i's `ijl,jil`
+//! over the run's rows for both operands, B symmetric. Backwards, the
+//! same runs' bars on B_cv and B_cc come down and are added onto Λ's rows
+//! on the host. The walk reads B_cv and B_vc streamed from B's host end;
+//! its bars on them stay on gpu0.
+//!
 //! # The frozen core
 //!
 //! **The split is by reader** (`docs/nevpt2_gradient.md`, "Frozen core"):
@@ -146,7 +157,7 @@
 //! frozen ones' rows and columns included.
 
 use std::cell::Cell;
-use std::ops::DerefMut;
+use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -164,7 +175,8 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{
-    Counts, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, mo_blocks_adjoint_rows,
+    Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint,
+    mo_blocks_adjoint_rows, streamed_scratch,
 };
 use super::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
@@ -442,6 +454,93 @@ impl Functional {
         let (m, q) = (self.n_mo(), self.counts.aux);
         rows(m * q, m) * m * q
     }
+
+    /// The doubles of [`builders_streamed`]' arrays and of
+    /// [`sc_adjoint_streamed`]'s bars: [`Self::arrays_len`]'s layout
+    /// without B_cv, B_vc and B_cc, the core's δ a vector of ones; and its
+    /// bars beside the walk's B_cv and B_vc bars, over the correlated
+    /// core, which stay on gpu0.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let (q, c, v) = (10, 2, 5);
+    /// let counts = Counts { aux: q, core: c, act: 4, virt: v };
+    /// let f = Functional { counts, frozen: 1, electrons: 4 };
+    /// let (arrays, bars) = f.streamed_lens();
+    /// let cw = c + 1;
+    /// let cubic = q * (cw * v + v * c + cw * cw) + cw * cw - cw;
+    /// assert_eq!(arrays, f.arrays_len() - cubic);
+    /// assert_eq!(bars, arrays + 2 * q * c * v);
+    /// ```
+    #[must_use]
+    pub fn streamed_lens(&self) -> (usize, usize) {
+        let s = Shape::of(self);
+        let len = |held| s.holding(held).lens().iter().sum();
+        (len(Holds::Streamed), len(Holds::WalkBars))
+    }
+
+    /// The `(device, pinned)` doubles of scratch [`builders_streamed`]
+    /// and [`sc_adjoint_streamed`] take over a CI vector of `n_det`
+    /// determinants beside the walk's, which reuses the one scratch in
+    /// turn: [`Self::adjoint_scratch`]'s over the streamed layout, but for
+    /// Λ's copy, Λ being symmetrized on the host, and for a run of the
+    /// whole core's rows (B's, B_cv's and B_cc's and their bars, the
+    /// widest under the tile's cap, [`with_tile_cap`], never under one
+    /// row); and the host end's, the forward's beside the run's rows of
+    /// B going up and a row of Λ coming down.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let f = Functional {
+    ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+    ///     frozen: 1,
+    ///     electrons: 4,
+    /// };
+    /// let (device, pinned) = f.streamed_scratch(36).unwrap();
+    /// let (one_row, _) = with_tile_cap(1, || f.streamed_scratch(36)).unwrap();
+    /// assert!(one_row < device);
+    /// assert!(pinned >= 3 * 12 * 10);
+    /// ```
+    ///
+    /// # Errors
+    /// `InvalidConfig` for an einsum or its adjoint the lowering refuses
+    /// at these counts.
+    pub fn streamed_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
+        let s = Shape::of(self).holding(Holds::Streamed);
+        let (m, q) = (s.m(), s.q);
+        let width = core_run(&s);
+        let mut device = h2e_scratch(s.a)
+            .max(capped(n_det, |w| rdm3_scratch_len(s.a, w)))
+            .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
+            .max(m * m)
+            .max(m * q)
+            .max(run_need(&s, width)?);
+        for build in BUILDS {
+            for term in terms(build, s.held) {
+                let dims: Vec<Dims> = term.ops.iter().map(|&f| s.dims(f)).collect();
+                let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
+                let out = s.dims(build.out);
+                let need = match term.batched {
+                    true => quadratic_scratch(term.spec, &dims)?
+                        .max(term_adjoint_scratch(term.spec, &dims)?),
+                    false => {
+                        let mut need = einsum_scratch(term.spec, &dims, out.s())?;
+                        for k in 0..dims.len() {
+                            need = need.max(einsum_adjoint_scratch(term.spec, &dims, k, out.s())?);
+                        }
+                        need
+                    }
+                };
+                device = device.max(need);
+            }
+        }
+        let pinned = s.pinned().max(width * m * q).max(s.cw * q);
+        Ok((device, pinned))
+    }
 }
 
 /// One array of the builders', in the order `arrays` lays them out.
@@ -676,6 +775,22 @@ pub(super) struct Shape {
     pub(super) c: usize,
     pub(super) a: usize,
     pub(super) v: usize,
+    /// Which of the `n_aux n_core n_virt` and `n_aux n_core²` runs the
+    /// layout holds.
+    pub(super) held: Holds,
+}
+
+/// The O(N³) runs a layout holds: B_cv, B_vc and B_cc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// All three: the resident builders', the Hessian's.
+    All,
+    /// None, and the whole core's δ a vector of ones: the streamed
+    /// builders' arrays, B on its host end.
+    Streamed,
+    /// The walk's B_cv and B_vc bars over the correlated core, and no
+    /// B_cc: the streamed builders' bars.
+    WalkBars,
 }
 
 impl Shape {
@@ -688,7 +803,13 @@ impl Shape {
             c: k.core,
             a: k.act,
             v: k.virt,
+            held: Holds::All,
         }
+    }
+
+    /// The same counts in the layout `held`.
+    pub(super) fn holding(self, held: Holds) -> Shape {
+        Shape { held, ..self }
     }
 
     pub(super) fn m(&self) -> usize {
@@ -705,12 +826,25 @@ impl Shape {
     }
 
     pub(super) fn dims(&self, field: Field) -> Dims {
-        let Shape { q, cw, c, a, v, .. } = *self;
-        let d = |of: &[usize]| {
-            let mut out = Dims([0; 6], of.len());
-            out.0[..of.len()].copy_from_slice(of);
-            out
-        };
+        let Shape {
+            q, cw, c, v, held, ..
+        } = *self;
+        let d = dims_of;
+        match (field, held) {
+            (F::Cv, Holds::All) => d(&[cw, v, q]),
+            (F::Cv, Holds::WalkBars) => d(&[c, v, q]),
+            (F::Vc, Holds::All | Holds::WalkBars) => d(&[v, c, q]),
+            (F::Cc, Holds::All) => d(&[cw, cw, q]),
+            (F::Cv | F::Vc | F::Cc, _) => d(&[0, q]),
+            (F::DeltaC, Holds::Streamed | Holds::WalkBars) => d(&[cw]),
+            (field, _) => self.resident_dims(field),
+        }
+    }
+
+    /// Every array's extents but the O(N³) runs' and the streamed δ's.
+    fn resident_dims(&self, field: Field) -> Dims {
+        let Shape { q, cw, a, v, c, .. } = *self;
+        let d = dims_of;
         match field {
             F::Aa => d(&[a, a, q]),
             F::Ca => d(&[cw, a, q]),
@@ -793,13 +927,14 @@ impl Built<'_> {
     }
 
     /// The class walk's five blocks: B_ca's and B_cv's rows past the
-    /// frozen core, B_vc over the correlated core.
+    /// frozen core, B_vc over the correlated core; B_cv and B_vc empty
+    /// from [`builders_streamed`], whose walk reads them streamed.
     #[must_use]
     pub fn blocks(&self) -> MoBlocks<Part<'_, f64>> {
         let s = &self.shape;
         let tail = |field: Field, row: usize| {
             let (at, len) = s.run(field);
-            let skip = s.f * row * s.q;
+            let skip = (s.f * row * s.q).min(len);
             part(&self.arrays, at + skip, len - skip)
         };
         MoBlocks {
@@ -1077,7 +1212,10 @@ pub(super) fn frame_bars<'r>(
         aa: whole(aa),
         ca: part_mut(ca, s.f * a * q, c * a * q),
         va: whole(va),
-        cv: part_mut(cv, s.f * v * q, c * v * q),
+        cv: match s.held {
+            Holds::WalkBars => whole(cv),
+            _ => part_mut(cv, s.f * v * q, c * v * q),
+        },
         vc: whole(vc),
     }
 }
@@ -1101,6 +1239,22 @@ pub(super) fn bars_onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    onto_rows(gpu, f, runs, lambda, host, scratch, false)
+}
+
+/// [`bars_onto_rows`], or, `streamed`, over the streamed builders' bars
+/// ([`Holds::WalkBars`]: B_cv's the walk's, over the correlated core, and
+/// no B_cc's), each run added onto Λ's rows rather than overwriting them.
+#[allow(clippy::too_many_arguments, reason = "bars_onto_rows' and the layout")]
+fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    runs: &[PartMut<'_, f64>],
+    lambda: &mut [f64],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    streamed: bool,
+) -> Status {
     let (m, q) = (f.n_mo(), f.counts.aux);
     let row = m * q;
     let room = host.as_ref().map_or(0, |h| h.len());
@@ -1123,18 +1277,23 @@ pub(super) fn bars_onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         core: f.frozen + f.counts.core,
         ..f.counts
     };
+    // Streamed, B_cv's bar is the walk's, over the frame.
+    let (cv, walk_cv) = match streamed {
+        true => (none, read(F::Cv)),
+        false => (read(F::Cv), none),
+    };
     let builders = MoBlocks {
         aa: read(F::Aa),
         ca: read(F::Ca),
         va: read(F::Va),
-        cv: read(F::Cv),
+        cv,
         vc: none,
     };
     let walk_vc = MoBlocks {
         aa: none,
         ca: none,
         va: none,
-        cv: none,
+        cv: walk_cv,
         vc: read(F::Vc),
     };
     let stream = gpu.stream();
@@ -1164,7 +1323,14 @@ pub(super) fn bars_onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )?;
         let end = crate::home(host, "nevpt2 builders backwards'");
         let end = turn_read!(stream.download(end, &part(&run, 0, nb * row))?)?;
-        lambda[p0 * row..(p0 + nb) * row].copy_from_slice(&end[..nb * row]);
+        let rows = &mut lambda[p0 * row..(p0 + nb) * row];
+        match streamed {
+            true => rows
+                .iter_mut()
+                .zip(&end[..nb * row])
+                .for_each(|(l, b)| *l += b),
+            false => rows.copy_from_slice(&end[..nb * row]),
+        }
         *host = Some(end);
         p0 += nb;
     }
@@ -1185,6 +1351,430 @@ pub(super) fn symmetrize_host(x: &mut [f64], (n, rest): (usize, usize)) {
             }
         }
     }
+}
+
+/// Where a core-row term's output lies against the run of rows `[j0,
+/// j0 + n)`: whole, its share summed over the run; its elements `j0..`
+/// (ε_i's); or its columns `j0..` (h1e_v_sir's `ial,l`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Along {
+    Whole,
+    Rows,
+    Columns,
+}
+
+/// The streamed builders' terms over B_cv and B_cc, each added a run of
+/// the whole core's rows at a time: its output, the term over the run's
+/// rows of B_cv, B_ca and B_cc, and where the run's share lands. ε_i's
+/// `ijl,jil` reads the run's rows for both, B_cc symmetric.
+const RUNS: &[(Field, Term, Along)] = &[
+    (
+        F::Sr,
+        term("jal,jtl->at", &[F::Cv, F::Ca], -1.0),
+        Along::Whole,
+    ),
+    (
+        F::SiW,
+        term("jtl,jil->ti", &[F::Ca, F::Cc], -1.0),
+        Along::Whole,
+    ),
+    (
+        F::SirW,
+        term("ial,l->ai", &[F::Cv, F::D], 2.0),
+        Along::Columns,
+    ),
+    (
+        F::SirW,
+        term("jal,jil->ai", &[F::Cv, F::Cc], -1.0),
+        Along::Whole,
+    ),
+    (
+        F::EpsC,
+        dot("ijl,ijl->i", &[F::Cc, F::Cc], -1.0),
+        Along::Rows,
+    ),
+    (
+        F::EpsV,
+        dot("jal,jal->a", &[F::Cv, F::Cv], -1.0),
+        Along::Whole,
+    ),
+];
+
+/// d streamed: the sum of B_cc's diagonal over the whole core, the δ of
+/// the core a vector of ones.
+static D_STREAMED: Term = term("jl,j->l", &[F::Ccd, F::DeltaC], 1.0);
+
+/// `build`'s terms in `held`'s layout: every term, or, streamed, those
+/// over no B_cv or B_cc (the core's runs add the rest, [`RUNS`]) and d
+/// from B_cc's diagonal.
+fn terms(build: &'static Build, held: Holds) -> impl Iterator<Item = &'static Term> {
+    let streamed = held == Holds::Streamed;
+    let d = (streamed && build.out == F::D).then_some(&D_STREAMED);
+    build
+        .terms
+        .iter()
+        .filter(move |t| {
+            !streamed || (build.out != F::D && !t.ops.iter().any(|o| matches!(o, F::Cv | F::Cc)))
+        })
+        .chain(d)
+}
+
+/// Extents from a slice.
+fn dims_of(of: &[usize]) -> Dims {
+    let mut out = Dims([0; 6], of.len());
+    out.0[..of.len()].copy_from_slice(of);
+    out
+}
+
+/// An operand's extents over a run of `n` core rows: B_cv's, B_ca's and
+/// B_cc's rows, every other array whole.
+fn run_dims(s: &Shape, field: Field, n: usize) -> Dims {
+    match field {
+        F::Cv => dims_of(&[n, s.v, s.q]),
+        F::Ca => dims_of(&[n, s.a, s.q]),
+        F::Cc => dims_of(&[n, s.cw, s.q]),
+        other => s.dims(other),
+    }
+}
+
+/// A core-row term's output extents over a run of `n` rows.
+fn run_out(s: &Shape, out: Field, along: Along, n: usize) -> Dims {
+    match along {
+        Along::Whole => s.dims(out),
+        Along::Rows => dims_of(&[n]),
+        Along::Columns => dims_of(&[s.v, n]),
+    }
+}
+
+/// The doubles a run of core rows takes besides its terms' scratch: B's
+/// rows staged, B_cv's and B_cc's, a column block of h1e_v_sir's, and
+/// the bars on B_cv's and B_cc's rows.
+fn run_row(s: &Shape) -> usize {
+    (s.m() + 2 * (s.v + s.cw)) * s.q + s.v
+}
+
+/// The widest run of the whole core's rows under the tile's cap, never
+/// under one row.
+fn core_run(s: &Shape) -> usize {
+    rows(run_row(s), s.cw)
+}
+
+/// The doubles a run of `n` core rows takes, forward and backwards: its
+/// [`run_row`]s, then the most of its terms' and their adjoints'.
+fn run_need(s: &Shape, n: usize) -> Result<usize> {
+    let mut work = 0;
+    for (out, t, along) in RUNS {
+        let dims: Vec<Dims> = t.ops.iter().map(|&o| run_dims(s, o, n)).collect();
+        let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
+        let o = run_out(s, *out, *along, n);
+        let need = match t.batched {
+            true => quadratic_scratch(t.spec, &dims)?.max(term_adjoint_scratch(t.spec, &dims)?),
+            false => {
+                let mut need = einsum_scratch(t.spec, &dims, o.s())?;
+                for k in 0..dims.len() {
+                    need = need.max(einsum_adjoint_scratch(t.spec, &dims, k, o.s())?);
+                }
+                need
+            }
+        };
+        work = work.max(need);
+    }
+    Ok(n * run_row(s) + work)
+}
+
+/// The front of `scratch` cut into a run's tenants at [`core_run`]'s
+/// width: B's rows, B_cv's, B_cc's, h1e_v_sir's column block, B_cv's and
+/// B_cc's bars, and the terms' work after them.
+macro_rules! run_tenants {
+    ($s:expr, $scratch:expr; $staged:ident, $cv:ident, $cc:ident, $col:ident, $cv_bar:ident, $cc_bar:ident, $work:ident) => {
+        let (m, q, w) = ($s.m(), $s.q, core_run($s));
+        let mut whole = part_mut($scratch, 0, $scratch.len());
+        let (mut $staged, mut rest) = split_at_mut(&mut whole, w * m * q);
+        let (mut $cv, mut rest) = split_at_mut(&mut rest, w * $s.v * q);
+        let (mut $cc, mut rest) = split_at_mut(&mut rest, w * $s.cw * q);
+        let (mut $col, mut rest) = split_at_mut(&mut rest, w * $s.v);
+        let (mut $cv_bar, mut rest) = split_at_mut(&mut rest, w * $s.v * q);
+        #[allow(unused_mut, reason = "the forward's bars are not written")]
+        let (mut $cc_bar, mut $work) = split_at_mut(&mut rest, w * $s.cw * q);
+    };
+}
+
+/// Rows `rows` of the whole core of the host B up through the host end
+/// into `staged`, and their B_cv and B_cc permuted out of it into `cv`
+/// and `cc`, each `[j][x][Q]` over the run.
+#[track_caller]
+fn stage_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    s: &Shape,
+    b: &[f64],
+    rows: Range<usize>,
+    host: &mut Option<H>,
+    (staged, cv, cc): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+    ),
+) -> Status {
+    let (m, q, n) = (s.m(), s.q, rows.len());
+    let mut up = part_mut(staged, 0, n * m * q);
+    put(
+        gpu,
+        host,
+        &mut up,
+        b[rows.start * m * q..rows.end * m * q].iter().copied(),
+    )?;
+    let up = part(&up, 0, n * m * q);
+    let rows_of = |to: &mut PartMut<'_, f64>, (x0, nx): (usize, usize)| {
+        let from = Block::of(&[n, m, q], &[0, x0, 0], &[n, nx, q]);
+        permute(
+            gpu,
+            1.0,
+            (&up, &from),
+            0.0,
+            (&mut part_mut(to, 0, n * nx * q), &Block::whole(&[n, nx, q])),
+        )
+    };
+    rows_of(cv, s.space(Space::Virt))?;
+    rows_of(cc, s.space(Space::Core))
+}
+
+/// The streamed builders' terms over B_cv and B_cc ([`RUNS`]) onto
+/// `runs`, the arrays, a run of the whole core's rows of the host B at a
+/// time.
+#[track_caller]
+fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    s: &Shape,
+    b: &[f64],
+    runs: &mut [PartMut<'_, f64>],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (q, cw, v, a) = (s.q, s.cw, s.v, s.a);
+    run_tenants!(s, scratch; staged, cv, cc, col, _cv_bar, _cc_bar, work);
+    let width = core_run(s);
+    let mut j0 = 0;
+    while j0 < cw {
+        let n = width.min(cw - j0);
+        stage_rows(gpu, s, b, j0..j0 + n, host, (&mut staged, &mut cv, &mut cc))?;
+        for (out, t, along) in RUNS {
+            let dims: Vec<Dims> = t.ops.iter().map(|&o| run_dims(s, o, n)).collect();
+            let (target, others) = split(runs, *out);
+            let (ca, d, delta) = (others.get(F::Ca), others.get(F::D), others.get(F::DeltaA));
+            let operands: Vec<(Part<'_, f64>, &[usize])> = t
+                .ops
+                .iter()
+                .zip(&dims)
+                .map(|(&o, dd)| {
+                    let p = match o {
+                        F::Cv => part(&cv, 0, n * v * q),
+                        F::Cc => part(&cc, 0, n * cw * q),
+                        F::Ca => part(&ca, j0 * a * q, n * a * q),
+                        _ => part(&d, 0, d.len()),
+                    };
+                    (p, dd.s())
+                })
+                .collect();
+            let o = run_out(s, *out, *along, n);
+            match (along, t.batched) {
+                (Along::Rows, _) => {
+                    let mut at = part_mut(target, j0, n);
+                    quadratic(gpu, t.spec, &operands, delta, t.scale, &mut at, &mut work)?;
+                }
+                (_, true) => {
+                    quadratic(gpu, t.spec, &operands, delta, t.scale, target, &mut work)?;
+                }
+                (Along::Whole, false) => {
+                    einsum(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        None,
+                        t.scale,
+                        (target, o.s()),
+                        &mut work,
+                    )?;
+                }
+                (Along::Columns, false) => {
+                    let mut block = part_mut(&mut col, 0, v * n);
+                    gpu.stream().zero(&mut block)?;
+                    einsum(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        None,
+                        t.scale,
+                        (&mut block, o.s()),
+                        &mut work,
+                    )?;
+                    let at = Block::of(&[v, cw], &[0, j0], &[v, n]);
+                    permute(
+                        gpu,
+                        1.0,
+                        (&part(&block, 0, v * n), &Block::whole(&[v, n])),
+                        1.0,
+                        (target, &at),
+                    )?;
+                }
+            }
+        }
+        j0 += n;
+    }
+    Ok(())
+}
+
+/// `src` down through the host end and added onto the host Λ, `[n][x][Q]`
+/// over Λ's rows `rows` and its columns from `x0` on.
+#[track_caller]
+fn add_down<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (m, q): (usize, usize),
+    host: &mut Option<H>,
+    src: &Part<'_, f64>,
+    lambda: &mut [f64],
+    (rows, x0): (Range<usize>, usize),
+) -> Status {
+    let end = crate::home(host, "nevpt2 builders backwards'");
+    let end = turn_read!(gpu.stream().download(end, src)?)?;
+    let line = src.len() / rows.len().max(1);
+    for (k, p) in rows.enumerate() {
+        let at = (p * m + x0) * q;
+        let to = &mut lambda[at..at + line];
+        to.iter_mut()
+            .zip(&end[k * line..(k + 1) * line])
+            .for_each(|(l, b)| *l += b);
+    }
+    *host = Some(end);
+    Ok(())
+}
+
+/// [`runs_forward`] backwards: each run's terms' adjoints from the
+/// outputs' bars in `bars` (complete before the table runs backwards),
+/// onto B_ca's and d's bars there and onto the run's B_cv and B_cc bars,
+/// which come down and are added onto the host Λ's rows, the run's.
+#[allow(clippy::too_many_arguments, reason = "the forward's, the bars and Λ")]
+#[track_caller]
+fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    s: &Shape,
+    (b, built): (&[f64], &Built<'_>),
+    bars: &mut [PartMut<'_, f64>],
+    lambda: &mut [f64],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (m, q, cw, v, a) = (s.m(), s.q, s.cw, s.v, s.a);
+    let (v0, _) = s.space(Space::Virt);
+    run_tenants!(s, scratch; staged, cv, cc, col, cv_bar, cc_bar, work);
+    let width = core_run(s);
+    let (ca, d, delta) = (built.get(F::Ca), built.get(F::D), built.get(F::DeltaA));
+    let stream = gpu.stream();
+    let mut j0 = 0;
+    while j0 < cw {
+        let n = width.min(cw - j0);
+        stage_rows(gpu, s, b, j0..j0 + n, host, (&mut staged, &mut cv, &mut cc))?;
+        stream.zero(&mut part_mut(&mut cv_bar, 0, n * v * q))?;
+        stream.zero(&mut part_mut(&mut cc_bar, 0, n * cw * q))?;
+        for (out, t, along) in RUNS {
+            let dims: Vec<Dims> = t.ops.iter().map(|&o| run_dims(s, o, n)).collect();
+            let operands: Vec<(Part<'_, f64>, &[usize])> = t
+                .ops
+                .iter()
+                .zip(&dims)
+                .map(|(&o, dd)| {
+                    let p = match o {
+                        F::Cv => part(&cv, 0, n * v * q),
+                        F::Cc => part(&cc, 0, n * cw * q),
+                        F::Ca => part(&ca, j0 * a * q, n * a * q),
+                        _ => part(&d, 0, d.len()),
+                    };
+                    (p, dd.s())
+                })
+                .collect();
+            let o = run_out(s, *out, *along, n);
+            if *along == Along::Columns {
+                let from = Block::of(&[v, cw], &[0, j0], &[v, n]);
+                let bar = &bars[*out as usize];
+                permute(
+                    gpu,
+                    1.0,
+                    (&part(bar, 0, bar.len()), &from),
+                    0.0,
+                    (&mut part_mut(&mut col, 0, v * n), &Block::whole(&[v, n])),
+                )?;
+            }
+            for (k, &op) in t.ops.iter().enumerate() {
+                let (whole_bar, mut onto) = match op {
+                    F::Ca | F::D => {
+                        let (bar, to) = read_write(bars, *out, op)?;
+                        let to = match op {
+                            F::Ca => part_mut(to, j0 * a * q, n * a * q),
+                            _ => whole(to),
+                        };
+                        (bar, to)
+                    }
+                    F::Cv => {
+                        let bar = &bars[*out as usize];
+                        (part(bar, 0, bar.len()), part_mut(&mut cv_bar, 0, n * v * q))
+                    }
+                    _ => {
+                        let bar = &bars[*out as usize];
+                        (
+                            part(bar, 0, bar.len()),
+                            part_mut(&mut cc_bar, 0, n * cw * q),
+                        )
+                    }
+                };
+                let out_bar = match along {
+                    Along::Whole => whole_bar,
+                    Along::Rows => part(&whole_bar, j0, n),
+                    Along::Columns => part(&col, 0, v * n),
+                };
+                match t.batched {
+                    true => term_adjoint(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        k,
+                        &mut onto,
+                        (out_bar, delta),
+                        t.scale,
+                        &mut work,
+                    )?,
+                    false => einsum_adjoint(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        k,
+                        &mut onto,
+                        (out_bar, o.s()),
+                        delta,
+                        t.scale,
+                        &mut work,
+                    )?,
+                }
+            }
+        }
+        let rows = j0..j0 + n;
+        add_down(
+            gpu,
+            (m, q),
+            host,
+            &part(&cv_bar, 0, n * v * q),
+            lambda,
+            (rows.clone(), v0),
+        )?;
+        add_down(
+            gpu,
+            (m, q),
+            host,
+            &part(&cc_bar, 0, n * cw * q),
+            lambda,
+            (rows, 0),
+        )?;
+        j0 += n;
+    }
+    Ok(())
 }
 
 /// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
@@ -1228,10 +1818,6 @@ pub(super) fn symmetrize_host(x: &mut [f64], (n, rest): (usize, usize)) {
     clippy::too_many_arguments,
     reason = "the integrals, the vector over its strings, the arrays, the host end and the scratch"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the blocks, h2e, the RDMs, the table and the frame's copies, in order"
-)]
 #[track_caller]
 pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -1243,11 +1829,111 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Built<'a>> {
-    let s = Shape::of(f);
-    let (need, pinned) = f.builders_scratch(1)?;
+    let need = f.builders_scratch(1)?;
+    build(
+        gpu,
+        (f, Shape::of(f), need),
+        (h_mo, b_mo.into()),
+        (alpha, beta),
+        vector,
+        arrays,
+        host,
+        scratch,
+    )
+}
+
+/// [`builders`] with B_cv, B_vc and B_cc never on gpu0
+/// (`docs/nevpt2_gradient.md`, "What it holds"): `b_mo` is B over every
+/// orbital on the host, `[p][q][Q]` as [`BMo::Host`] holds it, and
+/// `arrays` holds [`Functional::streamed_lens`]' first count, the layout
+/// without the three. Every term the table adds over B_cv or B_cc is
+/// added a run of the whole core's rows at a time instead: the run's rows
+/// of B come up through the host end into the front of `scratch` (the
+/// widest run under the tile's cap, [`with_tile_cap`], never under one
+/// row), B_cv's and B_cc's rows are permuted out of them, and each term
+/// adds the run's share, its sum over the core's rows split by the runs.
+/// ε_i's `ijl,jil->i` reads the run's rows of B_cc for both operands, B
+/// symmetric over its pair; d is the sum of B_cc's diagonal, `jl,j->l`.
+/// Every other array is [`builders`]', and [`Built::blocks`]' B_cv and
+/// B_vc are empty: a walk reads them streamed from B's host end
+/// ([`sc_adjoint_streamed`]). `scratch` and the host end hold
+/// [`Functional::streamed_scratch`]'s doubles.
+///
+/// # Errors
+/// [`builders`]', the scratch and host end against
+/// [`Functional::streamed_scratch`]'s at one determinant.
+///
+/// # Panics
+/// [`builders`]'.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), f.counts.act) && eq!(beta.n_orbitals(), f.counts.act),
+    "the strings span the active orbitals"
+)]
+#[debug_requires(
+    le!(1, f.electrons) && le!(f.electrons, 2 * f.counts.act),
+    "the active space holds the electrons"
+)]
+#[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h_mo is n_mo²")]
+#[debug_requires(
+    eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "b_mo is n_mo² n_aux"
+)]
+#[debug_requires(
+    le!(f.streamed_lens().0, arrays.len()),
+    "arrays holds every streamed array"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the integrals, the vector over its strings, the arrays, the host end and the scratch"
+)]
+#[track_caller]
+pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    arrays: &'a mut impl DeviceSliceMut<f64>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Built<'a>> {
+    let need = f.streamed_scratch(1)?;
+    build(
+        gpu,
+        (f, Shape::of(f).holding(Holds::Streamed), need),
+        (h_mo, BMo::Host(b_mo)),
+        (alpha, beta),
+        vector,
+        arrays,
+        host,
+        scratch,
+    )
+}
+
+/// [`builders`]' and [`builders_streamed`]' body, over `s`'s layout and
+/// against the `(device, pinned)` scratch `need`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders' arguments and the layout"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the blocks, h2e, the RDMs, the table, the core's runs and the frame's copies, in order"
+)]
+#[track_caller]
+fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (f, s, (need, pinned)): (&Functional, Shape, (usize, usize)),
+    (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    arrays: &'a mut impl DeviceSliceMut<f64>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Built<'a>> {
+    let streamed = s.held == Holds::Streamed;
     let room = host.as_ref().map_or(0, |h| h.len());
     let (m, q) = (s.m(), s.q);
-    let b_mo: BMo<'b> = b_mo.into();
     // A batch of B's orbital rows: every row from B whole, else the widest
     // the cap, the scratch and the host end hold.
     let width = match b_mo {
@@ -1264,7 +1950,12 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             m * q
         )));
     }
-    let total = f.arrays_len();
+    if streamed && matches!(b_mo, BMo::Device(_)) {
+        return Err(Error::config(
+            "nevpt2 streamed builders: B is whole on gpu0, not on its host end",
+        ));
+    }
+    let total: usize = s.lens().iter().sum();
     {
         let mut lens = s.lens().into_iter();
         let mut rest = part_mut(arrays, 0, total);
@@ -1306,7 +1997,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let within = |x0: usize, n: usize| (x0.max(p0), (x0 + n).min(p0 + nb));
             for (field, x, y) in blocks {
                 let (lo, hi) = within(x.0, x.1);
-                if lo >= hi {
+                if lo >= hi || runs[field as usize].is_empty() {
                     continue;
                 }
                 let from = Block::of(&[nb, m, q], &[lo - p0, y.0, 0], &[hi - lo, y.1, q]);
@@ -1319,23 +2010,27 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     (&mut runs[field as usize], &to),
                 )?;
             }
-            // B_vv's diagonal: row a of the batch read at a stride of
-            // n_mo + 1 rows, from the batch's first row's diagonal.
-            let (lo, hi) = within(v0, nv);
-            if lo < hi {
-                let from = Block::of(&[nb, (m + 1) * q], &[lo - p0, p0 * q], &[hi - lo, q]);
-                let to = Block::of(&[nv, q], &[lo - v0, 0], &[hi - lo, q]);
-                permute(
-                    gpu,
-                    1.0,
-                    (&batch, &from),
-                    0.0,
-                    (&mut runs[F::Vvd as usize], &to),
-                )?;
+            // B_vv's diagonal (and, streamed, B_cc's): row a of the batch
+            // read at a stride of n_mo + 1 rows, from the batch's first
+            // row's diagonal.
+            let diagonals = [(F::Vvd, (v0, nv)), (F::Ccd, (c0, cw))];
+            for (field, (x0, n)) in &diagonals[..1 + usize::from(streamed)] {
+                let (lo, hi) = within(*x0, *n);
+                if lo < hi {
+                    let from = Block::of(&[nb, (m + 1) * q], &[lo - p0, p0 * q], &[hi - lo, q]);
+                    let to = Block::of(&[*n, q], &[lo - x0, 0], &[hi - lo, q]);
+                    permute(
+                        gpu,
+                        1.0,
+                        (&batch, &from),
+                        0.0,
+                        (&mut runs[*field as usize], &to),
+                    )?;
+                }
             }
             p0 += nb;
         }
-        {
+        if !streamed {
             let (out, others) = split(&mut runs, F::Ccd);
             let from = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
             permute(
@@ -1348,17 +2043,26 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         }
         let identity = |n: usize| (0..n * n).map(move |k| f64::from(u8::from(k / n == k % n)));
         put(gpu, host, &mut runs[F::DeltaA as usize], identity(s.a))?;
-        put(gpu, host, &mut runs[F::DeltaC as usize], identity(cw))?;
+        match streamed {
+            true => put(
+                gpu,
+                host,
+                &mut runs[F::DeltaC as usize],
+                (0..cw).map(|_| 1.0),
+            )?,
+            false => put(gpu, host, &mut runs[F::DeltaC as usize], identity(cw))?,
+        }
 
         // 2. h2e over the walk's blocks, and (tu|vw) its permute.
         {
             let (out, others) = split(&mut runs, F::H2e);
             let (ca, cv) = (others.get(F::Ca), others.get(F::Cv));
+            let skip = (s.f * s.v * q).min(cv.len());
             let blocks = MoBlocks {
                 aa: others.get(F::Aa),
                 ca: part(&ca, s.f * s.a * q, ca.len() - s.f * s.a * q),
                 va: others.get(F::Va),
-                cv: part(&cv, s.f * s.v * q, cv.len() - s.f * s.v * q),
+                cv: part(&cv, skip, cv.len() - skip),
                 vc: others.get(F::Vc),
             };
             h2e(gpu, &f.counts, &blocks, out, scratch)?;
@@ -1412,7 +2116,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     permute(gpu, 1.0, (&h_mo, &from), 0.0, (out, &Block::whole(&[n, 1])))?;
                 }
             }
-            for t in build.terms {
+            for t in terms(build, s.held) {
                 let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
                 let operands: Vec<(Part<'_, f64>, &[usize])> = t
                     .ops
@@ -1443,6 +2147,14 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     }
                 }
             }
+        }
+
+        // Streamed, the terms over B_cv and B_cc a run of core rows at a
+        // time.
+        if let BMo::Host(b) = b_mo
+            && streamed
+        {
+            runs_forward(gpu, &s, b, &mut runs, host, scratch)?;
         }
 
         // The walk's columns of the whole core's h1e_v_si and h1e_v_sir.
@@ -1686,19 +2398,20 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
     let len = lambda.len();
-    reverse(
+    reverse_in(
         gpu,
         f,
         integrals,
         strings,
         vector,
-        |built, bars, onto, host, scratch| match onto {
+        |built, _, bars, onto, host, scratch| match onto {
             WalkOnto::Whole(lambda, frozen) => walk(built, bars, (lambda, frozen), host, scratch),
             WalkOnto::Bars(_) => Err(other_target()),
         },
         (arrays, bars),
         (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), y),
         host,
+        None,
         scratch,
     )
 }
@@ -1761,20 +2474,148 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
-    reverse(
+    reverse_in(
         gpu,
         f,
         integrals,
         strings,
         vector,
-        |built, energy_bars, onto, host, scratch| match onto {
+        |built, _, energy_bars, onto, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(built, energy_bars, blocks, host, scratch),
             WalkOnto::Whole(..) => Err(other_target()),
         },
         (arrays, bars),
         (h_bar, LambdaAt::Host(lambda), y),
         host,
+        None,
         scratch,
+    )
+}
+
+/// [`sc_adjoint_rows`] with B_cv, B_vc and B_cc never on gpu0
+/// (`docs/nevpt2_gradient.md`, "What it holds"): `b_mo` is B over every
+/// orbital on the host, [`BMo::Host`]'s layout, the arrays are
+/// [`builders_streamed`]' and the bars [`Functional::streamed_lens`]'
+/// second count. The walk reads B_cv and B_vc from B's host end through
+/// the [`Streamed`] source it is handed, over B_aa, B_ca and B_va in the
+/// arrays and two device slots in `stage`, its pinned end beside them
+/// (each slot and the end [`streamed_scratch`]'s doubles); it adds onto
+/// the block bars, B_cv's and B_vc's over the correlated core on gpu0.
+/// The table's terms over B_cv and B_cc run backwards first, a run of the
+/// whole core's rows at a time as [`builders_streamed`] ran them forward,
+/// their bars on the run's B_cv and B_cc down and added onto Λ's rows;
+/// then everything is [`sc_adjoint_rows`]', B_cc's diagonal's bar added
+/// onto Λ's on the host. `scratch` and the host end hold
+/// [`Functional::streamed_scratch`]'s doubles and the walk's.
+///
+/// # Errors
+/// [`sc_adjoint_rows`]', the scratch and host end against
+/// [`Functional::streamed_scratch`]'s at one determinant.
+///
+/// # Panics
+/// [`sc_adjoint`]'s.
+#[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
+#[debug_requires(
+    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux) && eq!(b_mo.len(), lambda.len()),
+    "B and Λ are n_aux n_mo²"
+)]
+#[debug_requires(eq!(y.len(), vector.len()), "y is the vector's length")]
+#[debug_requires(
+    le!(f.streamed_lens().0, arrays.len()) && le!(f.streamed_lens().1, bars.len()),
+    "arrays and bars hold the streamed layout's"
+)]
+#[debug_requires(
+    eq!(stage.0.len(), 2 * streamed_scratch(&f.counts))
+        && le!(streamed_scratch(&f.counts), stage.1.as_ref().map_or(0, |h| h.len())),
+    "the stage is two slots of streamed_scratch's and its end holds one"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars, the three adjoints and the stage"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    walk: impl FnOnce(
+        &Built<'_>,
+        &Streamed<'_, H>,
+        &mut EnergyBars<'_>,
+        &mut MoBlocks<PartMut<'_, f64>>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<ClassEnergies>,
+    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut [f64],
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    stage: (&mut PartMut<'_, f64>, &mut Option<H>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergies, Vec<f64>)> {
+    reverse_in(
+        gpu,
+        f,
+        (h_mo, BMo::Host(b_mo)),
+        strings,
+        vector,
+        |built, source, energy_bars, onto, host, scratch| match (onto, source) {
+            (WalkOnto::Bars(blocks), Some(source)) => {
+                walk(built, source, energy_bars, blocks, host, scratch)
+            }
+            _ => Err(other_target()),
+        },
+        (arrays, bars),
+        (h_bar, LambdaAt::Host(lambda), y),
+        host,
+        Some(stage),
+        scratch,
+    )
+}
+
+/// The streamed walk's source over `built`'s B_aa, B_ca (past the frozen
+/// core) and B_va, B_cv and B_vc at their corners of the host B, and the
+/// two halves of `slots` with the pinned end `end`.
+fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    s: &Shape,
+    built: &'a Built<'_>,
+    b: &'a [f64],
+    slots: &'a mut PartMut<'_, f64>,
+    end: &'a mut Option<H>,
+) -> Streamed<'a, H> {
+    let (q, m, a) = (s.q, s.m(), s.a);
+    let get = |field: Field, skip: usize| {
+        let (at, len) = s.run(field);
+        part(&built.arrays, at + skip, len - skip)
+    };
+    let half = slots.len() / 2;
+    let (s0, s1) = split_at_mut(slots, half);
+    let line = m * q;
+    Streamed::new(
+        [get(F::Aa, 0), get(F::Ca, s.f * a * q), get(F::Va, 0)],
+        [
+            HostBlock {
+                data: b,
+                at: s.f * line + (s.cw + a) * q,
+                strides: [line, q],
+            },
+            HostBlock {
+                data: b,
+                at: (s.cw + a) * line + s.f * q,
+                strides: [line, q],
+            },
+        ],
+        [s0, s1],
+        end,
     )
 }
 
@@ -1783,10 +2624,6 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 #[allow(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the forward, the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
 )]
 #[allow(
     clippy::type_complexity,
@@ -1806,8 +2643,8 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut Option<H>,
         &mut PartMut<'_, f64>,
     ) -> Result<ClassEnergies>,
-    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (h_bar, mut lambda, y): (
+    buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    adjoints: (
         &mut impl DeviceSliceMut<f64>,
         LambdaAt<'_>,
         &mut impl DeviceSliceMut<f64>,
@@ -1815,8 +2652,78 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
-    let s = Shape::of(f);
-    let (need, pinned) = f.adjoint_scratch(1)?;
+    reverse_in(
+        gpu,
+        f,
+        integrals,
+        strings,
+        vector,
+        |built, _, bars, onto, host, scratch| walk(built, bars, onto, host, scratch),
+        buffers,
+        adjoints,
+        host,
+        None,
+        scratch,
+    )
+}
+
+/// [`reverse`], or, with a `stage`, [`sc_adjoint_streamed`]'s: the walk
+/// handed the streamed source over the stage.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars and the three adjoints"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the forward, the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    walk: impl FnOnce(
+        &Built<'_>,
+        Option<&Streamed<'_, H>>,
+        &mut EnergyBars<'_>,
+        WalkOnto<'_, '_>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<ClassEnergies>,
+    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, mut lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        LambdaAt<'_>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    mut stage: Option<(&mut PartMut<'_, f64>, &mut Option<H>)>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergies, Vec<f64>)> {
+    let streamed = stage.is_some();
+    let (s, sb, (need, pinned)) = match streamed {
+        true => {
+            let s = Shape::of(f).holding(Holds::Streamed);
+            (s, s.holding(Holds::WalkBars), f.streamed_scratch(1)?)
+        }
+        false => (Shape::of(f), Shape::of(f), f.adjoint_scratch(1)?),
+    };
+    let b_mo: BMo<'b> = integrals.1.into();
+    let b_host = match (streamed, b_mo, &lambda) {
+        (false, ..) => None,
+        (true, BMo::Host(b), LambdaAt::Host(_)) => Some(b),
+        _ => {
+            return Err(Error::config(
+                "nevpt2 streamed builders backwards: B or Λ is whole on gpu0, not on the host",
+            ));
+        }
+    };
     let room = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
@@ -1826,15 +2733,18 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )));
     }
     let (m, q, cw) = (s.m(), s.q, s.cw);
-    let total = f.arrays_len();
+    let total: usize = sb.lens().iter().sum();
     let stream = gpu.stream();
     stream.zero(h_bar)?;
-    if let LambdaAt::Device(lambda) = &mut lambda {
-        stream.zero(lambda)?;
+    match &mut lambda {
+        LambdaAt::Device(lambda) => stream.zero(lambda)?,
+        // Streamed, the core's runs add onto Λ before its rows are formed.
+        LambdaAt::Host(lambda) if streamed => lambda.fill(0.0),
+        LambdaAt::Host(_) => {}
     }
     let mut bars = part_mut(bars, 0, total);
     stream.zero(&mut bars)?;
-    let mut lens = s.lens().into_iter();
+    let mut lens = sb.lens().into_iter();
     let mut rest = part_mut(&mut bars, 0, total);
     cut!(rest, lens;
         aa, ca, va, cv, vc, cc, ccd, vvd, delta_a, delta_c, h2e_out, eri, dm3, f3ca,
@@ -1845,7 +2755,16 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     ];
 
     // The forward, and the walk backwards onto the frame's bars.
-    let built = builders(gpu, f, integrals, strings, vector, arrays, host, scratch)?;
+    let built = build(
+        gpu,
+        (f, s, (need, pinned)),
+        (integrals.0, b_mo),
+        strings,
+        vector,
+        arrays,
+        host,
+        scratch,
+    )?;
     #[allow(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
@@ -1900,11 +2819,24 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 WalkOnto::Whole(&mut whole_lambda, f.frozen)
             }
             LambdaAt::Host(_) => {
-                blocks = frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]);
+                blocks = frame_bars(&sb, [aa_b, ca_b, va_b, cv_b, vc_b]);
                 WalkOnto::Bars(&mut blocks)
             }
         };
-        walk(&built, &mut energy_bars, onto, host, &mut work)?
+        match (&mut stage, b_host) {
+            (Some((slots, end)), Some(b)) => {
+                let source = source(&s, &built, b, slots, end);
+                walk(
+                    &built,
+                    Some(&source),
+                    &mut energy_bars,
+                    onto,
+                    host,
+                    &mut work,
+                )?
+            }
+            _ => walk(&built, None, &mut energy_bars, onto, host, &mut work)?,
+        }
     };
 
     // 1. The frame backwards: the walk's h1e_v columns and ε's elements at
@@ -1928,9 +2860,15 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // bars, then the output's bar onto h̄ where it started.
     let per_electron = 1.0 / f.electrons as f64;
     let delta_a = built.get(F::DeltaA);
+    // Streamed, the terms over B_cv and B_cc first, by the core's runs:
+    // their outputs' bars are whole, and d's takes their share before its
+    // own term runs.
+    if let (Some(b), LambdaAt::Host(lambda)) = (b_host, &mut lambda) {
+        runs_backward(gpu, &s, (b, &built), &mut runs, lambda, host, scratch)?;
+    }
     for build in BUILDS.iter().rev() {
         let out_dims = s.dims(build.out);
-        for t in build.terms {
+        for t in terms(build, s.held) {
             let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
             let operands: Vec<(Part<'_, f64>, &[usize])> = t
                 .ops
@@ -1944,6 +2882,10 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             };
             let delta = t.delta.map_or(delta_a, |d| built.get(d));
             for (k, &op) in t.ops.iter().enumerate() {
+                // The streamed d's ones are no input.
+                if op == F::DeltaC {
+                    continue;
+                }
                 let (out_bar, to) = read_write(&mut runs, build.out, op)?;
                 match t.batched {
                     true => term_adjoint(
@@ -1993,11 +2935,27 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         }
     }
 
-    // 3. B_cc's diagonal's bar onto B_cc's diagonal.
-    {
-        let (bar, to) = read_write(&mut runs, F::Ccd, F::Cc)?;
-        let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
-        permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
+    // 3. B_cc's diagonal's bar onto B_cc's diagonal; streamed, onto the
+    // host Λ's.
+    match (&mut lambda, streamed) {
+        (LambdaAt::Host(lambda), true) => {
+            let bar = &runs[F::Ccd as usize];
+            let end = crate::home(host, "nevpt2 builders backwards'");
+            let end = turn_read!(stream.download(end, &part(bar, 0, cw * q))?)?;
+            for i in 0..cw {
+                let at = (i * m + i) * q;
+                lambda[at..at + q]
+                    .iter_mut()
+                    .zip(&end[i * q..(i + 1) * q])
+                    .for_each(|(l, b)| *l += b);
+            }
+            *host = Some(end);
+        }
+        _ => {
+            let (bar, to) = read_write(&mut runs, F::Ccd, F::Cc)?;
+            let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
+            permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
+        }
     }
 
     // 4. The RDMs' bars onto y and (tu|vw)'s, that onto h2e's, and h2e's
@@ -2061,7 +3019,7 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 &f.counts,
                 &built.blocks(),
                 &h2e_b,
-                &mut frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]),
+                &mut frame_bars(&sb, [aa_b, ca_b, va_b, cv_b, vc_b]),
                 scratch,
             )?,
         }
@@ -2070,7 +3028,7 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // 5. The builders' blocks onto Λ over the whole core; from the host, a
     // run of Λ's rows at a time, the walk's B_vc bar among them.
     match &mut lambda {
-        LambdaAt::Host(lambda) => bars_onto_rows(gpu, f, &runs, lambda, host, scratch)?,
+        LambdaAt::Host(lambda) => onto_rows(gpu, f, &runs, lambda, host, scratch, streamed)?,
         LambdaAt::Device(lambda) => {
             let whole_core = Counts {
                 core: cw,
