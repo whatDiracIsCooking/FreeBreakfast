@@ -68,8 +68,9 @@
 //! is `qd_lagrangian_dynamic` and each piece is moved by its own u
 //! (`dynamic_response::Tenants::correct`), as `nevpt2_response` calls
 //! them. [`couplings_with`] adds `[nac] pieces = false`'s one pass over
-//! the summed functional (`nevpt2::nac::sum_pieces`) and each pair's
-//! reverse (Q, P).
+//! the summed functional (`nevpt2::nac::sum_pieces`, d^CAS + d^PT2 one
+//! combination at T^PQ with D^X = D^PT2, as the step solves it) and each
+//! pair's reverse (Q, P).
 
 use std::ops::DerefMut;
 
@@ -247,9 +248,9 @@ pub fn couplings(ask: Ask) -> Vec<Coupling> {
 }
 
 /// [`couplings`], with `summed` each pair's [`Coupling::summed`] too (the
-/// pieces' multipliers summed into h_PQ's at E_Q − E_P,
-/// `nevpt2::nac::sum_pieces`, and one more pass, as `[nac] pieces = false`
-/// sequences it), and with `reversed` each pair (P, Q) followed by
+/// one combination of d^CAS's and d^PT2's sum, its multipliers summed into
+/// h_PQ's at E_Q − E_P, `nevpt2::nac::sum_pieces`, and one more pass, as `[nac] pieces =
+/// false` sequences it), and with `reversed` each pair (P, Q) followed by
 /// (Q, P), bra and ket swapped.
 ///
 /// # Panics
@@ -1747,8 +1748,11 @@ where
 /// `nac::tolerance` of the root gap, as `nevpt2_response` calls them),
 /// through `bufs` and read down, with `dynamic` each moved by its own u
 /// (`dynamic_response::Tenants::correct`). With `summed`, h_PQ's
-/// multipliers with the pieces' summed in at E_Q − E_P
-/// (`nevpt2::nac::sum_pieces`), `[nac] pieces = false`'s functional. With
+/// multipliers with d^CAS + d^PT2's summed in at E_Q − E_P
+/// (`nevpt2::nac::sum_pieces`), `[nac] pieces = false`'s functional, as
+/// the step solves it: one combination at T^PQ with D^X = D^PT2, its
+/// residual under the tolerance and its basis motion the pieces' sum
+/// within 1e-12 of their largest element. With
 /// `reversed`, each pair (P, Q) followed by (Q, P).
 #[allow(clippy::too_many_arguments, reason = "the QD stage's, and the pieces'")]
 #[allow(
@@ -1904,14 +1908,59 @@ fn couple(
                 report: h_pq.report.clone(),
             });
         }
+        let motion = [
+            download(held, end, &bufs.motion[0], m * m)?,
+            download(held, end, &bufs.motion[1], m * m)?,
+        ];
+        // `[nac] pieces = false`'s: d^CAS's and d^PT2's sum as the step
+        // solves it, one combination at T^PQ with D^X = D^PT2, in d^CAS's
+        // buffers (its pieces read down above), summed into h_PQ's.
         let mut sum = summed.then(|| h_pq.clone());
         if let Some(sum) = sum.as_mut() {
-            let [cas, pt2] = [0, 1].map(|k| {
-                let p = &pieces[k];
-                let device = (part(&bufs.z_o[k], 0, count), part(&bufs.z_c[k], 0, n * dim));
-                let pairs = p.pairs.as_deref().expect("P");
-                (device, (&p.theta[..], pairs, &p.mix[..]))
-            });
+            let mut theta = vec![0.0; n * (n - 1) / 2];
+            let (z_o, z_c) = (
+                &mut part_mut(&mut bufs.z_o[0], 0, count),
+                &mut part_mut(&mut bufs.z_c[0], 0, n * dim),
+            );
+            let got = combining.combination(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (h, c, m),
+                (nc, a),
+                space,
+                ((sets, roots), energies),
+                (&pq.t[..], Some(part(&bufs.d_pt2, 0, m * m))),
+                (&mut *relaxed, &diagonal, tolerance),
+                (&mut *z_o, &mut *z_c, &mut theta[..]),
+                &mut part_mut(&mut bufs.motion[0], 0, m * m),
+            )?;
+            let mut u = vec![0.0; n];
+            if let (Some(rt), Some((b, roots_theta, w))) = (roots_tenants.as_mut(), &roots_solved) {
+                let roots_z = (
+                    part(&b.z_o, 0, b.z_o.len()),
+                    part(&b.z_c, 0, b.z_c.len()),
+                    &roots_theta[..],
+                );
+                u = rt.correct(
+                    held,
+                    (*w, energies),
+                    (&part(&b.gradients, 0, b.gradients.len()), &combining.rhs()),
+                    roots_z,
+                    (z_o, z_c, &mut theta[..]),
+                )?;
+            }
+            println!(
+                "{contraction:?} <{p}|d{q}>: d^CAS + d^PT2 summed, one solve at {:.3e} in {} \
+                 products (apart {:.3e}, {:.3e})",
+                got.residual, got.products, residuals[1], residuals[2]
+            );
+            assert!(
+                got.residual <= tolerance,
+                "the summed solve's residual {:e}",
+                got.residual
+            );
+            let device = (part(&bufs.z_o[0], 0, count), part(&bufs.z_c[0], 0, n * dim));
             let into = (
                 (&mut sum.z_o[..], &mut sum.z_c[..]),
                 (
@@ -1924,15 +1973,22 @@ fn couple(
             *end = Some(nevpt2_nac::sum_pieces(
                 held.gpu(0),
                 pq.ediff,
-                [cas, pt2],
+                (device, (&theta[..], &got.pairs[..], &u[..])),
                 host,
                 into,
             )?);
+            // The summed basis motion is the pieces' sum, one addition
+            // reassociated.
+            let one = download(held, end, &bufs.motion[0], m * m)?;
+            let largest = (motion.iter().flatten()).fold(0.0_f64, |l, x| l.max(x.abs()));
+            let off = (one.iter().enumerate()).fold(0.0_f64, |l, (i, x)| {
+                l.max((x - motion[0][i] - motion[1][i]).abs())
+            });
+            assert!(
+                off <= 1e-12 * largest,
+                "the summed motion off by {off:e} of {largest:e}"
+            );
         }
-        let motion = [
-            download(held, end, &bufs.motion[0], m * m)?,
-            download(held, end, &bufs.motion[1], m * m)?,
-        ];
         let [cas, pt2] = <[Multipliers; 2]>::try_from(pieces)
             .ok()
             .expect("two pieces");

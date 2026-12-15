@@ -38,7 +38,7 @@ Hessian builds on this page (#3341).
 | The Z-vector | `fb_mcscf::zvector::BlockTenants::solve`, one column, its orbital, CI and rotation right-hand sides in the energy's rows ("The Z-vector's right-hand sides"); with dynamic weights its `Dynamic` term in the gradient's orientation | The solve that takes all three kinds of rows and the weights' rank-`nroots` term; the single solve takes an orbital right-hand side alone |
 | A QD state | The functional E[W] = Σ_MN W_MN H_MN at W = u_K u_Kᵀ, linear in W, its trace 1 for a state and 0 for a coupling ("The QD functional and its Lagrangian") | u_K is an eigenvector of a symmetric matrix and needs no multiplier; the coupling's numerator is the same Lagrangian at W^PQ |
 | Dynamic weights | Twice: through the CASSCF's condition (the solve's `Dynamic` term, u) and explicitly through γ_SA in ε and f^SA (q); the rest the fixed-weight Lagrangian at the converged weights for the mix ρ + q + u ("Dynamic weights") | Derived below; both are rank `nroots` |
-| The coupling | d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2, three Z-vectors a pair, one derivative pass over their sum or three apart (`[nac] pieces`) | The pieces are reported apart only when asked; the fold's one solve is not ported |
+| The coupling | d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2, one derivative pass over their sum and two Z-vectors a pair (h_PQ's, and d^CAS + d^PT2's as one combination), or three of each apart (`[nac] pieces`) | The pieces are reported apart only when asked, and the Z-vector is linear in its right-hand side, so the sum needs one solve; the fold's one solve with h_PQ's (Park 2020 Eqs. 51–52) is not ported |
 | What is ported | The reverse halves alone: no forward tangent, Hessian-vector product, intersection, several-W solve, fold or `[optimize]` | The Hessian's milestone builds the tangents and products (#3341); the rest has no consumer |
 | References | Generated and committed, never recomputed in a test: at fixed weights the `cpp-final` goldens, carried; at dynamic weights and open shells, differences of this tree's own `[nevpt2]` energy | [`testing.md`](testing.md), "Finite-difference references are generated, not recomputed" |
 
@@ -505,11 +505,15 @@ D^PT2_xy = Σ_MN T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩
   more walk of the Sr, Si and Sir slabs, PC two einsums a state and class
   and no slab (`nevpt2.tex`, "The PT2 transition density"). T is checked
   antisymmetric to 1e-12 of its largest element.
-- **Three Z-vectors a pair**: h_PQ's, d^CAS's and d^PT2's, each its own
-  right-hand side, so the pieces can be reported apart. The derivative
-  pass is one over their sum by the options' coefficients, or three with
-  `[nac] pieces`. The fold's one solve (Park 2020 Eqs. 51–52) is not
-  ported.
+- **Two Z-vectors a pair, or three apart**: with `[nac] pieces`, h_PQ's,
+  d^CAS's and d^PT2's, each its own right-hand side, so the pieces can be
+  reported apart, and three derivative passes. Without, one pass over
+  their sum by the options' coefficients, and d^CAS's and d^PT2's sum is
+  one combination, at T^PQ with D^X = D^PT2: the Z-vector, Θ and u are
+  linear in the right-hand side and the basis motion in T and D^X, so it
+  is one solve at the root gap's tolerance in place of two, and its
+  error is at most each piece's (#4163). The fold's one solve with
+  h_PQ's (Park 2020 Eqs. 51–52) is not ported.
 - **The options** are the CASSCF coupling's, `mult_ediff` and `use_etfs`,
   ΔE = E_Q − E_P, csf the CSF part of d^CAS plus d^PT2's basis motion:
 
@@ -531,7 +535,7 @@ D^PT2_xy = Σ_MN T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩
 through its own right-hand side. **h_PQ** is the dynamically weighted W
 form at W^PQ: q and u, the mix ρ + q + u summing to 0. **d^CAS and
 d^PT2** take u alone, by the CASSCF coupling's dynamically weighted path
-at their own right-hand sides ([`casscf_gradient.md`](casscf_gradient.md),
+at their own right-hand sides (their sum's, without `[nac] pieces`) ([`casscf_gradient.md`](casscf_gradient.md),
 "Dynamic weights"): neither reads the weights but through the orbitals.
 D^PT2 depends on the weights through ε over γ_SA, but it multiplies
 ⟨φ_x|∇φ_y⟩ and is not differentiated, so the weights reach d^PT2 only
@@ -691,8 +695,9 @@ runs E[W]'s elements forward, H_eff's eigenpairs and the pair
 diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); its
 `Output` holds h_PQ's (Z, z), extra adjoint, ρ^PQ, ζ and Θ where a state's
 are, and beside them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P
-and basis-motion matrices. With `pieces = false` it adds d^CAS's and
-d^PT2's multipliers, Θ and P into h_PQ's at E_Q − E_P
+and basis-motion matrices. With `pieces = false` it solves their sum
+instead, one combination at T^PQ with D^X = D^PT2 in d^CAS's place,
+d^PT2's zero (#4163), and adds its multipliers, Θ and P into h_PQ's at E_Q − E_P
 (`fb_mcscf::nevpt2::nac::sum_pieces`), so the CASSCF's `df_gradient` runs the QD state's one pass unchanged, over h_PQ +
 (E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
 it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
@@ -750,9 +755,10 @@ the analytic gradient.
 coupling, `nevpt2_response` takes G and one Z-vector a root first, as a
 QD state's does; h_PQ's Lagrangian at W^PQ is
 `lagrangian::Tenants::qd_lagrangian_dynamic`'s, its mix ρ^PQ + q + u
-summing to 0; d^CAS's and d^PT2's combinations
+summing to 0; d^CAS's and d^PT2's combinations, or with `pieces =
+false` their sum's one
 (`fb_mcscf::nac::Tenants::combination`, called in turn so each right-hand
-side is read before the next) each take u at its own right-hand side by
+side is read before the next), each take u at its own right-hand side by
 `dynamic_response::Tenants::correction`, and their multipliers move by
 Σ_s u_s of the roots' own, the solve at b + G u by linearity, both in
 `dynamic_response::Tenants::correct`, which the `dynamic` module's
@@ -1022,7 +1028,7 @@ keeps a factor over that.
 | Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3761's (#3337) | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
-| `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |
+| `pieces = false` | the sum of the pieces | 1e-8 | the solves' tolerances: two summed against three apart |
 | d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |
 | q and u | their sums | 1e-12 | W′'s rows and columns |
 | At W′ = 0 | the fixed-weight result | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |

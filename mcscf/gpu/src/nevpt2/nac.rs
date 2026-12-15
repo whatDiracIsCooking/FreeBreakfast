@@ -129,9 +129,12 @@
 //!
 //! With `[nac] pieces = false` the three functionals are one derivative
 //! pass: h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's, which the pass
-//! is linear in, so [`sum_pieces`] adds the pieces' Z, z, Θ, pair
-//! coefficients P and u (into the mix) into h_PQ's at that scale, and
-//! [`coupling`]'s one pass is the summed numerator.
+//! is linear in. So are the Z-vector, Θ and u in their right-hand side, and
+//! the basis motion in T and D^X: d^CAS's and d^PT2's sum is one
+//! combination, at T^PQ with D^X = D^PT2, one solve in place of two.
+//! [`sum_pieces`] adds its Z, z, Θ, pair coefficients P and u (into the
+//! mix) into h_PQ's at that scale, and [`coupling`]'s one pass is the
+//! summed numerator.
 
 use std::ops::DerefMut;
 
@@ -1413,28 +1416,29 @@ pub fn coupling(
 }
 
 /// `[nac] pieces = false`'s one functional (the module's "The summed
-/// functional"): d^CAS's then d^PT2's multipliers `pieces`, each its Z and
-/// z on gpu0, then its Θ (every pair), pair coefficients P and u on the
-/// host, added at E_Q − E_P `ediff` into h_PQ's `into`: its Z and z, then
-/// its Θ, ζ's pair matrix (P's layout) and mix (u's). Z and z come down
-/// through `host`, which is handed back.
+/// functional"): the one Z-vector of d^CAS's and d^PT2's summed
+/// right-hand side, `summed`, its Z and z on gpu0, then its Θ (every
+/// pair), pair coefficients P and u on the host, added at E_Q − E_P
+/// `ediff` into h_PQ's `into`: its Z and z, then its Θ, ζ's pair matrix
+/// (P's layout) and mix (u's). Z and z come down through `host`, which is
+/// handed back.
 ///
 /// # Errors
 /// A read's failure.
 #[debug_requires(
-    pieces.iter().all(|(d, h)| into.0.0.len() <= d.0.len() && into.0.1.len() <= d.1.len()
-        && h.0.len() == into.1.0.len() && h.1.len() == into.1.1.len()
-        && h.2.len() == into.1.2.len()),
-    "each piece holds h_PQ's Z, z, Θ, pair matrix and mix"
+    le!(into.0.0.len(), summed.0.0.len()) && le!(into.0.1.len(), summed.0.1.len())
+        && eq!(summed.1.0.len(), into.1.0.len()) && eq!(summed.1.1.len(), into.1.1.len())
+        && eq!(summed.1.2.len(), into.1.2.len()),
+    "the summed piece holds h_PQ's Z, z, Θ, pair matrix and mix"
 )]
 #[allow(
     clippy::type_complexity,
-    reason = "each piece's five multipliers, and h_PQ's, as the pass takes them"
+    reason = "the summed piece's five multipliers, and h_PQ's, as the pass takes them"
 )]
 pub fn sum_pieces<H>(
     gpu: &GpuResources,
     ediff: f64,
-    pieces: [((Part<'_, f64>, Part<'_, f64>), (&[f64], &[f64], &[f64])); 2],
+    summed: ((Part<'_, f64>, Part<'_, f64>), (&[f64], &[f64], &[f64])),
     host: H,
     into: (
         (&mut [f64], &mut [f64]),
@@ -1445,20 +1449,19 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let ((z_o, z_c), (theta, pairs, mix)) = into;
+    let ((o, c), (piece_theta, piece_pairs, u)) = summed;
     let mut host = host;
-    for ((o, c), (piece_theta, piece_pairs, u)) in pieces {
-        for (from, to) in [(o, &mut *z_o), (c, &mut *z_c)] {
-            let len = to.len();
-            host = turn_read!(gpu.stream().download(host, &part(&from, 0, len))?)?;
-            (to.iter_mut().zip(&host[..len])).for_each(|(z, p)| *z += ediff * p);
-        }
-        for (to, from) in [
-            (&mut *theta, piece_theta),
-            (&mut *pairs, piece_pairs),
-            (&mut *mix, u),
-        ] {
-            (to.iter_mut().zip(from)).for_each(|(z, p)| *z += ediff * p);
-        }
+    for (from, to) in [(o, &mut *z_o), (c, &mut *z_c)] {
+        let len = to.len();
+        host = turn_read!(gpu.stream().download(host, &part(&from, 0, len))?)?;
+        (to.iter_mut().zip(&host[..len])).for_each(|(z, p)| *z += ediff * p);
+    }
+    for (to, from) in [
+        (&mut *theta, piece_theta),
+        (&mut *pairs, piece_pairs),
+        (&mut *mix, u),
+    ] {
+        (to.iter_mut().zip(from)).for_each(|(z, p)| *z += ediff * p);
     }
     Ok(host)
 }
