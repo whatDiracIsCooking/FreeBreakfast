@@ -1495,7 +1495,8 @@ impl PcQdLifts {
 /// [`pc_effective_hamiltonian_lifts`] takes over `counts` for `states`
 /// roots of `dim` determinants, `lwork` syevd's work over the classes'
 /// orders: the path's second derivative's dm1, dm2 and dm3 and one more
-/// set, the generators' U and K u_N, five `n × n` coefficient blocks, then
+/// set, the generators' U and K u_N, four `n × n` coefficient blocks and
+/// a ket's two coefficient columns of `n`, then
 /// the larger of `trans_rdm3`'s one-determinant tile and the largest
 /// [`lift_scratch`].
 ///
@@ -1527,7 +1528,7 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
     }
     let rdms = n.pow(2) + n.pow(4) + n.pow(6);
     Ok((
-        2 * rdms + dim * (states + 1) + 5 * states * states + lift,
+        2 * rdms + dim * (states + 1) + 4 * states * states + 2 * states + lift,
         pinned,
     ))
 }
@@ -1645,7 +1646,9 @@ where
     let (mut gram, mut rest) = split_at_mut(&mut rest, n * n);
     let (mut cu, mut rest) = split_at_mut(&mut rest, n * n);
     let (mut uu, mut rest) = split_at_mut(&mut rest, n * n);
-    let (mut coef, mut work) = split_at_mut(&mut rest, 2 * n * n);
+    // sym(Cᵀ Ċ)'s n², then a ket's a and b, n each: n² + 2n, which is
+    // past 2 n² at one root.
+    let (mut coef, mut work) = split_at_mut(&mut rest, n * n + 2 * n);
     let mut out = Vec::with_capacity(directions.len());
     for &(entries, c_dot) in directions {
         // U = Ċ − C sym(Cᵀ Ċ): the generators' u_r.

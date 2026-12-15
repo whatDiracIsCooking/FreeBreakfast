@@ -278,14 +278,14 @@
 //! `Numerical`, then `qd_hvp`'s `pc_effective_hamiltonian_hvp` over those
 //! base walks. The partners serve the refusal alone: PC has no empty
 //! perturbers, so no walk reads them, and a weight slot beside them is
-//! taken. At one root there is no bra, and the lifts are [`class_lift`]'s
-//! along u = ċ − (c·ċ) c per |u|².
+//! taken. At one root the lifts are the same call's, along u = ċ − (c·ċ) c
+//! per |u|², with no bra to overlap or refuse a block with.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `pc_hessian_product`, `PcHessianProduct` | [`pc_hessian_product`], [`PcHessianProduct`] |
 //! | `qd_pc_hessian_product`, `QdPcHessianProduct` | [`qd_pc_hessian_product`], [`QdPcHessianProduct`] |
-//! | `qd_pc_hessian_product`'s `lifts_along` and `check`, `PcMetricLifts` on every model state | `qd_hvp`'s `pc_effective_hamiltonian_lifts` per direction before the walk, its blocks refused; at one root [`class_lift`]'s |
+//! | `qd_pc_hessian_product`'s `lifts_along` and `check`, `PcMetricLifts` on every model state | `qd_hvp`'s `pc_effective_hamiltonian_lifts` per direction before the walk, its blocks refused, at every n |
 //! | `qd_pc_lifts_footprint`, `qd_pc_hessian_product_footprint` | [`qd_pc_hessian_product_scratch`] |
 //! | `pc_hessian_product`'s `PcMatrixStore` | the store of the base walks' S, K and S₁ in its scratch |
 //! | `pc_metric_lifts` along a direction's u | [`class_lift`], per direction and class |
@@ -3635,10 +3635,7 @@ fn qd_pc_product_work(
     let c = &f.counts;
     let (ad, ap) = pc_effective_hamiltonian_adjoint_scratch(c, roots, batch, lwork)?;
     let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork)?;
-    let (ld, lp) = match roots {
-        1 => one_root_lifts_scratch(c, n_det, lwork)?,
-        _ => pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?,
-    };
+    let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?;
     let (td, tp) =
         qd_adjoint_tangent_scratch(f, roots, n_det, (ad.max(hd).max(ld), ap.max(hp).max(lp)))?;
     Ok((td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1)))
@@ -3876,106 +3873,6 @@ where
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((elements, bases))
-}
-
-/// The `(device, pinned)` doubles [`one_root_lifts`] takes over `counts`
-/// at `n_det` determinants: u and two numbers held before
-/// [`class_lifts`]'s (|u|² and Γ(u, u), then the most of a class's lift
-/// and a transition RDM's tile of one determinant).
-fn one_root_lifts_scratch(counts: &Counts, n_det: usize, lwork: usize) -> Result<(usize, usize)> {
-    let n = counts.act;
-    let rdms = n.pow(2) + n.pow(4) + n.pow(6);
-    let (mut device, mut pinned) = (0, 0);
-    for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
-        let (d, p) = lift_scratch(class, counts, lwork)?;
-        device = device.max(d);
-        pinned = pinned.max(p);
-    }
-    Ok((n_det + 2 + rdms + device.max(n.pow(2) + n.pow(4)), pinned))
-}
-
-/// The Schur lifts of the one root `c` along the raw `c_dot` (the module's
-/// "PC-QD"), as [`PcQdLifts`] lays them: [`class_lifts`] along u = ċ −
-/// (c·ċ) c, the generators' u at one root, its lifts per |u|², and no bra
-/// to overlap. `inputs` is the root's own entry and `dot` its tangent's.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the point, the root and its direction, the base walks and the tenants"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the point, the direction and the root; the base walks; the host ends"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "small scratch: one ket's eight lifts and its one overlap row"
-)]
-#[track_caller]
-fn one_root_lifts<H, I>(
-    gpu: &GpuResources,
-    (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
-    (inputs, dot): (&EnergyInputs<'_>, &EnergyInputs<'_>),
-    (c, c_dot): (Part<'_, f64>, Part<'_, f64>),
-    (bases, floor): (&[Held<Pooled>], f64),
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
-    scratch: &mut PartMut<'_, f64>,
-    info: &mut PartMut<'_, i32>,
-) -> Result<PcQdLifts>
-where
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
-{
-    let n_det = c.len();
-    let ni = i32::try_from(n_det).map_err(|_| {
-        Error::config(format!(
-            "{QD_PC_WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
-        ))
-    })?;
-    let (mut u, mut rest) = split_at_mut(scratch, n_det);
-    let (mut two, mut rest) = split_at_mut(&mut rest, 2);
-    gpu.gemv(
-        OP_T,
-        ni,
-        1,
-        1.0,
-        &c,
-        ni,
-        &c_dot,
-        0.0,
-        &mut part_mut(&mut two, 0, 1),
-    )?;
-    let along = read(gpu, host, &part(&two, 0, 1))?[0];
-    gpu.stream().copy_device(&mut u, &c_dot)?;
-    let whole = Block::whole(&[n_det]);
-    permute(gpu, -along, (&c, &whole), 1.0, (&mut u, &whole))?;
-    gpu.gemv(
-        OP_T,
-        ni,
-        1,
-        1.0,
-        &u,
-        ni,
-        &u,
-        0.0,
-        &mut part_mut(&mut two, 1, 1),
-    )?;
-    let norm2 = read(gpu, host, &part(&two, 1, 1))?[0];
-    let mut lifts = class_lifts(
-        gpu,
-        (counts, strings),
-        (inputs, dot, part(&u, 0, n_det)),
-        (bases, floor),
-        (host, host_info),
-        &mut rest,
-        info,
-    )?;
-    for l in &mut lifts {
-        l.lift = if norm2 > 0.0 { l.lift / norm2 } else { 0.0 };
-    }
-    Ok(PcQdLifts {
-        lifts: vec![lifts],
-        overlaps: vec![vec![[0.0; 8]]],
-    })
 }
 
 /// PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in
@@ -4253,31 +4150,15 @@ where
                         })
                     };
                     let raw = part(&directions.2, at * ny, ny);
-                    let (own, other) = match (n, partner) {
-                        // One root has no bra to refuse a block with:
-                        // its lifts are the one-root product's, per |u|².
-                        (1, _) => {
-                            drop(lifts_of);
-                            let lifts = one_root_lifts(
-                                gpu,
-                                (&counts, strings),
-                                (&pairs[0], &dot.pairs()[0]),
-                                (vectors, raw),
-                                (bases, floor),
-                                (&mut *host, &mut **host_info),
-                                &mut *scratch,
-                                &mut *info,
-                            )?;
-                            (lifts, None)
-                        }
-                        (_, Some(p)) => {
+                    let (own, other) = match partner {
+                        Some(p) => {
                             let own = lifts_of(&dot.pairs(), raw)?;
                             (
                                 own,
                                 Some(lifts_of(&p.pairs(), part(&partners.2, at * ny, ny))?),
                             )
                         }
-                        (_, None) => (lifts_of(&dot.pairs(), raw)?, None),
+                        None => (lifts_of(&dot.pairs(), raw)?, None),
                     };
                     let blocks = own.refused(other.as_ref().unwrap_or(&own));
                     if !blocks.is_empty() {
