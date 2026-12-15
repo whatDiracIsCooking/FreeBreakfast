@@ -7,7 +7,7 @@
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -15,7 +15,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::derivative;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{Coordinates, accumulate};
-use fb_mcscf::nevpt2::hessian_tangents::tangents;
+use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, tangents};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::tenants::RUN;
@@ -84,14 +84,13 @@ pub(super) struct Cartesian<'a> {
 /// taken into `(h_dot, b_dot, kappa)`'s k columns by [`accumulate`] at Q
 /// (`q_t`, Q's rows on gpu0); then ċ and λ_o in the coordinates from the
 /// Cartesian CP columns, κ_nr unpacked from the latter. It hands back the
-/// largest |κ_oo| over the Cartesians.
+/// largest |κ_oo| over the Cartesians and the degenerate pairs PC's rule
+/// recorded along each, κ_oo left 0 (none under SC).
 ///
 /// # Errors
 /// The derivative's, the tangents' (`Numerical` for a degenerate inactive
-/// pair SC refuses, naming the Cartesian), `Unsupported` for one PC's
-/// rule records, whose terms are not built (#3367), naming the pair, its
-/// gap and the Cartesian; the gemms', the zeros' and the unpacks'
-/// failures.
+/// pair SC refuses, naming the Cartesian), the gemms', the zeros' and the
+/// unpacks' failures.
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager's pass, the point, the Cartesians, Q, the run's spans and the stacks"
@@ -107,7 +106,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     [h_dot, b_dot, kappa, kappa_nr, c_dot, lambda_q]: [&mut D; 6],
     end: &mut Option<PinnedScratch<'h, f64>>,
     work: &mut D,
-) -> Result<f64> {
+) -> Result<(f64, Vec<Degenerate>)> {
     let At {
         f,
         pc,
@@ -130,6 +129,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
         }
     }
     let mut max_kappa_oo = 0.0_f64;
+    let mut degenerate = Vec::new();
     for start in (0..n_atom).step_by(RUN) {
         let run = start..(start + RUN).min(n_atom);
         let (first, k) = (3 * start, 3 * run.len());
@@ -172,14 +172,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
             end,
             work,
         )?;
-        if let Some(d) = got.degenerate.first() {
-            return Err(Error::unsupported(format!(
-                "nevpt2_hessian_response: orbitals {} and {} are a degenerate inactive pair, \
-                 ε_p − ε_q = {:.3e} Eh along Cartesian {}: PC's terms of a degenerate pair are \
-                 not built (#3367)",
-                d.p, d.q, d.gap, d.coordinate
-            )));
-        }
+        degenerate.extend(got.degenerate);
         max_kappa_oo = max_kappa_oo.max(got.max_kappa_oo);
         let gpu = held.gpu(GPU0);
         for (chunk, rows, stack) in [
@@ -210,5 +203,5 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
         let column = part(&*lambda_q, i * count, count);
         pairs.unpack(gpu, &column, &mut part_mut(kappa_nr, i * m2, m2))?;
     }
-    Ok(max_kappa_oo)
+    Ok((max_kappa_oo, degenerate))
 }

@@ -10,6 +10,7 @@ mod nevpt2_eigenvector_response;
 mod nevpt2_hessian_references;
 mod nevpt2_hessian_share;
 mod nevpt2_hessian_tangents;
+mod nevpt2_pc_degenerate_pairs;
 mod nevpt2_sc_hessian;
 mod nevpt2_tile_cap;
 mod ras;

@@ -1677,6 +1677,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   its golden's coordinates, one chain;
   `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
   representative.
+- `fb-steps`' `the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs`
+  (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
+  chain on `nh3_c3v_631g`, its two degenerate e pairs' terms twelve
+  products more, one chain, about 65 s on the gfx1200;
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_3_matches_the_difference`
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run

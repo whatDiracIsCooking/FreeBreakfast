@@ -75,6 +75,37 @@
 //! finite-difference step, and one analytic Hessian does not represent it.
 //! It reads κ_oo = κ − κ_nr and ε, before the product.
 //!
+//! # A degenerate inactive pair
+//!
+//! PC is invariant to a rotation within the core or within the virtuals,
+//! so where `hessian_tangents`' rule leaves a pair P = (p, q) under the
+//! gap floor unrotated (κ_oo^x_pq = 0) the energy along the path is the
+//! functional N, which reads f's diagonal alone, plus the Taylor terms of
+//! the resolvent Ẽ in the pair's off-diagonal δ_P = f_pq
+//! (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"):
+//!
+//! ```text
+//! H_ij += Σ_P (φ^P_i K^P_j + φ^P_j K^P_i) + Σ_PP' M_PP' φ^P_i φ^P'_j
+//! φ^P_i = f^(i)_pq      K^P_j = ∂_t_j (∂Ẽ/∂δ_P) at fixed δ      M_PP' = ∂²Ẽ/∂δ_P ∂δ_P'
+//! ```
+//!
+//! [`degenerate_terms`] reads each term by PC's product at z = 0 in a
+//! basis C U turned within the pair, the point (Uᵀ h U, Uᵀ B_Q U), along
+//! the h direction +1 at p′p′ and −1 at q′q′, a unit step in the pair's
+//! split d′ = d cos 2θ + δ sin 2θ there, d = (f_pp − f_qq) / 2: by π/4 it
+//! reads M_PP from the split of h̄'s change, and paired with each t_j
+//! turned back (U · Uᵀ on h̄ and on each Λ_Q) G^P_j = K^P_j − M^dP d^P_j +
+//! M_PP φ^P_j, d^P_j the split's change; by π/8 and 0 the splits give
+//! M^dP = ∂²Ẽ/∂δ_P ∂d_P. Disjoint pairs' M_PP' are the split of P′ along
+//! P's in a basis turning both by π/4; two sharing an orbital s, P = (a,
+//! s) and P′ = (s, b), take the polarization (Y·Y − M_PP − M_P′P′) / 2 of
+//! Y = δ_P + δ_P′, read along Y in the basis that diagonalizes it within
+//! (a, s, b). Nothing divides by the gap: the terms are exact at a
+//! degenerate pair and O(gap) off one. [`degenerate_pairs`] gathers the
+//! tangents' records into the pairs, refusing a cluster past [`CLUSTER`]
+//! orbitals. Each turned basis's E_corr against the canonical one is
+//! reported, round-off where PC is invariant.
+//!
 //! # Term (ii)
 //!
 //! A QD state P's Hessian is term (i), eq. `hess` at W^P, plus term (ii)
@@ -104,6 +135,8 @@
 //! | step 7, `x_of`, the Gram matrices | [`rotation_terms`] |
 //! | the mixing check, `kScNevpt2MixStep` | [`mixing_step`], [`MIX_STEP`] |
 //! | `kScNevpt2OrthonormalTolerance` | the module's private constant |
+//! | `df_pc_nevpt2`'s step 4b, `degenerate_pair_blocks`, `kPcClusterLimit` | [`degenerate_pairs`], [`CLUSTER`] |
+//! | `degenerate_pair_part`, `DegeneratePairPart`, `kPcNevpt2PairTurn`, `kPcNevpt2PairHalfTurn` | [`degenerate_terms`], [`DegenerateTerms`], its private turns |
 
 use std::ops::DerefMut;
 
@@ -118,8 +151,13 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
+use fb_core_gpu::turn_read;
+
 use super::adjoint::{Functional, read};
-use super::hessian_product::{product_len, sc_hessian_product, sc_hessian_product_scratch};
+use super::hessian_product::{
+    pc_hessian_product, product_len, sc_hessian_product, sc_hessian_product_scratch,
+};
+use super::hessian_tangents::Degenerate;
 use super::sc::Batch;
 use super::sc_hvp::{EmptyReport, POPULATED};
 use crate::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
@@ -895,6 +933,482 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         kappa: sym(&g_kappa, 0.5),
         kappa_oo: sym(&g_oo, 0.5),
     })
+}
+
+/// The most orbitals one cluster of degenerate pairs may join (the
+/// module's "A degenerate inactive pair"): the pairs' cross terms, a
+/// product each, grow as the fourth power of its size. `cpp-final`'s
+/// `kPcClusterLimit`.
+pub const CLUSTER: usize = 6;
+
+/// The pairs `records` hold (`hessian_tangents::tangents`' PC records,
+/// every coordinate's), each once in the order first recorded, `[p, q]`
+/// with q < p.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian::degenerate_pairs;
+/// use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
+///
+/// let at = |coordinate, p, q| Degenerate { coordinate, p, q, gap: 0.0, f: 0.1, split: 0.0 };
+/// let pairs = degenerate_pairs(&[at(0, 10, 9), at(0, 12, 11), at(1, 10, 9)]).unwrap();
+/// assert_eq!(pairs, [[10, 9], [12, 11]]);
+/// // A chain of six pairs joins seven orbitals: one cluster past six.
+/// let chain: Vec<_> = (1..7).map(|p| at(0, p, p - 1)).collect();
+/// assert!(degenerate_pairs(&chain).unwrap_err().to_string().contains("0, 1, 2, 3, 4, 5, 6"));
+/// ```
+///
+/// # Errors
+/// `Unsupported` for a cluster, the orbitals the pairs chain together,
+/// of more than [`CLUSTER`], naming its orbitals.
+pub fn degenerate_pairs(records: &[Degenerate]) -> Result<Vec<[usize; 2]>> {
+    let mut pairs: Vec<[usize; 2]> = Vec::new();
+    for d in records {
+        if !pairs.contains(&[d.p, d.q]) {
+            pairs.push([d.p, d.q]);
+        }
+    }
+    #[allow(clippy::disallowed_macros, reason = "a flag a pair on the host")]
+    let mut seen = vec![false; pairs.len()];
+    for start in 0..pairs.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut orbitals = Vec::from(pairs[start]);
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for (at, pair) in pairs.iter().enumerate() {
+                if !seen[at] && pair.iter().any(|o| orbitals.contains(o)) {
+                    (seen[at], grew) = (true, true);
+                    for &o in pair {
+                        if !orbitals.contains(&o) {
+                            orbitals.push(o);
+                        }
+                    }
+                }
+            }
+        }
+        if orbitals.len() > CLUSTER {
+            orbitals.sort_unstable();
+            let named: Vec<String> = orbitals.iter().map(ToString::to_string).collect();
+            return Err(Error::unsupported(format!(
+                "nevpt2 PC Hessian: a cluster of {} near-degenerate inactive orbitals ({}) is \
+                 past the {CLUSTER} the pairs' terms take: their cross terms grow as the fourth \
+                 power of its size",
+                orbitals.len(),
+                named.join(", ")
+            )));
+        }
+    }
+    Ok(pairs)
+}
+
+/// What [`degenerate_terms`] returns.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct DegenerateTerms {
+    /// The pairs' part, `k × k` column-major, (i, j) at `i + k j`,
+    /// symmetric by construction.
+    pub part: Vec<f64>,
+    /// The largest |E_corr(C U) − E_corr(C)| over every turned basis,
+    /// hartree: round-off, PC being invariant to the turns.
+    pub rotation_shift: f64,
+}
+
+/// The `(device, pinned)` doubles [`degenerate_terms`] takes beside
+/// [`pc_hessian_product`]'s scratch, over `n_det` determinants and `k`
+/// coordinates: U and the direction (`n_mo²` each), the turned point and
+/// the product turned back (`n_mo² + n_aux n_mo² + n_det`), a turn's work
+/// (`n_aux n_mo²`, zeroed as Ḃ = 0), z = 0 and ċ = 0, one direction's
+/// product ([`product_len`]) and a column of `k`; the host end reads
+/// h̄'s change and the column and takes U and the direction up.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian::degenerate_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// assert_eq!(degenerate_scratch(&f, 36, 9), (7 * 121 + 3 * 10 * 121 + 3 * 36 + 9, 2 * 121));
+/// ```
+#[must_use]
+pub fn degenerate_scratch(f: &Functional, n_det: usize, k: usize) -> (usize, usize) {
+    let m2 = f.n_mo() * f.n_mo();
+    let bq = f.counts.aux * m2;
+    (
+        2 * m2 + (m2 + bq + n_det) + bq + (m2 + n_det) + product_len(f, n_det) + k,
+        (2 * m2).max(k),
+    )
+}
+
+/// The turn by π/4 that reads a pair's δ as its split.
+const TURN: f64 = std::f64::consts::FRAC_PI_4;
+/// The turn by π/8 that reads (d + δ) / √2.
+const HALF_TURN: f64 = std::f64::consts::FRAC_PI_8;
+
+/// U, `n_mo²` column-major, turning `pair` = (p, q) by `angle`: column p′
+/// = cos p + sin q, column q′ = −sin p + cos q; the rest as it stands.
+fn turn(u: &mut [f64], m: usize, [p, q]: [usize; 2], angle: f64) {
+    let (sin, cos) = angle.sin_cos();
+    (u[p + m * p], u[q + m * p]) = (cos, sin);
+    (u[p + m * q], u[q + m * q]) = (-sin, cos);
+}
+
+/// The identity, `n_mo²` column-major.
+fn identity(m: usize) -> Vec<f64> {
+    (0..m * m)
+        .map(|at| f64::from(u8::from(at % (m + 1) == 0)))
+        .collect()
+}
+
+/// A degenerate inactive pair's own terms (the module's "A degenerate
+/// inactive pair") over the k coordinates: `pairs` [`degenerate_pairs`]',
+/// `phi` and `split` φ^P_i and d^P_i, `i + k P`, the coordinates' f^(i)_pq
+/// and split change; `energy` E_corr at the point `(h_mo, b_mo, vector)`,
+/// `stacks` the coordinates' ḣ, Ḃ and ċ (the total tangent's) that each
+/// π/4 reading is paired with. Each reading is one [`pc_hessian_product`]
+/// at z = 0 and one direction, at `batch`, the floor `floor` and `lwork`,
+/// in its scratch, host end, `work` and `info`; `held` holds
+/// [`degenerate_scratch`]'s device doubles and the host end the more of
+/// its pinned ones and the product's. Three products a pair, one a group
+/// of disjoint partners, one a pair sharing an orbital with it.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch or a host end under
+/// [`degenerate_scratch`]'s or an extent past the BLAS's 32-bit dispatch;
+/// [`pc_hessian_product`]'s; a gemm's, a copy's, a zero's or a read's
+/// failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(phi.len(), pairs.len() * (stacks.0.len() / h_mo.len()))
+        && eq!(split.len(), phi.len()),
+    "φ and d are k a pair"
+)]
+#[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h is n_mo²")]
+#[debug_requires(eq!(b_mo.len(), f.counts.aux * h_mo.len()), "B is n_aux n_mo²")]
+#[debug_requires(
+    eq!(stacks.0.len() % h_mo.len(), 0)
+        && eq!(stacks.1.len() * h_mo.len(), stacks.0.len() * b_mo.len())
+        && eq!(stacks.2.len() * h_mo.len(), stacks.0.len() * vector.len()),
+    "the stacks are whole coordinates"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_hessian_product's, with the pairs, the stacks and the call's own scratch"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the turned product, then each pair's three readings, the partners' and the sum"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the product's operands, as it takes them"
+)]
+#[track_caller]
+pub fn degenerate_terms<H, I>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    vector: Part<'_, f64>,
+    (batch, floor, lwork): (Batch, f64, usize),
+    (pairs, phi, split, energy): (&[[usize; 2]], &[f64], &[f64], f64),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    held: &mut impl DeviceSliceMut<f64>,
+    (host, host_info, work): (&mut Option<H>, &mut Option<I>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<DegenerateTerms>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (m, q, n_det) = (f.n_mo(), f.counts.aux, vector.len());
+    let (m2, bq) = (m * m, q * m * m);
+    let k = stacks.0.len() / m2;
+    let np = pairs.len();
+    #[allow(clippy::disallowed_macros, reason = "the part, k² on the host")]
+    let mut out = DegenerateTerms {
+        part: vec![0.0; k * k],
+        rotation_shift: 0.0,
+    };
+    if np == 0 {
+        return Ok(out);
+    }
+    let (need, pinned) = degenerate_scratch(f, n_det, k);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if held.len() < need || room < pinned {
+        return Err(Error::config(format!(
+            "nevpt2 degenerate pairs: the scratch is {} doubles and the host end {room}, under \
+             the {need} and {pinned} they take",
+            held.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 degenerate pairs: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, qi, qmi) = (
+        blas("n_mo", m)?,
+        blas("n_aux", q)?,
+        blas("n_aux n_mo", q * m)?,
+    );
+    let dims = (
+        (m2, bq, n_det),
+        (
+            blas("n_mo²", m2)?,
+            blas("n_aux n_mo²", bq)?,
+            blas("n_det", n_det)?,
+            blas("k", k)?,
+        ),
+    );
+    let stride = i64::from(qmi);
+    let (mut ud, mut rest) = split_at_mut(held, 2 * m2);
+    let (mut point, mut rest) = split_at_mut(&mut rest, m2 + bq + n_det);
+    let (mut w, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut zero, mut rest) = split_at_mut(&mut rest, m2 + n_det);
+    let (mut product, mut column) = split_at_mut(&mut rest, product_len(f, n_det));
+    gpu.stream().zero(&mut zero)?;
+
+    // The product at C U along diag(along) there: h̄'s change's diagonal,
+    // and with `paired` ⟨t_j, U P Uᵀ⟩ over every j.
+    let mut product_in = |u: &[f64], along: &[f64], paired: bool| -> Result<(Vec<f64>, Vec<f64>)> {
+        let mut end = crate::home(host, "nevpt2 degenerate pairs'");
+        end[..m2].copy_from_slice(u);
+        end[m2..2 * m2].fill(0.0);
+        for (r, a) in along.iter().enumerate() {
+            end[m2 + r * (m + 1)] = *a;
+        }
+        *host = Some(turn_read!(gpu.stream().upload(&mut ud, end)?)?);
+        let (u, direction) = (part(&ud, 0, m2), part(&ud, m2, m2));
+        // (Uᵀ h U, Uᵀ B_Q U): B U as rows (Q, p), then each r slab by U.
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, mi, 1.0, &u, mi, &h_mo, mi, 0.0, &mut w, mi,
+        )?;
+        let mut turned_h = part_mut(&mut point, 0, m2);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &w,
+            mi,
+            &u,
+            mi,
+            0.0,
+            &mut turned_h,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, qmi, mi, mi, 1.0, &b_mo, qmi, &u, mi, 0.0, &mut w, qmi,
+        )?;
+        let mut turned_b = part_mut(&mut point, m2, bq);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            mi,
+            mi,
+            1.0,
+            &w,
+            qi,
+            stride,
+            &u,
+            mi,
+            0,
+            0.0,
+            &mut turned_b,
+            qi,
+            stride,
+            mi,
+        )?;
+        gpu.stream().zero(&mut w)?;
+        let got = pc_hessian_product(
+            gpu,
+            f,
+            (part(&point, 0, m2), part(&point, m2, bq)),
+            (&mut *sigma, strings),
+            part(&vector, 0, n_det),
+            part(&zero, 0, m2),
+            (batch, floor, lwork),
+            (direction, part(&w, 0, bq), part(&zero, m2, n_det)),
+            &mut product,
+            (&mut *host, &mut *host_info, &mut *work),
+            &mut *scratch,
+            &mut *info,
+        )?;
+        out.rotation_shift = out.rotation_shift.max((got.energies.total - energy).abs());
+        let h_bar = read(gpu, host, &part(&product, 0, m2))?;
+        let diagonal = (0..m).map(|r| h_bar[r * (m + 1)]).collect();
+        if !paired {
+            return Ok((diagonal, Vec::new()));
+        }
+        // U · Uᵀ on h̄'s and each Λ_Q's change, into the point's place; ẏ
+        // as it stands beside them.
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 1.0, &u, mi, &product, mi, 0.0, &mut w, mi,
+        )?;
+        let mut back_h = part_mut(&mut point, 0, m2);
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &w,
+            mi,
+            &u,
+            mi,
+            0.0,
+            &mut back_h,
+            mi,
+        )?;
+        let lambda = part(&product, m2, bq);
+        gpu.gemm(
+            OP_N, OP_T, qmi, mi, mi, 1.0, &lambda, qmi, &u, mi, 0.0, &mut w, qmi,
+        )?;
+        let mut back_b = part_mut(&mut point, m2, bq);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            qi,
+            mi,
+            mi,
+            1.0,
+            &w,
+            qi,
+            stride,
+            &u,
+            mi,
+            0,
+            0.0,
+            &mut back_b,
+            qi,
+            stride,
+            mi,
+        )?;
+        let y = part(&product, m2 + bq, n_det);
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut point, m2 + bq, n_det), &y)?;
+        let back = part(&point, 0, m2 + bq + n_det);
+        pair_with(gpu, &stacks, dims, (&back, (0, 1)), &mut column)?;
+        Ok((diagonal, read(gpu, host, &part(&column, 0, k))?))
+    };
+    let split_in = |diagonal: &[f64], [p, q]: [usize; 2]| diagonal[p] - diagonal[q];
+    let split_of = |[p, q]: [usize; 2]| {
+        #[allow(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+        let mut along = vec![0.0; m];
+        (along[p], along[q]) = (1.0, -1.0);
+        along
+    };
+
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "np², np and np k doubles on the host"
+    )]
+    let (mut mm, mut mixed, mut g) = (vec![0.0; np * np], vec![0.0; np], vec![0.0; np * k]);
+    for (at, &pair) in pairs.iter().enumerate() {
+        let along = split_of(pair);
+        let mut u = identity(m);
+        let dd = split_in(&product_in(&u, &along, false)?.0, pair);
+        turn(&mut u, m, pair, TURN);
+        let (diagonal, paired) = product_in(&u, &along, true)?;
+        mm[at * (np + 1)] = split_in(&diagonal, pair);
+        g[at * k..(at + 1) * k].copy_from_slice(&paired);
+        turn(&mut u, m, pair, HALF_TURN);
+        let half = split_in(&product_in(&u, &along, false)?.0, pair);
+        mixed[at] = half - 0.5 * (dd + mm[at * (np + 1)]);
+    }
+    // The orbital two pairs share, none when they are disjoint.
+    let shared = |a: usize, b: usize| (pairs[a].iter()).find(|o| pairs[b].contains(o)).copied();
+    // M_PP' of disjoint pairs: P with as many of its partners not yet read
+    // as are disjoint from each other, turned by π/4 at once.
+    #[allow(clippy::disallowed_macros, reason = "np² flags on the host")]
+    let mut known = vec![false; np * np];
+    for at in 0..np {
+        loop {
+            let mut group: Vec<usize> = Vec::new();
+            for other in 0..np {
+                if other == at
+                    || known[at + np * other]
+                    || shared(at, other).is_some()
+                    || group.iter().any(|&g0| shared(g0, other).is_some())
+                {
+                    continue;
+                }
+                group.push(other);
+            }
+            if group.is_empty() {
+                break;
+            }
+            let mut u = identity(m);
+            for &p in std::iter::once(&at).chain(&group) {
+                turn(&mut u, m, pairs[p], TURN);
+            }
+            let diagonal = product_in(&u, &split_of(pairs[at]), false)?.0;
+            for other in group {
+                let s = split_in(&diagonal, pairs[other]);
+                (mm[at + np * other], mm[other + np * at]) = (s, s);
+                (known[at + np * other], known[other + np * at]) = (true, true);
+            }
+        }
+    }
+    // M_PP' of pairs sharing orbital s, P = (a, s) and P' = (s, b): Y = δ_P
+    // + δ_P' is [[0, 1, 0], [1, 0, 1], [0, 1, 0]] over (a, s, b), whose
+    // eigenvectors (1, √2, 1) / 2, (1, 0, −1) / √2 and (1, −√2, 1) / 2
+    // (eigenvalues √2, 0, −√2) are U's columns a, s and b; along
+    // diag(√2, 0, −√2) there Y·Y = √2 (h̄_aa − h̄_bb).
+    let (root, half_root) = (std::f64::consts::SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+    for at in 0..np {
+        for other in 0..at {
+            let Some(s) = shared(at, other) else {
+                continue;
+            };
+            let end = |pair: [usize; 2]| if pair[0] == s { pair[1] } else { pair[0] };
+            let (a, b) = (end(pairs[at]), end(pairs[other]));
+            let mut u = identity(m);
+            for (col, va, vs, vb) in [
+                (a, 0.5, half_root, 0.5),
+                (s, half_root, 0.0, -half_root),
+                (b, 0.5, -half_root, 0.5),
+            ] {
+                (u[a + m * col], u[s + m * col], u[b + m * col]) = (va, vs, vb);
+            }
+            #[allow(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+            let mut along = vec![0.0; m];
+            (along[a], along[b]) = (root, -root);
+            let diagonal = product_in(&u, &along, false)?.0;
+            let yy = root * (diagonal[a] - diagonal[b]);
+            let value = 0.5 * (yy - mm[at * (np + 1)] - mm[other * (np + 1)]);
+            (mm[at + np * other], mm[other + np * at]) = (value, value);
+        }
+    }
+    // K^P_j = G^P_j + M^dP d^P_j − M_PP φ^P_j, then the terms.
+    let kk: Vec<f64> = (0..np * k)
+        .map(|at| g[at] + mixed[at / k] * split[at] - mm[(at / k) * (np + 1)] * phi[at])
+        .collect();
+    for j in 0..k {
+        for i in 0..k {
+            let mut sum = 0.0;
+            for at in 0..np {
+                sum += phi[at * k + i] * kk[at * k + j] + phi[at * k + j] * kk[at * k + i];
+                for other in 0..np {
+                    sum += mm[at + np * other] * phi[at * k + i] * phi[other * k + j];
+                }
+            }
+            out.part[i + k * j] = sum;
+        }
+    }
+    Ok(out)
 }
 
 /// What [`eigenvector_response`] returns for QD state P.

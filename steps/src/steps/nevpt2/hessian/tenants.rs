@@ -6,9 +6,10 @@
 //! orbital), the derivative's walk, the third-derivative operator, the
 //! connection, `sa_terms`' with L_xy's, the run's first derivatives, its
 //! Cartesian tangents, Qᵀ, the coordinates' stacks, the columns and the
-//! multipliers, PC's products and their pairing, and one scratch the
-//! tangents, the product and the rotation terms take in turn; pinned, the
-//! host ends of every first derivative, I^x Z and the reads.
+//! multipliers, PC's products, their pairing and the degenerate pairs'
+//! readings, and one scratch the tangents, the product and the rotation
+//! terms take in turn; pinned, the host ends of B over every orbital,
+//! every first derivative, I^x Z and the reads.
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
@@ -23,7 +24,7 @@ use fb_mcscf::fock;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{
-    rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
+    degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
 };
 use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product_scratch, product_len};
 use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
@@ -58,6 +59,9 @@ pub(super) struct PcTenants {
     pub(super) h_info: Span<i32>,
     /// The pairing on the host, `k²`.
     pub(super) h_hvp: Span<f64>,
+    /// The degenerate pairs' readings ([`degenerate_scratch`]'s device
+    /// doubles).
+    pub(super) degenerate: Span<f64>,
 }
 
 /// The step's tenants of its scratch on gpu0, and their host ends.
@@ -116,8 +120,10 @@ pub(super) struct Tenants {
     pub(super) h_work: Span<f64>,
     /// The three calls' host end.
     pub(super) h_end: Span<f64>,
-    /// The active-space integrals' slab and every other copy's.
+    /// The active-space integrals' slab, B over every orbital's (the
+    /// transform's, `n_aux n_mo²` exactly) and every other copy's.
     pub(super) h_slab: Span<f64>,
+    pub(super) h_b: Span<f64>,
     pub(super) h_io: Span<f64>,
     /// κ_nr's read, beside κ's in `h_io`, and the Fock's energies.
     pub(super) h_kappa: Span<f64>,
@@ -228,15 +234,19 @@ pub(super) fn layout(
             (all - (x.max(4) - directions) * per, host, work)
         }
     };
-    let pc_len = match pc {
-        Some(_) => [x * product_len(f, dim), x * x],
-        None => [0, 0],
+    let (pc_len, degenerate) = match pc {
+        Some(_) => (
+            [x * product_len(f, dim), x * x],
+            degenerate_scratch(f, dim, x),
+        ),
+        None => ([0, 0], (0, 0)),
     };
     let pc_tenants = PcTenants {
         products: pc_len.map(|l| device.span(l)),
         info: device.span(1),
         h_info: pinned.span(1),
         h_hvp: pinned.span(pc_len[1]),
+        degenerate: device.span(degenerate.0),
     };
     let (rotation, rotation_host) = rotation_scratch(f, x);
     let work = device.span(tangents.max(product).max(rotation));
@@ -245,9 +255,11 @@ pub(super) fn layout(
     let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
     let h_lxl = pinned.span(x * size);
     let h_work = pinned.span(product_work);
-    let h_end = pinned.span(tangents_host.max(product_host).max(rotation_host));
+    let host_end = [tangents_host, product_host, rotation_host, degenerate.1];
+    let h_end = pinned.span(host_end.into_iter().max().unwrap_or(0));
     let h_slab = pinned.span(q * a * m);
-    let io = [q * m * m, x * size, x * m * m, x * count, x * dim, x * x];
+    let h_b = pinned.span(q * m * m);
+    let io = [x * size, x * m * m, x * count, x * dim, x * x];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
     let (h_kappa, h_energy) = (pinned.span(x * m * m), pinned.span(2));
     Ok(Tenants {
@@ -282,6 +294,7 @@ pub(super) fn layout(
         h_work,
         h_end,
         h_slab,
+        h_b,
         h_io,
         h_kappa,
         h_energy,
@@ -327,19 +340,20 @@ pub(super) fn copy_up<'l>(
 /// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
 /// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
 /// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
-/// coordinate each; then the product's and the three rotation terms',
-/// each `x × x` column-major.
+/// coordinate each; then the product's, the three rotation terms' and
+/// PC's degenerate pairs' (0 where it is empty, as under SC), each `x ×
+/// x` column-major.
 ///
 /// [`PARTS`]: super::files::PARTS
 pub(super) fn pair<'p>(
     parts: &'p mut [f64],
     (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
-    (hvp, rotation): (&[f64], [&[f64]; 3]),
+    (hvp, rotation): (&[f64], [&[f64]; 4]),
 ) -> &'p mut [f64] {
     let x = hvp.len().isqrt();
     let size = lxl.len() / x.max(1);
     let mut blocks = parts.chunks_exact_mut(x * x);
-    let [z_lxy, z_lx, z_third, product, tau, kappa, koo] =
+    let [z_lxy, z_lx, z_third, product, tau, kappa, koo, degenerate] =
         std::array::from_fn(|_| blocks.next().unwrap_or_default());
     for i in 0..x {
         for j in 0..x {
@@ -347,11 +361,11 @@ pub(super) fn pair<'p>(
             z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
             z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
             product[i * x + j] = hvp[i + x * j];
-            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo]
+            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo, &mut *degenerate]
                 .into_iter()
                 .zip(rotation)
             {
-                to[i * x + j] = from[i + x * j];
+                to[i * x + j] = from.get(i + x * j).copied().unwrap_or(0.0);
             }
         }
     }

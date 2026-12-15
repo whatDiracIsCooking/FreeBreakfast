@@ -707,8 +707,9 @@ SC's chain's as it stands. Its report, and `hessian.json`'s, holds
 smallest t* over the coordinates in bohr (null where nothing lifts), in
 PySCF's class order. Until #4081 the refusals above are the library's as
 they stand (a kept class or a pole `Numerical` from `pc_hessian_product`,
-a lift under 1e-3 bohr reported and not refused), and until #3367 a pair
-the degenerate-pair rule records is refused `Unsupported`, naming it.
+a lift under 1e-3 bohr reported and not refused). A pair the
+degenerate-pair rule records is taken by "A degenerate inactive pair"
+below.
 
 ### A degenerate inactive pair
 
@@ -746,6 +747,21 @@ nothing new**: it reads the couplings alone, each a gradient whose z^c
 already carries the pair. The pairs, the part and the shift of E_corr in
 each turned basis against the canonical one are reported. SC keeps the
 1e-6 Eh rule and refuses: it is not invariant.
+
+**Where it is built.** At one root `fb_mcscf::nevpt2::hessian`'s
+`degenerate_pairs` gathers the pairs the tangents' rule records under its
+1e-6 Eh floor, every coordinate's, each once, and refuses `Unsupported` a
+cluster past six orbitals, naming them (all its pairs are under 1e-6 Eh,
+so there is no fallback to take); `degenerate_terms` reads the terms by
+`pc_hessian_product` at the run's floor and z = 0 at the turned point
+(Uᵀ h U, Uᵀ B_Q U), C itself never turned, the pairing with every t_j
+by three gemvs at U · Uᵀ of h̄'s and each Λ_Q's change. It is
+`nevpt2_hessian_response`'s, after the product, the part `degenerate` in
+the coordinates and brought back as Qᵀ P Q like the product's; the
+report and `hessian.json` gain `degenerate_pairs` and `rotation_shift`
+(0 with no pair, where the path is not entered and the part is +0.0).
+PC's reach up to 1e-4 Eh, the clusters past the floor and the fallback to
+disjoint pairs are #3369's, and the QD form #3370's.
 
 ## Open shells
 
@@ -874,7 +890,8 @@ but `[nevpt2]`; `pc_floor` negative or not finite, or under
 gains `contraction`, `pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the
 inactive gaps, the Z-vector's residual, the coordinates when given; SC's
 `defect`, `mix_step` and `rounding`; PC's `kept`, `lift_step` and the
-degenerate pairs (SC's keys under SC alone and PC's under PC); a QD
+degenerate pairs and the turned bases' `rotation_shift` (SC's keys under
+SC alone and PC's under PC); a QD
 state's `state`, `w`, `rho`, `eigenvalues`, the gaps
 of the divisions' table, `max_theta`, `max_kappa_oo`, `max_zeta` and
 `term_ii_share`; with dynamic weights `dynamic_weights_beta`, the
