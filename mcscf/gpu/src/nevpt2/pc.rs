@@ -127,6 +127,12 @@ const TAU: f64 = 1e-13;
 /// denominators' at a pole: the C++'s `kPcNoise`.
 const NOISE: f64 = 100.0;
 
+/// The cut (the module's "The cut") of a basis of `d` at `floor`,
+/// relative to S's largest eigenvalue: `max(1e-13, 100 ε √d, floor)`.
+pub(super) fn relative_cut(d: usize, floor: f64) -> f64 {
+    TAU.max(NOISE * f64::EPSILON * (d as f64).sqrt()).max(floor)
+}
+
 /// One class's PC answer for one state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassEnergy {
@@ -1143,8 +1149,7 @@ where
                  {s_max:e})"
             )));
         }
-        let round_off = f64::EPSILON * (d as f64).sqrt();
-        let cut = TAU.max(NOISE * round_off).max(floor) * s_max;
+        let cut = relative_cut(d, floor) * s_max;
         let dropped = sigma.iter().take_while(|&&e| e <= cut).count();
         let m = d - dropped;
         if m == 0 {

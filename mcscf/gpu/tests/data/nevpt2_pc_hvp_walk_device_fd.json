@@ -1,0 +1,73 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Si": {
+      "difference": [
+        [
+          -0.009248479738943952
+        ],
+        [
+          0.02294848835234449
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    "cas44_casscf_mixed/Sir": {
+      "difference": [
+        [
+          0.021916965154955094
+        ],
+        [
+          0.006093667393033616
+        ],
+        [
+          0.015517931641329955
+        ]
+      ],
+      "value": [
+        -0.044666758367686,
+        -0.0006565057585334668
+      ]
+    },
+    "cas44_casscf_mixed/Sr": {
+      "difference": [
+        [
+          -0.01078867748011364
+        ],
+        [
+          0.0015925811788819327
+        ]
+      ],
+      "value": [
+        -0.0021063652695410265,
+        5.901881862467649e-6
+      ]
+    },
+    "whole/curvature": {
+      "difference": [
+        [
+          -3.0838795533431416
+        ],
+        [
+          -3.74178626353037
+        ]
+      ],
+      "value": [
+        -0.12773923326238343
+      ]
+    }
+  },
+  "directions": [
+    33531,
+    33532
+  ],
+  "h": 2.5e-6,
+  "provenance": {
+    "card": "NVIDIA GeForce RTX 3080",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_pc_hvp_walk_device::writes_the_difference_references --test-threads=1",
+    "revision": "f4c5a5f5aa1b-dirty"
+  },
+  "seed": 3350
+}
