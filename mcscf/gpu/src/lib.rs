@@ -71,6 +71,7 @@ pub mod rotation;
 pub mod sa_terms;
 pub mod solve;
 pub mod third_derivative;
+pub mod zeta_terms;
 pub mod zvector;
 
 use fb_core_gpu::device::{PartMut, split_at_mut, wwr_blas_operation, wwr_blas_side_mode};
