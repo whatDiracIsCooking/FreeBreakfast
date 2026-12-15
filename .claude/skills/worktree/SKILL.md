@@ -188,8 +188,42 @@ or removed`, use `--force`. Step 1 has already shown the worktree is clean,
 submodule included (see "A worktree with an initialised submodule needs
 `--force`" above).
 
+4. **Sweep `wip/*` branches, local and `origin`.** A milestone run's SPLIT
+   leaves a split's partial code on `wip/<n>` (`<n>` the issue that was
+   split; the `milestone` skill, B4.2), pushed to `origin` so another
+   machine can pick it up — so this sweep, on a fresh clone or a VM, also
+   finds branches another machine left. List both sides:
+
+   ```bash
+   git branch --list 'wip/*'
+   git ls-remote --heads origin 'wip/*'
+   ```
+
+   A `wip/*` branch is never "unmerged work to keep forever" and is never
+   classified by step 2: its commits are not meant to land as they are.
+   For each `wip/<n>`, find the issues the splitter named for it, the ones
+   whose body carries its "Partial work: `origin/wip/<n>`" line, plus issue
+   `<n>` itself:
+
+   ```bash
+   gh issue list --search '"wip/<n>" in:body' --state all --json number,state
+   gh issue view <n> --json state
+   ```
+
+   When every one is closed (merged or not planned), delete both copies;
+   otherwise keep it and report it with its open issues:
+
+   ```bash
+   git push --no-verify origin --delete wip/<n>   # --no-verify: no gate on a delete
+   git branch -D wip/<n>                          # if a local copy exists
+   ```
+
+   A local `wip/*` checked out in a worktree is that worktree's business
+   (steps 1–3); delete the branch only once that worktree is gone.
+
 Finish with a one-line-per-worktree report: removed (merged), removed
-(rebase-merged), kept (dirty), kept (unmerged). Never remove a dirty or
+(rebase-merged), kept (dirty), kept (unmerged), and one line per `wip/*`
+branch: deleted (local, `origin`, or both), or kept (open: #…). Never remove a dirty or
 unmerged worktree during a sweep, even with `--force` — that is a user
 decision, not a cleanup. The submodule refusal is the only case where a
 sweep uses `--force`, and only on a worktree that step 1 showed is clean.

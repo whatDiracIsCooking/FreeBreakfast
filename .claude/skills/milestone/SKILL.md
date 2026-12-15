@@ -522,6 +522,12 @@ The splitter:
   and a design page disagree, the page holds);
 - files the pieces in Part A's body format (B5's bound applies), with the
   decisions and the cut written into every body it touches;
+- when the SPLIT report names a `wip/<n>` branch, gives each piece whose
+  code is on it one line under `## Files / area`: "Partial work:
+  `origin/wip/<n>`, commits <sha…>; fetch and start from it (cherry-pick
+  or read), it is not reviewed". A piece the branch carries nothing for
+  gets no line. That line is what B6, B7 and the `worktree` sweep search
+  for to know which pieces cite the branch;
 - wires `## Depends on` and the native blocked-by links, including every
   downstream issue the cut affects;
 - writes no code.
@@ -765,8 +771,33 @@ While any issue is ready or in flight:
      who owns it — two agents once fixed the same flake in parallel.
    - **"SPLIT: <done, left, proposed cut, questions>"** → the issue is too
      big for one PR, and nothing is blocking it. Hand it to a **splitter**
-     (below) with the agent's report verbatim. When the splitter replies,
-     send the agent the first piece, in the same worktree.
+     (below) with the agent's report verbatim, its `wip/<n>` branch and
+     commit-to-piece lines included. When the splitter replies, send the
+     agent the first piece, in the same worktree, which holds only that
+     piece's work. Record `wip/<n>` in the rules file beside the pieces
+     that cite it, for B6 and B7.
+
+     **Where a split's partial work goes.** Code the agent had started for
+     the *later* pieces is committed to a branch `wip/<n>` (`<n>` the
+     issue being split) and pushed to `origin`, always with `--no-verify`:
+     `git push --no-verify origin wip/<n>`. On `origin`, because a run on
+     a cloud VM ends with `devtools/vm.sh down` and the instance's
+     termination, and a milestone paused on one machine resumes on
+     another. `--no-verify`, because the pre-push gate would run tier 4 on
+     half-done code and post a `tier4` failure nobody claims is done; CI
+     runs only on PRs and `main`, so a `wip/*` push triggers nothing else.
+     The repository is public: the branch is visible, which is acceptable
+     for unreviewed work in progress, and its name says what it is. An
+     agent with nothing started for a later piece pushes no branch.
+     **Who deletes it, and when:** you, in B6's merge step once every
+     piece citing it is closed, and in B7 at the end of the run; the
+     `worktree` skill's sweep by the same rule on any machine. Every
+     deletion removes both copies:
+
+     ```bash
+     git push --no-verify origin --delete wip/<n>
+     git branch -D wip/<n>             # wherever a local copy exists
+     ```
 
    Agents do not ask: a design or naming question the issue left open is
    decided by the agent, by the docs and the surrounding code, and stated in
@@ -1030,6 +1061,19 @@ despite the partition. Two cases:
   `-D`, because the rebase merge gave `main` a different SHA;
 - `devtools/worktree.sh sync` so local `main` follows;
 - if the merge unblocks a paused agent's issue, resume it (B4.2);
+- if the closed issue cites a `wip/<m>` branch (its `## Files / area`
+  "Partial work" line, B4.2), check the other pieces that cite it
+  (`gh issue list --search '"wip/<m>" in:body' --state all --json
+  number,state`, and issue `<m>` itself). When every one is closed, merged
+  or not planned, delete both copies in this same step, before the status
+  line records the merge:
+
+  ```bash
+  git push --no-verify origin --delete wip/<m>
+  git branch -D wip/<m>             # if a local copy exists
+  ```
+
+  and add `· deleted wip/<m>` to the status line;
 - print the status line, recompute **ready**, and go back to B4.1.
 
 ## B7. Finish
@@ -1052,6 +1096,11 @@ next run's queue, listed under **filed outside**.
   - **filed outside** — the issues filed outside the milestone, worked or
     not;
   - **noted, not filed** — B5's last row, one line each with its PR;
+  - **wip branches** — every `wip/*` still on `origin`
+    (`git ls-remote --heads origin 'wip/*'`), each with the open pieces
+    that cite it (B6's search). Before reporting, delete (both copies, as
+    in B6) every one whose citing pieces are all closed; one whose pieces
+    are still open is kept and listed;
   - what deviated: rebases that needed the gate, conflicts you resolved,
     card fallbacks, the backend no run covered.
 
@@ -1098,11 +1147,17 @@ Rules:
   it holds this run's grants and lessons.
 - Budget: about 60 minutes of your own work after the first build. If you
   can see the issue will not fit, or you are at about 3× the budget without
-  green, stop. Push nothing half-done, and reply "SPLIT:" with what is done
-  and green, what is left, a proposed cut into issues on function
-  boundaries, each piece with its check (a)–(d) from the milestone
-  skill's A2, and any design
-  question the cut exposes. That is not STUCK. Stop at
+  green, stop. Push nothing half-done to your own branch, and reply
+  "SPLIT:" with what is done and green, what is left, a proposed cut into
+  issues on function boundaries, each piece with its check (a)–(d) from
+  the milestone skill's A2, and any design question the cut exposes. That
+  is not STUCK. If you have partial work for the LATER pieces, commit it
+  (one commit per piece where you can) to a branch `wip/<n>` and push it
+  with `git -C <wt> push --no-verify origin wip/<n>` — always
+  --no-verify here, the one exception to the rule below: the gate would
+  run tier 4 on half-done code. Name the branch and each commit's piece in
+  the SPLIT report, then leave your worktree holding only the first
+  piece's work (it comes back to you). Stop at
   the issue's acceptance bar; name anything beyond it as a follow-up rather
   than doing it. A timing run is 3–4 SCF iterations, never a full
   convergence. Slower than a "no slower" bar → ship it behind an option,
@@ -1153,7 +1208,8 @@ Rules:
   capture a failing input, and report those runs as diagnosis.
 - Commit and push with `git -C <abs worktree path> …`, authored as the noreply
   address (`git -c user.email=<email> commit`), never a personal one. Never
-  --no-verify, never CLAUDE_ALLOW_MAIN_EDITS. End the commit message with the
+  --no-verify (except the SPLIT's `wip/<n>` push above), never
+  CLAUDE_ALLOW_MAIN_EDITS. End the commit message with the
   Co-Authored-By line from your system reminder.
 - Open the PR with `gh pr create --body-file <file in your scratchpad>`, with
   `Closes #<n>`, under "What was run" the preset(s), card, and cargo and
