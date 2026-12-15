@@ -46,16 +46,19 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
-use super::integrals::{Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_scratch};
+use super::integrals::{
+    BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
+    mo_blocks_scratch, streamed_scratch,
+};
 use super::sc::{Batch, EnergyInputs};
 use super::{pc, sc};
 use crate::fock::{self, Matrices};
@@ -184,7 +187,10 @@ pub struct Spans {
     info: Span<i32>,
     t: Span<f64>,
     fi: Span<f64>,
-    blocks: MoBlocks<Span<f64>>,
+    /// B_aa, B_ca and B_va, whole.
+    blocks: [Span<f64>; 3],
+    /// The streamed source's two slots, B_cv's and B_vc's rows.
+    slots: [Span<f64>; 2],
     mo: Span<f64>,
     h2e: Span<f64>,
     h2e_scratch: Span<f64>,
@@ -203,7 +209,10 @@ pub struct Spans {
     h_canonical: Span<f64>,
     h_info: Span<i32>,
     h_epsilon: Span<f64>,
+    /// The transforms' host end, B_cv's own through the walks.
     h_mo: Span<f64>,
+    /// The streamed source's host end.
+    h_stage: Span<f64>,
     h_walk: Span<f64>,
     h_walk_info: Span<i32>,
     h_delta: Span<f64>,
@@ -295,13 +304,9 @@ impl Spans {
         let info = device.span(2);
         let (t, fi) = (device.span(m * m), device.span(m * m));
         let lens = counts.lens();
-        let blocks = MoBlocks {
-            aa: device.span(lens.aa),
-            ca: device.span(lens.ca),
-            va: device.span(lens.va),
-            cv: device.span(lens.cv),
-            vc: device.span(lens.vc),
-        };
+        let blocks = [lens.aa, lens.ca, lens.va].map(|len| device.span(len));
+        let stage = streamed_scratch(&counts);
+        let slots = [device.span(stage), device.span(stage)];
         let (mo_device, mo_pinned) = mo_blocks_scratch(&counts);
         let mo = device.span(mo_device);
         let (h2e, h2e_scratch) = (device.span(a4), device.span(h2e_scratch(a)));
@@ -349,6 +354,7 @@ impl Spans {
             t,
             fi,
             blocks,
+            slots,
             mo,
             h2e,
             h2e_scratch,
@@ -366,6 +372,7 @@ impl Spans {
             h_info: pinned.span(2),
             h_epsilon: pinned.span(m),
             h_mo: pinned.span(mo_pinned),
+            h_stage: pinned.span(stage),
             h_walk: pinned.span(walk_pinned),
             h_walk_info: pinned.span(1),
             h_delta: pinned.span(a2),
@@ -447,6 +454,42 @@ fn walk(
     let cap = WALK_BYTES / size_of::<f64>();
     let bound = |whole: usize, least: usize| whole.min(least.max(cap));
     Ok((bound(whole.0, least.0), bound(whole.1, least.1)))
+}
+
+/// The walks' source over the shared blocks ([`Streamed`]): B_aa, B_ca
+/// and B_va whole on gpu0, B_cv on the transforms' host end `h_mo`, where
+/// [`mo_blocks`] left it, and B_vc the same doubles with its pair
+/// swapped, streamed through `slots` and `h_stage`.
+fn source<'s, 'l>(
+    counts: &Counts,
+    resident: &'s [DeviceScratch<'_, f64>; 3],
+    h_mo: &'s Option<PinnedScratch<'_, f64>>,
+    slots: &'s mut [DeviceScratch<'_, f64>; 2],
+    h_stage: &'s mut Option<PinnedScratch<'l, f64>>,
+) -> Streamed<'s, PinnedScratch<'l, f64>> {
+    let (q, nv) = (counts.aux, counts.virt);
+    let data = h_mo.as_deref().expect("the transforms' host end is home");
+    let data = &data[..counts.lens().cv];
+    let [aa, ca, va] = resident;
+    let [s0, s1] = slots;
+    let (l0, l1) = (s0.len(), s1.len());
+    Streamed::new(
+        [whole(aa), whole(ca), whole(va)],
+        [
+            HostBlock {
+                data,
+                at: 0,
+                strides: [nv * q, q],
+            },
+            HostBlock {
+                data,
+                at: 0,
+                strides: [q, nv * q],
+            },
+        ],
+        [part_mut(s0, 0, l0), part_mut(s1, 0, l1)],
+        h_stage,
+    )
 }
 
 /// All of `x`, as a [`Part`].
@@ -700,13 +743,9 @@ impl Tenants<'_> {
         let (mut f, mut rot, mut c_r) = (dev(me.f), dev(me.r), dev(me.c_r));
         let (mut canonical, mut info) = (dev(me.canonical), scratch.device(GPU0, me.info));
         let (mut t, mut fi) = (dev(me.t), dev(me.fi));
-        let mut blocks = MoBlocks {
-            aa: dev(me.blocks.aa),
-            ca: dev(me.blocks.ca),
-            va: dev(me.blocks.va),
-            cv: dev(me.blocks.cv),
-            vc: dev(me.blocks.vc),
-        };
+        let mut resident = me.blocks.map(dev);
+        let mut slots = me.slots.map(dev);
+        let mut h_stage = Some(scratch.pinned(GPU0, me.h_stage));
         let mut mo = dev(me.mo);
         let (mut h2e_out, mut h2e_s) = (dev(me.h2e), dev(me.h2e_scratch));
         let [h1e, sr, si, sir] = me.one;
@@ -797,25 +836,46 @@ impl Tenants<'_> {
                 }
 
                 // 5: the MO blocks over C_r, and h2e.
-                mo_blocks(
-                    reference.manager,
-                    (dims, basis),
-                    held,
-                    part(&c_r, n * nf, n * (m - nf)),
-                    &counts,
-                    &mut h_mo,
-                    &mut mo,
-                    &mut blocks,
-                )?;
+                {
+                    // B_cv and B_vc empty: left on the host end.
+                    let [aa, ca, va] = &mut resident;
+                    let (aa, mut none) = split_at_mut(aa, aa.len());
+                    let (cv, vc) = split_at_mut(&mut none, 0);
+                    let mut out = MoBlocks {
+                        aa,
+                        ca: part_mut(ca, 0, ca.len()),
+                        va: part_mut(va, 0, va.len()),
+                        cv,
+                        vc,
+                    };
+                    mo_blocks(
+                        reference.manager,
+                        (dims, basis),
+                        held,
+                        part(&c_r, n * nf, n * (m - nf)),
+                        &counts,
+                        &mut h_mo,
+                        &mut mo,
+                        &mut out,
+                    )?;
+                }
                 let gpu = held.gpu(GPU0);
+                let [aa, _, va] = &resident;
+                let blocks = MoBlocks {
+                    aa: whole(aa),
+                    ca: part(aa, 0, 0),
+                    va: whole(va),
+                    cv: part(aa, 0, 0),
+                    vc: part(aa, 0, 0),
+                };
                 h2e(gpu, &counts, &blocks, &mut h2e_out, &mut h2e_s)?;
                 if v > 0 {
                     contract(
                         gpu,
                         -1.0,
                         "rbq,baq->ra",
-                        (&blocks.va, &Block::whole(&[v, a, counts.aux])),
-                        (&blocks.aa, &Block::whole(&[a, a, counts.aux])),
+                        (va, &Block::whole(&[v, a, counts.aux])),
+                        (aa, &Block::whole(&[a, a, counts.aux])),
                         1.0,
                         (&mut sr, &Block::whole(&[v, a])),
                         &mut contraction,
@@ -875,6 +935,7 @@ impl Tenants<'_> {
                 e_core: &epsilon[nf..nc],
                 e_virt: &epsilon[nc + a..m],
             };
+            let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
             let at = r * 8;
             match me.pc {
                 false => {
@@ -955,6 +1016,7 @@ impl Tenants<'_> {
         // C_IJ, row-major, from each element's total.
         let mut c = (0..n_roots * n_roots).map(|_| 0.0).collect::<Vec<f64>>();
         let gpu = held.gpu(GPU0);
+        let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
         let diagonal = Coupled::of(
             me.pc,
             gpu,
@@ -1089,11 +1151,7 @@ impl Coupled {
     fn of<H, I>(
         pc: bool,
         gpu: &fb_core_gpu::device::GpuResources,
-        (counts, blocks, pairs): (
-            &Counts,
-            &MoBlocks<impl fb_core_gpu::device::DeviceSlice<f64>>,
-            &[Option<EnergyInputs<'_>>],
-        ),
+        (counts, blocks, pairs): (&Counts, &impl BlockSource, &[Option<EnergyInputs<'_>>]),
         kets: Option<&Kets>,
         (host, host_info): (&mut Option<H>, &mut Option<I>),
         (scratch, info): (

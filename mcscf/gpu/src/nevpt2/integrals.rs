@@ -77,7 +77,7 @@
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
-//! | `MoBlocks` (counts and five owned buffers) | [`MoBlocks`] over the caller's slices, and [`Counts`] |
+//! | `MoBlocks` (counts and five owned buffers) | [`MoBlocks`] over the caller's slices, and [`Counts`]; B_cv and B_vc on the host, [`Streamed`] |
 //! | `ExtBlock` | [`ExtBlock`] |
 //! | `mo_blocks`, four `b_mo` calls and a permute | [`mo_blocks`]: two `EriManager::transform`s, active × every orbital and core × virtual, and four permutes |
 //! | `mo_blocks_footprint` | [`mo_blocks_scratch`] and [`mo_blocks_least`] |
@@ -90,6 +90,33 @@
 //! | `mo_blocks_adjoint_footprint` | none: B_vc's bar is added through a transposed block |
 //! | `batch_axis`, `block_shape` (both overloads) | [`ExtBlock::batch_axis`], [`ExtBlock::shape`] over [`Counts`] |
 //! | `SlabOperands`, `BlockOperand`, `slab_axes`, `slab_pair`, `pair_extents` | the private `Mo` and `ExtBlock`'s private methods |
+//!
+//! # The block source
+//!
+//! The builders and their adjoints read the blocks through a
+//! [`BlockSource`]. It is either **resident**, a [`MoBlocks`] of device
+//! slices, or **streamed**, a [`Streamed`]: B_aa, B_ca and B_va whole on
+//! gpu0 (`n_aux n_act ×` an orbital count, O(N²) at a fixed active
+//! space), and B_cv and B_vc, the two `n_aux n_core n_virt` blocks, on
+//! the host ([`HostBlock`]: the energy's B_cv, or B over every orbital at
+//! its corners). A gemm reads **a run of X's rows** and **a tile of Y's**
+//! a call at a time. Each run or tile is uploaded into one of two device
+//! slots ([`streamed_scratch`]: one tile of the cap between them, never
+//! under one row). The gemm then writes C's block of rows and columns at
+//! C's leading dimension, or adds the bars' share of them through the
+//! [`LambdaTarget`], at `beta = 1`.
+//!
+//! - **The batch is over orbital rows, never aux rows.** A run of `x` is
+//!   one contiguous run of the `[x][y][Q]` layout.
+//! - **Y is tiled where it is streamed.** That is Sijrs's j, over B_cv,
+//!   and SrsiT's y, over B_vc, which no batch of X restricts.
+//! - **A slot that holds its block whole takes it whole, once.** It keeps
+//!   it, so at a small molecule's sizes each block is one upload and the
+//!   walks are the resident walks.
+//!
+//! The forward gemm's sums over the aux index are unchanged, so a slab
+//! comes out the same. The adjoint's are regrouped over the slab's runs
+//! and tiles, as a walk's batches already regroup them.
 //!
 //! # The adjoints
 //!
@@ -139,15 +166,16 @@
 //! `InvalidConfig`, before anything is enqueued. An empty slab writes
 //! nothing; `n_aux = 0` writes zeros.
 
-use std::ops::Range;
+use std::cell::RefCell;
+use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -228,6 +256,299 @@ impl<T> MoBlocks<T> {
             Mo::Cv => &self.cv,
             Mo::Vc => &self.vc,
         }
+    }
+}
+
+/// Where [`slab`], [`slab_adjoint`], [`h2e`] and [`h2e_adjoint`], and the
+/// class walks that call them, read the MO blocks (the module's "The
+/// block source"): **resident**, a [`MoBlocks`] of device slices whole on
+/// gpu0, or **streamed**, a [`Streamed`], B_cv and B_vc on the host. Its
+/// methods take the block names [`LambdaTarget`]'s do, so the trait is the
+/// module's own to implement.
+///
+/// ```
+/// use fb_core_gpu::budget::DeviceBuf;
+/// use fb_mcscf::nevpt2::integrals::{BlockSource, MoBlocks};
+///
+/// fn walk(_: &impl BlockSource) {}
+/// fn resident(blocks: &MoBlocks<DeviceBuf<f64>>) {
+///     walk(blocks);
+/// }
+/// ```
+pub trait BlockSource {
+    /// Whether block `m` is laid out over `counts`: [`Counts::lens`]'
+    /// length, or on the host over its extents.
+    fn fits(&self, counts: &Counts, m: Mo) -> bool;
+
+    /// The most rows of block `m`'s first orbital one call of
+    /// [`Self::operands`] takes: every row where it is resident or its
+    /// staging holds it whole, else the widest run its staging holds.
+    fn run(&self, counts: &Counts, m: Mo) -> usize;
+
+    /// `f` of the rows `x.1` of block `x.0` and the rows `y.1` of block
+    /// `y.0` on gpu0, each `[x][y][Q]` over its rows: views of the blocks
+    /// where they are resident, else of the staging they were uploaded
+    /// into on `gpu`'s stream.
+    ///
+    /// # Errors
+    /// An upload's failure, and `f`'s.
+    fn operands<R>(
+        &self,
+        gpu: &GpuResources,
+        counts: &Counts,
+        x: (Mo, Range<usize>),
+        y: (Mo, Range<usize>),
+        f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
+    ) -> Result<R>;
+}
+
+impl<D: DeviceSlice<f64>> BlockSource for MoBlocks<D> {
+    fn fits(&self, counts: &Counts, m: Mo) -> bool {
+        self.get(m).len() == *counts.lens().get(m)
+    }
+
+    fn run(&self, _: &Counts, _: Mo) -> usize {
+        usize::MAX
+    }
+
+    fn operands<R>(
+        &self,
+        _: &GpuResources,
+        counts: &Counts,
+        (x, xr): (Mo, Range<usize>),
+        (y, yr): (Mo, Range<usize>),
+        f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
+    ) -> Result<R> {
+        let rows = |m: Mo, r: Range<usize>| {
+            let line = m.extents(counts)[1] * counts.aux;
+            part(self.get(m), r.start * line, r.len() * line)
+        };
+        f(rows(x, xr), rows(y, yr))
+    }
+}
+
+/// A block on the host, `[x][y][Q]` at strides: element `(Q, x, y)` at
+/// `at + x strides[0] + y strides[1] + Q` of `data`. The energy's B_cv is
+/// `[n_virt n_aux, n_aux]` from 0 on, and its B_vc the same doubles at
+/// `[n_aux, n_virt n_aux]`; B over every orbital holds both at its
+/// corners at `[n_mo n_aux, n_aux]`.
+#[derive(Clone, Copy, Debug)]
+pub struct HostBlock<'a> {
+    /// The doubles it lies in.
+    pub data: &'a [f64],
+    /// Element `(0, 0, 0)`'s offset.
+    pub at: usize,
+    /// The doubles between its rows of `x` and of `y`.
+    pub strides: [usize; 2],
+}
+
+/// The MO blocks with B_cv and B_vc on the host (the module's "The block
+/// source"): B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
+/// uploaded a run at a time into two device slots through a pinned host
+/// end, each slot [`streamed_scratch`]'s doubles and the end as long. A
+/// slot that holds its block whole takes it whole, once, and keeps it.
+pub struct Streamed<'a, H> {
+    resident: [Part<'a, f64>; 3],
+    host: [HostBlock<'a>; 2],
+    stage: RefCell<Stage<'a, H>>,
+}
+
+/// A [`Streamed`]'s staging: its two slots, what each holds, and the
+/// host end.
+struct Stage<'a, H> {
+    slots: [PartMut<'a, f64>; 2],
+    held: [Option<(Mo, Range<usize>)>; 2],
+    host: &'a mut Option<H>,
+}
+
+/// The doubles of each of a [`Streamed`]'s two device slots and of its
+/// pinned host end: B_cv whole where its bytes are under half the tile's
+/// cap (`TILE_BYTES`, 512 MiB, unless `with_tile_cap` sets it), so the two
+/// slots are one tile's, else the most aux rows under that half, never
+/// under one row of B_cv's or B_vc's.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::with_tile_cap;
+/// use fb_mcscf::nevpt2::integrals::{Counts, streamed_scratch};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(streamed_scratch(&counts), counts.lens().cv);
+/// assert_eq!(with_tile_cap(1, || streamed_scratch(&counts)), 40);
+/// ```
+#[must_use]
+pub fn streamed_scratch(counts: &Counts) -> usize {
+    let (nc, nv) = (counts.core, counts.virt);
+    let whole = counts.lens().cv;
+    let row = counts.aux * nc.max(nv);
+    // Aux rows of which two, one a slot, are under the cap.
+    let half = super::adjoint::rows(2 * counts.aux, nc * nv) * counts.aux;
+    whole.min(half.max(row))
+}
+
+impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
+    /// B_aa, B_ca and B_va resident on gpu0, B_cv and B_vc on the host,
+    /// over the two `slots` and the host end `host`, each
+    /// [`streamed_scratch`]'s doubles.
+    #[debug_requires(
+        slots.iter().all(|s| s.len() == slots[0].len())
+            && host.as_ref().is_none_or(|h| slots[0].len() <= h.len()),
+        "the slots are one length and the host end holds one"
+    )]
+    #[must_use]
+    pub fn new(
+        [aa, ca, va]: [Part<'a, f64>; 3],
+        [cv, vc]: [HostBlock<'a>; 2],
+        slots: [PartMut<'a, f64>; 2],
+        host: &'a mut Option<H>,
+    ) -> Streamed<'a, H> {
+        Streamed {
+            resident: [aa, ca, va],
+            host: [cv, vc],
+            stage: RefCell::new(Stage {
+                slots,
+                held: [None, None],
+                host,
+            }),
+        }
+    }
+
+    /// B_aa, B_ca and B_va, whole on gpu0.
+    #[must_use]
+    pub fn resident(&self) -> [Part<'a, f64>; 3] {
+        self.resident
+    }
+
+    /// The host block of a streamed `m`.
+    fn on_host(&self, m: Mo) -> Option<HostBlock<'a>> {
+        match m {
+            Mo::Cv => Some(self.host[0]),
+            Mo::Vc => Some(self.host[1]),
+            _ => None,
+        }
+    }
+}
+
+impl<H> Stage<'_, H>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    /// The slot holding rows `r` of the host block `b`, block `m`, and
+    /// the doubles before them there: a slot holding them already, else
+    /// slot `k`, into which they are uploaded, the whole block where the
+    /// slot holds it.
+    #[track_caller]
+    fn fetch(
+        &mut self,
+        gpu: &GpuResources,
+        counts: &Counts,
+        (m, b): (Mo, HostBlock<'_>),
+        r: &Range<usize>,
+        k: usize,
+    ) -> Result<(usize, usize)> {
+        let [nx, ny] = m.extents(counts);
+        let q = counts.aux;
+        let line = ny * q;
+        for (j, held) in self.held.iter().enumerate() {
+            if let Some((hm, hr)) = held
+                && *hm == m
+                && hr.start <= r.start
+                && r.end <= hr.end
+            {
+                return Ok((j, (r.start - hr.start) * line));
+            }
+        }
+        let run = if nx * line <= self.slots[k].len() {
+            0..nx
+        } else {
+            r.clone()
+        };
+        let len = run.len() * line;
+        if len > self.slots[k].len() {
+            return Err(Error::config(format!(
+                "nevpt2 streamed blocks: {} rows of {line} doubles are past a slot of {}",
+                run.len(),
+                self.slots[k].len()
+            )));
+        }
+        self.held[k] = None;
+        let mut end = crate::home(self.host, "nevpt2 streamed blocks'");
+        let [sx, sy] = b.strides;
+        let mut to = 0;
+        for x in run.clone() {
+            if sy == q {
+                let from = b.at + x * sx;
+                end[to..to + line].copy_from_slice(&b.data[from..from + line]);
+                to += line;
+            } else {
+                for y in 0..ny {
+                    let from = b.at + x * sx + y * sy;
+                    end[to..to + q].copy_from_slice(&b.data[from..from + q]);
+                    to += q;
+                }
+            }
+        }
+        let mut dst = part_mut(&mut self.slots[k], 0, len);
+        *self.host = Some(turn_read!(gpu.stream().upload(&mut dst, end)?)?);
+        self.held[k] = Some((m, run.clone()));
+        Ok((k, (r.start - run.start) * line))
+    }
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'_, H> {
+    fn fits(&self, counts: &Counts, m: Mo) -> bool {
+        let [nx, ny] = m.extents(counts);
+        match (self.on_host(m), m) {
+            (Some(b), _) => {
+                nx * ny * counts.aux == 0
+                    || b.at + (nx - 1) * b.strides[0] + (ny - 1) * b.strides[1] + counts.aux
+                        <= b.data.len()
+            }
+            (None, Mo::Aa) => self.resident[0].len() == counts.lens().aa,
+            (None, Mo::Ca) => self.resident[1].len() == counts.lens().ca,
+            (None, _) => self.resident[2].len() == counts.lens().va,
+        }
+    }
+
+    fn run(&self, counts: &Counts, m: Mo) -> usize {
+        if self.on_host(m).is_none() {
+            return usize::MAX;
+        }
+        let line = m.extents(counts)[1] * counts.aux;
+        (self.stage.borrow().slots[0].len() / line.max(1)).max(1)
+    }
+
+    fn operands<R>(
+        &self,
+        gpu: &GpuResources,
+        counts: &Counts,
+        (x, xr): (Mo, Range<usize>),
+        (y, yr): (Mo, Range<usize>),
+        f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
+    ) -> Result<R> {
+        let mut stage = self.stage.borrow_mut();
+        let line = |m: Mo| m.extents(counts)[1] * counts.aux;
+        // Each a slot and an offset, or resident.
+        let mut at = [None, None];
+        for (k, (m, r)) in [(x, &xr), (y, &yr)].into_iter().enumerate() {
+            if let Some(b) = self.on_host(m) {
+                // Y's upload goes into the slot X is not read from.
+                let slot = match at[0] {
+                    Some((j, _)) if k == 1 => 1 - j,
+                    _ => k,
+                };
+                at[k] = Some(stage.fetch(gpu, counts, (m, b), r, slot)?);
+            }
+        }
+        let view = |k: usize, m: Mo, r: &Range<usize>| -> Part<'_, f64> {
+            let len = r.len() * line(m);
+            match (at[k], m) {
+                (Some((j, off)), _) => part(&stage.slots[j], off, len),
+                (None, Mo::Aa) => part(&self.resident[0], r.start * line(m), len),
+                (None, Mo::Ca) => part(&self.resident[1], r.start * line(m), len),
+                (None, _) => part(&self.resident[2], r.start * line(m), len),
+            }
+        };
+        f(view(0, x, &xr), view(1, y, &yr))
     }
 }
 
@@ -545,6 +866,11 @@ pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
 /// which B_aa, B_ca and B_va are permuted, the second into B_cv, which is
 /// permuted into B_vc.
 ///
+/// **B_cv and B_vc empty in `out`** leave B_cv on the host end alone,
+/// its first [`Counts::lens`]' `cv` doubles, `[i][a][Q]`, for a
+/// [`Streamed`] source to read; B_vc is the same doubles read with its
+/// pair swapped ([`HostBlock`]).
+///
 /// `c` is `n_ao × (n_core + n_act + n_virt)`, column-major on gpu0: the
 /// correlated orbitals alone, a frozen core's columns left out by the
 /// caller, then the core, the active and the virtual ones in order. It
@@ -576,9 +902,9 @@ pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
     out.aa.len() == counts.lens().aa
         && out.ca.len() == counts.lens().ca
         && out.va.len() == counts.lens().va
-        && out.cv.len() == counts.lens().cv
-        && out.vc.len() == counts.lens().vc,
-    "the blocks are Counts::lens' lengths"
+        && ((out.cv.len() == counts.lens().cv && out.vc.len() == counts.lens().vc)
+            || (out.cv.is_empty() && out.vc.is_empty())),
+    "the blocks are Counts::lens' lengths, B_cv's and B_vc's or empty"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -626,7 +952,16 @@ pub fn mo_blocks(
     }
 
     // The core against the virtuals, B_cv itself, and B_vc its pair
-    // swapped.
+    // swapped; or B_cv left on the host end.
+    if nc > 0 && nv > 0 && out.cv.is_empty() {
+        let mut end = crate::home(host, "transform's");
+        let left = (part(&c, 0, n * nc), nc);
+        let right = (part(&c, n * (nc + na), n * nv), nv);
+        let len = counts.lens().cv;
+        let done = manager.transform(dims, basis, held, left, right, &mut end[..len]);
+        *host = Some(end);
+        return done.map(|_| ());
+    }
     if nc > 0 && nv > 0 {
         transform_up(
             manager,
@@ -680,7 +1015,7 @@ fn transform_up(
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
 /// "Limits"), before anything is enqueued; the gemm's or the permute's
 /// failure.
-#[debug_requires(eq!(blocks.aa.len(), counts.lens().aa), "B_aa is n_act² n_aux")]
+#[debug_requires(blocks.fits(counts, Mo::Aa), "B_aa is n_act² n_aux")]
 #[debug_requires(le!(h2e_scratch(counts.act), out.len()), "out holds n_act⁴")]
 #[debug_requires(
     le!(h2e_scratch(counts.act), scratch.len()),
@@ -690,7 +1025,7 @@ fn transform_up(
 pub fn h2e(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -726,17 +1061,14 @@ pub fn h2e(
     "out holds the slab"
 )]
 #[debug_requires(
-    block
-        .pair()
-        .iter()
-        .all(|&m| blocks.get(m).len() == *counts.lens().get(m)),
-    "X and Y are Counts::lens' lengths"
+    block.pair().iter().all(|&m| blocks.fits(counts, m)),
+    "X and Y are laid out over the counts"
 )]
 #[track_caller]
 pub fn slab(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     block: ExtBlock,
     range: Range<usize>,
     out: &mut impl DeviceSliceMut<f64>,
@@ -761,7 +1093,7 @@ pub fn slab(
 fn build(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     ([x, y], axes): ([Mo; 2], [usize; 4]),
     range: Range<usize>,
     out: &mut impl DeviceSliceMut<f64>,
@@ -783,43 +1115,46 @@ fn build(
             ))
         })
     };
-    let (m, n, k) = (
-        dispatch("n_z n_w", cols)?,
-        dispatch("n_b n_y", rows)?,
-        dispatch("aux count", q)?,
-    );
+    let (m, k) = (dispatch("n_z n_w", cols)?, dispatch("aux count", q)?);
+    dispatch("n_b n_y", rows)?;
     let identity = axes == IDENTITY;
     if q == 0 {
         // No fitting function: the slab is zero, which a gemm of inner
         // extent 0 is not promised to write on both backends.
         return gpu.stream().zero(&mut part_mut(out, 0, len));
     }
-    let x_b = part(blocks.get(x), range.start * ny * q, rows * q);
-    let y_all = part(blocks.get(y), 0, cols * q);
     {
         // Row-major C[(x, y)][(z, w)] is column-major Cᵀ = Yᵀ X_b, each
-        // operand's aux column as it lies.
+        // operand's aux column as it lies; a run of X's rows and a tile of
+        // Y's is the block of Cᵀ's rows and columns they span, at C's
+        // leading dimension.
         let mut product = if identity {
             part_mut(out, 0, len)
         } else {
             part_mut(scratch, 0, len)
         };
         let ld = k.max(1);
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            m,
-            n,
-            k,
-            1.0,
-            &y_all,
-            ld,
-            &x_b,
-            ld,
-            0.0,
-            &mut product,
-            m.max(1),
-        )?;
+        for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
+            let (tm, tn) = ((zr.len() * nw) as i32, (xr.len() * ny) as i32);
+            let at = (xr.start - range.start) * ny * cols + zr.start * nw;
+            blocks.operands(gpu, counts, (x, xr), (y, zr), |x_b, y_t| {
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    tm,
+                    tn,
+                    k,
+                    1.0,
+                    &y_t,
+                    ld,
+                    &x_b,
+                    ld,
+                    0.0,
+                    &mut from(&mut product, at),
+                    m.max(1),
+                )
+            })?;
+        }
     }
     if identity {
         return Ok(());
@@ -842,7 +1177,7 @@ fn build(
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
 /// "Limits"), before anything is enqueued; a gemm's or the permute's
 /// failure.
-#[debug_requires(eq!(blocks.aa.len(), counts.lens().aa), "B_aa is n_act² n_aux")]
+#[debug_requires(blocks.fits(counts, Mo::Aa), "B_aa is n_act² n_aux")]
 #[debug_requires(le!(h2e_scratch(counts.act), bar.len()), "the bar holds n_act⁴")]
 #[debug_requires(
     le!(h2e_scratch(counts.act), scratch.len()),
@@ -856,7 +1191,7 @@ fn build(
 pub fn h2e_adjoint(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     bar: &impl DeviceSlice<f64>,
     lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -908,8 +1243,8 @@ pub fn h2e_adjoint(
         .pair()
         .iter()
         .chain(&[Mo::Cv])
-        .all(|&m| blocks.get(m).len() == *counts.lens().get(m)),
-    "X, Y and B_cv are Counts::lens' lengths"
+        .all(|&m| blocks.fits(counts, m)),
+    "X, Y and B_cv are laid out over the counts"
 )]
 #[debug_requires(
     lambda.fits(counts),
@@ -923,7 +1258,7 @@ pub fn h2e_adjoint(
 pub fn slab_adjoint(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     block: ExtBlock,
     range: Range<usize>,
     bar: &impl DeviceSlice<f64>,
@@ -949,7 +1284,7 @@ pub fn slab_adjoint(
 fn reverse(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     ([x, y], axes): ([Mo; 2], [usize; 4]),
     range: Range<usize>,
     bar: &impl DeviceSlice<f64>,
@@ -982,18 +1317,13 @@ fn reverse(
     };
     // Every gemm extent and leading dimension; the batch strides are
     // i64 and Λ's length bounds them.
-    let (q32, rows32, cols32) = (
-        dispatch("aux count", q)?,
-        dispatch("n_b n_y", rows)?,
-        dispatch("n_z n_w", cols)?,
-    );
-    let (nb32, ny32, nz32, nw32) = (
-        dispatch("n_b", nb)?,
-        dispatch("n_y", ny)?,
-        dispatch("n_z", nz)?,
-        dispatch("n_w", nw)?,
-    );
-    let run32 = dispatch("n_y n_z n_w", ny * cols)?;
+    let (q32, cols32) = (dispatch("aux count", q)?, dispatch("n_z n_w", cols)?);
+    dispatch("n_b n_y", rows)?;
+    dispatch("n_b", nb)?;
+    dispatch("n_z", nz)?;
+    let (ny32, nw32) = (dispatch("n_y", ny)?, dispatch("n_w", nw)?);
+    let run = ny * cols;
+    let run32 = dispatch("n_y n_z n_w", run)?;
 
     // C̄, C's layout [n_b][n_y][n_z][n_w]: the bar, or permuted back.
     let c_dims = [nb, ny, nz, nw];
@@ -1011,80 +1341,110 @@ fn reverse(
     } else {
         part(scratch, 0, rows * cols)
     };
-    let x_b = part(blocks.get(x), range.start * ny * q, rows * q);
-    let y_all = part(blocks.get(y), 0, cols * q);
 
-    // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
-    // between the target's rows is under its length, a slice's, so an
-    // i64.
-    let (mut onto, line, swapped) = lambda.seat(counts, x, [range.start, 0]);
-    if swapped {
-        // B_vc's (r, i) lies at B_cv's (i, r): over i, the batch's r a
-        // run of rows n_aux apart.
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            q32,
-            nb32,
-            cols32,
-            1.0,
-            &y_all,
-            q32,
-            0,
-            &c_bar,
-            run32,
-            i64::from(cols32),
-            1.0,
-            &mut onto,
-            q32,
-            line as i64,
-            ny32,
-        )?;
-    } else {
-        // Over x, its y a run of rows n_aux apart.
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            q32,
-            ny32,
-            cols32,
-            1.0,
-            &y_all,
-            q32,
-            0,
-            &c_bar,
-            cols32,
-            i64::from(run32),
-            1.0,
-            &mut onto,
-            q32,
-            line as i64,
-            nb32,
-        )?;
+    // Over each run of X's rows and tile of Y's (Y's whole where it is
+    // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
+    for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
+        let at = (xr.start - range.start) * run + zr.start * nw;
+        let (tx, tk) = ((xr.len()) as i32, (zr.len() * nw) as i32);
+        let tz = zr.len() as i32;
+        let c_t = part(&c_bar, at, c_bar.len() - at);
+        blocks.operands(gpu, counts, (x, xr.clone()), (y, zr.clone()), |x_b, y_t| {
+            // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
+            // between the target's rows is under its length, a slice's,
+            // so an i64.
+            let (mut onto, line, swapped) = lambda.seat(counts, x, [xr.start, 0]);
+            if swapped {
+                // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
+                // r a run of rows n_aux apart.
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    q32,
+                    tx,
+                    tk,
+                    1.0,
+                    &y_t,
+                    q32,
+                    0,
+                    &c_t,
+                    run32,
+                    i64::from(cols32),
+                    1.0,
+                    &mut onto,
+                    q32,
+                    line as i64,
+                    ny32,
+                )?;
+            } else {
+                // Over x, its y a run of rows n_aux apart.
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    q32,
+                    ny32,
+                    tk,
+                    1.0,
+                    &y_t,
+                    q32,
+                    0,
+                    &c_t,
+                    cols32,
+                    i64::from(run32),
+                    1.0,
+                    &mut onto,
+                    q32,
+                    line as i64,
+                    tx,
+                )?;
+            }
+
+            // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart. Y is
+            // never B_vc here, so never swapped.
+            let (mut onto, line, _) = lambda.seat(counts, y, [zr.start, 0]);
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_T,
+                q32,
+                nw32,
+                tx * ny32,
+                1.0,
+                &x_b,
+                q32,
+                0,
+                &c_t,
+                cols32,
+                i64::from(nw32),
+                1.0,
+                &mut onto,
+                q32,
+                line as i64,
+                tz,
+            )
+        })?;
     }
+    Ok(())
+}
 
-    // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart. Y is never
-    // B_vc here, so never swapped.
-    let (mut onto, line, _) = lambda.seat(counts, y, [0, 0]);
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_T,
-        q32,
-        nw32,
-        rows32,
-        1.0,
-        &x_b,
-        q32,
-        0,
-        &c_bar,
-        cols32,
-        i64::from(nw32),
-        1.0,
-        &mut onto,
-        q32,
-        line as i64,
-        nz32,
-    )
+/// Every run of X's rows in `range` and tile of Y's `n_z` rows that one
+/// [`BlockSource::operands`] call takes, the runs outer: one pair where
+/// both are resident or their staging holds them whole.
+fn tiles(
+    blocks: &impl BlockSource,
+    counts: &Counts,
+    (x, y): (Mo, Mo),
+    range: &Range<usize>,
+    nz: usize,
+) -> Vec<(Range<usize>, Range<usize>)> {
+    let cut = |r: Range<usize>, w: usize| {
+        let w = w.max(1);
+        r.clone()
+            .step_by(w)
+            .map(move |a| a..a.saturating_add(w).min(r.end))
+    };
+    cut(range.clone(), blocks.run(counts, x))
+        .flat_map(|xr| cut(0..nz, blocks.run(counts, y)).map(move |zr| (xr.clone(), zr)))
+        .collect()
 }
 
 /// `slice` from `offset` on.

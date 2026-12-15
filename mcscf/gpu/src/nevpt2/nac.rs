@@ -150,7 +150,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
-use super::integrals::{Counts, MoBlocks, slab};
+use super::integrals::{BlockSource, Counts, slab};
 use super::intermediates::{einsum, einsum_scratch};
 use super::lagrangian::{QdLagrangian, Tenants, state};
 use super::pc;
@@ -556,7 +556,7 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
     kets: &[sc::ClassEnergies],
     t: &[f64],
@@ -664,7 +664,7 @@ fn sc_walk<'s>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     first: &EnergyInputs<'_>,
     (ns, live): (usize, &[bool]),
     rho_of: &impl Fn(usize) -> [Part<'s, f64>; 3],

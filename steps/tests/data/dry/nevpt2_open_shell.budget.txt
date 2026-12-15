@@ -12,7 +12,7 @@ overlap                    4.50 KiB            -            -
 scf                       13.69 KiB            -     9.19 KiB
 outputs (sum)              2.37 MiB   615.75 KiB     9.73 KiB
 scratch (packed)           1.14 MiB   284.75 KiB            -
-  plain sum                2.34 MiB   606.75 KiB            -
+  plain sum                2.34 MiB   639.25 KiB            -
   lower bound              1.14 MiB   284.75 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -29,13 +29,13 @@ scratch device 0: packed 1.14 MiB, plain sum 2.34 MiB, lower bound 1.14 MiB (nev
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    141.00 KiB at offset 0 B
-scratch pinned 0: packed 284.75 KiB, plain sum 606.75 KiB, lower bound 284.75 KiB (casscf)
+scratch pinned 0: packed 284.75 KiB, plain sum 639.25 KiB, lower bound 284.75 KiB (casscf)
   casscf                 284.75 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   metric                  53.25 KiB at offset 0 B
-  nevpt2                 216.00 KiB at offset 0 B
+  nevpt2                 248.50 KiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 62.50 KiB
   scf                     18.75 KiB at offset 0 B

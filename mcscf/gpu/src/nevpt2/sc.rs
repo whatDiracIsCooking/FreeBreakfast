@@ -93,7 +93,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, ExtBlock, MoBlocks, slab};
+use super::integrals::{BlockSource, Counts, ExtBlock, slab};
 use super::intermediates::{Intermediate, make, quadratic, quadratic_scratch};
 use crate::OP_N;
 
@@ -642,7 +642,7 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     host: &mut Option<H>,
@@ -666,7 +666,7 @@ pub(super) fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     host: &mut Option<H>,
@@ -689,7 +689,7 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     own: bool,
     batch: Batch,
@@ -744,7 +744,7 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     host: &mut Option<H>,
@@ -801,7 +801,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
     #[track_caller]
     fn sijrs(
         &mut self,
-        blocks: &MoBlocks<impl DeviceSlice<f64>>,
+        blocks: &impl BlockSource,
         step: usize,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<ClassEnergy> {
@@ -888,7 +888,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
     fn class(
         &mut self,
         class: Class,
-        blocks: &MoBlocks<impl DeviceSlice<f64>>,
+        blocks: &impl BlockSource,
         step: usize,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<ClassEnergy> {

@@ -400,7 +400,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 
 | Held on gpu0 | Size |
 |---|---|
-| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act + 2 n_core n_virt), n_core the correlated core |
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the 512 MiB tile cap, and each holds its block whole where the block is under half of it (`fb_mcscf::nevpt2::integrals::Streamed`) |
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |

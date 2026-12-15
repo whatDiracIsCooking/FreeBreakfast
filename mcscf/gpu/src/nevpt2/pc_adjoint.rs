@@ -166,7 +166,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, LambdaTarget, MoBlocks, slab, slab_adjoint};
+use super::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::pc::{
     ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Solved, Walk, dispatch,
@@ -460,7 +460,7 @@ pub fn class_energy_adjoint<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     floor: f64,
@@ -627,7 +627,7 @@ pub fn class_energy_walk<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     (batch, floor): (Batch, f64),
     held: Option<(&Held, Option<Part<'_, f64>>)>,
@@ -746,7 +746,7 @@ fn reverse<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     ket: &Ket<'_, '_>,
     batch: Batch,
     floor: f64,
@@ -803,7 +803,7 @@ fn walk_back<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     ket: &Ket<'_, '_>,
     (batch, floor): (Batch, f64),
     fixed: Option<(&Held, Option<Part<'_, f64>>)>,
@@ -2256,7 +2256,7 @@ pub fn class_energies_adjoint_scratch(
 pub fn class_energies_adjoint<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     floor: f64,
@@ -2480,7 +2480,7 @@ pub fn pc_effective_hamiltonian_adjoint_scratch(
 pub fn pc_effective_hamiltonian_adjoint<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     pairs: &[EnergyInputs<'_>],
     w_bar: &[f64],
     batch: Batch,
