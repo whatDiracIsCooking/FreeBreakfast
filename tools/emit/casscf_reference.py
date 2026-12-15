@@ -267,10 +267,14 @@ def coupled(gradient_reference, mc, mo):
     `newton_casscf`), the CI the lowest roots of spin S re-solved densely,
     over the orbital rotations and each root's CI directions orthogonal to
     every kept root (the rotations among the kept roots, which only reorder
-    an eigenbasis, left out): (g, H, the orbital rotations' basis rows)."""
-    _, vectors, _ = gradient_reference.spin_roots(mc, mo, len(mc.weights))
+    an eigenbasis, left out): (g, H, the orbital rotations' basis rows).
+    A single root's CASSCF, which carries no weights, is one root."""
+    nroots = len(getattr(mc, "weights", [1.0]))
+    _, vectors, _ = gradient_reference.spin_roots(mc, mo, nroots)
     mc.mo_coeff = mo
-    g, _, h_op, _ = newton_casscf.gen_g_hop(mc, mo, vectors, mc.ao2mo(mo), verbose=0)
+    # gen_g_hop takes one root's vector bare, several as a list.
+    ci = vectors if nroots > 1 else vectors[0]
+    g, _, h_op, _ = newton_casscf.gen_g_hop(mc, mo, ci, mc.ao2mo(mo), verbose=0)
     kept = np.column_stack([v.ravel() for v in vectors])
     complement = np.linalg.svd(kept, full_matrices=True)[0][:, kept.shape[1] :]
     n_orbital = g.size - kept.size

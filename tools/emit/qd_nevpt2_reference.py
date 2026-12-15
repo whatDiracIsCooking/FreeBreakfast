@@ -49,8 +49,11 @@ threaded runs and with it the couplings' signs, but its state-averaged
 natural orbitals, signed by `signed`'s rule, the roots re-solved over
 them. Each root's <S^2> is S(S+1) and its spin-summed RDMs the M_S = S - 1
 component's
-(`nevpt2_reference.spin_gate`). The C++ tree never ran an open shell: these
-are the only check the open-shell QD path has.
+(`nevpt2_reference.spin_gate`), and the polished SA-CASSCF is a minimum:
+the coupled orbital-CI Hessian's least eigenvalue is over 1e-4
+(`nevpt2_reference.coupled_minimum`, #3712), where the polish's orbital
+Hessian alone cannot see a saddle along a CI direction. The C++ tree never
+ran an open shell: these are the only check the open-shell QD path has.
 
 **What is computed.** For every ordered pair (I, J) of a case's roots the
 transition dm1, dm2, dm3 (bra I, `make_dm123`'s raw order, dm1 transposed
@@ -136,6 +139,7 @@ from nevpt2_reference import (  # noqa: E402
     SPIN,
     b_blocks,
     block2,
+    coupled_minimum,
     df_eris,
     nevpt,
     open_molecule,
@@ -376,6 +380,8 @@ def polished(name: str, mf, ncas, nelecas, weights, auxbasis, mo):
     if mf.mol.spin:
         mo = approach(mc, mo, list(weights))
     mo = polish(name, mc, mo, list(weights))
+    if mf.mol.spin:
+        coupled_minimum(name, mc, mo)
     energies, _, _, g, _ = derivatives(mc, mo, list(weights))
     return mo, energies, float(numpy.linalg.norm(g))
 
@@ -407,6 +413,8 @@ def dynamic(name: str, mf, ncas, nelecas, weights, auxbasis, mo) -> tuple:
         mc = dw.casscf(mf, ncas, nelecas, w, auxbasis)
         mc.kernel(mo, ci)
         mo = polish(name, mc, mc.mo_coeff, list(w))
+        if mf.mol.spin:
+            coupled_minimum(name, mc, mo)
         energies, _, _, g, _ = derivatives(mc, mo, list(w))
         g = float(numpy.linalg.norm(g))
         ci = mc.ci
