@@ -422,7 +422,7 @@ state's at that adjoint.
 solve serves every QD state; and L[W] is linear in W, so term (i) of one
 state is eq. `hess` once at W^P.
 
-**Term (ii)** needs first derivatives alone (#3366): the n − 1 couplings
+**Term (ii)** needs first derivatives alone (#3366, #4038): the n − 1 couplings
 h_PQ = G(W^PQ), W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ) of trace 0, each through
 the gradient's coupling path ([`nevpt2_gradient.md`](nevpt2_gradient.md),
 "The coupling": its Lagrangian at W^PQ, its Z-vector at the gap-scaled
@@ -797,7 +797,7 @@ L_AB does; and the sum is `nevpt2_hessian`, the plan's target, with no
 | `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks and E_s^(x) | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks | #3107, #3363, #3368, #3371 |
 | `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` | λ^x, the residuals, with dynamic weights g_s·λ^x | #3099, #3411, #3363 |
 | `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, in the coordinates; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #3367, #3368, #3370, #3371 |
-| `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #3371 |
+| `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #3371 |
 | `nevpt2_hessian_skeleton` | On gpu0 under the manager's lock: the skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint through `adjoint_xy` and `EriManager::hessian`, the host's four integrals at its forms | The skeleton, k × k | #3363 |
 | `nevpt2_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, its asymmetry and symmetrized form, Qᵀ H Q, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
 
@@ -942,7 +942,9 @@ memory beside the budget's charge, all on CUDA on one card.
 | `[hessian]` beside `[nevpt2]`, SC, one root | #3363 |
 | Dynamic weights: ẇ, the W′ and W″ corrections, the weight floor | #3364 |
 | PC, one root, and its refusals | #3365 |
-| Term (ii) and its step | #3366 |
+| Term (ii)'s closed forms and the QD gap's refusal, `hessian::eigenvector_response` | #3366 |
+| Term (ii)'s step, every pair's coupling | #4038 |
+| Term (ii) against displaced-geometry H_eff on `h2co_skew_ccpvdz_sa3` | #4039 |
 | PC's degenerate inactive pair | #3367 |
 | One SC-QD state at fixed weights through the steps | #3368 |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369 |
