@@ -117,49 +117,21 @@ fn walk(
     Ok((bound(whole.0, least.0), bound(whole.1, least.1)))
 }
 
-/// The step's tenants of its scratch on gpu0, and their host ends.
-pub(super) struct Tenants {
-    pub(super) device: Layout,
-    pub(super) pinned: Layout,
-    pub(super) strings: StringSpans,
-    /// H₀'s sigma and H̃'s response sigma.
-    pub(super) sigmas: (SigmaSpans, SigmaSpans),
-    pub(super) h_eff: Span<f64>,
-    pub(super) eri: Span<f64>,
-    pub(super) ppaa: Span<f64>,
-    pub(super) papa: Span<f64>,
-    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
-    pub(super) gamma: Span<f64>,
-    pub(super) gamma2: Span<f64>,
-    /// F^I, F^A, F and g, `fock::build`'s.
-    pub(super) matrices: [Span<f64>; 4],
-    pub(super) fock: Span<f64>,
-    pub(super) rdm: Span<f64>,
-    pub(super) store: Span<f64>,
-    pub(super) response: Response,
-    /// h C, then h over every orbital; B over every orbital.
-    pub(super) t: Span<f64>,
-    pub(super) h_mo: Span<f64>,
-    pub(super) b_mo: Span<f64>,
-    pub(super) walk_info: Span<i32>,
+/// The step's tenants of its scratch on gpu0, and their host ends: the
+/// point's ([`PreludeSpans`]), then the Lagrangian's.
+pub(in crate::steps) struct Tenants {
+    pub(in crate::steps) device: Layout,
+    pub(in crate::steps) pinned: Layout,
+    pub(in crate::steps) prelude: PreludeSpans,
+    pub(in crate::steps) walk_info: Span<i32>,
     /// The sums' h̄, Λ and X, `n_mo²`, `n_aux n_mo²` and `n_mo²`, until they
     /// come down into the `Output`.
-    pub(super) adjoint: [Span<f64>; 3],
-    pub(super) lagrangian: lagrangian::Spans,
-    pub(super) h_slab: Span<f64>,
-    pub(super) h_energy: Span<f64>,
-    pub(super) h_h_eff: Span<f64>,
-    pub(super) h_eri: Span<f64>,
-    pub(super) h_sigma: Span<f64>,
-    pub(super) h_hessian: Span<f64>,
-    /// g over the packed pairs on its way down.
-    pub(super) h_g: Span<f64>,
-    /// B over every orbital, the transform's host end.
-    pub(super) h_b: Span<f64>,
-    pub(super) h_walk_info: Span<i32>,
+    pub(in crate::steps) adjoint: [Span<f64>; 3],
+    pub(in crate::steps) lagrangian: lagrangian::Spans,
+    pub(in crate::steps) h_walk_info: Span<i32>,
     /// Z and z, the Lagrangian's on the host, on their way up.
-    pub(super) h_zo: Span<f64>,
-    pub(super) h_zc: Span<f64>,
+    pub(in crate::steps) h_zo: Span<f64>,
+    pub(in crate::steps) h_zc: Span<f64>,
     /// Of a QD coupling, d^CAS's and d^PT2's.
     pub(super) coupling: Option<super::nac::Spans>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
@@ -167,6 +139,43 @@ pub(super) struct Tenants {
     /// Each group of tenants by name, its `(device, pinned)` bytes, in
     /// the layout's order ([`Parts`]).
     pub(super) parts: Vec<(&'static str, usize, usize)>,
+}
+
+/// [`Tenants`]' share that `prelude::prelude` carves, the point the
+/// Lagrangian is taken at: the strings, H₀'s sigma and H̃'s response sigma,
+/// the active-space integrals and their call's scratch, γ and Γ, the Fock
+/// matrices and their and the RDMs' scratch, H's store, H̃'s response, and
+/// h and B over every orbital; pinned, their host ends.
+pub(in crate::steps) struct PreludeSpans {
+    pub(in crate::steps) strings: StringSpans,
+    pub(in crate::steps) sigmas: (SigmaSpans, SigmaSpans),
+    pub(in crate::steps) h_eff: Span<f64>,
+    pub(in crate::steps) eri: Span<f64>,
+    pub(in crate::steps) ppaa: Span<f64>,
+    pub(in crate::steps) papa: Span<f64>,
+    pub(in crate::steps) active_space: ActiveSpaceScratch<Span<f64>>,
+    pub(in crate::steps) gamma: Span<f64>,
+    pub(in crate::steps) gamma2: Span<f64>,
+    /// F^I, F^A, F and g, `fock::build`'s.
+    pub(in crate::steps) matrices: [Span<f64>; 4],
+    pub(in crate::steps) fock: Span<f64>,
+    pub(in crate::steps) rdm: Span<f64>,
+    pub(in crate::steps) store: Span<f64>,
+    pub(in crate::steps) response: Response,
+    /// h C, then h over every orbital; B over every orbital.
+    pub(in crate::steps) t: Span<f64>,
+    pub(in crate::steps) h_mo: Span<f64>,
+    pub(in crate::steps) b_mo: Span<f64>,
+    pub(in crate::steps) h_slab: Span<f64>,
+    pub(in crate::steps) h_energy: Span<f64>,
+    pub(in crate::steps) h_h_eff: Span<f64>,
+    pub(in crate::steps) h_eri: Span<f64>,
+    pub(in crate::steps) h_sigma: Span<f64>,
+    pub(in crate::steps) h_hessian: Span<f64>,
+    /// g over the packed pairs on its way down.
+    pub(in crate::steps) h_g: Span<f64>,
+    /// B over every orbital, the transform's host end.
+    pub(in crate::steps) h_b: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -179,7 +188,7 @@ pub(super) struct Tenants {
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
 /// refusals at these counts and [`lagrangian::Spans::new`]'s.
-pub(super) fn layout(
+pub(in crate::steps) fn layout(
     shared: &Shared,
     space: &Space,
     sets: &(StringSet, StringSet),
@@ -282,40 +291,42 @@ pub(super) fn layout(
     )?;
     parts.mark("dynamic weights'", &device, &pinned);
     Ok(Tenants {
-        strings,
-        h_eff,
-        eri,
-        ppaa,
-        papa,
-        active_space,
-        gamma,
-        gamma2,
-        matrices,
-        fock,
-        rdm,
-        store,
-        response,
-        t,
-        h_mo,
-        b_mo,
+        prelude: PreludeSpans {
+            strings,
+            sigmas,
+            h_eff,
+            eri,
+            ppaa,
+            papa,
+            active_space,
+            gamma,
+            gamma2,
+            matrices,
+            fock,
+            rdm,
+            store,
+            response,
+            t,
+            h_mo,
+            b_mo,
+            h_slab,
+            h_energy,
+            h_h_eff,
+            h_eri,
+            h_sigma,
+            h_hessian,
+            h_g,
+            h_b,
+        },
         walk_info,
         adjoint,
         lagrangian,
-        h_slab,
-        h_energy,
-        h_h_eff,
-        h_eri,
-        h_sigma,
-        h_hessian,
-        h_g,
-        h_b,
         h_walk_info,
         h_zo,
         h_zc,
         coupling,
         dynamic,
         parts: parts.named,
-        sigmas,
         device,
         pinned,
     })

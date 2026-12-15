@@ -1,0 +1,192 @@
+//! `nevpt2_response`'s point, the first part of its body ([`prelude`]): what
+//! the Lagrangian is taken at, over the caller's lease, so another step can
+//! build it once and solve a Lagrangian at it as often as it needs
+//! (`docs/nevpt2_gradient.md`, "What it holds").
+
+use fb_basis::BasisSet;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{Lease, PinnedScratch};
+use fb_core_gpu::device::{Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::hessian::Hessian;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::zvector::response_tolerance_for;
+
+use super::tenants::{PreludeSpans, integrals};
+use crate::steps::GPU0;
+
+/// What [`prelude`] hands its body: the strings on gpu0, the core energy
+/// and the active-space integrals, h and B over every orbital (`n_mo²` and
+/// `[p][q][Q]`), H̃ over H at [`response_tolerance_for`] the Z-vector's,
+/// g and H's diagonal over the packed pairs on the host, and B's host end,
+/// free for the body's own reads.
+pub(in crate::steps) struct Point<'p, 'l> {
+    pub(in crate::steps) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+    pub(in crate::steps) e_core: f64,
+    pub(in crate::steps) into: &'p ActiveSpaceInto<'p>,
+    pub(in crate::steps) integrals: (Part<'p, f64>, Part<'p, f64>),
+    pub(in crate::steps) relaxed: RelaxedHessian<'p, 'l>,
+    pub(in crate::steps) gradient: &'p [f64],
+    pub(in crate::steps) diagonal: &'p [f64],
+    pub(in crate::steps) h_b: PinnedScratch<'l, f64>,
+}
+
+/// `nevpt2_response`'s point, under its scope `point`, in `t`'s tenants of
+/// the caller's `scratch` on gpu0, at the core Hamiltonian `h` and the
+/// orbitals `c`, `m` of them, every one an AO's, `nc` core and `a` active:
+/// h and B over every orbital ([`integrals`]), the strings `sets` and the
+/// two sigmas, the active-space integrals and H₀ into the sigma, γ and Γ of
+/// the roots `vectors` at `weights`, the Fock matrices and g
+/// ([`fock::build`]), H ([`Hessian::new`]) and H̃ over it at the roots'
+/// `energies` ([`RelaxedHessian`]), its response at
+/// [`response_tolerance_for`] `tolerance`; then `body` at the [`Point`],
+/// whose answer it hands back. Another step runs it once and solves at the
+/// point inside `body` as often as it needs, `nevpt2_response`'s
+/// Lagrangian once.
+///
+/// # Errors
+/// [`Pairs::new`]'s, a gemm's, a copy's or a read's failure, the manager
+/// calls', the RDMs', the Fock's, H's and H̃'s; then `body`'s.
+#[allow(
+    clippy::type_complexity,
+    reason = "the orbitals and their counts, then the roots, as compute holds them"
+)]
+#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+pub(in crate::steps) fn prelude<'l, R>(
+    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
+    held: &mut Held<'_>,
+    (t, scratch): (PreludeSpans, &'l Lease<'_>),
+    ((h, c, m), (nc, a), e_nuc): ((Part<'_, f64>, Part<'_, f64>, usize), (usize, usize), f64),
+    (sets, (energies, weights, vectors), tolerance): (
+        &(StringSet, StringSet),
+        (&[f64], &[f64], Part<'_, f64>),
+        f64,
+    ),
+    body: impl FnOnce(&mut Held<'_>, Point<'_, 'l>) -> Result<R>,
+) -> Result<R> {
+    let q = at.0.n_aux;
+    let count = Pairs::new(m, nc, a)?.count();
+    let dev = |span| scratch.device(GPU0, span);
+
+    let point = scope!(info, "point");
+    let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), dev(t.b_mo), scratch.pinned(GPU0, t.h_b));
+    let into = (&mut dev(t.t), &mut h_mo, &mut b_mo, h_b);
+    let h_b = integrals(manager, at, held, (h, c, m), into)?;
+
+    let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
+    let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+    let (mut sigma, mut response) = (
+        t.sigmas.0.carve(scratch, GPU0),
+        t.sigmas.1.carve(scratch, GPU0),
+    );
+    let (mut h_eff, mut eri_act) = (dev(t.h_eff), dev(t.eri));
+    let (mut ppaa, mut papa) = (dev(t.ppaa), dev(t.papa));
+    let mut into = ActiveSpaceInto {
+        h_eff: part_mut(&mut h_eff, 0, a * a),
+        eri: part_mut(&mut eri_act, 0, a.pow(4)),
+        ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
+        papa: part_mut(&mut papa, 0, m * m * a * a),
+    };
+    let mut slab = scratch.pinned(GPU0, t.h_slab);
+    let e_core = manager.active_space(
+        at.0,
+        at.1,
+        held,
+        (h, c, m),
+        (nc, a),
+        e_nuc,
+        (&mut t.active_space.carve(scratch), &mut slab),
+        &mut into,
+    )?;
+    // H₀ into the sigma: (tu|vw) column-major is its row-major order,
+    // by its 8-fold symmetry, and h_eff is symmetric.
+    let on = held.gpu(GPU0).stream();
+    let reads = on
+        .download(scratch.pinned(GPU0, t.h_h_eff), &into.h_eff)?
+        .join(on.download(scratch.pinned(GPU0, t.h_eri), &into.eri)?)?;
+    let (h_h_eff, h_eri) = turn_read!(reads)?;
+    let staging = scratch.pinned(GPU0, t.h_sigma);
+    drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
+
+    let (mut gamma, mut gamma2) = (dev(t.gamma), dev(t.gamma2));
+    fb_ci::rdm::rdm12(
+        held.gpu(GPU0),
+        strings,
+        fb_ci::sigma::Layout::Full,
+        weights,
+        &vectors,
+        &mut gamma,
+        &mut gamma2,
+        &mut dev(t.rdm),
+    )?;
+    let [inactive, active, generalized, g_packed] = t.matrices;
+    let (mut inactive, mut active) = (dev(inactive), dev(active));
+    let (mut generalized, mut g_packed) = (dev(generalized), dev(g_packed));
+    let mut matrices = Matrices {
+        inactive: part_mut(&mut inactive, 0, m * m),
+        active: part_mut(&mut active, 0, m * m),
+        generalized: part_mut(&mut generalized, 0, m * m),
+        gradient: part_mut(&mut g_packed, 0, count),
+    };
+    let mut fock_scratch = dev(t.fock);
+    let (_, _energy_end) = fock::build(
+        manager,
+        at,
+        held,
+        (h, c, m),
+        (nc, a),
+        (e_core, &into),
+        (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+        (&mut fock_scratch, scratch.pinned(GPU0, t.h_energy)),
+        &mut matrices,
+    )?;
+    let gradient = turn_read!(
+        (held.gpu(GPU0).stream()).download(scratch.pinned(GPU0, t.h_g), &matrices.gradient)?
+    )?;
+    let mut store = dev(t.store);
+    let (hessian, diagonal) = Hessian::new(
+        manager,
+        at,
+        held,
+        (h, c, m),
+        (nc, a),
+        &into,
+        (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+        &matrices,
+        (&mut store, scratch.pinned(GPU0, t.h_hessian)),
+    )?;
+    let mut responding = t.response.carve(scratch);
+    let relaxed = RelaxedHessian::new(
+        hessian,
+        held,
+        (&sigma, &mut response),
+        strings,
+        (energies, weights, vectors),
+        (
+            part(&matrices.inactive, 0, m * m),
+            part(&into.ppaa, 0, m * m * a * a),
+            part(&into.papa, 0, m * m * a * a),
+        ),
+        &mut responding,
+    )?
+    .response_tolerance(response_tolerance_for(tolerance));
+    drop(point);
+    body(
+        held,
+        Point {
+            strings,
+            e_core,
+            into: &into,
+            integrals: (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m)),
+            relaxed,
+            gradient: &gradient[..count],
+            diagonal: &diagonal[..count],
+            h_b,
+        },
+    )
+}

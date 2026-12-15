@@ -34,7 +34,7 @@ impl Tenants {
     /// says at `debug` what each group of tenants takes of it, the
     /// Lagrangian's largest by name and its one scratch by user
     /// ([`fb_mcscf::nevpt2::lagrangian::Spans::parts`]), in GiB.
-    pub(super) fn declare(&self, budget: &Budget<'_>) {
+    pub(in crate::steps) fn declare(&self, budget: &Budget<'_>) {
         budget.scratch(GPU0, Kind::Device, self.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, self.pinned.bytes());
         let gib = |bytes: usize| bytes as f64 / f64::from(1u32 << 30);
