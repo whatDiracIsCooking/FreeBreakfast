@@ -12,23 +12,20 @@ mod files;
 pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
 mod parts;
+pub(in crate::steps) mod prelude;
 mod qd;
-pub(in crate::steps::nevpt2) mod tenants;
+pub(in crate::steps) mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::Hessian;
+use fb_core_gpu::scope;
+use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector::response_tolerance_for;
 
 use super::Nevpt2Step;
 use super::options::Contraction;
@@ -46,6 +43,7 @@ pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
 pub(crate) use nac::states as coupling_states;
 pub use options::Nevpt2ResponseTable;
+use prelude::{Point, prelude};
 use tenants::{functional, layout};
 use walks::walk_back as walk;
 
@@ -56,12 +54,16 @@ use walks::walk_back as walk;
 ///
 /// 1. the point as `casscf_response` builds it: the active-space
 ///    integrals and H₀ into the sigma, the root's γ and Γ, the Fock
-///    matrices and g ([`fock::build`]), H ([`Hessian::new`]) and H̃ over it
-///    ([`RelaxedHessian`]) at [`response_tolerance_for`] the Z-vector's;
+///    matrices and g ([`fock::build`](fb_mcscf::fock::build)), H
+///    ([`Hessian::new`](fb_mcscf::hessian::Hessian::new)) and H̃ over it
+///    ([`RelaxedHessian`](fb_mcscf::relaxed_hessian::RelaxedHessian)) at
+///    [`response_tolerance_for`](fb_mcscf::zvector::response_tolerance_for)
+///    the Z-vector's;
 /// 2. h over every orbital, Cᵀ h C by two gemms, and **B over every
 ///    orbital pair whole**, `[p][q][Q]`, by one `EriManager::transform` of
 ///    C by C, a tenant of the step's scratch (the page's departure from
-///    "Batched only", as the energy's MO blocks);
+///    "Batched only", as the energy's MO blocks); these two are
+///    `prelude::prelude`, which another step runs over its own lease;
 /// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
@@ -167,11 +169,6 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// walk's (a PC refusal, the step's error), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
     /// and the gate's, `Numerical` naming the block past 1e-8.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the point's pieces, then the Lagrangian"
-    )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
         out: &mut Nevpt2ResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -184,9 +181,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (space, sets) = space(shared)?;
         let pc = out.contraction == Contraction::Pc;
         let t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
-        let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
+        let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let (m, dim) = (n, sets.0.count() * sets.1.count());
-        let (count, f) = (Pairs::new(m, nc, a)?.count(), functional(shared, &space));
+        let f = functional(shared, &space);
         let (casscf, h, eri) = (
             view.read(CasscfStep),
             view.read(CoreHamiltonianStep),
@@ -198,166 +195,82 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let vectors = part(casscf.vectors(), 0, weights.len() * dim);
         let tolerance = shared.options::<CasscfStep>().response_tolerance;
         let dev = |span| scratch.device(GPU0, span);
-
-        let point = scope!(info, "point");
-        let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), dev(t.b_mo), scratch.pinned(GPU0, t.h_b));
-        let into = (&mut dev(t.t), &mut h_mo, &mut b_mo, h_b);
-        let h_b = tenants::integrals(manager, (&dims.eri, &shared.basis), held, (h, c, n), into)?;
-
-        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
-        let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-        let (mut sigma, mut response) = (
-            t.sigmas.0.carve(scratch, GPU0),
-            t.sigmas.1.carve(scratch, GPU0),
-        );
-        let (mut h_eff, mut eri_act) = (dev(t.h_eff), dev(t.eri));
-        let (mut ppaa, mut papa) = (dev(t.ppaa), dev(t.papa));
-        let mut into = ActiveSpaceInto {
-            h_eff: part_mut(&mut h_eff, 0, a * a),
-            eri: part_mut(&mut eri_act, 0, a.pow(4)),
-            ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
-            papa: part_mut(&mut papa, 0, m * m * a * a),
-        };
-        let mut slab = scratch.pinned(GPU0, t.h_slab);
-        let e_core = manager.active_space(
-            &dims.eri,
-            &shared.basis,
+        prelude(
+            (manager, (&dims.eri, &shared.basis)),
             held,
-            (h, c, m),
-            (nc, a),
-            shared.e_nuc,
-            (&mut t.active_space.carve(scratch), &mut slab),
-            &mut into,
-        )?;
-        // H₀ into the sigma: (tu|vw) column-major is its row-major order,
-        // by its 8-fold symmetry, and h_eff is symmetric.
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(scratch.pinned(GPU0, t.h_h_eff), &into.h_eff)?
-            .join(on.download(scratch.pinned(GPU0, t.h_eri), &into.eri)?)?;
-        let (h_h_eff, h_eri) = turn_read!(reads)?;
-        let staging = scratch.pinned(GPU0, t.h_sigma);
-        drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
-
-        let (mut gamma, mut gamma2) = (dev(t.gamma), dev(t.gamma2));
-        fb_ci::rdm::rdm12(
-            held.gpu(GPU0),
-            strings,
-            fb_ci::sigma::Layout::Full,
-            weights,
-            &vectors,
-            &mut gamma,
-            &mut gamma2,
-            &mut dev(t.rdm),
-        )?;
-        let [inactive, active, generalized, g_packed] = t.matrices;
-        let (mut inactive, mut active) = (dev(inactive), dev(active));
-        let (mut generalized, mut g_packed) = (dev(generalized), dev(g_packed));
-        let mut matrices = Matrices {
-            inactive: part_mut(&mut inactive, 0, m * m),
-            active: part_mut(&mut active, 0, m * m),
-            generalized: part_mut(&mut generalized, 0, m * m),
-            gradient: part_mut(&mut g_packed, 0, count),
-        };
-        let mut fock_scratch = dev(t.fock);
-        let (_, _energy_end) = fock::build(
-            manager,
-            (&dims.eri, &shared.basis),
-            held,
-            (h, c, m),
-            (nc, a),
-            (e_core, &into),
-            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-            (&mut fock_scratch, scratch.pinned(GPU0, t.h_energy)),
-            &mut matrices,
-        )?;
-        let gradient = turn_read!(
-            (held.gpu(GPU0).stream()).download(scratch.pinned(GPU0, t.h_g), &matrices.gradient)?
-        )?;
-        let mut store = dev(t.store);
-        let (hessian, diagonal) = Hessian::new(
-            manager,
-            (&dims.eri, &shared.basis),
-            held,
-            (h, c, m),
-            (nc, a),
-            &into,
-            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-            &matrices,
-            (&mut store, scratch.pinned(GPU0, t.h_hessian)),
-        )?;
-        let mut responding = t.response.carve(scratch);
-        let mut relaxed = RelaxedHessian::new(
-            hessian,
-            held,
-            (&sigma, &mut response),
-            strings,
-            (energies, weights, vectors),
-            (
-                part(&matrices.inactive, 0, m * m),
-                part(&into.ppaa, 0, m * m * a * a),
-                part(&into.papa, 0, m * m * a * a),
-            ),
-            &mut responding,
-        )?
-        .response_tolerance(response_tolerance_for(tolerance));
-        drop(point);
-
-        let solve = scope!(info, "lagrangian");
-        let mut lagrange = t.lagrangian.carve(scratch);
-        let mut info = scratch.device(GPU0, t.walk_info);
-        let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
-        let mut dropped = [0u64; 8];
-        let counts = f.counts;
-        let [mut h_bar, mut lambda, mut x] = t.adjoint.map(dev);
-        let (mut h_zo, mut h_zc) = (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
-        let integrals = (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m));
-        if let Some(k) = out.qd.as_ref().map(|q| q.state) {
-            let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
-            let coupling =
-                (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, &into)), mult_ediff));
-            let dynamic = (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, &into))));
-            qd::solve(
-                out,
-                &mut lagrange,
-                (manager, (&dims.eri, &shared.basis)),
-                held,
-                ((c, h), integrals, (strings, vectors), (weights, energies)),
-                (pc, &counts, k, coupling, dynamic),
-                (&mut relaxed, &diagonal[..count], tolerance),
-                (&mut h_bar, &mut lambda, &mut x),
-                (&mut h_zo[..], &mut h_zc[..]),
-                (&mut host_info, &mut info),
-            )?;
-        } else {
-            let got = lagrange.lagrangian(
-                manager,
-                (&dims.eri, &shared.basis),
-                held,
-                (c, h, integrals.0, integrals.1),
-                (strings, part(&vectors, 0, dim)),
-                |gpu, built: &Built<'_>, bars: &mut EnergyBars<'_>, lambda, host, scratch| {
-                    walk(
-                        pc,
-                        (gpu, &counts, built, bars),
-                        (lambda, host, scratch),
+            (t.prelude, scratch),
+            ((h, c, m), (nc, a), shared.e_nuc),
+            (&sets, (energies, weights, vectors), tolerance),
+            |held, point| {
+                let Point {
+                    strings,
+                    e_core,
+                    into,
+                    integrals,
+                    mut relaxed,
+                    gradient,
+                    diagonal,
+                    h_b,
+                } = point;
+                let solve = scope!(info, "lagrangian");
+                let mut lagrange = t.lagrangian.carve(scratch);
+                let mut info = scratch.device(GPU0, t.walk_info);
+                let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
+                let mut dropped = [0u64; 8];
+                let counts = f.counts;
+                let [mut h_bar, mut lambda, mut x] = t.adjoint.map(dev);
+                let (mut h_zo, mut h_zc) =
+                    (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
+                if let Some(k) = out.qd.as_ref().map(|q| q.state) {
+                    let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
+                    let coupling =
+                        (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, into)), mult_ediff));
+                    let dynamic =
+                        (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
+                    qd::solve(
+                        out,
+                        &mut lagrange,
+                        (manager, (&dims.eri, &shared.basis)),
+                        held,
+                        ((c, h), integrals, (strings, vectors), (weights, energies)),
+                        (pc, &counts, k, coupling, dynamic),
+                        (&mut relaxed, diagonal, tolerance),
+                        (&mut h_bar, &mut lambda, &mut x),
+                        (&mut h_zo[..], &mut h_zc[..]),
                         (&mut host_info, &mut info),
-                        &mut dropped,
-                    )
-                },
-                (
-                    &mut relaxed,
-                    &gradient[..count],
-                    &diagonal[..count],
-                    tolerance,
-                ),
-                (&mut h_bar, &mut lambda, &mut x),
-                (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
-            )?;
-            files::set(out, &got, energies[0], dropped);
-        }
-        tenants::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
-        drop(solve);
+                    )?;
+                } else {
+                    let got = lagrange.lagrangian(
+                        manager,
+                        (&dims.eri, &shared.basis),
+                        held,
+                        (c, h, integrals.0, integrals.1),
+                        (strings, part(&vectors, 0, dim)),
+                        |gpu,
+                         built: &Built<'_>,
+                         bars: &mut EnergyBars<'_>,
+                         lambda,
+                         host,
+                         scratch| {
+                            walk(
+                                pc,
+                                (gpu, &counts, built, bars),
+                                (lambda, host, scratch),
+                                (&mut host_info, &mut info),
+                                &mut dropped,
+                            )
+                        },
+                        (&mut relaxed, gradient, diagonal, tolerance),
+                        (&mut h_bar, &mut lambda, &mut x),
+                        (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
+                    )?;
+                    files::set(out, &got, energies[0], dropped);
+                }
+                tenants::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
+                drop(solve);
+                Ok(())
+            },
+        )?;
         for line in report(out) {
             log::info!("{line}");
         }
