@@ -12,6 +12,7 @@ use super::sum::Nevpt2HessianStep;
 use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::hessian::rows;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::options::Contraction;
 
 /// `nevpt2_hessian_response`'s parts by name, in the order
@@ -234,6 +235,9 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
         "mix_step": out.report.mix_step,
         "frequencies": out.frequencies(),
     });
+    if let Some(q) = &shared.options::<Hessian<crate::Scf>>().coordinates {
+        record["coordinates"] = json!(q);
+    }
     if out.terms.is_some() {
         record["terms"] = (out.terms())
             .map(|(name, t)| (name.to_owned(), rows(t, x)))

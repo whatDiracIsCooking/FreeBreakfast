@@ -29,17 +29,20 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// The `nevpt2_hessian_response` step (`docs/nevpt2_hessian.md`,
 /// "Steps", "The single-state assembly"): on gpu0 under the manager's lock
 /// and every GPU's, at the CASSCF's canonical C and root and
-/// `casscf_hessian_response`'s CP columns λ^x (the coordinates', the
+/// `casscf_hessian_response`'s CP columns λ^x (the Cartesians', the
 /// field's three past them left),
 ///
 /// 1. the point as `nevpt2_response` builds it: h and B over every
 ///    orbital, the active-space integrals, γ and Γ and the Fock matrices;
 ///    M¹, S^x and h^x from `hessian_shell`'s store;
-/// 2. t_x, a run of atoms at a time: [`derivative::Tenants::integrals`]'
-///    (h^x, τ^x, W^x), then
+/// 2. t_i in the coordinates (the parent module's "The coordinates"), a
+///    run of atoms at a time: [`derivative::Tenants::integrals`]' (h^x,
+///    τ^x, W^x), then
 ///    [`tangents`](fb_mcscf::nevpt2::hessian_tangents::tangents) at λ^x,
-///    into the Cartesian stacks ḣ, Ḃ and κ, ċ the CI column and κ_nr the
-///    orbital one unpacked;
+///    into the Cartesian ḣ, Ḃ and κ of the run, which
+///    [`accumulate`](fb_mcscf::nevpt2::hessian::accumulate) takes into the
+///    coordinates' stacks; ċ and κ_nr from the CP columns in the
+///    coordinates;
 /// 3. the mixing refusal, [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step)
 ///    at the CASSCF's canonical orbital energies (f's core and virtual
 ///    blocks are the CASSCF's at one root);
@@ -55,8 +58,10 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    both orders; Λᵀ (Z·∂²g) Λ by its action; and L_AB by
 ///    [`sa_terms::Tenants::lxy`] at the point.
 ///
-/// Its `Output` is the seven parts by name, `3 n_atom × 3 n_atom` each, and
-/// the report. In Cartesians alone: the coordinates are #4027's.
+/// Stages 3 to 5 are along the coordinates, and their parts come back to
+/// Cartesians as Qᵀ P Q. Its `Output` is the seven parts by name, `3 n_atom
+/// × 3 n_atom` each in Cartesians, and the report, whose coordinates are
+/// Q's rows.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -154,6 +159,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
+    /// coordinates' (`InvalidConfig` for rows not orthonormal transposed), the
     /// tangents' (`Numerical` for a degenerate inactive pair SC refuses),
     /// the mixing refusal's (`Numerical`, "use PC-NEVPT2"), and the
     /// product's (`Numerical` naming every refused pair).

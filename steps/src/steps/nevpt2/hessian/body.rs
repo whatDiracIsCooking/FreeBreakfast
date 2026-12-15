@@ -15,14 +15,14 @@ use fb_mcscf::derivative::Point;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::hessian::{mixing_step, rotation_terms, sc_product_terms};
-use fb_mcscf::nevpt2::hessian_tangents::tangents;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
+use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
 use super::files::{Nevpt2HessianResponseOutput, Report};
 use super::first_derivatives;
 use super::response::Nevpt2HessianResponseStep;
-use super::tenants::{BATCH, RUN, WEIGHTS, copy_up, down, layout, pair, up};
+use super::tenants::{BATCH, WEIGHTS, copy_up, down, layout, pair, up};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -164,81 +164,57 @@ pub(super) fn compute(
         mut kappa,
         mut kappa_nr,
         mut c_dot,
+        mut lambda_q,
+        mut lambda_c,
         mut lambda_o,
     ] = t.stacks.map(dev);
-    // The CP columns of the coordinates, the field's three past them.
+    // The CP columns of the Cartesians, the field's three past them.
     let (cp_o, cp_c, _) = cp.lambda();
     let (cp_o, cp_c) = (&cp_o[..x * count], &cp_c[..x * dim]);
-    io = Some(copy_up(
-        held,
-        io.take().expect("the copies' host end is home"),
-        cp_o,
-        &mut lambda_o,
-    )?);
-    io = Some(copy_up(
-        held,
-        io.take().expect("the copies' host end is home"),
-        cp_c,
-        &mut c_dot,
-    )?);
-    let [mut h_run, mut tau_run, mut w_run] = t.run.map(dev);
+    let (q_rows, back) = coordinates(shared)?;
+    let mut q_t = dev(t.q_t);
+    for (host, into) in [
+        (cp_o, &mut lambda_o),
+        (cp_c, &mut lambda_c),
+        (q_rows.rows(), &mut q_t),
+    ] {
+        let end = io.take().expect("the copies' host end is home");
+        io = Some(copy_up(held, end, host, into)?);
+    }
+    let (mut run, mut chunk) = (t.run.map(dev), t.chunk.map(dev));
     let mut walk = t.walk.carve(scratch);
     let mut work = dev(t.work);
     let mut end = Some(scratch.pinned(GPU0, t.h_end));
-    let mut max_kappa_oo = 0.0_f64;
-    for start in (0..n_atom).step_by(RUN) {
-        let run = start..(start + RUN).min(n_atom);
-        let (first, k) = (3 * start, 3 * run.len());
-        let block = first * n * n..(first + k) * n * n;
-        let (hx, tau, w) = (
-            &mut part_mut(&mut h_run, 0, k * m2),
-            &mut part_mut(&mut tau_run, 0, k * m2),
-            &mut part_mut(&mut w_run, 0, k * qm2),
-        );
-        walk.integrals(
-            manager,
-            (&dims.eri, bases),
-            held,
-            run,
-            (&s_x[block.clone()], &h_x[block]),
-            m1,
-            c,
-            (hx, tau, w),
-        )?;
-        let got = tangents(
-            held.gpu(GPU0),
-            &f,
+    let cartesian = Cartesian {
+        ao: (&s_x[..], &h_x[..]),
+        m1,
+        c,
+        lambda: (part(&lambda_o, 0, x * count), part(&lambda_c, 0, x * dim)),
+    };
+    let max_kappa_oo = stacks(
+        (manager, shared, aux),
+        held,
+        &mut walk,
+        &At {
+            f: &f,
             point_mo,
             strings,
-            &vector,
-            (
-                part(&h_run, 0, k * m2),
-                part(&tau_run, 0, k * m2),
-                part(&w_run, 0, k * qm2),
-            ),
-            (
-                part(&lambda_o, first * count, k * count),
-                part(&c_dot, first * dim, k * dim),
-            ),
-            (first, false),
-            (
-                &mut part_mut(&mut h_dot, first * m2, k * m2),
-                &mut part_mut(&mut b_dot, first * qm2, k * qm2),
-                &mut part_mut(&mut kappa, first * m2, k * m2),
-            ),
-            &mut end,
-            &mut work,
-        )?;
-        max_kappa_oo = max_kappa_oo.max(got.max_kappa_oo);
-    }
-    for i in 0..x {
-        let column = part(&lambda_o, i * count, count);
-        pairs.unpack(
-            held.gpu(GPU0),
-            &column,
-            &mut part_mut(&mut kappa_nr, i * m2, m2),
-        )?;
-    }
+            vector,
+        },
+        &cartesian,
+        (part(&q_t, 0, x * x), &pairs),
+        (run.each_mut(), chunk.each_mut()),
+        [
+            &mut h_dot,
+            &mut b_dot,
+            &mut kappa,
+            &mut kappa_nr,
+            &mut c_dot,
+            &mut lambda_q,
+        ],
+        &mut end,
+        &mut work,
+    )?;
     let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, x * m2)?;
     let h_total = down(
         held,
@@ -390,6 +366,11 @@ pub(super) fn compute(
         &h_z[..size],
         z_lxy,
     )?;
+    // The product and the rotation terms, taken along the coordinates'
+    // stacks, back in Cartesians; the Z terms' are Cartesian.
+    if let Some(back) = &back {
+        to_cartesian(back, &mut out.parts[3 * x * x..]);
+    }
     out.report = Report {
         defect: product.defect,
         pairs: product.pairs.len(),

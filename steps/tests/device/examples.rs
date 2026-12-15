@@ -2444,14 +2444,13 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// instead: `input` names a previous run's directory, which must exist;
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
-/// then sets; `[hessian] coordinates`, the NEVPT2 Hessian's, whose chain
-/// in coordinates is refused as not built until #4027, which adds its
-/// example.
+/// then sets; `[hessian] coordinates`, the NEVPT2 Hessian's, which no
+/// example sets until #4050 adds its own.
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.coordinates"];
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: the NEVPT2 Hessian's three steps'
-/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4027) sets.
+/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4050) sets.
 const EXAMPLE_TO_COME: [&str; 6] = [
     "nevpt2_hessian.load",
     "nevpt2_hessian.write",

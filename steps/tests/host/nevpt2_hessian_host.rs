@@ -11,11 +11,12 @@
 //! - The coordinates' validation: a key not square, of a side other than
 //!   `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
 //!   refused `InvalidConfig` naming what failed; the Cartesians, a rotation
-//!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted.
+//!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted, and
+//!   plan the chain.
 //! - Past every refusal, what the chain does not build yet, `Unsupported`
-//!   naming its issue in place of the generic miss: a QD state's (#3366)
-//!   and a `coordinates` key (#4027). A one-root SC Hessian in Cartesians
-//!   plans the chain's sum and no `nevpt2` energy step or
+//!   naming its issue in place of the generic miss: a QD state's (#3366).
+//!   A one-root SC Hessian, in Cartesians or in coordinates, plans the
+//!   chain's sum and no `nevpt2` energy step or
 //!   `casscf_hessian` (its run is `nevpt2_hessian_device`'s), and the
 //!   generic miss names `nevpt2` among the Hessian's implementers.
 
@@ -79,12 +80,7 @@ fn refused(tables: &str, kind: ErrorKind, names: &[&str]) -> Error {
 /// naming its issue, and not the generic miss's "has no Hessian".
 fn not_built(error: &Error) {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(
-        ["not built (#3366)", "not built (#4027)"]
-            .iter()
-            .any(|issue| error.message.contains(issue)),
-        "{error}"
-    );
+    assert!(error.message.contains("not built (#3366)"), "{error}");
     assert!(!error.message.contains("has no Hessian"), "{error}");
 }
 
@@ -168,8 +164,7 @@ fn each_refusal_names_its_key_at_the_hessians_line() {
 
 /// A key not square, of side 3 (not water's 9), holding a NaN, and a
 /// rotation that is not orthonormal by 1e-6 are each refused naming what
-/// failed; the Cartesians and an exact rotation of them pass to the
-/// chain's refusal.
+/// failed; the Cartesians and an exact rotation of them plan the chain.
 #[test]
 fn the_coordinates_are_refused_unless_an_orthonormal_square_of_side_three_n_atom() {
     let mut short = identity(9);
@@ -195,12 +190,19 @@ fn the_coordinates_are_refused_unless_an_orthonormal_square_of_side_three_n_atom
     }
     for q in [identity(9), turn] {
         let tables = format!("{CASSCF}{SC}[hessian]\n{}", key(&q));
-        not_built(&refused(&tables, ErrorKind::Unsupported, &["[hessian]"]));
+        let config = text_of("h2o.xyz", "cc-pvdz", &tables);
+        let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");
+        assert!(
+            ran.plan
+                .edges()
+                .iter()
+                .any(|(name, _)| *name == "nevpt2_hessian")
+        );
     }
 }
 
 /// `nh3_cs_sto3g`'s symmetry-adapted coordinates, its A′ and A″ rows over
-/// the C_s ammonia, are accepted: setup passes them to the chain's refusal.
+/// the C_s ammonia, are accepted: the chain plans in them.
 #[test]
 fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -232,14 +234,13 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
         key(&q)
     );
     let config = text_of("nh3_cs_sto3g.xyz", "sto-3g", &tables);
-    let Err(error) = dry_in(&dir, &config) else {
-        panic!("the chain is not built");
-    };
+    let ran = dry_in(&dir, &config).expect("the chain plans in the coordinates");
     assert!(
-        error.message.starts_with(&format!("config:{}: ", config.1)),
-        "{error}"
+        ran.plan
+            .edges()
+            .iter()
+            .any(|(name, _)| *name == "nevpt2_hessian")
     );
-    not_built(&error);
 }
 
 /// Past every refusal a QD state's Hessian is refused as not built,

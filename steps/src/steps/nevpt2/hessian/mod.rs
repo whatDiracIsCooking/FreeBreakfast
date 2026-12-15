@@ -1,12 +1,14 @@
 //! The SC-NEVPT2 Hessian of a one-root CASSCF after `nevpt2_response`
 //! (`docs/nevpt2_hessian.md`, "Steps", "The single-state assembly"), in
-//! Cartesian coordinates: E_cas's share is the state-specific CASSCF
-//! Hessian's steps as they stand, `casscf_df_hessian` and
+//! the coordinates `[hessian] coordinates` gives, the Cartesians without
+//! it, and reported in Cartesians: E_cas's share is the state-specific
+//! CASSCF Hessian's steps as they stand, `casscf_df_hessian` and
 //! `casscf_hessian_response` at one root, with its CP columns λ^x kept;
 //! then `nevpt2_hessian_response` ([`response`]), on gpu0 under the
 //! manager's lock, every NEVPT2 part but the skeleton (the Z terms at
-//! `nevpt2_response`'s (Z, z), the total tangent t_x, the mixing refusal,
-//! Σ ⟨t_A, HVP t_B⟩ with SC's partners, τκ, κκ and the κ_oo rows);
+//! `nevpt2_response`'s (Z, z), the total tangent t_i of each coordinate,
+//! the mixing refusal, Σ ⟨t_A, HVP t_B⟩ with SC's partners, τκ, κκ and
+//! the κ_oo rows);
 //! `nevpt2_hessian_skeleton` ([`skeleton`]), the skeleton at
 //! `nevpt2_response`'s adjoint, a step of its own since its explicit pass
 //! lays its tenants from the region's start as the Z terms' does; and
@@ -14,6 +16,16 @@
 //! form, its sum rule and the frequencies. `[hessian]` beside `[nevpt2]`
 //! plans the sum, which reads the rest, and no `nevpt2` energy step and no
 //! `casscf_hessian`.
+//!
+//! **The coordinates.** Every part is bilinear in the Cartesian tangents
+//! but the product: an SC perturber empty by symmetry that a direction
+//! populates takes the ray's limit at that direction's η, so the product
+//! is not linear in the direction. The product is taken along each
+//! coordinate's own t_i = Σ_x Q_ix t_x, and with it the mixing refusal,
+//! the partners and the rotation terms, whose stacks are the same; each
+//! of those parts comes back to Cartesians as Qᵀ P Q. The Z terms, the
+//! skeleton and E_cas's share are taken in Cartesians, where Qᵀ (Q P Qᵀ) Q
+//! is P. So every step's part, and the sum, is Cartesian.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
@@ -24,7 +36,8 @@
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
 //! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
-//! and `mix_step`, and `terms` under `[hessian] terms`.
+//! and `mix_step`, Q's rows `coordinates` under `[hessian] coordinates`,
+//! and `terms` under `[hessian] terms`.
 
 pub mod files;
 pub mod response;
@@ -32,6 +45,7 @@ pub mod skeleton;
 pub mod sum;
 
 mod body;
+mod coordinates;
 mod tenants;
 
 use fb_basis::BasisSet;
