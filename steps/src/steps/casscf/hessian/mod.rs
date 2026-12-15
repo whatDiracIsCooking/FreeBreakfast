@@ -176,7 +176,7 @@ pub(crate) const TERMS: [&str; 7] = [
 /// connection beside them ([`Self::field_connection`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
 /// a state average's are the explicit pass's own scratch. Beside a QD
-/// `[nevpt2]` ([`beside_qd`]; `docs/nevpt2_hessian.md`, "Steps") the root
+/// `[nevpt2]` (`beside_qd`; `docs/nevpt2_hessian.md`, "Steps") the root
 /// is the state's mix ρ, E_ρ's E_xy at `nevpt2_response`'s (Z, z, Θ) with
 /// the Z terms' L_AB folded in, the root's own right-hand sides ρ's, and ζ's
 /// shares beside them ([`Self::zeta`]).
