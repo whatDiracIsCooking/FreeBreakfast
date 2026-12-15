@@ -512,14 +512,16 @@ where
                 &mut mats,
                 &mut work,
             )?;
-            let sk = read_back(gpu, host, &part(&mats, 0, 2 * d2))?;
-            for (to, from) in [
-                (&mut dot.y, &read.y),
-                (&mut dot.delta, &read.delta),
-                (&mut dot.s, &sk[..d2].to_vec()),
-                (&mut dot.k, &sk[d2..].to_vec()),
-            ] {
+            for (to, from) in [(&mut dot.y, &read.y), (&mut dot.delta, &read.delta)] {
                 for (x, v) in to.iter_mut().zip(from) {
+                    *x += c * v;
+                }
+            }
+            // S and K read back one at a time, d² each: the two at once
+            // pass the allocation record's 1 MiB at d = n_act³ = 343 (#4112).
+            for (at, to) in [(0, &mut dot.s), (d2, &mut dot.k)] {
+                let from = read_back(gpu, host, &part(&mats, at, d2))?;
+                for (x, v) in to.iter_mut().zip(&from) {
                     *x += c * v;
                 }
             }
