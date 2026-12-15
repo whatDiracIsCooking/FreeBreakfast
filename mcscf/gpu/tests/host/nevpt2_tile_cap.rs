@@ -4,7 +4,8 @@
 //! `n_act⁶` arrays whole and the tile of determinants that forms them at
 //! most 512 MiB, never under one determinant's, and the `n_aux n_mo²`
 //! batches of Λ's copy, Λ's read-back and z^c's products at most 512 MiB
-//! each, never under one row's. The host alone: the declarations are
+//! each, never under one row's; the builders' tangent's `rdm3` tile the
+//! same (#4037). The host alone: the declarations are
 //! arithmetic over the counts.
 
 use fb_ci::rdm::{rdm3_adjoint_scratch_len, rdm3_scratch_len};
@@ -135,4 +136,44 @@ fn the_aux_batches_are_capped_and_a_small_case_is_one_batch() {
         zc::adjoint_batched_scratch(&f, 3, &sigma),
         zc::adjoint_scratch(&f, 3, &sigma)
     );
+}
+
+/// At L-RSB's CAS(12,12), the builders' tangent (the NEVPT2 Hessian's t_x
+/// run) declares its `rdm3` tile under the cap, as the builders do, not
+/// at every one of the 924² determinants (#4037): past its tile of one
+/// determinant only the cap and the moved vector, and the whole
+/// declaration (B_vv and its tangent most of it) under the uncapped tile
+/// alone; at CAS(4,4), 36 determinants, one tile, every
+/// determinant's.
+#[test]
+fn the_tangents_rdm3_tile_is_capped_and_a_small_vector_is_one_tile() {
+    let f = lrsb(12);
+    let n_det = choose(12, 6).pow(2);
+    let (tangent, one) = (
+        f.tangent_scratch(n_det).unwrap().0,
+        f.tangent_scratch(1).unwrap().0,
+    );
+    assert!(
+        tangent - one <= CAP + n_det,
+        "the tangent's tile past the cap: {} doubles over one determinant's",
+        tangent - one
+    );
+    let uncapped = rdm3_scratch_len(12, n_det);
+    assert!(
+        tangent < uncapped,
+        "the tangent declares {tangent} doubles, the uncapped tile {uncapped}"
+    );
+
+    let f = Functional {
+        counts: Counts {
+            aux: 10,
+            core: 2,
+            act: 4,
+            virt: 5,
+        },
+        frozen: 0,
+        electrons: 4,
+    };
+    let n_det = choose(4, 2).pow(2);
+    assert!(f.tangent_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det));
 }
