@@ -52,7 +52,8 @@ pub(super) type Coupling<'s, 'i> = (
 /// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
 /// [`Tenants::qd_lagrangian_dynamic`] over them), its
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
-/// h̄, Λ and X into `adjoint`, and the rest by [`set`].
+/// h̄ and X into `adjoint` and Λ into `out`'s, on the host, and the rest
+/// by [`set`].
 ///
 /// # Errors
 /// The walks', [`state`]'s (`Numerical` for a state within 1e-8 of
@@ -85,11 +86,7 @@ pub(super) fn solve<'a>(
         Option<Weighted<'_, '_>>,
     ),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    adjoint: (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
+    adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
     (host_info, info): (
         &mut Option<PinnedScratch<'_, i32>>,
@@ -152,7 +149,7 @@ pub(super) fn solve<'a>(
         (weights, energies, &w),
         (pc, counts, host_info, info),
         (relaxed, diagonal, tolerance),
-        adjoint,
+        (adjoint.0, (&mut out.lambda[..]).into(), adjoint.1),
         (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
     )?;

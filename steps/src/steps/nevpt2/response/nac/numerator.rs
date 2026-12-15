@@ -20,7 +20,7 @@ use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-use super::super::dynamic::lagrangian;
+use super::super::dynamic::{LambdaEnd, lagrangian};
 use super::super::walks::{Elements, forward};
 use crate::steps::GPU0;
 
@@ -58,7 +58,7 @@ pub(in crate::steps::nevpt2) struct Numerator {
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(in crate::steps::nevpt2) fn numerator<'a, 'b>(
+pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     states: (usize, usize),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
@@ -72,9 +72,9 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b>(
     (pc, counts, mult_ediff): (bool, &Counts, bool),
     dynamic: Option<&Dynamic<'_>>,
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    adjoint: (
+    (h_bar, lambda, x): (
         &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
+        impl Into<LambdaEnd<'x, 'y>>,
         &mut DeviceScratch<'_, f64>,
     ),
     (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
@@ -115,7 +115,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b>(
         (weights, energies, &pq.w),
         (pc, counts, &mut *host_info, &mut *info),
         (&mut *relaxed, diagonal, pq.tolerance(tolerance)),
-        adjoint,
+        (h_bar, lambda.into(), x),
         (zc, z_o, z_c, &mut theta, &mut zeta),
         dynamic,
     )?;

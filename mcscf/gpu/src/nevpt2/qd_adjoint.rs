@@ -88,8 +88,9 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Shape, capped, put, read, read_write,
-    split, symmetrize, tile_of, whole,
+    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, LambdaAt, Shape, WalkOnto,
+    bars_onto_rows, capped, frame_bars, other_target, put, read, read_write, split, symmetrize,
+    symmetrize_host, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::intermediates::{einsum, quadratic};
@@ -756,10 +757,142 @@ pub fn qd_adjoint<'b, H, T>(
         &mut Option<H>,
         &mut PartMut<'_, f64>,
     ) -> Result<T>,
-    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     (h_bar, lambda, y): (
         &mut impl DeviceSliceMut<f64>,
         &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<QdAdjoint<T>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let len = lambda.len();
+    adjoint_at(
+        gpu,
+        f,
+        weights,
+        integrals,
+        strings,
+        vectors,
+        |qd, bars, onto, handoff, host, scratch| match onto {
+            WalkOnto::Whole(lambda, frozen) => {
+                walk(qd, bars, (lambda, frozen), handoff, host, scratch)
+            }
+            WalkOnto::Bars(_) => Err(other_target()),
+        },
+        buffers,
+        (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), y),
+        host,
+        scratch,
+    )
+}
+
+/// [`qd_adjoint`] with Λ on the host, never whole on gpu0, as
+/// [`super::adjoint::sc_adjoint_rows`] is [`super::adjoint::sc_adjoint`]:
+/// the walk and h2e's adjoint onto the builders' block bars over the
+/// frame, every bar onto `lambda` (`n_aux n_mo²` on the host, B_MO's
+/// layout) a run of its orbital rows at a time, and each Λ_L symmetrized
+/// on the host. `scratch` and the host end hold one row of Λ,
+/// `n_mo n_aux`, too.
+///
+/// # Errors
+/// [`qd_adjoint`]'s, and `InvalidConfig` for a scratch or a host end under
+/// one row of Λ.
+///
+/// # Panics
+/// [`qd_adjoint`]'s.
+#[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
+#[debug_requires(
+    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "Λ is n_aux n_mo²"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars and the three adjoints"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub fn qd_adjoint_rows<'b, H, T>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vectors: &impl DeviceSlice<f64>,
+    walk: impl FnOnce(
+        &QdBuilt<'_>,
+        &mut [EnergyBars<'_>],
+        &mut MoBlocks<PartMut<'_, f64>>,
+        &mut Handoff<'_>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<T>,
+    buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut [f64],
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<QdAdjoint<T>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    adjoint_at(
+        gpu,
+        f,
+        weights,
+        integrals,
+        strings,
+        vectors,
+        |qd, bars, onto, handoff, host, scratch| match onto {
+            WalkOnto::Bars(blocks) => walk(qd, bars, blocks, handoff, host, scratch),
+            WalkOnto::Whole(..) => Err(other_target()),
+        },
+        buffers,
+        (h_bar, LambdaAt::Host(lambda), y),
+        host,
+        scratch,
+    )
+}
+
+/// [`qd_adjoint`]'s and [`qd_adjoint_rows`]' body: the walk onto the whole
+/// Λ where Λ is on gpu0, else onto the block bars.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars and the three adjoints"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub(super) fn adjoint_at<'b, H, T>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vectors: &impl DeviceSlice<f64>,
+    walk: impl FnOnce(
+        &QdBuilt<'_>,
+        &mut [EnergyBars<'_>],
+        WalkOnto<'_, '_>,
+        &mut Handoff<'_>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<T>,
+    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, mut lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        LambdaAt<'_>,
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
@@ -794,7 +927,9 @@ where
     }
     let stream = gpu.stream();
     stream.zero(h_bar)?;
-    stream.zero(lambda)?;
+    if let LambdaAt::Device(lambda) = &mut lambda {
+        stream.zero(lambda)?;
+    }
     stream.zero(y)?;
     let mut bars = part_mut(bars, 0, bars_len);
     stream.zero(&mut bars)?;
@@ -827,7 +962,7 @@ where
             at.reverse(
                 walk,
                 runs,
-                (h_bar, lambda, y),
+                (h_bar, lambda.reborrow(), y),
                 (vectors, handoff),
                 host,
                 scratch,
@@ -862,15 +997,15 @@ impl Reverse<'_, '_, '_> {
         walk: impl FnOnce(
             &QdBuilt<'_>,
             &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
+            WalkOnto<'_, '_>,
             &mut Handoff<'_>,
             &mut Option<H>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         runs: &mut [PartMut<'_, f64>],
-        (h_bar, lambda, y): (
+        (h_bar, mut lambda, y): (
             &mut impl DeviceSliceMut<f64>,
-            &mut impl DeviceSliceMut<f64>,
+            LambdaAt<'_>,
             &mut impl DeviceSliceMut<f64>,
         ),
         (vectors, handoff): (&impl DeviceSlice<f64>, usize),
@@ -908,6 +1043,11 @@ impl Reverse<'_, '_, '_> {
         let (mut e_core, mut e_virt) = (vec![0.0; s.c], vec![0.0; s.v]);
         let walked = {
             let [
+                aa_b,
+                ca_b,
+                va_b,
+                cv_b,
+                vc_b,
                 ..,
                 h2e_b,
                 _,
@@ -989,16 +1129,19 @@ impl Reverse<'_, '_, '_> {
                 add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
                 add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
             };
-            let mut lambda = part_mut(lambda, 0, m * m * q);
+            let (mut blocks, mut whole_lambda);
+            let onto = match &mut lambda {
+                LambdaAt::Device(lambda) => {
+                    whole_lambda = part_mut(lambda, 0, m * m * q);
+                    WalkOnto::Whole(&mut whole_lambda, f.frozen)
+                }
+                LambdaAt::Host(_) => {
+                    blocks = frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]);
+                    WalkOnto::Bars(&mut blocks)
+                }
+            };
             let _walk = scope!("qd walk backwards");
-            walk(
-                qd,
-                &mut bars,
-                (&mut lambda, f.frozen),
-                &mut transition,
-                host,
-                &mut work,
-            )?
+            walk(qd, &mut bars, onto, &mut transition, host, &mut work)?
         };
 
         // 1. The frame backwards: the walk's h1e_v columns and ε's elements
@@ -1178,20 +1321,57 @@ impl Reverse<'_, '_, '_> {
                 1.0,
                 (h2e_b, &Block::whole(&[a; 4])),
             )?;
-            let mut lambda = part_mut(lambda, 0, m * m * q);
-            let h2e_b = &shared[Field::H2e as usize];
-            h2e_adjoint(
-                gpu,
-                &f.counts,
-                &built.blocks(),
-                &part(h2e_b, 0, h2e_b.len()),
-                (&mut lambda, f.frozen),
-                scratch,
-            )?;
+            let [
+                aa_b,
+                ca_b,
+                va_b,
+                cv_b,
+                vc_b,
+                ..,
+                h2e_b,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+            ] = shared;
+            let h2e_b = part(&*h2e_b, 0, h2e_b.len());
+            match &mut lambda {
+                LambdaAt::Device(lambda) => h2e_adjoint(
+                    gpu,
+                    &f.counts,
+                    &built.blocks(),
+                    &h2e_b,
+                    (lambda, f.frozen),
+                    scratch,
+                )?,
+                LambdaAt::Host(_) => h2e_adjoint(
+                    gpu,
+                    &f.counts,
+                    &built.blocks(),
+                    &h2e_b,
+                    &mut frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]),
+                    scratch,
+                )?,
+            }
         }
 
-        // 6. The builders' blocks onto Λ over the whole core.
-        {
+        // 6. The builders' blocks onto Λ over the whole core; from the
+        // host, a run of Λ's rows at a time, the walk's B_vc bar among them.
+        if let LambdaAt::Host(lambda) = &mut lambda {
+            bars_onto_rows(gpu, f, &shared[..], lambda, host, scratch)?;
+        } else if let LambdaAt::Device(lambda) = &mut lambda {
             let whole_core = Counts {
                 core: cw,
                 ..f.counts
@@ -1207,20 +1387,22 @@ impl Reverse<'_, '_, '_> {
                 cv: get(Field::Cv),
                 vc: part(&shared[Field::Vc as usize], 0, 0),
             };
-            let mut lambda = part_mut(lambda, 0, m * m * q);
             mo_blocks_adjoint(
                 gpu,
                 &whole_core,
                 &block_bars,
                 &get(Field::Cc),
                 &get(Field::Vvd),
-                (&mut lambda, 0),
+                (lambda, 0),
             )?;
         }
 
         // 7. h̄ and each Λ_L symmetrized.
         symmetrize(gpu, h_bar, (m, 1), scratch)?;
-        symmetrize(gpu, lambda, (m, q), scratch)?;
+        match lambda {
+            LambdaAt::Device(mut lambda) => symmetrize(gpu, &mut lambda, (m, q), scratch)?,
+            LambdaAt::Host(lambda) => symmetrize_host(lambda, (m, q)),
+        }
         Ok(QdAdjoint {
             walked,
             epsilon: built.epsilon.clone(),

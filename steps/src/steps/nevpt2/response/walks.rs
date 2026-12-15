@@ -10,7 +10,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::nevpt2::adjoint::Built;
-use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::integrals::{Counts, LambdaTarget};
 use fb_mcscf::nevpt2::qd_adjoint::{Handoff, QdBuilt};
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -35,7 +35,7 @@ pub(super) fn walk_back<'a>(
         &mut EnergyBars<'_>,
     ),
     (lambda, host, scratch): (
-        (&mut PartMut<'_, f64>, usize),
+        impl LambdaTarget,
         &mut Option<fb_core_gpu::budget::PinnedScratch<'a, f64>>,
         &mut PartMut<'_, f64>,
     ),
@@ -163,7 +163,7 @@ where
 }
 
 /// The QD walk backwards at H̄ = `w`, SC's or PC's at the floor 0, onto
-/// the bars, Λ and the hand-off `qd_lagrangian` gives it.
+/// the bars, the Λ target and the hand-off `qd_lagrangian` gives it.
 ///
 /// # Errors
 /// The walk's.
@@ -176,7 +176,7 @@ pub(super) fn backwards<'a>(
     w: &[f64],
     (gpu, counts, built, bars): (&GpuResources, &Counts, &QdBuilt<'_>, &mut [EnergyBars<'_>]),
     (lambda, handoff, host, scratch): (
-        (&mut PartMut<'_, f64>, usize),
+        impl LambdaTarget,
         &mut Handoff<'_>,
         &mut Option<PinnedScratch<'a, f64>>,
         &mut PartMut<'_, f64>,

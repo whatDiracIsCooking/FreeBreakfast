@@ -137,11 +137,7 @@ pub(super) fn solve<'a>(
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
     (pc, counts, mult_ediff, dynamic): (bool, &Counts, bool, Option<Weighted<'_, '_>>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    adjoint: (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
+    adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
     (host_info, info): (
         &mut Option<PinnedScratch<'_, i32>>,
@@ -182,7 +178,7 @@ pub(super) fn solve<'a>(
         (pc, counts, mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
         (&mut *relaxed, diagonal, tolerance),
-        adjoint,
+        (adjoint.0, &mut out.lambda[..], adjoint.1),
         (&mut out.zc[..], &mut *z_o, &mut *z_c),
         (&mut *host_info, &mut *info),
     )?;

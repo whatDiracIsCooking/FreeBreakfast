@@ -95,7 +95,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::{BMo, Functional, rows};
+use super::adjoint::{BMo, Functional, LambdaAt, LambdaMo, rows};
 use crate::{OP_N, OP_T};
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
@@ -615,7 +615,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     z: Part<'_, f64>,
     (h_bar, lambda, y, w_act): (
         &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
+        impl LambdaMo,
         &mut impl DeviceSliceMut<f64>,
         &mut impl DeviceSliceMut<f64>,
     ),
@@ -712,9 +712,11 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // A batch of aux rows at a time, `width` the widest the two runs (and
     // from the host the host end) hold.
-    let width = match b_mo {
-        BMo::Device(_) => rows(2 * mm, q).min(rest.len() / (2 * mm)),
-        BMo::Host(_) => rows(2 * mm, q).min(rest.len() / (2 * mm)).min(room / mm),
+    let mut lambda = lambda;
+    let mut lambda = lambda.at();
+    let width = match (b_mo, &lambda) {
+        (BMo::Device(_), LambdaAt::Device(_)) => rows(2 * mm, q).min(rest.len() / (2 * mm)),
+        _ => rows(2 * mm, q).min(rest.len() / (2 * mm)).min(room / mm),
     };
     if width == 0 {
         return Err(Error::config(format!(
@@ -846,7 +848,26 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             OP_N, OP_T, wi, mmi, 1, 1.0, &w_b, wi, &d, mmi, 1.0, &mut prod, wi,
         )?;
         permute(gpu, -0.5, (&left, &packed), 1.0, (&mut prod, &packed))?;
-        permute(gpu, 1.0, (&prod, &packed), 1.0, (&mut *lambda, &rows_of))?;
+        match &mut lambda {
+            LambdaAt::Device(lambda) => {
+                permute(gpu, 1.0, (&prod, &packed), 1.0, (lambda, &rows_of))?;
+            }
+            // Down, and onto the host Λ's aux rows [q0, q0 + nb) of each
+            // orbital pair, the reverse of B's gather.
+            LambdaAt::Host(lambda) => {
+                let end = crate::home(host, "nevpt2 z^c adjoint's");
+                let end = turn_read!(stream.download(end, &part(&prod, 0, nb * mm))?)?;
+                for (to, from) in lambda
+                    .chunks_exact_mut(q)
+                    .zip(end[..nb * mm].chunks_exact(nb))
+                {
+                    for (t, x) in to[q0..q0 + nb].iter_mut().zip(from) {
+                        *t += x;
+                    }
+                }
+                *host = Some(end);
+            }
+        }
         q0 += nb;
     }
     // Φ = ⟨z, f⟩, after 𝒲 in its read.

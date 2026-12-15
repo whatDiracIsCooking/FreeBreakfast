@@ -14,7 +14,7 @@
 //! [`class_energies_adjoint`](super::sc_adjoint::class_energies_adjoint), or
 //! PC's through [`super::pc_adjoint`]):
 //!
-//! 1. **E_corr backwards**, [`sc_adjoint`] over the walk: h̄, Λ and y, raw,
+//! 1. **E_corr backwards**, [`sc_adjoint`](super::adjoint::sc_adjoint) over the walk: h̄, Λ and y, raw,
 //!    and ε.
 //! 2. **A^corr**, [`orbital_source`] over E_corr's h̄ and Λ, and **z^c**,
 //!    [`zc::multipliers`] of A^corr and ε.
@@ -198,7 +198,10 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::{BMo, Built, Functional, orbital_source, sc_adjoint};
+use super::adjoint::{
+    BMo, Built, Functional, LambdaAt, WalkOnto, orbital_source, other_target, reverse,
+};
+use super::integrals::MoBlocks;
 use super::qd_adjoint::{self, Handoff, QdBuilt};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
@@ -811,6 +814,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
     ) -> Result<QdLagrangian<T>> {
+        let len = lambda.len();
         self.qd_body(
             manager,
             (dims, basis),
@@ -818,9 +822,14 @@ impl<'a> Tenants<'a> {
             (c, h_ao, h_mo, b_mo),
             (strings, roots),
             (weights, energies, w),
-            walk,
+            |gpu, built, bars, onto, handoff, host, scratch| match onto {
+                WalkOnto::Whole(lambda, frozen) => {
+                    walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
+                }
+                WalkOnto::Bars(_) => Err(other_target()),
+            },
             (relaxed, diagonal, tolerance),
-            (h_bar, lambda, x),
+            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
             None,
         )
@@ -921,6 +930,7 @@ impl<'a> Tenants<'a> {
         ),
         dynamic: &Dynamic<'_>,
     ) -> Result<QdLagrangian<T>> {
+        let len = lambda.len();
         self.qd_body(
             manager,
             (dims, basis),
@@ -928,11 +938,129 @@ impl<'a> Tenants<'a> {
             (c, h_ao, h_mo, b_mo),
             (strings, roots),
             (weights, energies, w),
-            walk,
+            |gpu, built, bars, onto, handoff, host, scratch| match onto {
+                WalkOnto::Whole(lambda, frozen) => {
+                    walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
+                }
+                WalkOnto::Bars(_) => Err(other_target()),
+            },
             (relaxed, diagonal, tolerance),
-            (h_bar, lambda, x),
+            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
             Some(dynamic),
+        )
+    }
+
+    /// [`Self::qd_lagrangian`], or with `dynamic` weights
+    /// [`Self::qd_lagrangian_dynamic`], with Λ on the host, never whole on
+    /// gpu0, as [`Self::lagrangian_rows`] is [`Self::lagrangian`]: E\[W\]
+    /// backwards by [`qd_adjoint::qd_adjoint_rows`], the walk onto the
+    /// builders' block bars, Λ into `lambda` (`n_aux n_mo²` on the host)
+    /// a run of its rows at a time, z^c's Λ^Φ onto it a batch of aux rows
+    /// at a time, and the orbital source reading it where it lies.
+    ///
+    /// # Errors
+    /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s,
+    /// [`qd_adjoint::qd_adjoint_rows`]' in place of `qd_adjoint`'s.
+    ///
+    /// # Panics
+    /// [`Self::qd_lagrangian`]'s.
+    #[debug_requires(
+        eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
+        "the tenants are laid out for the state average's roots, an energy a root"
+    )]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
+    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.roots * self.dim)
+            && eq!(theta.len(), rotating_pairs(weights).filter(|&r| r).count())
+            && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
+        "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
+    )]
+    #[debug_requires(
+        dynamic.is_none_or(|d| d.weights.1 == energies
+            && d.gradients.len() == self.count * self.roots),
+        "W′ at the roots' energies, and G a gradient over the pairs a root"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[track_caller]
+    pub fn qd_lagrangian_rows<'b, T>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
+        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (weights, energies, w): (&[f64], &[f64], &[f64]),
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            &mut MoBlocks<PartMut<'_, f64>>,
+            &mut Handoff<'_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c, theta, zeta): (
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+        ),
+        dynamic: Option<&Dynamic<'_>>,
+    ) -> Result<QdLagrangian<T>> {
+        self.qd_body(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, b_mo),
+            (strings, roots),
+            (weights, energies, w),
+            |gpu, built, bars, onto, handoff, host, scratch| match onto {
+                WalkOnto::Bars(blocks) => walk(gpu, built, bars, blocks, handoff, host, scratch),
+                WalkOnto::Whole(..) => Err(other_target()),
+            },
+            (relaxed, diagonal, tolerance),
+            (h_bar, LambdaAt::Host(lambda), x),
+            (inactive, z_o, z_c, theta, zeta),
+            dynamic,
         )
     }
 
@@ -965,15 +1093,15 @@ impl<'a> Tenants<'a> {
             &GpuResources,
             &QdBuilt<'_>,
             &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
+            WalkOnto<'_, '_>,
             &mut Handoff<'_>,
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, lambda, x): (
+        (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
-            &mut impl DeviceSliceMut<f64>,
+            LambdaAt<'_>,
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c, theta, zeta): (
@@ -996,18 +1124,18 @@ impl<'a> Tenants<'a> {
         // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA.
         let qd = {
             let gpu: &GpuResources = held.gpu(GPU0);
-            qd_adjoint::qd_adjoint(
+            qd_adjoint::adjoint_at(
                 gpu,
                 &f,
                 weights,
                 (h_mo, b_mo),
                 strings,
                 &roots,
-                |built, bars, lambda, handoff, host, scratch| {
-                    walk(gpu, built, bars, lambda, handoff, host, scratch)
+                |built, bars, onto, handoff, host, scratch| {
+                    walk(gpu, built, bars, onto, handoff, host, scratch)
                 },
                 (&mut self.arrays, &mut self.bars),
-                (h_bar, lambda, &mut part_mut(&mut self.y, 0, len)),
+                (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, len)),
                 &mut self.host,
                 &mut self.scratch,
             )?
@@ -1020,7 +1148,7 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             c,
-            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
             (&mut part_mut(x, 0, mm), &mut self.a),
             &mut self.host,
             &mut self.scratch,
@@ -1045,7 +1173,7 @@ impl<'a> Tenants<'a> {
             part(&self.z, 0, mm),
             (
                 h_bar,
-                lambda,
+                lambda.reborrow(),
                 &mut part_mut(&mut self.y, 0, len),
                 &mut self.w_act,
             ),
@@ -1058,7 +1186,7 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             c,
-            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
             (&mut part_mut(x, 0, mm), &mut self.a),
             &mut self.host,
             &mut self.scratch,
@@ -1309,7 +1437,7 @@ impl<'a> Tenants<'a> {
     /// orbital in `[p][q][Q]` ([`BMo`]: whole on gpu0, or on its host end,
     /// which the builders and z^c read a batch at a time), and the root
     /// `vector`, unit, in the full layout over `strings`, with the class
-    /// walk `walk` ([`sc_adjoint`]'s, handed gpu0 first). `relaxed` is H̃
+    /// walk `walk` ([`sc_adjoint`](super::adjoint::sc_adjoint)'s, handed gpu0 first). `relaxed` is H̃
     /// at one root of weight 1, `gradient` the CASSCF's orbital gradient
     /// and `diagonal` H's diagonal, each over the packed pairs on the host;
     /// `tolerance` is `[casscf] response_tolerance`. The sums' h̄, Λ and X
@@ -1324,7 +1452,7 @@ impl<'a> Tenants<'a> {
     /// ([`Self::gate`]). The gate's residues come back in [`Lagrangian`].
     ///
     /// # Errors
-    /// [`sc_adjoint`]'s, the walk's, [`orbital_source`]'s,
+    /// [`sc_adjoint`](super::adjoint::sc_adjoint)'s, the walk's, [`orbital_source`]'s,
     /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
     /// pair A resolves), [`zc::adjoint_batched`]'s and [`BlockTenants::solve`]'s;
     /// `Numerical` for a Z-vector whose unreduced residual is past
@@ -1333,7 +1461,7 @@ impl<'a> Tenants<'a> {
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took the host
-    /// end with it; [`sc_adjoint`]'s, [`orbital_source`]'s,
+    /// end with it; [`sc_adjoint`](super::adjoint::sc_adjoint)'s, [`orbital_source`]'s,
     /// [`BlockTenants::solve`]'s and [`Self::gate`]'s.
     #[debug_requires(
         eq!(c.len(), dims.n_ao * self.f.n_mo())
@@ -1408,6 +1536,171 @@ impl<'a> Tenants<'a> {
         ),
         (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
     ) -> Result<Lagrangian> {
+        let len = lambda.len();
+        self.single(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, b_mo),
+            (strings, vector),
+            |gpu, built, bars, onto, host, scratch| match onto {
+                WalkOnto::Whole(lambda, frozen) => {
+                    walk(gpu, built, bars, (lambda, frozen), host, scratch)
+                }
+                WalkOnto::Bars(_) => Err(other_target()),
+            },
+            (relaxed, gradient, diagonal, tolerance),
+            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
+            (inactive, z_o, z_c),
+        )
+    }
+
+    /// [`Self::lagrangian`] with Λ on the host, never whole on gpu0
+    /// (`docs/nevpt2_gradient.md`, "What it holds"): E_corr backwards by
+    /// [`sc_adjoint_rows`](super::adjoint::sc_adjoint_rows), the walk onto the builders' block bars, Λ into
+    /// `lambda` (`n_aux n_mo²` on the host, B's layout) a run of its rows
+    /// at a time; z^c's Λ^Φ added onto it a batch of aux rows at a time;
+    /// and [`orbital_source`] reading it a batch of columns at a time where
+    /// it lies. Everything else is [`Self::lagrangian`]'s.
+    ///
+    /// # Errors
+    /// [`Self::lagrangian`]'s, [`sc_adjoint_rows`](super::adjoint::sc_adjoint_rows)' in place of
+    /// [`sc_adjoint`](super::adjoint::sc_adjoint)'s.
+    ///
+    /// # Panics
+    /// [`Self::lagrangian`]'s.
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
+    #[debug_requires(
+        eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
+        "H̃ is one root's, at weight 1"
+    )]
+    #[debug_requires(
+        eq!(gradient.len(), self.count) && eq!(diagonal.len(), self.count),
+        "g and diag(H) are over the packed pairs"
+    )]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.dim),
+        "z^c is n_mo², Z over the pairs and z the CI dimension"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the walk, the solve and the sums"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[track_caller]
+    pub fn lagrangian_rows<'b>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
+        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            &mut EnergyBars<'_>,
+            &mut MoBlocks<PartMut<'_, f64>>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        (relaxed, gradient, diagonal, tolerance): (
+            &mut RelaxedHessian<'_, '_>,
+            &[f64],
+            &[f64],
+            f64,
+        ),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Result<Lagrangian> {
+        self.single(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, b_mo),
+            (strings, vector),
+            |gpu, built, bars, onto, host, scratch| match onto {
+                WalkOnto::Bars(blocks) => walk(gpu, built, bars, blocks, host, scratch),
+                WalkOnto::Whole(..) => Err(other_target()),
+            },
+            (relaxed, gradient, diagonal, tolerance),
+            (h_bar, LambdaAt::Host(lambda), x),
+            (inactive, z_o, z_c),
+        )
+    }
+
+    /// [`Self::lagrangian`]'s and [`Self::lagrangian_rows`]' body.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the walk, the solve and the sums"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[track_caller]
+    fn single<'b>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
+        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            &mut EnergyBars<'_>,
+            WalkOnto<'_, '_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        (relaxed, gradient, diagonal, tolerance): (
+            &mut RelaxedHessian<'_, '_>,
+            &[f64],
+            &[f64],
+            f64,
+        ),
+        (h_bar, mut lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            LambdaAt<'_>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Result<Lagrangian> {
         let f = self.f;
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         let (mm, dim, count) = (m * m, self.dim, self.count);
@@ -1415,15 +1708,15 @@ impl<'a> Tenants<'a> {
         // 1. E_corr backwards: h̄, Λ and y.
         let (energies, epsilon) = {
             let gpu: &GpuResources = held.gpu(GPU0);
-            sc_adjoint(
+            reverse(
                 gpu,
                 &f,
                 (h_mo, b_mo),
                 strings,
                 &vector,
-                |built, bars, lambda, host, scratch| walk(gpu, built, bars, lambda, host, scratch),
+                |built, bars, onto, host, scratch| walk(gpu, built, bars, onto, host, scratch),
                 (&mut self.arrays, &mut self.bars),
-                (h_bar, lambda, &mut part_mut(&mut self.y, 0, dim)),
+                (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, dim)),
                 &mut self.host,
                 &mut self.scratch,
             )?
@@ -1436,7 +1729,7 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             c,
-            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
             (&mut part_mut(x, 0, mm), &mut self.a),
             &mut self.host,
             &mut self.scratch,
@@ -1458,7 +1751,7 @@ impl<'a> Tenants<'a> {
             part(&self.z, 0, mm),
             (
                 h_bar,
-                lambda,
+                lambda.reborrow(),
                 &mut part_mut(&mut self.y, 0, dim),
                 &mut self.w_act,
             ),
@@ -1473,7 +1766,7 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             c,
-            (h_mo, part(h_bar, 0, mm), part(lambda, 0, lambda.len())),
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
             (&mut part_mut(x, 0, mm), &mut self.a),
             &mut self.host,
             &mut self.scratch,
