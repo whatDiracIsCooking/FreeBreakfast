@@ -740,9 +740,16 @@ fn guard_value(got: &Got) -> Vec<f64> {
 }
 
 /// Every check, over one run (the module's doc).
+///
+/// Slow (#4148): `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Probe, false);
     let got = &plan.output(Probe).got;
     let reference = fd::read(TEST, &TAKEN, "sc");
@@ -1289,9 +1296,16 @@ fn pairing(
 
 /// `sc_hessian_product` on the sphere (#3994): acceptance lines 1's y, 2
 /// and 3 of `docs/nevpt2_hessian.md`'s product, over one run.
+///
+/// Slow (#4148): `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Sphere, false);
     let s = &plan.bus().shared;
     let got = &plan.output(Sphere).got;

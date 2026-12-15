@@ -868,9 +868,15 @@ pub(crate) fn solves(contraction: Contraction) {
     }
 }
 
+/// Slow (#4148): `nevpt2_coupling_device.rs`'s
+/// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     antisymmetric(Contraction::Pc);
 }
 

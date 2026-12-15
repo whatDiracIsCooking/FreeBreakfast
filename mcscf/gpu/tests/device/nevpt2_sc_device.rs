@@ -337,9 +337,16 @@ fn run(
     .unwrap()
 }
 
+/// Slow (#4148): `nevpt2_qd_device.rs`'s
+/// `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn eight_classes_are_pyscfs_whole_and_in_batches_of_three() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();

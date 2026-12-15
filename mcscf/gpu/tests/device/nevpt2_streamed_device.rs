@@ -356,9 +356,15 @@ fn onto_whole(
     download(budget, gpu.stream(), &part(&lambda, 0, len))
 }
 
+/// Slow (#4148): `nevpt2_streamed_bars_device.rs`'s
+/// `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_walk_over_streamed_cv_and_vc_is_the_resident_walk() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

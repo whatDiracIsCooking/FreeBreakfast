@@ -476,9 +476,16 @@ fn summed_is_the_total(label: &str, k: &Coupling) {
 /// The ring, SC: every pair's `[nac] pieces = false` total, one pass over
 /// the summed functional (`fb_mcscf::nevpt2::nac::sum_pieces`), the three
 /// passes' at 1e-8 (the module's "pieces = false").
+///
+/// Slow (#4148): `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sc_pieces_false_is_the_pieces_total() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let zeroth = reference(RING.0, "coupling").expect("the ring's differences");
     let label = format!("{} sc", RING.0);
     for k in run(RING, &zeroth, "sc", (None, (true, false))) {
@@ -592,9 +599,15 @@ fn dw_pairs_reach_the_differences(beta: f64) {
 }
 
 /// #3310's skew formaldehyde SA3 at β = 3: every pair, SC and PC.
+///
+/// Slow (#4148): `fb-steps`' `qd_nevpt2_dw_nac_example` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     dw_pairs_reach_the_differences(3.0);
 }
 

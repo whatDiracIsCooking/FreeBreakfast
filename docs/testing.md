@@ -2042,15 +2042,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_nac_antisymmetry_device.rs`), the QD-NEVPT2
   coupling's pieces at every ordered pair of the SA3 water, SC beside PC,
   SC's plan a second SA solve and every pair again (#3895);
-  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`,
-  PC's alone, is its fast representative.
+  `nevpt2_coupling_device.rs`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, PC's
+  coupling pieces through the same pass on the H₈ ring, is its fast
+  representative (PC's alone is slow too, #4148).
 - `fb-mcscf`'s
   `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_sc_and_pc`
   (`tests/device/nevpt2_nac_device.rs`), d^CAS's and d^PT2's solves at
   each pair of the same run, SC beside PC, over
   `nevpt2_nac_antisymmetry_device.rs`'s plans;
-  `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc`,
-  PC's alone, is its fast representative.
+  `nevpt2_coupling_device.rs`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its
+  fast representative (PC's alone is slow too, #4148).
 - `fb-mcscf`'s
   `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc`
   (`tests/device/nevpt2_qd_coupling_device.rs`), h_PQ's Lagrangian against
@@ -2101,10 +2104,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
   SA3 solved in full from the mixed one-root orbitals, a hundred-odd
   macro iterations, against the committed point every gate case starts
   its solve from (#3899);
-  `nevpt2_nac_antisymmetry_device.rs`'s
-  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`,
+  `nevpt2_qd_coupling_device.rs`'s
+  `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`,
   which solves from that point under its convergence assert, is its fast
-  representative.
+  representative (#4148).
 - `fb-mcscf`'s `formaldehyde_s_casscf_reaches_its_committed_point`
   (`tests/device/nevpt2_gradient_device.rs`), the NEVPT2 harness's
   CAS(6,6) of formaldehyde, its slowest CASSCF, solved in full from
@@ -2116,14 +2119,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_10_are_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
   QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 10, every pair, SC and
-  PC, against #3310's differences (#3911);
-  `dynamically_weighted_pairs_at_beta_3_are_the_differences`, the same
-  pieces and checks at β = 3, is its fast representative.
+  PC, against #3310's differences (#3911); `fb-steps`'
+  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the
+  dynamically weighted coupling through the binary, is its fast
+  representative (β = 3's is slow too, #4148).
 - `fb-mcscf`'s `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`
   (`tests/device/nevpt2_coupling_device.rs`), the same coupling at
   β = 1e-6 against the fixed weights', SC, two CASSCF solves (#3911);
-  `dynamically_weighted_pairs_at_beta_3_are_the_differences`, the dynamic
-  arm at SC and PC, is its fast representative.
+  `fb-steps`' `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`) is
+  its fast representative (#4148).
 - `fb-mcscf`'s `doublet_sa3_pairs_are_the_differences_and_antisymmetric`
   (`tests/device/nevpt2_coupling_device.rs`), the open-shell doublet's
   coupling, every pair and its reverse, SC beside PC (#3911);
@@ -2134,8 +2138,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_qd_device.rs`), every dynamically weighted QD
   state of the skew H₂CO SA3 at β = 10, SC and PC, then again with q and
   u dropped, past its bar (#3911);
-  `dynamically_weighted_states_at_beta_3_are_the_differences`, the same
-  states and checks at β = 3, is its fast representative.
+  `fb-steps`' `qd_nevpt2_dw_gradient_example` (`tests/device/examples.rs`),
+  the dynamically weighted QD gradient through the binary, is its fast
+  representative (β = 3's is slow too, #4148).
 - `fb-mcscf`'s `skew_formaldehyde_sa3_states_are_the_richardson_values`
   (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
   skew H₂CO cc-pVDZ SA3 at equal weights, SC and PC (#3911);
@@ -2151,6 +2156,246 @@ item's case its first name after the crate, which `fb-doc-check`'s
   skew H₂CO SA3 with its C and O 1s frozen, SC beside PC (#3911);
   `frozen_core_states_are_the_differences_pc`, PC's alone, is its fast
   representative.
+- `fb-mcscf`'s `dynamically_weighted_states_at_beta_3_are_the_differences`
+  (`tests/device/nevpt2_qd_device.rs`), every dynamically weighted QD
+  state of the skew H₂CO SA3 at β = 3, SC and PC, against #3310's
+  differences (#4148); `fb-steps`' `qd_nevpt2_dw_gradient_example`
+  (`tests/device/examples.rs`), the dynamically weighted QD gradient's
+  example through the binary, is its fast representative.
+- `fb-mcscf`'s
+  `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`
+  (`tests/device/zeta_terms_device.rs`), ζ's L_xy on `h2o_631g_sa3`
+  against T's mixed difference, and its four lines (#4148);
+  `zeta_lxy_on_sa2_is_ts_mixed_difference` is its fast representative.
+- `fb-mcscf`'s
+  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`
+  (`tests/device/nevpt2_nac_antisymmetry_device.rs`), PC's QD-NEVPT2
+  coupling pieces at every ordered pair of the SA3 water, its plan the SA
+  solve and every pair, shared with `nevpt2_nac_device.rs`'s PC case
+  (#4148); `nevpt2_coupling_device.rs`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
+  representative.
+- `fb-mcscf`'s
+  `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc`
+  (`tests/device/nevpt2_nac_device.rs`), PC's d^CAS and d^PT2 solves at
+  each pair over `nevpt2_nac_antisymmetry_device.rs`'s PC plan, moved with
+  it (#4148); `nevpt2_coupling_device.rs`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
+  representative.
+- `fb-mcscf`'s `every_walk_over_streamed_cv_and_vc_is_the_resident_walk`
+  (`tests/device/nevpt2_streamed_device.rs`), every reverse walk over B_cv
+  and B_vc streamed against the resident walk (#4148);
+  `nevpt2_streamed_bars_device.rs`'s
+  `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` is its
+  fast representative.
+- `fb-mcscf`'s `the_a2_coordinates_populate_the_goldens_empty_perturbers`
+  (`tests/device/nevpt2_sc_empty_nh3_device.rs`), SC's empty perturbers
+  across the one-root Hessian of the ammonia golden along its A2
+  coordinates (#4148); `nevpt2_sc_hvp_empty_device.rs`'s
+  `the_rays_limit_matches_the_second_difference` is its fast
+  representative.
+- `fb-mcscf`'s `each_classs_product_matches_the_difference_of_its_bars`
+  (`tests/device/nevpt2_sc_hvp_device.rs`), each SC class's Hessian-vector
+  product against the difference of its bars; the check matches a case by
+  its function name, so `nevpt2_pc_hvp_device.rs`' case of the same name,
+  under the bar, is passed over with it (#4148);
+  `the_whole_walk_is_symmetric_and_matches_the_second_difference` is its
+  fast representative.
+- `fb-mcscf`'s `each_classs_product_is_symmetric`
+  (`tests/device/nevpt2_sc_hvp_device.rs`), each SC class's product
+  symmetric; `nevpt2_pc_hvp_device.rs`' case of the same name, under the
+  bar, is passed over with it (#4148);
+  `the_whole_walk_is_symmetric_and_matches_the_second_difference` is its
+  fast representative.
+- `fb-mcscf`'s `the_rotations_are_their_central_differences`
+  (`tests/device/rotation_device.rs`), the CASSCF Hessian's rotated F^[x],
+  E_xy and explicit pieces against their central differences at the
+  stretched water's four averages, which `sa_terms`' z_o, held to its
+  fixtures there, is built from (#4148); `sa_terms_device.rs`'s
+  `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights` is its fast
+  representative.
+- `fb-mcscf`'s `the_body_at_rho_is_the_roots_exy_and_affine_in_rho`
+  (`tests/device/casscf_hessian_roots_device.rs`),
+  `fb_mcscf::df_hessian::body` at a QD state's ρ on (0.5, 0.5)'s point
+  against the roots' E_xy, and affine in ρ (#4148);
+  `the_cp_columns_alone_are_the_responses_columns` is its fast
+  representative.
+- `fb-mcscf`'s
+  `the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho`
+  (`tests/device/casscf_hessian_roots_device.rs`), E_ρ's share on (0.5,
+  0.5)'s point at one-hot ρ against the root's response, and linear in ρ
+  (#4148); `the_cp_columns_alone_are_the_responses_columns` is its fast
+  representative.
+- `fb-mcscf`'s `the_body_takes_zetas_shares_and_nothing_else_sees_zeta`
+  (`tests/device/casscf_hessian_roots_device.rs`), ζ's shares from
+  `body_with_zeta`'s one pass on `h2o_631g_sa3`'s root 1 against their
+  committed differences, and nothing else moved by ζ (#4148);
+  `the_cp_columns_alone_are_the_responses_columns` is its fast
+  representative.
+- `fb-mcscf`'s
+  `the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk`
+  (`tests/device/nevpt2_sc_hvp_empty_device.rs`), SC's QD walk at one root
+  scoring its empty-perturber partners as the one-state walk does (#4148);
+  `the_rays_limit_matches_the_second_difference` is its fast
+  representative.
+- `fb-mcscf`'s
+  `a_proportional_partner_is_accepted_and_a_generic_one_scored`
+  (`tests/device/nevpt2_sc_hvp_empty_device.rs`), a proportional
+  empty-perturber partner accepted and a generic one scored (#4148);
+  `the_rays_limit_matches_the_second_difference` is its fast
+  representative.
+- `fb-mcscf`'s `with_no_empty_perturber_a_partner_changes_nothing`
+  (`tests/device/nevpt2_sc_hvp_empty_device.rs`), a partner where no
+  perturber is empty, changing nothing (#4148);
+  `the_rays_limit_matches_the_second_difference` is its fast
+  representative.
+- `fb-mcscf`'s
+  `the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk`
+  (`tests/device/nevpt2_sc_hvp_empty_device.rs`), SC's QD walk at one root
+  taking the ray's limit as the one-state walk does (#4148);
+  `the_rays_limit_matches_the_second_difference` is its fast
+  representative.
+- `fb-mcscf`'s `eight_classes_are_block2s_whole_and_in_batches_of_three`
+  (`tests/device/nevpt2_pc_device.rs`), PC's eight classes on the goldens
+  against block2's, whole and in batches of three (#4148);
+  `nevpt2_qd_device.rs`'s
+  `pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is
+  its fast representative.
+- `fb-mcscf`'s `eight_classes_are_pyscfs_whole_and_in_batches_of_three`
+  (`tests/device/nevpt2_sc_device.rs`), SC's eight classes on the goldens
+  against PySCF's, whole and in batches of three (#4148);
+  `nevpt2_qd_device.rs`'s
+  `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is
+  its fast representative.
+- `fb-mcscf`'s
+  `pcs_product_is_the_difference_of_its_adjoint_and_symmetric`
+  (`tests/device/nevpt2_pc_hessian_product_device.rs`), the PC Hessian
+  product against the difference of its adjoint, and symmetric (#4148);
+  `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its
+  fast representative.
+- `fb-mcscf`'s `the_qd_product_is_the_difference_of_the_adjoint`
+  (`tests/device/nevpt2_qd_hessian_product_fd_device.rs`),
+  `qd_sc_hessian_product` on the water SA2 against the five-point
+  difference of the adjoint (#4090) (#4148);
+  `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_one_root_is_the_single_states` is its
+  fast representative.
+- `fb-mcscf`'s
+  `the_dynamic_qd_lagrangian_is_stationary_with_the_weights_moving_sc_and_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_stationarity_device.rs`),
+  the dynamically weighted QD Lagrangian stationary with the weights
+  moving, SC and PC (#4148);
+  `nevpt2_qd_lagrangian_stationarity_device.rs`'s
+  `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`
+  is its fast representative.
+- `fb-mcscf`'s `the_product_is_linear_in_w`
+  (`tests/device/nevpt2_qd_hvp_device.rs`,
+  `tests/device/nevpt2_pc_qd_hvp_device.rs`,
+  `tests/device/nevpt2_qd_hvp_empty_device.rs`), the QD products linear in
+  W, SC-QD's, PC-QD's and the SC-QD product with empty tuples' (all three
+  under one name, which the check matches cases by);
+  `nevpt2_pc_qd_hvp_device.rs`'
+  `at_one_root_and_unit_weight_it_is_the_class_product` and
+  `nevpt2_qd_hvp_empty_device.rs`'
+  `the_rays_limit_through_the_couplings_matches_the_second_difference`
+  stay in the gate beside (#4148);
+  `at_one_root_and_unit_weight_it_is_class_energies_hvp`, in
+  `nevpt2_qd_hvp_device.rs`, is its fast representative.
+- `fb-mcscf`'s
+  `the_products_match_the_difference_of_the_bars_and_are_symmetric`
+  (`tests/device/nevpt2_qd_hvp_device.rs`,
+  `tests/device/nevpt2_pc_qd_hvp_device.rs`), the SC-QD and PC-QD products
+  against the difference of their bars, and symmetric;
+  `nevpt2_pc_qd_hvp_device.rs`'
+  `at_one_root_and_unit_weight_it_is_the_class_product` stays in the gate
+  beside (#4148); `at_one_root_and_unit_weight_it_is_class_energies_hvp`,
+  in `nevpt2_qd_hvp_device.rs`, is its fast representative.
+- `fb-mcscf`'s `with_no_empty_tuple_the_partnered_call_is_the_call`
+  (`tests/device/nevpt2_qd_hvp_device.rs`), the SC-QD partnered call with
+  no empty tuple against the plain call (#4148);
+  `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast
+  representative.
+- `fb-mcscf`'s
+  `the_product_on_the_sphere_is_the_rayleigh_functionals_hessian`
+  (`tests/device/nevpt2_hessian_product_device.rs`), `sc_hessian_product`
+  on the sphere against the Rayleigh functional's Hessian (#3994) (#4148);
+  `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its
+  fast representative.
+- `fb-mcscf`'s `the_adjoints_tangent_is_the_difference_of_the_adjoint`
+  (`tests/device/nevpt2_hessian_product_device.rs`), the adjoint's tangent
+  against the difference of the adjoint (#4148);
+  `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its
+  fast representative.
+- `fb-mcscf`'s
+  `the_kept_spans_rotation_matches_the_difference_at_a_raised_floor`
+  (`tests/device/nevpt2_pc_hvp_walk_device.rs`), PC's walk with the kept
+  span's rotation against the difference at a raised floor (#4148);
+  `the_whole_walk_is_symmetric` is its fast representative.
+- `fb-mcscf`'s `sir_sr_and_si_match_the_difference_of_their_bars`
+  (`tests/device/nevpt2_pc_hvp_walk_device.rs`), PC's Sir, Sr and Si
+  products against the difference of their bars (#4148);
+  `the_whole_walk_is_symmetric` is its fast representative.
+- `fb-mcscf`'s `the_whole_walks_curvature_matches_the_second_difference`
+  (`tests/device/nevpt2_pc_hvp_walk_device.rs`), PC's whole walk's
+  curvature against its second difference (#4148);
+  `the_whole_walk_is_symmetric` is its fast representative.
+- `fb-mcscf`'s `h8_ring_sc_pieces_false_is_the_pieces_total`
+  (`tests/device/nevpt2_coupling_device.rs`), the ring's SC `[nac] pieces
+  = false` total against the three passes' (#4148);
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
+  representative.
+- `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_3_are_the_differences`
+  (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
+  QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 3, every pair, SC and PC,
+  against #3310's differences (#4148); `fb-steps`'
+  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the dynamically
+  weighted coupling's example through the binary, is its fast
+  representative.
+- `fb-mcscf`'s `each_class_in_batches_of_three_is_itself_whole`
+  (`tests/device/nevpt2_pc_adjoint_device.rs`,
+  `tests/device/nevpt2_sc_adjoint_device.rs`), each PC and SC class's
+  reverse in batches of three against itself whole (one name in both
+  files) (#4148);
+  `the_whole_calls_bars_match_the_difference_of_the_energy`, in
+  `nevpt2_pc_adjoint_device.rs`, is its fast representative.
+- `fb-mcscf`'s `the_fixed_walk_at_its_own_multipliers_is_the_reverse`
+  (`tests/device/nevpt2_pc_adjoint_device.rs`), PC's fixed walk at its own
+  multipliers against the reverse (#3985) (#4148);
+  `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+  representative.
+- `fb-mcscf`'s
+  `weighted_formaldehyde_sa2_states_are_the_richardson_values`
+  (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of
+  H₂CO's SA2 at 0.7/0.3 against the Richardson values (#4148);
+  `h8_ring_sa3_states_are_the_richardson_values` is its fast
+  representative.
+- `fb-mcscf`'s `the_diagonal_then_each_pair_is_the_whole_call`
+  (`tests/device/nevpt2_qd_device.rs`), the QD effective Hamiltonian's
+  diagonal then each pair against the whole call (#4148);
+  `h8_ring_sa3_states_are_the_richardson_values` is its fast
+  representative.
+- `fb-mcscf`'s
+  `pc_bars_match_the_difference_of_e_w_along_the_integrals_and_each_root`
+  (`tests/device/nevpt2_qd_functional_device.rs`), E[W]'s PC bars against
+  the difference of E[W] along the integrals and each root (#4148);
+  `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its
+  fast representative.
+- `fb-mcscf`'s
+  `sc_bars_match_the_difference_of_e_w_with_and_without_a_frozen_core`
+  (`tests/device/nevpt2_qd_functional_device.rs`), E[W]'s SC bars against
+  its difference, with and without a frozen core (#4148);
+  `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its
+  fast representative.
+- `fb-mcscf`'s `each_weight_bar_is_the_difference_of_e_w_in_that_weight`
+  (`tests/device/nevpt2_qd_functional_device.rs`), each weight's bar
+  against the difference of E[W] in that weight (#4148);
+  `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its
+  fast representative.
+- `fb-mcscf`'s `lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0`
+  (`tests/device/nevpt2_lambda_host_device.rs`), Λ on the host by row runs
+  against Λ whole on gpu0 (#4148); `nevpt2_lambda_target_device.rs`'s
+  `every_walk_onto_the_block_bars_by_rows_is_onto_the_whole_lambda` is its
+  fast representative.
 - `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_gradient`
   (`tests/device/ccsd_gradient_device.rs`), `[ccsd]` with `[gradient]` on
   water with its core frozen at the least `[ccsd]` and `[eri]

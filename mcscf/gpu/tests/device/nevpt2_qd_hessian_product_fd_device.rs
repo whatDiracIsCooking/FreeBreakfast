@@ -821,9 +821,16 @@ fn extents(t: &Held3) -> (usize, usize, usize, usize) {
 }
 
 /// Every check, over one run (the module's doc).
+///
+/// Slow (#4148): `nevpt2_qd_hessian_product_device.rs`'s
+/// `the_qd_product_is_symmetric_and_one_root_is_the_single_states` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_product_is_the_difference_of_the_adjoint() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Probe, false);
     let dim = plan.bus().shared.dim();
     let got = &plan.output(Probe).got;

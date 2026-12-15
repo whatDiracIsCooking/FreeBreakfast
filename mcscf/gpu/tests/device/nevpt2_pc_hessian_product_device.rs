@@ -629,9 +629,16 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, dim): (usize, usize, usi
 }
 
 /// Every check, over one run (the module's doc).
+///
+/// Slow (#4148): `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pcs_product_is_the_difference_of_its_adjoint_and_symmetric() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Probe, false);
     let s = &plan.bus().shared;
     let got = &plan.output(Probe).got;

@@ -475,9 +475,14 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
     }
 }
 
+/// Slow (#4148): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_diagonal_then_each_pair_is_the_whole_call() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
@@ -1087,9 +1092,15 @@ fn h6_sa2_states_are_the_richardson_values() {
 }
 
 /// Formaldehyde in cc-pVDZ, two roots at 0.7/0.3: the pair rotates.
+///
+/// Slow (#4148): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     every_state_reaches_the_richardson_values("h2co_ccpvdz_sa2_weighted", "h2co_ccpvdz", None);
 }
 
@@ -1354,9 +1365,15 @@ fn dw_states_reach_the_differences(name: &str, beta: f64) {
 }
 
 /// #3310's skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
+///
+/// Slow (#4148): `fb-steps`' `qd_nevpt2_dw_gradient_example` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_3_are_the_differences() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     dw_states_reach_the_differences("qd_nevpt2_dw_gradient_3", 3.0);
 }
 
