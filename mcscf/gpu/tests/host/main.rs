@@ -6,6 +6,7 @@
 mod common;
 
 mod dynamic_hessian;
+mod nevpt2_eigenvector_response;
 mod nevpt2_hessian_references;
 mod nevpt2_hessian_share;
 mod nevpt2_hessian_tangents;
