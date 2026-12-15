@@ -801,13 +801,14 @@ fn h2o_631g_reaches_pyscfs_df_casscf() {
     check("h2o_631g");
 }
 
-/// The fast case with the CI response at the C++ tree's fixed 1e-8 in
-/// every step (`docs/casscf.md`, "The response's stop"): the path the
-/// loop's own stop is measured against reaches the same solution.
+/// The fast case with the CI response stopped at 1e-2 ‖g‖ between 1e-8
+/// and 1e-4 in each step (`docs/casscf.md`, "The response's stop"), the
+/// share measured against the loop's fixed 1e-8: the same solution, at
+/// the same bars.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn h2o_631g_at_the_fixed_response_stop_reaches_pyscfs_df_casscf() {
-    check_at("h2o_631g", Some(0.0));
+fn h2o_631g_at_a_response_stop_of_the_gradient_reaches_pyscfs_df_casscf() {
+    check_at("h2o_631g", Some(1e-2));
 }
 
 /// The slow cases, each in turn: H₂O CAS(4,4), N₂ CAS(6,6), H₂CO SA2 at

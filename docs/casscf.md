@@ -228,8 +228,8 @@ product of H̃ is H's plus, per column:
 - **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
   (tu|vw)′), applied to the roots.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
-  root (the projector 1 − Σ_s c_s c_sᵀ), to the loop's stop of the
-  right-hand side, 1e-2 ‖g‖ between 1e-8 and 1e-4 ("The response's
+  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand
+  side, the loop's unless it is given a share of ‖g‖ ("The response's
   stop"); the Z-vector builds H̃ at its own, 1e-2 of its tolerance
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
   Lagrangian"). The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
@@ -376,28 +376,60 @@ its own subspace solver, which a generalized TRAH replaces.
 ## The response's stop
 
 Each product of H̃ solves the CI's response δ by conjugate gradients
-("The CI-relaxed Hessian"), and on a large active space that is most of a
-step: on the L-RSB's CAS(12,12) about three quarters of it, some 77
-sigmas a root a column at the C++ tree's fixed 1e-8 ("Measured"). The
-step's Davidson only asks its residual to a tenth of ‖g‖, so the loop
-solves the response at a stop tied to that: `solve::response_tolerance_for`,
-**`1e-2 ‖g‖` of the right-hand side off the roots, held between 1e-8 and
-1e-4**, ‖g‖ the point's, the one TRAH's tolerance is a tenth of.
+("The CI-relaxed Hessian"), to the C++ tree's fixed 1e-8 of the
+right-hand side off the roots. The step's Davidson only asks its residual
+to a tenth of ‖g‖, so the loop can instead stop the response at
+`solve::response_tolerance_for(share, ‖g‖)`, **`share ‖g‖` held between
+1e-8 and 1e-4**, ‖g‖ the point's, the one TRAH's tolerance is a tenth of.
+`Tenants::response_per_gradient` sets the share; **0, the default, is
+the fixed 1e-8** at every step, since the measurement below misses #3998's
+win condition.
 
-Why that share. A response solved to a relative residual τ leaves δ off by
-about τ ‖P b‖ over the gap of H₀ − E_r off the roots, and a product off by
-τ times the scale of H̃'s CI part, `H_oc H_cc⁻¹ H_co`, which is H̃'s own
-scale, order 1 hartree. At `τ = 1e-2 ‖g‖` a product is off by about a
-hundredth of ‖g‖, a tenth of what the Davidson leaves in its residual, so
-the step is the inexact Newton step it was at 1e-8, its error in the
-residual still proportional to ‖g‖ and the loop's rate kept. Near
-convergence ‖g‖ is under 1e-6 and the stop is the C++ tree's 1e-8; the
-loosest, 1e-4, is where ‖g‖ is 1e-2 or more, the first steps, where a
+The share measured is 1e-2. A response solved to a relative residual τ
+leaves δ off by about τ ‖P b‖ over the gap of H₀ − E_r off the roots, and
+a product off by τ times the scale of H̃'s CI part, `H_oc H_cc⁻¹ H_co`,
+H̃'s own scale, order 1 hartree. At `τ = 1e-2 ‖g‖` a product is off by
+about a hundredth of ‖g‖, a tenth of what the Davidson leaves in its
+residual, so the step is the inexact Newton step it was at 1e-8 and the
+loop's rate is kept. Under ‖g‖ 1e-6 the stop is the fixed 1e-8; the
+loosest, 1e-4, binds where ‖g‖ is 1e-2 or more, the first steps, where a
 small gap above the roots could make the CI part's scale large. The
-Z-vector's own response stop is its own and unchanged
+Z-vector's own response stop is unchanged
 ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
-Lagrangian"). `Tenants::response_per_gradient` takes another share, and
-0 is the fixed 1e-8 at every step, the path it was measured against.
+Lagrangian").
+
+Against the fixed stop, each pair in one process from the same start
+(an uncommitted harness running the loop at the share 0, then 1e-2;
+DF-CASSCF counts vary from run to run), the release binary, the RTX 3080
+for the L-RSB and decapentaene and the gfx1200 for the water cases:
+
+| Case | Stop | Macro | Micro | Sweeps | Sigmas | J/K passes | CASSCF s |
+|---|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), carried one 0.5 fs MD step (300 K), to ‖g‖ 1e-7 | 1e-8 | 7 | 38 | 4943 | 5071 | 271 | 309 |
+| | 1e-2 ‖g‖ | 7 | 38 | 4032 | 4160 | 271 | 294 |
+| Decapentaene SA(2)-CAS(10,10), its π, from the SCF, to 1e-6 | 1e-8 | 6 | 18 | 1356 | 1408 | 109 | 5.1 |
+| | 1e-2 ‖g‖ | 6 | 18 | 785 | 837 | 109 | 4.6 |
+| Water SA3 (0.4, 0.4, 0.2), `water_cs.xyz`, to 1e-8 | 1e-8 | 9 | 33 | 579 | 729 | 109 | 0.24 |
+| | 1e-2 ‖g‖ | 9 | 33 | 528 | 678 | 109 | 0.20 |
+| Water SA2 equal, `water_cs.xyz`, to 1e-8 | 1e-8 | 13 | 83 | 1281 | 1565 | 229 | 0.45 |
+| | 1e-2 ‖g‖ | 13 | 83 | 1140 | 1424 | 229 | 0.38 |
+| Water SA2 (0.7, 0.3) at C₂ᵥ over `[2, 3, 5, 6]`, #3579's saddle, to 1e-8 | 1e-8 | 8 | 24 | 341 | 409 | 86 | 0.15 |
+| | 1e-2 ‖g‖ | 8 | 24 | 287 | 355 | 86 | 0.13 |
+
+Sigmas are the step's response's, in its solves and for H′ c. Every pair
+takes the same macro iterations, micro-iterations and J/K passes (the
+L-RSB's and decapentaene's each macro iteration the same micro-iterations
+and the same ‖g‖ to four digits) and reaches the same weighted energy to
+2e-12 hartree; the saddle converges to
+the same point under both. The share saves 9 to 41% of the sigmas and
+none of the J/K passes, which are H's and the Davidson's alone, and 5% of
+the L-RSB's CASSCF: on the 3080 its step is 42 to 47 s of 54 to 58 s a
+macro iteration, and the sweeps fall only from 78 to 42 a solve at 1e-4,
+the conjugate gradients' slow start being most of a solve. The win
+condition was fewer sigmas and fewer J/K passes on the carried-start
+L-RSB, so the default stays; a preconditioned response or a coupled
+orbital and CI step, which can change the micro-iterations, is what is
+left of #3998.
 
 ## Where it runs and what it holds
 
@@ -636,10 +668,10 @@ response's sweeps: their CI is 36 determinants. The SA3 from the
 one-root orbitals reached another solution, −75.732653 hartree against
 the SCF start's −75.808070, its roots from the guess's; neither is the
 linear convergence the tests' mixed start shows (`tests/common/water.rs`,
-`SA_CONV_TOL_GRAD`), which no config reaches. Whether a looser inner
-tolerance, an adaptive one or a coupled orbital and CI step buys the
-L-RSB's time back is #3998, measured over several molecules
-before any default moves.
+`SA_CONV_TOL_GRAD`), which no config reaches. A looser inner
+tolerance tied to ‖g‖ saves sigmas and no J/K pass ("The response's
+stop"); a preconditioned response or a coupled orbital and CI step is
+what is left of #3998.
 
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom

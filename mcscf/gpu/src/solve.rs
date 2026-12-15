@@ -30,7 +30,8 @@
 //!    subspace at [`SHRINK`] of its length ([`Trah::within`]), with no new
 //!    product.
 //! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, its CI
-//!    response solved to [`response_tolerance_for`] of the point's ‖g‖, the
+//!    response solved to 1e-8, or [`response_tolerance_for`] of the point's
+//!    ‖g‖ at a share [`Tenants::response_per_gradient`] sets, the
 //!    gradient g and H's diagonal, the Davidson's preconditioner
 //!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
 //!    off zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
@@ -138,9 +139,8 @@ const CI_ITERATIONS: usize = 100;
 const DIAGONAL_FLOOR: f64 = 1e-8;
 
 /// The CI response's relative stop at a step ([`response_tolerance_for`]):
-/// this share of ‖g‖ by default, a tenth of TRAH's Davidson's tenth of
-/// it, between the C++ tree's fixed 1e-8 and the loosest.
-const RESPONSE_PER_GRADIENT: f64 = 1e-2;
+/// a share of ‖g‖, 0 by default, held between the C++ tree's fixed 1e-8
+/// and the loosest.
 const RESPONSE_TIGHTEST: f64 = 1e-8;
 const RESPONSE_LOOSEST: f64 = 1e-4;
 
@@ -549,7 +549,7 @@ impl Spans {
         let pin = |span| Some(scratch.pinned(GPU0, span));
         Tenants {
             shape: self.shape,
-            response_share: RESPONSE_PER_GRADIENT,
+            response_share: 0.0,
             solving: self.solver.carve(scratch),
             responding: self.response.carve(scratch),
             trah: self.trah.carve(scratch),
@@ -686,8 +686,9 @@ enum Start<'g> {
 
 impl<'t> Tenants<'t> {
     /// The CI response's stop in each step from here on: `share` of the
-    /// point's ‖g‖ ([`response_tolerance_for`]) in place of 1e-2 of it,
-    /// and 0 the C++ tree's fixed 1e-8.
+    /// point's ‖g‖ ([`response_tolerance_for`]) in place of the C++ tree's
+    /// fixed 1e-8, which a share of 0, the default, is (`docs/casscf.md`,
+    /// "The response's stop", has 1e-2 measured).
     #[debug_requires(le!(0.0, share) && share.is_finite(), "a finite share of ‖g‖, 0 or more")]
     pub fn response_per_gradient(&mut self, share: f64) {
         self.response_share = share;
@@ -1475,7 +1476,7 @@ mod tests {
     /// of 0 the fixed 1e-8.
     #[test]
     fn the_response_stop_follows_the_gradient() {
-        let at = |norm| response_tolerance_for(RESPONSE_PER_GRADIENT, norm);
+        let at = |norm| response_tolerance_for(1e-2, norm);
         assert_eq!(at(1.0), RESPONSE_LOOSEST);
         assert_eq!(at(1e-2), RESPONSE_LOOSEST);
         assert!((at(2.5e-3) - 2.5e-5).abs() <= 1e-20, "{:e}", at(2.5e-3));
