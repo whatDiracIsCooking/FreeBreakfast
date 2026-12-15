@@ -799,6 +799,15 @@ skeleton is a step of its own, `nevpt2_hessian_skeleton`, since its
 explicit pass lays its tenants from the scratch's start as the Z terms'
 L_AB does; and the sum is `nevpt2_hessian`, the plan's target, with no
 `casscf_hessian` planned.
+**A QD state's term (ii)** is `nevpt2_eigenvector_response`'s: it builds
+`nevpt2_response`'s point and `df_gradient`'s prelude once, then a pair
+P < Q at a time h_PQ's Z-vector, the core-off pass at its multipliers and
+h_PQ on the host, every h_PQ in the sign of the first pair's R (each later
+pair's times s_P s_Q, its R_P's and R_Q's signs against those), and the
+closed forms. Until #3368 builds the QD state's sum, `[hessian]` at a QD
+state plans as far as it, its target, with no `nevpt2_hessian`, in
+Cartesians alone; `[hessian] terms` there, the sum's, and `coordinates`
+are refused `Unsupported`, not built (#3368).
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
@@ -861,7 +870,7 @@ scratch layout; k = 3 n_atom, dim the CI's determinants, n the roots:
 | Step | On gpu0 | On the host |
 |---|---|---|
 | `nevpt2_hessian_response` | B_MO and Λ whole, `n_aux n_mo²` each; Q, `k²`; a run's Cartesian ḣ, Ḃ and κ before they are taken into the coordinates, `3 s (n_aux n_mo² + 2 n_mo²)` at s atoms a run, and the CP columns in Cartesians beside the coordinates' ċ and λ_o, `2 k (n_pairs + dim)`; a batch of directions' tangents and the product's scratch at its width, the widest whose footprint is within `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`, the 2 GiB the ERI's batch widths are chosen within: the step's limit, never what a cap leaves), from one direction and its SC partner, two sets, to every coordinate's, the product taking its directions in chunks of that width (under the least, `Unsupported` naming the key, its value and the least's bytes), PC's one store of matrices beside it; a run of atoms' derivative blocks; the rotation step's four `k n_mo²` stacks, in the one scratch the tangents, the product and the rotation terms take in turn | t's stacks in the coordinates, `k (n_aux n_mo² + 3 n_mo² + n dim + n)`; κ and κ_nr, `2 k n_mo²`; x with every rotation, `k (n_pairs + n dim + n (n − 1) / 2)`; the parts, `k²` each; with dynamic weights ẇ and the per-root scalars, `n (3 k + 1)` |
-| `nevpt2_eigenvector_response` | One coupling's Lagrangian and pass at a time, as the gradient's coupling's | Every pair's h_PQ, `n (n − 1) / 2 · k`; term (ii) and dR_P, `k² + n k` |
+| `nevpt2_eigenvector_response` | `df_gradient`'s tenants from the region's start (its pass's manager tenants lie there), `nevpt2_response`'s point past them, each built once; one coupling's Lagrangian and pass at a time in them, as the gradient's coupling's | Every pair's h_PQ, `n (n − 1) / 2 · k`; term (ii) and dR_P, `k² + n k`; pinned, the pass's store and partner, `2 n_aux n_mo²`, and h̄, X and the multipliers of one pair, Λ through B's host end |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on

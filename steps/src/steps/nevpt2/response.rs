@@ -18,10 +18,10 @@ pub(in crate::steps) mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, Lease};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -44,6 +44,7 @@ use files::{Report, files, report};
 pub(crate) use nac::states as coupling_states;
 pub use options::Nevpt2ResponseTable;
 use prelude::{Point, prelude};
+pub(in crate::steps::nevpt2) use qd::multipliers;
 use tenants::{functional, layout};
 use walks::walk_back as walk;
 
@@ -266,7 +267,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     )?;
                     files::set(out, &got, energies[0], dropped);
                 }
-                tenants::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
+                keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
                 Ok(())
             },
@@ -296,6 +297,37 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     ) -> Status {
         step_files::write(out, view, held, streams, scratch)
     }
+}
+
+/// The Lagrangian's Z and z up into `out` from their host ends, and the
+/// sums' h̄, Λ and X down into it through `end`, each read waited on.
+///
+/// # Errors
+/// A copy's or a read's failure.
+fn keep(
+    out: &mut Nevpt2ResponseOutput,
+    held: &mut fb_core_gpu::flow::Held<'_>,
+    adjoint: [&DeviceScratch<'_, f64>; 3],
+    (z_o, z_c, mut end): (
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+    ),
+) -> fb_core::error_handling::Status {
+    let on = held.gpu(crate::steps::GPU0).stream();
+    // Dropped: each host end is a tenant of the lease, and what reads
+    // the copy is on the same stream or past the step-end sync.
+    drop(on.upload(&mut out.z_o, z_o)?);
+    drop(on.upload(&mut out.z_c, z_c)?);
+    for (from, to) in adjoint
+        .into_iter()
+        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
+    {
+        let len = to.len();
+        end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
+        to.copy_from_slice(&end[..len]);
+    }
+    Ok(())
 }
 
 /// `nevpt2_response.json`, the multipliers and the extra adjoint (the

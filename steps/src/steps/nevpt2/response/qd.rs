@@ -222,26 +222,41 @@ pub(super) fn set<T>(
     };
     q.eigenvalues.copy_from_slice(eigenvalues);
     q.mix.copy_from_slice(&got.mix);
-    q.pairs.fill(0.0);
-    q.theta.fill(0.0);
-    let (mut at, mut rotated) = (0, 0);
-    for r in 0..n {
-        for s in r + 1..n {
-            q.pairs[r + n * s] = zeta[at];
-            at += 1;
-        }
-    }
-    for (at, rotates) in rotating_pairs(weights).enumerate() {
-        if rotates {
-            q.theta[at] = theta[rotated];
-            rotated += 1;
-        }
-    }
+    multipliers(weights, zeta, theta, (&mut q.pairs, &mut q.theta));
     q.report = QdReport {
         max_zeta: zeta.iter().fold(0.0, |m, z| m.max(z.abs())),
         root_gap,
         heff_gap,
     };
+}
+
+/// The Lagrangian's ζ (every pair r < s) and Θ (the rotating pairs'
+/// over `weights`) as the derivative pass takes them
+/// (`fb_mcscf::gradient::Tenants::with_adjoint`): ζ's pair matrix into
+/// `pairs`, `n²`, ζ_sr at `r + n s` for r < s and 0 elsewhere, and Θ every
+/// pair r < s into `theta_into`, 0 at a pair of equal weights.
+pub(in crate::steps::nevpt2) fn multipliers(
+    weights: &[f64],
+    zeta: &[f64],
+    theta: &[f64],
+    (pairs, theta_into): (&mut [f64], &mut [f64]),
+) {
+    let n = weights.len();
+    pairs.fill(0.0);
+    theta_into.fill(0.0);
+    let (mut at, mut rotated) = (0, 0);
+    for r in 0..n {
+        for s in r + 1..n {
+            pairs[r + n * s] = zeta[at];
+            at += 1;
+        }
+    }
+    for (at, rotates) in rotating_pairs(weights).enumerate() {
+        if rotates {
+            theta_into[at] = theta[rotated];
+            rotated += 1;
+        }
+    }
 }
 
 /// A QD state's part of the answer (`docs/nevpt2_gradient.md`, "The QD

@@ -1,0 +1,285 @@
+//! `nevpt2_eigenvector_response`'s scratch ([`layout`]) and its pair loop
+//! ([`couplings`]): `df_gradient`'s tenants from the region's start (its
+//! pass's manager tenants are laid there), `nevpt2_response`'s point past
+//! them, then each pair's multipliers and the pass's host ends
+//! (`docs/nevpt2_hessian.md`, "What it holds").
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Lease, Span};
+use fb_core_gpu::device::part;
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{EriManager, GradientInto};
+use fb_mcscf::gradient::MoAdjoint;
+use fb_mcscf::orbital_pairs::Pairs;
+
+use super::files::Nevpt2EigenvectorResponseOutput;
+use crate::bus::Shared;
+use crate::steps::GPU0;
+use crate::steps::casscf::gradient::{passes, tenants as df};
+use crate::steps::nevpt2::response::nac::{Numerator, numerator};
+use crate::steps::nevpt2::response::prelude::{Point, prelude};
+use crate::steps::nevpt2::response::tenants::{self as point, functional, layout_past};
+use crate::steps::nevpt2::response::{multipliers, tenants};
+use crate::steps::nevpt2::tenants::space;
+
+/// The step's tenants: `df_gradient`'s ([`df::layout`], at its pass's
+/// Lagrangian with the extra MO adjoint), from the region's start; the QD
+/// point's past them ([`layout_past`]); then on gpu0 Z and z, and pinned
+/// z^c, h̄, X, ζ's pair matrix, Θ every pair, the pass's three-center term
+/// and W_PQ, D then W, the store and its partner. Λ comes down through
+/// the point's B end.
+pub(super) struct Spans {
+    pub(super) df: df::Tenants,
+    pub(super) point: point::Tenants,
+    z: [Span<f64>; 2],
+    host: [Span<f64>; 10],
+}
+
+impl Spans {
+    /// The region's `(device, pinned)` bytes on gpu0.
+    pub(super) fn gpu0(&self) -> (usize, usize) {
+        (self.point.device.bytes(), self.point.pinned.bytes())
+    }
+}
+
+/// [`Spans`] for the run's QD state, PC's walk where `pc`, `lwork`
+/// syevd's work at an order on gpu0.
+///
+/// # Errors
+/// [`df::layout`]'s, [`layout_past`]'s.
+pub(super) fn layout(
+    shared: &Shared,
+    pc: bool,
+    lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<Spans> {
+    let (space, sets) = space(shared)?;
+    let dims = &shared.dims;
+    let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
+    let roots = shared.options::<crate::CasscfStep>().nroots;
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(n, space.n_core, space.n_act)?.count();
+    let mut df = df::layout(dims, &space, &sets, (roots, false, true))?;
+    let start = (
+        std::mem::take(&mut df.device),
+        std::mem::take(&mut df.pinned),
+    );
+    let mut point = layout_past(shared, &space, &sets, pc, lwork, start)?;
+    let z = [count, roots * dim].map(|len| point.device.span(len));
+    let pairs = roots * (roots - 1) / 2;
+    let lens = [
+        n * n,
+        n * n,
+        n * n,
+        roots * roots,
+        pairs,
+        3 * n_atom,
+        q * q,
+        2 * n * n,
+        q * n * n,
+        q * n * n,
+    ];
+    let host = lens.map(|len| point.pinned.span(len));
+    Ok(Spans { df, point, z, host })
+}
+
+/// Every pair P < Q's h_PQ into `out` (the step's doc): the QD point and
+/// `df_gradient`'s prelude once, then a pair at a time [`numerator`] at
+/// (P, Q), Z and z up, h̄, Λ and X down, ζ and Θ as the pass takes them
+/// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
+/// and D and W down ([`passes::download`]), and h_PQ on the host pool
+/// ([`fb_mcscf::nac::numerator`]), signed against the first pair's R;
+/// H_eff's spectrum and each pair's residual into `out`.
+///
+/// # Errors
+/// The preludes', [`numerator`]'s, the pass's, a copy's or a read's
+/// failure.
+#[allow(clippy::too_many_lines, reason = "the preludes, then the pair loop")]
+#[allow(
+    clippy::similar_names,
+    reason = "the device and host ends of h̄, Λ and X"
+)]
+pub(super) fn couplings(
+    out: &mut Nevpt2EigenvectorResponseOutput,
+    (shared, manager, aux): (&Shared, &EriManager, &fb_basis::BasisSet),
+    held: &mut Held<'_>,
+    (t, scratch): (Spans, &Lease<'_>),
+    (casscf, h): (&crate::CasscfOutput, Part<'_>),
+    pc: bool,
+) -> Status {
+    let dims = &shared.dims;
+    let (space, sets) = space(shared)?;
+    let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
+    let (m, k) = (n, 3 * dims.n_atom);
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (weights, energies) = (casscf.weights(), casscf.energies());
+    let r = weights.len();
+    let vectors = || part(casscf.vectors(), 0, r * dim);
+    let c = part(casscf.c(), 0, n * m);
+    let tolerance = shared.options::<crate::CasscfStep>().response_tolerance;
+    let counts = functional(shared, &space).counts;
+    let at = (&dims.eri, &shared.basis);
+    let (dev, pin) = (
+        |span| scratch.device(GPU0, span),
+        |span| scratch.pinned(GPU0, span),
+    );
+    let Spans {
+        df,
+        point:
+            tenants::Tenants {
+                prelude: point_spans,
+                walk_info,
+                adjoint,
+                lagrangian,
+                h_walk_info,
+                h_zo,
+                h_zc,
+                ..
+            },
+        z,
+        host,
+    } = t;
+    prelude(
+        (manager, at),
+        held,
+        (point_spans, scratch),
+        ((h, c, m), (nc, a), shared.e_nuc),
+        (&sets, (energies, weights, vectors()), tolerance),
+        |held, point| {
+            let Point {
+                strings,
+                integrals,
+                mut relaxed,
+                diagonal,
+                h_b,
+                ..
+            } = point;
+            let stage = scope!(info, "the pass's prelude");
+            let fock = passes::prelude(
+                (manager, at),
+                held,
+                (df.prelude, scratch),
+                ((h, c, m), (nc, a), shared.e_nuc),
+                (strings, part(casscf.vectors(), 0, dim)),
+            )?;
+            let fock = (
+                part(&fock.inactive, 0, m * m),
+                part(&fock.ppaa, 0, m * m * a * a),
+                part(&fock.papa, 0, m * m * a * a),
+            );
+            drop(stage);
+            let mut lagrange = lagrangian.carve(scratch);
+            let mut info = scratch.device(GPU0, walk_info);
+            let mut host_info = Some(scratch.pinned(GPU0, h_walk_info));
+            let [mut h_bar_d, mut lambda_d, mut x_d] = adjoint.map(dev);
+            let (mut h_zo, mut h_zc) = (pin(h_zo), pin(h_zc));
+            let [mut z_o, mut z_c] = z.map(dev);
+            let mut body = df.body.carve(scratch)?;
+            let (mut d, mut w) = (dev(df.d), dev(df.w));
+            let mut ends = (pin(df.h_d), pin(df.h_w));
+            let [
+                zc,
+                h_bar,
+                x,
+                pairs,
+                theta,
+                three_center,
+                w_pq,
+                densities,
+                store,
+                partner,
+            ] = host.map(pin);
+            let (mut zc, mut h_bar, mut x, mut pairs, mut theta) = (zc, h_bar, x, pairs, theta);
+            let (mut three_center, mut w_pq, mut densities) = (three_center, w_pq, densities);
+            let (mut store, mut partner, mut lambda) = (store, partner, h_b);
+            let every = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
+            for (at_pair, (p, q_state)) in every.enumerate() {
+                let label = scope!(info, "h_PQ");
+                let Numerator {
+                    eigenvalues,
+                    eigenvectors,
+                    got,
+                    theta: rotating,
+                    zeta,
+                    ..
+                } = numerator(
+                    (p, q_state),
+                    &mut lagrange,
+                    (manager, at),
+                    held,
+                    ((c, h), integrals, (strings, vectors()), (weights, energies)),
+                    (pc, &counts, false),
+                    None,
+                    (&mut relaxed, diagonal, tolerance),
+                    (&mut h_bar_d, &mut lambda_d, &mut x_d),
+                    (&mut zc[..], &mut h_zo[..], &mut h_zc[..]),
+                    (&mut host_info, &mut info),
+                )?;
+                {
+                    let on = held.gpu(GPU0).stream();
+                    h_zo = turn_read!(on.upload(&mut z_o, h_zo)?)?;
+                    h_zc = turn_read!(on.upload(&mut z_c, h_zc)?)?;
+                    h_bar = turn_read!(on.download(h_bar, &part(&h_bar_d, 0, m * m))?)?;
+                    lambda = turn_read!(on.download(lambda, &part(&lambda_d, 0, q * m * m))?)?;
+                    x = turn_read!(on.download(x, &part(&x_d, 0, m * m))?)?;
+                }
+                multipliers(weights, &zeta, &rotating, (&mut pairs[..], &mut theta[..]));
+                body.with_adjoint(
+                    manager,
+                    (&dims.eri, (&shared.basis, aux)),
+                    held,
+                    (c, m),
+                    (nc, a),
+                    (strings, vectors(), weights),
+                    (&got.mix, Some(&pairs[..])),
+                    (part(&z_o, 0, count), part(&z_c, 0, r * dim), &theta[..]),
+                    fock,
+                    &MoAdjoint {
+                        h_bar: &h_bar,
+                        lambda: &lambda,
+                        x: &x,
+                    },
+                    (&mut store[..], &mut partner[..]),
+                    (&mut d, &mut w),
+                    GradientInto {
+                        three_center: &mut three_center[..],
+                        w: &mut w_pq[..],
+                        exchange: None,
+                    },
+                )?;
+                ends = passes::download(held, (&d, &w), ends, &mut densities[..])?;
+                let h_pq = &mut out.couplings[at_pair * k..(at_pair + 1) * k];
+                let (d_ao, w_ao) = densities.split_at(n * n);
+                shared.host_pool().install(|| {
+                    fb_mcscf::nac::numerator(
+                        (&shared.basis, aux, &shared.molecule),
+                        (d_ao, w_ao, &w_pq, &three_center),
+                        h_pq,
+                    );
+                });
+                if at_pair == 0 {
+                    out.eigenvalues.copy_from_slice(&eigenvalues);
+                    out.eigenvectors.copy_from_slice(&eigenvectors);
+                }
+                // s_P s_Q: this pair's R_P and R_Q against the first pair's.
+                let sign = |s: usize| {
+                    let (now, first) =
+                        (&eigenvectors[s * r..][..r], &out.eigenvectors[s * r..][..r]);
+                    now.iter()
+                        .zip(first)
+                        .map(|(u, v)| u * v)
+                        .sum::<f64>()
+                        .signum()
+                };
+                let s = sign(p) * sign(q_state);
+                h_pq.iter_mut().for_each(|v| *v *= s);
+                out.residuals[at_pair] = got.residual;
+                drop(label);
+            }
+            Ok(())
+        },
+    )
+}
+
+type Part<'a> = fb_core_gpu::device::Part<'a, f64>;

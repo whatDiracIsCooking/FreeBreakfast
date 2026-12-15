@@ -39,6 +39,7 @@
 //! and `mix_step`, Q's rows `coordinates` under `[hessian] coordinates`,
 //! and `terms` under `[hessian] terms`.
 
+pub mod eigenvector;
 pub mod files;
 pub mod response;
 pub mod skeleton;
@@ -57,6 +58,42 @@ use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::Shared;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
+
+/// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
+/// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
+/// weights a QD state's (#3371); a QD state's `terms`, its sum's (#3368),
+/// whose chain plans as far as `nevpt2_eigenvector_response`, in
+/// Cartesians alone, a `coordinates` key refused there (#3368).
+pub(crate) fn nevpt2_unbuilt(
+    t: &crate::HessianTable,
+    c: &crate::Config,
+    at: &str,
+) -> fb_core::error_handling::Result<()> {
+    let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
+    let unbuilt = match () {
+        () if qd
+            && c.options::<crate::CasscfStep>()
+                .dynamic_weights_beta
+                .is_some() =>
+        {
+            "beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: the \
+             dynamically weighted QD Hessian is not built (#3371)"
+        }
+        () if qd && t.terms => {
+            "terms beside [nevpt2] quasi_degenerate: a QD state's sum, whose terms they are, \
+             is not built (#3368); the chain plans as far as nevpt2_eigenvector_response's \
+             term (ii) without the key"
+        }
+        () if qd && t.coordinates.is_some() => {
+            "coordinates beside [nevpt2] quasi_degenerate: a QD state's chain in coordinates \
+             is not built (#3368); remove the key for the Cartesian one"
+        }
+        () => return Ok(()),
+    };
+    Err(fb_core::error_handling::Error::unsupported(format!(
+        "{at}: [hessian] {unbuilt}"
+    )))
+}
 
 /// M¹ and every coordinate's S^x and h^x = T^x + V^x into `(m1, s_x, h_x,
 /// v_x)`, `3 n_aux²` and `3 n_atom n_ao²` each, on the host pool: gathered

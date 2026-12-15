@@ -11,6 +11,7 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_mcscf::df_hessian::total;
 
+use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianOutput;
 use super::files::{Report, TERMS, total_files};
 use super::response::Nevpt2HessianResponseStep;
@@ -58,6 +59,7 @@ impl Step<MainBus> for Nevpt2HessianStep {
         Nevpt2ResponseStep,
         Nevpt2HessianResponseStep,
         Nevpt2HessianSkeletonStep,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
     type Request = ();
 
@@ -165,6 +167,7 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
         view.read(Nevpt2HessianSkeletonStep),
     );
     let lagrangian = view.read(Nevpt2ResponseStep);
+    let term_ii = view.read_optional(Nevpt2EigenvectorResponseStep);
     let stage = scope!("one-electron terms");
     #[allow(
         clippy::disallowed_macros,
@@ -191,6 +194,7 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     let named: Vec<(&str, &[f64])> = std::iter::once(("cp", cp.response()))
         .chain(nevpt2.parts())
         .chain(std::iter::once(("skeleton", skeleton.skeleton())))
+        .chain(term_ii.as_ref().map(|t| ("term_ii", t.term())))
         .collect();
     for (i, r) in out.response.iter_mut().enumerate() {
         *r = named.iter().map(|(_, p)| p[i]).sum();
@@ -243,6 +247,12 @@ fn analyse(
 impl Entry for Nevpt2HessianStep {
     type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Property;
+
+    /// A QD state's term (ii), `nevpt2_eigenvector_response`'s.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let qd = shared.options::<Nevpt2Step>().quasi_degenerate;
+        Vec::from_iter(qd.then_some(Nevpt2EigenvectorResponseStep::NAME))
+    }
 
     fn files(_: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianOutput>> {
         total_files(dims)
