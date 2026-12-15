@@ -50,6 +50,10 @@
 //!   Hessian-vector product, the tangent of the QD reverse pass's bars
 //!   along directions of every pair's inputs, forward over it at fixed
 //!   multipliers, for the QD Hessian.
+//! - **The QD Hessian's divisions** ([`divisions`]): two CASSCF roots and
+//!   the ensemble's edge under 1e-8 Eh refused, the QD gap, the smallest
+//!   inactive gap and the smallest denominator reported, on the host
+//!   before anything runs.
 //! - **The single-state Hessian's parts** ([`hessian`]): the coordinates,
 //!   Σ ⟨t, product t⟩ with SC's partnered pairs, the rotation cross terms
 //!   and κ_oo rows, and SC's mixing refusal, for the steps to assemble.
@@ -86,6 +90,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod divisions;
 pub mod hessian;
 pub mod hessian_product;
 pub mod hessian_share;
