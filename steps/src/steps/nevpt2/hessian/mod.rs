@@ -7,7 +7,8 @@
 //! then `nevpt2_hessian_response` ([`response`]), on gpu0 under the
 //! manager's lock, every NEVPT2 part but the skeleton (the Z terms at
 //! `nevpt2_response`'s (Z, z), the total tangent t_i of each coordinate,
-//! SC's mixing refusal, Σ ⟨t_A, HVP t_B⟩ with SC's partners or PC's at
+//! SC's mixing refusal, Σ ⟨t_A, HVP t_B⟩ with SC's partners and its
+//! conditioning refusal or PC's at
 //! `[hessian] pc_floor`, τκ, κκ, the κ_oo rows and PC's degenerate
 //! inactive pairs' own terms);
 //! `nevpt2_hessian_skeleton` ([`skeleton`]), the skeleton at
@@ -32,16 +33,16 @@
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
-//! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, under PC
-//! `kept`, `lift_step`, a PC-QD state's `ket_kept` and `ket_lift_step`,
-//! `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, and of
-//! a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
+//! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, under SC
+//! `rounding`, under PC `kept`, `lift_step`, a PC-QD state's `ket_kept`
+//! and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and
+//! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
 //! [`files::PARTS`]' order, `11 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
-//! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
-//! and `mix_step` or PC's `pc_floor`, `kept`, `lift_step`, a QD state's
+//! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`,
+//! `mix_step` and `rounding` or PC's `pc_floor`, `kept`, `lift_step`, a QD state's
 //! `ket_kept` and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under
 //! `[hessian] coordinates`, of a QD state `state`, `w`, `rho`,
 //! `eigenvalues`, `max_theta`, `max_kappa_oo`, `max_zeta` and
@@ -62,6 +63,7 @@ mod pc_qd;
 mod product;
 mod qd;
 mod qd_product;
+mod refusals;
 mod tenants;
 mod terms;
 

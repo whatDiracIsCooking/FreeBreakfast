@@ -22,7 +22,8 @@
 //! `h4_631g_sa2`'s two (6-31G / cc-pVDZ-JKFIT, CAS(2,2)), state 0 the push
 //! gate's QD case, the cheapest; and `h2nb_sto3g_sa2`'s state 0 (C2v,
 //! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
-//! `h2nb_sto3g_sa2_hessian`'s laddered block, slow. PC-QD (#3370),
+//! `h2nb_sto3g_sa2_hessian`'s laddered block, and its state 1 refused by
+//! SC's conditioning rule on root 1's Si, both slow. PC-QD (#3370),
 //! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at the floor a QD state
 //! takes, 0: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
 //! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
@@ -162,7 +163,8 @@ fn key(q: &[Vec<f64>]) -> String {
 /// given, into `output`: every element of the reported Cartesian Hessian,
 /// taken into the reference's frame, within its bar, the asymmetry and the
 /// sum rule under theirs, the CASSCF's energy the reference's, and
-/// `hessian.json`'s `coordinates` the key's; under PC its `pc_floor` the
+/// `hessian.json`'s `coordinates` the key's; under SC its `rounding` the
+/// one root's ρ_t under 1e-7; under PC no `rounding`, its `pc_floor` the
 /// default, its `kept` and `lift_step` each class's, and its
 /// `rotation_shift` under its bar. Hands back `hessian.json`.
 // FULL CHAIN: the cases' geometries have no committed run directory, and
@@ -271,7 +273,17 @@ fn the_hessian_within(
         ),
         None => assert!(record.get("coordinates").is_none(), "no coordinates"),
     }
+    if contraction == "sc" {
+        // The one root's ρ_t, under the conditioning bar.
+        println!("rounding {}", record["rounding"]);
+        let roots = record["rounding"].as_array().expect("SC's rounding");
+        assert_eq!(roots.len(), 1, "one root's");
+        assert_eq!(roots[0]["root"].as_u64(), Some(0), "root 0's");
+        let rho = roots[0]["rho"].as_f64().unwrap();
+        assert!(rho > 0.0 && rho <= ROUNDING, "ρ_t {rho:e}");
+    }
     if contraction == "pc" {
+        assert!(record.get("rounding").is_none(), "no ρ_t under PC");
         println!(
             "pc_floor {}, kept {}, lift_step {}",
             record["pc_floor"], record["kept"], record["lift_step"]
@@ -1671,6 +1683,10 @@ const H2NB_BARS: f64 = 2.0;
 /// zeros, to the solves' residuals through the first-order form.
 const ACROSS_IRREPS: f64 = 1e-9;
 
+/// SC's conditioning bar on ρ_t = σ_t / |N_t| (`docs/nevpt2_hessian.md`,
+/// "SC").
+const ROUNDING: f64 = 1e-7;
+
 /// QD state 0 of `h2nb_sto3g_sa2` (H₂N–B, STO-3G, CAS(4,3), SA2 over
 /// 1A1 and 1B2, SC) from its config in its golden's symmetry-adapted
 /// coordinates (#4153), `cpp-final`'s
@@ -1683,8 +1699,9 @@ const ACROSS_IRREPS: f64 = 1e-9;
 /// and every element of `h2nb_sto3g_sa2_hessian`'s SC state-0 block
 /// (every coordinate but B1 1, B2 1 and B2 2, along which SC's surface
 /// crosses over and does not ladder, #1093), the A1 vibrations' among
-/// them, within twice its bar, in the golden's frame Q H Qᵀ. State 1 is
-/// #4185's (SC's conditioning refusal).
+/// them, within twice its bar, in the golden's frame Q H Qᵀ; ρ_t reported
+/// for root 0 and every root W weighs, each under 1e-7, and written to
+/// `hessian.json` as `rounding`.
 /// Slow (#4153): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
@@ -1745,11 +1762,24 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
     }
     let report = ran.plan.output(Nevpt2HessianResponseStep).report();
     println!(
-        "partnered pairs {}, defect {:.1e}",
-        report.pairs, report.defect
+        "partnered pairs {}, defect {:.1e}, rounding {:?}",
+        report.pairs, report.defect, report.rounding
     );
     assert_eq!(report.pairs, 0, "no coordinate partnered");
     assert!(report.defect == 0.0, "defect {:e}", report.defect);
+    // ρ_t over the roots W weighs, root 0's among them, under the bar.
+    let rounding = report.rounding.expect("SC's rounding bounds");
+    assert!(rounding.iter().any(|r| r.root == 0), "{rounding:?}");
+    for r in &rounding {
+        assert!(r.rho <= ROUNDING, "{r:?}");
+    }
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("hessian.json")).unwrap()).unwrap();
+    assert_eq!(
+        record["rounding"],
+        serde_json::to_value(&rounding).unwrap(),
+        "hessian.json's rounding"
+    );
 
     let out = ran.plan.output(Nevpt2HessianStep);
     let total = in_reference_frame(&golden, out.total());
@@ -1865,4 +1895,55 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
     assert!(gap < 1e-6, "the gap {gap:e}");
     let a = after(m, "|A_pq| is ").unwrap_or_else(|| panic!("no |A_pq|: {m}"));
     assert!(a > 1e-8, "|A_pq| {a:e}");
+}
+
+/// QD state 1 of `h2nb_sto3g_sa2` (#4185), `cpp-final`'s
+/// `CoupledA1B2RefusesStateOne` and `ScCoupledA1B2FlagsNoPair`'s state 1:
+/// refused `Numerical` by SC's conditioning rule after the product, naming
+/// root 1's class Si, its perturber's N and a ρ_t past 1e-7 (`cpp-final`:
+/// N = 2.9e-11, ρ = 3.84e-6), saying to use PC, with ρ_t reported for
+/// each root W weighs, and no pair of coordinates refused.
+/// Slow (#4185): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let name = "h2nb_sto3g_sa2";
+    let q = rows(&reference(name)["coordinates"]["vectors"]);
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let text = format!(
+        "{text}contraction = \"sc\"\n[hessian]\nroot = 1\n{}",
+        key(&q)
+    );
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output("nevpt2_hessian_qd_h2nb_state1"));
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("state 1 is refused");
+    };
+    println!("state 1: {error}");
+    let m = &error.message;
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{m}"
+    );
+    assert!(m.contains("SC-NEVPT2 has no attainable Hessian"), "{m}");
+    assert!(m.contains("reference root 1's class Si perturber"), "{m}");
+    assert!(m.contains("use PC-NEVPT2"), "{m}");
+    assert!(!m.contains("coordinate pairs"), "no pair refused: {m}");
+    let norm = after(m, "keeps N = ").unwrap_or_else(|| panic!("N not named: {m}"));
+    let rho = after(m, "sigma / |N| = ").unwrap_or_else(|| panic!("ρ not named: {m}"));
+    println!("root 1's Si: N {norm:.3e}, ρ {rho:.2e}");
+    assert!(
+        norm.abs() > 1e-14 && rho > ROUNDING,
+        "N {norm:e}, ρ {rho:e}"
+    );
+    assert!(m.contains("root 1 Si perturber"), "root 1 reported: {m}");
 }

@@ -607,16 +607,19 @@ fn with_no_empty_tuple_the_partnered_call_is_the_call() {
                 y.total
             );
         }
+        // Every ket W weighs reports its kept perturbers' rounding bound.
+        let rounding: Vec<_> = reports[0].kets.iter().map(|k| k.rounding).collect();
+        assert!(rounding.iter().all(Option::is_some), "{name}: {rounding:?}");
         assert_eq!(
             reports,
             [QdEmptyReport {
-                kets: vec![
-                    EmptyReport {
+                kets: (rounding.iter())
+                    .map(|&rounding| EmptyReport {
                         defects: vec![0.0; slots],
+                        rounding,
                         ..EmptyReport::default()
-                    };
-                    at.n
-                ],
+                    })
+                    .collect(),
                 coupling_defects: vec![0.0; slots],
                 ..QdEmptyReport::default()
             }],

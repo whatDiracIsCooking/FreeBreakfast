@@ -163,6 +163,7 @@
 //! | `fixed_adjoint_tangent`, `line_derivative`, `line_step`, `kLineWeights` | the shifted passes at the rungs' multipliers |
 //! | `single_function_ratio_dot`, the block bars' tangent | the one-function class's (a, b) and (ȧ, ḃ) |
 //! | `class_energies_hvp` with `partners`, `ClassEnergiesHvp` | [`class_energies_hvp_partnered`], [`EmptyReport`] |
+//! | `ClassEnergiesHvp`'s `rounding`, `rounding_at` and `rounding_norm`, `norm_rounding` | [`EmptyReport::rounding`], [`Rounding`] |
 //! | `second_tables`, `empty_defect`, `kEmptyPopulationFloor`, `kEmptyDefectTolerance` | the shifted passes' reads by the seven-point second difference, ρ_τ, [`POPULATED`], 1e-6 |
 
 use std::ops::DerefMut;
@@ -314,7 +315,7 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    let (energy, line) = class_hvp(
+    let (energy, line, _) = class_hvp(
         gpu,
         class,
         counts,
@@ -343,7 +344,8 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// What one direction's product did with the empty perturbers (the
-/// module's "Empty perturbers"), the walk's per-direction report.
+/// module's "Empty perturbers"), the walk's per-direction report, and the
+/// kept ones' rounding bound.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmptyReport {
     /// Per class in [`Class::ALL`]'s order, the empty perturbers the
@@ -360,6 +362,76 @@ pub struct EmptyReport {
     /// Per partner, in the order given, the weighted defect: max ρ_τ w_t
     /// / S over the empty perturbers both populate, 0 when none do.
     pub defects: Vec<f64>,
+    /// The largest [`Rounding`] over the walk's kept perturbers, the same
+    /// along every direction (the tables are the point's): none where no
+    /// finished class keeps one, and on a ket W does not weigh in a QD
+    /// product.
+    pub rounding: Option<Rounding>,
+}
+
+/// A kept perturber's relative rounding bound on its norm, ρ_t = σ_t /
+/// |N_t| (`docs/nevpt2_hessian.md`, "SC", Conditioning; `cpp-final`'s
+/// `norm_rounding`): Sr's, Si's and Sir's N and H are einsums whose O(1)
+/// terms cancel, the device's sums leaving half a unit round-off of them
+/// absolute, σ = ε/2; every other finished class's terms do not cancel, σ
+/// = 4ε |N|. Sijrs, which has no finish, and a one-function class, whose
+/// amplitudes do not read N, take none.
+///
+/// ```
+/// use fb_mcscf::nevpt2::sc::Class;
+/// use fb_mcscf::nevpt2::sc_hvp::Rounding;
+///
+/// let si = Rounding::of(Class::Si, 7, 2.9e-11);
+/// assert!((si.rho - 0.5 * f64::EPSILON / 2.9e-11).abs() < 1e-20);
+/// assert_eq!(Rounding::of(Class::Srs, 0, 2.9e-11).rho, 4.0 * f64::EPSILON);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rounding {
+    /// The perturber's class.
+    pub class: Class,
+    /// Its index in the class's amplitudes' order.
+    pub perturber: usize,
+    /// Its N_t.
+    pub norm: f64,
+    /// ρ_t.
+    pub rho: f64,
+}
+
+impl Rounding {
+    /// The bound of `class`'s perturber `perturber` of norm `norm`.
+    #[must_use]
+    pub fn of(class: Class, perturber: usize, norm: f64) -> Rounding {
+        let rho = match class {
+            Class::Sr | Class::Si | Class::Sir => 0.5 * f64::EPSILON / norm.abs(),
+            _ => 4.0 * f64::EPSILON,
+        };
+        Rounding {
+            class,
+            perturber,
+            norm,
+            rho,
+        }
+    }
+
+    /// The largest over `class`'s kept perturbers in the tables `read`:
+    /// none for Sijrs, a one-function class, or nothing kept.
+    pub(super) fn largest(class: Class, read: &Report) -> Option<Rounding> {
+        if class == Class::Sijrs || read.eta.is_some() {
+            return None;
+        }
+        (read.norm.iter().enumerate())
+            .filter(|(_, n)| n.abs() > NUMERICAL_ZERO)
+            .map(|(t, &n)| Rounding::of(class, t, n))
+            .fold(None, |m, r| Rounding::larger(m, Some(r)))
+    }
+
+    /// The larger ρ of `a` and `b`, the first on a tie.
+    pub(super) fn larger(a: Option<Rounding>, b: Option<Rounding>) -> Option<Rounding> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(if y.rho > x.rho { y } else { x }),
+            (x, y) => x.or(y),
+        }
+    }
 }
 
 /// An empty perturber is populated by a direction when its N^uu is above
@@ -418,9 +490,9 @@ pub fn class_energies_hvp_partnered<
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, EmptyReport)> {
     let mut classes = Vec::with_capacity(Class::ALL.len());
-    let mut lines = Vec::new();
+    let (mut lines, mut rounding) = (Vec::new(), None);
     for &class in &Class::ALL {
-        let (energy, line) = class_hvp(
+        let (energy, line, largest) = class_hvp(
             gpu,
             class,
             counts,
@@ -434,6 +506,7 @@ pub fn class_energies_hvp_partnered<
         )?;
         classes.push(energy);
         lines.extend(line.map(|l| (class, l)));
+        rounding = Rounding::larger(rounding, largest);
     }
     let report = empties(
         gpu,
@@ -447,7 +520,7 @@ pub fn class_energies_hvp_partnered<
         host,
         scratch,
     )?;
-    Ok((eight(classes)?, report))
+    Ok((eight(classes)?, EmptyReport { rounding, ..report }))
 }
 
 /// The `(device, pinned)` doubles of scratch [`class_energies_hvp`] takes
@@ -1032,9 +1105,9 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<(ClassEnergy, Option<Line>)> {
+) -> Result<(ClassEnergy, Option<Line>, Option<Rounding>)> {
     if !walked(class, counts) {
-        return Ok((ClassEnergy::none(), None));
+        return Ok((ClassEnergy::none(), None, None));
     }
     let shifted_len: usize = shifted_lens(counts).iter().sum();
     let host_len = host.as_ref().map_or(0, |h| h.len());
@@ -1072,7 +1145,7 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
             host,
             (&mut held, &mut work),
         )?;
-        return Ok((energy, None));
+        return Ok((energy, None, None));
     }
 
     // The base point's reads, at zero multipliers.
@@ -1187,10 +1260,11 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
             &mut work,
         )?;
     }
+    let rounding = Rounding::largest(class, &base);
     let line = line
         .zip(step)
         .map(|(rungs, step)| Line { base, rungs, step });
-    Ok((m.energy, line))
+    Ok((m.energy, line, rounding))
 }
 
 /// [`class_energy_hvp`] of Sijrs (the module's "Sijrs"): the six shifted

@@ -19,6 +19,7 @@ use super::coordinates::Found;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
 use super::files::Report;
 use super::product::Product;
+use super::refusals::{Rounding, rounding};
 use super::tenants::{BATCH, down};
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::{GPU0, OP_N, OP_T};
@@ -29,13 +30,15 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// defect over every ket's and every coupling's, 0 when none; under PC,
 /// none and 0, and per ket each class's smallest kept metric eigenvalue
 /// over its largest and smallest t* over the coordinates, bohr, `None`
-/// where nothing lifts, in `Class::ALL`'s order.
+/// where nothing lifts, in `Class::ALL`'s order; under SC each root W weighs its largest
+/// rounding bound ([`rounding`]), none under PC.
 pub(super) struct QdTerms {
     pub(super) hvp: Vec<f64>,
     pub(super) pairs: Vec<(usize, usize)>,
     pub(super) defect: f64,
     pub(super) kept: Option<Vec<[f64; 8]>>,
     pub(super) lift_step: Option<Vec<[Option<f64>; 8]>>,
+    pub(super) rounding: Option<Vec<Rounding>>,
 }
 
 /// Σ ⟨t_i, product(t_j)⟩ of a QD state (the step's doc, stage 4): every
@@ -53,8 +56,9 @@ pub(super) struct QdTerms {
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
 /// [`qd_sc_hessian_product`]'s, but a pair's `Numerical`, which is
-/// collected: `Numerical` naming every refused pair with its message; a
-/// gemm's, a copy's or a read's failure.
+/// collected: `Numerical` naming every refused pair with its message;
+/// SC's conditioning refusal after the whole product, before the pairs,
+/// [`rounding`]'s; a gemm's, a copy's or a read's failure.
 #[allow(
     clippy::too_many_arguments,
     reason = "qd_sc_hessian_product's, the stacks in place of the directions, and the pairing's"
@@ -122,6 +126,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         (&mut *end, &mut *h_work),
         &mut *work,
     )?;
+    let rounding = rounding(got.reports.iter().map(|r| &r.kets[..]))?;
     // ⟨t_i, P_j⟩ over the first `count` directions of a product laid out
     // field by field (ḣ̄, then Λ̇, then ẏ), `k × count` column-major.
     let pair_with = |gpu: &GpuResources,
@@ -255,13 +260,14 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         defect,
         kept: None,
         lift_step: None,
+        rounding: Some(rounding),
     })
 }
 
 /// The step's report (`nevpt2_hessian_response.json`) from its parts'
 /// findings: the product's, SC's or a QD state's partnered pairs and
-/// defect, PC's kept eigenvalues and lift steps (a PC-QD state's least
-/// over its kets, and each ket's), degenerate pairs, their
+/// defect and rounding bounds, PC's kept eigenvalues and lift steps (a
+/// PC-QD state's least over its kets, and each ket's), degenerate pairs, their
 /// clusters and rotation shift; the mixing step `mix`, infinite where nothing mixes;
 /// the tangents' `found`, and max |θ| and ζ's `zeta_shares` a QD state's.
 pub(super) fn report(
@@ -270,10 +276,13 @@ pub(super) fn report(
     found: &Found,
     zeta_shares: Option<f64>,
 ) -> Report {
-    let (pairs, defect) = match product {
-        Product::Sc(sc) => (sc.pairs.len(), sc.defect),
-        Product::Qd(qd) => (qd.pairs.len(), qd.defect),
-        Product::Pc(_) => (0, 0.0),
+    let (pairs, defect, rounding) = match product {
+        Product::Sc(sc) => {
+            let one = sc.reports.iter().map(std::slice::from_ref);
+            (sc.pairs.len(), sc.defect, rounding(one).ok())
+        }
+        Product::Qd(qd) => (qd.pairs.len(), qd.defect, qd.rounding.clone()),
+        Product::Pc(_) => (0, 0.0, None),
     };
     let pc = match product {
         Product::Pc(pc) => Some(pc),
@@ -296,6 +305,7 @@ pub(super) fn report(
         pairs,
         mix_step: mix.is_finite().then_some(mix),
         max_kappa_oo: found.max_kappa_oo,
+        rounding,
         kept: pc.map(|pc| pc.kept).or(least.map(|l| l.0)),
         lift_step: pc.map(|pc| pc.lift_step).or(least.map(|l| l.1)),
         ket_kept: kets.map(|k| k.0.clone()),

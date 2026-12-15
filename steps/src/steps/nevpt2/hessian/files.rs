@@ -38,10 +38,9 @@ pub(crate) const PARTS: [&str; 11] = [
 ];
 
 /// What `nevpt2_hessian_response` found beside its parts: SC's defect,
-/// pairs and t_mix (0, 0 and null under PC, which takes no partners and
-/// has no mixing step), PC's kept eigenvalues, lift steps, degenerate
-/// pairs and their clusters and rotation shift (absent under SC), and max
-/// |κ_oo|.
+/// pairs, t_mix and rounding bounds (0, 0 and null under PC), PC's kept
+/// eigenvalues, lift steps, degenerate pairs and their clusters and
+/// rotation shift (absent under SC), and max |κ_oo|.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Report {
     /// The largest accepted pair's weighted defect, 0 when none.
@@ -53,6 +52,8 @@ pub struct Report {
     pub mix_step: Option<f64>,
     /// The largest |κ_oo|.
     pub max_kappa_oo: f64,
+    /// Under SC, each root W weighs its largest ρ_t (`docs/nevpt2_hessian.md`, "SC").
+    pub rounding: Option<Vec<super::refusals::Rounding>>,
     /// Under PC, each class's smallest kept metric eigenvalue over its
     /// largest at the point, in PySCF's class order (`Sr`, `Si`, `Sijrs`,
     /// `Sijr`, `Srsi`, `Srs`, `Sij`, `Sir`), Sijrs's, with no metric, 0.
@@ -337,6 +338,7 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["defect"] = json!(r.defect);
             record["pairs"] = json!(r.pairs);
             record["mix_step"] = json!(r.mix_step);
+            record["rounding"] = json!(r.rounding);
         }
         Contraction::Pc => {
             record["pc_floor"] = json!(out.pc_floor);

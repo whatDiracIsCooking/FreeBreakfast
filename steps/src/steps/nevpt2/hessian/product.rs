@@ -27,6 +27,7 @@ use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_li
 
 use super::pc_qd::lift_refusal;
 use super::qd_product::QdTerms;
+use super::refusals::rounding;
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
 use crate::steps::{GPU0, OP_N, OP_T};
@@ -159,7 +160,8 @@ impl Product<'_> {
 /// device scratch.
 ///
 /// # Errors
-/// [`sc_product_terms`]' (`Numerical` naming every refused pair) or
+/// [`sc_product_terms`]' (`Numerical` naming every refused pair), then
+/// SC's conditioning refusal ([`rounding`]), or
 /// [`pc_terms`]'; [`degenerate_pairs`]' and [`degenerate_terms`]'.
 #[allow(
     clippy::too_many_arguments,
@@ -193,6 +195,7 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
             (end, h_work),
             work,
         )?;
+        rounding(terms.reports.iter().map(std::slice::from_ref))?;
         return Ok(Product::Sc(terms));
     };
     let [mut products, mut paired] = t.products.map(|s| lease.device(GPU0, s));
