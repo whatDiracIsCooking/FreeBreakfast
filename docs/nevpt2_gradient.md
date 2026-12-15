@@ -891,10 +891,13 @@ them or takes their bars back onto a CI vector is scratch, declared at
 every determinant where that is under 512 MiB and else at the widest tile
 under it, never under one determinant's, and the build forms them in
 tiles of that width (`fb_mcscf::nevpt2::adjoint`'s `TILE_BYTES`; a test
-narrows it by `with_tile_cap`). The QD adjoint
-holds two such tiles at once, the hand-off's transition tile through the
-walk and a root's own after it. No tenant grows as `n_act⁴ n_det`
-(#3941).
+narrows it by `with_tile_cap`). The streamed QD adjoint, the step's,
+holds one such tile at a time: the walk hands each ordered pair's
+transition bars over, `n_act² + n_act⁴ + n_act⁶` a pair, which it holds
+whole through the walk and folds onto ȳ after it, its transition tile in
+the walk's room (`fb_mcscf::nevpt2::qd_adjoint::streamed_scratch`,
+#4140); the resident form folds each pair as it is handed over, its tile
+beside the walk's. No tenant grows as `n_act⁴ n_det` (#3941).
 
 **The step says its scratch by group.** `mem_budget` logs at `debug`
 (`log_level = "debug"`, `--budget-only` too) gpu0's device and pinned
@@ -950,29 +953,38 @@ bars on B_cv and B_vc onto Λ's host rows through the stage, it is 6.438
 CAS(6,6), 0.940 and 1.001 under #4110's: the Lagrangian's bars 1.774 to
 0.334 at CAS(12,12), the walk's stage 0.500 to 1.000; pinned 0.250 more,
 the bars' end (7.829 and 7.893, 7.188 and 7.192). No `n_aux n_core
-n_virt` run is on gpu0. By group, in GiB, on the RTX 3080 (cards read):
+n_virt` run is on gpu0. Over #4140, the hand-off's tile in the walk's
+room after it, it is 5.947 (gradient) and 6.216 (coupling) at
+CAS(12,12) and 2.899 and 2.923 at CAS(6,6), 0.491 and 0.007 under
+#4098's: the adjoint's share of the one scratch 1.535 to 1.045 at
+CAS(12,12) (the two pairs' bars, 0.045, beside the walk's 1.000, where
+the 0.512 tile sat beside both) and 1.008 to 1.001 at CAS(6,6); pinned
+unchanged. By group, in GiB, on the RTX 3080 (cards read):
 
 | Group | CAS(6,6) gradient | Its coupling | CAS(12,12) gradient | Its coupling |
 |---|---|---|---|---|
 | The active-space integrals | 0.307 | 0.307 | 1.061 | 1.061 |
 | The RDMs and Fock matrices; H's store; H̃'s response | 0.012; 0.089; 0.001 | 0.012; 0.089; 0.001 | 0.080; 0.315; 0.425 | 0.080; 0.315; 0.425 |
 | h over every orbital; the sums' h̄ and X | 0.004; 0.004 | 0.004; 0.004 | 0.004; 0.004 | 0.004; 0.004 |
-| The Lagrangian's | 2.490 | 2.490 | 4.547 | 4.547 |
+| The Lagrangian's | 2.482 | 2.482 | 4.057 | 4.057 |
 | of it the builders' arrays; their bars; the walk's stage | 0.076; 0.075; 1.000 | 0.076; 0.075; 1.000 | 0.379; 0.334; 1.000 | 0.379; 0.334; 1.000 |
-| of it the one scratch, the most of: the adjoint's; the walk's; the source's; z^c's | 1.008; 1.000; 0.002; 0.502 | 1.008; 1.000; 0.002; 0.502 | 1.535; 1.000; 0.002; 0.582 | 1.535; 1.000; 0.002; 0.582 |
+| of it the one scratch, the most of: the adjoint's; the walk's; the source's; z^c's | 1.001; 1.000; 0.002; 0.502 | 1.001; 1.000; 0.002; 0.502 | 1.045; 1.000; 0.002; 0.582 | 1.045; 1.000; 0.002; 0.582 |
 | A coupling's | | 0.024 | | 0.268 |
-| **Device** | **2.906** | **2.931** | **6.438** | **6.706** |
+| **Device** | **2.899** | **2.923** | **5.947** | **6.216** |
 | Pinned: B's host end; the Lagrangian's (Λ's way down and the stage's two ends); H̃'s response; host ends; a coupling's | 5.395; 1.572; 0.158; 0.063 | 5.395; 1.572; 0.158; 0.063; 0.004 | 5.395; 1.682; 0.613; 0.138 | 5.395; 1.682; 0.613; 0.138; 0.065 |
 | **Pinned** | **7.188** | **7.192** | **7.829** | **7.893** |
 
 The plan's device total, the outputs, the scratch and the BLAS workspace
-with no rows of B resident, is 4.15 and 4.17 GiB at CAS(6,6) and 7.70 and
-8.00 at CAS(12,12) (from #4110's 5.15, 5.17, 8.65 and 8.94). On the
-RTX 3080 at its default cap (the free memory less the 4 GiB margin, 4.89
-GiB read) CAS(6,6) is accepted and CAS(12,12) refused; at `[resources]
-device_cap_mib = 8704` every case is accepted, the rest of the cap going
-to rows of B ("Batched only"); the gfx1200's 16 GiB, about 11.9 by the
-same margin, accepts every case.
+with no rows of B resident, is 4.14 and 4.16 GiB at CAS(6,6) and 7.21 and
+7.50 at CAS(12,12) (from #4098's 4.15, 4.17, 7.70 and 8.00, and #4110's
+5.15, 5.17, 8.65 and 8.94). On the RTX 3080 at its default cap (the free
+memory less the 4 GiB margin, 4.89 GiB read) CAS(6,6) is accepted and
+CAS(12,12) refused; at `[resources] device_cap_mib = 8000`, the cap that
+leaves the derivative's kernel stack its room ([`memory.md`](memory.md),
+"Caps and margins"), every case is accepted, the rest of the cap going to
+rows of B ("Batched only"): 568 of 2578 rows for the CAS(12,12) gradient
+and 292 for its coupling, which #4098's 8.00 refused; the gfx1200's
+16 GiB, about 11.9 by the same margin, accepts every case.
 
 Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
 measured"), the RDM adjoints' tile at every determinant. Past it, what
