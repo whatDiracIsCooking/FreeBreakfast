@@ -15,11 +15,11 @@
 //! | Share | Convention | Built |
 //! |---|---|---|
 //! | ∂²T/∂R∂R at fixed parameters | `3 n_atom × 3 n_atom` on the host, as [`sa_terms::Tenants::lxy`](crate::sa_terms::Tenants::lxy) returns L_xy's z part: [`Tenants::lxy`] | here |
-//! | ∂²T/∂R∂λ | a column a coordinate in the operator's layout, as [`sa_terms::Tenants::lxl`](crate::sa_terms::Tenants::lxl) writes L_xλ | #4070 |
+//! | ∂²T/∂R∂λ at fixed parameters | a column a coordinate in the operator's layout on the host, as [`sa_terms::Tenants::lxl`](crate::sa_terms::Tenants::lxl) writes L_xλ: [`Tenants::lxl`] | here |
 //! | Λᵀ (∂²T/∂λ∂λ) Λ | `k × k` on the host over the caller's columns, as the z terms' Λᵀ Y; the orbital and CI blocks in `zeta_terms/xx.rs` | #4071, #3352 |
 //!
 //! **ζ's layout** is [`gradient::Tenants::root_pairs`](crate::gradient::Tenants::root_pairs)'
-//! own: a value a pair r < s in [`rotating_pairs`](crate::zvector::rotating_pairs)'
+//! own: a value a pair r < s in [`rotating_pairs`]'
 //! order, `n(n−1)/2` of them. T is defined at any ζ, so no value is
 //! refused, and the average's weights enter no share. **The parameters**
 //! are [`ThirdDerivative::with_rotations`](crate::third_derivative::ThirdDerivative::with_rotations)'
@@ -48,7 +48,7 @@
 //! [`derivative::Tenants::run`] at the two signs is held for every one of
 //! its [`Stacks`] (F^\[x\], the right-hand sides and H̃^x), for the
 //! shares that read their rows; the CI rows' projection off the roots is
-//! neither, and what they mean at ζ is the mixed share's (#4070).
+//! neither, and what they mean at ζ is the mixed share's.
 //!
 //! **∂²T/∂R∂R** ([`Tenants::lxy`]) is E_xy at those densities: `exy`'s
 //! and `hessian_explicit`'s `build` at ω = 0 over the polarized F^\[x\],
@@ -57,12 +57,25 @@
 //! `−overlap_hessian`, `metric_hessian`), V_nn not at all; its pieces are
 //! handed out as [`Connection`] and [`Pieces`], with their sum.
 //!
+//! **∂²T/∂R∂λ** ([`Tenants::lxl`]) is a column a coordinate x over the
+//! operator's layout at [`Rotations::Every`](crate::third_derivative::Rotations::Every),
+//! from the polarized halves and one more [`derivative::Tenants::run`]
+//! at the roots themselves:
+//!
+//! | Rows | Value at x |
+//! |---|---|
+//! | the packed pairs | the polarized orbital right-hand side, half the difference at c ± C S, whose core part cancels |
+//! | root r's CI rows | `Q H̃^x (C 𝒵)_r`, twice the polarized CI right-hand side `(1/n) (Q_+ H̃^x (c_r + dc_r) − Q_− H̃^x (c_r − dc_r))` taken off every root (`Q Q_± = Q`, the vectors lying in the roots' span), in the energy's convention as `sa_terms` holds CI rows |
+//! | Θ_sr, every r < s | `(𝒵 M^x)_rs − (𝒵 M^x)_sr`, rotating the roots moving M = Cᵀ H C by Aᵀ M + M A, at M^x = ⟨c_r\|H̃^x\|c_s⟩ the run's [`Stacks::hamiltonian`] at the roots; its core energy, on M^x's diagonal, drops from the difference |
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]): on gpu0 the polarized roots, their RDMs, their Fock
 //! matrices and the scratch of [`fock::build`] and [`rdm::rdm12`]; pinned
 //! their weights 1/n, the reads' end, the roots and C S, both signs' RDMs,
-//! the minus sign's stacks and the explicit pass's store and partner. The
+//! the minus sign's stacks (a run at the roots' for [`Tenants::lxl`], Θ
+//! rows over every pair included) and the explicit pass's store and
+//! partner. The
 //! walk's, `exy`'s and `hessian_explicit`'s tenants are their own
 //! modules'. It adds no manager call of its own, so no `least` or `fits`:
 //! its calls are [`derivative`]'s, [`fock::build`]'s, `exy`'s and
@@ -73,9 +86,11 @@
 //! |---|---|
 //! | `df_qd_zeta`'s `lxy`: `df_casscf_exy` at the folded RDMs, less at zero | [`Tenants::lxy`]: `exy`'s and `hessian_explicit`'s `build` at ω = 0, the host's terms at the transition densities |
 //! | the roots c ± C S, `mcscf::df_derivatives` at each | [`Tenants::polarized`], every stack halved |
-//! | `lxlambda` | #4070 |
+//! | `lxlambda`: the polarized right-hand sides, the CI rows off the roots, the Θ rows from a third `df_derivatives` at the roots | [`Tenants::lxl`], at [`Tenants::polarized`]'s halves, a column a coordinate on the host |
 //! | `lxx` | #4071, #3352 (`zeta_terms/xx.rs`) |
 //! | `qd_zeta_footprint`'s lxy part | [`Spans::new`]'s layout |
+
+use std::cmp::Ordering;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -101,6 +116,7 @@ use crate::fock::{self, Matrices};
 use crate::hessian_explicit::{self, Pieces};
 use crate::home;
 use crate::orbital_pairs::Pairs;
+use crate::zvector::rotating_pairs;
 
 /// The GPU the share runs on past the manager's passes.
 const GPU0: usize = 0;
@@ -184,8 +200,9 @@ impl Spans {
     /// roots' doubles: the polarized roots (`L R`), their γ and Γ, F^I, F^A,
     /// F and g, [`fock::scratch_len`]'s and [`rdm::scratch_len`]'s. Pinned:
     /// their weights 1/n, the reads' end, the roots and C S (`L R` each), both signs' RDMs,
-    /// the minus sign's stacks over every coordinate and the explicit
-    /// pass's store and partner (`n_aux n_occ²` each).
+    /// the minus sign's stacks over every coordinate, with a Θ row a pair
+    /// for [`Tenants::lxl`]'s run at the roots, and the explicit pass's
+    /// store and partner (`n_aux n_occ²` each).
     ///
     /// # Errors
     /// [`Pairs::new`]'s, for spaces past `n_mo` or pairs past a 32-bit
@@ -227,7 +244,8 @@ impl Spans {
             h_roots: pinned.span(lr),
             h_dc: pinned.span(lr),
             h_rdms: pinned.span(2 * (a2 + a4)),
-            h_minus: pinned.span(n3 * (m * m + count + lr + n_roots * n_roots)),
+            h_minus: pinned
+                .span(n3 * (m * m + count + lr + n_roots * n_roots + n_roots * (n_roots - 1) / 2)),
             h_store: pinned.span(q * o * o),
             h_partner: pinned.span(q * o * o),
         })
@@ -628,6 +646,171 @@ impl Tenants<'_> {
         ];
         for (i, to) in out.iter_mut().enumerate() {
             *to = parts.iter().map(|p| p[i]).sum::<f64>() + host.iter().map(|h| h[i]).sum::<f64>();
+        }
+        Ok(())
+    }
+
+    /// ∂²T/∂R∂λ at fixed parameters (the module's "∂²T/∂R∂λ") into
+    /// `out`, a column of `count + dim n_roots + n_roots (n_roots − 1) / 2`
+    /// doubles a coordinate over every coordinate of the molecule, `3 A +
+    /// k` at that column: the layout [`ThirdDerivative::with_rotations`](crate::third_derivative::ThirdDerivative::with_rotations)
+    /// sizes at [`Rotations::Every`](crate::third_derivative::Rotations::Every),
+    /// in [`sa_terms::Tenants::lxl`](crate::sa_terms::Tenants::lxl)'s
+    /// convention, so a caller adds it to the z terms' L_xλ as it is.
+    /// `polarized` is [`Self::polarized`]'s halves at `zeta` and `point`
+    /// (what [`Self::lxy`] leaves there): its orbital rows are taken as
+    /// they are and its CI rows doubled and taken off `point`'s roots. The
+    /// Θ rows are from `walk`'s [`derivative::Tenants::run`] at `point`
+    /// itself, a run of the [`Spans`]' `atoms` at a time, its H̃^x;
+    /// `(walk, sigma, sets)`, `(s_x, h_x)` and `m1` are as
+    /// [`Self::polarized`] takes them.
+    ///
+    /// # Errors
+    /// The walk's (`Unsupported` for a basis past the derivative kernels,
+    /// before anything is launched), an enqueue's and a read's.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If an earlier read through the tenants failed,
+    /// which took its host end with it.
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux)
+            && eq!(self.shape.n_atom, bases.0.natoms() as usize),
+        "the spans were laid out for this manager and molecule"
+    )]
+    #[debug_requires(
+        eq!(zeta.len(), self.shape.roots * (self.shape.roots - 1) / 2)
+            && eq!(point.roots.len(), self.shape.dim * self.shape.roots)
+            && eq!(point.weights.len(), self.shape.roots),
+        "ζ is a value a pair of the spans' roots, and the point a weight a root"
+    )]
+    #[debug_requires(
+        eq!(s_x.len(), 3 * self.shape.n_atom * dims.n_ao * dims.n_ao) && eq!(h_x.len(), s_x.len()),
+        "S^x and h^x are every coordinate's AO blocks"
+    )]
+    #[debug_requires(
+        eq!(polarized.stacks.rhs_orbital.len(), 3 * self.shape.n_atom * self.shape.count)
+            && eq!(
+                polarized.stacks.rhs_ci.len(),
+                3 * self.shape.n_atom * self.shape.dim * self.shape.roots
+            ),
+        "the polarized stacks are every coordinate's"
+    )]
+    #[debug_requires(
+        eq!(
+            out.len(),
+            3 * self.shape.n_atom
+                * (self.shape.count
+                    + self.shape.dim * self.shape.roots
+                    + self.shape.roots * (self.shape.roots - 1) / 2)
+        ),
+        "out is a column a coordinate in the layout at every pair's rotation"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's walk and the CI, the integrals, the point, ζ, the polarized halves and out"
+    )]
+    #[track_caller]
+    pub fn lxl(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (walk, sigma, sets): (
+            &mut derivative::Tenants<'_>,
+            &mut Sigma<'_>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        ),
+        (s_x, h_x): (&[f64], &[f64]),
+        m1: Part<'_, f64>,
+        point: &Point<'_>,
+        zeta: &[f64],
+        polarized: &Polarized<'_>,
+        out: &mut [f64],
+    ) -> Status {
+        let Shape {
+            n,
+            m,
+            count,
+            dim,
+            roots: nr,
+            atoms,
+            n_atom,
+            ..
+        } = self.shape;
+        let (n2, m2, lr, r2) = (n * n, m * m, dim * nr, nr * nr);
+        let n_pairs = nr * (nr - 1) / 2;
+        let size = count + lr + n_pairs;
+        let n_theta = rotating_pairs(point.weights).filter(|&p| p).count();
+        {
+            let gpu = held.gpu(GPU0);
+            let io = home(&mut self.h_io, "roots' read");
+            let io = turn_read!(gpu.stream().download(io, &point.roots)?)?;
+            self.h_roots[..lr].copy_from_slice(&io[..lr]);
+            self.h_io = Some(io);
+        }
+        // 𝒵_pq, symmetric with a zero diagonal: ζ at the pair's index.
+        let z = |p: usize, q: usize| match p.cmp(&q) {
+            Ordering::Equal => 0.0,
+            Ordering::Less => zeta[p * (2 * nr - p - 1) / 2 + q - p - 1],
+            Ordering::Greater => zeta[q * (2 * nr - q - 1) / 2 + p - q - 1],
+        };
+        let pairs = || (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+        let c = &self.h_roots[..lr];
+        let mut start = 0;
+        while start < n_atom {
+            let run = start..(start + atoms).min(n_atom);
+            let (x0, x1) = (3 * start, 3 * run.end);
+            let w = x1 - x0;
+            let (h_fock, rest) = self.h_minus.split_at_mut(w * m2);
+            let (h_orbital, rest) = rest.split_at_mut(w * count);
+            let (h_ci, rest) = rest.split_at_mut(w * lr);
+            let (h_theta, rest) = rest.split_at_mut(w * n_theta);
+            let h_hamiltonian = &mut rest[..w * r2];
+            walk.run(
+                manager,
+                (dims, bases),
+                held,
+                (&mut *sigma, sets),
+                run.clone(),
+                (&s_x[x0 * n2..x1 * n2], &h_x[x0 * n2..x1 * n2]),
+                m1,
+                point,
+                &mut Stacks {
+                    fock: h_fock,
+                    rhs_orbital: h_orbital,
+                    rhs_ci: h_ci,
+                    rhs_theta: h_theta,
+                    hamiltonian: &mut *h_hamiltonian,
+                },
+            )?;
+            for x in x0..x1 {
+                let column = &mut out[x * size..][..size];
+                let (orbital, rest) = column.split_at_mut(count);
+                let (ci, theta) = rest.split_at_mut(lr);
+                orbital.copy_from_slice(&polarized.stacks.rhs_orbital[x * count..][..count]);
+                // Q (2 · the polarized CI rows): y_r − Σ_s c_s (c_s · y_r).
+                for (to, from) in ci.iter_mut().zip(&polarized.stacks.rhs_ci[x * lr..][..lr]) {
+                    *to = 2.0 * from;
+                }
+                for r in 0..nr {
+                    for s in 0..nr {
+                        let cs = &c[s * dim..][..dim];
+                        let y = &mut ci[r * dim..][..dim];
+                        let dot: f64 = cs.iter().zip(y.iter()).map(|(u, v)| u * v).sum();
+                        for (to, u) in y.iter_mut().zip(cs) {
+                            *to -= dot * u;
+                        }
+                    }
+                }
+                let mx = &h_hamiltonian[(x - x0) * r2..][..r2];
+                let zm =
+                    |p: usize, q: usize| (0..nr).map(|t| z(p, t) * mx[t + nr * q]).sum::<f64>();
+                for ((r, s), to) in pairs().zip(theta.iter_mut()) {
+                    *to = zm(r, s) - zm(s, r);
+                }
+            }
+            start = run.end;
         }
         Ok(())
     }
