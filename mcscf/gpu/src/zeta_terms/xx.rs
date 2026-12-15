@@ -1,5 +1,5 @@
-//! ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over a caller's k columns, its orbital
-//! and CI blocks, on gpu0: the port of `cpp-final:src/hessian/df_qd_zeta.cpp`'s
+//! ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over a caller's k columns, its three
+//! blocks and their sum, on gpu0: the port of `cpp-final:src/hessian/df_qd_zeta.cpp`'s
 //! `lxx` (its README, "The zeta term", 2; `docs/nevpt2_hessian.md`, "The Z
 //! terms"). The columns are in the operator's layout at
 //! [`Rotations::Every`](crate::third_derivative::Rotations::Every): column u
@@ -11,14 +11,14 @@
 //! P_u = K_u H C = D_u (Cᵀ H C) − C (D_uᵀ H C) + C A_u (Cᵀ H C)
 //! ```
 //!
-//! each `dim × n_roots`, the two blocks of T_uv, each `k × k` on the host
-//! at `u + k v`, as the z terms' Λᵀ Y:
+//! each `dim × n_roots`, the three blocks of T_uv and their sum, each `k ×
+//! k` on the host at `u + k v`, as the z terms' Λᵀ Y:
 //!
 //! | Block | T_uv | From |
 //! |---|---|---|
 //! | orbital | κ_uᵀ (H(γ^ζ, Γ^ζ) − H(0)) κ_v | [`fock::build`] and [`Hessian::new`] at ζ's folded RDMs, then at zero ones, each [`Hessian`]'s product over the κ, two gemms |
 //! | CI | ⟨X_u, H X_v 𝒵⟩ − ½ ⟨X_v, P_u 𝒵⟩ − ½ ⟨X_u, P_v 𝒵⟩ | the sigmas H C and H X, two Gram matrices Xᵀ (H X) and Xᵀ P, summed over 𝒵 on the host |
-//! | orbital–CI | g(R_u) · κ_v + g(R_v) · κ_u | #3352, with the whole share |
+//! | orbital–CI | g(R_u) · κ_v + g(R_v) · κ_u | R_u = Σ_q T(X_u,q, (C 𝒵)_q) by `fb_ci::rdm::trans_rdm12` a root, summed on the host; [`fock::build`] there and [`nac::transition_gradient`], g(R_u) − g(0), a column; two gemms |
 //!
 //! **The orbital block.** [`Hessian`] is the exact second derivative of
 //! the energy along C e^κ at fixed RDMs, off stationarity too: its
@@ -31,6 +31,13 @@
 //! at ½ 𝒵, or [`Tenants::polarized`](super::Tenants::polarized)'s γ^ζ and
 //! Γ^ζ uploaded.
 //!
+//! **The orbital–CI block.** R_u is the first-order change of the folded
+//! RDMs ½ Σ_pq 𝒵_pq T(c_p, c_q) along column u, T the symmetrized
+//! transition RDMs, 𝒵 symmetric: Σ_q T((X_u)_q, (C 𝒵)_q). The orbital
+//! gradient is affine in the RDMs at a fixed core, so its change along u
+//! is g(R_u) − g(0), the transition orbital gradient, and the block is
+//! that against κ, both ways round.
+//!
 //! **The CI block** is the second derivative of ½ Σ 𝒵_pq ⟨e^K c_q|H|e^K
 //! c_p⟩ with the curvature ½ {K_u, K_v} included (Eq. qd-curv): (K_u K_v
 //! c_q) · H c_p = −(X_v)_q · (K_u H C)_p, so it takes the sigmas H X, one a
@@ -41,23 +48,29 @@
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]): on gpu0 κ, the two products, X, H X and P (`dim
-//! n_roots k` each), H C, Cᵀ H C, the overlaps, A and B = A (Cᵀ H C) −
-//! Dᵀ H C, the Gram matrices, the Fock matrices and [`fock::scratch_len`],
-//! the operator's store ([`hessian::store_len`]), used by the two
-//! operators one after another, the zero RDMs and the sigma's scratch;
-//! pinned the reads' end, the sigma's integrals, the Θ, Cᵀ H C, the
-//! overlaps and the two Gram matrices. [`least`] and [`fits`] are the ERI
+//! n_roots k` each), H C (then C 𝒵), Cᵀ H C (then 𝒵), the overlaps, A and
+//! B = A (Cᵀ H C) − Dᵀ H C, the Gram matrices (then the orbital and
+//! orbital–CI blocks), the Fock matrices and [`fock::scratch_len`], the
+//! operator's store ([`hessian::store_len`]), used by the two operators
+//! one after another, the zero RDMs, one transition RDM and R_u, the
+//! RDM's scratch ([`rdm::scratch_len`]), the gradients g(R_u) (`pairs ×
+//! k`) and the sigma's scratch; pinned the reads' end, the sigma's
+//! integrals, the Θ, Cᵀ H C, the overlaps, the two Gram matrices and R_u's
+//! sum. The parts run one after another: the CI block, the orbital–CI
+//! block, then the orbital block. [`least`] and [`fits`] are the ERI
 //! buffer's question for the manager calls the operators make.
 //!
 //! | C++ (`cpp-final:src/hessian/df_qd_zeta.cpp`) | Rust |
 //! |---|---|
 //! | `lxx`'s orbital part, `response::Hessian` at the folded RDMs less at zero | [`Tenants::blocks`]' [`Blocks::orbital`] |
 //! | `lxx`'s CI part, the Gram matrices over X, H X and P | [`Tenants::blocks`]' [`Blocks::ci`] |
-//! | `lxx`'s orbital–CI part, `transition_orbital_gradient` a column | #3352 |
+//! | `lxx`'s orbital–CI part, `transition_orbital_gradient` a column | [`Tenants::blocks`]' [`Blocks::orbital_ci`] |
+//! | `lxx`, the three parts summed | [`Tenants::blocks`]' [`Blocks::total`] |
 //! | `qd_zeta_footprint`'s lxx part | [`Spans::new`]'s layout, [`least`] |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
+use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -71,6 +84,7 @@ use fb_recipes::LinearOperator;
 
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
+use crate::nac;
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, home};
 
@@ -165,6 +179,9 @@ pub struct Spans {
     fock_scratch: Span<f64>,
     store: Span<f64>,
     zero: Span<f64>,
+    transition: Span<f64>,
+    rdm_scratch: Span<f64>,
+    gradients: Span<f64>,
     sigma_scratch: Span<f64>,
     h_io: Span<f64>,
     h_ham: Span<f64>,
@@ -172,6 +189,7 @@ pub struct Spans {
     h_m: Span<f64>,
     h_overlaps: Span<f64>,
     h_grams: Span<f64>,
+    h_transition: Span<f64>,
 }
 
 /// [`Spans`]' tenants carved for one body ([`Spans::carve`]).
@@ -191,6 +209,9 @@ pub struct Tenants<'a> {
     fock_scratch: DeviceScratch<'a, f64>,
     store: DeviceScratch<'a, f64>,
     zero: DeviceScratch<'a, f64>,
+    transition: DeviceScratch<'a, f64>,
+    rdm_scratch: DeviceScratch<'a, f64>,
+    gradients: DeviceScratch<'a, f64>,
     sigma_scratch: DeviceScratch<'a, f64>,
     h_io: Option<PinnedScratch<'a, f64>>,
     h_ham: PinnedScratch<'a, f64>,
@@ -198,15 +219,20 @@ pub struct Tenants<'a> {
     h_m: PinnedScratch<'a, f64>,
     h_overlaps: PinnedScratch<'a, f64>,
     h_grams: PinnedScratch<'a, f64>,
+    h_transition: PinnedScratch<'a, f64>,
 }
 
-/// Where [`Tenants::blocks`] leaves the share's two blocks on the host,
-/// each `k × k`, `(u, v)` at `u + k v`, hartree.
+/// Where [`Tenants::blocks`] leaves the share's three blocks and their
+/// sum on the host, each `k × k`, `(u, v)` at `u + k v`, hartree.
 pub struct Blocks<'a> {
     /// κ_uᵀ (H(γ^ζ, Γ^ζ) − H(0)) κ_v.
     pub orbital: &'a mut [f64],
     /// ⟨X_u, H X_v 𝒵⟩ − ½ ⟨X_v, P_u 𝒵⟩ − ½ ⟨X_u, P_v 𝒵⟩.
     pub ci: &'a mut [f64],
+    /// g(R_u) · κ_v + g(R_v) · κ_u.
+    pub orbital_ci: &'a mut [f64],
+    /// The share Λᵀ (∂²T/∂λ∂λ) Λ, the three blocks summed.
+    pub total: &'a mut [f64],
 }
 
 impl Spans {
@@ -237,6 +263,8 @@ impl Spans {
             hessian::host_len(m, n_core, a),
             2 * n_roots * nk,
             n_roots * n_roots,
+            nk * nk,
+            a2 + a4,
             theta,
             2,
         ];
@@ -265,6 +293,9 @@ impl Spans {
             fock_scratch: device.span(fock::scratch_len(n, m, a)),
             store: device.span(hessian::store_len(n, m, n_core, a)),
             zero: device.span(a2 + a4),
+            transition: device.span(a2 + a4),
+            rdm_scratch: device.span(rdm::scratch_len(a, dim)),
+            gradients: device.span(count * k),
             sigma_scratch: device.span(sigma.scratch_len(CiLayout::Full)),
             h_io: pinned.span(io.into_iter().max().unwrap_or(2)),
             h_ham: pinned.span(a2 + a4),
@@ -272,6 +303,7 @@ impl Spans {
             h_m: pinned.span(n_roots * n_roots),
             h_overlaps: pinned.span(n_roots * nk),
             h_grams: pinned.span(2 * nk * nk),
+            h_transition: pinned.span(a2 + a4),
         })
     }
 
@@ -300,6 +332,9 @@ impl Spans {
             fock_scratch: device(self.fock_scratch),
             store: device(self.store),
             zero: device(self.zero),
+            transition: device(self.transition),
+            rdm_scratch: device(self.rdm_scratch),
+            gradients: device(self.gradients),
             sigma_scratch: device(self.sigma_scratch),
             h_io: Some(pinned(self.h_io)),
             h_ham: pinned(self.h_ham),
@@ -307,12 +342,13 @@ impl Spans {
             h_m: pinned(self.h_m),
             h_overlaps: pinned(self.h_overlaps),
             h_grams: pinned(self.h_grams),
+            h_transition: pinned(self.h_transition),
         }
     }
 }
 
 impl Tenants<'_> {
-    /// The share's orbital and CI blocks (the module's table) into `into`
+    /// The share's three blocks and their sum (the module's table) into `into`
     /// over the [`Spans`]' k `columns`, each a column of the operator's
     /// layout at `Every` on gpu0, side by side, their d_r taken off every
     /// root first. `(h, c, roots)` are the AO core Hamiltonian, the
@@ -349,8 +385,10 @@ impl Tenants<'_> {
     )]
     #[debug_requires(
         eq!(into.orbital.len(), self.shape.k * self.shape.k)
-            && eq!(into.ci.len(), self.shape.k * self.shape.k),
-        "each block is k × k"
+            && eq!(into.ci.len(), self.shape.k * self.shape.k)
+            && eq!(into.orbital_ci.len(), self.shape.k * self.shape.k)
+            && eq!(into.total.len(), self.shape.k * self.shape.k),
+        "each block and the sum are k × k"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -358,7 +396,7 @@ impl Tenants<'_> {
     )]
     #[allow(
         clippy::too_many_lines,
-        reason = "the CI block's X and P, its sigmas and Gram matrices, then the orbital block's two operators"
+        reason = "the CI block's X and P, its sigmas and Gram matrices, the orbital–CI block's RDMs and gradients, then the orbital block's two operators"
     )]
     #[allow(clippy::many_single_char_names, reason = "the README's names")]
     #[track_caller]
@@ -406,6 +444,9 @@ impl Tenants<'_> {
             fock_scratch,
             store,
             zero,
+            transition,
+            rdm_scratch,
+            gradients,
             sigma_scratch,
             h_io,
             h_ham,
@@ -413,6 +454,7 @@ impl Tenants<'_> {
             h_m,
             h_overlaps,
             h_grams,
+            h_transition,
             ..
         } = self;
         // 𝒵, symmetric with a zero diagonal, (p, q) at p + n q.
@@ -581,6 +623,78 @@ impl Tenants<'_> {
                 into.ci[u + k * v] = sum;
             }
         }
+        // The orbital–CI block's gradients: 𝒵 to the device and C 𝒵 into
+        // H C's place, which the CI block is done with; then a column at a
+        // time R_u = Σ_q T((X_u)_q, (C 𝒵)_q), summed on the host, and
+        // g(R_u) − g(0) at it.
+        {
+            let gpu = held.gpu(GPU0);
+            let mut io = home(h_io, "𝒵's upload");
+            for q in 0..nr {
+                for p in 0..nr {
+                    io[p + nr * q] = z(p, q);
+                }
+            }
+            let io = turn_read!(
+                gpu.stream()
+                    .upload(&mut part_mut(m_roots, 0, nr * nr), io)?
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, di, ri, ri, 1.0, &roots, di, &*m_roots, ri, 0.0, hc, di,
+            )?;
+            *h_io = Some(io);
+        }
+        for u in 0..k {
+            let gpu = held.gpu(GPU0);
+            let stream = gpu.stream();
+            let mut io = home(h_io, "R_u's reads");
+            h_transition.fill(0.0);
+            for q in 0..nr {
+                let (mut gamma, mut gamma2) = split_at_mut(&mut *transition, a2);
+                rdm::trans_rdm12(
+                    gpu,
+                    sets,
+                    CiLayout::Full,
+                    &part(&*xs, u * lr + q * dim, dim),
+                    &part(&*hc, q * dim, dim),
+                    &mut gamma,
+                    &mut gamma2,
+                    rdm_scratch,
+                )?;
+                io = turn_read!(stream.download(io, &part(&*transition, 0, a2 + a4))?)?;
+                for (sum, value) in h_transition.iter_mut().zip(&io[..a2 + a4]) {
+                    *sum += value;
+                }
+            }
+            io[..a2 + a4].copy_from_slice(&h_transition[..a2 + a4]);
+            let io = turn_read!(stream.upload(&mut part_mut(transition, 0, a2 + a4), io)?)?;
+            let [inactive, active_fock, generalized, gradient] = &mut *matrices;
+            let mut fock_at = Matrices {
+                inactive: part_mut(inactive, 0, m * m),
+                active: part_mut(active_fock, 0, m * m),
+                generalized: part_mut(generalized, 0, m * m),
+                gradient: part_mut(gradient, 0, count),
+            };
+            let (_, io) = fock::build(
+                manager,
+                (dims, basis),
+                held,
+                (h, c, m),
+                (nc, a),
+                active,
+                (part(&*transition, 0, a2), part(&*transition, a2, a4)),
+                (&mut *fock_scratch, io),
+                &mut fock_at,
+            )?;
+            *h_io = Some(io);
+            nac::transition_gradient(
+                held.gpu(GPU0),
+                (m, nc),
+                &fock_at.inactive,
+                &fock_at.gradient,
+                &mut part_mut(gradients, u * count, count),
+            )?;
+        }
         // The orbital block: the operator at ζ's RDMs, then at zero ones,
         // each on κ, one store after the other.
         held.gpu(GPU0).stream().zero(zero)?;
@@ -630,17 +744,54 @@ impl Tenants<'_> {
         }
         let gpu = held.gpu(GPU0);
         let [at_zeta, at_zero] = &*products;
-        let (mut out, _) = split_at_mut(gram, k * k);
+        // The orbital block, then the orbital–CI block κ_uᵀ g_v + g_uᵀ κ_v,
+        // side by side in the Gram matrix's place.
+        let (mut out, mut rest) = split_at_mut(gram, k * k);
+        let mut cross = part_mut(&mut rest, 0, k * k);
         gpu.gemm(
             OP_T, OP_N, ki, ki, ci, 1.0, &*kappa, ci, at_zeta, ci, 0.0, &mut out, ki,
         )?;
         gpu.gemm(
             OP_T, OP_N, ki, ki, ci, -1.0, &*kappa, ci, at_zero, ci, 1.0, &mut out, ki,
         )?;
-        let io = home(h_io, "orbital block's read");
-        let io = turn_read!(gpu.stream().download(io, &out)?)?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ki,
+            ki,
+            ci,
+            1.0,
+            &*kappa,
+            ci,
+            &*gradients,
+            ci,
+            0.0,
+            &mut cross,
+            ki,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ki,
+            ki,
+            ci,
+            1.0,
+            &*gradients,
+            ci,
+            &*kappa,
+            ci,
+            1.0,
+            &mut cross,
+            ki,
+        )?;
+        let io = home(h_io, "orbital blocks' read");
+        let io = turn_read!(gpu.stream().download(io, &part(&*gram, 0, 2 * k * k))?)?;
         into.orbital.copy_from_slice(&io[..k * k]);
+        into.orbital_ci.copy_from_slice(&io[k * k..2 * k * k]);
         *h_io = Some(io);
+        for (at, total) in into.total.iter_mut().enumerate() {
+            *total = into.orbital[at] + into.ci[at] + into.orbital_ci[at];
+        }
         Ok(())
     }
 }

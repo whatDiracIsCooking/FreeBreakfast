@@ -1,5 +1,5 @@
 //! `fb_mcscf::zeta_terms::xx` (tier 4): ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ of
-//! T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩, its orbital and CI blocks, the port of
+//! T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩, its three blocks and their sum, the port of
 //! `cpp-final:src/hessian/df_qd_zeta.cpp`'s `lxx` (its README, "The zeta
 //! term"; `docs/nevpt2_hessian.md`, "The Z terms"), on `casscf_hessian.json`'s
 //! stretched water at `h2o_631g_sa2` and `h2o_631g_sa3`, 6-31G /
@@ -18,23 +18,32 @@
 //!   against `lxx_ci`, along their CI rows and Θ slots alone
 //!   (`tools/emit/casscf_hessian_prototype.py --zeta`: T over C e^K and the
 //!   roots (V e^A)_r, the exponentials exact, H without E_core and V_nn),
-//!   each to 1e-7 hartree/bohr² absolute on every element
-//!   (`docs/nevpt2_hessian.md`, "The bars": ζ's three shares). Each block
-//!   depends on its own part of a column alone, so one call at the whole
-//!   columns gives both; the generator refuses an entry whose error
+//!   **the orbital–CI block** against `lxx − lxx_orbital − lxx_ci`, and
+//!   **the whole share** against `lxx`, the difference along the whole
+//!   columns, each to 1e-7 hartree/bohr² absolute on every element
+//!   (`docs/nevpt2_hessian.md`, "The bars": ζ's three shares; the
+//!   orbital–CI reference's three estimates sum under 3e-8). Each block
+//!   depends on its own parts of a column alone, so one call at the whole
+//!   columns gives all three; the generator refuses an entry whose error
 //!   estimate is past a tenth of the bar, or a block whose largest element
-//!   is under ten bars.
-//! - **On `h2o_631g_sa3`, two lines at 1e-12 absolute** for each block: (a)
-//!   ζ = 0 gives zeros; (b) the blocks at ζ₁ + ζ₂ less those at ζ₁ and at
-//!   ζ₂, ζ₁ the reference's and ζ₂ a fixed one.
+//!   is under ten bars, so a missing or wrong block fails.
+//! - **On `h2o_631g_sa3`, lines at 1e-12 absolute**: for each block and
+//!   the whole share (a) ζ = 0 gives zeros and (b) the share at ζ₁ + ζ₂
+//!   less those at ζ₁ and at ζ₂, ζ₁ the reference's and ζ₂ a fixed one;
+//!   for the whole share (c) roots 0 and 2 swapped, their CI vectors, ζ and
+//!   the columns' CI blocks and Θ slots re-indexed (a slot negated where
+//!   its pair's order reverses), and (d) root 1's sign flipped with its ζ,
+//!   its CI blocks and Θ slots, each against the share at ζ₁.
 //!
 //! Every input is the fixture's or fixed here, none from a backend's
-//! eigensolver or generator, so the reference holds on either card.
+//! eigensolver or generator, so the reference holds on either card. Each
+//! evaluation's folded RDMs are its own roots' and ζ's.
 //!
-//! Measured on the gfx1200 (HIP): the orbital block within 5.9e-12 of a
+//! Measured on the RTX 3080 (CUDA): the orbital block within 5.9e-12 of a
 //! largest 7.5e-2 on SA2 and 2.4e-11 of 5.5e-2 on SA3, the CI block within
-//! 3.1e-12 of 3.5e-2 and 5.9e-12 of 1.7e-2, the two lines under 6e-15;
-//! 0.5 s for both.
+//! 3.1e-12 of 3.5e-2 and 5.9e-12 of 1.7e-2, the orbital–CI block within
+//! 1.1e-11 of 2.3e-3 and 1.3e-11 of 6.0e-3, the whole share within 1.2e-11
+//! of 8.4e-2 and 1.4e-11 of 5.5e-2, the lines under 5e-15; 0.4 s for both.
 
 #![allow(
     clippy::disallowed_macros,
@@ -98,14 +107,18 @@ struct Shared {
     beta: StringSet,
     /// C, the tree's AO rows.
     c: Vec<f64>,
-    /// The fixture's roots, side by side.
-    ci: Vec<f64>,
     n_roots: usize,
-    /// The reference's columns, side by side, and how many.
-    columns: Vec<f64>,
+    /// The columns of an evaluation, and a column's doubles.
     k: usize,
-    /// Each evaluation's ζ.
-    zetas: Vec<Vec<f64>>,
+    size: usize,
+    evaluations: Vec<Evaluation>,
+}
+
+/// One call's roots, side by side, its ζ and its columns, side by side.
+struct Evaluation {
+    roots: Vec<f64>,
+    zeta: Vec<f64>,
+    columns: Vec<f64>,
 }
 
 struct Run {
@@ -339,9 +352,9 @@ impl Step<Run> for FoldsS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
         let mut lagrange = grad.carve(lease)?;
-        for zeta in &s.zetas {
+        for Evaluation { roots, zeta, .. } in &s.evaluations {
+            staging = upload(held, roots, &mut out.roots, staging)?;
             lagrange.pair_rdms(
                 held,
                 ((&sets.0, &sets.1), part(&out.roots, 0, dim * nr)),
@@ -371,10 +384,12 @@ fn pair_matrix(zeta: &[f64], n: usize) -> Vec<f64> {
     p
 }
 
-/// One evaluation's two blocks, each `k × k` at `u + k v`.
+/// One evaluation's three blocks and their sum, each `k × k` at `u + k v`.
 struct Share {
     orbital: Vec<f64>,
     ci: Vec<f64>,
+    orbital_ci: Vec<f64>,
+    total: Vec<f64>,
 }
 
 struct Probe {
@@ -442,7 +457,7 @@ impl Step<Run> for ProbeS {
             DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
         lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
-        let staging = [n * m, n * n, dim * nr, a.pow(4), s.columns.len()];
+        let staging = [n * m, n * n, dim * nr, a.pow(4), s.k * s.size];
         Ok(Probe {
             shares: Vec::new(),
             integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
@@ -452,7 +467,7 @@ impl Step<Run> for ProbeS {
             c: dev(n * m),
             h: dev(n * n),
             roots: dev(dim * nr),
-            columns: dev(s.columns.len()),
+            columns: dev(s.k * s.size),
             layouts: Some((tables, share)),
             staging: Some(budget.pinned(0, staging.into_iter().max().unwrap_or(0))),
             strings_staging: Some(budget.pinned(0, strings)),
@@ -486,8 +501,6 @@ impl Step<Run> for ProbeS {
         let mut staging = out.staging.take().expect("the staging is home");
         staging = upload(held, &s.h, &mut out.h, staging)?;
         staging = upload(held, &s.c, &mut out.c, staging)?;
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
-        staging = upload(held, &s.columns, &mut out.columns, staging)?;
         let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
         let mut into = ActiveSpaceInto {
             h_eff: part_mut(h_eff, 0, a * a),
@@ -505,10 +518,14 @@ impl Step<Run> for ProbeS {
             (&mut work, &mut out.slab),
             &mut into,
         )?;
-        for (zeta, [g1, g2]) in s.zetas.iter().zip(folds) {
+        for (evaluation, [g1, g2]) in s.evaluations.iter().zip(folds) {
+            let zeta = &evaluation.zeta;
+            staging = upload(held, &evaluation.roots, &mut out.roots, staging)?;
+            staging = upload(held, &evaluation.columns, &mut out.columns, staging)?;
             staging = upload(held, g1, &mut out.gamma, staging)?;
             staging = upload(held, g2, &mut out.gamma2, staging)?;
-            let (mut orbital, mut ci) = (vec![f64::NAN; k * k], vec![f64::NAN; k * k]);
+            let [mut orbital, mut ci, mut orbital_ci, mut total] =
+                std::array::from_fn(|_| vec![f64::NAN; k * k]);
             share.blocks(
                 manager,
                 (&s.dims, &s.basis),
@@ -524,13 +541,20 @@ impl Step<Run> for ProbeS {
                     zeta,
                     (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
                 ),
-                &part(&out.columns, 0, s.columns.len()),
+                &part(&out.columns, 0, k * s.size),
                 &mut Blocks {
                     orbital: &mut orbital,
                     ci: &mut ci,
+                    orbital_ci: &mut orbital_ci,
+                    total: &mut total,
                 },
             )?;
-            out.shares.push(Share { orbital, ci });
+            out.shares.push(Share {
+                orbital,
+                ci,
+                orbital_ci,
+                total,
+            });
         }
         out.staging = Some(staging);
         Ok(())
@@ -559,9 +583,14 @@ fn reference() -> serde_json::Value {
     .expect("the reference")
 }
 
-/// The plan on gpu0 for the case `name` at its reference columns and the
-/// evaluations' `zetas`, budgeted and run.
-fn run(name: &str, case: &serde_json::Value, zetas: Vec<Vec<f64>>) -> Plan<Run> {
+/// The plan on gpu0 for the case `name` at the evaluations `of` makes from
+/// the fixture's roots, the reference's columns, a root's determinants and
+/// the packed pairs, budgeted and run.
+fn run(
+    name: &str,
+    case: &serde_json::Value,
+    of: impl Fn(&[f64], &[f64], usize, usize) -> Vec<Evaluation>,
+) -> Plan<Run> {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),
     )
@@ -613,13 +642,15 @@ fn run(name: &str, case: &serde_json::Value, zetas: Vec<Vec<f64>>) -> Plan<Run> 
         .collect();
     let k = columns.len();
     let count = nc * (m - nc) + a * (m - nc - a);
+    let size = count + dim * n_roots + n_roots * (n_roots - 1) / 2;
     for column in &columns {
         assert_eq!(
             column.len(),
-            count + dim * n_roots + n_roots * (n_roots - 1) / 2,
+            size,
             "a column in the operator's layout at Every"
         );
     }
+    let evaluations = of(&ci, &columns.concat(), dim, count);
     let packed = fb_integrals_host::df_metric::metric(&aux);
     let mut metric = vec![0.0; q * q];
     for p in 0..q {
@@ -659,11 +690,10 @@ fn run(name: &str, case: &serde_json::Value, zetas: Vec<Vec<f64>>) -> Plan<Run> 
             alpha,
             beta,
             c,
-            ci,
             n_roots,
-            columns: columns.concat(),
             k,
-            zetas,
+            size,
+            evaluations,
         },
         eri: Slot::new(),
         folds: Slot::new(),
@@ -689,14 +719,24 @@ fn off(got: &[f64], want: &[f64]) -> f64 {
         .fold(0.0_f64, |w, (g, f)| w.max((g - f).abs()))
 }
 
-/// The first evaluation's blocks against the reference at [`BAR`].
+/// The first evaluation's blocks and the whole share against the
+/// reference at [`BAR`], the orbital–CI block against `lxx` less the
+/// other two blocks' entries.
 fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
     let share = &plan.output(ProbeS).shares[0];
-    for (what, got, key) in [
-        ("orbital", &share.orbital, "lxx_orbital"),
-        ("CI", &share.ci, "lxx_ci"),
+    let value = |key: &str| square(&case[key]["value"]);
+    let cross: Vec<f64> = (value("lxx")
+        .iter()
+        .zip(value("lxx_orbital"))
+        .zip(value("lxx_ci")))
+    .map(|((whole, orbital), ci)| whole - orbital - ci)
+    .collect();
+    for (what, got, want) in [
+        ("orbital", &share.orbital, value("lxx_orbital")),
+        ("CI", &share.ci, value("lxx_ci")),
+        ("orbital–CI", &share.orbital_ci, cross),
+        ("whole share", &share.total, value("lxx")),
     ] {
-        let want = square(&case[key]["value"]);
         let (gap, top) = (off(got, &want), largest(&want));
         println!(
             "{name} xx {what}: off the difference by {gap:.2e} of max {top:.3e} (bar {BAR:.0e})"
@@ -708,43 +748,112 @@ fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
     }
 }
 
+/// The reference's evaluation alone.
+fn as_given(zeta: Vec<f64>) -> impl Fn(&[f64], &[f64], usize, usize) -> Vec<Evaluation> {
+    move |ci, columns, _, _| {
+        vec![Evaluation {
+            roots: ci.to_vec(),
+            zeta: zeta.clone(),
+            columns: columns.to_vec(),
+        }]
+    }
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zeta_xx_blocks_on_sa2_are_ts_mixed_differences() {
     let doc = reference();
     let case = &doc["cases"]["h2o_631g_sa2"];
-    let plan = run("h2o_631g_sa2", case, vec![floats(&case["zeta"])]);
+    let plan = run("h2o_631g_sa2", case, as_given(floats(&case["zeta"])));
     check_reference("h2o_631g_sa2", &plan, case);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn zeta_xx_blocks_on_sa3_are_ts_mixed_differences_and_hold_two_lines() {
+fn zeta_xx_blocks_on_sa3_are_ts_mixed_differences_and_hold_their_lines() {
     let doc = reference();
     let case = &doc["cases"]["h2o_631g_sa3"];
     let z = floats(&case["zeta"]);
-    let sum = z.iter().zip(&SECOND).map(|(x, y)| x + y).collect();
-    let plan = run(
-        "h2o_631g_sa3",
-        case,
-        vec![z, vec![0.0; 3], SECOND.to_vec(), sum],
-    );
+    let plan = run("h2o_631g_sa3", case, |ci, columns, dim, count| {
+        let root = |r: usize| &ci[r * dim..(r + 1) * dim];
+        let negated = |r: usize| root(r).iter().map(|x| -x).collect::<Vec<_>>();
+        // Each column's CI block r from `roots[r]`'s, signed by
+        // `ci_sign[r]`, its Θ slot p from `slots[p]`'s, signed; κ kept.
+        let size = count + 3 * dim + 3;
+        let relabel = |roots: [usize; 3], ci_sign: [f64; 3], slots: [(usize, f64); 3]| {
+            let mut to = columns.to_vec();
+            for (column, from) in to.chunks_exact_mut(size).zip(columns.chunks_exact(size)) {
+                for r in 0..3 {
+                    for i in 0..dim {
+                        column[count + r * dim + i] = ci_sign[r] * from[count + roots[r] * dim + i];
+                    }
+                }
+                for (p, &(q, sign)) in slots.iter().enumerate() {
+                    column[count + 3 * dim + p] = sign * from[count + 3 * dim + q];
+                }
+            }
+            to
+        };
+        let at = |roots: Vec<f64>, zeta: Vec<f64>, columns: Vec<f64>| Evaluation {
+            roots,
+            zeta,
+            columns,
+        };
+        // Pairs (0, 1), (0, 2), (1, 2).
+        vec![
+            at(ci.to_vec(), z.clone(), columns.to_vec()),
+            at(ci.to_vec(), vec![0.0; 3], columns.to_vec()),
+            at(ci.to_vec(), SECOND.to_vec(), columns.to_vec()),
+            at(
+                ci.to_vec(),
+                z.iter().zip(&SECOND).map(|(x, y)| x + y).collect(),
+                columns.to_vec(),
+            ),
+            // Roots 0 and 2 swapped: new root r is old 2 − r; new (0, 1)
+            // is old (1, 2) reversed, (0, 2) old (0, 2) reversed, (1, 2)
+            // old (0, 1) reversed. ζ is symmetric, Θ antisymmetric.
+            at(
+                [root(2), root(1), root(0)].concat(),
+                vec![z[2], z[1], z[0]],
+                relabel([2, 1, 0], [1.0; 3], [(2, -1.0), (1, -1.0), (0, -1.0)]),
+            ),
+            // Root 1's sign flipped with ζ and Θ on (0, 1) and (1, 2).
+            at(
+                [root(0).to_vec(), negated(1), root(2).to_vec()].concat(),
+                vec![-z[0], z[1], -z[2]],
+                relabel(
+                    [0, 1, 2],
+                    [1.0, -1.0, 1.0],
+                    [(0, -1.0), (1, 1.0), (2, -1.0)],
+                ),
+            ),
+        ]
+    });
     check_reference("h2o_631g_sa3", &plan, case);
     let shares = &plan.output(ProbeS).shares;
+    let line = |what: &str, which: &str, gap: f64| {
+        println!("h2o_631g_sa3 xx {what} ({which}): {gap:.2e} (bar {EXACT:.0e})");
+        assert!(gap <= EXACT, "h2o_631g_sa3 xx {what} ({which}): {gap:e}");
+    };
     for (what, block) in [
         (
             "orbital",
             (|s: &Share| s.orbital.clone()) as fn(&Share) -> Vec<f64>,
         ),
         ("CI", |s: &Share| s.ci.clone()),
+        ("orbital–CI", |s: &Share| s.orbital_ci.clone()),
+        ("whole share", |s: &Share| s.total.clone()),
     ] {
         let at = |i: usize| block(&shares[i]);
-        let line = |which: &str, gap: f64| {
-            println!("h2o_631g_sa3 xx {what} ({which}): {gap:.2e} (bar {EXACT:.0e})");
-            assert!(gap <= EXACT, "h2o_631g_sa3 xx {what} ({which}): {gap:e}");
-        };
-        line("a, ζ = 0", largest(&at(1)));
+        line(what, "a, ζ = 0", largest(&at(1)));
         let parts: Vec<f64> = (at(0).iter().zip(&at(2))).map(|(x, y)| x + y).collect();
-        line("b, linear in ζ", off(&at(3), &parts));
+        line(what, "b, linear in ζ", off(&at(3), &parts));
     }
+    let total = |i: usize| &shares[i].total;
+    line(
+        "whole share",
+        "c, roots 0 and 2 swapped",
+        off(total(4), total(0)),
+    );
+    line("whole share", "d, root 1's sign", off(total(5), total(0)));
 }
