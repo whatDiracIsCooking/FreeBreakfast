@@ -262,8 +262,11 @@ adjoint stays a quartic in t, and adds ẇ_r γ̄_SA onto each root's dm1 bar;
 the product answers it with **ṗ**, the tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩,
 ṗ_r = ⟨γ̄̇_SA + 𝒲̇, γ_r⟩ + ⟨γ̄_SA + 𝒲, γ̇_r⟩, along the whole direction
 (`qd_sc_hessian_product`'s `p_dot`; E\[W\]'s share from the QD body,
-`qd_adjoint_tangent`, so PC-QD's product carries it unchanged). A partner
-carries no ẇ: a weight slot beside partners is `Unsupported`.
+`qd_adjoint_tangent`, so PC-QD's product carries it unchanged). An SC
+partner carries its own ẇ, the partners' fourth entry as the directions':
+its builders' tangent moves γ_SA along it, so a pair's η is taken along
+the whole partner, weights included (#4170); PC-QD's partners serve the
+lifts' refusal alone and take none.
 
 ⟨t_A, HVP t_B⟩ is the product along t_B paired with t_A, three dots a
 product (h̄'s, Λ's and y's tangents against ḣ_A, Ḃ_A and ċ_A).
@@ -1075,6 +1078,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | `qd_sc_hessian_product` at fixed weights: Φ^SA's tangent, X and A, the root set's terms, the report | #4089 |
 | `qd_sc_hessian_product` against the five-point difference | #4090 |
 | `qd_sc_hessian_product`'s weight slot ẇ and the weight derivative's tangent | #4088 |
+| The SC-QD partners' weight slot ẇ | #4170 |
 | τκ, κκ, the κ_oo rows, the mixing refusal, the coordinates and Σ ⟨t, product t⟩ with the partnered pairs | #3360 |
 | The assembly's difference on `h2co_skew_sto3g` and `nh3_cs_sto3g`'s A′–A″ block | #4022 |
 | E_ρ's three places, and x with every pair's rotation | #3361 |

@@ -236,8 +236,10 @@
 //! 𝒲̇ the same stencil over [`zc::adjoint`]'s 𝒲, γ_r and γ̇_r the builders'
 //! value and tangent. ⟨ẇ_a, ṗ_b⟩ joins ⟨ḣ_a, ḣ̄_b⟩ + ⟨Ḃ_a, Λ̇_b⟩ + ⟨ċ_a, ẏ_b⟩
 //! in a pairing of two directions, so the product with its weight row is
-//! the Hessian of E\[W\] + Φ^SA in (h, B, K, w). A partner carries no ẇ, so
-//! a weight slot beside partners is refused `Unsupported`.
+//! the Hessian of E\[W\] + Φ^SA in (h, B, K, w). A partner carries its own
+//! ẇ, laid out as the directions' and the fourth entry of the partners as
+//! of the directions: its builders' tangent moves γ_SA along it, so the
+//! walk scores a pair's η along the whole partner, weights included.
 //!
 //! # PC
 //!
@@ -2965,8 +2967,10 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// are stacked as [`qd_adjoint_tangent`] takes them, every ċ_r any vector:
 /// direction k's ḣ at `k n_mo²`, Ḃ at `k n_aux n_mo²` and ċ_r at
 /// `(k n + r) n_det`; the fourth entry is the weights' tangent ẇ, ẇ_r at
-/// `k n + r`, or `None` at fixed weights. `partners` is empty, or one partner a direction laid
-/// out and projected the same way, handed to
+/// `k n + r`, or `None` at fixed weights. `partners` is empty, or one
+/// partner a direction laid out and projected the same way, its weight
+/// slot the fourth entry as the directions' (`None` with no partners),
+/// handed to
 /// [`sc_effective_hamiltonian_hvp_partnered`] with its direction. Per
 /// direction the product goes into `product`, [`product_len`] at
 /// `n n_det` doubles a direction laid out field by field over the
@@ -2981,9 +2985,8 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// [`qd_sc_hessian_product_scratch`]'s over every set.
 ///
 /// # Errors
-/// `Unsupported`, before anything is enqueued, for a weight slot beside
-/// partners; `InvalidConfig`, before the adjoint runs, for a
-/// `partners` neither empty nor one a direction, a scratch under one
+/// `InvalidConfig`, before the adjoint runs, for a `partners` neither
+/// empty nor one a direction (a weight slot with none), a scratch under one
 /// direction's (two sets where partnered), an extent past the BLAS's
 /// 32-bit dispatch, or two roots whose overlap is more than 1e-10 from
 /// δ_rs; then [`qd_adjoint_tangent`]'s, the pair walks' (a partnered
@@ -3035,6 +3038,19 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 )]
 #[debug_requires(
     eq!(
+        partners.3.map_or(directions.0.len() * weights.len(), |w| w.len() * h_mo.len()),
+        directions.0.len() * weights.len()
+    ),
+    "a partner's ẇ is one number a root and direction"
+)]
+#[debug_requires(
+    partners.3.is_none_or(|w| w.chunks(weights.len().max(1)).all(|d| {
+        d.iter().sum::<f64>().abs() <= 1e-12 * d.iter().map(|x| x.abs()).sum::<f64>()
+    })),
+    "each partner's ẇ sums to 0, as a direction's"
+)]
+#[debug_requires(
+    eq!(
         product.len(),
         directions.0.len() / h_mo.len() * product_len(f, vectors.len())
     ),
@@ -3046,7 +3062,7 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 )]
 #[allow(
     clippy::type_complexity,
-    reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
+    reason = "the directions and the partners with their weight slots, as qd_adjoint_tangent takes them"
 )]
 #[track_caller]
 pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -3058,13 +3074,15 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (w, z): (&[f64], Part<'_, f64>),
     batch: Batch,
     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     product: &mut impl DeviceSliceMut<f64>,
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScHessianProduct> {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
     let directions = (h_dot, b_dot, c_dot);
+    let (p_h, p_b, p_c, p_w) = partners;
+    let partners = (p_h, p_b, p_c);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
     let n_det = ny / n.max(1);
@@ -3073,19 +3091,14 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
     let lens =
         |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
-    if partnered && w_dot.is_some() {
-        return Err(Error::unsupported(format!(
-            "{QD_SC_WHO}: a weight slot beside partners is not built: a partner carries no ẇ, \
-             so its η along the pair would be the fixed weights' ({count} directions)"
-        )));
-    }
-    if partnered && lens(&partners) != lens(&directions) {
+    if (partnered && lens(&partners) != lens(&directions)) || (!partnered && p_w.is_some()) {
         return Err(Error::config(format!(
             "{QD_SC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
-             {} of ċ for {count} directions",
+             {} of ċ, and {} of ẇ, for {count} directions",
             partners.0.len(),
             partners.1.len(),
-            partners.2.len()
+            partners.2.len(),
+            p_w.map_or(0, <[f64]>::len)
         )));
     }
     let layout = fb_ci::sigma::Layout::Full;
@@ -3136,6 +3149,7 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 stacked(&directions, (k, width), sizes),
                 w_dot.map(|w| &w[k * n..(k + width) * n]),
                 stacked(&partners, (k, width), sizes),
+                p_w.map(|w| &w[k * n..(k + width) * n]),
             ),
             (
                 &mut part_mut(&mut ht, k * m2, width * m2),
@@ -3292,7 +3306,8 @@ fn root_set_terms(n: usize, [s, gd, gy, gu, py]: [&[f64]; 5]) -> [Vec<f64>; 4] {
 }
 
 /// One chunk of a QD product's directions, each with its partner where
-/// `partners` is not empty, into the chunk's fields of the product, the
+/// `partners` is not empty (the directions' and the partners' weight slots
+/// beside each), into the chunk's fields of the product, the
 /// pair walk backwards and its second order `walks`: the second given,
 /// beside the value's and the direction's [`QdBuilt`], the partner's. It
 /// returns [`qd_adjoint()`]'s result, Φ^SA and each direction's report.
@@ -3315,10 +3330,11 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (weights, vectors, z, who): (&[f64], Part<'_, f64>, Part<'_, f64>, &str),
-    (directions, w_dot, partners): (
+    (directions, w_dot, partners, p_w): (
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         Option<&[f64]>,
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        Option<&[f64]>,
     ),
     (ht, lt, yt, xt, at): (
         &mut PartMut<'_, f64>,
@@ -3423,8 +3439,8 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     project(&directions.2, &mut u, count)?;
     project(&partners.2, &mut p_u, n_p)?;
 
-    // The partners' QD builders' tangent, handed to the walk with their
-    // directions, one a direction in order.
+    // The partners' QD builders' tangent along their weight slots, handed
+    // to the walk with their directions, one a direction in order.
     let partner_outputs = match partnered {
         true => {
             qd_builders_tangent(
@@ -3435,7 +3451,7 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
                 strings,
                 &vectors,
                 (partners.0, partners.1, part(&p_u, 0, n_p * ny)),
-                None,
+                p_w,
                 (&mut p_value, &mut p_tangents),
                 host,
                 &mut work_d,
@@ -3964,11 +3980,12 @@ where
 /// (`[hessian] pc_floor`), `lwork` as [`qd_pc_hessian_product_scratch`]
 /// takes it.
 ///
-/// Its arguments are [`qd_sc_hessian_product`]'s, and the product, its
-/// layout and ṗ the same. `partners` is empty or one a direction, laid out
-/// as the directions, and pairs each direction with its partner for the
-/// Schur lift's block refusal alone: PC has no empty perturbers, so no
-/// walk reads it, and a weight slot beside it is taken. It returns
+/// Its arguments are [`qd_sc_hessian_product`]'s but the partners' weight
+/// slot, and the product, its layout and ṗ the same. `partners` is empty
+/// or one a direction, laid out as the directions but for ẇ, and pairs
+/// each direction with its partner for the Schur lift's block refusal
+/// alone: PC has no empty perturbers, so no walk reads it, and a weight
+/// slot beside it is taken. It returns
 /// [`qd_adjoint()`]'s result over PC's elements, Φ^SA, each direction's
 /// [`PcQdLifts`] and ṗ. The host end and `work` hold
 /// [`qd_pc_hessian_product_scratch`]'s, `info` and `host_info` one `i32`
@@ -4148,6 +4165,7 @@ where
                 stacked(&directions, (k, width), sizes),
                 w_dot.map(|w| &w[k * n..(k + width) * n]),
                 stacked(&partners, (k, width), sizes),
+                None,
             ),
             (
                 &mut part_mut(&mut ht, k * m2, width * m2),
