@@ -52,6 +52,10 @@
 //!   alike, the guard within 2e-14 on both.
 //! - **No empty tuple populated** along any direction, every ket of every
 //!   report: the product is then the derivative the difference takes.
+//!
+//! The probe, its check ([`check`]) and its generator ([`generate`]) take
+//! the pair walk as a parameter: `nevpt2_qd_pc_hessian_product_fd_device.rs`
+//! runs them over PC's, into its own reference.
 
 #![allow(
     clippy::disallowed_macros,
@@ -69,10 +73,14 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
-    product_len, qd_sc_hessian_product, qd_sc_hessian_product_scratch,
+    product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch, qd_sc_hessian_product,
+    qd_sc_hessian_product_scratch,
+};
+use fb_mcscf::nevpt2::pc_adjoint::{
+    pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
 };
 use fb_mcscf::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, qd_adjoint};
-use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
+use fb_mcscf::nevpt2::qd_hvp::{PcQdLifts, QdEmptyReport};
 use fb_mcscf::nevpt2::sc_adjoint::{
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };
@@ -80,12 +88,15 @@ use fb_mcscf::nevpt2::zc;
 
 use crate::common;
 
-use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
+use common::water::{
+    self, BATCH, Cas, Contraction, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared,
+};
 use common::{fd, singlet};
 
 const TEST: &str = "nevpt2_qd_hessian_product_fd_device";
-/// The step, the samples' seed and the directions' seeds.
-const TAKEN: fd::Taken = fd::Taken {
+/// The step, the samples' seed and the directions' seeds, PC's
+/// (`nevpt2_qd_pc_hessian_product_fd_device.rs`) too.
+pub(crate) const TAKEN: fd::Taken = fd::Taken {
     h: 0.000_061_035_156_25,
     seed: 40_900,
     directions: [40_901, 40_902],
@@ -429,6 +440,10 @@ struct Got {
     base: Held3,
     product: Vec<Held3>,
     reports: Vec<QdEmptyReport>,
+    /// PC's: each direction's lifts, and every element's dropped counts at
+    /// the point.
+    lifts: Vec<PcQdLifts>,
+    dropped: Vec<f64>,
     difference: Vec<Vec<f64>>,
     half: Vec<Vec<f64>>,
 }
@@ -456,6 +471,9 @@ struct Bufs {
     /// `zc::adjoint`'s and the product's host work.
     work: Vec<f64>,
     host: Option<PinnedBuf<f64>>,
+    /// PC's solver flag.
+    info: DeviceBuf<i32>,
+    host_info: Option<PinnedBuf<i32>>,
 }
 
 struct ProbeOutput {
@@ -471,22 +489,29 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The bus's extra: whether to take the difference.
-type Write = bool;
+/// The bus's extra: whether to take the difference, and the pair walk:
+/// SC's, or PC's at [`SA_PC_FLOOR`].
+type Write = (bool, Contraction);
 
-/// `qd_adjoint` over SC's pair walk at `W`, then `zc::adjoint` at the
-/// weights onto it, at `(h_mo, b_mo)` and the raw roots `vectors`: h̄, Λ
-/// and every root's ȳ left in `bufs`; it returns every pair walk element's
-/// class energies and Φ^SA.
+/// `qd_adjoint` over `contraction`'s pair walk at `W` (PC's at
+/// [`SA_PC_FLOOR`]), then `zc::adjoint` at the weights onto it, at
+/// `(h_mo, b_mo)` and the raw roots `vectors`: h̄, Λ and every root's ȳ
+/// left in `bufs`; it returns every pair walk element's class energies,
+/// their dropped counts (PC's; none for SC) and Φ^SA.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk, the point, the roots, the buffers and the scratch"
+)]
 fn adjoint(
     gpu: &GpuResources,
+    contraction: Contraction,
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     vectors: Part<'_, f64>,
     bufs: &mut Bufs,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<(Vec<f64>, f64)> {
+) -> Result<(Vec<f64>, Vec<f64>, f64)> {
     let (m, q, n) = (f.n_mo(), f.counts.aux, SA2.len());
     let (m2, qm2, ny) = (m * m, q * m * m, vectors.len());
     let (qa, qb) = arrays_len(f, n);
@@ -498,8 +523,8 @@ fn adjoint(
         (h_mo, b_mo),
         sets,
         &vectors,
-        |qd, bars, lambda, transition, host, scratch| {
-            sc_effective_hamiltonian_adjoint(
+        |qd, bars, lambda, transition, host, scratch| match contraction {
+            Contraction::Sc => sc_effective_hamiltonian_adjoint(
                 gpu,
                 &counts,
                 &qd.blocks(),
@@ -512,6 +537,32 @@ fn adjoint(
                 host,
                 scratch,
             )
+            .map(|e| {
+                let energies = e.iter().flat_map(|e| e.classes.iter().map(|c| c.energy));
+                (energies.collect(), Vec::new())
+            }),
+            Contraction::Pc => pc_effective_hamiltonian_adjoint(
+                gpu,
+                &counts,
+                &qd.blocks(),
+                &qd.pairs(),
+                &W,
+                BATCH,
+                SA_PC_FLOOR,
+                bars,
+                lambda,
+                transition,
+                (host, &mut bufs.host_info),
+                scratch,
+                &mut bufs.info,
+            )
+            .map(|e| {
+                let classes = || e.iter().flat_map(|e| e.classes.iter());
+                (
+                    classes().map(|c| c.energy).collect(),
+                    classes().map(|c| c.dropped as f64).collect(),
+                )
+            }),
         },
         (
             &mut part_mut(&mut bufs.arrays, 0, qa),
@@ -541,12 +592,8 @@ fn adjoint(
         (&mut bufs.host, &mut bufs.work),
         scratch,
     )?;
-    let energies = got
-        .walked
-        .iter()
-        .flat_map(|e| e.classes.iter().map(|c| c.energy))
-        .collect();
-    Ok((energies, phi))
+    let (energies, dropped) = got.walked;
+    Ok((energies, dropped, phi))
 }
 
 /// h̄, y and Λ read back from `bufs`, with X and A on the host at `(h, b)`.
@@ -589,10 +636,14 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?.gauged(GAUGE);
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
-        let walk = sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?;
-        let qd = adjoint_scratch(&f, dim, walk)?;
+        let sc = sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?;
+        let pc = pc_effective_hamiltonian_adjoint_scratch(&f.counts, n, BATCH, s.lwork)?;
+        let qd = adjoint_scratch(&f, dim, (sc.0.max(pc.0), sc.1.max(pc.1)))?;
         let phi = zc::adjoint_scratch(&f, n, &spans);
-        let product = qd_sc_hessian_product_scratch(&f, &spans, n, K, BATCH)?;
+        let product = match s.extra.1 {
+            Contraction::Sc => qd_sc_hessian_product_scratch(&f, &spans, n, K, BATCH)?,
+            Contraction::Pc => qd_pc_hessian_product_scratch(&f, &spans, n, K, (BATCH, s.lwork))?,
+        };
         let scratch = device.span(qd.0.max(phi.0).max(product.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -625,6 +676,8 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 product: dev(len),
                 work: vec![0.0; phi.2.max(product.2)],
                 host: Some(budget.pinned(0, host)),
+                info: budget.device(0, 1),
+                host_info: Some(budget.pinned(0, 1)),
             },
             got: Got::default(),
         })
@@ -681,8 +734,10 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             let integrals = (part(&*h_mo, 0, m2), part(&*b_mo, 0, qm2));
 
             // The base adjoint, the guard's and the root set's terms'.
-            let (energies, phi) = adjoint(
+            let contraction = s.extra.1;
+            let (energies, dropped, phi) = adjoint(
                 gpu,
+                contraction,
                 &f,
                 integrals,
                 (&mut *p.spare, p.sets),
@@ -691,32 +746,56 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 &mut scratch,
             )?;
             got.energies = energies;
+            got.dropped = dropped.clone();
             got.phi = phi;
             got.base = held3(gpu, bufs, (&host_h, &host_b), (m, q, ny))?;
 
             // The product along every direction.
             let none = part(&bufs.h_dot, 0, 0);
             let len = K * product_len(&f, ny);
-            let result = qd_sc_hessian_product(
-                gpu,
-                &f,
-                integrals,
-                (&mut *p.spare, p.sets),
-                (&SA2, part(&inputs.vectors, 0, ny)),
-                (&W, part(&bufs.z, 0, m2)),
-                BATCH,
-                (
-                    part(&bufs.h_dot, 0, K * m2),
-                    part(&bufs.b_dot, 0, K * qm2),
-                    part(&bufs.c_dot, 0, K * ny),
-                    None,
-                ),
-                (none, none, none),
-                &mut part_mut(&mut bufs.product, 0, len),
-                (&mut bufs.host, &mut bufs.work),
-                &mut scratch,
-            )?;
-            got.reports = result.reports;
+            let directions = (
+                part(&bufs.h_dot, 0, K * m2),
+                part(&bufs.b_dot, 0, K * qm2),
+                part(&bufs.c_dot, 0, K * ny),
+                None,
+            );
+            match contraction {
+                Contraction::Sc => {
+                    let result = qd_sc_hessian_product(
+                        gpu,
+                        &f,
+                        integrals,
+                        (&mut *p.spare, p.sets),
+                        (&SA2, part(&inputs.vectors, 0, ny)),
+                        (&W, part(&bufs.z, 0, m2)),
+                        BATCH,
+                        directions,
+                        (none, none, none),
+                        &mut part_mut(&mut bufs.product, 0, len),
+                        (&mut bufs.host, &mut bufs.work),
+                        &mut scratch,
+                    )?;
+                    got.reports = result.reports;
+                }
+                Contraction::Pc => {
+                    let result = qd_pc_hessian_product(
+                        gpu,
+                        &f,
+                        integrals,
+                        (&mut *p.spare, p.sets),
+                        (&SA2, part(&inputs.vectors, 0, ny)),
+                        (&W, part(&bufs.z, 0, m2)),
+                        (BATCH, SA_PC_FLOOR, s.lwork),
+                        directions,
+                        (none, none, none),
+                        &mut part_mut(&mut bufs.product, 0, len),
+                        (&mut bufs.host, &mut bufs.host_info, &mut bufs.work),
+                        &mut scratch,
+                        &mut bufs.info,
+                    )?;
+                    got.lifts = result.lifts;
+                }
+            }
             let offsets = [0, m2, m2 + qm2, m2 + qm2 + ny, 2 * m2 + qm2 + ny];
             let field = |bufs: &mut Bufs, i: usize, k: usize, size: usize| {
                 download(
@@ -736,7 +815,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             }
             got.roots = roots.clone();
             got.cd = cd.clone();
-            if !s.extra {
+            if !s.extra.0 {
                 return Ok(());
             }
 
@@ -750,8 +829,9 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 upload(gpu, &hs, &mut inputs.h_s, &mut bufs.host)?;
                 upload(gpu, &bs, &mut inputs.b_s, &mut bufs.host)?;
                 upload(gpu, &cs, &mut inputs.c_s, &mut bufs.host)?;
-                adjoint(
+                let (_, moved, _) = adjoint(
                     gpu,
+                    contraction,
                     &f,
                     (part(&inputs.h_s, 0, m2), part(&inputs.b_s, 0, qm2)),
                     (&mut *p.spare, p.sets),
@@ -759,6 +839,12 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                     bufs,
                     &mut scratch,
                 )?;
+                // The stencil on one branch of the cut: PC's dropped
+                // counts the point's at every point it takes.
+                assert_eq!(
+                    moved, dropped,
+                    "direction {k} at {o:e}: the dropped counts move"
+                );
                 Ok(held3(gpu, bufs, (&hs, &bs), (m, q, ny))?.flat())
             };
             for (step, into) in [(TAKEN.h, 0), (TAKEN.h / 2.0, 1)] {
@@ -801,7 +887,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
 
 /// The guard's quantity: every pair walk element's class energies, Φ^SA,
 /// then the base adjoint's h̄ and y against fixed weights and Λ's
-/// contraction.
+/// contraction, and PC's dropped counts.
 fn guard_value(got: &Got) -> Vec<f64> {
     let b = &got.base;
     let mut v = got.energies.clone();
@@ -811,6 +897,7 @@ fn guard_value(got: &Got) -> Vec<f64> {
         v.push(dot(of, &w));
     }
     v.push(b.contraction);
+    v.extend(&got.dropped);
     v
 }
 
@@ -820,22 +907,14 @@ fn extents(t: &Held3) -> (usize, usize, usize, usize) {
     (t.h.len(), t.y.len(), t.lambda.len(), t.x.len())
 }
 
-/// Every check, over one run (the module's doc).
-///
-/// Slow (#4148): `nevpt2_qd_hessian_product_device.rs`'s
-/// `the_qd_product_is_symmetric_and_one_root_is_the_single_states` is its fast representative.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_product_is_the_difference_of_the_adjoint() {
-    if fb_core_gpu::device::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let plan = water::run(Probe, false);
+/// Every check of `contraction`'s product against `test`'s committed
+/// difference `reference` (its `qd` case), over one run (the module's
+/// doc).
+pub(crate) fn check(test: &str, contraction: Contraction, reference: &fd::Case) {
+    let plan = water::run(Probe, (false, contraction));
     let dim = plan.bus().shared.dim();
     let got = &plan.output(Probe).got;
-    let reference = fd::read(TEST, &TAKEN, "qd");
-    let moved = fd::guard(TEST, &reference, &guard_value(got), GUARD);
+    let moved = fd::guard(test, reference, &guard_value(got), GUARD);
     println!("the guard moved by {moved:.1e} since the reference");
     assert_eq!(reference.difference.len(), K, "a difference a direction");
     for (k, report) in got.reports.iter().enumerate() {
@@ -846,6 +925,14 @@ fn the_qd_product_is_the_difference_of_the_adjoint() {
                 .all(|ket| ket.populated.iter().all(Vec::is_empty)),
             "direction {k} populates an empty tuple: {report:?}"
         );
+    }
+    for (k, lifts) in got.lifts.iter().enumerate() {
+        let step = lifts
+            .lifts
+            .iter()
+            .flatten()
+            .fold(f64::INFINITY, |s, l| s.min(l.step));
+        println!("direction {k}: the smallest t* over every ket and class is {step:.3e}");
     }
     for k in 0..K {
         let t = &got.product[k];
@@ -894,16 +981,12 @@ fn the_qd_product_is_the_difference_of_the_adjoint() {
     }
 }
 
-/// The generator: the five-point difference of `qd_adjoint` plus
-/// `zc::adjoint`, and of X and A, along each direction at `TAKEN.h`, its
-/// ladder against `h / 2` printed, and the guard's quantity.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn writes_the_difference_references() {
-    if !fd::writing() {
-        return;
-    }
-    let plan = water::run(Probe, true);
+/// The generator of `test`'s reference over `contraction`'s pair walk:
+/// the five-point difference of `qd_adjoint` plus `zc::adjoint`, and of X
+/// and A, along each direction at `TAKEN.h`, its ladder against `h / 2`
+/// printed, and the guard's quantity.
+pub(crate) fn generate(test: &str, contraction: Contraction) {
+    let plan = water::run(Probe, (true, contraction));
     let got = &plan.output(Probe).got;
     for k in 0..K {
         let (d, half) = (&got.difference[k], &got.half[k]);
@@ -933,5 +1016,29 @@ fn writes_the_difference_references() {
             difference: got.difference.clone(),
         },
     );
-    fd::write(TEST, &TAKEN, &cases);
+    fd::write(test, &TAKEN, &cases);
+}
+
+/// Every check of SC-QD's product, over one run (the module's doc).
+///
+/// Slow (#4148): `nevpt2_qd_hessian_product_device.rs`'s
+/// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_product_is_the_difference_of_the_adjoint() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(TEST, Contraction::Sc, &fd::read(TEST, &TAKEN, "qd"));
+}
+
+/// The generator of SC-QD's reference ([`generate`]).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        return;
+    }
+    generate(TEST, Contraction::Sc);
 }

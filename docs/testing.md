@@ -2307,7 +2307,22 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `qd_sc_hessian_product` on the water SA2 against the five-point
   difference of the adjoint (#4090) (#4148);
   `nevpt2_qd_hessian_product_device.rs`'s
-  `the_qd_product_is_symmetric_and_one_root_is_the_single_states` is its
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
+- `fb-mcscf`'s `the_qd_pc_product_is_the_difference_of_the_adjoint`
+  (`tests/device/nevpt2_qd_pc_hessian_product_fd_device.rs`),
+  `qd_pc_hessian_product` on the water SA2 against the five-point
+  difference of the adjoint over PC's pair walk (#3362);
+  `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
+- `fb-mcscf`'s
+  `the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs`
+  (`tests/device/nevpt2_qd_hessian_product_device.rs`),
+  `qd_pc_hessian_product` symmetric over pairs of directions with weight
+  slots, covariant in a root's sign, its refusals, and at one root
+  `pc_hessian_product` (#3362); the same file's
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.
 - `fb-mcscf`'s
   `the_dynamic_qd_lagrangian_is_stationary_with_the_weights_moving_sc_and_pc`

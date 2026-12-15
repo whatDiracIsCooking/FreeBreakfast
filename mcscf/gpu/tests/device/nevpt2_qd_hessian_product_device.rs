@@ -67,6 +67,32 @@
 //! (`docs/testing.md`, "Finite-difference references are generated, not
 //! recomputed"); the fixed weights' difference is
 //! `nevpt2_qd_hessian_product_fd_device.rs`'s.
+//!
+//! # PC-QD
+//!
+//! `fb_mcscf::nevpt2::hessian_product::qd_pc_hessian_product` on the same
+//! point, z, W and five directions (`PcProbe`), every pair at
+//! `common::water`'s `SA_PC_FLOOR`, the port of the PC half of
+//! `cpp-final:test/gtest/nevpt2_qd_hessian_product_gpu.cpp`
+//! (`the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs`):
+//!
+//! - **Symmetric over pairs** of the five directions, the weight slots
+//!   included, within 1e-9 of the pairings' term scale, as SC-QD's.
+//! - **One root**: at root 0 of weight 1 and W = \[1\], h̄, Λ, X and A
+//!   whole and y's part ⊥ c against `pc_hessian_product`'s at the same
+//!   floor, within 1e-10 of the field's largest element.
+//! - **FollowsTheRootSigns**: along (0, 0, raw ċ) with a partner that
+//!   moves nothing (so no block is refused), root 0 negated with its part
+//!   of ċ and W's row and column off the diagonal gives the same lifts and
+//!   the same product but root 0's ẏ negated, within 1e-10 of the largest
+//!   (the C++'s `kGaugeTolerance`, the walk's rounding); the raw ċ at the
+//!   negated roots, another direction, moves a lift by more than 1e-6 of
+//!   the largest (`kGaugeMoved`).
+//! - **RefusesBadInputs**: root 1 moved by 1e-8 c_0 and one partner for
+//!   five directions, each `InvalidConfig` naming it and the product.
+//!
+//! The C++'s `A1B2FixtureRefusesTheExpectedBlocks` needs a converged C2v
+//! point at the chain, #3370's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -84,8 +110,9 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
-    product_len, qd_sc_hessian_product, qd_sc_hessian_product_scratch, sc_hessian_product,
-    sc_hessian_product_scratch,
+    pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product,
+    qd_pc_hessian_product_scratch, qd_sc_hessian_product, qd_sc_hessian_product_scratch,
+    sc_hessian_product, sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, qd_adjoint};
 use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
@@ -96,7 +123,7 @@ use fb_mcscf::nevpt2::zc;
 
 use crate::common;
 
-use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
+use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared};
 use common::{fd, singlet};
 
 const TEST: &str = "nevpt2_qd_hessian_product_device";
@@ -130,6 +157,12 @@ const SAME: f64 = 1e-10;
 const SYMMETRIC: f64 = 1e-9;
 /// How far root 1 is moved along root 0 for the refusal.
 const SKEW: f64 = 1e-8;
+/// PC's root-sign covariance, of each field's or the lifts' largest
+/// element: the walk's rounding (`cpp-final`'s `kGaugeTolerance`).
+const GAUGE_SAME: f64 = 1e-10;
+/// What the raw ċ at the flipped roots must move a lift by, of the largest:
+/// the gauge's own effect (`cpp-final`'s `kGaugeMoved`).
+const GAUGE_MOVED: f64 = 1e-6;
 
 /// One product, read back field by field over every direction.
 #[derive(Default, Clone)]
@@ -165,6 +198,13 @@ struct Got {
     reports: Vec<QdEmptyReport>,
     skewed: Option<(ErrorKind, String)>,
     slot: Option<(ErrorKind, String)>,
+    /// PC-QD's (`PcProbe`): the partners of the wrong length refused, and
+    /// along the gauge's direction each run's lifts, `[ket][class]` end to
+    /// end, and product: at the roots, at root 0 negated with its part of
+    /// the direction and W's row and column, and at the negated roots
+    /// with the raw ċ.
+    partners: Option<(ErrorKind, String)>,
+    flips: Vec<(Vec<f64>, Fields)>,
 }
 
 struct Bufs {
@@ -183,6 +223,9 @@ struct Bufs {
     product: DeviceBuf<f64>,
     work: Vec<f64>,
     host: Option<PinnedBuf<f64>>,
+    /// PC's solver flag.
+    info: DeviceBuf<i32>,
+    host_info: Option<PinnedBuf<i32>>,
 }
 
 struct ProbeOutput {
@@ -596,17 +639,18 @@ fn upload(
     Ok(())
 }
 
-/// The product's five fields over `K` directions of `ny` doubles of y.
+/// The product's five fields over `count` directions of `ny` doubles of
+/// y.
 fn fields(
     gpu: &GpuResources,
-    product: &DeviceBuf<f64>,
+    (product, count): (&DeviceBuf<f64>, usize),
     (m2, qm2, ny): (usize, usize, usize),
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Fields> {
     let mut at = 0;
     let mut next = |len: usize, end: &mut Option<PinnedBuf<f64>>| {
-        let got = download(gpu, product, (at, K * len), end);
-        at += K * len;
+        let got = download(gpu, product, (at, count * len), end);
+        at += count * len;
         got
     };
     Ok(Fields {
@@ -714,6 +758,8 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 product: dev(len),
                 work: vec![0.0; work],
                 host: Some(budget.pinned(0, host.max(len))),
+                info: budget.device(0, 1),
+                host_info: Some(budget.pinned(0, 1)),
             },
             got: Got::default(),
         })
@@ -897,7 +943,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             )?;
             got.reports = result.reports;
             got.p_dot = result.p_dot;
-            got.sa = fields(gpu, &bufs.product, (m2, qm2, ny), &mut bufs.host)?;
+            got.sa = fields(gpu, (&bufs.product, K), (m2, qm2, ny), &mut bufs.host)?;
 
             // One root of weight 1 at W = [1], root 0, its ċ ⊥ both roots.
             let u0 = ci(0);
@@ -930,7 +976,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 &mut scratch,
             )?;
             got.reports.extend(result.reports);
-            got.qd_one = fields(gpu, &bufs.product, (m2, qm2, dim), &mut bufs.host)?;
+            got.qd_one = fields(gpu, (&bufs.product, K), (m2, qm2, dim), &mut bufs.host)?;
             sc_hessian_product(
                 gpu,
                 &f,
@@ -945,7 +991,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (&mut bufs.host, &mut bufs.work),
                 &mut scratch,
             )?;
-            got.single = fields(gpu, &bufs.product, (m2, qm2, dim), &mut bufs.host)?;
+            got.single = fields(gpu, (&bufs.product, K), (m2, qm2, dim), &mut bufs.host)?;
             Ok(())
         })
     }
@@ -967,6 +1013,421 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         _: &Lease<'_>,
     ) -> Status {
         Ok(())
+    }
+}
+
+/// PC-QD's probe (`the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs`):
+/// `Probe`'s point, z and directions, `qd_pc_hessian_product` at
+/// [`SA_PC_FLOOR`] in `qd_sc_hessian_product`'s place.
+#[derive(Clone, Copy)]
+struct PcProbe;
+
+/// PC's scratch for the probe: `(device, pinned, host work)`, the most of
+/// the SA2 product over `K` sets, the one-root QD product's and
+/// `pc_hessian_product`'s.
+fn pc_scratch<E>(s: &Shared<E>, spans: &SigmaSpans) -> Result<(usize, usize, usize)> {
+    let f = s.functional();
+    let all = [
+        qd_pc_hessian_product_scratch(&f, spans, SA2.len(), K, (BATCH, s.lwork))?,
+        qd_pc_hessian_product_scratch(&f, spans, 1, K, (BATCH, s.lwork))?,
+        pc_hessian_product_scratch(&f, spans, K, (BATCH, s.lwork))?,
+    ];
+    Ok(all.iter().fold((0, 0, 0), |(d, p, w), &(a, b, c)| {
+        (d.max(a), p.max(b), w.max(c))
+    }))
+}
+
+impl Step<Run<ProbeOutput, Write>> for PcProbe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<ProbeOutput, Write>) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<Write>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared<Write>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, Write>, Self>) {
+        let (device, pinned) = Cas::demands(s);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<Write>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let f = s.functional();
+        let (m, q, dim, n) = (f.n_mo(), f.counts.aux, s.dim(), SA2.len());
+        let (m2, qm2) = (m * m, q * m * m);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?.gauged(GAUGE);
+        let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let (need, host, work) = pc_scratch(s, &spans)?;
+        let scratch = device.span(need);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len);
+        let len = K * product_len(&f, n * dim);
+        Ok(ProbeOutput {
+            sa,
+            scratch: Some(scratch),
+            mo: [dev(m2), dev(qm2)],
+            bufs: Bufs {
+                vectors: dev(n * dim),
+                skewed: dev(n * dim),
+                h_dot: dev(K * m2),
+                b_dot: dev(K * qm2),
+                c_dot: dev(K * n * dim),
+                z: dev(m2),
+                arrays: dev(1),
+                bars: dev(1),
+                h_bar: dev(1),
+                lambda: dev(1),
+                y: dev(1),
+                w_act: dev(1),
+                product: dev(len),
+                work: vec![0.0; work],
+                host: Some(budget.pinned(0, host.max(len))),
+                info: budget.device(0, 1),
+                host_info: Some(budget.pinned(0, 1)),
+            },
+            got: Got::default(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run<ProbeOutput, Write>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let f = s.functional();
+        let (m, q, dim, n) = (f.n_mo(), f.counts.aux, s.dim(), SA2.len());
+        let (m2, qm2, ny) = (m * m, q * m * m, n * dim);
+        let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
+        let (bufs, got, [h_mo, b_mo]) = (&mut out.bufs, &mut out.got, &mut out.mo);
+        out.sa.run(s, manager, held, lease, |held, p| {
+            let gpu = held.gpu(0);
+            let roots = download(gpu, &p.roots, (0, ny), &mut bufs.host)?;
+            upload(gpu, &roots, &mut bufs.vectors, &mut bufs.host)?;
+            let (host_h, host_b) = mixed(s, p.host_h, p.host_b);
+            upload(gpu, &host_h, h_mo, &mut bufs.host)?;
+            upload(gpu, &host_b, b_mo, &mut bufs.host)?;
+            let nc = f.counts.core;
+            let zs = multipliers(m, nc, nc + f.counts.act);
+            upload(gpu, &zs, &mut bufs.z, &mut bufs.host)?;
+            let ci = |r: usize| ci_direction(s, &roots, SEED + 10 + r as u64);
+            let raw: Vec<f64> = (0..n)
+                .flat_map(|r| {
+                    let (own, other) = (&roots[r * dim..][..dim], &roots[(1 - r) * dim..][..dim]);
+                    ci(r)
+                        .iter()
+                        .zip(own.iter().zip(other))
+                        .map(|(u, (c, o))| u + 0.3 * c + 0.2 * o)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for k in 0..K {
+                let (h, b) = match k {
+                    1 | ALONG_W => (vec![0.0; m2], vec![0.0; qm2]),
+                    _ => direction(SEED + k as u64, m, q),
+                };
+                got.hd.extend(h);
+                got.bd.extend(b);
+                match k {
+                    0 | ALONG_W => got.cd.extend(vec![0.0; ny]),
+                    _ => got.cd.extend(&raw),
+                }
+                match k {
+                    ALONG_W => got.wd.extend(weight_direction(TAKEN.directions[0], n)),
+                    4 => got.wd.extend(weight_direction(TAKEN.directions[1], n)),
+                    _ => got.wd.extend(vec![0.0; n]),
+                }
+            }
+            upload(gpu, &got.hd, &mut bufs.h_dot, &mut bufs.host)?;
+            upload(gpu, &got.bd, &mut bufs.b_dot, &mut bufs.host)?;
+            upload(gpu, &got.cd, &mut bufs.c_dot, &mut bufs.host)?;
+            let mut skewed = roots.clone();
+            for e in 0..dim {
+                skewed[dim + e] += SKEW * roots[e];
+            }
+            upload(gpu, &skewed, &mut bufs.skewed, &mut bufs.host)?;
+            let integrals = (part(&*h_mo, 0, m2), part(&*b_mo, 0, qm2));
+            let wd = got.wd.clone();
+            let lwork = s.lwork;
+            // The product at `weights` and `w` over the roots (or the
+            // skewed buffer's) along the first `count` directions, the
+            // partners `count` directions from `partner`'s `(at, count)`.
+            let mut product = |bufs: &mut Bufs,
+                               (weights, w, skew): (&[f64], &[f64], bool),
+                               count: usize,
+                               slot: Option<&[f64]>,
+                               partner: Option<(usize, usize)>| {
+                let ny = weights.len() * dim;
+                let Bufs {
+                    vectors,
+                    skewed,
+                    h_dot,
+                    b_dot,
+                    c_dot,
+                    z,
+                    product,
+                    work,
+                    host,
+                    info,
+                    host_info,
+                    ..
+                } = bufs;
+                let vectors = if skew { &*skewed } else { &*vectors };
+                let (at, len) = partner.unwrap_or((0, 0));
+                qd_pc_hessian_product(
+                    gpu,
+                    &f,
+                    integrals,
+                    (&mut *p.spare, p.sets),
+                    (weights, part(vectors, 0, ny)),
+                    (w, part(&*z, 0, m2)),
+                    (BATCH, SA_PC_FLOOR, lwork),
+                    (
+                        part(&*h_dot, 0, count * m2),
+                        part(&*b_dot, 0, count * qm2),
+                        part(&*c_dot, 0, count * ny),
+                        slot,
+                    ),
+                    (
+                        part(&*h_dot, at * m2, len * m2),
+                        part(&*b_dot, at * qm2, len * qm2),
+                        part(&*c_dot, at * ny, len * ny),
+                    ),
+                    &mut part_mut(product, 0, count * product_len(&f, ny)),
+                    (host, host_info, work),
+                    &mut scratch,
+                    info,
+                )
+            };
+
+            // The skewed roots and partners not one a direction, refused.
+            got.skewed = product(bufs, (&SA2, &W, true), K, None, None)
+                .err()
+                .map(|e| (e.kind, e.to_string()));
+            got.partners = product(bufs, (&SA2, &W, false), K, None, Some((0, 1)))
+                .err()
+                .map(|e| (e.kind, e.to_string()));
+
+            // The SA2 product, every direction with its weight slot.
+            let result = product(bufs, (&SA2, &W, false), K, Some(&wd), None)?;
+            got.p_dot = result.p_dot;
+            got.sa = fields(gpu, (&bufs.product, K), (m2, qm2, ny), &mut bufs.host)?;
+            got.roots = roots.clone();
+
+            // The root signs: along (0, 0, raw ċ) with a still partner,
+            // at the roots, at root 0 negated with its ċ and W's row and
+            // column, and at the negated roots with the raw ċ.
+            let flip = |v: &[f64]| -> Vec<f64> {
+                v.iter()
+                    .enumerate()
+                    .map(|(e, x)| if e < dim { -x } else { *x })
+                    .collect()
+            };
+            let w_flip = [W[0], -W[1], -W[2], W[3]];
+            let still = vec![0.0; ny];
+            upload(gpu, &vec![0.0; 2 * m2], &mut bufs.h_dot, &mut bufs.host)?;
+            upload(gpu, &vec![0.0; 2 * qm2], &mut bufs.b_dot, &mut bufs.host)?;
+            for (vectors, cd, w) in [
+                (roots.clone(), raw.clone(), W),
+                (flip(&roots), flip(&raw), w_flip),
+                (flip(&roots), raw.clone(), w_flip),
+            ] {
+                upload(gpu, &vectors, &mut bufs.skewed, &mut bufs.host)?;
+                let mut both = cd.clone();
+                both.extend(&still);
+                upload(gpu, &both, &mut bufs.c_dot, &mut bufs.host)?;
+                let result = product(bufs, (&SA2, &w, true), 1, None, Some((1, 1)))?;
+                let lifts: Vec<f64> = result.lifts[0]
+                    .lifts
+                    .iter()
+                    .flatten()
+                    .map(|l| l.lift)
+                    .collect();
+                let fields = fields(gpu, (&bufs.product, 1), (m2, qm2, ny), &mut bufs.host)?;
+                got.flips.push((lifts, fields));
+            }
+            upload(gpu, &got.hd, &mut bufs.h_dot, &mut bufs.host)?;
+            upload(gpu, &got.bd, &mut bufs.b_dot, &mut bufs.host)?;
+
+            // One root of weight 1 at W = [1], root 0, its ċ ⊥ both roots.
+            let u0 = ci(0);
+            let cd_one: Vec<f64> = (0..K)
+                .flat_map(|k| match k {
+                    0 | ALONG_W => vec![0.0; dim],
+                    _ => u0.clone(),
+                })
+                .collect();
+            upload(gpu, &cd_one, &mut bufs.c_dot, &mut bufs.host)?;
+            got.root = roots[..dim].to_vec();
+            product(bufs, (&[1.0], &[1.0], false), K, None, None)?;
+            got.qd_one = fields(gpu, (&bufs.product, K), (m2, qm2, dim), &mut bufs.host)?;
+            let len = K * product_len(&f, dim);
+            pc_hessian_product(
+                gpu,
+                &f,
+                integrals,
+                (&mut *p.spare, p.sets),
+                part(&bufs.vectors, 0, dim),
+                part(&bufs.z, 0, m2),
+                (BATCH, SA_PC_FLOOR, lwork),
+                (
+                    part(&bufs.h_dot, 0, K * m2),
+                    part(&bufs.b_dot, 0, K * qm2),
+                    part(&bufs.c_dot, 0, K * dim),
+                ),
+                &mut part_mut(&mut bufs.product, 0, len),
+                (&mut bufs.host, &mut bufs.host_info, &mut bufs.work),
+                &mut scratch,
+                &mut bufs.info,
+            )?;
+            got.single = fields(gpu, (&bufs.product, K), (m2, qm2, dim), &mut bufs.host)?;
+            Ok(())
+        })
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// PC-QD's checks over one run (the module's doc, "PC-QD").
+///
+/// Slow (#3362): `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let plan = water::run(PcProbe, false);
+    let s = &plan.bus().shared;
+    let got = &plan.output(PcProbe).got;
+    let f = s.functional();
+    let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
+    let ny = SA2.len() * dim;
+
+    // RefusesBadInputs.
+    for (what, refused, names) in [
+        ("roots 1e-8 off orthonormal", &got.skewed, "orthonormal"),
+        ("one partner for five directions", &got.partners, "partners"),
+    ] {
+        let (kind, message) = refused.clone().expect("refused");
+        println!("{what}: {message}");
+        assert_eq!(kind, ErrorKind::InvalidConfig, "{what}: {message}");
+        assert!(message.contains(names), "{what}: {message}");
+        assert!(
+            message.contains("nevpt2::qd_pc_hessian_product"),
+            "{what}: {message}"
+        );
+    }
+
+    // At one root it is pc_hessian_product's.
+    let (qd, one) = (&got.qd_one, &got.single);
+    let (y_qd, y_one) = (
+        perpendicular(&qd.y, &got.root),
+        perpendicular(&one.y, &got.root),
+    );
+    for (name, x, y) in [
+        ("ḣ̄", &qd.h, &one.h),
+        ("Λ̇", &qd.lambda, &one.lambda),
+        ("Ẋ", &qd.x, &one.x),
+        ("Ȧ", &qd.a, &one.a),
+        ("ẏ ⊥ c", &y_qd, &y_one),
+    ] {
+        let off = relative(x, y);
+        println!("one root: {name} off pc_hessian_product's by {off:.1e} of its largest");
+        assert!(off <= SAME, "{name} is {off:.1e} off the single state's");
+    }
+
+    // Symmetric over pairs, the weight slots among them.
+    for a in 0..K {
+        for b in a + 1..K {
+            let (ab, s_ab) = pairing(got, (a, b), (m2, qm2, ny));
+            let (ba, s_ba) = pairing(got, (b, a), (m2, qm2, ny));
+            let scale = s_ab.max(s_ba);
+            let off = (ab - ba).abs();
+            println!(
+                "pc pair ({a}, {b}): ⟨d_a, P d_b⟩ {ab:.10e} against {ba:.10e}, off by {off:.1e} \
+                 of {scale:.3e} ({:.1e})",
+                off / scale
+            );
+            assert!(
+                off <= SYMMETRIC * scale,
+                "pc pair ({a}, {b}): asymmetric by {off:e}, past {:e}",
+                SYMMETRIC * scale
+            );
+        }
+    }
+
+    // FollowsTheRootSigns.
+    let [(lifts, at), (lifts_flipped, flipped), (lifts_other, _)] = &got.flips[..] else {
+        panic!("three gauge runs");
+    };
+    let most = largest(lifts);
+    assert!(most > 0.0, "no Schur lift along the direction");
+    let off = worst(lifts_flipped, lifts);
+    println!(
+        "root signs: the lifts off by {:.1e} of the largest {most:.3e}",
+        off / most
+    );
+    assert!(
+        off <= GAUGE_SAME * most,
+        "the lifts move with root 0's sign by {off:e}"
+    );
+    let moved = worst(lifts_other, lifts);
+    println!(
+        "root signs: the raw ċ at the flipped roots moves the lifts by {:.1e}",
+        moved / most
+    );
+    assert!(
+        moved > GAUGE_MOVED * most,
+        "the raw ċ at the flipped roots lifts the same"
+    );
+    let negated = |y: &[f64]| -> Vec<f64> {
+        y.iter()
+            .enumerate()
+            .map(|(e, x)| if e < dim { -x } else { *x })
+            .collect()
+    };
+    for (name, x, y) in [
+        ("ḣ̄", flipped.h.clone(), &at.h),
+        ("Λ̇", flipped.lambda.clone(), &at.lambda),
+        ("ẏ, root 0 negated", negated(&flipped.y), &at.y),
+        ("Ẋ", flipped.x.clone(), &at.x),
+        ("Ȧ", flipped.a.clone(), &at.a),
+    ] {
+        let off = relative(&x, y);
+        println!("root signs: {name} off by {off:.1e} of its largest");
+        assert!(off <= GAUGE_SAME, "root signs: {name} is {off:.1e} off");
     }
 }
 

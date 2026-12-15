@@ -64,6 +64,7 @@ mod nevpt2_qd_lagrangian_device;
 mod nevpt2_qd_lagrangian_dynamic_device;
 mod nevpt2_qd_lagrangian_dynamic_stationarity_device;
 mod nevpt2_qd_lagrangian_stationarity_device;
+mod nevpt2_qd_pc_hessian_product_fd_device;
 mod nevpt2_reference_point_device;
 mod nevpt2_reference_point_hcn_device;
 mod nevpt2_sc_adjoint_device;
