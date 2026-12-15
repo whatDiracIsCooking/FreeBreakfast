@@ -9,10 +9,16 @@
 //! PC, at the default `[hessian] pc_floor`, 1e-10: `nh3_cs_sto3g` (Cs
 //! ammonia, CAS(2,2) over `[3, 5]`) in Cartesians, every block, the other
 //! push gate's case, the cheapest; `h2co_skew_sto3g` in Cartesians and
-//! `hcn_sto3g` in its coordinates, slow. Each is a chain run of the
-//! target, its number the chain's sum, which no `fb-mcscf` function
-//! forms; `hessian.json` holds the key's rows, and under PC `pc_floor`,
-//! each class's `kept` and its `lift_step`.
+//! `hcn_sto3g` in its coordinates, slow, neither recording a degenerate
+//! pair, so the pairs' path is not entered (#3365's numbers, the
+//! `degenerate` part identically zero); and the degenerate inactive pairs
+//! (`cpp-final`'s `pc_nevpt2_degenerate` cases, 6-31G / cc-pVDZ-JKFIT):
+//! `nh3_c3v_631g` (C3v ammonia, CAS(8,7), the virtual e pairs (10, 9) and
+//! (12, 11)), in Cartesians, slow. Each
+//! is a chain run of the target, its number the chain's sum, which no
+//! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
+//! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
+//! `degenerate_pairs` and the `rotation_shift`.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
@@ -30,7 +36,15 @@
 //!   exact arithmetic, the CP and Z-vector residuals reaching the first
 //!   through the first-order form and the device's rounding the second.
 //! - **The CASSCF's energy the reference's within 1e-8 hartree**: the
-//!   guard that the run's root is the reference's.
+//!   guard that the run's root is the reference's, where the reference
+//!   records it (the degenerate pairs' do not, nor a frame: theirs is the
+//!   Cartesians).
+//! - **At a degenerate pair, the Hessian without the pairs' part misses
+//!   the reference by more than ten times its bar** (the page's row): the
+//!   part is what those cases test. **Each turned basis's E_corr is the
+//!   canonical one's within 1e-10 hartree**, PC being invariant to the
+//!   turns: the solves' tolerance, past which a turned reading would be of
+//!   another function.
 //!
 //! **The three steps' files round trip** (`docs/step_files.md`, "The
 //! round-trip tests"), a slow case: each through [`common::round_trip`],
@@ -64,6 +78,8 @@ const ENERGY_BAR: f64 = 1e-8;
 const ASYMMETRY: f64 = 1e-9;
 /// The sum over the atoms' bar, hartree/bohr².
 const SUM_RULE: f64 = 1e-7;
+/// The largest shift of E_corr in a turned basis, hartree.
+const ROTATION_SHIFT: f64 = 1e-10;
 
 /// `fb-mcscf`'s carried reference `<name>.json`.
 fn reference(name: &str) -> serde_json::Value {
@@ -94,8 +110,12 @@ fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
 
 /// Q P Qᵀ of the row-major `p` at the reference's `coordinates.vectors`,
 /// the frame its Hessians are stated in (the identity for
-/// `h2co_skew_sto3g`, the symmetry-adapted coordinates for `hcn_sto3g`).
+/// `h2co_skew_sto3g`, the symmetry-adapted coordinates for `hcn_sto3g`);
+/// `p` as it stands where the reference states none.
 fn in_reference_frame(want: &serde_json::Value, p: &[f64]) -> Vec<f64> {
+    if want.get("coordinates").is_none() {
+        return p.to_vec();
+    }
     let q = rows(&want["coordinates"]["vectors"]);
     let n = q.len();
     let qp: Vec<f64> = (0..n * n)
@@ -124,10 +144,16 @@ fn key(q: &[Vec<f64>]) -> String {
 /// taken into the reference's frame, within its bar, the asymmetry and the
 /// sum rule under theirs, the CASSCF's energy the reference's, and
 /// `hessian.json`'s `coordinates` the key's; under PC its `pc_floor` the
-/// default and its `kept` and `lift_step` each class's.
+/// default, its `kept` and `lift_step` each class's, and its
+/// `rotation_shift` under its bar. Hands back `hessian.json`.
 // FULL CHAIN: the cases' geometries have no committed run directory, and
 // the chain reads the CASSCF's solution, which none holds.
-fn the_hessian_matches(contraction: &str, name: &str, q: Option<&[Vec<f64>]>, output: &str) {
+fn the_hessian_matches(
+    contraction: &str,
+    name: &str,
+    q: Option<&[Vec<f64>]>,
+    output: &str,
+) -> serde_json::Value {
     let want = reference(name);
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
@@ -142,9 +168,10 @@ fn the_hessian_matches(contraction: &str, name: &str, q: Option<&[Vec<f64>]>, ou
     config.output = Some(output.clone());
     let ran = run(config, Backing::Real).expect("the Hessian's run");
     let casscf = ran.plan.output(CasscfStep).energy();
-    let e_casscf = want["energies"]["casscf"].as_f64().unwrap();
-    println!("E_CASSCF {casscf:.12} against {e_casscf:.12}");
-    assert!((casscf - e_casscf).abs() <= ENERGY_BAR, "E_CASSCF {casscf}");
+    if let Some(e_casscf) = want["energies"]["casscf"].as_f64() {
+        println!("E_CASSCF {casscf:.12} against {e_casscf:.12}");
+        assert!((casscf - e_casscf).abs() <= ENERGY_BAR, "E_CASSCF {casscf}");
+    }
     let out = ran.plan.output(Nevpt2HessianStep);
     let want_h = &want[contraction];
     let (hessian, bar) = (square(&want_h["hessian"]), square(&want_h["bar"]));
@@ -153,14 +180,17 @@ fn the_hessian_matches(contraction: &str, name: &str, q: Option<&[Vec<f64>]>, ou
         let top = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         println!("{name}: max |part| {top:.6e}");
     }
-    let casscf_ref = square(&want["casscf"]["hessian"]);
-    let e_cas: Vec<f64> = (out.terms().filter(|(n, _)| ["exy", "cp"].contains(n)))
-        .fold(vec![0.0; hessian.len()], |acc, (_, p)| {
-            acc.iter().zip(p).map(|(a, b)| a + b).collect()
-        });
-    let e_cas = in_reference_frame(&want, &e_cas);
-    let cas_miss = (e_cas.iter().zip(&casscf_ref)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
-    println!("E_cas's share against the reference's CASSCF Hessian: {cas_miss:.2e}");
+    if want.get("casscf").is_some() {
+        let casscf_ref = square(&want["casscf"]["hessian"]);
+        let e_cas: Vec<f64> = (out.terms().filter(|(n, _)| ["exy", "cp"].contains(n)))
+            .fold(vec![0.0; hessian.len()], |acc, (_, p)| {
+                acc.iter().zip(p).map(|(a, b)| a + b).collect()
+            });
+        let e_cas = in_reference_frame(&want, &e_cas);
+        let cas_miss =
+            (e_cas.iter().zip(&casscf_ref)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!("E_cas's share against the reference's CASSCF Hessian: {cas_miss:.2e}");
+    }
     let total = &in_reference_frame(&want, out.total())[..];
     let mut worst = (0.0_f64, 0);
     for (i, ((got, want), bar)) in total.iter().zip(&hessian).zip(&bar).enumerate() {
@@ -221,7 +251,50 @@ fn the_hessian_matches(contraction: &str, name: &str, q: Option<&[Vec<f64>]>, ou
             assert_eq!(classes, Some(8), "{key}: one a class");
         }
         assert!(record.get("defect").is_none(), "no SC report under PC");
+        let shift = record["rotation_shift"].as_f64().unwrap();
+        println!(
+            "degenerate_pairs {}, rotation_shift {shift:.2e}",
+            record["degenerate_pairs"]
+        );
+        assert!(shift <= ROTATION_SHIFT, "rotation_shift {shift:e}");
     }
+    record
+}
+
+/// The part `hessian.json`'s `terms` hold under `name`, row-major.
+fn term(record: &serde_json::Value, name: &str) -> Vec<f64> {
+    square(&record["terms"][name])
+}
+
+/// A degenerate pair's case (`cpp-final`'s `pc_nevpt2_degenerate`), PC in
+/// Cartesians: every element within its bar (the common case's), the
+/// recorded pairs `pairs`, and the Hessian without the pairs' part more
+/// than ten times its bar off the reference somewhere.
+fn the_degenerate_pairs_hessian_matches(name: &str, pairs: &[[usize; 2]], output: &str) {
+    let record = the_hessian_matches("pc", name, None, output);
+    let got: Vec<[usize; 2]> = serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
+    assert_eq!(got, pairs, "the recorded pairs");
+    let want = &reference(name)["pc"];
+    let (hessian, bar) = (square(&want["hessian"]), square(&want["bar"]));
+    let part = term(&record, "degenerate");
+    let symmetric = |h: &[f64], i: usize| {
+        let n = (h.len() as f64).sqrt() as usize;
+        0.5 * (h[i] + h[(i % n) * n + i / n])
+    };
+    let mut sum: Vec<f64> = vec![0.0; hessian.len()];
+    for (name, _) in record["terms"].as_object().unwrap() {
+        if name != "degenerate" {
+            for (s, t) in sum.iter_mut().zip(term(&record, name)) {
+                *s += t;
+            }
+        }
+    }
+    let without = (0..sum.len())
+        .map(|i| (symmetric(&sum, i) - hessian[i]).abs() / bar[i])
+        .fold(0.0_f64, f64::max);
+    let part = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    println!("{name}: the pairs' part {part:.3e}; without it the worst element {without:.1} bars");
+    assert!(without > 10.0, "without the pairs' part {without} bars");
 }
 
 /// `hcn_sto3g` in its golden's symmetry-adapted coordinates (C2v's A1, B1
@@ -238,7 +311,7 @@ fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
         return;
     }
     let q = rows(&reference("hcn_sto3g")["coordinates"]["vectors"]);
-    the_hessian_matches("sc", "hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
+    let _ = the_hessian_matches("sc", "hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
 }
 
 /// `h2co_skew_sto3g` in Cartesians, the key absent: #3363's numbers. A
@@ -252,7 +325,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_hessian_matches("sc", "h2co_skew_sto3g", None, "nevpt2_hessian_sc");
+    let _ = the_hessian_matches("sc", "h2co_skew_sto3g", None, "nevpt2_hessian_sc");
 }
 
 /// `h2co_skew_sto3g` in coordinates that turn each atom's x and y a
@@ -269,7 +342,7 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
         let x = 3 * a;
         (q[x][x + 1], q[x + 1][x], q[x + 2][x + 2]) = (1.0, -1.0, 1.0);
     }
-    the_hessian_matches("sc", "h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
+    let _ = the_hessian_matches("sc", "h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
 }
 
 /// The PC Hessian of `nh3_cs_sto3g` in Cartesians, every block, its
@@ -280,10 +353,12 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // chain reads the CASSCF's solution, which none holds.
 fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
-    the_hessian_matches("pc", "nh3_cs_sto3g", None, "nevpt2_hessian_pc_nh3");
+    let _ = the_hessian_matches("pc", "nh3_cs_sto3g", None, "nevpt2_hessian_pc_nh3");
 }
 
-/// The PC Hessian of `h2co_skew_sto3g` in Cartesians. A slow case.
+/// The PC Hessian of `h2co_skew_sto3g` in Cartesians, no pair recorded:
+/// the pairs' path is not entered, its part identically zero, so the
+/// total is #3365's sum. A slow case.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the case's geometry has no committed run directory, and the
@@ -293,7 +368,14 @@ fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_hessian_matches("pc", "h2co_skew_sto3g", None, "nevpt2_hessian_pc_h2co");
+    let record = the_hessian_matches("pc", "h2co_skew_sto3g", None, "nevpt2_hessian_pc_h2co");
+    assert_eq!(record["degenerate_pairs"], serde_json::json!([]), "no pair");
+    assert_eq!(record["rotation_shift"].as_f64(), Some(0.0), "no turn");
+    let part = term(&record, "degenerate");
+    assert!(
+        part.iter().all(|v| v.to_bits() == 0),
+        "the pairs' part is +0.0"
+    );
 }
 
 /// The PC Hessian of `hcn_sto3g` in its golden's symmetry-adapted
@@ -308,7 +390,26 @@ fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
         return;
     }
     let q = rows(&reference("hcn_sto3g")["coordinates"]["vectors"]);
-    the_hessian_matches("pc", "hcn_sto3g", Some(&q), "nevpt2_hessian_pc_hcn");
+    let _ = the_hessian_matches("pc", "hcn_sto3g", Some(&q), "nevpt2_hessian_pc_hcn");
+}
+
+/// C3v ammonia's PC Hessian, its virtual e pairs exactly degenerate, in
+/// Cartesians. A slow case: about a minute on the gfx1200, a third of it
+/// the pairs' twelve products.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_degenerate_pairs_hessian_matches(
+        "nh3_c3v_631g",
+        &[[10, 9], [12, 11]],
+        "nevpt2_hessian_pc_nh3_c3v",
+    );
 }
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]

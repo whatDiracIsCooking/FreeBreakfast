@@ -2,7 +2,8 @@
 //! module of its own beside the step's body, which would pass its length's
 //! cap with it: SC's [`sc_product_terms`] with its partners, or every
 //! coordinate's [`pc_hessian_product`] at the run's floor, paired with the
-//! coordinates' stacks by three gemms, and what PC reports of it.
+//! coordinates' stacks by three gemms, what PC reports of it, and the
+//! terms of the degenerate pairs PC's rule recorded ([`degenerate_terms`]).
 
 use std::ops::DerefMut;
 
@@ -13,11 +14,15 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{ProductTerms, sc_product_terms};
+use fb_mcscf::nevpt2::hessian::{
+    Coordinates, ProductTerms, degenerate_pairs, degenerate_terms, sc_product_terms,
+};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, sc_hessian_product_scratch,
 };
+use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
@@ -118,17 +123,27 @@ impl Product<'_> {
             Product::Pc(pc) => &pc.hvp[..k * k],
         }
     }
+
+    /// PC's degenerate pairs' part, `k × k` column-major; empty under SC.
+    pub(super) fn degenerate(&self) -> &[f64] {
+        match self {
+            Product::Sc(_) => &[],
+            Product::Pc(pc) => &pc.degenerate,
+        }
+    }
 }
 
 /// The product of the step's doc, stage 4, at the point `(h_mo, b_mo,
 /// vector)` and `nevpt2_response`'s z^c `z`, over the coordinates'
 /// `stacks`: SC's [`sc_product_terms`] where `pc` is none, else
-/// [`pc_terms`] at it in the tenants `t` of `lease`. `end`, `h_work` and
-/// `work` are the layout's host end, host work and device scratch.
+/// [`pc_terms`] at it in the tenants `t` of `lease`, then the terms of
+/// PC's degenerate pairs, `records` along the Cartesians, in the
+/// coordinates `q`. `end`, `h_work` and `work` are the layout's host end,
+/// host work and device scratch.
 ///
 /// # Errors
 /// [`sc_product_terms`]' (`Numerical` naming every refused pair) or
-/// [`pc_terms`]'.
+/// [`pc_terms`]'; [`degenerate_pairs`]' and [`degenerate_terms`]'.
 #[allow(
     clippy::too_many_arguments,
     reason = "the product's operands, as the two contractions take them"
@@ -144,7 +159,10 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
     point_mo: (Part<'_, f64>, Part<'_, f64>),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (vector, z): (Part<'_, f64>, Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (stacks, (records, q)): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (&[Degenerate], &Coordinates),
+    ),
     (end, h_work, work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64], &mut D),
 ) -> Result<Product<'l>> {
     let Some(pc) = pc else {
@@ -163,18 +181,53 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
     let [mut products, mut paired] = t.products.map(|s| lease.device(GPU0, s));
     let mut info = lease.device(GPU0, t.info);
     let mut host_info = Some(lease.pinned(GPU0, t.h_info));
-    let terms = pc_terms(
+    let mut terms = pc_terms(
         held,
         (f, pc),
         point_mo,
-        (sigma, strings),
+        (&mut *sigma, strings),
         (vector, z),
         stacks,
         (&mut products, &mut paired),
-        (end, &mut host_info, h_work),
-        (work, &mut info),
+        (&mut *end, &mut host_info, &mut *h_work),
+        (&mut *work, &mut info),
         lease.pinned(GPU0, t.h_hvp),
     )?;
+    terms.pairs = degenerate_pairs(records)?;
+    if terms.pairs.is_empty() {
+        return Ok(Product::Pc(terms));
+    }
+    let _stage = scope!(info, "degenerate pairs");
+    // φ^P_i and d^P_i, `i + k P`, from the Cartesian records: Σ_x Q_ix of
+    // each, Q's row i at `i n_x`.
+    let (k, np) = (q.k(), terms.pairs.len());
+    let n_x = q.rows().len() / k.max(1);
+    #[allow(clippy::disallowed_macros, reason = "two np k doubles on the host")]
+    let (mut phi, mut split) = (vec![0.0; np * k], vec![0.0; np * k]);
+    for d in records {
+        let at = (terms.pairs.iter()).position(|p| *p == [d.p, d.q]);
+        let at = at.unwrap_or_default();
+        for i in 0..k {
+            let q_ix = q.rows()[i * n_x + d.coordinate];
+            phi[at * k + i] += q_ix * d.f;
+            split[at * k + i] += q_ix * d.split;
+        }
+    }
+    let got = degenerate_terms(
+        held.gpu(GPU0),
+        f,
+        point_mo,
+        (sigma, strings),
+        vector,
+        (BATCH, pc.floor, pc.lwork),
+        (&terms.pairs, &phi, &split, terms.energy),
+        stacks,
+        &mut lease.device(GPU0, t.degenerate),
+        (end, &mut host_info, h_work),
+        work,
+        &mut info,
+    )?;
+    (terms.degenerate, terms.rotation_shift) = (got.part, got.rotation_shift);
     Ok(Product::Pc(terms))
 }
 
@@ -182,11 +235,17 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
 /// column-major, (i, j) at `i + k j`, not symmetrized; each class's
 /// smallest kept metric eigenvalue over its largest, and its smallest
 /// Schur-lift step t* over the coordinates, bohr, `None` where nothing
-/// lifts; both in `Class::ALL`'s order.
+/// lifts; both in `Class::ALL`'s order; E_corr at the point; the
+/// degenerate pairs, their part (`k × k` column-major, zero where there
+/// are none) and the largest shift of E_corr in a turned basis.
 pub(super) struct PcTerms<'l> {
     pub(super) hvp: PinnedScratch<'l, f64>,
     pub(super) kept: [f64; 8],
     pub(super) lift_step: [Option<f64>; 8],
+    pub(super) energy: f64,
+    pub(super) pairs: Vec<[usize; 2]>,
+    pub(super) degenerate: Vec<f64>,
+    pub(super) rotation_shift: f64,
 }
 
 /// [`PcTerms`] over the k coordinates' tangents `stacks` (ḣ, Ḃ and ċ,
@@ -274,9 +333,15 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         let least = (got.lifts.iter()).fold(f64::INFINITY, |l, lifts| l.min(lifts[c].step));
         lift_step[c] = least.is_finite().then_some(least);
     }
+    #[allow(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
+    let degenerate = vec![0.0; k * k];
     Ok(PcTerms {
         hvp,
         kept,
         lift_step,
+        energy: got.energies.total,
+        pairs: Vec::new(),
+        degenerate,
+        rotation_shift: 0.0,
     })
 }

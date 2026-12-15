@@ -18,8 +18,9 @@ use crate::steps::nevpt2::options::Contraction;
 /// `nevpt2_hessian_response`'s parts by name, in the order
 /// [`Nevpt2HessianResponseOutput::parts`] holds them: the Z terms' three
 /// places (L_AB, I^x Z against λ in both orders, the third derivative
-/// along Z), Σ ⟨t_A, HVP t_B⟩, τκ, κκ and the κ_oo rows.
-pub(crate) const PARTS: [&str; 7] = [
+/// along Z), Σ ⟨t_A, HVP t_B⟩, τκ, κκ, the κ_oo rows and PC's degenerate
+/// pairs' terms (zero under SC).
+pub(crate) const PARTS: [&str; 8] = [
     "z_lxy",
     "z_lx",
     "z_third",
@@ -27,13 +28,14 @@ pub(crate) const PARTS: [&str; 7] = [
     "rotation_tau",
     "rotation_kappa",
     "koo_rows",
+    "degenerate",
 ];
 
 /// What `nevpt2_hessian_response` found beside its parts: SC's defect,
 /// pairs and t_mix (0, 0 and null under PC, which takes no partners and
-/// has no mixing step), PC's kept eigenvalues and lift steps (absent
-/// under SC), and max |κ_oo|.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+/// has no mixing step), PC's kept eigenvalues, lift steps, degenerate
+/// pairs and rotation shift (absent under SC), and max |κ_oo|.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Report {
     /// The largest accepted pair's weighted defect, 0 when none.
     pub defect: f64,
@@ -55,12 +57,23 @@ pub struct Report {
     /// nothing lifts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lift_step: Option<[Option<f64>; 8]>,
+    /// Under PC, the inactive pairs `[p, q]` (q < p) its degenerate-pair
+    /// rule took, unrotated, their terms the `degenerate` part
+    /// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degenerate_pairs: Option<Vec<[usize; 2]>>,
+    /// Under PC, the largest |E_corr| shift of a basis turned within the
+    /// pairs against the canonical one, hartree: round-off, PC being
+    /// invariant to the turns; 0 with no pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_shift: Option<f64>,
 }
 
 /// Every NEVPT2 part of the one-root Hessian but the skeleton, `3 n_atom ×
 /// 3 n_atom` each at `x 3 n_atom + y`, hartree/bohr², by name
-/// (`z_lxy`, `z_lx`, `z_third`, `hvp`, `rotation_tau`, `rotation_kappa`
-/// and `koo_rows`), each as summed, not symmetrized; and the run's report.
+/// (`z_lxy`, `z_lx`, `z_third`, `hvp`, `rotation_tau`, `rotation_kappa`,
+/// `koo_rows` and `degenerate`), each as summed, not symmetrized; and the
+/// run's report.
 pub struct Nevpt2HessianResponseOutput {
     pub(super) parts: HeapSlab<f64>,
     pub(super) report: Report,
@@ -76,10 +89,10 @@ impl Nevpt2HessianResponseOutput {
     }
 
     /// The defect, the partnered pairs, t_mix, max |κ_oo| and PC's kept
-    /// eigenvalues and lift steps.
+    /// eigenvalues, lift steps, degenerate pairs and rotation shift.
     #[must_use]
     pub fn report(&self) -> Report {
-        self.report
+        self.report.clone()
     }
 
     /// The directions a chunk of the SC product takes: the widest whose
@@ -136,8 +149,9 @@ pub struct Nevpt2HessianOutput {
 /// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
 /// table holds them: E_xy, E_cas's response E_xλ λ^y, then every NEVPT2
 /// part ([`PARTS`]'s, the skeleton among them).
-pub(super) const TERMS: [&str; 10] = [
+pub(super) const TERMS: [&str; 11] = [
     "exy", "cp", PARTS[0], PARTS[1], PARTS[2], "skeleton", PARTS[3], PARTS[4], PARTS[5], PARTS[6],
+    PARTS[7],
 ];
 
 impl Nevpt2HessianOutput {
@@ -187,7 +201,7 @@ impl Nevpt2HessianOutput {
 const RESPONSE_RECORD: &str = "nevpt2_hessian_response.json";
 
 /// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy`, the
-/// parts `7 × 3 n_atom × 3 n_atom` in C order.
+/// parts `8 × 3 n_atom × 3 n_atom` in C order.
 pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
     let x = 3 * dims.n_atom;
     let parts: HostArray<Nevpt2HessianResponseOutput> = (|o| &o.parts, |o| &mut o.parts);
@@ -272,13 +286,18 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["pc_floor"] = json!(out.pc_floor);
             record["kept"] = json!(r.kept);
             record["lift_step"] = json!(r.lift_step);
+            record["degenerate_pairs"] = json!(r.degenerate_pairs);
+            record["rotation_shift"] = json!(r.rotation_shift);
         }
     }
     if let Some(q) = &shared.options::<Hessian<crate::Scf>>().coordinates {
         record["coordinates"] = json!(q);
     }
     if out.terms.is_some() {
+        // `degenerate` is PC's alone.
+        let pc = out.contraction == Contraction::Pc;
         record["terms"] = (out.terms())
+            .filter(|(name, _)| pc || *name != PARTS[7])
             .map(|(name, t)| (name.to_owned(), rows(t, x)))
             .collect::<serde_json::Map<_, _>>()
             .into();

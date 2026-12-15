@@ -1,7 +1,8 @@
 //! `nevpt2_hessian_response`'s `compute` (the step's doc), in a module of
 //! its own beside the step, which would pass its length's cap with it:
 //! the point, the tangents a run of atoms at a time, SC's mixing refusal,
-//! the product, SC's or PC's, and the rotation terms, then the Z terms.
+//! the product, SC's or PC's, PC's degenerate pairs and the rotation
+//! terms, then the Z terms.
 
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::Status;
@@ -88,14 +89,8 @@ pub(super) fn compute(
         (&dims.eri, &shared.basis),
         held,
         (h, c, n),
-        (
-            &mut hc,
-            &mut h_mo,
-            &mut b_mo,
-            io.take().expect("the copies' host end is home"),
-        ),
+        (&mut hc, &mut h_mo, &mut b_mo, scratch.pinned(GPU0, t.h_b)),
     )?;
-    io = Some(b_end);
     let point_mo = (part(&h_mo, 0, m2), part(&b_mo, 0, qm2));
     let [mut h_eff, mut eri_aa, mut ppaa, mut papa] = t.integrals.map(dev);
     let mut into = ActiveSpaceInto {
@@ -192,7 +187,7 @@ pub(super) fn compute(
         c,
         lambda: (part(&lambda_o, 0, x * count), part(&lambda_c, 0, x * dim)),
     };
-    let max_kappa_oo = stacks(
+    let (max_kappa_oo, records) = stacks(
         (manager, shared, aux),
         held,
         &mut walk,
@@ -258,7 +253,7 @@ pub(super) fn compute(
         point_mo,
         (&mut sigma, strings),
         (vector, part(&zc, 0, m2)),
-        stacks,
+        (stacks, (&records, &q_rows)),
         (&mut end, &mut h_work[..], &mut work),
     )?;
     drop(stage);
@@ -270,12 +265,7 @@ pub(super) fn compute(
         adjoint.h_bar,
         &mut h_bar,
     )?);
-    io = Some(copy_up(
-        held,
-        io.take().expect("the copies' host end is home"),
-        adjoint.lambda,
-        &mut lambda,
-    )?);
+    let _ = copy_up(held, b_end, adjoint.lambda, &mut lambda)?;
     let rotation = rotation_terms(
         held.gpu(GPU0),
         &f,
@@ -342,7 +332,12 @@ pub(super) fn compute(
         (&lambda_columns, &h_lxl[..x * size], &h_y[..x * size]),
         (
             product.hvp(x),
-            [&rotation.tau, &rotation.kappa, &rotation.kappa_oo],
+            [
+                &rotation.tau,
+                &rotation.kappa,
+                &rotation.kappa_oo,
+                product.degenerate(),
+            ],
         ),
     );
     let h_z = down(held, h_y, &z, size)?;
@@ -388,6 +383,8 @@ pub(super) fn compute(
         max_kappa_oo,
         kept: pc.map(|pc| pc.kept),
         lift_step: pc.map(|pc| pc.lift_step),
+        degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
+        rotation_shift: pc.map(|pc| pc.rotation_shift),
     };
     Ok(())
 }

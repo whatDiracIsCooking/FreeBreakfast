@@ -33,13 +33,14 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 ///
 /// ```text
 /// d²E/dx dy = E_xy + E_xλ λ^y + z_lxy + z_lx + z_third + skeleton + hvp
-///           + rotation_tau + rotation_kappa + koo_rows
+///           + rotation_tau + rotation_kappa + koo_rows + degenerate
 /// ```
 ///
 /// E_xy from `casscf_df_hessian`'s device pieces and, on the host pool,
 /// its one-electron, overlap, metric and nuclear terms; E_xλ λ^y
 /// `casscf_hessian_response`'s; the Z terms, the product, the rotation
-/// terms and the κ_oo rows `nevpt2_hessian_response`'s; the skeleton
+/// terms, the κ_oo rows and PC's degenerate pairs'
+/// `nevpt2_hessian_response`'s; the skeleton
 /// `nevpt2_hessian_skeleton`'s; each `3 n_atom × 3 n_atom` at
 /// `x 3 n_atom + y`, hartree/bohr², by
 /// [`total`](fb_mcscf::df_hessian::total): their sum, its asymmetry

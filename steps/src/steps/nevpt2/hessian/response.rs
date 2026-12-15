@@ -43,7 +43,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    [`accumulate`](fb_mcscf::nevpt2::hessian::accumulate) takes into the
 ///    coordinates' stacks; ċ and κ_nr from the CP columns in the
 ///    coordinates; under PC the tangents take its degenerate-pair rule,
-///    and a pair it records is refused, not built (#3367);
+///    each pair it records left unrotated;
 /// 3. under SC the mixing refusal,
 ///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step) at the
 ///    CASSCF's canonical orbital energies (f's core and virtual blocks are
@@ -56,7 +56,11 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
 ///    at `[hessian] pc_floor`, no partners, paired with the stacks by
 ///    three gemms, and each class's kept eigenvalue and smallest lift
-///    step reported;
+///    step reported; then the recorded pairs' own terms,
+///    [`degenerate_terms`](fb_mcscf::nevpt2::hessian::degenerate_terms),
+///    each read by the product at z = 0 in bases turned within the pairs,
+///    with the pairs and the largest shift of E_corr in a turned basis
+///    reported;
 /// 5. τκ, κκ and the κ_oo rows,
 ///    [`rotation_terms`](fb_mcscf::nevpt2::hessian::rotation_terms) at its
 ///    adjoint (h̄, Λ);
@@ -67,7 +71,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    [`sa_terms::Tenants::lxy`] at the point.
 ///
 /// Stages 3 to 5 are along the coordinates, and their parts come back to
-/// Cartesians as Qᵀ P Q. Its `Output` is the seven parts by name, `3 n_atom
+/// Cartesians as Qᵀ P Q. Its `Output` is the eight parts by name, `3 n_atom
 /// × 3 n_atom` each in Cartesians, and the report, whose coordinates are
 /// Q's rows.
 ///
@@ -223,7 +227,7 @@ impl Entry for Nevpt2HessianResponseStep {
     }
 
     fn lines(out: &Nevpt2HessianResponseOutput, _: &Shared) -> Vec<String> {
-        let r = out.report;
+        let r = &out.report;
         let largest = |p: &[f64]| p.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let parts: Vec<String> = (out.parts())
             .map(|(name, p)| format!("{name} {:.3e}", largest(p)))
