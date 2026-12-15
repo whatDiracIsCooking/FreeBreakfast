@@ -160,8 +160,10 @@ Z-vector:
 - **A saddle is refused.** Before the Z-vector, once an H̃, the probe
   column of the Hessian's CP solve, the same function
   (`fb_mcscf::zvector::Tenants::probe`; [`casscf_hessian.md`](casscf_hessian.md),
-  "Config"): H̃ u = −s for a fixed unit s by the same `pcg` to the same
-  tolerance. A direction with `p·Ap ≤ 0` met on the way, or the
+  "Config"): H̃ u = −s for a fixed unit s by the same `pcg` to its own
+  stop, a residual of 1e-2 / √n over the n pairs (the looser of that and
+  the Z-vector's tolerance; `fb_mcscf::zvector`, "The block solve", 2.,
+  has the argument). A direction with `p·Ap ≤ 0` met on the way, or the
   Rayleigh quotient −u·s / u·u at or under 1e-8 of max diag(H), is a
   `Divergence` naming it: the CASSCF stopped at a saddle point of the
   averaged energy, or a singular one, where the gradient is still that
