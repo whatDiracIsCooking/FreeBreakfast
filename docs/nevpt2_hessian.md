@@ -67,7 +67,7 @@ energy's and the gradient's modules do. The Hessian adds:
 
 What it reads of `fb_mcscf`: `adjoint_xy` (#3346), the DF second
 derivative at an MO adjoint; the z terms at a caller's multipliers, in
-`sa_terms` (#3347, #3460, #3461), and ζ's three shares, in `hessian`
+`sa_terms` (#3347, #3460, #3461), and ζ's three shares, in `zeta_terms`
 (#3352); `third_derivative`, `derivative`, `exy`, `relaxed_hessian` and
 `zvector` as the CASSCF Hessian uses them; `dynamic_weights`' W′ and W″
 and `dynamic_hessian`'s corrections. `fb-steps` holds the steps under
@@ -960,7 +960,11 @@ memory beside the budget's charge, all on CUDA on one card.
 | PC's fixed walk: the reverse at held multipliers, eigenbasis and base matrices | #3985 |
 | PC's second order: the class solve's tangent, Sijr, Srsi, Srs, Sij | #3350 |
 | The single-state parameter response and t_x, with κ_oo | #3351 |
-| ζ's three shares | #3352 |
+| ζ's references, `zeta_terms.json` | #4067 |
+| `zeta_terms` and ζ's skeleton share ∂²T/∂R∂R | #4069 |
+| ζ's mixed share ∂²T/∂R∂λ | #4070 |
+| ζ's xx share's orbital and CI blocks | #4071 |
+| ζ's xx share's orbital–CI block and the whole xx share | #3352 |
 | PC's second order: Sir, Sr and Si at the adjoint's floor, the kept span's rotation left out | #3353 |
 | PC's second order: the kept span's rotation | #4040 |
 | PC's second order: the Schur lift, on `hcn_sto3g` | #4041 |
