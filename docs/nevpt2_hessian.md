@@ -50,7 +50,7 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`tangent`** (#3344, #3348): the builders' forward tangent along
   (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
 - **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
-  #3353) and **`qd_hvp`** (#3354, #4033, #3357): the class walks' and the pair
+  #3353, #4040, #4041) and **`qd_hvp`** (#3354, #4033, #3357): the class walks' and the pair
   walks' second-order halves.
 - **`hessian_product`** (#3355, #3992, #3993, #3994, #4013, #4018,
   #3358, #3359, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
@@ -921,7 +921,9 @@ memory beside the budget's charge, all on CUDA on one card.
 | PC's second order: the class solve's tangent, Sijr, Srsi, Srs, Sij | #3350 |
 | The single-state parameter response and t_x, with κ_oo | #3351 |
 | ζ's three shares | #3352 |
-| PC's second order: Sir, Sr, Si, the floor, the kept span's rotation and the Schur lift | #3353 |
+| PC's second order: Sir, Sr and Si at the adjoint's floor, the kept span's rotation left out | #3353 |
+| PC's second order: the kept span's rotation | #4040 |
+| PC's second order: the Schur lift, on `hcn_sto3g` | #4041 |
 | SC-QD's effective Hamiltonian's product, without empty tuples | #3354 |
 | SC-QD's empty tuples on every ket, the coupling defects and the partners | #4033 |
 | `adjoint_tangent`, the product's core along (ḣ, Ḃ, 0): Jᵀ Ė and J̇ᵀ Ē, the class walk's second order passed in | #3355 |

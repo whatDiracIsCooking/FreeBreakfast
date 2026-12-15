@@ -14,7 +14,7 @@
 //!   within 1e-7 of the contraction's largest term, the field-by-field
 //!   products. **No mode is dropped and none is near the cut**: at the
 //!   point each class's cut drops nothing, so no structural null mode is
-//!   cut and the kept span's rotation (#3353's) is not in the derivative,
+//!   cut and the kept span's rotation (#4040's) is not in the derivative,
 //!   and its smallest kept metric eigenvalue is `KEPT_GAP` above the
 //!   round-off cut. The class energy and the contraction at the
 //!   undisplaced inputs are the guard, within 1e-12.
@@ -87,21 +87,21 @@ const CLASSES: [Class; 4] = [Class::Sijr, Class::Srsi, Class::Srs, Class::Sij];
 /// A variant: its key, its golden case, dm1's scale and whether its core
 /// and virtual orbitals are mixed (the layout `load` and `mix` share with
 /// `nevpt2_sc_hvp_device.rs`).
-struct Variant {
-    key: &'static str,
-    case: &'static str,
-    dm1: f64,
-    mixed: bool,
+pub(crate) struct Variant {
+    pub(crate) key: &'static str,
+    pub(crate) case: &'static str,
+    pub(crate) dm1: f64,
+    pub(crate) mixed: bool,
 }
 
-const VARIANT: Variant = Variant {
+pub(crate) const VARIANT: Variant = Variant {
     key: "cas44_casscf_mixed",
     case: "n2_ccpvdz_cas44_casscf_df",
     dm1: 1.0,
     mixed: true,
 };
 
-fn case_dir(name: &str) -> PathBuf {
+pub(crate) fn case_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/nevpt2")
         .join(name)
@@ -134,14 +134,14 @@ fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
 
 /// The golden array `name` of the case at `dir`, its shape and its
 /// elements row-major.
-fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let a = read_npy(&dir.join(format!("{name}.npy"))).unwrap();
     let reversed: Vec<usize> = a.shape.iter().rev().copied().collect();
     let axes: Vec<usize> = (0..reversed.len()).rev().collect();
     (a.shape, permuted(&a.data, &reversed, &axes))
 }
 
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+pub(crate) fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
     let len = values.len().max(1);
     let mut buf = budget.device::<f64>(0, len);
     let mut staged = budget.pinned::<f64>(0, len);
@@ -150,7 +150,12 @@ fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64
     buf
 }
 
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usize) -> Vec<f64> {
+pub(crate) fn download(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    buf: &DeviceBuf<f64>,
+    len: usize,
+) -> Vec<f64> {
     let host = budget.pinned::<f64>(0, len.max(1));
     let host = stream
         .download(host, &part(buf, 0, len))
@@ -160,7 +165,7 @@ fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usi
     host[..len].to_vec()
 }
 
-fn ledger() -> Ledger {
+pub(crate) fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
@@ -186,14 +191,14 @@ const FIELDS: [&str; 12] = [
 
 /// A point of the inputs, or a direction or a bar of the same shape.
 #[derive(Clone)]
-struct Point {
-    fields: Vec<Vec<f64>>,
-    b: Vec<f64>,
+pub(crate) struct Point {
+    pub(crate) fields: Vec<Vec<f64>>,
+    pub(crate) b: Vec<f64>,
 }
 
 impl Point {
     /// `self + t d`.
-    fn moved(&self, d: &Point, t: f64) -> Point {
+    pub(crate) fn moved(&self, d: &Point, t: f64) -> Point {
         let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + t * y).collect();
         Point {
             fields: self
@@ -207,7 +212,7 @@ impl Point {
     }
 
     /// The products ⟨self, other⟩, field by field, then B's.
-    fn terms(&self, other: &Point) -> Vec<f64> {
+    pub(crate) fn terms(&self, other: &Point) -> Vec<f64> {
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
         let mut out: Vec<f64> = self
             .fields
@@ -221,7 +226,7 @@ impl Point {
 }
 
 /// A variant's undisplaced point and counts, all-electron.
-fn load(v: &Variant) -> (Counts, Point) {
+pub(crate) fn load(v: &Variant) -> (Counts, Point) {
     let dir = case_dir(v.case);
     let (aa_shape, _) = must(&dir, "B_aa");
     let (cv_shape, _) = must(&dir, "B_cv");
@@ -350,7 +355,7 @@ fn mix(p: &mut Point, c: &Counts) {
 
 /// The unit vector of `seed` shaped as `at`: each field and B a unit
 /// vector of its own.
-fn direction(seed: u64, at: &Point) -> Point {
+pub(crate) fn direction(seed: u64, at: &Point) -> Point {
     Point {
         fields: at
             .fields
@@ -385,16 +390,16 @@ fn corner(
 }
 
 /// A point (or a direction) on GPU 0.
-struct OnCard {
-    blocks: MoBlocks<DeviceBuf<f64>>,
+pub(crate) struct OnCard {
+    pub(crate) blocks: MoBlocks<DeviceBuf<f64>>,
     /// The fields but the orbital energies, then δ.
-    arrays: Vec<DeviceBuf<f64>>,
-    e_core: Vec<f64>,
-    e_virt: Vec<f64>,
+    pub(crate) arrays: Vec<DeviceBuf<f64>>,
+    pub(crate) e_core: Vec<f64>,
+    pub(crate) e_virt: Vec<f64>,
 }
 
 impl OnCard {
-    fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
+    pub(crate) fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
         let (nc, n, nv) = (c.core, c.act, c.virt);
         let (a, v) = (nc, nc + n);
         let on = (c, v + nv);
@@ -419,7 +424,7 @@ impl OnCard {
         }
     }
 
-    fn inputs(&self, p: &Point) -> EnergyInputs<'_> {
+    pub(crate) fn inputs(&self, p: &Point) -> EnergyInputs<'_> {
         let a = &self.arrays;
         let w = |k: usize| part(&a[k], 0, p.fields[k].len());
         EnergyInputs {
@@ -443,7 +448,7 @@ impl OnCard {
 /// Zeroed bars on the card shaped as `p`, `run` handed them as
 /// `EnergyBars` and Λ, and their values brought back as a [`Point`] (Λ in
 /// B's place).
-fn with_bars<R>(
+pub(crate) fn with_bars<R>(
     budget: &Budget<'_>,
     stream: &Stream,
     p: &Point,
@@ -490,7 +495,7 @@ fn with_bars<R>(
 }
 
 /// syevd's work at every order up to the largest basis.
-fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
+pub(crate) fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
     let d = c.act.pow(3).max(2 * c.act.pow(2));
     syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap()
 }
@@ -596,7 +601,7 @@ fn hvp(
 
 /// The fixed random unit weight the bars are contracted with, shaped as
 /// `at`.
-fn weight(at: &Point) -> Point {
+pub(crate) fn weight(at: &Point) -> Point {
     let all = fd::direction(
         TAKEN.seed,
         at.fields.iter().map(Vec::len).sum::<usize>() + at.b.len(),
@@ -618,7 +623,7 @@ fn key(v: &Variant, class: Class) -> String {
     format!("{}/{class:?}", v.key)
 }
 
-fn largest(terms: &[f64]) -> f64 {
+pub(crate) fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
