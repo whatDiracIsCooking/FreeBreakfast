@@ -214,6 +214,9 @@ struct Shared {
     /// syevd's work at n_mo, the rotation's, queried on gpu0 before the
     /// plan.
     lwork: usize,
+    /// The CI response's share of ‖g‖, `Tenants::response_per_gradient`'s,
+    /// or the loop's own.
+    share: Option<f64>,
 }
 
 struct Run {
@@ -506,6 +509,9 @@ impl Step<Run> for SolveS {
         staging = upload(held, &r.c, &mut out.c, staging)?;
 
         let mut tenants = out.spans.take().expect("the layout is home").carve(lease);
+        if let Some(share) = s.share {
+            tenants.response_per_gradient(share);
+        }
         let options = Options {
             conv_tol_grad: CONV_TOL_GRAD,
             ..Options::default()
@@ -598,8 +604,9 @@ impl Step<Run> for SolveS {
     }
 }
 
-/// The plan of `name` on gpu0, budgeted and run.
-fn run(name: &str) -> Plan<Run> {
+/// The plan of `name` on gpu0, its response at `share` of ‖g‖ or the
+/// loop's own, budgeted and run.
+fn run(name: &str, share: Option<f64>) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let case = case(name);
     let place =
@@ -659,6 +666,7 @@ fn run(name: &str) -> Plan<Run> {
             alpha,
             beta,
             lwork,
+            share,
         },
         eri: Slot::new(),
         solve: Slot::new(),
@@ -674,7 +682,12 @@ fn run(name: &str) -> Plan<Run> {
 
 /// Every check of one case's solve (the module's list), and its table row.
 fn check(name: &str) {
-    let plan = run(name);
+    check_at(name, None);
+}
+
+/// [`check`] with the response at `share` of ‖g‖ or the loop's own.
+fn check_at(name: &str, share: Option<f64>) {
+    let plan = run(name, share);
     let r = &plan.bus().shared.case;
     let out = plan.output(SolveS);
     let sol = out.solution.as_ref().expect("the solution");
@@ -786,6 +799,15 @@ fn check(name: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn h2o_631g_reaches_pyscfs_df_casscf() {
     check("h2o_631g");
+}
+
+/// The fast case with the CI response at the C++ tree's fixed 1e-8 in
+/// every step (`docs/casscf.md`, "The response's stop"): the path the
+/// loop's own stop is measured against reaches the same solution.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2o_631g_at_the_fixed_response_stop_reaches_pyscfs_df_casscf() {
+    check_at("h2o_631g", Some(0.0));
 }
 
 /// The slow cases, each in turn: H₂O CAS(4,4), N₂ CAS(6,6), H₂CO SA2 at
