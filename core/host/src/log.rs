@@ -25,8 +25,10 @@
 //! time, the OS thread id (what gdb, `perf` and compute-sanitizer print, not
 //! [`std::thread::ThreadId`]), and the file's base name. The level name is
 //! coloured when stdout is a terminal, as spdlog's colour sink does; the file
-//! sink never is. Error and critical flush every sink at once; lower levels
-//! stay buffered until [`flush`], or the process exits. Each line is
+//! sink never is. A line at info and above flushes its sink at once, so a
+//! run killed by a signal or an abort, which skip the exit handler, keeps
+//! every such line in both sinks; debug and trace stay buffered until
+//! [`flush`], a line at info or above, or the process exits. Each line is
 //! written whole, so a buffer that fills is flushed between lines, never
 //! inside one.
 //!
@@ -46,8 +48,8 @@
 //!   dropped, so a buffered sink in one would lose whatever was buffered
 //!   when `main` returned, where the C++ runtime flushes `stdout` and closes
 //!   the file. The handler runs on a normal exit and on
-//!   [`std::process::exit`]; an abort skips it, which is why error and
-//!   critical flush at once. Under Miri, which cannot call `atexit`, the
+//!   [`std::process::exit`]; an abort or a signal skips it, which is why info
+//!   and above flush at once. Under Miri, which cannot call `atexit`, the
 //!   flush is not registered, so an interpreted run does not flush its tail
 //!   at exit.
 //!
@@ -231,6 +233,7 @@ impl Logger {
         };
         let _ = put(
             stdout,
+            level,
             format_args!("[{time}] [{tid}] [{tag}] [{base}:{line}] {args}"),
         );
         if let Some((_, f)) = file {
@@ -240,11 +243,9 @@ impl Logger {
             };
             let _ = put(
                 f,
+                level,
                 format_args!("[{time}] [{tid}] [{tag}] [{base}:{line}] {args}"),
             );
-        }
-        if level >= LogLevel::Error {
-            sinks.flush();
         }
     }
 }
@@ -253,9 +254,15 @@ impl Logger {
 /// sink that fills flushes before the line, never inside it: `writeln!`
 /// writes a line in pieces, and a flush between them left a stamp on one
 /// line of the binary's stdout and its message lines later, past its
-/// `println!`s (#2510).
-fn put(sink: &mut impl Write, line: fmt::Arguments<'_>) -> io::Result<()> {
-    sink.write_all(format!("{line}\n").as_bytes())
+/// `println!`s (#2510). A line at info or above is then flushed, so a run
+/// killed before its exit handler keeps it (#4100); debug and trace stay
+/// buffered, being the many lines whose flushes would cost.
+fn put(sink: &mut impl Write, level: LogLevel, line: fmt::Arguments<'_>) -> io::Result<()> {
+    sink.write_all(format!("{line}\n").as_bytes())?;
+    if level >= LogLevel::Info {
+        sink.flush()?;
+    }
+    Ok(())
 }
 
 /// [`WRITING`] set for the guard's lifetime.

@@ -70,16 +70,16 @@ pub(crate) fn aux_basis<S: Step<MainBus>>(shared: &Shared) -> Result<&BasisSet> 
 
 /// Step `S`'s line of its batch widths and passes, `line` after `step
 /// '<name>': `, logged once a run, before its first batch or after the
-/// call that measured them, and flushed at once, so a run stopped part way
-/// keeps it: at `warn` when `narrow`, a width of one short of every item,
-/// else at `info` (`docs/diagnostics.md`, "What a step says").
+/// call that measured them: at `warn` when `narrow`, a width of one short
+/// of every item, else at `info` (`docs/diagnostics.md`, "What a step
+/// says"). Either level is flushed as it is written, so a run stopped part
+/// way keeps it.
 pub(crate) fn log_widths<S: Step<MainBus>>(line: std::fmt::Arguments<'_>, narrow: bool) {
     if narrow {
         log::warn!("step '{}': {line}", S::NAME);
     } else {
         log::info!("step '{}': {line}", S::NAME);
     }
-    fb_core::log::flush();
 }
 
 /// The host copy of a host step's product, `len` doubles on the heap, for

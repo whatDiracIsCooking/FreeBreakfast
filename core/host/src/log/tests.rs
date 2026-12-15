@@ -93,6 +93,7 @@ fn a_full_buffer_flushes_between_lines_never_inside_one() {
         let line = format!("[stamp] [{len}] {}", "x".repeat(len));
         put(
             &mut sink,
+            LogLevel::Debug,
             format_args!("[stamp] [{len}] {}", "x".repeat(len)),
         )
         .unwrap();
@@ -110,4 +111,28 @@ fn a_full_buffer_flushes_between_lines_never_inside_one() {
         );
     }
     assert_eq!(chunks.concat(), lines.into_bytes());
+}
+
+/// Catches a line at info or above left in the buffer, which a run killed
+/// by a signal or an abort loses since neither runs the exit handler
+/// (#4100), and a debug or trace line flushed, which is a flush per inner
+/// loop's line: through a buffer far larger than any line, each level's
+/// line reaches the sink with no `flush` exactly when it is info or above.
+#[test]
+fn a_line_at_info_and_above_reaches_the_sink_and_below_stays_buffered() {
+    for level in LEVELS {
+        let mut sink = BufWriter::with_capacity(1 << 16, Chunks(Vec::new()));
+        put(&mut sink, level, format_args!("[stamp] {level:?}")).unwrap();
+        let reached = sink.get_ref().0.concat();
+        if level >= LogLevel::Info {
+            assert_eq!(
+                reached,
+                format!("[stamp] {level:?}\n").into_bytes(),
+                "{level:?}"
+            );
+        } else {
+            assert!(reached.is_empty(), "{level:?} was flushed");
+            assert_eq!(sink.buffer().len(), format!("[stamp] {level:?}\n").len());
+        }
+    }
 }
