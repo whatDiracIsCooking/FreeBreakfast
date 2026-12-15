@@ -50,8 +50,10 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`tangent`** (#3344, #3348): the builders' forward tangent along
   (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
 - **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
-  #3353, #4040, #4041) and **`qd_hvp`** (#3354, #4033, #3357): the class walks' and the pair
+  #3353, #4040) and **`qd_hvp`** (#3354, #4033, #3357): the class walks' and the pair
   walks' second-order halves.
+- **`pc_lift`** (#4041): PC's Schur lift ("PC"), each class's ℓ and t*
+  along a path of the CI vector, over the base walk's null modes.
 - **`hessian_product`** (#3355, #3992, #3993, #3994, #4013, #4018,
   #3358, #3359, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
   and their QD forms.
