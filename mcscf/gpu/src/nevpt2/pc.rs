@@ -146,7 +146,9 @@ pub struct ClassEnergy {
     /// The smallest kept eigenvalue of S over its largest.
     pub kept: f64,
     /// U, the eigenbasis of K over S's kept range, `d × m`
-    /// column-major: `K U = S U diag(λ)`, `Uᵀ S U = 1`. Empty for Sijrs.
+    /// column-major: `K U = S U diag(λ)`, `Uᵀ S U = 1`. Empty for Sijrs,
+    /// and from a walk backwards (`pc_adjoint`), whose U stays on the
+    /// device (#4120; a reported walk's is its [`Held`](super::pc_adjoint::Held)'s).
     pub u: Vec<f64>,
     /// The amplitudes `g_tk = y_tk / (λ_k + Δ_t)`, `m` a tuple, the
     /// tuples in the module's order. Empty for Sijrs.
@@ -766,7 +768,14 @@ where
     Ok(ClassEnergies { classes, total })
 }
 
-/// A class's solve, on the host: λ, the cut, and U.
+/// Where [`Walk::solve_class`] leaves U in its region, `d × m`
+/// column-major: past its six `d²` matrices.
+pub(super) const fn u_at(d: usize) -> usize {
+    6 * d * d
+}
+
+/// A class's solve, on the host: λ, the cut, and U (empty where the solve
+/// left it on the device alone).
 pub(super) struct Solved {
     /// K′'s eigenvalues, ascending, `m` of them.
     pub(super) lambda: Vec<f64>,
@@ -983,6 +992,7 @@ where
                 floor,
                 (&mut t, &mut t1),
                 &mut region,
+                true,
                 info,
             )?),
             Some(ket) => {
@@ -1089,7 +1099,9 @@ where
     /// K and S₁ from its intermediates `get` and the inputs (the module's
     /// table), S cut at `floor` and the rest, into T, row-major `d × m`,
     /// and t1, row-major `n1 × m`; `region` the rest of the scratch. It
-    /// reads σ, λ and U back.
+    /// reads σ and λ back, and U too with `host_u`; without it the
+    /// returned U is empty and U stays in `region` at [`u_at`]`(d)`, the
+    /// d·m doubles a host copy would put on the plain heap (#4120).
     #[allow(
         clippy::too_many_arguments,
         reason = "the class, its matrices, its floor and its tenants"
@@ -1103,6 +1115,7 @@ where
         floor: f64,
         (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         region: &mut impl DeviceSliceMut<f64>,
+        host_u: bool,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
         let gpu = self.gpu;
@@ -1117,6 +1130,7 @@ where
         let (mut x, mut rest) = split_at_mut(&mut rest, d2);
         let (mut kx, mut rest) = split_at_mut(&mut rest, d2);
         let (mut w, mut rest) = split_at_mut(&mut rest, d2);
+        // U at `u_at(d)`, past the six d² matrices above.
         let (mut u, mut rest) = split_at_mut(&mut rest, d2);
         let (mut sigma, mut rest) = split_at_mut(&mut rest, d);
         let (mut lambda, mut rest) = split_at_mut(&mut rest, d);
@@ -1189,7 +1203,11 @@ where
             gpu.gemm(OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, t1, mi)?;
         }
         let lambda = self.eigen(class, "Dyall block over the kept metric", &lambda, info)?;
-        let u = self.read(&part(&u, 0, d * m), <[f64]>::to_vec)?;
+        let u = if host_u {
+            self.read(&part(&u, 0, d * m), <[f64]>::to_vec)?
+        } else {
+            Vec::new()
+        };
         Ok(Solved {
             lambda,
             dropped,

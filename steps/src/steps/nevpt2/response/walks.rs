@@ -79,7 +79,7 @@ pub(super) fn walk_back<'a>(
         *to = class.dropped as u64;
     }
     Ok(ClassEnergies {
-        classes: e.classes.clone().map(|c| ClassEnergy {
+        classes: e.classes.map(|c| ClassEnergy {
             norm: 0.0,
             energy: c.energy,
             amplitudes: Vec::new(),
@@ -170,7 +170,7 @@ where
         return Ok(Elements {
             totals: got.iter().map(|e| e.total).collect(),
             classes: (got.iter())
-                .map(|e| energies(&e.classes.clone().map(|c| c.energy)))
+                .map(|e| energies(&e.classes.each_ref().map(|c| c.energy)))
                 .collect(),
             dropped: got.iter().map(|_| [0; 8]).collect(),
         });
@@ -192,10 +192,10 @@ where
     Ok(Elements {
         totals: got.iter().map(|e| e.total).collect(),
         classes: (got.iter())
-            .map(|e| energies(&e.classes.clone().map(|c| c.energy)))
+            .map(|e| energies(&e.classes.each_ref().map(|c| c.energy)))
             .collect(),
         dropped: (got.iter())
-            .map(|e| e.classes.clone().map(|c| c.dropped as u64))
+            .map(|e| e.classes.each_ref().map(|c| c.dropped as u64))
             .collect(),
     })
 }
