@@ -50,7 +50,7 @@
 //! at the base walk's V and σ (its tangent at the held eigenbasis); what
 //! they leave out is the eigenbasis's own motion, the kept span's rotation
 //! `Θ_nl = (V_nᵀ Ṡ V_k)_nl / (σ_l − σ_n)` and its share of Ẏ, which is
-//! [`Rotation::In`]'s (#4040, refused until it is built). [`Rotation::Out`]
+//! [`Rotation::In`]'s (below). [`Rotation::Out`]
 //! leaves it out: **exact where the dropped modes stay null along the
 //! direction**, `Ṡ V_n = 0` with K and S₁ annihilating them, so Θ = 0 and
 //! V_nᵀ Ū stays zero; structural null modes along any direction, and spin
@@ -59,6 +59,52 @@
 //! metric. A real mode a raised floor drops is not, nor a null mode a CI
 //! direction moves (16 of Sr's 44 at N₂'s CAS(4,4) along every CI
 //! direction `nevpt2_pc_hvp_walk_device.rs` tried).
+//!
+//! # The kept span's rotation
+//!
+//! The C++'s `span = true` (the energy README's "The PC Hessian-vector
+//! product", `pc_hvp_keep`). S = V σ Vᵀ, V's first `n_d` columns `V_n`
+//! dropped and the other `m` `V_k` kept, moves along the direction by
+//! `E = Vᵀ Ṡ V`, Ṡ the rungs' own; `V_k` rotates into the dropped modes
+//! by `Θ = E_nk ⊘ Γ`, `Γ_nl = σ_l − σ_n`, and U with it,
+//! `U̇ = V_n Θ′`, `Θ′ = Θ V_kᵀ U` (its part within the kept span changes
+//! no energy). A pair within σ's round-off, `ε √d` of S's largest, rotates
+//! nothing, at second order as at first, as the reverse's span bar skips
+//! it. Four terms join the module's two, each a fixed walk over the base
+//! walk's matrices:
+//!
+//! - **The rows' leak**, `Vᵀ b` of every row, read by a walk at U = V
+//!   with nothing held (its eigenvalues 1e30, so its amplitudes are
+//!   round-off and it meets no pole): it gives the span's share of ẏ,
+//!   `U̇ᵀ b = Θ′ᵀ V_nᵀ b`, before the multipliers' tangent is formed;
+//! - **K̇′'s share**, `X + Xᵀ`, `X = Θ′ᵀ V_nᵀ K U`, on the host over the
+//!   base walk's K (Ṡ′ has none: `U̇ᵀ S U = σ_n Θ′ᵀ V_nᵀ U = 0`);
+//! - **U's tangent**: at fixed inputs and multipliers the bars are
+//!   quadratic in U (T = S U, the matrix bars `U M Uᵀ` and `T̄ Uᵀ + U M_Δ
+//!   Uᵀ`, and the span bar's R = Ū Uᵀ with `K U` in Ū), so the symmetric
+//!   difference at `U ± s U̇` is exact, s the power of two nearest `‖U‖ /
+//!   ‖U̇‖`: two walks;
+//! - **the span bar's derivative in V and σ** at fixed R (Daleckii–Krein):
+//!   with Y = V_n Ψ V_kᵀ, Ψ = (V_nᵀ R V_k) ⊘ Γ,
+//!
+//!   ```text
+//!   Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ] V_kᵀ + V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ
+//!   ```
+//!
+//!   R_kk = V_kᵀ R V_k (R V_n = 0), Ū's rows `Vᵀ Ū = Σ_rows (Vᵀ b) ȳᵀ +
+//!   Vᵀ K U (M + Mᵀ)` from the leak, as the reverse's span bar reads Ū
+//!   (`S U (M_Δ + M_Δᵀ)` has no dropped part, and the C++ leaves it out of
+//!   R_kk too). Every divided difference is a product of two first-order
+//!   ones, so no pair on one side of the cut divides. It goes onto S̄ as
+//!   `U M_Δ Uᵀ` of a walk at U = 1 with nothing else held, and so through
+//!   the regrouping S̄ takes, symmetrized as the span bar is.
+//!
+//! Four more walks a direction where the cut drops a mode, and the host's
+//! `d × d` products. On `n2_ccpvdz_cas44_casscf_df` at a floor of 2e-3,
+//! which drops real modes of Srs, Sij, Sir, Sr and Si, the product meets
+//! the reverse's difference within 2e-9 of its largest term along a CI
+//! direction; left out, it misses by 4e-3 to 7e-2 of it
+//! (`nevpt2_pc_hvp_walk_device.rs`).
 //!
 //! # Exact by degree, not a difference
 //!
@@ -87,12 +133,14 @@
 //! does **not** hold for the multipliers, which is why their tangent is
 //! written analytically.
 //!
-//! Seven fixed walks a direction, and six builds of S, K and S₁.
+//! Seven fixed walks a direction, and six builds of S, K and S₁ (and the
+//! kept span's rotation's four, below).
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `pc_class_energies_hvp` along one direction, one class with a solve | [`class_energy_hvp_at`], [`class_energy_hvp`] at the round-off cut |
 //! | its `span` flag | [`Rotation`] |
+//! | `pc_hvp_keep`'s U̇ and span bar derivative, `pc_span_coefficients` | the private span terms (the module's "The kept span's rotation") |
 //! | `pc_solve_tangent`'s Ṫ, K̇′ and Ṡ′ at no rotation | the rungs' y, S and K, by the exact weights |
 //! | `pc_tangent_slab`'s ġ and the multipliers' tangent | the host's, from the base walk's report |
 //! | `pc_fixed_kets`, `pc_hvp_slab`, `pc_fixed_finish` | [`class_energy_walk`] at a [`Held`] |
@@ -136,7 +184,9 @@ pub enum Rotation {
     /// The eigenbasis held at the base walk's: exact where the dropped
     /// modes stay null along the direction.
     Out,
-    /// The kept span's rotation into the dropped modes too, #4040's.
+    /// The kept span's rotation into the dropped modes too (the module's
+    /// "The kept span's rotation"): the derivative wherever the cut drops a
+    /// mode.
     In,
 }
 
@@ -268,12 +318,12 @@ where
 /// on), and `base_matrices` the S, K and S₁ it kept. Its slabs are walked
 /// `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32` each. It
-/// synchronizes a few times a slab, seven walks and six builds a call.
+/// synchronizes a few times a slab, seven walks and six builds a call, and
+/// four more walks where the kept span's rotation is taken.
 ///
 /// # Errors
-/// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s), or for
-/// [`Rotation::In`] where the base walk's cut dropped a mode (the kept
-/// span's rotation, #4040's); `InvalidConfig` for `scratch` or `host`
+/// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`
+/// for `scratch` or `host`
 /// under [`hvp_scratch`]'s, a `base` without its report or of another
 /// class, or one whose kept count is not the cut's at `floor`; the fixed
 /// walk's errors.
@@ -359,13 +409,6 @@ where
             "nevpt2 PC {class:?} Hessian-vector product: its base walk keeps {m} of {d} modes, \
              and the cut at the floor {floor:e} keeps {}: it was walked at another floor",
             d - dropped
-        )));
-    }
-    if rotation == Rotation::In && m < d {
-        return Err(Error::unsupported(format!(
-            "nevpt2 PC {class:?} Hessian-vector product: its cut drops {} of {d} modes, and the \
-             kept span's rotation into them is #4040's",
-            d - m
         )));
     }
     let count = tuples(class, counts, extent);
@@ -483,10 +526,53 @@ where
         }
     }
 
-    // Ṡ′ = Uᵀ Ṡ U and K̇′ = Uᵀ K̇ U, then the multipliers' tangent, and one
-    // fixed walk at it over the base walk's matrices.
+    // The kept span's rotation, where it is taken: Θ from Ṡ before it is
+    // sandwiched, the rows' leak V_nᵀ b by one walk at U = V, and the span's
+    // shares of ẏ and K̇′.
+    let span = if rotation == Rotation::In && m < d {
+        let mut sp = Span::new(base, &dot.s, d);
+        let k_base = read_back(gpu, host, &part(&base_matrices, d2, d2))?;
+        let probe = Held {
+            u: base.v.clone(),
+            lambda: vec![FAR; d],
+            y: Vec::new(),
+            delta: Vec::new(),
+            y_bar: vec![0.0; sh * count * d],
+            m: vec![0.0; d2],
+            m_delta: vec![0.0; d2],
+            core_bar: vec![0.0; counts.core],
+            virt_bar: vec![0.0; counts.virt],
+            ..base.clone()
+        };
+        let (_, read) = class_energy_walk(
+            gpu,
+            class,
+            counts,
+            blocks,
+            inputs,
+            (batch, 0.0),
+            Some((&probe, Some(part(&base_matrices, 0, mats_len)))),
+            bars,
+            (&mut *lambda, frozen),
+            (None, true),
+            (&mut *host, &mut *host_info),
+            &mut work,
+            info,
+        )?;
+        sp.leak = read.y;
+        sp.kvu = sp.k_vu(&k_base, &base.u);
+        Some(sp)
+    } else {
+        None
+    };
+    // Ṡ′ = Uᵀ Ṡ U and K̇′ = Uᵀ K̇ U (U̇ adds nothing to Ṡ′: U̇ᵀ S U = 0),
+    // then the multipliers' tangent, and one fixed walk at it over the base
+    // walk's matrices.
     dot.s = sandwich(&base.u, &dot.s, d, m);
     dot.k = sandwich(&base.u, &dot.k, d, m);
+    if let Some(sp) = &span {
+        sp.onto_dots(&mut dot);
+    }
     let tangent = multipliers_tangent(class, counts, base, &dot);
     class_energy_walk(
         gpu,
@@ -495,7 +581,87 @@ where
         blocks,
         inputs,
         (batch, 0.0),
-        Some((&tangent, Some(base_matrices))),
+        Some((&tangent, Some(part(&base_matrices, 0, mats_len)))),
+        bars,
+        (&mut *lambda, frozen),
+        (None, false),
+        (&mut *host, &mut *host_info),
+        &mut work,
+        info,
+    )?;
+    let Some(sp) = span else {
+        return Ok(());
+    };
+
+    // U's tangent: the bars at the base multipliers are quadratic in U, so
+    // the symmetric difference along U̇ is exact.
+    let (u_norm, dot_norm) = (norm(&base.u), norm(&sp.u_dot));
+    if dot_norm > 0.0 {
+        let step = (u_norm / dot_norm).log2().round().exp2();
+        for sign in [1.0, -1.0] {
+            let c = sign / (2.0 * step);
+            let scaled = |x: &[f64]| x.iter().map(|v| c * v).collect::<Vec<f64>>();
+            let at = Held {
+                u: base
+                    .u
+                    .iter()
+                    .zip(&sp.u_dot)
+                    .map(|(u, du)| u + sign * step * du)
+                    .collect(),
+                y_bar: scaled(&base.y_bar),
+                m: scaled(&base.m),
+                m_delta: scaled(&base.m_delta),
+                core_bar: vec![0.0; counts.core],
+                virt_bar: vec![0.0; counts.virt],
+                y: Vec::new(),
+                delta: Vec::new(),
+                ..base.clone()
+            };
+            class_energy_walk(
+                gpu,
+                class,
+                counts,
+                blocks,
+                inputs,
+                (batch, 0.0),
+                Some((&at, Some(part(&base_matrices, 0, mats_len)))),
+                bars,
+                (&mut *lambda, frozen),
+                (None, false),
+                (&mut *host, &mut *host_info),
+                &mut work,
+                info,
+            )?;
+        }
+    }
+
+    // The span bar's derivative in V and σ at fixed R, onto S̄ as U M_Δ Uᵀ
+    // of a walk at U = 1 with nothing else held.
+    let y_dot = sp.span_bar_tangent(base);
+    let mut identity = vec![0.0; d2];
+    for k in 0..d {
+        identity[k + d * k] = 1.0;
+    }
+    let inject = Held {
+        u: identity,
+        lambda: vec![FAR; d],
+        y: Vec::new(),
+        delta: Vec::new(),
+        y_bar: vec![0.0; sh * count * d],
+        m: vec![0.0; d2],
+        m_delta: y_dot,
+        core_bar: vec![0.0; counts.core],
+        virt_bar: vec![0.0; counts.virt],
+        ..base.clone()
+    };
+    class_energy_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        inputs,
+        (batch, 0.0),
+        Some((&inject, Some(part(&base_matrices, 0, mats_len)))),
         bars,
         (lambda, frozen),
         (None, false),
@@ -504,6 +670,237 @@ where
         info,
     )?;
     Ok(())
+}
+
+/// The eigenvalues a probe walk holds (the rows' leak at U = V, and the
+/// span bar's derivative at U = 1): far past every Δ, so its amplitudes are
+/// round-off and no pole is met; its energy is not read.
+const FAR: f64 = 1e30;
+
+/// The Euclidean norm.
+fn norm(x: &[f64]) -> f64 {
+    x.iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// The kept span's rotation along one direction (the module's "The kept
+/// span's rotation"), on the host: `S = V σ Vᵀ`, the first `nd` columns of
+/// V dropped (`V_n`) and the other `m` kept (`V_k`), every matrix
+/// column-major.
+struct Span {
+    d: usize,
+    nd: usize,
+    m: usize,
+    /// V, the base walk's, `d × d`.
+    v: Vec<f64>,
+    /// `E = Vᵀ Ṡ V`, `d × d`.
+    e: Vec<f64>,
+    /// `Θ = E_nk ⊘ Γ`, `nd × m`.
+    theta: Vec<f64>,
+    /// `Θ′ = Θ V_kᵀ U`, `nd × m`.
+    theta_u: Vec<f64>,
+    /// `U̇ = V_n Θ′`, `d × m`.
+    u_dot: Vec<f64>,
+    /// `Γ_nl = σ_l − σ_n`, `nd × m`, 0 where the pair is within σ's
+    /// round-off (it rotates nothing).
+    gap: Vec<f64>,
+    /// `Vᵀ b` of every row, `d` a row, the rows as `y`'s.
+    leak: Vec<f64>,
+    /// `Vᵀ K U`, `d × m`.
+    kvu: Vec<f64>,
+}
+
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the span's matrices on the host, d × d at most, as the multipliers"
+)]
+impl Span {
+    /// Θ, Θ′ and U̇ at the base walk's V, σ and U along the raw Ṡ (`d × d`).
+    fn new(base: &Held, s_dot: &[f64], d: usize) -> Span {
+        let m = base.lambda.len();
+        let nd = d - m;
+        let v = &base.v;
+        let mut sv = vec![0.0; d * d];
+        for j in 0..d {
+            for i in 0..d {
+                sv[i + d * j] = (0..d).map(|k| s_dot[i * d + k] * v[k + d * j]).sum();
+            }
+        }
+        let e = transposed_product(v, &sv, (d, d, d));
+        let sigma = &base.sigma;
+        let round_off = f64::EPSILON * (d as f64).sqrt() * sigma[d - 1];
+        let mut gap = vec![0.0; nd * m];
+        let mut theta = vec![0.0; nd * m];
+        for l in 0..m {
+            for n in 0..nd {
+                let g = sigma[nd + l] - sigma[n];
+                if g > round_off {
+                    gap[n + nd * l] = g;
+                    theta[n + nd * l] = e[n + d * (nd + l)] / g;
+                }
+            }
+        }
+        let vku = transposed_product(&v[d * nd..], &base.u, (d, m, m));
+        let theta_u = product(&theta, &vku, (nd, m, m));
+        let u_dot = product(&v[..d * nd], &theta_u, (d, nd, m));
+        Span {
+            d,
+            nd,
+            m,
+            v: v.clone(),
+            e,
+            theta,
+            theta_u,
+            u_dot,
+            gap,
+            leak: Vec::new(),
+            kvu: Vec::new(),
+        }
+    }
+
+    /// `Vᵀ K U` over the base walk's K (`d × d`, symmetric) and U.
+    fn k_vu(&self, k: &[f64], u: &[f64]) -> Vec<f64> {
+        transposed_product(
+            &self.v,
+            &product(k, u, (self.d, self.d, self.m)),
+            (self.d, self.d, self.m),
+        )
+    }
+
+    /// The span's shares of ẏ and K̇′ (`m × m`): `U̇ᵀ b` on every row, and
+    /// `X + Xᵀ`, `X = Θ′ᵀ V_nᵀ K U`.
+    fn onto_dots(&self, dot: &mut Dots) {
+        let (d, nd, m) = (self.d, self.nd, self.m);
+        for (r, row) in self.leak.chunks(d).enumerate() {
+            for k in 0..m {
+                dot.y[r * m + k] += (0..nd)
+                    .map(|n| self.theta_u[n + nd * k] * row[n])
+                    .sum::<f64>();
+            }
+        }
+        let x: Vec<f64> = (0..m * m)
+            .map(|kl| {
+                let (k, l) = (kl % m, kl / m);
+                (0..nd)
+                    .map(|n| self.theta_u[n + nd * k] * self.kvu[n + d * l])
+                    .sum()
+            })
+            .collect();
+        for l in 0..m {
+            for k in 0..m {
+                dot.k[k + m * l] += x[k + m * l] + x[l + m * k];
+            }
+        }
+    }
+
+    /// The span bar's derivative in V and σ at fixed R = Ū Uᵀ (the module's
+    /// "The kept span's rotation"), `d × d`, at the base walk's
+    /// multipliers: Ū's dropped and kept rows `Σ_rows (Vᵀ b) ȳᵀ + Vᵀ K U
+    /// (M + Mᵀ)`, then
+    /// `Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ] V_kᵀ + V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ`.
+    fn span_bar_tangent(&self, base: &Held) -> Vec<f64> {
+        let (d, nd, m) = (self.d, self.nd, self.m);
+        let mut mp = vec![0.0; m * m];
+        for l in 0..m {
+            for k in 0..m {
+                mp[k + m * l] = base.m[k + m * l] + base.m[l + m * k];
+            }
+        }
+        // Vᵀ Ū, d × m.
+        let mut vu_bar = product(&self.kvu, &mp, (d, m, m));
+        for (row, bar) in self.leak.chunks(d).zip(base.y_bar.chunks(m)) {
+            for l in 0..m {
+                for i in 0..d {
+                    vu_bar[i + d * l] += row[i] * bar[l];
+                }
+            }
+        }
+        // Uᵀ V_k, m × m.
+        let uv = transposed_product(&base.u, &self.v[d * nd..], (d, m, m));
+        let r = product(&vu_bar, &uv, (d, m, m));
+        let block =
+            |x: &[f64], (r0, rows): (usize, usize), (c0, cols): (usize, usize), ld: usize| {
+                let mut out = vec![0.0; rows * cols];
+                for j in 0..cols {
+                    for i in 0..rows {
+                        out[i + rows * j] = x[r0 + i + ld * (c0 + j)];
+                    }
+                }
+                out
+            };
+        let by_gaps = |x: &mut [f64]| {
+            for (v, g) in x.iter_mut().zip(&self.gap) {
+                *v = if *g > 0.0 { *v / g } else { 0.0 };
+            }
+        };
+        let mut psi = block(&r, (0, nd), (0, m), d);
+        by_gaps(&mut psi);
+        let r_kk = block(&r, (nd, m), (0, m), d);
+        let e_nn = block(&self.e, (0, nd), (0, nd), d);
+        let e_kk = block(&self.e, (nd, m), (nd, m), d);
+        let mut dk = product(&e_nn, &psi, (nd, nd, m));
+        for ((x, a), b) in dk
+            .iter_mut()
+            .zip(product(&psi, &e_kk, (nd, m, m)))
+            .zip(product(&self.theta, &r_kk, (nd, m, m)))
+        {
+            *x -= a + b;
+        }
+        by_gaps(&mut dk);
+        // Ψ Θᵀ and −Θᵀ Ψ.
+        let mut dd = vec![0.0; nd * nd];
+        for j in 0..nd {
+            for i in 0..nd {
+                dd[i + nd * j] = (0..m)
+                    .map(|l| psi[i + nd * l] * self.theta[j + nd * l])
+                    .sum();
+            }
+        }
+        let kk: Vec<f64> = transposed_product(&self.theta, &psi, (nd, m, m))
+            .into_iter()
+            .map(|x| -x)
+            .collect();
+        let (vn, vk) = self.v.split_at(d * nd);
+        let mut out = vec![0.0; d * d];
+        for (left, mid, right, (a, b)) in [
+            (vn, &dk, vk, (nd, m)),
+            (vn, &dd, vn, (nd, nd)),
+            (vk, &kk, vk, (m, m)),
+        ] {
+            let lm = product(left, mid, (d, a, b));
+            for j in 0..d {
+                for i in 0..d {
+                    out[i + d * j] += (0..b)
+                        .map(|p| lm[i + d * p] * right[j + d * p])
+                        .sum::<f64>();
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `aᵀ b`, `a` `k × r` and `b` `k × c`, column-major.
+#[allow(clippy::disallowed_macros, reason = "the span's matrices on the host")]
+fn transposed_product(a: &[f64], b: &[f64], (k, r, c): (usize, usize, usize)) -> Vec<f64> {
+    let mut out = vec![0.0; r * c];
+    for j in 0..c {
+        for i in 0..r {
+            out[i + r * j] = (0..k).map(|p| a[p + k * i] * b[p + k * j]).sum();
+        }
+    }
+    out
+}
+
+/// `a b`, `a` `r × k` and `b` `k × c`, column-major.
+#[allow(clippy::disallowed_macros, reason = "the span's matrices on the host")]
+fn product(a: &[f64], b: &[f64], (r, k, c): (usize, usize, usize)) -> Vec<f64> {
+    let mut out = vec![0.0; r * c];
+    for j in 0..c {
+        for i in 0..r {
+            out[i + r * j] = (0..k).map(|p| a[i + r * p] * b[p + k * j]).sum();
+        }
+    }
+    out
 }
 
 /// The rungs' reads differentiated: y, Δ, and Ṡ′ and K̇′ (`d × d` until
