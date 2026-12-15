@@ -1074,6 +1074,10 @@ memory beside the budget's charge, all on CUDA on one card.
 | Term (ii)'s closed forms and the QD gap's refusal, `hessian::eigenvector_response` | #3366 |
 | Term (ii)'s step, every pair's coupling | #4038 |
 | Term (ii) against displaced-geometry H_eff on `h2co_skew_ccpvdz_sa3` | #4039 |
+| The table of divisions on the host, `fb_mcscf::nevpt2::divisions`: two roots and the edge refused, the rest reported | #4125 |
+| The smallest kept-perturber denominator out of the QD forward walks | #4180 |
+| The table through the steps: the edge root, the call before anything runs, `gaps` in `hessian.json` | #4181 |
+| SC-QD's degenerate inactive pair refused through the steps | #4182 |
 | PC's degenerate inactive pair | #3367 |
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
