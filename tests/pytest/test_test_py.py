@@ -1788,6 +1788,63 @@ def test_cargo_cases_carry_libtests_report_time() -> None:
     ]
 
 
+def test_cargo_cases_read_an_outcome_past_uncaptured_output() -> None:
+    """#4076: with one test thread libtest prints a case's name before it
+    runs, and output it does not capture (a step's log line) lands between
+    the name and the outcome, which then starts a line of its own. Each
+    such case is still recorded, with its seconds; a `Running` line ends a
+    case its binary left without an outcome."""
+    lines = [
+        "     Running tests/device/main.rs (/t/deps/device-0123abcd)",
+        "test a::logs ... [2026-12-14 11:32:04.485] [1] [info] step 'ccsd': ...",
+        "[2026-12-14 11:32:04.555] [1] [info] the DIIS subspace is singular",
+        "ok <0.864s>",
+        "test a::quiet ... ok <0.215s>",
+        "test a::fails ... [info] memory budget: accepted",
+        "FAILED <2.500s>",
+        "test a::panics - should panic ... [info] refused",
+        "ok <0.010s>",
+        "test a::dies ... [info] about to segfault",
+        "     Running tests/host/main.rs (/t/deps/host-0123abcd)",
+        "ok",
+    ]
+    cases = gates.cargo_cases(lines)
+    assert [
+        (c["name"].rsplit("::", 1)[-1], c["status"], c["seconds"]) for c in cases
+    ] == [
+        ("logs", "pass", 0.864),
+        ("quiet", "pass", 0.215),
+        ("fails", "fail", 2.5),
+        ("panics - should panic", "pass", 0.01),
+    ]
+
+
+def test_cargo_cases_hold_every_case_of_a_real_steps_device_run() -> None:
+    """#4076's acceptance on real output: fb-steps' device binary from the
+    nightly of 2026-12-14 (88e3317dc, the 3080), its log lines thinned to
+    the first of each run and cut short, its compiler-artifact message's
+    paths replaced. The old parse read 119 of its 317 cases; every case is
+    recorded, and their seconds sum to the binary's `finished in` within
+    libtest's rounding (a millisecond a case, plus the harness between)."""
+    lines = (_ROOT / "tests/pytest/data/libtest/steps_device.log").read_text()
+    lines = lines.splitlines()
+    (binary,) = gates.cargo_binaries(lines)
+    assert binary == {
+        "binary": "cargo fb-steps tests/device/main.rs",
+        "package": "fb-steps",
+        "cases": 317,
+        "seconds": 1795.22,
+    }
+    cases = gates.cargo_cases(lines)
+    assert len(cases) == 317
+    assert len({c["name"] for c in cases}) == 317
+    assert {c["binary"] for c in cases} == {binary["binary"]}
+    assert {c["status"] for c in cases} == {"pass"}
+    assert all(c["seconds"] is not None for c in cases)
+    total = sum(c["seconds"] for c in cases)
+    assert binary["seconds"] - 0.5 < total <= binary["seconds"]
+
+
 def test_a_failing_nightly_cargo_tier3_runs_no_tier4(
     fake_cargo: Path,
     tmp_path: Path,

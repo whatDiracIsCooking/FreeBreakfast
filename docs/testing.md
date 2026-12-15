@@ -1332,7 +1332,12 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
 - **Where the cases come from:** pytest writes `--junitxml`
   (`junit_family=xunit1`, which carries each case's file) into
   `<log>.results/` beside the night's log, and the cargo half reads its cases
-  from each `cargo test`'s own output.
+  from each `cargo test`'s own output. With one test thread libtest prints
+  a case's name before it runs, and output it does not capture (a step's
+  log lines, a child process's) lands between the name and the outcome,
+  which then starts a later line of its own; that outcome is the case's,
+  so every case a binary's result line counts is a case of the record
+  (#4076), and the deadline's runner reads it the same way.
 - **Where the times and peaks come from** (#2293): the nightly's two
   `cargo test` runs run each test binary under `devtools/case_runner.py`,
   cargo's runner (`CARGO_TARGET_<triple>_RUNNER`). It passes a cargo test
