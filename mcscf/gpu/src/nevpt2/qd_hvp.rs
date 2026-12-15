@@ -157,14 +157,41 @@
 //! above. Each ket's base walk is the caller's: the walk backwards that
 //! gives the bars at the point keeps them (`class_couplings_walk` with its
 //! report on and its matrices kept), as the one-root product's base walks
-//! are its caller's, so no walk runs twice. PC has no empty perturbers.
-//! The Schur lift on every model state and the refusal of a ket kept below
-//! 1e-10 are not built here (#4117).
+//! are its caller's, so no walk runs twice. PC has no empty perturbers. A
+//! ket kept below [`KEPT`](super::pc_lift::KEPT) in a class with a solve is refused before the
+//! walk, naming the state and the class.
+//!
+//! **The Schur lift on every model state** is
+//! [`pc_effective_hamiltonian_lifts`] (the gradient README's "The Schur
+//! lift on every model state"), per direction, ket N and class with a
+//! solve: [`class_couplings_lift`] along N's own path on the root set,
+//! c_N(t) = e^{tK} c_N, K the generator of the raw {ċ_r} as the QD
+//! products take it (u_r = ċ_r − ½ Σ_s c_s (c_s·ċ_r + c_r·ċ_s)). Its RDMs'
+//! first derivative is the QD builders' tangent's own pair (N, N), and its
+//! second
+//!
+//! ```text
+//! Γ″ = Γ(K u_N, c_N) + Γ(c_N, K u_N) + 2 Γ(u_N, u_N),
+//! K u_N = Σ_r [u_r (c_r·u_N) − c_r (ξ_r·u_N)],   ξ_r = u_r − Σ_s c_s (c_s·u_r),
+//! ```
+//!
+//! which at n = 1 is the sphere's 2 Γ(u, u) − 2 |u|² Γ(c, c). Each ket is
+//! lifted whatever W weighs it but one the direction moves only at round-off
+//! (|u_N|² at most `dim ε²` of the largest |u_r|², reported as no lift), its ℓ reported per |u_N|² and t* in the
+//! direction's own units, and its null modes' first-order overlap with
+//! every other state's rows beside it ([`PcQdLifts`]).
+//! [`PcQdLifts::refused`] gives the (bra, ket, class) blocks past
+//! [`LIFT_OVERLAP`] along a direction and its partner, the direction itself
+//! without one; the error that names them is the caller's. The lifts are in
+//! the point's sign gauge (#1203): within one run they repeat, and nothing
+//! committed reads them.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `pc_effective_hamiltonian_hvp`, `pc_couplings_hvp` at n states | [`pc_effective_hamiltonian_hvp`] over the caller's base walks |
 //! | `pc_effective_hamiltonian_hvp_footprint` | [`pc_effective_hamiltonian_hvp_scratch`] |
+//! | `qd_pc_hessian_product`'s `lifts`, `lift_steps` and `overlaps` | [`pc_effective_hamiltonian_lifts`], [`PcQdLifts`], over [`pc_effective_hamiltonian_lifts_scratch`] |
+//! | the lift's block refusal | [`PcQdLifts::refused`], [`LiftBlock`] |
 //! | `sc_effective_hamiltonian_hvp` without partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
 //! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated`, `defect`, `coupling_defect` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] |
 //! | `empty_defect`, the coupling's first-order scale, `kEmptyDefectTolerance` | [`super::sc_hvp`]'s partner scores, the coupling's share of its first order, 1e-6 |
@@ -181,13 +208,20 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::scope;
 
+use fb_ci::rdm::{rdm3_scratch_len, trans_rdm3};
+use fb_ci::strings::DeviceStringSet;
+use fb_recipes::einsum::{Block, permute};
+
+use super::adjoint::{put, read};
 use super::integrals::{Counts, MoBlocks};
 use super::pc_adjoint::{Held, matrices_len};
 use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
+use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
 use super::qd::{eight, states};
 use super::qd_adjoint::off_diagonal;
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
@@ -198,6 +232,7 @@ use super::sc_hvp::{
     DEFECT, EmptyReport, LINE, Line, POPULATED, Score, class_energies_hvp_scratch, line_step,
     moved, partner_scores, rungs, shift, shifted_lens,
 };
+use crate::{OP_N, OP_T};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
 
@@ -1120,8 +1155,9 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// [`class_couplings_hvp_at`] of
 /// each class with a solve, its bras beside it and the kept span's
 /// rotation taken ([`Rotation::In`]), then Sijrs's at tr W. **A ket kept
-/// below 1e-10** of its metric's largest eigenvalue is not refused here
-/// (#4117, with the lifts on every model state).
+/// below [`KEPT`](super::pc_lift::KEPT)** of its metric's largest eigenvalue in a class with a
+/// solve is refused before anything is enqueued, naming the state, the
+/// class, its kept and the floor that would cut it.
 ///
 /// ```no_run
 /// use fb_core::error_handling::Result;
@@ -1175,7 +1211,8 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// energies, `w` not n² long, no direction, a direction not n² entries,
 /// `bars` not n a direction, `lambdas` not one a direction, `bases` not
 /// eight a ket, `store` not n kets' matrices, or a `scratch` under the
-/// `n − 1` pairs' transition bars;
+/// `n − 1` pairs' transition bars; `Numerical`, before anything is
+/// enqueued, for a ket kept below [`KEPT`](super::pc_lift::KEPT);
 /// [`class_couplings_hvp_at`]'s,
 /// with the ket's state in its context, the first to fail; Sijrs's walks'
 /// and `transition`'s.
@@ -1277,6 +1314,16 @@ where
             store.len()
         )));
     }
+    // A ket kept below 1e-10 has no second derivative: refused before
+    // anything is enqueued.
+    for j in 0..n {
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            if class != Class::Sijrs && walked(class, counts) {
+                kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
+                    .map_err(|e| e.with_context(PC_WHO))?;
+            }
+        }
+    }
     let act = counts.act;
     let (n2, n4) = (act * act, act.pow(4));
     let plen = transition_len(act);
@@ -1364,6 +1411,364 @@ where
     }
     Ok(())
 }
+
+/// One direction's Schur lifts on every model state (the module's "PC-QD"),
+/// each class at its index in [`Class::ALL`]: Sijrs's, a class with no
+/// solve's and a ket with no null mode's [`Lift`] are no lift, and their
+/// overlaps 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PcQdLifts {
+    /// `[N][class]`: ket N's lift along its own path, [`Lift::lift`] per
+    /// |u_N|² (0 where u_N is) and [`Lift::step`] in the direction's own
+    /// units.
+    pub lifts: Vec<[Lift; 8]>,
+    /// `[N][M][class]`: ket N's null modes' first-order overlap with bra
+    /// M's rows, in units of its round-off ([`class_couplings_lift`]); 0 at
+    /// M = N.
+    pub overlaps: Vec<Vec<[f64; 8]>>,
+}
+
+/// A block a direction and its partner refuse ([`PcQdLifts::refused`]):
+/// the coupling (bra, ket)'s class, past [`LIFT_OVERLAP`] along both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiftBlock {
+    /// The bra M.
+    pub bra: usize,
+    /// The ket N, whose null modes lift.
+    pub ket: usize,
+    /// The class.
+    pub class: Class,
+    /// The ket's t* in the class along the direction and along its
+    /// partner.
+    pub steps: [f64; 2],
+}
+
+impl PcQdLifts {
+    /// The (bra, ket, class) blocks whose overlap is past [`LIFT_OVERLAP`]
+    /// along this direction and along `partner`'s, each with both t*,
+    /// bra-major then ket then class (the gradient README's "The
+    /// refusal"). A direction with no partner is its own: pass `self`.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::pc_lift::{LIFT_OVERLAP, Lift};
+    /// use fb_mcscf::nevpt2::qd_hvp::PcQdLifts;
+    /// use fb_mcscf::nevpt2::sc::Class;
+    ///
+    /// let none = Lift { null: 0, lift: 0.0, step: f64::INFINITY };
+    /// let mut lifts = PcQdLifts { lifts: vec![[none; 8]; 2], overlaps: vec![vec![[0.0; 8]; 2]; 2] };
+    /// lifts.overlaps[1][0][7] = 2.0 * LIFT_OVERLAP;
+    /// let blocks = lifts.refused(&lifts);
+    /// assert_eq!((blocks[0].bra, blocks[0].ket, blocks[0].class), (0, 1, Class::Sir));
+    /// ```
+    #[must_use]
+    pub fn refused(&self, partner: &PcQdLifts) -> Vec<LiftBlock> {
+        let n = self.overlaps.len();
+        let mut out = Vec::new();
+        for bra in 0..n {
+            for ket in (0..n).filter(|&k| k != bra) {
+                for (x, &class) in Class::ALL.iter().enumerate() {
+                    let along = |l: &PcQdLifts| {
+                        l.overlaps
+                            .get(ket)
+                            .and_then(|o| o.get(bra))
+                            .is_some_and(|o| o[x] > LIFT_OVERLAP)
+                    };
+                    if along(self) && along(partner) {
+                        let step =
+                            |l: &PcQdLifts| l.lifts.get(ket).map_or(f64::INFINITY, |s| s[x].step);
+                        out.push(LiftBlock {
+                            bra,
+                            ket,
+                            class,
+                            steps: [step(self), step(partner)],
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The `(device, pinned)` doubles of scratch
+/// [`pc_effective_hamiltonian_lifts`] takes over `counts` for `states`
+/// roots of `dim` determinants, `lwork` syevd's work over the classes'
+/// orders: the path's second derivative's dm1, dm2 and dm3 and one more
+/// set, the generators' U and K u_N, five `n × n` coefficient blocks, then
+/// the larger of `trans_rdm3`'s one-determinant tile and the largest
+/// [`lift_scratch`].
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_lift::lift_scratch;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_lifts_scratch;
+/// use fb_mcscf::nevpt2::sc::Class;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (device, _) = pc_effective_hamiltonian_lifts_scratch(&counts, 9, 2, 64).unwrap();
+/// assert!(device > lift_scratch(Class::Sr, &counts, 64).unwrap().0);
+/// ```
+///
+/// # Errors
+/// [`lift_scratch`]'s.
+pub fn pc_effective_hamiltonian_lifts_scratch(
+    counts: &Counts,
+    dim: usize,
+    states: usize,
+    lwork: usize,
+) -> Result<(usize, usize)> {
+    let n = counts.act;
+    let (mut lift, mut pinned) = (rdm3_scratch_len(n, 1), 5 * states * states);
+    for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
+        let (d, p) = lift_scratch(class, counts, lwork)?;
+        lift = lift.max(d);
+        pinned = pinned.max(p);
+    }
+    let rdms = n.pow(2) + n.pow(4) + n.pow(6);
+    Ok((
+        2 * rdms + dim * (states + 1) + 5 * states * states + lift,
+        pinned,
+    ))
+}
+
+/// Each direction's Schur lifts on every model state (the module's
+/// "PC-QD"): per direction, ket N and class with a solve,
+/// [`class_couplings_lift`] of N at its own entry of `pairs` (n × n
+/// row-major, as [`pc_effective_hamiltonian_hvp`]'s) along N's own path on
+/// the root set, its bras every other state's pairs (N, M), over `bases`,
+/// [`pc_effective_hamiltonian_hvp`]'s base walks, at `floor`. `roots` is
+/// the model states c_r, `dim × n` column-major and orthonormal, and
+/// direction u is its n² entries' tangents in `pairs`' layout (dm1, dm2 and
+/// dm3 alone read) and its raw ċ, laid as `roots`. `strings` are the CI's
+/// α and β strings. `scratch` and `host` hold
+/// [`pc_effective_hamiltonian_lifts_scratch`]'s doubles at syevd's work
+/// over the classes' orders, `info` and `host_info` one `i32` each. It
+/// synchronizes at each read back.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n,
+/// `bases` not eight a ket, `roots` not n vectors, a direction not n²
+/// entries or its ċ not `roots`' length, or a `scratch` or `host` under its
+/// size; `Numerical` for a ket kept below [`KEPT`](super::pc_lift::KEPT), naming the state and
+/// the class; [`class_couplings_lift`]'s, with the ket's state in its
+/// context; `trans_rdm3`'s.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, its base walks, the roots, the directions and the tenants"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the generators, then per ket its path and its classes"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "small scratch: the report, a lift and an overlap per state, class and direction"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_lifts<H, I>(
+    gpu: &GpuResources,
+    (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
+    pairs: &[EnergyInputs<'_>],
+    (bases, floor): (&[Held], f64),
+    roots: Part<'_, f64>,
+    directions: &[(&[EnergyInputs<'_>], Part<'_, f64>)],
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
+) -> Result<Vec<PcQdLifts>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
+    let n = states(LIFT_WHO, &given)?;
+    let dim = roots.len() / n;
+    let mut lwork = 0;
+    for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
+        lwork = lwork.max(gpu.syevd_lwork(super::pc::sizes(class, counts).0)?);
+    }
+    let (need, pinned) = pc_effective_hamiltonian_lifts_scratch(counts, dim, n, lwork)?;
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if dim * n != roots.len()
+        || dim == 0
+        || bases.len() != n * Class::ALL.len()
+        || directions
+            .iter()
+            .any(|(e, c)| e.len() != n * n || c.len() != roots.len())
+        || scratch.len() < need
+        || room < pinned
+        || info.is_empty()
+    {
+        return Err(Error::config(format!(
+            "{LIFT_WHO}: {n} states take {} roots' doubles, {} base walks and, per direction, {} \
+             entries and a ċ of the roots' length, a scratch of {need} and a host end of {pinned}; \
+             given {} roots' doubles, {} base walks, a scratch of {} and a host end of {room}",
+            n * dim.max(1),
+            n * Class::ALL.len(),
+            n * n,
+            roots.len(),
+            bases.len(),
+            scratch.len()
+        )));
+    }
+    for j in 0..n {
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            if class != Class::Sijrs && walked(class, counts) {
+                kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
+                    .map_err(|e| e.with_context(LIFT_WHO))?;
+            }
+        }
+    }
+    let act = counts.act;
+    let lens = [act * act, act.pow(4), act.pow(6)];
+    let rdms: usize = lens.iter().sum();
+    let at = |i: usize, j: usize| i * n + j;
+    let fits = |x: usize| {
+        i32::try_from(x).map_err(|_| {
+            Error::config(format!(
+                "{LIFT_WHO}: {x} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (di, ni) = (fits(dim)?, fits(n)?);
+    let (mut second, mut rest) = split_at_mut(scratch, rdms);
+    let (mut other, mut rest) = split_at_mut(&mut rest, rdms);
+    let (mut gens, mut rest) = split_at_mut(&mut rest, dim * n);
+    let (mut ku, mut rest) = split_at_mut(&mut rest, dim);
+    let (mut gram, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut cu, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut uu, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut coef, mut work) = split_at_mut(&mut rest, 2 * n * n);
+    let mut out = Vec::with_capacity(directions.len());
+    for &(entries, c_dot) in directions {
+        // U = Ċ − C sym(Cᵀ Ċ): the generators' u_r.
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &c_dot, di, 0.0, &mut gram, ni,
+        )?;
+        let g = read(gpu, host, &gram)?;
+        let sym = (0..n * n).map(|k| 0.5 * (g[k] + g[(k % n) * n + k / n]));
+        put(gpu, host, &mut part_mut(&mut coef, 0, n * n), sym)?;
+        gpu.stream().copy_device(&mut gens, &c_dot)?;
+        let sym = part(&coef, 0, n * n);
+        gpu.gemm(
+            OP_N, OP_N, di, ni, ni, -1.0, &roots, di, &sym, ni, 1.0, &mut gens, di,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &gens, di, 0.0, &mut cu, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &gens, di, &gens, di, 0.0, &mut uu, ni,
+        )?;
+        let (cu_h, uu_h) = (read(gpu, host, &cu)?, read(gpu, host, &uu)?);
+        let mut lifts = vec![[NO_LIFT; 8]; n];
+        let mut overlaps = vec![vec![[0.0; 8]; n]; n];
+        // A ket the direction moves only at its round-off has no path.
+        let moved = (0..n).map(|r| uu_h[r + r * n]).fold(0.0, f64::max);
+        let still = f64::EPSILON.powi(2) * dim as f64 * moved;
+        for ket in 0..n {
+            if uu_h[ket + ket * n] <= still {
+                continue;
+            }
+            let _ket = scope!("ket lift");
+            // K u_N = U a − C b: a_r = c_r·u_N, b_r = ξ_r·u_N.
+            let a = (0..n).map(|r| cu_h[r + ket * n]);
+            let b = (0..n).map(|r| {
+                uu_h[r + ket * n]
+                    - (0..n)
+                        .map(|s| cu_h[s + r * n] * cu_h[s + ket * n])
+                        .sum::<f64>()
+            });
+            put(
+                gpu,
+                host,
+                &mut part_mut(&mut coef, n * n, 2 * n),
+                a.chain(b),
+            )?;
+            let (a, b) = (part(&coef, n * n, n), part(&coef, n * n + n, n));
+            gpu.gemv(OP_N, di, ni, 1.0, &gens, di, &a, 0.0, &mut ku)?;
+            gpu.gemv(OP_N, di, ni, -1.0, &roots, di, &b, 1.0, &mut ku)?;
+            let c_n = part(&roots, ket * dim, dim);
+            let u_n = part(&gens, ket * dim, dim);
+            let ku_n = part(&ku, 0, dim);
+            // Γ″ = Γ(K u_N, c_N) + Γ(c_N, K u_N) + 2 Γ(u_N, u_N).
+            for (k, (bra, side, alpha)) in
+                [(&ku_n, &c_n, 0.0), (&c_n, &ku_n, 1.0), (&u_n, &u_n, 2.0)]
+                    .into_iter()
+                    .enumerate()
+            {
+                let into = if k == 0 { &mut second } else { &mut other };
+                let (mut g1, mut rest) = split_at_mut(into, lens[0]);
+                let (mut g2, mut g3) = split_at_mut(&mut rest, lens[1]);
+                trans_rdm3(
+                    gpu,
+                    strings,
+                    (bra, side),
+                    (&mut g1, &mut g2, &mut g3),
+                    &mut work,
+                )?;
+                if k > 0 {
+                    let whole = Block::whole(&[rdms]);
+                    permute(gpu, alpha, (&other, &whole), 1.0, (&mut second, &whole))?;
+                }
+            }
+            let norm2 = uu_h[ket + ket * n];
+            let own = &entries[at(ket, ket)];
+            let others: Vec<usize> = (0..n).filter(|&m| m != ket).collect();
+            let bras: Vec<(&EnergyInputs<'_>, &EnergyInputs<'_>)> = others
+                .iter()
+                .map(|&m| (&pairs[at(ket, m)], &entries[at(ket, m)]))
+                .collect();
+            let path = (
+                (own.dm1, own.dm2, own.dm3),
+                (
+                    part(&second, 0, lens[0]),
+                    part(&second, lens[0], lens[1]),
+                    part(&second, lens[0] + lens[1], lens[2]),
+                ),
+            );
+            for (x, &class) in Class::ALL.iter().enumerate() {
+                if class == Class::Sijrs || !walked(class, counts) {
+                    continue;
+                }
+                let (lift, by_bra) = class_couplings_lift(
+                    gpu,
+                    (class, counts),
+                    (&pairs[at(ket, ket)], &bras),
+                    path,
+                    (&bases[ket * Class::ALL.len() + x], floor, ket),
+                    (&mut *host, &mut *host_info),
+                    &mut work,
+                    &mut *info,
+                )
+                .map_err(|e| e.with_context(format!("{LIFT_WHO}: state {ket}")))?;
+                lifts[ket][x] = Lift {
+                    lift: if norm2 > 0.0 { lift.lift / norm2 } else { 0.0 },
+                    ..lift
+                };
+                for (&m, o) in others.iter().zip(by_bra) {
+                    overlaps[ket][m][x] = o;
+                }
+            }
+        }
+        out.push(PcQdLifts { lifts, overlaps });
+    }
+    Ok(out)
+}
+
+/// [`pc_effective_hamiltonian_lifts`]' name in its errors.
+const LIFT_WHO: &str = "nevpt2::pc_effective_hamiltonian_lifts";
+
+/// No null mode, so no lift.
+const NO_LIFT: Lift = Lift {
+    null: 0,
+    lift: 0.0,
+    step: f64::INFINITY,
+};
 
 /// [`pc_effective_hamiltonian_hvp`]'s name in its errors.
 const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_hvp";

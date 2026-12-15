@@ -50,10 +50,11 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`tangent`** (#3344, #3348): the builders' forward tangent along
   (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
 - **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
-  #3353, #4040, #4116) and **`qd_hvp`** (#3354, #4033, #4062, #4063, #3357): the
+  #3353, #4040, #4116) and **`qd_hvp`** (#3354, #4033, #4062, #4063, #3357, #4117): the
   class walks' and the pair walks' second-order halves.
-- **`pc_lift`** (#4041): PC's Schur lift ("PC"), each class's ℓ and t*
-  along a path of the CI vector, over the base walk's null modes.
+- **`pc_lift`** (#4041, #4117): PC's Schur lift ("PC"), each class's ℓ
+  and t* along a path of the CI vector, over the base walk's null modes,
+  and in QD their first-order overlap with each bra.
 - **`hessian_product`** (#3355, #3992, #3993, #3994, #4013, #4018,
   #3358, #3359, #4089, #4090, #4088, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
   and their QD forms.
@@ -707,8 +708,20 @@ direction and ket, each class with a solve with the ket's bras at W, every
 pair at the floor, each ket's row of transition bars handed over as the
 reverse hands them, and Sijrs SC-QD's at tr W. Each ket's base walks are
 its caller's, kept by the walk backwards that gives the bars at the point,
-so no walk runs twice; a ket kept under 1e-10 is refused with the lifts
-on every model state (#4117), not by the walk.
+so no walk runs twice; a ket kept under 1e-10 is refused before the walk,
+naming the state and the class (#4117). The Schur lift on every model state
+is `qd_hvp`'s `pc_effective_hamiltonian_lifts` (#4117): per direction, ket N
+and class, the lift along N's own path on the root set, c_N(t) = e^{tK} c_N,
+its second RDM derivative Γ(K u_N, c_N) + Γ(c_N, K u_N) + 2 Γ(u_N, u_N),
+for every model state whatever W weighs it, with N's null modes'
+first-order overlap with each bra M ≠ N, ρ = Eᵀ [V_nᵀ A′ − W Uᵀ A],
+W = V_nᵀ S′ U, in units of ε √d / kept over the modes that reach the cut
+within 1e-3 (`pc_lift::LIFT_STEP`). `PcQdLifts::refused` gives the blocks
+whose overlap is past 100 units (`pc_lift::LIFT_OVERLAP`) along a direction
+and its partner (the direction itself without one), each with both t*; the
+error that names them is its caller's (#3362, then #3370). The lifts are in
+the point's sign gauge (#1203): within one run they repeat, and nothing
+committed reads them.
 
 **Where it is built.** `[hessian] pc_floor` is `HessianTable::floor`,
 which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
@@ -1017,6 +1030,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356; its checks at equal weights on water #4015, at partly equal ones #4016, on the named systems #3981 |
 | PC's class product of a ket with its bras, one root its n = 1 case, always with the kept span's rotation | #4116 |
 | PC-QD's effective Hamiltonian's product | #3357 |
+| PC-QD's Schur lift on every model state, its overlaps and block refusal, and the thin kept ket's refusal | #4117 |
 | `pc_hessian_product` and the lift's report | #3358 |
 | `qd_adjoint_tangent`, the QD body: the tangent of E[W]'s adjoint at fixed weights along (ḣ, Ḃ, {ċ_r}), the pair walk's second order passed in | #3359 |
 | `qd_sc_hessian_product` at fixed weights: Φ^SA's tangent, X and A, the root set's terms, the report | #4089 |

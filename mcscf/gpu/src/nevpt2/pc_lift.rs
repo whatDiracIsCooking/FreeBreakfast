@@ -1,9 +1,12 @@
 //! Partially contracted NEVPT2's Schur lift (`docs/nevpt2_hessian.md`,
 //! "PC"): how a class metric's null modes rise at second order along a
-//! path of the CI vector, the port of the one-state `pc_metric_lifts`
+//! path of the CI vector, the port of `pc_metric_lifts`
 //! (`cpp-final:src/nevpt2/energy/pc.cpp`; the gradient README's "The Schur
-//! lift"). One class's lift is [`class_lift`], over the scratch
-//! [`lift_scratch`] sizes.
+//! lift" and "The Schur lift on every model state"). One class's lift is
+//! [`class_lift`], over the scratch [`lift_scratch`] sizes; a ket's with its
+//! null modes' first-order overlap with each bra is [`class_couplings_lift`],
+//! over the same scratch, whose algebra on given matrices is
+//! [`schur_overlap`].
 //!
 //! # The lift
 //!
@@ -38,27 +41,56 @@
 //! reference's spin, and a symmetry-null one wherever the path keeps the
 //! symmetry; a path that breaks it lifts the last kind.
 //!
+//! # The overlap with a bra
+//!
+//! In QD a null vector v of ket N's metric annihilates every transition row
+//! whose ket is N at the point, so the coupling C_MN is safe there; along a
+//! path that lifts v, the lifted function's first-order overlap with bra
+//! M's internal functions fails C_MN one order earlier than the lift fails
+//! the energy (`docs/nevpt2/nevpt2.tex`, Eq. `qd-pcfail`). A null mode moves
+//! as `v′ = −S⁺ S′ v`, and the pair (N, M)'s transition metric A (row-major
+//! `d × d`, unsymmetrized, as the walk's `T_{M←N} = Aᵀ U` reads it; S₁'s
+//! rows the same) as A′, so the rows' part along the null modes moves as
+//!
+//! ```text
+//! ρ = Eᵀ [V_nᵀ A′ − W Uᵀ A],   W = V_nᵀ S′ U,
+//! ```
+//!
+//! E L's eigenvectors: zero to round-off where no lifted function reaches
+//! the bra, and of the lift's own order where one does (‖ρ_e‖² ≤ ½ ℓ_e σ_N
+//! σ_M). The overlap is `max_e ‖ρ_e‖` over the terms' whole sizes `‖A′‖ +
+//! ‖W‖ ‖Uᵀ A‖`, in units of V_n's accuracy `ε √d / kept`, over the modes
+//! that reach the cut within [`LIFT_STEP`] (`½ ℓ_e LIFT_STEP²` at least the
+//! cut); 0 where no mode counts. A ket and bra whose overlap is past
+//! [`LIFT_OVERLAP`] along a direction and its partner are refused by the
+//! caller.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `pc_metric_lifts`, one state, one class | [`class_lift`] |
 //! | `PcMetricLifts::lift`, and `cut` and `kept` | [`Lift::lift`]; the base walk's [`ClassEnergy`](super::pc::ClassEnergy) |
 //! | the hessian step's t* | [`Lift::step`] |
-//! | `PcMetricLifts::overlap`, the QD overload | not ported (#3362) |
+//! | `pc_metric_lifts`, the QD overload, one class, and `PcMetricLifts::overlap` | [`class_couplings_lift`], its ρ by [`schur_overlap`] |
+//! | `kPcLiftStep`, `kPcLiftOverlap` | [`LIFT_STEP`], [`LIFT_OVERLAP`] |
 //! | `pc_metric_lifts_footprint` | [`lift_scratch`] |
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
+use fb_core_gpu::turn_read;
 
+use super::adjoint::read;
 use super::integrals::Counts;
-use super::pc::{Walk, dispatch, relative_cut, sizes};
+use super::intermediates::{Intermediate, make};
+use super::pc::{Walk, dispatch, n1, regroup_scratch, relative_cut, sizes, transition_matrices};
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
-use super::sc::{Class, EnergyInputs};
+use super::sc::{Class, EnergyInputs, without_overlap};
+use super::sc_adjoint::offsets;
 use crate::{OP_N, OP_T};
 
 /// A dropped mode at or below this multiple of σ's round-off, `ε √d` of
@@ -68,6 +100,18 @@ pub const NULL_MODES: f64 = 10.0;
 /// The least kept eigenvalue of S, relative to its largest, at which a
 /// class's second derivative is taken (`docs/nevpt2_hessian.md`, "PC").
 pub const KEPT: f64 = 1e-10;
+
+/// The step along a direction within which a lifted null mode counts
+/// toward a bra's overlap: #817's 1e-3 bohr, the C++'s `kPcLiftStep`. A
+/// mode that needs more to reach the cut is no lift within any step a
+/// Hessian takes, and a direction the response leaves at round-off by
+/// symmetry, normalized, lifts freely but no mode of it counts.
+pub const LIFT_STEP: f64 = 1e-3;
+
+/// The overlap, in units of its round-off, past which a ket and a bra
+/// refuse a block (the module's "The overlap with a bra"): the cut's own
+/// multiple of σ's round-off, the C++'s `kPcLiftOverlap`.
+pub const LIFT_OVERLAP: f64 = 100.0;
 
 /// One class's Schur lift along one path.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,11 +126,20 @@ pub struct Lift {
     pub step: f64,
 }
 
-/// The doubles `(device, pinned)` of scratch [`class_lift`] takes for
-/// `class` over `counts`, `lwork` syevd's work at S's order: zero RDMs,
-/// two builds of S, K and S₁ ([`matrices_len`]), S′, S″, V's and U's
-/// `d²` each, then the larger of a build's and the products' `3 d² + d`
-/// beside the eigensolve's work; pinned, S, K and S₁'s.
+/// No null mode, so no lift.
+const NO_LIFT: Lift = Lift {
+    null: 0,
+    lift: 0.0,
+    step: f64::INFINITY,
+};
+
+/// The doubles `(device, pinned)` of scratch [`class_lift`] and
+/// [`class_couplings_lift`] take for `class` over `counts`, `lwork`
+/// syevd's work at S's order: zero RDMs, two builds of S, K and S₁ (a
+/// bra's A and A′ after them, [`matrices_len`] each), S′, S″, V's, U's, W's
+/// and L's `d²` each and L's `d` eigenvalues, then the largest of a build's,
+/// a transition build's and [`schur_overlap`]'s products' `3 d² + 1` beside
+/// the eigensolve's work; pinned, S, K and S₁'s.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -95,7 +148,7 @@ pub struct Lift {
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (device, pinned) = lift_scratch(Class::Sir, &counts, 64).unwrap();
-/// assert!(device > 4 * 18 * 18 && pinned >= 18 * 18);
+/// assert!(device > 6 * 18 * 18 && pinned >= 18 * 18);
 /// assert!(lift_scratch(Class::Sijrs, &counts, 64).is_err());
 /// ```
 ///
@@ -112,8 +165,10 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
     let d = sizes(class, counts).0;
     let mats = matrices_len(class, counts);
     let zeros = n.pow(2) + n.pow(4) + n.pow(6);
-    let tail = class_matrices_scratch(class, counts)?.max(3 * d * d + d + lwork);
-    Ok((zeros + 2 * mats + 4 * d * d + tail, mats.max(8)))
+    let tail = class_matrices_scratch(class, counts)?
+        .max(transition_scratch(class, counts)?)
+        .max(products_len(d, lwork));
+    Ok((zeros + 2 * mats + 6 * d * d + d + tail, mats.max(8)))
 }
 
 /// `class`'s Schur lift (the module's "The lift") at the state `inputs`
@@ -151,7 +206,6 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
     reason = "the class, its point and path, the base walk and the tenants"
 )]
 #[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
-#[allow(clippy::too_many_lines, reason = "the builds, then L, in order")]
 #[track_caller]
 pub fn class_lift<H, I>(
     gpu: &GpuResources,
@@ -167,6 +221,489 @@ pub fn class_lift<H, I>(
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<Lift>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (lift, _) = lift_on(
+        gpu,
+        (class, counts),
+        (inputs, &[]),
+        path,
+        (base, floor, None),
+        (host, host_info),
+        scratch,
+        info,
+    )?;
+    Ok(lift)
+}
+
+/// [`class_lift`] of ket N at the state `inputs`, its own pair's entry,
+/// along N's own path `path`, with its null modes' first-order overlap
+/// with each bra (the module's "The overlap with a bra"): per bra M, `bras`
+/// holds the pair (N, M)'s transition entry and its tangent along the
+/// path, whose dm1, dm2 and dm3 alone are read. It returns the lift and,
+/// per bra in `bras`' order, the overlap in units of its round-off. `state`
+/// is N, named in a refusal. Its scratch is [`lift_scratch`]'s, the pair's
+/// matrices built in turn in the space the path's builds took.
+///
+/// # Errors
+/// [`class_lift`]'s, a kept refusal naming `state`.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(
+    path.0.0.len() == inputs.dm1.len()
+        && path.0.1.len() == inputs.dm2.len()
+        && path.0.2.len() == inputs.dm3.len()
+        && path.1.0.len() == inputs.dm1.len()
+        && path.1.1.len() == inputs.dm2.len()
+        && path.1.2.len() == inputs.dm3.len(),
+    "each of the path's RDMs is its input's length"
+)]
+#[debug_requires(
+    bras.iter().all(|(a, t)| {
+        a.dm1.len() == inputs.dm1.len()
+            && a.dm2.len() == inputs.dm2.len()
+            && a.dm3.len() == inputs.dm3.len()
+            && t.dm1.len() == inputs.dm1.len()
+            && t.dm2.len() == inputs.dm2.len()
+            && t.dm3.len() == inputs.dm3.len()
+    }),
+    "each pair's RDMs and their tangents are the ket's lengths"
+)]
+#[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_lift's, the bras and the state"
+)]
+#[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
+#[track_caller]
+pub fn class_couplings_lift<H, I>(
+    gpu: &GpuResources,
+    (class, counts): (Class, &Counts),
+    (inputs, bras): (&EnergyInputs<'_>, &[(&EnergyInputs<'_>, &EnergyInputs<'_>)]),
+    path: (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ),
+    (base, floor, state): (&Held, f64, usize),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Lift, Vec<f64>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    lift_on(
+        gpu,
+        (class, counts),
+        (inputs, bras),
+        path,
+        (base, floor, Some(state)),
+        (host, host_info),
+        scratch,
+        info,
+    )
+}
+
+/// The module's L and one bra's overlap from the matrices themselves, on
+/// gpu0: `s1` and `s2` S′ and S″ (`d × d`, symmetric), `v_n` and `u` the
+/// null modes and the kept ones' U (`d × null` and `d × m` column-major),
+/// and `bra` the pair's parts, each A and A′ row-major `d × cols` (S's
+/// `d × d`, then S₁'s, if any), at S's largest eigenvalue `s_max`, its
+/// kept `kept` and its cut `cut`, both relative. It returns L's eigenvalues
+/// over `s_max`, ascending, and the overlap in units of its round-off (0
+/// with `bra` empty). `scratch` holds `5 d² + d + 1` doubles beside syevd's
+/// work at order `null`, `host` `d²`. It synchronizes at each read back.
+///
+/// # Errors
+/// `InvalidConfig` for a `scratch` or `host` under that, or for sizes
+/// past the BLAS's 32-bit dispatch; `Numerical` for a failed eigensolve.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(eq!(s1.len(), s2.len()), "S′ and S″ are one order")]
+#[debug_requires(
+    bra.iter().all(|(a, t)| a.len() == t.len()),
+    "each part's A and A′ are one size"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the matrices, the bra, the spectrum's scale and the tenants"
+)]
+#[track_caller]
+pub fn schur_overlap<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    (s1, s2): (Part<'_, f64>, Part<'_, f64>),
+    (v_n, u): (Part<'_, f64>, Part<'_, f64>),
+    bra: &[(Part<'_, f64>, Part<'_, f64>)],
+    (s_max, kept, cut): (f64, f64, f64),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Vec<f64>, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let d = s1.len().isqrt();
+    let (null, m) = (v_n.len() / d.max(1), u.len() / d.max(1));
+    let lwork = gpu.syevd_lwork(null)?;
+    let need = 2 * d * d + d + products_len(d, lwork);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if d * d != s1.len() || scratch.len() < need || room < d * d || info.is_empty() {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} Schur overlap: S′ of {} at d = {d}, the scratch {} doubles, \
+             the host end {room} and the flag {}, under the {need}, {} and 1 it takes",
+            s1.len(),
+            scratch.len(),
+            info.len(),
+            d * d
+        )));
+    }
+    let (mut w, mut rest) = split_at_mut(scratch, d * d);
+    let (mut l, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut eig, mut region) = split_at_mut(&mut rest, d);
+    let mut on = Schur {
+        gpu,
+        class,
+        dims: (d, null, m),
+        host,
+        host_info,
+    };
+    let lifts = on.lifts(
+        (&s1, &s2),
+        (&v_n, &u),
+        (&mut w, &mut l, &mut eig),
+        &mut region,
+        info,
+    )?;
+    let relative: Vec<f64> = lifts.iter().map(|x| x / s_max).collect();
+    let overlap = if bra.is_empty() {
+        0.0
+    } else {
+        on.overlap((&v_n, &u, &w, &l), bra, (&relative, kept, cut), &mut region)?
+    };
+    Ok((relative, overlap))
+}
+
+/// `class`'s refusal of a ket kept below [`KEPT`] of its metric's largest
+/// eigenvalue at its base walk `base` (`docs/nevpt2_hessian.md`, "PC"):
+/// `Numerical`, naming `state` when given, the class, its kept and the
+/// floor that would cut it. A base with no kept mode or no positive
+/// eigenvalue is passed: those are the walk's to refuse.
+///
+/// # Errors
+/// `Numerical` as above.
+pub(super) fn kept_refusal(class: Class, base: &Held, state: Option<usize>) -> Status {
+    let (d, m) = (base.sigma.len(), base.lambda.len());
+    if m == 0 || m > d {
+        return Ok(());
+    }
+    let s_max = base.sigma[d - 1];
+    if s_max.is_nan() || s_max <= 0.0 {
+        return Ok(());
+    }
+    let kept = base.sigma[d - m] / s_max;
+    if kept >= KEPT {
+        return Ok(());
+    }
+    let of = state.map_or_else(String::new, |j| format!(" of state {j}"));
+    Err(Error::numerical(format!(
+        "nevpt2 PC {class:?}{of}: it keeps {kept:.3e} of its metric's largest eigenvalue, under \
+         {KEPT:e}, where its second derivative is not attainable; a pc_floor of {KEPT:e} or more \
+         cuts it"
+    )))
+}
+
+/// The doubles of [`schur_overlap`]'s products past W, L and L's
+/// eigenvalues: V_nᵀ S′ (then a part's V_nᵀ A′), `Uᵀ A` and ρ, `d²` each,
+/// a norm's one, and syevd's `lwork`.
+fn products_len(d: usize, lwork: usize) -> usize {
+    3 * d * d + 1 + lwork
+}
+
+/// The doubles of scratch [`transition_metric`] takes for `class`: its
+/// intermediates, then the larger of their builds (hdm2's δ ⊗ δ among
+/// them) and the regrouping's `d²` and its own.
+fn transition_scratch(class: Class, counts: &Counts) -> Result<usize> {
+    let n = counts.act;
+    let d = sizes(class, counts).0;
+    let built = transition_matrices(class);
+    let made: usize = built.iter().map(|b| b.len(n)).sum();
+    let mut build = n.pow(4);
+    for &b in built {
+        build = build.max(b.scratch(n)?);
+    }
+    Ok(made + build.max(d * d + regroup_scratch(class, n)?))
+}
+
+/// A transition entry's S and S₁ at `inputs`, unsymmetrized and without
+/// the rows that read δ alone (`super::pc`, "A transition entry"), row-major
+/// into `out`'s first `d²` and the `d n1` after them; `region` holds
+/// [`transition_scratch`]'s doubles. Enqueue-only.
+#[track_caller]
+fn transition_metric<H, I>(
+    walk: &Walk<'_, '_, H, I>,
+    class: Class,
+    out: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (gpu, inputs) = (walk.gpu, walk.inputs);
+    let n = walk.counts.act;
+    let d = sizes(class, walk.counts).0;
+    let built = transition_matrices(class);
+    let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
+    let made_len: usize = lens.iter().sum();
+    let at = offsets(&lens);
+    let (mut made, mut region) = split_at_mut(region, made_len);
+    for (k, &which) in built.iter().enumerate() {
+        let (done, mut tail) = split_at_mut(&mut made, at[k]);
+        let earlier: Vec<_> = built[..k]
+            .iter()
+            .zip(&at)
+            .zip(&lens)
+            .map(|((&b, &o), &len)| (b, part(&done, o, len)))
+            .collect();
+        let mut into = part_mut(&mut tail, 0, lens[k]);
+        make(gpu, which, n, inputs, &earlier, &mut into, &mut region)?;
+        without_overlap(gpu, which, n, inputs.delta, &mut into, &mut region)?;
+    }
+    let made = part(&made, 0, made_len);
+    let get = |which: Intermediate| -> Part<'_, f64> {
+        let j = built.iter().position(|&b| b == which).unwrap_or(0);
+        part(&made, at[j], lens[j])
+    };
+    let (mut s, mut rest) = split_at_mut(out, d * d);
+    let mut s1 = part_mut(&mut rest, 0, d * n1(class, n));
+    let (mut tmp, mut work) = split_at_mut(&mut region, d * d);
+    let (mut no_k, mut tmp) = split_at_mut(&mut tmp, 0);
+    walk.regroup(
+        class,
+        &get,
+        false,
+        (&mut s, &mut no_k, &mut s1),
+        &mut tmp,
+        &mut work,
+    )
+}
+
+/// The lift's GPU and host ends, and the sizes `(d, null, m)`.
+struct Schur<'s, H, I> {
+    gpu: &'s GpuResources,
+    class: Class,
+    dims: (usize, usize, usize),
+    host: &'s mut Option<H>,
+    host_info: &'s mut Option<I>,
+}
+
+impl<H, I> Schur<'_, H, I>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    /// `‖x‖`, through the one double `slot`.
+    #[track_caller]
+    fn norm(
+        &mut self,
+        x: &impl DeviceSlice<f64>,
+        slot: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<f64> {
+        let len = dispatch(self.class, x.len())?;
+        if len == 0 {
+            return Ok(0.0);
+        }
+        self.gpu.gemv(OP_T, len, 1, 1.0, x, len, x, 0.0, slot)?;
+        Ok(read(self.gpu, self.host, slot)?[0].max(0.0).sqrt())
+    }
+
+    /// W = V_nᵀ S′ U into `w` and L = V_nᵀ S″ V_n − 2 W Wᵀ into `l`, then
+    /// L's eigenvectors E in `l` and its eigenvalues, ascending, returned
+    /// and in `eig`; `region` holds [`products_len`]'s doubles.
+    #[allow(clippy::type_complexity, reason = "the three outputs")]
+    #[track_caller]
+    fn lifts(
+        &mut self,
+        (s1, s2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (v_n, u): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (w, l, eig): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        region: &mut impl DeviceSliceMut<f64>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<Vec<f64>> {
+        let (gpu, class) = (self.gpu, self.class);
+        let (d, null, m) = self.dims;
+        let (di, ni, mi) = (
+            dispatch(class, d)?,
+            dispatch(class, null)?,
+            dispatch(class, m)?,
+        );
+        let (mut sv, mut work) = split_at_mut(region, d * d);
+        let mut sv = part_mut(&mut sv, 0, d * null);
+        let mut w = part_mut(w, 0, null * m);
+        let mut l = part_mut(l, 0, null * null);
+        let mut eig = part_mut(eig, 0, null);
+        gpu.gemm(
+            OP_N, OP_N, di, ni, di, 1.0, s1, di, v_n, di, 0.0, &mut sv, di,
+        )?;
+        gpu.gemm(OP_T, OP_N, ni, mi, di, 1.0, &sv, di, u, di, 0.0, &mut w, ni)?;
+        gpu.gemm(
+            OP_N, OP_N, di, ni, di, 1.0, s2, di, v_n, di, 0.0, &mut sv, di,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, v_n, di, &sv, di, 0.0, &mut l, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, mi, -2.0, &w, ni, &w, ni, 1.0, &mut l, ni,
+        )?;
+        let need = gpu.syevd_lwork(null)?;
+        if work.len() < need {
+            return Err(Error::config(format!(
+                "nevpt2 PC {class:?}: syevd at order {null} takes {need} doubles of work, and \
+                 its scratch holds {}",
+                work.len()
+            )));
+        }
+        gpu.syevd(null, &mut l, &mut eig, &mut work, info)?;
+        let end = crate::home(self.host, "nevpt2 PC lift's");
+        let flag = crate::home(self.host_info, "nevpt2 PC lift's flag");
+        let on = gpu.stream();
+        let read = on
+            .download(end, &eig)?
+            .join(on.download(flag, &part(info, 0, 1))?)?;
+        let (end, flag) = turn_read!(read)?;
+        let (values, failed) = (end[..null].to_vec(), flag[0]);
+        *self.host = Some(end);
+        *self.host_info = Some(flag);
+        if failed != 0 {
+            return Err(Error::numerical(format!(
+                "nevpt2 PC {class:?}: the syevd of its Schur lift returned flag {failed}"
+            )));
+        }
+        Ok(values)
+    }
+
+    /// One bra's overlap over its parts `bra` (the module's "The overlap
+    /// with a bra"), from [`Self::lifts`]' W and E and `relative`, L's
+    /// eigenvalues over S's largest, at `kept` and `cut`; `region` holds
+    /// [`products_len`]'s doubles.
+    #[allow(clippy::type_complexity, reason = "the four operands")]
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "small scratch: a norm per null mode"
+    )]
+    #[track_caller]
+    fn overlap(
+        &mut self,
+        (v_n, u, w, e): (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+        ),
+        bra: &[(Part<'_, f64>, Part<'_, f64>)],
+        (relative, kept, cut): (&[f64], f64, f64),
+        region: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<f64> {
+        let (gpu, class) = (self.gpu, self.class);
+        let (d, null, m) = self.dims;
+        let (di, ni, mi) = (
+            dispatch(class, d)?,
+            dispatch(class, null)?,
+            dispatch(class, m)?,
+        );
+        let (mut lead, mut rest) = split_at_mut(region, d * d);
+        let (mut au, mut rest) = split_at_mut(&mut rest, d * d);
+        let (mut rho, mut rest) = split_at_mut(&mut rest, d * d);
+        let mut slot = part_mut(&mut rest, 0, 1);
+        let w_norm = self.norm(&part(w, 0, null * m), &mut slot)?;
+        let mut rows = vec![0.0; null];
+        let mut scale = 0.0;
+        for (a, a_dot) in bra {
+            let cols = a.len() / d;
+            if cols == 0 {
+                continue;
+            }
+            let ci = dispatch(class, cols)?;
+            let mut lead = part_mut(&mut lead, 0, null * cols);
+            let mut au = part_mut(&mut au, 0, m * cols);
+            let mut rho = part_mut(&mut rho, 0, null * cols);
+            // A row-major d × cols read column-major is Aᵀ (cols × d):
+            // V_nᵀ A′ and Uᵀ A each (OP_T)(OP_T).
+            gpu.gemm(
+                OP_T, OP_T, ni, ci, di, 1.0, v_n, di, a_dot, ci, 0.0, &mut lead, ni,
+            )?;
+            gpu.gemm(OP_T, OP_T, mi, ci, di, 1.0, u, di, a, ci, 0.0, &mut au, mi)?;
+            scale += self.norm(a_dot, &mut slot)? + w_norm * self.norm(&au, &mut slot)?;
+            gpu.gemm(
+                OP_N, OP_N, ni, ci, mi, -1.0, w, ni, &au, mi, 1.0, &mut lead, ni,
+            )?;
+            gpu.gemm(
+                OP_T, OP_N, ni, ci, ni, 1.0, e, ni, &lead, ni, 0.0, &mut rho, ni,
+            )?;
+            let got = read(self.gpu, self.host, &rho)?;
+            for (x, row) in rows.iter_mut().enumerate() {
+                *row += (0..cols).map(|c| got[x + null * c].powi(2)).sum::<f64>();
+            }
+        }
+        let num = rows
+            .iter()
+            .zip(relative)
+            .filter(|&(_, &ell)| 0.5 * ell * LIFT_STEP * LIFT_STEP >= cut)
+            .map(|(row, _)| row.sqrt())
+            .fold(0.0, f64::max);
+        let round_off = f64::EPSILON * (d as f64).sqrt() / kept;
+        Ok(if scale > 0.0 && kept > 0.0 {
+            num / (scale * round_off)
+        } else {
+            0.0
+        })
+    }
+}
+
+/// [`class_lift`]'s and [`class_couplings_lift`]'s body: the lift, then
+/// per bra its pair's A and A′ built where the path's builds were and its
+/// overlap. `state` names the ket in the kept refusal.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, its point and path, its bras, the base walk and the tenants"
+)]
+#[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the builds, then L, then the bras, in order"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "small scratch: an overlap per bra and a bra's two parts"
+)]
+#[track_caller]
+fn lift_on<H, I>(
+    gpu: &GpuResources,
+    (class, counts): (Class, &Counts),
+    (inputs, bras): (&EnergyInputs<'_>, &[(&EnergyInputs<'_>, &EnergyInputs<'_>)]),
+    path: (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ),
+    (base, floor, state): (&Held, f64, Option<usize>),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Lift, Vec<f64>)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -201,14 +738,9 @@ where
              {s_max:e})"
         )));
     }
+    kept_refusal(class, base, state)?;
+    let none = vec![0.0; bras.len()];
     let kept = base.sigma[d - m] / s_max;
-    if kept < KEPT {
-        return Err(Error::numerical(format!(
-            "nevpt2 PC {class:?}: it keeps {kept:.3e} of its metric's largest eigenvalue, under \
-             {KEPT:e}, where its second derivative is not attainable; a pc_floor of {KEPT:e} \
-             or more cuts it"
-        )));
-    }
     let cut = relative_cut(d, floor);
     let round_off = NULL_MODES * f64::EPSILON * (d as f64).sqrt() * s_max;
     let null = base.sigma[..d - m]
@@ -216,11 +748,7 @@ where
         .take_while(|&&e| e <= round_off)
         .count();
     if null == 0 {
-        return Ok(Lift {
-            null,
-            lift: 0.0,
-            step: f64::INFINITY,
-        });
+        return Ok((NO_LIFT, none));
     }
 
     let n = counts.act;
@@ -232,7 +760,10 @@ where
     let (mut s1, mut rest) = split_at_mut(&mut rest, d2);
     let (mut s2, mut rest) = split_at_mut(&mut rest, d2);
     let (mut v_n, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut u, mut region) = split_at_mut(&mut rest, d2);
+    let (mut u, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut w, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut l, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut eig, mut region) = split_at_mut(&mut rest, d);
     gpu.stream().zero(&mut zeros)?;
     let (dm1, mut rest) = split_at_mut(&mut zeros, n.pow(2));
     let (dm2, dm3) = split_at_mut(&mut rest, n.pow(4));
@@ -282,55 +813,78 @@ where
         )?;
     }
 
-    let mut walk = Walk {
+    // V_n, V's first `null` columns, and U, d × m column-major.
+    {
+        let mut walk = Walk {
+            gpu,
+            counts,
+            inputs,
+            host: &mut *host,
+            host_info: &mut *host_info,
+        };
+        let mut v_n = part_mut(&mut v_n, 0, d * null);
+        walk.put(&mut v_n, base.v[..d * null].iter().copied())?;
+        let mut u = part_mut(&mut u, 0, d * m);
+        walk.put(&mut u, base.u.iter().copied())?;
+    }
+    let (v_n, u) = (part(&v_n, 0, d * null), part(&u, 0, d * m));
+    let mut on = Schur {
         gpu,
-        counts,
-        inputs,
+        class,
+        dims: (d, null, m),
         host,
         host_info,
     };
-    // V_n, V's first `null` columns, and U, d × m column-major.
-    let mut v_n = part_mut(&mut v_n, 0, d * null);
-    walk.put(&mut v_n, base.v[..d * null].iter().copied())?;
-    let mut u = part_mut(&mut u, 0, d * m);
-    walk.put(&mut u, base.u.iter().copied())?;
-    let (ni, mi) = (dispatch(class, null)?, dispatch(class, m)?);
-    let (mut sv, mut rest) = split_at_mut(&mut region, d2);
-    let (mut w, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut l, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut eig, mut work) = split_at_mut(&mut rest, d);
-    let mut sv = part_mut(&mut sv, 0, d * null);
-    let mut w = part_mut(&mut w, 0, null * m);
-    let mut l = part_mut(&mut l, 0, null * null);
-    let mut eig = part_mut(&mut eig, 0, null);
-    // W = V_nᵀ S′ U, then L = V_nᵀ S″ V_n − 2 W Wᵀ (S⁺ = U Uᵀ).
-    gpu.gemm(
-        OP_N, OP_N, di, ni, di, 1.0, &s1, di, &v_n, di, 0.0, &mut sv, di,
+    let lifts = on.lifts(
+        (&s1, &s2),
+        (&v_n, &u),
+        (&mut w, &mut l, &mut eig),
+        &mut region,
+        info,
     )?;
-    gpu.gemm(
-        OP_T, OP_N, ni, mi, di, 1.0, &sv, di, &u, di, 0.0, &mut w, ni,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, di, ni, di, 1.0, &s2, di, &v_n, di, 0.0, &mut sv, di,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, ni, ni, di, 1.0, &v_n, di, &sv, di, 0.0, &mut l, ni,
-    )?;
-    gpu.gemm(
-        OP_N, OP_T, ni, ni, mi, -2.0, &w, ni, &w, ni, 1.0, &mut l, ni,
-    )?;
-    walk.eigensolve(class, null, &mut l, &mut eig, &mut work, info)?;
-    let lifts = walk.eigen(class, "Schur lift", &eig, info)?;
-    let lift = lifts[null - 1] / s_max;
-    Ok(Lift {
-        null,
-        lift,
-        step: if lift > 0.0 {
-            (2.0 * cut / lift).sqrt()
-        } else {
-            f64::INFINITY
+    let relative: Vec<f64> = lifts.iter().map(|x| x / s_max).collect();
+    let lift = relative[null - 1];
+    let mut overlaps = none;
+    let cols = n1(class, n);
+    for (&(pair, dot), overlap) in bras.iter().zip(&mut overlaps) {
+        // A at the pair, A′ along its tangent: a transition entry's build
+        // reads the RDMs alone, linearly.
+        for (at, into) in [
+            (*pair, &mut at_zero),
+            (with_rdms(pair, (dot.dm1, dot.dm2, dot.dm3)), &mut at_path),
+        ] {
+            let walk = Walk {
+                gpu,
+                counts,
+                inputs: &at,
+                host: &mut *on.host,
+                host_info: &mut *on.host_info,
+            };
+            transition_metric(&walk, class, into, &mut region)?;
+        }
+        let mut parts = vec![(part(&at_zero, 0, d2), part(&at_path, 0, d2))];
+        if cols > 0 {
+            parts.push((part(&at_zero, d2, d * cols), part(&at_path, d2, d * cols)));
+        }
+        *overlap = on.overlap(
+            (&v_n, &u, &w, &l),
+            &parts,
+            (&relative, kept, cut),
+            &mut region,
+        )?;
+    }
+    Ok((
+        Lift {
+            null,
+            lift,
+            step: if lift > 0.0 {
+                (2.0 * cut / lift).sqrt()
+            } else {
+                f64::INFINITY
+            },
         },
-    })
+        overlaps,
+    ))
 }
 
 /// `inputs` with its dm1, dm2 and dm3 replaced by `rdms`'.
