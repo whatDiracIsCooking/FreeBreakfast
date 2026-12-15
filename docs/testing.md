@@ -1675,34 +1675,45 @@ item's case its first name after the crate, which `fb-doc-check`'s
   coupling h_PQ on `h2co_skew_ccpvdz_sa3` against the carried
   differences and the step's files read back, two chains, each planning
   the state's `nevpt2_hessian_response` (#4123), about 80 s each on the
-  gfx1200 in debug; H4's state 0, as the last, is its fast representative.
+  gfx1200 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 0's SC-QD Hessian
   on `h2co_skew_ccpvdz_sa3` from the config in quarter-turned
   coordinates against its golden's recorded bar, every
   `nevpt2_hessian_response` part symmetric to 1e-9 of its largest
-  (#3368), one chain, 83 s on the RTX 3080 in debug; H4's state 0, as the last, is its fast representative.
+  (#3368), one chain, 83 s on the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), the same of QD state 1 in
-  Cartesians, one chain, 83 s on the RTX 3080 in debug; H4's state 0, as the last, is its fast representative.
+  Cartesians, one chain, 83 s on the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), the same of QD state 2 in
-  Cartesians, one chain, 79 s on the RTX 3080 in debug; H4's state 0, as the last, is its fast representative.
+  Cartesians, one chain, 79 s on the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), every QD state's SC-QD
   Hessian on `h2co_skew_ccpvdz_sa3_w424` (0.4/0.2/0.4) from the config
   against its golden's recorded bar (#4124), three chains, 242 s on
-  the RTX 3080 in debug; H4's state 0, as the last, is its fast
+  the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
 - `fb-steps`' `the_qd_hessian_of_h4_matches_the_reference_at_state_one`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 1's SC-QD Hessian
   on `h4_631g_sa2` against its golden's recorded bar (#4124), one chain,
-  25 s on the RTX 3080 in debug; H4's state 0 is its fast
+  25 s on the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
 - `fb-steps`' `qd_nevpt2_hessian_example` (`tests/device/examples.rs`),
   `examples/qd_nevpt2_hessian.toml` through the binary, QD state 1 of H4
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;
-  H4's state 0 is its fast representative.
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
   `casscf_df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's
