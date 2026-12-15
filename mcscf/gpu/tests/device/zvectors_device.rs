@@ -56,7 +56,8 @@
 //!   negative curvature or the cap.
 //!
 //! Not gated (implied by λ against the fixture): the batch width leaving
-//! λ unchanged.
+//! λ unchanged. Printed, not gated: each case's `ResponseCounts`, the
+//! sigmas H̃'s CI response took over the solve (#4188).
 
 #![allow(
     clippy::disallowed_macros,
@@ -86,7 +87,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
 use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
 
@@ -510,6 +511,8 @@ struct Got {
     products: Vec<usize>,
     residuals: Vec<f64>,
     rho: f64,
+    /// What the solve cost H̃'s CI response.
+    counts: ResponseCounts,
     /// `c_s · H′(λ_o) c_r` a rotating pair a column, where eliminated by
     /// hand.
     coupling: Option<Vec<f64>>,
@@ -866,6 +869,7 @@ impl Step<Run> for Probe {
                 Ok(rho) => got.rho = rho,
                 Err(e) => got.refused = Some(e),
             }
+            got.counts = relaxed.counts();
 
             // c_s · H′(λ_o) c_r by one coupled product at (λ_o, 0, 0).
             if case.name == BY_HAND && got.refused.is_none() {
@@ -1070,7 +1074,7 @@ fn check_all(plan: &Plan<Run>) {
         let (orbital, ci, theta) = match &case.want {
             Want::Refused => {
                 let e = got.refused.as_ref().expect("refused");
-                println!("{name}: refused, {e}");
+                println!("{name}: refused, {e}; {:?}", got.counts);
                 assert_eq!(e.kind, ErrorKind::Divergence, "{name}: {e}");
                 if case.ci.is_none() {
                     assert!(e.message.contains("singular"), "{name}: {e}");
@@ -1083,8 +1087,8 @@ fn check_all(plan: &Plan<Run>) {
             panic!("{name}: the solve failed: {e}");
         }
         println!(
-            "{name}: ρ {:.3e}; products {:?}; unreduced residuals {:?}",
-            got.rho, got.products, got.residuals
+            "{name}: ρ {:.3e}; products {:?}; unreduced residuals {:?}; {:?}",
+            got.rho, got.products, got.residuals, got.counts
         );
         assert!(got.rho > RHO_FLOOR, "{name}: ρ {:e}", got.rho);
         for (x, residual) in got.residuals.iter().enumerate() {

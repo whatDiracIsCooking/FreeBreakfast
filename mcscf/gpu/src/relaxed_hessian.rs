@@ -27,8 +27,14 @@
 //! 2. **b_r = H′ c_r**, the second sigma (the caller's `response`) with
 //!    its integrals set to (0, h_eff′, (tu|vw)′), applied to the roots.
 //! 3. **δ_r = −(H₀ − E_r)⁻¹ (1 − c_r c_rᵀ) b_r.** Off every root, by
-//!    `fb_recipes::pcg` on `P (H₀ − E_r)`, `P = 1 − Σ_s c_s c_sᵀ`,
-//!    unpreconditioned (the C++ tree's loops were), each right-hand side
+//!    `fb_recipes::pcg` on `P (H₀ − E_r) P`, `P = 1 − Σ_s c_s c_sᵀ`, the
+//!    roots taken as exact (their residuals off them, `P H₀ c_s`, one
+//!    sigma at [`RelaxedHessian::new`], subtracted along the input's part
+//!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`
+//!    (#4188: the C++ tree's loops were unpreconditioned and took ~95
+//!    sweeps a solve at CAS(12,12)), x projected off the roots after,
+//!    where the preconditioner moves it and the operator is null; each
+//!    right-hand side
 //!    `P b_r` scaled to `1 / max(‖P b_r‖, 1e-4 ‖b_r‖)` so that one
 //!    tolerance of 1e-8 is the C++ tree's stop, 1e-8 of `‖P b_r‖` or
 //!    1e-12 of `‖b_r‖`, whichever is larger; a `P b_r` at or under 1e-12
@@ -89,7 +95,7 @@
 //! **The CI rows' solve** ([`RelaxedHessian::respond`]) is the coupled
 //! product's CI rows at x_o and Θ zero solved for a given right-hand side
 //! g, `P (H₀ − E_r) x_c,r = P g_r` a root of weight: step 3's solve, one
-//! unpreconditioned `pcg` a root over the block on `P (H₀ − E_r)` in the
+//! preconditioned `pcg` a root over the block on `P (H₀ − E_r) P` in the
 //! roots' layout, with no H, no H′ and no H_oc, so no J/K pass. The block
 //! solve's w is it (`crate::zvector`, "The block solve").
 //!
@@ -143,6 +149,13 @@ const ROUNDOFF: f64 = 1e-12;
 const MAX_SWEEPS: usize = 200;
 /// The least gap, in hartree, between two roots whose mixing is carried.
 const GAP_FLOOR: f64 = 1e-8;
+/// The least denominator `|diag(H₀)_i − E_r|`, in hartree, of the
+/// response's preconditioner: the CI solver's Davidson's floor
+/// (`fb_ci::solver`), which keeps a determinant whose diagonal meets the
+/// root's energy from dominating the step. Any positive floor keeps the
+/// preconditioner positive definite, which is all the conjugate gradient's
+/// convergence and its stop rest on.
+const DENOMINATOR_FLOOR: f64 = 1e-3;
 
 /// What a product is over: the orbitals, the CI's layout and lengths, the
 /// roots and the widest block.
@@ -192,6 +205,8 @@ pub struct Response {
     dots: Span<f64>,
     added: Span<f64>,
     ones: Span<f64>,
+    precondition: Span<f64>,
+    drift: Span<f64>,
     sigma_scratch: Span<f64>,
     rdm_scratch: Span<f64>,
     pcg: Pcg,
@@ -199,6 +214,7 @@ pub struct Response {
     h_io: Span<f64>,
     h_columns: Span<f64>,
     h_work: Span<f64>,
+    h_diagonal: Span<f64>,
 }
 
 /// The response's tenants carved from a lease for one body
@@ -216,6 +232,12 @@ pub struct Responding<'a> {
     dots: DeviceScratch<'a, f64>,
     added: DeviceScratch<'a, f64>,
     ones: DeviceScratch<'a, f64>,
+    /// The solves' preconditioners, `1 / max(|diag(H₀) − E_r|, 1e-3)` a
+    /// root, L each ([`RelaxedHessian::new`]).
+    precondition: DeviceScratch<'a, f64>,
+    /// The roots' residuals off them, `P H₀ c_r` (`L R`), which the
+    /// solves' operator takes as zero ([`RelaxedHessian::new`]).
+    drift: DeviceScratch<'a, f64>,
     sigma_scratch: DeviceScratch<'a, f64>,
     rdm_scratch: DeviceScratch<'a, f64>,
     solver: Solver<'a>,
@@ -229,6 +251,8 @@ pub struct Responding<'a> {
     /// The host's own work: κ, H′, X, the symmetrized Γ_T, the adjoint,
     /// the norms, the residuals and the dots.
     h_work: PinnedScratch<'a, f64>,
+    /// diag(H₀)'s host end, in the full layout, then the roots' layout.
+    h_diagonal: Option<PinnedScratch<'a, f64>>,
 }
 
 /// The host work's pieces: κ and the adjoint (`n_mo²` each), h_eff′
@@ -255,9 +279,12 @@ impl Response {
     /// b and δ (`L R` and `L R k` each), a solve's right-hand sides and
     /// solutions (`L k` each), `c ± δ` (`L R`), two γ and Γ, the
     /// projections and dots, the packed responses, a vector of ones, the
-    /// sigma's scratch and `rdm12`'s, then [`Pcg::new`]'s at order L and
-    /// `k` columns. Pinned: F^I, ppaa and papa (`n_mo² (1 + 2 n_act²)`),
-    /// the reads' host end, the block's columns and the host's work.
+    /// solves' preconditioners (`L R`, at least the full layout's length,
+    /// which diag(H₀) passes through), the roots' residuals (`L R`), the
+    /// sigma's scratch and `rdm12`'s,
+    /// then [`Pcg::new`]'s at order L and `k` columns. Pinned: F^I, ppaa
+    /// and papa (`n_mo² (1 + 2 n_act²)`), the reads' host end, the block's
+    /// columns, the host's work and diag(H₀) (the full layout's length).
     #[debug_requires(
         le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(1, n_roots) && le!(1, k),
         "an active orbital, the spaces within n_mo, a root and a column"
@@ -315,6 +342,8 @@ impl Response {
             dots: device.span(dots_len(r, k)),
             added: device.span(count * k),
             ones: device.span(length),
+            precondition: device.span((length * r).max(shape.full())),
+            drift: device.span(length * r),
             sigma_scratch: device.span(sigma.scratch_len(layout)),
             rdm_scratch: device.span(rdm::scratch_len(a, length)),
             pcg: Pcg::new(device, pinned, length, k),
@@ -322,6 +351,7 @@ impl Response {
             h_io: pinned.span(io),
             h_columns: pinned.span(count * k),
             h_work: pinned.span(work_len(&shape)),
+            h_diagonal: pinned.span(shape.full()),
         }
     }
 
@@ -346,6 +376,8 @@ impl Response {
             dots: dev(self.dots),
             added: dev(self.added),
             ones: dev(self.ones),
+            precondition: dev(self.precondition),
+            drift: dev(self.drift),
             sigma_scratch: dev(self.sigma_scratch),
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
@@ -353,22 +385,24 @@ impl Response {
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             h_columns: Some(scratch.pinned(GPU0, self.h_columns)),
             h_work: scratch.pinned(GPU0, self.h_work),
+            h_diagonal: Some(scratch.pinned(GPU0, self.h_diagonal)),
         }
     }
 }
 
-/// What a [`RelaxedHessian`]'s products have cost its CI response since
-/// it was built ([`RelaxedHessian::counts`]): the work of the module's
-/// steps 2 and 3, which H's J/K passes are not part of. Each column takes
-/// one product's H′; each root of weight one block solve over the
-/// product's columns, unless every column's right-hand side is already
-/// within its stop.
+/// What a [`RelaxedHessian`]'s products and its CI rows' solves
+/// ([`RelaxedHessian::respond`]) have cost its CI response since it was
+/// built ([`RelaxedHessian::counts`]): the work of the module's steps 2
+/// and 3, which H's J/K passes are not part of. Each column takes one
+/// product's H′; each root of weight one block solve over the product's
+/// columns, unless every column's right-hand side is already within its
+/// stop, and one over `respond`'s.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResponseCounts {
     /// The columns of H̃ applied.
     pub columns: usize,
     /// The block solves the response took: at most one a root of weight
-    /// a product.
+    /// a product or a `respond`.
     pub solves: usize,
     /// Their sweeps, summed over the solves.
     pub sweeps: usize,
@@ -421,8 +455,9 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     /// and the active-space integrals at the point
     /// (`fb_mcscf::fock::build`'s and `EriManager::active_space`'s), read
     /// back here once, into `t`'s host; the roots are copied into `t` in
-    /// its layout, and the vector of ones the solve's preconditioner is
-    /// uploaded. `t` is [`Response::carve`]'s, laid out for these sets,
+    /// its layout, the vector of ones uploaded, each root's solve's
+    /// preconditioner formed from diag(H₀) and the roots' residuals off
+    /// them taken, one sigma (the module's step 3). `t` is [`Response::carve`]'s, laid out for these sets,
     /// orbitals and roots, and borrowed: a loop builds H̃ at each point
     /// over the one carve.
     ///
@@ -478,6 +513,22 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         io[..s.length].fill(1.0);
         io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
         t.h_io = Some(io);
+        precondition(gpu, sigma, (alpha, beta), energies, t)?;
+        sigma.apply(
+            gpu,
+            alpha,
+            beta,
+            s.layout,
+            &t.c,
+            &mut t.drift,
+            &mut t.sigma_scratch,
+        )?;
+        off_roots(
+            gpu,
+            (&t.c, &mut t.projection),
+            (s.length, s.roots, s.roots),
+            &mut part_mut(&mut t.drift, 0, s.length * s.roots),
+        )?;
         let [fi, pp, pa] = t.h_integrals.take().expect("the host ends are home");
         let fi = turn_read!(gpu.stream().download(fi, &inactive)?)?;
         let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
@@ -512,9 +563,10 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         RelaxedHessian { tolerance, ..self }
     }
 
-    /// What the products of its [`LinearOperator::apply`] have cost the
-    /// CI response since it was built: the coupled product
-    /// ([`Self::apply_coupled`]) solves nothing and is not counted.
+    /// What the products of its [`LinearOperator::apply`] and the solves of
+    /// [`Self::respond`] have cost the CI response since it was built: the
+    /// coupled product ([`Self::apply_coupled`]) solves nothing and is not
+    /// counted.
     #[must_use]
     pub fn counts(&self) -> ResponseCounts {
         self.counts
@@ -626,12 +678,12 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     /// of the products' weights, x_c,r zero for a root of weight 0. `g` and
     /// `into` are in the coupled product's CI coordinates, the full layout,
     /// root r's at `r L` of a column's `L R`, and `into` comes off every
-    /// root. One unpreconditioned `pcg` solve a root of weight over the k
-    /// columns, from zero, each column to `tolerance / √R₊` on its true
-    /// residual, R₊ the roots of weight, so that a column's CI rows are
-    /// within `tolerance` over every root. No J/K pass: H, H′ and H_oc are
-    /// not taken. It overwrites the response [`RelaxedHessian::delta`]
-    /// reads, and [`Self::counts`] does not count it.
+    /// root. One `pcg` solve a root of weight over the k columns, step 3's,
+    /// from zero, each column to `tolerance / √R₊` on its true residual,
+    /// R₊ the roots of weight, so that a column's CI rows are within
+    /// `tolerance` over every root. No J/K pass: H, H′ and H_oc are not
+    /// taken. It overwrites the response [`RelaxedHessian::delta`] reads,
+    /// and [`Self::counts`] counts its solves, sweeps and sigmas.
     ///
     /// # Errors
     /// `pcg`'s `Divergence` for a direction `P (H₀ − E_r)` is not positive
@@ -669,6 +721,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             x,
             projection,
             ones,
+            precondition,
+            drift,
             sigma_scratch,
             solver,
             h_work,
@@ -729,16 +783,19 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                     &part(b, (j * r + root) * l, l),
                 )?;
             }
+            let mut solve_sigmas = 0;
             let mut op = |held: &mut Held<'_>,
                           block: &[usize],
                           input: &Part<'_, f64>,
                           output: &mut PartMut<'_, f64>,
                           _: bool|
              -> Status {
-                let shift = (&*c, &*ones, &mut *projection, &mut *sigma_scratch);
+                solve_sigmas += block.len();
+                let shift = (&*ones, &mut *projection, &mut *sigma_scratch);
                 shifted(
                     held.gpu(GPU0),
                     (sigma, alpha, beta, layout),
+                    (&*c, &*drift),
                     shift,
                     e_r,
                     (l, r, block.len()),
@@ -746,16 +803,29 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                     output,
                 )
             };
-            solver.solve(
+            let (sweeps, _) = solver.solve(
                 held,
                 "the CI-relaxed Hessian's CI rows",
-                (&part(rhs, 0, l * k), &*ones),
+                (&part(rhs, 0, l * k), &part(precondition, root * l, l)),
                 &mut part_mut(x, 0, l * k),
                 (stop, MAX_SWEEPS, false),
                 residuals,
                 &mut op,
             )?;
+            let counts = &mut self.counts;
+            counts.solves += 1;
+            counts.sweeps += sweeps;
+            counts.most_sweeps = counts.most_sweeps.max(sweeps);
+            counts.solve_sigmas += solve_sigmas;
             let gpu = held.gpu(GPU0);
+            // The preconditioner moves x along the roots, where `P (H₀ −
+            // E_r)` is null; off them it is the solution.
+            off_roots(
+                gpu,
+                (&*c, &mut *projection),
+                (l, r, k),
+                &mut part_mut(x, 0, l * k),
+            )?;
             for j in 0..k {
                 gpu.stream().copy_device(
                     &mut part_mut(delta, (j * r + root) * l, l),
@@ -1216,6 +1286,8 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             dots,
             added,
             ones,
+            precondition,
+            drift,
             sigma_scratch,
             rdm_scratch,
             solver,
@@ -1399,10 +1471,11 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                               _: bool|
                  -> Status {
                     solve_sigmas += block.len();
-                    let shift = (&*c, &*ones, &mut *projection, &mut *sigma_scratch);
+                    let shift = (&*ones, &mut *projection, &mut *sigma_scratch);
                     shifted(
                         held.gpu(GPU0),
                         (sigma, alpha, beta, layout),
+                        (&*c, &*drift),
                         shift,
                         e_r,
                         (l, r, block.len()),
@@ -1413,7 +1486,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 let (sweeps, _) = solver.solve(
                     held,
                     "the CI-relaxed Hessian's response",
-                    (&part(rhs, 0, l * k), &*ones),
+                    (&part(rhs, 0, l * k), &part(precondition, root * l, l)),
                     &mut part_mut(x, 0, l * k),
                     (tolerance, MAX_SWEEPS, false),
                     &mut residuals[..k],
@@ -1424,6 +1497,14 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 counts.sweeps += sweeps;
                 counts.most_sweeps = counts.most_sweeps.max(sweeps);
                 counts.solve_sigmas += solve_sigmas;
+                // The preconditioner moves x along the roots, where `P (H₀
+                // − E_r)` is null; off them it is the solution.
+                off_roots(
+                    held.gpu(GPU0),
+                    (&*c, &mut *projection),
+                    (l, r, k),
+                    &mut part_mut(x, 0, l * k),
+                )?;
             }
             let gpu = held.gpu(GPU0);
             for j in 0..k {
@@ -1527,10 +1608,13 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
     }
 }
 
-/// `P (H₀ − E_r)` on the `n` CI vectors `input` (`l` each, in `layout`)
+/// `P (H₀ − E_r) P` on the `n` CI vectors `input` (`l` each, in `layout`)
 /// into `output`, P off the `r` roots `c`: the response's operator (the
-/// module's step 3), over `sigma`'s H₀ on `alpha` and `beta`, `ones` a
-/// vector of ones and `projection` the roots' overlaps' place.
+/// module's step 3), over `sigma`'s H₀ on `alpha` and `beta`. The roots
+/// are taken as exact, their residuals off them, `drift`, subtracted
+/// along the input's part on them, so that the preconditioner's steps
+/// along the roots leave the product as it is. `ones` is a vector of ones
+/// and `projection` the roots' overlaps' place.
 #[allow(
     clippy::too_many_arguments,
     reason = "H₀, its tenants, E_r and the extents"
@@ -1543,8 +1627,8 @@ fn shifted(
         &DeviceStringSet<'_>,
         CiLayout,
     ),
-    (c, ones, projection, scratch): (
-        &DeviceScratch<'_, f64>,
+    (c, drift): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
+    (ones, projection, scratch): (
         &DeviceScratch<'_, f64>,
         &mut DeviceScratch<'_, f64>,
         &mut DeviceScratch<'_, f64>,
@@ -1561,8 +1645,41 @@ fn shifted(
     gpu.gemm(
         OP_N, OP_N, ln, 1, 1, -e_r, input, ln, ones, 1, 1.0, output, ln,
     )?;
+    // The input's part along the roots, whose image is taken as zero.
     gpu.gemm(
-        OP_T, OP_N, ri, ni, li, 1.0, c, li, &*output, li, 0.0, projection, ri,
+        OP_T, OP_N, ri, ni, li, 1.0, c, li, input, li, 0.0, projection, ri,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        li,
+        ni,
+        ri,
+        -1.0,
+        drift,
+        li,
+        &*projection,
+        ri,
+        1.0,
+        output,
+        li,
+    )?;
+    off_roots(gpu, (c, projection), (l, r, n), output)
+}
+
+/// The `n` CI vectors `v` (`l` each) off the `r` roots `c`, `v − c cᵀ v`,
+/// the overlaps through `projection` (`r n`), on gpu0's stream.
+fn off_roots(
+    gpu: &GpuResources,
+    (c, projection): (&DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    (l, r, n): (usize, usize, usize),
+    v: &mut PartMut<'_, f64>,
+) -> Status {
+    // The extents the BLAS takes, each within `RelaxedHessian::new`'s
+    // contracts' i32.
+    let (li, ri, ni) = (l as i32, r as i32, n as i32);
+    gpu.gemm(
+        OP_T, OP_N, ri, ni, li, 1.0, c, li, &*v, li, 0.0, projection, ri,
     )?;
     gpu.gemm(
         OP_N,
@@ -1576,9 +1693,62 @@ fn shifted(
         &*projection,
         ri,
         1.0,
-        output,
+        v,
         li,
     )
+}
+
+/// Each root's solve's preconditioner `1 / max(|diag(H₀)_i − E_r|, 1e-3)`
+/// into `t`'s, root r's at `r L` (the module's step 3): diag(H₀) by
+/// `sigma` over `alpha` and `beta` in the full layout, down once, taken to
+/// the symmetric layout's triangle `I_α ≥ I_β` on the host when the roots
+/// are in it (the two determinants of a packed element share their
+/// diagonal), then up a root at a time through the reads' host end.
+///
+/// # Errors
+/// The launch's, an enqueue's or a read's failure.
+///
+/// # Panics
+/// If an earlier read through `t` failed, which took a host end with it.
+fn precondition(
+    gpu: &GpuResources,
+    sigma: &Sigma<'_>,
+    (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    energies: &[f64],
+    t: &mut Responding<'_>,
+) -> Status {
+    let s = t.shape;
+    let (l, full) = (s.length, s.full());
+    sigma.diagonal(
+        gpu,
+        alpha,
+        beta,
+        &mut part_mut(&mut t.precondition, 0, full),
+    )?;
+    let d = t.h_diagonal.take().expect("the host end is home");
+    let mut d = turn_read!(gpu.stream().download(d, &part(&t.precondition, 0, full))?)?;
+    if matches!(s.layout, CiLayout::Symmetric) {
+        // The full layout's `I_α n + I_β` to the triangle's `I_α (I_α + 1)
+        // / 2 + I_β`, in place: each element is read at or after where it
+        // goes, and after every place written before it.
+        let m = s.strings;
+        for ia in 0..m {
+            for ib in 0..=ia {
+                d[ia * (ia + 1) / 2 + ib] = d[ia * m + ib];
+            }
+        }
+    }
+    for (root, e) in energies.iter().enumerate() {
+        let mut io = t.h_io.take().expect("the host end is home");
+        for (to, v) in io[..l].iter_mut().zip(&d[..l]) {
+            *to = 1.0 / (v - e).abs().max(DENOMINATOR_FLOOR);
+        }
+        let mut to = part_mut(&mut t.precondition, root * l, l);
+        io = turn_read!(gpu.stream().upload(&mut to, io)?)?;
+        t.h_io = Some(io);
+    }
+    t.h_diagonal = Some(d);
+    Ok(())
 }
 
 /// F^I, ppaa and papa on the host, column-major as on the device, at
