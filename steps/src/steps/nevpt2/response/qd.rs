@@ -171,8 +171,9 @@ pub(super) fn solve<'a>(
 /// `got` at `w`: ρ, ζ's pair matrix from every pair's `zeta`, Θ every
 /// pair from the rotating ones' `theta` over `weights`, the CASSCF roots'
 /// `energies` (their smallest gap), H_eff's `eigenvalues`, its gap
-/// `heff_gap`, the `elements` (the state's classes Σ_MN W_MN C^k_MN and
-/// each class's most dropped modes over the elements), Σ_M ρ_M E_M as
+/// `heff_gap`, the `elements` (the state's classes Σ_MN W_MN C^k_MN,
+/// each class's most dropped modes over the elements and their smallest
+/// perturber denominator), Σ_M ρ_M E_M as
 /// `e_casscf` and the classes' sum as `e_corr`.
 #[allow(
     clippy::too_many_arguments,
@@ -227,6 +228,7 @@ pub(super) fn set<T>(
         max_zeta: zeta.iter().fold(0.0, |m, z| m.max(z.abs())),
         root_gap,
         heff_gap,
+        min_denominator: elements.min_denominator,
     };
 }
 
@@ -287,6 +289,11 @@ pub(crate) struct QdReport {
     pub(super) root_gap: f64,
     /// H_eff's smallest gap, hartree: u_K's derivative divides by it.
     pub(super) heff_gap: f64,
+    /// The smallest perturber denominator over every state's kept
+    /// perturbers, hartree, SC's `|Δ_t + H_t / N_t|` and PC's
+    /// `|λ_k + Δ_t|` (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What
+    /// divides, and each one's refusal": reported, never refused).
+    pub(super) min_denominator: f64,
 }
 
 /// A QD state's part of the record.
@@ -376,12 +383,13 @@ pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<
 pub(super) fn line(q: &Qd) -> String {
     format!(
         "nevpt2_response: QD state {} of H_eff's {:?}, mix {:?}; max |ζ| {:.3e}, root gap {:.3e}, \
-         H_eff gap {:.3e}",
+         H_eff gap {:.3e}, smallest denominator {:.3e}",
         q.state,
         &q.eigenvalues[..],
         &q.mix[..],
         q.report.max_zeta,
         q.report.root_gap,
-        q.report.heff_gap
+        q.report.heff_gap,
+        q.report.min_denominator
     )
 }

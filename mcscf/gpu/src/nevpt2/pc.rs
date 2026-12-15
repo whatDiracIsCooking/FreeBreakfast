@@ -600,16 +600,50 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    own_class(
+        gpu, class, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
+    )
+    .map(|(energy, _)| energy)
+}
+
+/// [`class_energy`]'s body, and beside it the smallest denominator its
+/// walk forms, `min |λ_k + Δ_t|` over every tuple and kept mode (the
+/// poles' nearest), Sijrs's SC's ([`sc::sijrs_nearest`]); infinite with
+/// no tuple, NaN where one is NaN.
+#[allow(clippy::too_many_arguments, reason = "class_energy's")]
+#[track_caller]
+fn own_class<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     if class == Class::Sijrs {
         let of_sc = sc::class_energy(gpu, class, counts, blocks, inputs, batch, host, scratch)?;
-        return Ok(ClassEnergy {
+        let nearest = match sc::walked(class, counts) {
+            true => sc::sijrs_nearest(inputs.e_core, inputs.e_virt),
+            false => f64::INFINITY,
+        };
+        let energy = ClassEnergy {
             energy: of_sc.energy,
             ..ClassEnergy::none()
-        });
+        };
+        return Ok((energy, nearest));
     }
     let extent = sizes(class, counts).1;
     if tuples(class, counts, extent) == 0 {
-        return Ok(ClassEnergy::none());
+        return Ok((ClassEnergy::none(), f64::INFINITY));
     }
     let step = step(gpu, class, counts, batch, host, scratch)?;
     let mut walk = Walk {
@@ -723,6 +757,7 @@ where
         host_info,
     };
     walk.class(class, blocks, step, 0.0, Some(ket), scratch, info)
+        .map(|(energy, _)| energy)
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -768,6 +803,50 @@ where
     Ok(ClassEnergies { classes, total })
 }
 
+/// [`class_energies`] and the smallest denominator its walks form,
+/// `min |λ_k + Δ_t|` over every class's tuples and kept modes, Sijrs's
+/// SC's ([`sc::sijrs_nearest`]); infinite with none, NaN where one is
+/// NaN. QD's diagonal walk
+/// ([`super::qd::pc_effective_hamiltonian_with_denominator`]).
+///
+/// # Errors
+/// [`class_energy`]'s, the first class's to fail.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[track_caller]
+pub(super) fn class_energies_nearest<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergies, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let mut nearest = f64::INFINITY;
+    let mut classes = Vec::new();
+    for &class in &Class::ALL {
+        let (energy, at) = own_class(
+            gpu, class, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
+        )?;
+        nearest = sc::nearer(nearest, at);
+        classes.push(energy);
+    }
+    let total = classes.iter().map(|c| c.energy).sum();
+    let classes = <[ClassEnergy; 8]>::try_from(classes)
+        .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
+    Ok((ClassEnergies { classes, total }, nearest))
+}
+
 /// Where [`Walk::solve_class`] leaves U in its region, `d × m`
 /// column-major: past its six `d²` matrices.
 pub(super) const fn u_at(d: usize) -> usize {
@@ -809,6 +888,12 @@ impl Poles {
             strongest: (0.0, 0.0),
             largest: 0.0,
         }
+    }
+
+    /// The smallest `|λ + Δ|` added, infinite with none, NaN where one
+    /// was NaN.
+    pub(super) fn nearest(&self) -> f64 {
+        self.nearest.0.abs()
     }
 
     /// One mode of one tuple: its denominator and its amplitude, a NaN
@@ -919,7 +1004,8 @@ where
 
     /// The class: its intermediates, its solve (or, of a transition
     /// entry, the ket's), then its walk and its poles (of a transition
-    /// entry, its coupling).
+    /// entry, its coupling); beside it the poles' [`Poles::nearest`],
+    /// infinite of a transition entry.
     #[allow(
         clippy::too_many_arguments,
         reason = "the class, its walk, its floor or its ket, and its tenants"
@@ -934,7 +1020,7 @@ where
         ket: Option<&ClassEnergy>,
         scratch: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
-    ) -> Result<ClassEnergy> {
+    ) -> Result<(ClassEnergy, f64)> {
         let gpu = self.gpu;
         let counts = self.counts;
         let (n, nc) = (counts.act, counts.core);
@@ -1077,21 +1163,25 @@ where
         match ket {
             Ket::Own(solved) => {
                 poles.check(class, d)?;
-                Ok(ClassEnergy {
+                let energy = ClassEnergy {
                     energy,
                     dropped: solved.dropped,
                     cut: solved.cut,
                     kept: solved.kept,
                     u: solved.u,
                     g,
-                })
+                };
+                Ok((energy, poles.nearest()))
             }
-            Ket::Of(ket, _) => Ok(ClassEnergy {
-                energy,
-                u: Vec::new(),
-                g: Vec::new(),
-                ..*ket
-            }),
+            Ket::Of(ket, _) => {
+                let energy = ClassEnergy {
+                    energy,
+                    u: Vec::new(),
+                    g: Vec::new(),
+                    ..*ket
+                };
+                Ok((energy, f64::INFINITY))
+            }
         }
     }
 
@@ -1433,8 +1523,34 @@ pub(super) fn finish(
     g: &mut Vec<f64>,
     poles: &mut Poles,
 ) {
+    let energies = (inputs.e_core, inputs.e_virt);
+    finish_over(
+        counts,
+        energies,
+        class,
+        (b0, b1),
+        y,
+        lambda,
+        energy,
+        g,
+        poles,
+    );
+}
+
+/// [`finish`] over the orbital energies `(e_core, e_virt)`.
+#[allow(clippy::too_many_arguments, reason = "finish's")]
+fn finish_over(
+    counts: &Counts,
+    (ec, ev): (&[f64], &[f64]),
+    class: Class,
+    (b0, b1): (usize, usize),
+    y: &[f64],
+    lambda: &[f64],
+    energy: &mut f64,
+    g: &mut Vec<f64>,
+    poles: &mut Poles,
+) {
     let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
-    let (ec, ev) = (inputs.e_core, inputs.e_virt);
     let row = |t: usize| &y[t * m..(t + 1) * m];
     let mut add = |own: &[f64], partner: Option<&[f64]>, c: f64, delta: f64| {
         for (k, (&yk, &l)) in own.iter().zip(lambda).enumerate() {
@@ -1546,4 +1662,69 @@ fn couple(
         };
     }
     sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Class, Counts, Poles, finish_over};
+
+    /// PC's smallest denominator (#4180's acceptance): the poles' nearest
+    /// after the finish equals a host recomputation of `min |λ_k + Δ_t|`
+    /// over every tuple and kept mode, at 1e-12 relative, of Sir (Δ =
+    /// ε_r − ε_i) and Sijr (Δ = ε_r − ε_j − ε_i, every ordered pair), some
+    /// denominators negative; a NaN one is kept.
+    #[test]
+    fn the_smallest_denominator_is_the_poles_nearest() {
+        let counts = Counts {
+            aux: 0,
+            core: 3,
+            act: 2,
+            virt: 2,
+        };
+        let (ec, ev) = ([-1.3, -0.6, -0.2], [0.3, 0.9]);
+        let lambda = [-0.45, 0.2, 0.8, 1.7];
+        let m = lambda.len();
+        for (class, tuples) in [(Class::Sir, 2 * 3), (Class::Sijr, 2 * 3 * 3)] {
+            let y: Vec<f64> = (0..tuples * m).map(|t| 1e-3 * (t as f64 + 1.0)).collect();
+            let (mut energy, mut g, mut poles) = (0.0, Vec::new(), Poles::new());
+            let at = (0, counts.virt);
+            let (e, l) = ((&ec[..], &ev[..]), &lambda[..]);
+            finish_over(
+                &counts,
+                e,
+                class,
+                at,
+                &y,
+                l,
+                &mut energy,
+                &mut g,
+                &mut poles,
+            );
+            let mut want = f64::INFINITY;
+            for e_r in ev {
+                for (j, e_j) in ec.iter().enumerate() {
+                    for e_i in ec {
+                        let delta = match class {
+                            Class::Sir if j == 0 => e_r - e_i,
+                            Class::Sir => continue,
+                            _ => e_r - e_j - e_i,
+                        };
+                        for l in lambda {
+                            want = want.min((l + delta).abs());
+                        }
+                    }
+                }
+            }
+            let got = poles.nearest();
+            assert!(
+                (got - want).abs() < 1e-12 * want,
+                "{class:?} {got} against {want}"
+            );
+        }
+        let mut poles = Poles::new();
+        assert_eq!(poles.nearest(), f64::INFINITY);
+        poles.add(f64::NAN, 0.0);
+        poles.add(0.5, 0.1);
+        assert!(poles.nearest().is_nan());
+    }
 }

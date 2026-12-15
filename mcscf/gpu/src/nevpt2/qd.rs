@@ -15,7 +15,7 @@
 //! norm einsum over the pair's transition RDMs (SC's "A transition
 //! entry"): PySCF folds two Hermitian conjugates of Sr's, Si's and Sir's
 //! norms into one, which holds only at I = J, and the mean is the
-//! unfolded sum. At I = J it is [`class_energies`]' arithmetic, which is
+//! unfolded sum. At I = J it is [`class_energies`](super::sc::class_energies)' arithmetic, which is
 //! what the diagonal runs. Sijrs reads no RDM: its off-diagonal is
 //! ⟨I|J⟩ = 0 times its energy.
 //!
@@ -38,11 +38,18 @@
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `sc_effective_hamiltonian`, `qd_states`, `qd_omissions` | [`sc_effective_hamiltonian`], its `InvalidConfig` errors |
-//! | `sc_couplings`, `add_pair_shares` | its body: [`class_energies`] on the diagonal, the mean of two transition entries' norms against the kets off it |
+//! | `sc_couplings`, `add_pair_shares` | its body: [`class_energies`](super::sc::class_energies) on the diagonal, the mean of two transition entries' norms against the kets off it |
 //! | `ScAmplitudes`, `CachedKets` | the diagonal's [`ClassEnergy::amplitudes`], passed back as `kets` |
 //! | `pc_effective_hamiltonian`, `pc_couplings`, `state_error` | [`pc_effective_hamiltonian`], its refusals' context naming the state |
 //! | `PcAmplitudes`, `PcCachedKets` | the diagonal's [`pc::ClassEnergy::u`] and [`pc::ClassEnergy::g`], passed back as `kets` |
 //! | `ClassEnergies`, `PcClassEnergies` per element | [`ClassEnergies`], [`pc::ClassEnergies`], `None` where the entry is omitted |
+//!
+//! **The smallest denominator** of the diagonal's walks, which the QD
+//! Hessian reports (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What
+//! divides, and each one's refusal"), comes beside the elements from
+//! [`sc_effective_hamiltonian_with_denominator`] and
+//! [`pc_effective_hamiltonian_with_denominator`], each walk's minimum
+//! taken where its finish forms the denominator: no further pass.
 //!
 //! H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI) and its eigenpairs on the host are
 //! [`heff`], which the gradient's `nevpt2_response` step calls over its
@@ -59,7 +66,8 @@ use fb_recipes::davidson::{ascending, jacobi};
 use super::integrals::{BlockSource, Counts};
 use super::pc;
 use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies, transition_norms,
+    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies_nearest, nearer,
+    transition_norms,
 };
 
 /// The couplings of `pairs`, n × n entries row-major over the MO blocks
@@ -75,7 +83,7 @@ use super::sc::{
 /// only beside its transpose.
 ///
 /// Each element is the entry's eight classes: at I = J state I's
-/// [`class_energies`], its amplitudes the ket's; off it, each class's
+/// [`class_energies`](super::sc::class_energies), its amplitudes the ket's; off it, each class's
 /// `norm` the transition norm `Σ_t T̄^t_IJ`, its `energy` the coupling
 /// `C_IJ` and its amplitudes empty, `total` the classes' sum (the module's
 /// "The coupling"). `None` where the entry is omitted. `scratch` and
@@ -148,6 +156,53 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<Option<ClassEnergies>>> {
+    sc_effective_hamiltonian_with_denominator(
+        gpu, counts, blocks, pairs, kets, batch, host, scratch,
+    )
+    .map(|(elements, _)| elements)
+}
+
+/// [`sc_effective_hamiltonian`] and the smallest perturber denominator of
+/// its diagonal walks, `min |Δ_t + H_t / N_t|` over every given state's
+/// kept perturbers, Sijrs's `|ε_a + ε_b − ε_i − ε_j|` among them
+/// (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and each
+/// one's refusal": reported, never refused): each walk's minimum where its
+/// finish forms the amplitude `c_t = −1 / (Δ_t + H_t / N_t)`. Infinite
+/// with the diagonal omitted, whose transition entries form none, or no
+/// perturber kept; NaN where one is NaN.
+///
+/// # Errors
+/// [`sc_effective_hamiltonian`]'s.
+///
+/// # Panics
+/// [`sc_effective_hamiltonian`]'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[allow(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[track_caller]
+pub fn sc_effective_hamiltonian_with_denominator<
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[ClassEnergies],
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
     let who = "nevpt2::sc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
@@ -156,12 +211,14 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
         reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
     )]
     let mut out: Vec<Option<ClassEnergies>> = vec![None; n * n];
+    let mut nearest = f64::INFINITY;
     if own {
         for j in 0..n {
             if let Some(inputs) = &pairs[j * n + j] {
-                out[j * n + j] = Some(class_energies(
-                    gpu, counts, blocks, inputs, batch, host, scratch,
-                )?);
+                let (energies, at) =
+                    class_energies_nearest(gpu, counts, blocks, inputs, batch, host, scratch)?;
+                nearest = nearer(nearest, at);
+                out[j * n + j] = Some(energies);
             }
         }
     }
@@ -195,7 +252,7 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
             out[j * n + i] = Some(eight(at_ji)?);
         }
     }
-    Ok(out)
+    Ok((out, nearest))
 }
 
 /// A transition element of `class`: the norm `Σ_t T̄_t` and the coupling
@@ -320,6 +377,62 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    pc_effective_hamiltonian_with_denominator(
+        gpu, counts, blocks, pairs, kets, batch, floor, host, host_info, scratch, info,
+    )
+    .map(|(elements, _)| elements)
+}
+
+/// [`pc_effective_hamiltonian`] and the smallest perturber denominator of
+/// its diagonal walks, `min |λ_k + Δ_t|` over every given state's tuples
+/// and kept modes (PC's Δ_t + H_t / N_t in K's eigenbasis over S's kept
+/// range), Sijrs's SC's among them (`docs/nevpt2_hessian.md`, "The QD
+/// Hessian", its "What divides, and each one's refusal": reported, never
+/// refused): each walk's poles' nearest, which its finish forms beside
+/// the amplitudes. Infinite with the diagonal omitted, whose couplings
+/// form none, or no tuple; NaN where one is NaN.
+///
+/// # Errors
+/// [`pc_effective_hamiltonian`]'s.
+///
+/// # Panics
+/// [`pc_effective_hamiltonian`]'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc::class_energies' and the kets"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_with_denominator<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     let who = "nevpt2::pc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
@@ -329,13 +442,15 @@ where
         reason = "n² elements of eight classes' sums and the diagonal's kets, the call's answer"
     )]
     let mut out: Vec<Option<pc::ClassEnergies>> = vec![None; n * n];
+    let mut nearest = f64::INFINITY;
     if own {
         for j in 0..n {
             if let Some(inputs) = &pairs[j * n + j] {
-                let energies = pc::class_energies(
+                let (energies, at) = pc::class_energies_nearest(
                     gpu, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
                 )
                 .map_err(of_state(j))?;
+                nearest = nearer(nearest, at);
                 out[j * n + j] = Some(energies);
             }
         }
@@ -370,7 +485,7 @@ where
             }
         }
     }
-    Ok(out)
+    Ok((out, nearest))
 }
 
 /// Whether two device views are one: the same start and length.
