@@ -1,0 +1,23 @@
+# ch4_split_631g, the case of fb-mcscf's
+#   tests/data/nevpt2_hessian/ch4_split_631g.json:
+# its geometry, basis and active space: the Td methane with H1 1e-3
+# bohr off along (1, 2, 3), one virtual triple a near-degenerate cluster.
+# A test adds [hessian].
+[molecule]
+xyz = "ch4_split_631g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "6-31g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 8
+nelecas = 8
+conv_tol_grad = 1e-10
+[nevpt2]
+contraction = "pc"

@@ -12,7 +12,7 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::breaking_pairs;
+use fb_mcscf::nevpt2::hessian::{breaking_pairs, clusters};
 use fb_mcscf::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
 
 use super::coordinates::Found;
@@ -249,8 +249,8 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
 
 /// The step's report (`nevpt2_hessian_response.json`) from its parts'
 /// findings: the product's, SC's or a QD state's partnered pairs and
-/// defect, PC's kept eigenvalues, lift steps, degenerate pairs and
-/// rotation shift; the mixing step `mix`, infinite where nothing mixes;
+/// defect, PC's kept eigenvalues, lift steps, degenerate pairs, their
+/// clusters and rotation shift; the mixing step `mix`, infinite where nothing mixes;
 /// the tangents' `found`, and max |θ| and ζ's `zeta_shares` a QD state's.
 pub(super) fn report(
     product: &Product<'_>,
@@ -275,6 +275,7 @@ pub(super) fn report(
         kept: pc.map(|pc| pc.kept),
         lift_step: pc.map(|pc| pc.lift_step),
         degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
+        degenerate_clusters: pc.map(|pc| clusters(&pc.pairs)),
         rotation_shift: pc.map(|pc| pc.rotation_shift),
         max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
         zeta_shares,

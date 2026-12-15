@@ -101,9 +101,14 @@
 //! s) and P′ = (s, b), take the polarization (Y·Y − M_PP − M_P′P′) / 2 of
 //! Y = δ_P + δ_P′, read along Y in the basis that diagonalizes it within
 //! (a, s, b). Nothing divides by the gap: the terms are exact at a
-//! degenerate pair and O(gap) off one. [`degenerate_pairs`] gathers the
-//! tangents' records into the pairs, refusing a cluster past [`CLUSTER`]
-//! orbitals. Each turned basis's E_corr against the canonical one is
+//! degenerate pair and O(gap) off one. The pairs are the tangents' PC
+//! rule's, every pair under its 1e-4 Eh reach and every pair of a cluster
+//! they chain together ([`super::hessian_tangents::taken_pairs`]);
+//! [`degenerate_pairs`] gathers their records, [`clusters`] the orbitals
+//! each cluster joins, and a cluster past
+//! [`super::hessian_tangents::CLUSTER`] orbitals, which only pairs under
+//! the 1e-6 Eh floor still join after the fallback to disjoint pairs, is
+//! refused. Each turned basis's E_corr against the canonical one is
 //! reported, round-off where PC is invariant.
 //!
 //! # Dynamic weights
@@ -161,7 +166,7 @@
 //! | step 7, `x_of`, the Gram matrices | [`rotation_terms`] |
 //! | the mixing check, `kScNevpt2MixStep` | [`mixing_step`], [`MIX_STEP`] |
 //! | `kScNevpt2OrthonormalTolerance` | the module's private constant |
-//! | `df_pc_nevpt2`'s step 4b, `degenerate_pair_blocks`, `kPcClusterLimit` | [`degenerate_pairs`], [`CLUSTER`] |
+//! | `df_pc_nevpt2`'s step 4b, `degenerate_pair_blocks` | [`degenerate_pairs`], [`clusters`] |
 //! | `degenerate_pair_part`, `DegeneratePairPart`, `kPcNevpt2PairTurn`, `kPcNevpt2PairHalfTurn` | [`degenerate_terms`], [`DegenerateTerms`], its private turns |
 
 use std::ops::DerefMut;
@@ -183,7 +188,7 @@ use super::adjoint::{Functional, read};
 use super::hessian_product::{
     pc_hessian_product, product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
-use super::hessian_tangents::{Degenerate, weight_floor};
+use super::hessian_tangents::{CLUSTER, Degenerate, weight_floor};
 use super::pc_adjoint::HeldPool;
 use super::sc::Batch;
 use super::sc_hvp::{EmptyReport, POPULATED};
@@ -963,40 +968,22 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     })
 }
 
-/// The most orbitals one cluster of degenerate pairs may join (the
-/// module's "A degenerate inactive pair"): the pairs' cross terms, a
-/// product each, grow as the fourth power of its size. `cpp-final`'s
-/// `kPcClusterLimit`.
-pub const CLUSTER: usize = 6;
-
-/// The pairs `records` hold (`hessian_tangents::tangents`' PC records,
-/// every coordinate's), each once in the order first recorded, `[p, q]`
-/// with q < p.
+/// The orbitals each cluster of `pairs` joins, the pairs chained by a
+/// shared orbital, each ascending, the clusters in the order of their
+/// first pair; a lone pair is a cluster of two (the module's "A
+/// degenerate inactive pair").
 ///
 /// ```
-/// use fb_mcscf::nevpt2::hessian::degenerate_pairs;
-/// use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
+/// use fb_mcscf::nevpt2::hessian::clusters;
 ///
-/// let at = |coordinate, p, q| Degenerate { coordinate, p, q, gap: 0.0, f: 0.1, split: 0.0 };
-/// let pairs = degenerate_pairs(&[at(0, 10, 9), at(0, 12, 11), at(1, 10, 9)]).unwrap();
-/// assert_eq!(pairs, [[10, 9], [12, 11]]);
-/// // A chain of six pairs joins seven orbitals: one cluster past six.
-/// let chain: Vec<_> = (1..7).map(|p| at(0, p, p - 1)).collect();
-/// assert!(degenerate_pairs(&chain).unwrap_err().to_string().contains("0, 1, 2, 3, 4, 5, 6"));
+/// let got = clusters(&[[10, 9], [15, 14], [11, 10], [15, 13]]);
+/// assert_eq!(got, [vec![9, 10, 11], vec![13, 14, 15]]);
 /// ```
-///
-/// # Errors
-/// `Unsupported` for a cluster, the orbitals the pairs chain together,
-/// of more than [`CLUSTER`], naming its orbitals.
-pub fn degenerate_pairs(records: &[Degenerate]) -> Result<Vec<[usize; 2]>> {
-    let mut pairs: Vec<[usize; 2]> = Vec::new();
-    for d in records {
-        if !pairs.contains(&[d.p, d.q]) {
-            pairs.push([d.p, d.q]);
-        }
-    }
+#[must_use]
+pub fn clusters(pairs: &[[usize; 2]]) -> Vec<Vec<usize>> {
     #[allow(clippy::disallowed_macros, reason = "a flag a pair on the host")]
     let mut seen = vec![false; pairs.len()];
+    let mut out = Vec::new();
     for start in 0..pairs.len() {
         if seen[start] {
             continue;
@@ -1017,17 +1004,48 @@ pub fn degenerate_pairs(records: &[Degenerate]) -> Result<Vec<[usize; 2]>> {
                 }
             }
         }
-        if orbitals.len() > CLUSTER {
-            orbitals.sort_unstable();
-            let named: Vec<String> = orbitals.iter().map(ToString::to_string).collect();
-            return Err(Error::unsupported(format!(
-                "nevpt2 PC Hessian: a cluster of {} near-degenerate inactive orbitals ({}) is \
-                 past the {CLUSTER} the pairs' terms take: their cross terms grow as the fourth \
-                 power of its size",
-                orbitals.len(),
-                named.join(", ")
-            )));
+        orbitals.sort_unstable();
+        out.push(orbitals);
+    }
+    out
+}
+
+/// The pairs `records` hold (`hessian_tangents::tangents`' PC records,
+/// every coordinate's), each once in the order first recorded, `[p, q]`
+/// with q < p.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian::degenerate_pairs;
+/// use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
+///
+/// let at = |coordinate, p, q| Degenerate { coordinate, p, q, gap: 0.0, f: 0.1, split: 0.0 };
+/// let pairs = degenerate_pairs(&[at(0, 10, 9), at(0, 12, 11), at(1, 10, 9)]).unwrap();
+/// assert_eq!(pairs, [[10, 9], [12, 11]]);
+/// // A chain of six pairs joins seven orbitals: one cluster past six.
+/// let chain: Vec<_> = (1..7).map(|p| at(0, p, p - 1)).collect();
+/// assert!(degenerate_pairs(&chain).unwrap_err().to_string().contains("0, 1, 2, 3, 4, 5, 6"));
+/// ```
+///
+/// # Errors
+/// `Unsupported` for a cluster ([`clusters`]) of more than
+/// [`CLUSTER`] orbitals, naming them: the tangents' rule takes a larger
+/// one as disjoint pairs, so only pairs under the 1e-6 Eh floor join it.
+pub fn degenerate_pairs(records: &[Degenerate]) -> Result<Vec<[usize; 2]>> {
+    let mut pairs: Vec<[usize; 2]> = Vec::new();
+    for d in records {
+        if !pairs.contains(&[d.p, d.q]) {
+            pairs.push([d.p, d.q]);
         }
+    }
+    if let Some(past) = clusters(&pairs).into_iter().find(|c| c.len() > CLUSTER) {
+        let named: Vec<String> = past.iter().map(ToString::to_string).collect();
+        return Err(Error::unsupported(format!(
+            "nevpt2 PC Hessian: a cluster of {} near-degenerate inactive orbitals ({}) is \
+             past the {CLUSTER} the pairs' terms take, joined by pairs under the 1e-6 Eh \
+             floor: their cross terms grow as the fourth power of its size",
+            past.len(),
+            named.join(", ")
+        )));
     }
     Ok(pairs)
 }

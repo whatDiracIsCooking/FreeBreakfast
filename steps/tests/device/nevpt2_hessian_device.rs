@@ -166,6 +166,22 @@ fn the_hessian_matches(
     q: Option<&[Vec<f64>]>,
     output: &str,
 ) -> serde_json::Value {
+    the_hessian_within(contraction, name, q, output, 1.0)
+}
+
+/// [`the_hessian_matches`] with every element within `allowed` times its
+/// bar: twice it for `h2co_neardeg_sto3g` and the degenerate-pair cases
+/// past #3367's (`docs/nevpt2_hessian.md`, "The bars": the 1/gap²
+/// cancellation spends digits).
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the chain reads the CASSCF's solution, which none holds.
+fn the_hessian_within(
+    contraction: &str,
+    name: &str,
+    q: Option<&[Vec<f64>]>,
+    output: &str,
+    allowed: f64,
+) -> serde_json::Value {
     let want = reference(name);
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
@@ -225,7 +241,7 @@ fn the_hessian_matches(
         out.sum_rule(),
         out.frequencies()
     );
-    assert!(ratio <= 1.0, "element {at} at {ratio} of its bar");
+    assert!(ratio <= allowed, "element {at} at {ratio} of its bar");
     let top = common::max_abs(out.total());
     let asymmetry = out.asymmetry();
     assert!(
@@ -283,7 +299,19 @@ fn term(record: &serde_json::Value, name: &str) -> Vec<f64> {
 /// recorded pairs `pairs`, and the Hessian without the pairs' part more
 /// than ten times its bar off the reference somewhere.
 fn the_degenerate_pairs_hessian_matches(name: &str, pairs: &[[usize; 2]], output: &str) {
-    let record = the_hessian_matches("pc", name, None, output);
+    let _ = the_degenerate_pairs_within(name, pairs, output, (1.0, 10.0));
+}
+
+/// [`the_degenerate_pairs_hessian_matches`] with every element within
+/// `allowed` times its bar and the Hessian without the pairs' part more
+/// than `visible` bars off somewhere. Hands back `hessian.json`.
+fn the_degenerate_pairs_within(
+    name: &str,
+    pairs: &[[usize; 2]],
+    output: &str,
+    (allowed, visible): (f64, f64),
+) -> serde_json::Value {
+    let record = the_hessian_within("pc", name, None, output, allowed);
     let got: Vec<[usize; 2]> = serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
     assert_eq!(got, pairs, "the recorded pairs");
     let want = &reference(name)["pc"];
@@ -305,8 +333,13 @@ fn the_degenerate_pairs_hessian_matches(name: &str, pairs: &[[usize; 2]], output
         .map(|i| (symmetric(&sum, i) - hessian[i]).abs() / bar[i])
         .fold(0.0_f64, f64::max);
     let part = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-    println!("{name}: the pairs' part {part:.3e}; without it the worst element {without:.1} bars");
-    assert!(without > 10.0, "without the pairs' part {without} bars");
+    println!(
+        "{name}: the pairs' part {part:.3e}; without it the worst element {without:.1} bars; \
+         clusters {}",
+        record["degenerate_clusters"]
+    );
+    assert!(without > visible, "without the pairs' part {without} bars");
+    record
 }
 
 /// `hcn_sto3g` in its golden's symmetry-adapted coordinates (C2v's A1, B1
@@ -438,6 +471,225 @@ fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
         &[[10, 9], [11, 9], [11, 10], [14, 13], [15, 13], [15, 14]],
         "nevpt2_hessian_pc_ch4_td",
     );
+}
+
+/// `h2co_neardeg_sto3g`, `cpp-final`'s `MatchesTheNearDegenerateFixture`:
+/// a virtual pair 6.0e-3 Eh apart, outside PC's 1e-4 Eh reach, so it is
+/// divided, κ_oo^x past 20, and no pair is taken: #3365's path unchanged,
+/// every element within twice its bar (1.9e-7 at its largest). The push
+/// gate's case of #3369's, the cheapest.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
+    let record = the_hessian_within(
+        "pc",
+        "h2co_neardeg_sto3g",
+        None,
+        "nevpt2_hessian_pc_h2co_neardeg",
+        2.0,
+    );
+    assert_eq!(record["degenerate_pairs"], serde_json::json!([]), "no pair");
+    assert_eq!(record["degenerate_clusters"], serde_json::json!([]), "none");
+    let gap = record["min_inactive_gap"].as_f64().unwrap();
+    println!("h2co_neardeg_sto3g: smallest inactive gap {gap:.3e} Eh");
+    assert!(
+        gap > fb_mcscf::nevpt2::hessian_tangents::REACH,
+        "gap {gap:e}"
+    );
+}
+
+/// `nh3_near_631g`, `cpp-final`'s `NearDegeneratePairsMatchTheLadder`: the
+/// C3v ammonia with H1 2e-6 bohr off along x, its two virtual e pairs
+/// 7.4e-8 and 1.9e-7 Eh apart, no symmetry left; both taken, every
+/// element within twice the ladder's bar, the pairs' part visible.
+/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// is its fast representative, the PC chain with the tangents' rule.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _ = the_degenerate_pairs_within(
+        "nh3_near_631g",
+        &[[10, 9], [12, 11]],
+        "nevpt2_hessian_pc_nh3_near",
+        (2.0, 10.0),
+    );
+}
+
+/// `nh3_split_631g`, `cpp-final`'s `PairsPastTheRuleAreTaken` (#1296): H1
+/// 3e-5 bohr off, the e pairs 1.1e-6 and 2.9e-6 Eh apart, past the 1e-6 Eh
+/// floor and inside the reach, so both are taken, not divided: every
+/// element within twice its bar and the asymmetry at round-off (1.2e-7
+/// when they were divided).
+/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// is its fast representative, the PC chain with the tangents' rule.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let record = the_degenerate_pairs_within(
+        "nh3_split_631g",
+        &[[10, 9], [12, 11]],
+        "nevpt2_hessian_pc_nh3_split",
+        (2.0, 10.0),
+    );
+    let gap = record["min_inactive_gap"].as_f64().unwrap();
+    println!("nh3_split_631g: smallest inactive gap {gap:.3e} Eh");
+    assert!(gap > 1e-6, "the pairs are under the floor: not the case");
+}
+
+/// `ch4_split_631g`, `cpp-final`'s `NearDegenerateClusterMatchesTheLadder`
+/// (#1314): the Td methane with H1 1e-3 bohr off along (1, 2, 3), one
+/// virtual triple (13, 14, 15) a cluster inside the reach, its pairs 2.8e-6
+/// to about 7.5e-5 Eh apart, taken whole, and the pair (10, 9), 9.2e-6:
+/// every element within twice the ladder's bar, the pairs' part visible.
+/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// is its fast representative, the PC chain with the tangents' rule.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let record = the_degenerate_pairs_within(
+        "ch4_split_631g",
+        &[[10, 9], [14, 13], [15, 13], [15, 14]],
+        "nevpt2_hessian_pc_ch4_split",
+        (2.0, 10.0),
+    );
+    assert_eq!(
+        record["degenerate_clusters"],
+        serde_json::json!([[9, 10], [13, 14, 15]]),
+        "the pair and the triple"
+    );
+}
+
+/// `hexatriene_sto3g`, `cpp-final`'s `DistantEquivalentAtomsMatchTheLadder`
+/// (#1268, #1296): all-trans hexatriene, CAS(6,6), its terminal carbons'
+/// 1s pair (5, 4) 4.6e-7 Eh apart and the next, (1, 0), 3.7e-6, inside the
+/// reach: the taken set the README's two, every element within twice the
+/// ladder's bar; the pairs' part is a few bars here, visible past one.
+/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// is its fast representative, the PC chain with the tangents' rule.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_hexatriene_takes_its_distant_equivalent_atoms_pairs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _ = the_degenerate_pairs_within(
+        "hexatriene_sto3g",
+        &[[1, 0], [5, 4]],
+        "nevpt2_hessian_pc_hexatriene",
+        (2.0, 1.0),
+    );
+}
+
+/// H1's offsets along x, bohr, of `nh3_near_631g`'s family (the C3v
+/// ammonia, `nh3_c3v_631g`'s geometry, with H1 moved by s) that put its
+/// closer virtual e pair 5e-5 of the reach under and over PC's 1e-4 Eh
+/// reach, 0.99995e-4 and 1.00005e-4 Eh: the CASSCF's orbital energies on
+/// the gfx1200 at s = 2.5e-3, 2.7e-3 and 2.9e-3 put that gap at 9.15e-5,
+/// 9.88e-5 and 1.06e-4 Eh, and these are their quadratic's roots ∓ 5e-5,
+/// 2.7e-7 bohr apart.
+const REACH_OFFSETS: [f64; 2] = [2.733_55e-3, 2.733_82e-3];
+
+/// The PC Hessian, Cartesian, of `nh3_near_631g`'s family at H1's offset
+/// `s` along x, into `output`, and its `hessian.json`.
+// FULL CHAIN: the family's geometries have no committed run directory,
+// and the chain reads the CASSCF's solution, which none holds.
+fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Value) {
+    let atoms = reference("nh3_c3v_631g")["atoms"].clone();
+    let bohr = 0.529_177_210_903;
+    let mut xyz = String::from("4\nnh3_near_631g's family, bohr at CODATA 2018 in Angstrom\n");
+    for (i, atom) in atoms.as_array().unwrap().iter().enumerate() {
+        let mut r: Vec<f64> = serde_json::from_value(atom["coord"].clone()).unwrap();
+        if i == 1 {
+            r[0] += s;
+        }
+        let r: Vec<String> = r.iter().map(|v| format!("{:?}", v * bohr)).collect();
+        xyz += &format!("{} {}\n", atom["symbol"].as_str().unwrap(), r.join(" "));
+    }
+    let geometry = common::fresh_output(&format!("{output}_geometry"));
+    std::fs::create_dir_all(&geometry).unwrap();
+    std::fs::write(geometry.join("molecule.xyz"), xyz).unwrap();
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("nh3_c3v_631g.toml")).unwrap();
+    let text = text.replace("nh3_c3v_631g.xyz", "molecule.xyz");
+    let mut config = Config::parse(&format!("{text}[hessian]\n"), &geometry).unwrap();
+    let output = common::fresh_output(output);
+    config.output = Some(output.clone());
+    let ran = run(config, Backing::Real).expect("the Hessian's run");
+    let total = ran.plan.output(Nevpt2HessianStep).total().to_vec();
+    let record = std::fs::read_to_string(output.join("hessian.json")).unwrap();
+    (total, serde_json::from_str(&record).unwrap())
+}
+
+/// The reach is where the two treatments meet (`cpp-final`'s README,
+/// "Where a pair is taken", #1296's gap curve): on `nh3_near_631g`'s
+/// family the closer e pair just under the reach is taken and just over it
+/// divided, the other pair, 2.6 times as far apart, divided in both, and
+/// the two Hessians, 2e-7 bohr apart, agree within twice the golden's
+/// largest bar: the pair's terms' O(gap) bias and the division's C / gap²
+/// rounding both under it there.
+/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// is its fast representative, the PC chain with the tangents' rule.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the family's geometries have no committed run directory,
+// and the chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_is_continuous_across_the_reach() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let [below, above] = REACH_OFFSETS.map(|s| {
+        let (total, record) =
+            pc_hessian_of_the_family(s, &format!("nevpt2_hessian_pc_reach_{s:e}"));
+        let gap = record["min_inactive_gap"].as_f64().unwrap();
+        println!(
+            "s = {s:e}: smallest inactive gap {gap:.6e} Eh, pairs {}",
+            record["degenerate_pairs"]
+        );
+        (total, record, gap)
+    });
+    let reach = fb_mcscf::nevpt2::hessian_tangents::REACH;
+    assert!(
+        below.2 < reach && above.2 > reach,
+        "the gaps straddle the reach"
+    );
+    let taken = |r: &serde_json::Value| r["degenerate_pairs"].as_array().unwrap().len();
+    assert_eq!(
+        (taken(&below.1), taken(&above.1)),
+        (1, 0),
+        "taken under, divided over"
+    );
+    let bar = square(&reference("nh3_near_631g")["pc"]["bar"]);
+    let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
+    let apart = common::max_abs_difference(&below.0, &above.0);
+    println!(
+        "the Hessians across the reach differ by {apart:.3e}, against {:.3e}",
+        2.0 * largest
+    );
+    assert!(apart <= 2.0 * largest, "across the reach {apart:e}");
 }
 
 /// The error of `[hessian]` beside PC-NEVPT2 at `pc_floor = 0` on the
