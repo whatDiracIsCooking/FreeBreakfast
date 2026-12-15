@@ -23,7 +23,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::adjoint::Built;
+use fb_mcscf::nevpt2::adjoint::{BMo, Built};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::orbital_pairs::Pairs;
 
@@ -213,6 +213,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     diagonal,
                     h_b,
                 } = point;
+                // B on its host end alone (`layout`'s), which the builders
+                // and z^c read a batch at a time.
+                let (m2, q) = (m * m, dims.eri.n_aux);
+                let integrals = (integrals.0, BMo::Host(&h_b[..q * m2]));
                 let solve = scope!(info, "lagrangian");
                 let mut lagrange = t.lagrangian.carve(scratch);
                 let mut info = scratch.device(GPU0, t.walk_info);

@@ -16,6 +16,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::sum_pieces;
@@ -129,7 +130,7 @@ pub(super) fn solve<'a>(
     held: &mut Held<'_>,
     ((c, h), integrals, (strings, vectors), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, BMo<'_>),
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),

@@ -432,6 +432,14 @@ impl Functional {
         let (m, q) = (self.n_mo(), self.counts.aux);
         (n_ao * m, rows(q * m, m) * q * m + n_ao * m)
     }
+
+    /// The doubles of the batch of B's orbital rows [`builders`] takes up
+    /// from B's host end into the front of its scratch, through its host
+    /// end: the widest under the tile's cap, never under one row.
+    pub(super) fn b_rows(&self) -> usize {
+        let (m, q) = (self.n_mo(), self.counts.aux);
+        rows(m * q, m) * m * q
+    }
 }
 
 /// One array of the builders', in the order `arrays` lays them out.
@@ -896,21 +904,73 @@ macro_rules! cut {
 }
 pub(super) use cut;
 
+/// B in the MO basis over every orbital, `[p][q][Q]`, element `(Q, p, q)`
+/// at `Q + n_aux (q + n_mo p)`, the frozen core first, as [`builders`] and
+/// [`super::zc::adjoint_batched`] read it (`docs/nevpt2_gradient.md`,
+/// "What it holds"): whole on gpu0, or on the host alone, its pinned host
+/// end, which each reads a batch at a time, the builders a batch of
+/// orbital rows `[p0, p1)` (one run of the layout) and z^c a batch of aux
+/// rows (gathered on the host), each the widest under the tile's cap
+/// ([`with_tile_cap`]), never under one row. A `Part` is the whole on
+/// gpu0, so a caller holding it passes it as it is.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::BMo;
+///
+/// let host = [0.0; 6];
+/// assert_eq!(BMo::Host(&host).len(), 6);
+/// ```
+#[derive(Clone, Copy)]
+pub enum BMo<'a> {
+    /// Whole on gpu0.
+    Device(Part<'a, f64>),
+    /// On the host alone.
+    Host(&'a [f64]),
+}
+
+impl BMo<'_> {
+    /// Its doubles, `n_aux n_mo²`.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            BMo::Device(b) => b.len(),
+            BMo::Host(b) => b.len(),
+        }
+    }
+
+    /// Whether it holds no double.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<'a> std::convert::From<Part<'a, f64>> for BMo<'a> {
+    fn from(b: Part<'a, f64>) -> BMo<'a> {
+        BMo::Device(b)
+    }
+}
+
 /// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
-/// `n_mo²` row-major), `b_mo` (B over every orbital, `[p][q][Q]`, element
-/// `(Q, p, q)` at `Q + n_aux (q + n_mo p)`, the frozen core first) and
-/// the unit CI vector `vector` over `alpha` and `beta` in the full layout,
-/// into `arrays` on `gpu`'s stream (the module's "The builders"), with
-/// `scratch` of [`Functional::builders_scratch`]'s doubles and a host end
-/// of its pinned ones. It waits on the stream for ε, which it returns on
-/// the host with views of the arrays.
+/// `n_mo²` row-major), `b_mo` (B over every orbital, [`BMo`], whole on
+/// gpu0 or on its host end) and the unit CI vector `vector` over `alpha`
+/// and `beta` in the full layout, into `arrays` on `gpu`'s stream (the
+/// module's "The builders"), with `scratch` of
+/// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
+/// ones. B on the host comes up a batch of orbital rows at a time through
+/// the host end into the front of `scratch` (the widest batch under the
+/// tile's cap, [`with_tile_cap`], that both hold), each block's rows in the
+/// batch permuted out of it: the same copies as from B whole. It waits on
+/// the stream for ε, which it returns on the host with views of the
+/// arrays.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
 /// host end under [`Functional::builders_scratch`]'s at one determinant
-/// (`rdm3` tiles at the capped width, or the scratch's where narrower) or
-/// an einsum the lowering refuses; `rdm3`'s, for a vector not `n_α n_β` long; a
-/// permute's, a gemm's or a copy's failure.
+/// (`rdm3` tiles at the capped width, or the scratch's where narrower), or
+/// with B on the host under one orbital row's, or an einsum the lowering
+/// refuses; `rdm3`'s, for a vector not `n_α n_β` long; a permute's, a
+/// gemm's or a copy's failure.
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
@@ -924,7 +984,7 @@ pub(super) use cut;
 )]
 #[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h_mo is n_mo²")]
 #[debug_requires(
-    eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    eq!(Into::<BMo<'_>>::into(b_mo).len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "b_mo is n_mo² n_aux"
 )]
 #[debug_requires(le!(f.arrays_len(), arrays.len()), "arrays holds every array")]
@@ -937,10 +997,10 @@ pub(super) use cut;
     reason = "the blocks, h2e, the RDMs, the table and the frame's copies, in order"
 )]
 #[track_caller]
-pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vector: &impl DeviceSlice<f64>,
     arrays: &'a mut impl DeviceSliceMut<f64>,
@@ -950,14 +1010,24 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let s = Shape::of(f);
     let (need, pinned) = f.builders_scratch(1)?;
     let room = host.as_ref().map_or(0, |h| h.len());
-    if scratch.len() < need || room < pinned {
+    let (m, q) = (s.m(), s.q);
+    let b_mo: BMo<'b> = b_mo.into();
+    // A batch of B's orbital rows: every row from B whole, else the widest
+    // the cap, the scratch and the host end hold.
+    let width = match b_mo {
+        BMo::Device(_) => m,
+        BMo::Host(_) => rows(m * q, m)
+            .min(scratch.len() / (m * q).max(1))
+            .min(room / (m * q).max(1)),
+    };
+    if scratch.len() < need || room < pinned || width == 0 {
         return Err(Error::config(format!(
             "nevpt2 builders: the scratch is {} doubles and the host end {room}, under the \
-             {need} and {pinned} a tile of one determinant takes",
-            scratch.len()
+             {need} and {pinned} a tile of one determinant takes, or B's {} of an orbital row",
+            scratch.len(),
+            m * q
         )));
     }
-    let (m, q) = (s.m(), s.q);
     let total = f.arrays_len();
     {
         let mut lens = s.lens().into_iter();
@@ -970,38 +1040,65 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
         ];
 
-        // 1. The blocks out of B_MO, and the δs.
-        let whole_b = [m, m, q];
+        // 1. The blocks out of B_MO, a batch of its orbital rows at a time
+        // (one batch, B itself, where it is whole on gpu0), and the δs.
         let (c0, cw) = s.space(Space::Core);
         let (a0, na) = s.space(Space::Act);
         let (v0, nv) = s.space(Space::Virt);
-        for (field, x, y) in [
+        let blocks = [
             (F::Aa, (a0, na), (a0, na)),
             (F::Ca, (c0, cw), (a0, na)),
             (F::Va, (v0, nv), (a0, na)),
             (F::Cv, (c0, cw), (v0, nv)),
             (F::Vc, (v0, nv), (s.f, s.c)),
             (F::Cc, (c0, cw), (c0, cw)),
-        ] {
-            let from = Block::of(&whole_b, &[x.0, y.0, 0], &[x.1, y.1, q]);
-            let to = Block::whole(&[x.1, y.1, q]);
-            permute(
-                gpu,
-                1.0,
-                (&b_mo, &from),
-                0.0,
-                (&mut runs[field as usize], &to),
-            )?;
+        ];
+        let mut p0 = 0;
+        while p0 < m {
+            let nb = width.min(m - p0);
+            let mut staged;
+            let batch = match b_mo {
+                BMo::Device(b) => b,
+                BMo::Host(b) => {
+                    staged = part_mut(scratch, 0, nb * m * q);
+                    let run = b[p0 * m * q..(p0 + nb) * m * q].iter().copied();
+                    put(gpu, host, &mut staged, run)?;
+                    part(&staged, 0, nb * m * q)
+                }
+            };
+            // Rows [lo, hi) of a block starting at row x0, inside the batch.
+            let within = |x0: usize, n: usize| (x0.max(p0), (x0 + n).min(p0 + nb));
+            for (field, x, y) in blocks {
+                let (lo, hi) = within(x.0, x.1);
+                if lo >= hi {
+                    continue;
+                }
+                let from = Block::of(&[nb, m, q], &[lo - p0, y.0, 0], &[hi - lo, y.1, q]);
+                let to = Block::of(&[x.1, y.1, q], &[lo - x.0, 0, 0], &[hi - lo, y.1, q]);
+                permute(
+                    gpu,
+                    1.0,
+                    (&batch, &from),
+                    0.0,
+                    (&mut runs[field as usize], &to),
+                )?;
+            }
+            // B_vv's diagonal: row a of the batch read at a stride of
+            // n_mo + 1 rows, from the batch's first row's diagonal.
+            let (lo, hi) = within(v0, nv);
+            if lo < hi {
+                let from = Block::of(&[nb, (m + 1) * q], &[lo - p0, p0 * q], &[hi - lo, q]);
+                let to = Block::of(&[nv, q], &[lo - v0, 0], &[hi - lo, q]);
+                permute(
+                    gpu,
+                    1.0,
+                    (&batch, &from),
+                    0.0,
+                    (&mut runs[F::Vvd as usize], &to),
+                )?;
+            }
+            p0 += nb;
         }
-        // B_vv's diagonal: row a of B_MO read at a stride of n_mo + 1 rows.
-        let from = Block::of(&[m, (m + 1) * q], &[v0, 0], &[nv, q]);
-        permute(
-            gpu,
-            1.0,
-            (&b_mo, &from),
-            0.0,
-            (&mut runs[F::Vvd as usize], &Block::whole(&[nv, q])),
-        )?;
         {
             let (out, others) = split(&mut runs, F::Ccd);
             let from = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
@@ -1157,10 +1254,10 @@ pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "builders' arguments and the batch"
 )]
 #[track_caller]
-pub fn sc_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn sc_energy<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    integrals: (Part<'_, f64>, Part<'_, f64>),
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
     vector: &impl DeviceSlice<f64>,
     batch: Batch,
@@ -1330,10 +1427,10 @@ pub(super) fn symmetrize(
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
-pub fn sc_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    integrals: (Part<'_, f64>, Part<'_, f64>),
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
     vector: &impl DeviceSlice<f64>,
     walk: impl FnOnce(

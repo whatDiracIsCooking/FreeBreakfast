@@ -820,23 +820,36 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | B in the MO basis whole, `n_aux n_mo²`, and Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
+| `nevpt2_response` | Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), a batch of B's orbital rows for the builders and of its aux rows for z^c, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
-**The same departure as the energy's from [`memory.md`](memory.md),
-"Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
-gpu0, as the energy's MO blocks are; the slabs are never held whole
-(batching B and Λ themselves through the walks is #3984). **What works
-on them is batched**: Λ's copy for its symmetrization a batch of aux
+**B in the MO basis is on the host alone** ([`memory.md`](memory.md),
+"Batched only"): it stays on the pinned host end
+`EriManager::transform` fills, never on gpu0, and each reader takes a
+batch at a time (`fb_mcscf::nevpt2::adjoint::BMo`). The builders take a
+batch of its orbital rows, `[p0, p1)` over every q and Q, one run of the
+host end, up through their host end into their scratch and permute each
+block's rows in the batch out of it, the same copies as from B whole;
+z^c takes a batch of its aux rows, which Φ and Λ^Φ need each B^L whole
+for, gathered on the host (`n_mo²` runs of the batch's width) into its
+host end and uploaded, its rows of g and w then of the batch (#4064).
+**The same departure as the energy's for Λ**: it is O(N³) and held whole
+on gpu0, as the energy's MO blocks are; the slabs are never held whole
+(Λ on the host and the walks' blocks by rows are #4066 and #4072).
+**What works on it is batched**: Λ's copy for its symmetrization a batch of aux
 rows at a time, Λ on its way down to the orbital source term a batch of
 its orbital columns (Λ_L's second index, the slowest of B_MO's layout,
 so a batch is one run, and `EriManager::lambda` takes it over those
 columns alone), and z^c's two products, D B^L and z B^L and then
 D B^L z, a batch of aux rows (`fb_mcscf::nevpt2::zc::adjoint_batched`).
-Each is declared at the whole tensor where that is under 512 MiB and
-else at the widest batch under it, never under one row or column, the
-RDM tiles' cap (`TILE_BYTES`, narrowed by a test's `with_tile_cap`)
-(#3942).
+Each, B's batches among them, is declared at the whole tensor where that
+is under 512 MiB and else at the widest batch under it, never under one
+row or column, the RDM tiles' cap (`TILE_BYTES`, narrowed by a test's
+`with_tile_cap`) (#3942, #4064). B's batches ride in scratch the
+Lagrangian already declares: the builders' in its one scratch (the
+adjoint's share) and the orbital source's host end, z^c's device batch
+in its first product's run and its host batch in the same host end,
+narrowed to what that end holds.
 
 **The `n_act⁶` arrays are held whole, and the tile that forms them is
 capped.** dm3, f3ca and f3ac and their bars (PC diagonalizes dm3
@@ -884,9 +897,13 @@ in GiB: at CAS(12,12) the Lagrangian's one scratch is the adjoint's,
 source's 0.002, so the Lagrangian's is 7.160 and the device 19.841
 (gradient) and 20.109 (coupling); pinned 7.329 and 7.393, the
 Lagrangian's host end 1.182. At CAS(6,6) the device is 16.510 and 16.534
-and pinned 6.688 and 6.692, from 25.796, 25.820, 11.086 and 11.089. What
-is left past a 10 GiB card is B and Λ whole, 5.4 GiB each, and B's host
-end, #3984's.
+and pinned 6.688 and 6.692, from 25.796, 25.820, 11.086 and 11.089.
+Over #4064, B on its host end alone, the device is 14.445 (gradient) and
+14.714 (coupling) at CAS(12,12) and 11.114 and 11.139 at CAS(6,6), each
+5.396 under #3942's, the group "h over every orbital" 0.004 and the
+Lagrangian's unchanged (B's batches ride in its scratch); pinned
+unchanged, B's host end 5.395. What is left past a 10 GiB card is Λ
+whole, 5.4 GiB, and the builders' blocks, #4066's and #4072's.
 
 Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
 measured"), the RDM adjoints' tile at every determinant. Past it, what

@@ -12,6 +12,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::{Pair, pair};
@@ -57,14 +58,14 @@ pub(in crate::steps::nevpt2) struct Numerator {
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(in crate::steps::nevpt2) fn numerator<'a>(
+pub(in crate::steps::nevpt2) fn numerator<'a, 'b>(
     states: (usize, usize),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
     ((c, h), integrals, (strings, vectors), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),
@@ -109,7 +110,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a>(
         lagrange,
         (manager, at),
         held,
-        (c, h, integrals.0, integrals.1),
+        (c, h, integrals.0, integrals.1.into()),
         (strings, vectors),
         (weights, energies, &pq.w),
         (pc, counts, &mut *host_info, &mut *info),

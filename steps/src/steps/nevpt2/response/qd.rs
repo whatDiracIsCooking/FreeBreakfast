@@ -12,6 +12,7 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
@@ -72,7 +73,7 @@ pub(super) fn solve<'a>(
     held: &mut Held<'_>,
     ((c, h), integrals, (strings, vectors), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, BMo<'_>),
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),

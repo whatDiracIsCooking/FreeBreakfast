@@ -198,7 +198,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::{Built, Functional, orbital_source, sc_adjoint};
+use super::adjoint::{BMo, Built, Functional, orbital_source, sc_adjoint};
 use super::qd_adjoint::{self, Handoff, QdBuilt};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
@@ -477,6 +477,10 @@ impl Spans {
             (ad, ap) = (ad.max(qd_d), ap.max(qd_p));
             work = work.max(count + roots * dim + 2 * pairs);
         }
+        // The builders' batch of B's orbital rows from B's host end, in the
+        // adjoint's share (the builders run inside it); its host end is
+        // the source's batch's size, in `sp`.
+        let ad = ad.max(f.b_rows());
         let scratch = ad.max(walk.0).max(sd).max(zd);
         let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
             .into_iter()
@@ -661,7 +665,7 @@ impl<'a> Tenants<'a> {
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
     )]
     #[allow(
@@ -669,10 +673,10 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_forward<T>(
+    pub fn qd_forward<'b, T>(
         &mut self,
         gpu: &GpuResources,
-        (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+        (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         weights: &[f64],
         walk: impl FnOnce(
@@ -742,7 +746,7 @@ impl<'a> Tenants<'a> {
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
@@ -771,12 +775,17 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_lagrangian<T>(
+    pub fn qd_lagrangian<'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
@@ -841,7 +850,7 @@ impl<'a> Tenants<'a> {
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
@@ -875,12 +884,17 @@ impl<'a> Tenants<'a> {
         "W′ at the roots' energies, and G a gradient over the pairs a root"
     )]
     #[track_caller]
-    pub fn qd_lagrangian_dynamic<T>(
+    pub fn qd_lagrangian_dynamic<'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
@@ -934,12 +948,17 @@ impl<'a> Tenants<'a> {
     )]
     #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
-    fn qd_body<T>(
+    fn qd_body<'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
@@ -1286,8 +1305,9 @@ impl<'a> Tenants<'a> {
 
     /// The single-state Lagrangian (the module's steps) at the orbitals `c`
     /// (`n_ao × n_mo` column-major), the core Hamiltonian `h_ao` (`n_ao²`),
-    /// `h_mo` = Cᵀ h C (`n_mo²`) and `b_mo`,
-    /// B over every orbital in `[p][q][Q]`, all on gpu0, and the root
+    /// `h_mo` = Cᵀ h C (`n_mo²`), all on gpu0, and `b_mo`, B over every
+    /// orbital in `[p][q][Q]` ([`BMo`]: whole on gpu0, or on its host end,
+    /// which the builders and z^c read a batch at a time), and the root
     /// `vector`, unit, in the full layout over `strings`, with the class
     /// walk `walk` ([`sc_adjoint`]'s, handed gpu0 first). `relaxed` is H̃
     /// at one root of weight 1, `gradient` the CASSCF's orbital gradient
@@ -1319,7 +1339,7 @@ impl<'a> Tenants<'a> {
         eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
     )]
     #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
@@ -1355,12 +1375,17 @@ impl<'a> Tenants<'a> {
     )]
     #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
-    pub fn lagrangian(
+    pub fn lagrangian<'b>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
         (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         walk: impl FnOnce(
             &GpuResources,

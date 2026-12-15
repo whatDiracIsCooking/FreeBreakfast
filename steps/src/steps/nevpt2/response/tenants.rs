@@ -1,7 +1,8 @@
 //! `nevpt2_response`'s scratch on gpu0 ([`layout`]): the point the
 //! Lagrangian is taken at, as `casscf_response` builds it (the active-space
 //! integrals, the root's RDMs, the Fock matrices, H's store and H̃'s
-//! response), h and B over every orbital, the class walk's scratch, and
+//! response), h over every orbital and B's host end (B on gpu0 too for
+//! [`layout_past`]'s caller), the class walk's scratch, and
 //! [`lagrangian::Spans`]' (`docs/nevpt2_gradient.md`, "What it holds").
 
 use fb_ci::rdm;
@@ -145,7 +146,7 @@ pub(in crate::steps) struct Tenants {
 /// Lagrangian is taken at: the strings, H₀'s sigma and H̃'s response sigma,
 /// the active-space integrals and their call's scratch, γ and Γ, the Fock
 /// matrices and their and the RDMs' scratch, H's store, H̃'s response, and
-/// h and B over every orbital; pinned, their host ends.
+/// h, and B where [`layout_past`] holds it on gpu0; pinned, their host ends.
 pub(in crate::steps) struct PreludeSpans {
     pub(in crate::steps) strings: StringSpans,
     pub(in crate::steps) sigmas: (SigmaSpans, SigmaSpans),
@@ -162,10 +163,10 @@ pub(in crate::steps) struct PreludeSpans {
     pub(in crate::steps) rdm: Span<f64>,
     pub(in crate::steps) store: Span<f64>,
     pub(in crate::steps) response: Response,
-    /// h C, then h over every orbital; B over every orbital.
+    /// h C, then h over every orbital; B on gpu0, [`layout_past`]'s alone.
     pub(in crate::steps) t: Span<f64>,
     pub(in crate::steps) h_mo: Span<f64>,
-    pub(in crate::steps) b_mo: Span<f64>,
+    pub(in crate::steps) b_mo: Option<Span<f64>>,
     pub(in crate::steps) h_slab: Span<f64>,
     pub(in crate::steps) h_energy: Span<f64>,
     pub(in crate::steps) h_h_eff: Span<f64>,
@@ -174,11 +175,12 @@ pub(in crate::steps) struct PreludeSpans {
     pub(in crate::steps) h_hessian: Span<f64>,
     /// g over the packed pairs on its way down.
     pub(in crate::steps) h_g: Span<f64>,
-    /// B over every orbital, the transform's host end.
+    /// B over every orbital, the transform's host end, [`layout`]'s B.
     pub(in crate::steps) h_b: Span<f64>,
 }
 
-/// [`layout_past`] from the region's start.
+/// `nevpt2_response`'s own [`Tenants`], from the region's start, B on its
+/// host end alone (`docs/nevpt2_gradient.md`, "What it holds").
 ///
 /// # Errors
 /// [`layout_past`]'s.
@@ -190,7 +192,7 @@ pub(in crate::steps) fn layout(
     lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let start = (Layout::new(), Layout::new());
-    layout_past(shared, space, sets, pc, lwork, start)
+    lay(shared, space, sets, (pc, false), lwork, start)
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -199,6 +201,8 @@ pub(in crate::steps) fn layout(
 /// nroots` past one (a QD state) every root's: H̃'s response at the roots,
 /// z every root's, and the Lagrangian's QD layout with the QD walks'
 /// scratch. At one root the layout is the single state's, span for span.
+/// B is on gpu0 too, so the body may read through `h_b` as a free end
+/// (another step's pair loop takes Λ down there between its solves).
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
@@ -208,6 +212,18 @@ pub(in crate::steps) fn layout_past(
     space: &Space,
     sets: &(StringSet, StringSet),
     pc: bool,
+    lwork: impl FnMut(usize) -> Result<usize>,
+    start: (Layout, Layout),
+) -> Result<Tenants> {
+    lay(shared, space, sets, (pc, true), lwork, start)
+}
+
+/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu`.
+fn lay(
+    shared: &Shared,
+    space: &Space,
+    sets: &(StringSet, StringSet),
+    (pc, on_gpu): (bool, bool),
     mut lwork: impl FnMut(usize) -> Result<usize>,
     (mut device, mut pinned): (Layout, Layout),
 ) -> Result<Tenants> {
@@ -259,8 +275,9 @@ pub(in crate::steps) fn layout_past(
     parts.mark("H̃'s response", &device, &pinned);
     let t = device.span(n * m);
     let h_mo = device.span(m * m);
-    let b_mo = device.span(q * m * m);
-    parts.mark("h and B over every orbital", &device, &pinned);
+    let b_mo = on_gpu.then(|| device.span(q * m * m));
+    let group = ["h over every orbital", "h and B over every orbital"][usize::from(on_gpu)];
+    parts.mark(group, &device, &pinned);
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
     let coupling = super::nac::states(&shared.config).is_some();
     let walk = walk(&f.counts, pc, work, (roots, coupling))?;
@@ -347,16 +364,16 @@ pub(in crate::steps) fn layout_past(
     })
 }
 
-/// h and B over every orbital into `h_mo` (`n_mo²`) and `b_mo` (`[p][q][Q]`)
-/// on gpu0: h C into `hc`, then Cᵀ (h C), and B by one
-/// `EriManager::transform` of C by C through the host end `h_b`, which it
-/// hands back, the upload waited on. `h` is `n × n` and `c` `n × n`, every
-/// orbital an AO's.
+/// h and B over every orbital into `h_mo` (`n_mo²`) on gpu0 and B
+/// (`[p][q][Q]`) into the host end `h_b`, which it hands back, and with a
+/// `b_mo` up into it on gpu0 too, the upload waited on: h C into `hc`, then
+/// Cᵀ (h C), and B by one `EriManager::transform` of C by C. `h` is
+/// `n × n` and `c` `n × n`, every orbital an AO's.
 ///
 /// # Errors
 /// A gemm's, the transform's, an upload's or a read's failure.
 #[allow(clippy::type_complexity, reason = "the four tenants it fills")]
-pub(in crate::steps::nevpt2) fn integrals<'s>(
+pub(in crate::steps::nevpt2) fn integrals<'s, 'b, 'd: 'b>(
     manager: &EriManager,
     (dims, basis): (&fb_integrals::df_eri::EriDims, &fb_basis::BasisSet),
     held: &mut fb_core_gpu::flow::Held<'_>,
@@ -364,7 +381,7 @@ pub(in crate::steps::nevpt2) fn integrals<'s>(
     (hc, h_mo, b_mo, mut h_b): (
         &mut DeviceScratch<'_, f64>,
         &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
+        impl Into<Option<&'b mut DeviceScratch<'d, f64>>>,
         PinnedScratch<'s, f64>,
     ),
 ) -> Result<PinnedScratch<'s, f64>> {
@@ -376,5 +393,8 @@ pub(in crate::steps::nevpt2) fn integrals<'s>(
         gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
     }
     manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
-    Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?)
+    match b_mo.into() {
+        Some(b_mo) => Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?),
+        None => Ok(h_b),
+    }
 }

@@ -32,7 +32,9 @@
 //!   batches of seven aux rows) against `zc::adjoint` at the same z, one
 //!   root and three: h̄ bitwise, and Φ, Λ^Φ, 𝒲 and y^c element by element
 //!   within twice γ_K of an upper bound of the magnitudes each sums
-//!   ([`bars`]), K its longest chain of sums.
+//!   ([`bars`]), K its longest chain of sums; and the same again with B
+//!   on the host (`BMo::Host`), each batch's aux rows gathered there and
+//!   uploaded, its rows of g and w then of the batch, at the same bars.
 //! - **Stationarity**
 //!   (`each_inactive_pair_of_phi_cancels_its_a_at_the_canonical_point`):
 //!   the core and the virtuals canonicalized over f at the three roots'
@@ -78,7 +80,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
-use fb_mcscf::nevpt2::adjoint::{Functional, orbital_source, with_tile_cap};
+use fb_mcscf::nevpt2::adjoint::{BMo, Functional, orbital_source, with_tile_cap};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 
@@ -472,8 +474,10 @@ struct Adjoint {
     x: Vec<f64>,
     /// Φ at −2h, −h, h and 2h along each direction, then along θ.
     stencil: Vec<[f64; 4]>,
-    /// `zc::adjoint_batched` in batches of seven aux rows.
+    /// `zc::adjoint_batched` in batches of seven aux rows, B whole on
+    /// gpu0; and again from B's host end.
     batched: Option<Batched>,
+    from_host: Option<Batched>,
 }
 
 /// What `zc::adjoint_batched` under [`BATCH_CAP`] read back, and its bars
@@ -901,7 +905,7 @@ impl Host<'_> {
 
 /// `zc::adjoint` at h, B and the first `weights.len()` roots, the adjoints
 /// zeroed first, and its Φ; with a `cap`, `zc::adjoint_batched` under
-/// `with_tile_cap(cap)`.
+/// `with_tile_cap(cap)`, B from its host end with its flag.
 #[allow(clippy::too_many_arguments, reason = "the probe's buffers")]
 fn adjoint_at(
     held: &mut Held<'_>,
@@ -912,7 +916,7 @@ fn adjoint_at(
     weights: &[f64],
     (h, b, c): (&[f64], &[f64], &[f64]),
     work: &mut [f64],
-    cap: Option<usize>,
+    cap: Option<(usize, bool)>,
 ) -> Result<f64> {
     let r = &s.reference;
     let (m, q, a) = (r.n_mo, s.dims.n_aux, r.n_act);
@@ -944,11 +948,15 @@ fn adjoint_at(
             (&mut out.staging, work),
             &mut out.scratch,
         ),
-        Some(cap) => with_tile_cap(cap, || {
+        Some((cap, from_host)) => with_tile_cap(cap, || {
+            let b_mo = match from_host {
+                true => BMo::Host(&b[..q * m * m]),
+                false => BMo::Device(integrals.1),
+            };
             zc::adjoint_batched(
                 gpu,
                 &f,
-                integrals,
+                (integrals.0, b_mo),
                 (sigma, sets),
                 (weights, vectors),
                 z,
@@ -1171,27 +1179,35 @@ impl Step<Run> for Probe {
                 x: download(held, &out.x, m * m, &mut out.staging)?,
                 stencil: Vec::new(),
                 batched: None,
+                from_host: None,
             };
-            // Again in batches of seven aux rows, `zc::adjoint_batched`.
-            let phi = adjoint_at(
-                held,
-                s,
-                out,
-                &mut t.response,
-                sets,
-                weights,
-                (&host_h, &host_b, c),
-                &mut work,
-                Some(BATCH_CAP),
-            )?;
-            got.batched = Some(Batched {
-                phi,
-                h_bar: download(held, &out.h_bar, m * m, &mut out.staging)?,
-                lambda: download(held, &out.lambda, q * m * m, &mut out.staging)?,
-                y: download(held, &out.y, len, &mut out.staging)?,
-                w_act: download(held, &out.w_act, a * a, &mut out.staging)?,
-                bars: bars(&host, &z, (a, weights, c)),
-            });
+            // Again in batches of seven aux rows, `zc::adjoint_batched`, B
+            // whole on gpu0 and then from its host end.
+            for from_host in [false, true] {
+                let phi = adjoint_at(
+                    held,
+                    s,
+                    out,
+                    &mut t.response,
+                    sets,
+                    weights,
+                    (&host_h, &host_b, c),
+                    &mut work,
+                    Some((BATCH_CAP, from_host)),
+                )?;
+                let batched = Some(Batched {
+                    phi,
+                    h_bar: download(held, &out.h_bar, m * m, &mut out.staging)?,
+                    lambda: download(held, &out.lambda, q * m * m, &mut out.staging)?,
+                    y: download(held, &out.y, len, &mut out.staging)?,
+                    w_act: download(held, &out.w_act, a * a, &mut out.staging)?,
+                    bars: bars(&host, &z, (a, weights, c)),
+                });
+                match from_host {
+                    false => got.batched = batched,
+                    true => got.from_host = batched,
+                }
+            }
             if let Some(step) = s.step {
                 let moved = |base: &[f64], by: &[f64], x: f64| -> Vec<f64> {
                     base.iter().zip(by).map(|(v, w)| v + x * w).collect()
@@ -1500,17 +1516,25 @@ fn phis_adjoint_matches_the_difference_of_phi_at_one_and_three_roots() {
 
 /// `zc::adjoint_batched` with its products in seventeen batches of seven
 /// aux rows ([`BATCH_CAP`]) against `zc::adjoint`'s whole, at one root
-/// and at three: h̄ is z in both, bitwise; Φ, every element of Λ^Φ, 𝒲 and
-/// y^c within [`bars`]', set by analysis from the products' magnitudes.
+/// and at three, B whole on gpu0 and from its host end: h̄ is z in both,
+/// bitwise; Φ, every element of Λ^Φ, 𝒲 and y^c within [`bars`]', set by
+/// analysis from the products' magnitudes.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots() {
     let plan = run(None);
     let probe = plan.output(Probe);
     assert_eq!(probe.adjoints.len(), CASES.len());
-    for adj in &probe.adjoints {
-        let name = adj.name;
-        let got = adj.batched.as_ref().expect("the batched run");
+    let runs = probe.adjoints.iter().flat_map(|adj| {
+        [
+            ("B on gpu0", &adj.batched),
+            ("B on the host", &adj.from_host),
+        ]
+        .map(|(from, got)| (adj, from, got))
+    });
+    for (adj, from, got) in runs {
+        let name = format!("{} ({from})", adj.name);
+        let got = got.as_ref().expect("the batched run");
         for (k, (g, w)) in got.h_bar.iter().zip(&adj.h_bar).enumerate() {
             assert_eq!(g.to_bits(), w.to_bits(), "{name}: h̄ at {k}");
         }

@@ -21,10 +21,12 @@ use super::tenants::{PreludeSpans, integrals};
 use crate::steps::GPU0;
 
 /// What [`prelude`] hands its body: the strings on gpu0, the core energy
-/// and the active-space integrals, h and B over every orbital (`n_mo²` and
-/// `[p][q][Q]`), H̃ over H at [`response_tolerance_for`] the Z-vector's,
-/// g and H's diagonal over the packed pairs on the host, and B's host end,
-/// free for the body's own reads.
+/// and the active-space integrals, h and B over every orbital on gpu0
+/// (`n_mo²` and `[p][q][Q]`; B empty where the layout holds it on its host
+/// end alone, `tenants::layout`'s), H̃ over H at [`response_tolerance_for`]
+/// the Z-vector's, g and H's diagonal over the packed pairs on the host,
+/// and B's host end: B itself where B is not on gpu0, the body's to read
+/// until it is done with B, else free for the body's own reads.
 pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
     pub(in crate::steps) e_core: f64,
@@ -74,8 +76,8 @@ pub(in crate::steps) fn prelude<'l, R>(
     let dev = |span| scratch.device(GPU0, span);
 
     let point = scope!(info, "point");
-    let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), dev(t.b_mo), scratch.pinned(GPU0, t.h_b));
-    let into = (&mut dev(t.t), &mut h_mo, &mut b_mo, h_b);
+    let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), t.b_mo.map(dev), scratch.pinned(GPU0, t.h_b));
+    let into = (&mut dev(t.t), &mut h_mo, b_mo.as_mut(), h_b);
     let h_b = integrals(manager, at, held, (h, c, m), into)?;
 
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
@@ -182,7 +184,11 @@ pub(in crate::steps) fn prelude<'l, R>(
             strings,
             e_core,
             into: &into,
-            integrals: (part(&h_mo, 0, m * m), part(&b_mo, 0, q * m * m)),
+            integrals: (
+                part(&h_mo, 0, m * m),
+                b_mo.as_ref()
+                    .map_or(part(&h_mo, 0, 0), |b| part(b, 0, q * m * m)),
+            ),
             relaxed,
             gradient: &gradient[..count],
             diagonal: &diagonal[..count],
