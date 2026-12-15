@@ -1246,7 +1246,7 @@ pub(super) fn bars_onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// ([`Holds::WalkBars`]: B_cv's the walk's, over the correlated core, and
 /// no B_cc's), each run added onto Λ's rows rather than overwriting them.
 #[allow(clippy::too_many_arguments, reason = "bars_onto_rows' and the layout")]
-fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
     runs: &[PartMut<'_, f64>],
@@ -1407,7 +1407,7 @@ static D_STREAMED: Term = term("jl,j->l", &[F::Ccd, F::DeltaC], 1.0);
 /// `build`'s terms in `held`'s layout: every term, or, streamed, those
 /// over no B_cv or B_cc (the core's runs add the rest, [`RUNS`]) and d
 /// from B_cc's diagonal.
-fn terms(build: &'static Build, held: Holds) -> impl Iterator<Item = &'static Term> {
+pub(super) fn terms(build: &'static Build, held: Holds) -> impl Iterator<Item = &'static Term> {
     let streamed = held == Holds::Streamed;
     let d = (streamed && build.out == F::D).then_some(&D_STREAMED);
     build
@@ -1540,12 +1540,13 @@ fn stage_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// The streamed builders' terms over B_cv and B_cc ([`RUNS`]) onto
 /// `runs`, the arrays, a run of the whole core's rows of the host B at a
-/// time.
+/// time: every term, or with `only` those whose output it names (QD's
+/// γ_SA rebuilds ε alone).
 #[track_caller]
-fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     s: &Shape,
-    b: &[f64],
+    (b, only): (&[f64], Option<&[Field]>),
     runs: &mut [PartMut<'_, f64>],
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1557,7 +1558,10 @@ fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     while j0 < cw {
         let n = width.min(cw - j0);
         stage_rows(gpu, s, b, j0..j0 + n, host, (&mut staged, &mut cv, &mut cc))?;
-        for (out, t, along) in RUNS {
+        let chosen = RUNS
+            .iter()
+            .filter(|(out, ..)| only.is_none_or(|o| o.contains(out)));
+        for (out, t, along) in chosen {
             let dims: Vec<Dims> = t.ops.iter().map(|&o| run_dims(s, o, n)).collect();
             let (target, others) = split(runs, *out);
             let (ca, d, delta) = (others.get(F::Ca), others.get(F::D), others.get(F::DeltaA));
@@ -1654,7 +1658,7 @@ fn add_down<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// which come down and are added onto the host Λ's rows, the run's.
 #[allow(clippy::too_many_arguments, reason = "the forward's, the bars and Λ")]
 #[track_caller]
-fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     s: &Shape,
     (b, built): (&[f64], &Built<'_>),
@@ -2154,7 +2158,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         if let BMo::Host(b) = b_mo
             && streamed
         {
-            runs_forward(gpu, &s, b, &mut runs, host, scratch)?;
+            runs_forward(gpu, &s, (b, None), &mut runs, host, scratch)?;
         }
 
         // The walk's columns of the whole core's h1e_v_si and h1e_v_sir.
@@ -2585,7 +2589,7 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// The streamed walk's source over `built`'s B_aa, B_ca (past the frozen
 /// core) and B_va, B_cv and B_vc at their corners of the host B, and the
 /// two halves of `slots` with the pinned end `end`.
-fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     built: &'a Built<'_>,
     b: &'a [f64],
