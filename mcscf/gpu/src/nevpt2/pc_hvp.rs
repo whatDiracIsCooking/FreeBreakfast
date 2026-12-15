@@ -136,8 +136,35 @@
 //! Seven fixed walks a direction, and six builds of S, K and S₁ (and the
 //! kept span's rotation's four, below).
 //!
+//! # PC-QD
+//!
+//! A ket J with its bras I ([`super::pc_adjoint`], "PC-QD") is the same
+//! product over [`class_couplings_walk`], one body
+//! ([`class_couplings_hvp_at`]) whose n = 1, weight-1 case is
+//! [`class_energy_hvp_at`], as `pc_couplings_hvp` is the C++'s (the
+//! energy README's PC-QD product, under its PC Hessian-vector product).
+//! Each bra's coupling `C_IJ = −c Σ y_{I←J}·g_J`
+//! reads J's one solve, so per bra:
+//!
+//! - **its multipliers' tangent** through J's factorization,
+//!   `ġ_I = (ẏ_{I←J} − Ȧ g_I) / (λ + Δ)`, and the reverse's rules in the
+//!   ġ's: `−W̄_IJ ẇ` on `y_{I←J}`, its share of the ket's `ȳ`, and M, M_Δ
+//!   and R over `a = W̄_JJ g + Σ_I W̄_IJ g_I` (`Ṙ = ȧ·w + a·ẇ + aᵀ Ṡ′ w`);
+//! - **its T and t1 at shifted inputs**: each rung moves every bra's
+//!   entry along its own direction (the blocks are the ket's), so its
+//!   transition metrics, its rows and its pair bars move with it;
+//! - **the kept span's rotation**: the probe at U = V reads each bra's
+//!   leak `Vᵀ b_{I←J}`, whose `Θ′ᵀ V_nᵀ b_{I←J}` joins ẏ_{I←J}, U's two
+//!   walks move every bra's T with U, and the span bar's Daleckii–Krein
+//!   derivative reads every bra's rows in `Vᵀ Ū`.
+//!
+//! PC-QD always takes the rotation ([`Rotation::In`]): without it the
+//! one-root product misses by 4e-3 to 7e-2 wherever a real mode is dropped
+//! (#4040), so [`Rotation::Out`] beside a bra is refused.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
+//! | `pc_couplings_hvp` of one ket and class | [`class_couplings_hvp_at`] |
 //! | `pc_class_energies_hvp` along one direction, one class with a solve | [`class_energy_hvp_at`], [`class_energy_hvp`] at the round-off cut |
 //! | its `span` flag | [`Rotation`] |
 //! | `pc_hvp_keep`'s U̇ and span bar derivative, `pc_span_coefficients` | the private span terms (the module's "The kept span's rotation") |
@@ -145,7 +172,7 @@
 //! | `pc_tangent_slab`'s ġ and the multipliers' tangent | the host's, from the base walk's report |
 //! | `pc_fixed_kets`, `pc_hvp_slab`, `pc_fixed_finish` | [`class_energy_walk`] at a [`Held`] |
 //! | `PcMatrixStore`, `PcHvpClass::offsets` | the base walk's S, K and S₁, which the caller holds |
-//! | its footprint | [`hvp_scratch`] |
+//! | its footprint | [`hvp_scratch`], [`couplings_hvp_scratch`] with bras |
 
 use std::ops::DerefMut;
 
@@ -153,14 +180,15 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
 use super::integrals::{Counts, MoBlocks};
 use super::pc::{relative_cut, shares, sizes, tuples};
 use super::pc_adjoint::{
-    Held, adjoint_scratch, class_energy_walk, class_matrices, class_matrices_scratch, matrices_len,
+    Held, adjoint_scratch, class_couplings_walk, class_energy_walk, class_matrices,
+    class_matrices_scratch, matrices_len, pc_effective_hamiltonian_adjoint_scratch,
 };
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
@@ -217,19 +245,57 @@ pub fn hvp_scratch(
     batch: Batch,
     lwork: usize,
 ) -> Result<(usize, usize)> {
-    let (device, pinned) = adjoint_scratch(class, counts, batch, lwork)?;
+    couplings_hvp_scratch(class, counts, batch, lwork, 0)
+}
+
+/// [`hvp_scratch`] of a ket with `bras` bras ([`class_couplings_hvp_at`]):
+/// each bra's shifted entry beside the ket's (every device field of
+/// [`EnergyInputs`] but δ, no B), and the walks' scratch
+/// [`pc_effective_hamiltonian_adjoint_scratch`]'s at `bras + 1` states.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_hvp::{couplings_hvp_scratch, hvp_scratch};
+/// use fb_mcscf::nevpt2::sc::{Batch, Class};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let one = hvp_scratch(Class::Sr, &counts, Batch::Budget, 64).unwrap();
+/// assert_eq!(couplings_hvp_scratch(Class::Sr, &counts, Batch::Budget, 64, 0).unwrap(), one);
+/// let (with, _) = couplings_hvp_scratch(Class::Sr, &counts, Batch::Budget, 64, 1).unwrap();
+/// assert!(with > one.0);
+/// ```
+///
+/// # Errors
+/// [`adjoint_scratch`]'s.
+pub fn couplings_hvp_scratch(
+    class: Class,
+    counts: &Counts,
+    batch: Batch,
+    lwork: usize,
+    bras: usize,
+) -> Result<(usize, usize)> {
+    let (device, pinned) = if bras == 0 {
+        adjoint_scratch(class, counts, batch, lwork)?
+    } else {
+        pc_effective_hamiltonian_adjoint_scratch(counts, bras + 1, batch, lwork)?
+    };
     let build = if class == Class::Sijrs {
         0
     } else {
         class_matrices_scratch(class, counts)?
     };
     let mats = matrices_len(class, counts);
-    let shifted: usize = shifted_lens(counts).iter().sum();
+    let lens = shifted_lens(counts);
+    let shifted = lens.iter().sum::<usize>() + bras * lens[..ENTRY].iter().sum::<usize>();
     Ok((
         shifted + mats + device.max(build).max(8),
         pinned.max(mats).max(8),
     ))
 }
+
+/// The fields of [`shift`]'s layout an entry holds, before the five B
+/// blocks: a bra's shifted entry is these alone.
+const ENTRY: usize = 10;
 
 /// [`class_energy_hvp_at`] at the round-off cut, floor 0, with the kept
 /// span's rotation left out ([`Rotation::Out`]): `base` walked at floor 0.
@@ -319,7 +385,8 @@ where
 /// `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32` each. It
 /// synchronizes a few times a slab, seven walks and six builds a call, and
-/// four more walks where the kept span's rotation is taken.
+/// four more walks where the kept span's rotation is taken. It is
+/// [`class_couplings_hvp_at`] with no bra at weight 1.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`
@@ -376,8 +443,126 @@ pub fn class_energy_hvp_at<H, I>(
     inputs: &EnergyInputs<'_>,
     direction: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
     (batch, floor, rotation): (Batch, f64, Rotation),
+    base: (&Held, Part<'_, f64>),
+    bars: &mut EnergyBars<'_>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    host: (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (mut no_bars, mut scratch) = split_at_mut(scratch, 0);
+    class_couplings_hvp_at(
+        gpu,
+        class,
+        counts,
+        blocks,
+        ((inputs, 1.0), &[]),
+        (direction.0, direction.1, &[]),
+        (batch, floor, rotation),
+        base,
+        bars,
+        &mut no_bars,
+        lambda,
+        host,
+        &mut scratch,
+        info,
+    )
+}
+
+/// [`class_energy_hvp_at`] of the ket `inputs` at its weight `W̄_JJ` with
+/// its `bras` beside it, each the pair (J, I)'s transition entry and its
+/// `W̄_IJ`, as [`class_couplings_walk`] takes them (the module's "PC-QD"):
+/// the tangent along `direction`, the blocks', the ket's and each bra's
+/// entry's tangents in `bras`' order, of every bar that walk gives at
+/// `floor` at the weights held, added onto `bars`, Λ's onto `lambda` and
+/// each bra's transition dm1, dm2 and dm3 bars' onto its set of
+/// `pair_bars`, laid as that walk lays them. `base` is that walk's own
+/// walk at `inputs` and `bras` at `floor`, its report on, and the S, K and
+/// S₁ it kept. A bra's shared fields (the integrals, the `h1e_v` and the
+/// orbital energies) are its entry's own, each moved along its own
+/// direction, so a caller gives every entry the same shared tangent.
+/// `scratch` and `host` hold [`couplings_hvp_scratch`]'s doubles at the
+/// bras' count, `info` and `host_info` one `i32` each. With no bra and
+/// `W̄_JJ` 1 it is [`class_energy_hvp_at`]'s arithmetic.
+///
+/// # Errors
+/// [`class_energy_hvp_at`]'s; `InvalidConfig` for a direction count that
+/// is not the bras', a `base` without each bra's `y_{I←J}` and `ȳ`, or
+/// [`Rotation::Out`] beside a bra (PC-QD always takes the kept span's
+/// rotation).
+///
+/// # Panics
+/// [`class_energy_hvp_at`]'s.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(eq!(ket.0.0.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(ket.0.0.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[debug_requires(
+    direction.1.e_core.len() == counts.core && direction.1.e_virt.len() == counts.virt,
+    "the direction's orbital energies are n_core and n_virt long"
+)]
+#[debug_requires(
+    direction.1.h1e.len() == ket.0.0.h1e.len()
+        && direction.1.h2e.len() == ket.0.0.h2e.len()
+        && direction.1.h1e_v_sr.len() == ket.0.0.h1e_v_sr.len()
+        && direction.1.h1e_v_si.len() == ket.0.0.h1e_v_si.len()
+        && direction.1.h1e_v_sir.len() == ket.0.0.h1e_v_sir.len()
+        && direction.1.dm1.len() == ket.0.0.dm1.len()
+        && direction.1.dm2.len() == ket.0.0.dm2.len()
+        && direction.1.dm3.len() == ket.0.0.dm3.len()
+        && direction.1.f3ca.len() == ket.0.0.f3ca.len()
+        && direction.1.f3ac.len() == ket.0.0.f3ac.len(),
+    "each of the direction's fields is its input's length"
+)]
+#[debug_requires(
+    ket.1.iter().zip(direction.2).all(|((b, _), d)| {
+        d.dm1.len() == b.dm1.len() && d.dm2.len() == b.dm2.len() && d.dm3.len() == b.dm3.len()
+    }),
+    "each bra's direction's RDMs are its entry's lengths"
+)]
+#[debug_requires(
+    direction.0.aa.len() == blocks.aa.len()
+        && direction.0.ca.len() == blocks.ca.len()
+        && direction.0.va.len() == blocks.va.len()
+        && direction.0.cv.len() == blocks.cv.len()
+        && direction.0.vc.len() == blocks.vc.len(),
+    "each of the direction's blocks is its block's length"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_couplings_walk's, the direction and the base walk"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the ket and its bras, and their directions, as the walk takes them"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the rungs' reads and the multipliers' tangent on the host, a double a tuple and mode"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the one body: the rungs, the kept span's rotation and the multipliers' walk"
+)]
+#[track_caller]
+pub fn class_couplings_hvp_at<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    ket: ((&EnergyInputs<'_>, f64), &[(&EnergyInputs<'_>, f64)]),
+    direction: (
+        &MoBlocks<impl DeviceSlice<f64>>,
+        &EnergyInputs<'_>,
+        &[&EnergyInputs<'_>],
+    ),
+    (batch, floor, rotation): (Batch, f64, Rotation),
     (base, base_matrices): (&Held, Part<'_, f64>),
     bars: &mut EnergyBars<'_>,
+    pair_bars: &mut impl DeviceSliceMut<f64>,
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -387,10 +572,25 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let ((inputs, weight), bras) = ket;
+    let (dot_blocks, dot_inputs, dot_bras) = direction;
+    let nbra = bras.len();
     if !TAKEN.contains(&class) {
         return Err(Error::unsupported(format!(
             "nevpt2 PC {class:?} Hessian-vector product: only the classes with a solve are \
              PC's (Sijrs's is sc_hvp's)"
+        )));
+    }
+    if dot_bras.len() != nbra {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} Hessian-vector product: {} bras' directions for {nbra} bras",
+            dot_bras.len()
+        )));
+    }
+    if rotation == Rotation::Out && nbra > 0 {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} Hessian-vector product: Rotation::Out beside {nbra} bras, where \
+             PC-QD always takes the kept span's rotation (Rotation::In)"
         )));
     }
     let (d, extent) = sizes(class, counts);
@@ -423,8 +623,20 @@ where
             sh * rows
         )));
     }
+    if base.ys.len() != nbra * rows || base.ys_bar.len() != nbra * rows {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} Hessian-vector product: its base walk reports {} of the bras' y \
+             and {} of their ȳ, not {nbra} bras' {rows}: it was walked without its bras",
+            base.ys.len(),
+            base.ys_bar.len()
+        )));
+    }
     let lens = shifted_lens(counts);
-    let shifted_len: usize = lens.iter().sum();
+    let mut entry_lens = lens;
+    entry_lens[ENTRY..].fill(0);
+    let entry_len: usize = entry_lens.iter().sum();
+    let ket_len: usize = lens.iter().sum();
+    let shifted_len = ket_len + nbra * entry_len;
     let mats_len = matrices_len(class, counts);
     let host_len = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < shifted_len + mats_len + 8 || host_len < mats_len.max(8) {
@@ -436,20 +648,25 @@ where
             mats_len.max(8)
         )));
     }
-    let (dot_blocks, dot_inputs) = direction;
-    // The line is the one direction at coefficient one.
+    let weights: Vec<f64> = bras.iter().map(|&(_, w)| w).collect();
+    // The line is the one direction at coefficient one, each entry along
+    // its own.
     let along = [((dot_blocks, dot_inputs), 1.0)];
+    let bra_along: Vec<[((&MoBlocks<_>, &EnergyInputs<'_>), f64); 1]> =
+        dot_bras.iter().map(|&d| [((dot_blocks, d), 1.0)]).collect();
     let (mut held, mut rest) = split_at_mut(scratch, shifted_len);
     let (mut mats, mut work) = split_at_mut(&mut rest, mats_len);
-    let Some(s) = line_step(
-        gpu,
-        (blocks, inputs),
-        (dot_blocks, dot_inputs),
-        false,
-        host,
-        &mut work,
-    )?
-    else {
+    let mut step = None;
+    for (at, dot) in std::iter::once((inputs, dot_inputs))
+        .chain(bras.iter().map(|&(b, _)| b).zip(dot_bras.iter().copied()))
+    {
+        let s = line_step(gpu, (blocks, at), (dot_blocks, dot), false, host, &mut work)?;
+        step = match (step, s) {
+            (Some(a), Some(b)) => Some(f64::min(a, b)),
+            (a, b) => a.or(b),
+        };
+    }
+    let Some(s) = step else {
         return Ok(());
     };
 
@@ -461,6 +678,7 @@ where
         delta: vec![0.0; count],
         s: vec![0.0; d2],
         k: vec![0.0; d2],
+        ys: vec![0.0; nbra * rows],
     };
     for (k, w) in LINE {
         for sign in [1.0, -1.0] {
@@ -475,28 +693,65 @@ where
                 virt_bar: vec![0.0; counts.virt],
                 y: Vec::new(),
                 delta: Vec::new(),
+                ys: Vec::new(),
+                ys_bar: scaled(&base.ys_bar),
                 ..base.clone()
             };
             let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
             let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
+            let bra_e: Vec<(Vec<f64>, Vec<f64>)> = bras
+                .iter()
+                .zip(&bra_along)
+                .map(|(&(b, _), a)| {
+                    (
+                        moved(b.e_core, a, t, |d| d.e_core),
+                        moved(b.e_virt, a, t, |d| d.e_virt),
+                    )
+                })
+                .collect();
+            let (mut ket_held, mut bra_held) = split_at_mut(&mut held, ket_len);
+            for (r, (&(b, _), a)) in bras.iter().zip(&bra_along).enumerate() {
+                let mut to = part_mut(&mut bra_held, r * entry_len, entry_len);
+                shift(
+                    gpu,
+                    &entry_lens,
+                    (blocks, b),
+                    a,
+                    t,
+                    &mut to,
+                    (&bra_e[r].0, &bra_e[r].1),
+                )?;
+            }
             let (at_inputs, at_blocks) = shift(
                 gpu,
                 &lens,
                 (blocks, inputs),
                 &along,
                 t,
-                &mut held,
+                &mut ket_held,
                 (&e_core, &e_virt),
             )?;
-            let (_, read) = class_energy_walk(
+            let at_bras: Vec<EnergyInputs<'_>> = bras
+                .iter()
+                .zip(&bra_e)
+                .enumerate()
+                .map(|(r, (&(b, _), (ec, ev)))| {
+                    laid((&bra_held, r * entry_len), &entry_lens, b, (ec, ev))
+                })
+                .collect();
+            let at_bras: Vec<(&EnergyInputs<'_>, f64)> =
+                at_bras.iter().zip(&weights).map(|(b, &w)| (b, w)).collect();
+            let (_, _, read) = class_couplings_walk(
                 gpu,
                 class,
                 counts,
                 &at_blocks,
-                &at_inputs,
+                (&at_inputs, weight),
+                &at_bras,
                 (batch, 0.0),
                 Some((&rung, None)),
                 bars,
+                pair_bars,
                 (&mut *lambda, frozen),
                 (None, true),
                 (&mut *host, &mut *host_info),
@@ -512,7 +767,11 @@ where
                 &mut mats,
                 &mut work,
             )?;
-            for (to, from) in [(&mut dot.y, &read.y), (&mut dot.delta, &read.delta)] {
+            for (to, from) in [
+                (&mut dot.y, &read.y),
+                (&mut dot.delta, &read.delta),
+                (&mut dot.ys, &read.ys),
+            ] {
                 for (x, v) in to.iter_mut().zip(from) {
                     *x += c * v;
                 }
@@ -529,8 +788,8 @@ where
     }
 
     // The kept span's rotation, where it is taken: Θ from Ṡ before it is
-    // sandwiched, the rows' leak V_nᵀ b by one walk at U = V, and the span's
-    // shares of ẏ and K̇′.
+    // sandwiched, the rows' leak V_nᵀ b (the ket's and each bra's) by one
+    // walk at U = V, and the span's shares of ẏ and K̇′.
     let span = if rotation == Rotation::In && m < d {
         let mut sp = Span::new(base, &dot.s, d);
         let k_base = read_back(gpu, host, &part(&base_matrices, d2, d2))?;
@@ -544,17 +803,21 @@ where
             m_delta: vec![0.0; d2],
             core_bar: vec![0.0; counts.core],
             virt_bar: vec![0.0; counts.virt],
+            ys: Vec::new(),
+            ys_bar: vec![0.0; nbra * count * d],
             ..base.clone()
         };
-        let (_, read) = class_energy_walk(
+        let (_, _, read) = class_couplings_walk(
             gpu,
             class,
             counts,
             blocks,
-            inputs,
+            (inputs, weight),
+            bras,
             (batch, 0.0),
             Some((&probe, Some(part(&base_matrices, 0, mats_len)))),
             bars,
+            pair_bars,
             (&mut *lambda, frozen),
             (None, true),
             (&mut *host, &mut *host_info),
@@ -562,6 +825,7 @@ where
             info,
         )?;
         sp.leak = read.y;
+        sp.leak_bras = read.ys;
         sp.kvu = sp.k_vu(&k_base, &base.u);
         Some(sp)
     } else {
@@ -575,16 +839,18 @@ where
     if let Some(sp) = &span {
         sp.onto_dots(&mut dot);
     }
-    let tangent = multipliers_tangent(class, counts, base, &dot);
-    class_energy_walk(
+    let tangent = multipliers_tangent(class, counts, base, &dot, (weight, &weights));
+    class_couplings_walk(
         gpu,
         class,
         counts,
         blocks,
-        inputs,
+        (inputs, weight),
+        bras,
         (batch, 0.0),
         Some((&tangent, Some(part(&base_matrices, 0, mats_len)))),
         bars,
+        pair_bars,
         (&mut *lambda, frozen),
         (None, false),
         (&mut *host, &mut *host_info),
@@ -596,7 +862,8 @@ where
     };
 
     // U's tangent: the bars at the base multipliers are quadratic in U, so
-    // the symmetric difference along U̇ is exact.
+    // the symmetric difference along U̇ is exact; every bra's T moves with
+    // U.
     let (u_norm, dot_norm) = (norm(&base.u), norm(&sp.u_dot));
     if dot_norm > 0.0 {
         let step = (u_norm / dot_norm).log2().round().exp2();
@@ -617,17 +884,21 @@ where
                 virt_bar: vec![0.0; counts.virt],
                 y: Vec::new(),
                 delta: Vec::new(),
+                ys: Vec::new(),
+                ys_bar: scaled(&base.ys_bar),
                 ..base.clone()
             };
-            class_energy_walk(
+            class_couplings_walk(
                 gpu,
                 class,
                 counts,
                 blocks,
-                inputs,
+                (inputs, weight),
+                bras,
                 (batch, 0.0),
                 Some((&at, Some(part(&base_matrices, 0, mats_len)))),
                 bars,
+                pair_bars,
                 (&mut *lambda, frozen),
                 (None, false),
                 (&mut *host, &mut *host_info),
@@ -638,7 +909,7 @@ where
     }
 
     // The span bar's derivative in V and σ at fixed R, onto S̄ as U M_Δ Uᵀ
-    // of a walk at U = 1 with nothing else held.
+    // of a walk at U = 1 with nothing else held (no bra: its T̄ is zero).
     let y_dot = sp.span_bar_tangent(base);
     let mut identity = vec![0.0; d2];
     for k in 0..d {
@@ -654,6 +925,8 @@ where
         m_delta: y_dot,
         core_bar: vec![0.0; counts.core],
         virt_bar: vec![0.0; counts.virt],
+        ys: Vec::new(),
+        ys_bar: Vec::new(),
         ..base.clone()
     };
     class_energy_walk(
@@ -672,6 +945,51 @@ where
         info,
     )?;
     Ok(())
+}
+
+/// The entry [`shift`] laid in `held` from `offset` over `lens` from
+/// `of`, each field `of`'s own length, with the moved orbital energies
+/// `e`; δ is `of`'s.
+fn laid<'h>(
+    (held, offset): (&'h impl DeviceSlice<f64>, usize),
+    lens: &[usize; 15],
+    of: &EnergyInputs<'h>,
+    (e_core, e_virt): (&'h [f64], &'h [f64]),
+) -> EnergyInputs<'h> {
+    let own = [
+        of.h1e.len(),
+        of.h2e.len(),
+        of.h1e_v_sr.len(),
+        of.h1e_v_si.len(),
+        of.h1e_v_sir.len(),
+        of.dm1.len(),
+        of.dm2.len(),
+        of.dm3.len(),
+        of.f3ca.len(),
+        of.f3ac.len(),
+    ];
+    let mut runs = [(0, 0); ENTRY];
+    let mut at = 0;
+    for (k, run) in runs.iter_mut().enumerate() {
+        *run = (at, own[k].min(lens[k]));
+        at += lens[k];
+    }
+    let get = |k: usize| part(held, offset + runs[k].0, runs[k].1);
+    EnergyInputs {
+        h1e: get(0),
+        h2e: get(1),
+        h1e_v_sr: get(2),
+        h1e_v_si: get(3),
+        h1e_v_sir: get(4),
+        dm1: get(5),
+        dm2: get(6),
+        dm3: get(7),
+        f3ca: get(8),
+        f3ac: get(9),
+        delta: of.delta,
+        e_core,
+        e_virt,
+    }
 }
 
 /// The eigenvalues a probe walk holds (the rows' leak at U = V, and the
@@ -707,6 +1025,8 @@ struct Span {
     gap: Vec<f64>,
     /// `Vᵀ b` of every row, `d` a row, the rows as `y`'s.
     leak: Vec<f64>,
+    /// `Vᵀ b_{I←J}` of every bra's row, laid as the bras' `y`.
+    leak_bras: Vec<f64>,
     /// `Vᵀ K U`, `d × m`.
     kvu: Vec<f64>,
 }
@@ -755,6 +1075,7 @@ impl Span {
             u_dot,
             gap,
             leak: Vec::new(),
+            leak_bras: Vec::new(),
             kvu: Vec::new(),
         }
     }
@@ -768,15 +1089,17 @@ impl Span {
         )
     }
 
-    /// The span's shares of ẏ and K̇′ (`m × m`): `U̇ᵀ b` on every row, and
-    /// `X + Xᵀ`, `X = Θ′ᵀ V_nᵀ K U`.
+    /// The span's shares of ẏ and K̇′ (`m × m`): `U̇ᵀ b` on every row, the
+    /// ket's and each bra's, and `X + Xᵀ`, `X = Θ′ᵀ V_nᵀ K U`.
     fn onto_dots(&self, dot: &mut Dots) {
         let (d, nd, m) = (self.d, self.nd, self.m);
-        for (r, row) in self.leak.chunks(d).enumerate() {
-            for k in 0..m {
-                dot.y[r * m + k] += (0..nd)
-                    .map(|n| self.theta_u[n + nd * k] * row[n])
-                    .sum::<f64>();
+        for (leak, y) in [(&self.leak, &mut dot.y), (&self.leak_bras, &mut dot.ys)] {
+            for (r, row) in leak.chunks(d).enumerate() {
+                for k in 0..m {
+                    y[r * m + k] += (0..nd)
+                        .map(|n| self.theta_u[n + nd * k] * row[n])
+                        .sum::<f64>();
+                }
             }
         }
         let x: Vec<f64> = (0..m * m)
@@ -796,8 +1119,8 @@ impl Span {
 
     /// The span bar's derivative in V and σ at fixed R = Ū Uᵀ (the module's
     /// "The kept span's rotation"), `d × d`, at the base walk's
-    /// multipliers: Ū's dropped and kept rows `Σ_rows (Vᵀ b) ȳᵀ + Vᵀ K U
-    /// (M + Mᵀ)`, then
+    /// multipliers: Ū's dropped and kept rows `Σ_rows (Vᵀ b) ȳᵀ` over the
+    /// ket's rows and each bra's, `+ Vᵀ K U (M + Mᵀ)`, then
     /// `Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ] V_kᵀ + V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ`.
     fn span_bar_tangent(&self, base: &Held) -> Vec<f64> {
         let (d, nd, m) = (self.d, self.nd, self.m);
@@ -809,7 +1132,12 @@ impl Span {
         }
         // Vᵀ Ū, d × m.
         let mut vu_bar = product(&self.kvu, &mp, (d, m, m));
-        for (row, bar) in self.leak.chunks(d).zip(base.y_bar.chunks(m)) {
+        let rows = self
+            .leak
+            .chunks(d)
+            .zip(base.y_bar.chunks(m))
+            .chain(self.leak_bras.chunks(d).zip(base.ys_bar.chunks(m)));
+        for (row, bar) in rows {
             for l in 0..m {
                 for i in 0..d {
                     vu_bar[i + d * l] += row[i] * bar[l];
@@ -905,13 +1233,14 @@ fn product(a: &[f64], b: &[f64], (r, k, c): (usize, usize, usize)) -> Vec<f64> {
     out
 }
 
-/// The rungs' reads differentiated: y, Δ, and Ṡ′ and K̇′ (`d × d` until
-/// sandwiched, then `m × m`).
+/// The rungs' reads differentiated: y, Δ, Ṡ′ and K̇′ (`d × d` until
+/// sandwiched, then `m × m`) and each bra's `y_{I←J}`.
 struct Dots {
     y: Vec<f64>,
     delta: Vec<f64>,
     s: Vec<f64>,
     k: Vec<f64>,
+    ys: Vec<f64>,
 }
 
 /// `Uᵀ X U`, `m × m`, for `X` `d × d` symmetric and `U` `d × m`
@@ -1006,26 +1335,33 @@ fn each_tuple(class: Class, c: &Counts, mut f: impl FnMut(usize, Pair, &[usize],
     }
 }
 
-/// The multipliers' tangent (the module's "The two terms") at the base
-/// walk's reads `base` along the rungs' `dot`, as the held set of the one
-/// fixed walk that takes it onto the bars.
+/// The multipliers' tangent (the module's "The two terms" and "PC-QD") at
+/// the base walk's reads `base` along the rungs' `dot`, at the ket's
+/// weight and each bra's, as the held set of the one fixed walk that takes
+/// it onto the bars.
 #[allow(
     clippy::disallowed_macros,
     reason = "the multipliers and their tangent, a double a tuple and mode, as the reverse's own"
 )]
-fn multipliers_tangent(class: Class, c: &Counts, base: &Held, dot: &Dots) -> Held {
+fn multipliers_tangent(
+    class: Class,
+    c: &Counts,
+    base: &Held,
+    dot: &Dots,
+    (weight, bras): (f64, &[f64]),
+) -> Held {
     let m = base.lambda.len();
     let (sdot, kdot) = (&dot.s, &dot.k);
     let rows = base.delta.len() * m;
     let sh = base.y.len() / rows;
-    // g and ġ of every row, Srsi's exchange rows after its own.
-    let mut g = vec![0.0; sh * rows];
-    let mut g_dot = vec![0.0; sh * rows];
-    for share in 0..sh {
+    let nbra = bras.len();
+    // g and ġ of every row (Srsi's exchange rows after its own), then of
+    // each bra's, through the ket's one factorization.
+    let solve = |y: &[f64], y_dot: &[f64], g: &mut [f64], g_dot: &mut [f64]| {
         for (t, (&delta, &delta_dot)) in base.delta.iter().zip(&dot.delta).enumerate() {
-            let at = share * rows + t * m;
+            let at = t * m;
             let gt: Vec<f64> = (0..m)
-                .map(|k| base.y[at + k] / (base.lambda[k] + delta))
+                .map(|k| y[at + k] / (base.lambda[k] + delta))
                 .collect();
             for k in 0..m {
                 let a_g: f64 = (0..m)
@@ -1033,9 +1369,31 @@ fn multipliers_tangent(class: Class, c: &Counts, base: &Held, dot: &Dots) -> Hel
                     .sum::<f64>()
                     + delta_dot * gt[k];
                 g[at + k] = gt[k];
-                g_dot[at + k] = (dot.y[at + k] - a_g) / (base.lambda[k] + delta);
+                g_dot[at + k] = (y_dot[at + k] - a_g) / (base.lambda[k] + delta);
             }
         }
+    };
+    let mut g = vec![0.0; sh * rows];
+    let mut g_dot = vec![0.0; sh * rows];
+    for share in 0..sh {
+        let r = share * rows..(share + 1) * rows;
+        solve(
+            &base.y[r.clone()],
+            &dot.y[r.clone()],
+            &mut g[r.clone()],
+            &mut g_dot[r],
+        );
+    }
+    let mut gb = vec![0.0; nbra * rows];
+    let mut gb_dot = vec![0.0; nbra * rows];
+    for b in 0..nbra {
+        let r = b * rows..(b + 1) * rows;
+        solve(
+            &base.ys[r.clone()],
+            &dot.ys[r.clone()],
+            &mut gb[r.clone()],
+            &mut gb_dot[r],
+        );
     }
     let mut out = Held {
         y: Vec::new(),
@@ -1045,38 +1403,65 @@ fn multipliers_tangent(class: Class, c: &Counts, base: &Held, dot: &Dots) -> Hel
         m_delta: vec![0.0; m * m],
         core_bar: vec![0.0; c.core],
         virt_bar: vec![0.0; c.virt],
+        ys: Vec::new(),
+        ys_bar: vec![0.0; nbra * rows],
         ..base.clone()
     };
     let mut w = vec![0.0; m];
     let mut w_dot = vec![0.0; m];
+    let mut a = vec![0.0; m];
+    let mut a_dot = vec![0.0; m];
     each_tuple(class, c, |t, pair, virt, core| {
         let at = t * m;
         let (delta, delta_dot) = (base.delta[t], dot.delta[t]);
-        let (a, a_dot) = (&g[at..at + m], &g_dot[at..at + m]);
+        let (g_t, g_t_dot) = (&g[at..at + m], &g_dot[at..at + m]);
         for k in 0..m {
             let (wk, wk_dot, bar_dot) = match pair {
-                Pair::Single(s) => (s * a[k], s * a_dot[k], -2.0 * s * a_dot[k]),
+                Pair::Single(s) => (s * g_t[k], s * g_t_dot[k], -2.0 * s * g_t_dot[k]),
                 Pair::Row(p) => {
                     let (gp, gp_dot) = (g[p * m + k], g_dot[p * m + k]);
                     (
-                        2.0 * a[k] - gp,
-                        2.0 * a_dot[k] - gp_dot,
-                        -(4.0 * a_dot[k] - 2.0 * gp_dot),
+                        2.0 * g_t[k] - gp,
+                        2.0 * g_t_dot[k] - gp_dot,
+                        -(4.0 * g_t_dot[k] - 2.0 * gp_dot),
                     )
                 }
                 Pair::Exchange => {
                     let (gx, gx_dot) = (g[rows + at + k], g_dot[rows + at + k]);
-                    out.y_bar[rows + at + k] += a_dot[k];
+                    out.y_bar[rows + at + k] += weight * g_t_dot[k];
                     (
-                        2.0 * a[k] - gx,
-                        2.0 * a_dot[k] - gx_dot,
-                        -(4.0 * a_dot[k] - gx_dot),
+                        2.0 * g_t[k] - gx,
+                        2.0 * g_t_dot[k] - gx_dot,
+                        -(4.0 * g_t_dot[k] - gx_dot),
                     )
                 }
             };
             w[k] = wk;
             w_dot[k] = wk_dot;
-            out.y_bar[at + k] += bar_dot;
+            out.y_bar[at + k] += weight * bar_dot;
+            // Each bra's coupling −Σ y_I w: its ȳ on y_I, its share of
+            // the ket's ȳ, and of a.
+            let mut ak = weight * g_t[k];
+            let mut ak_dot = weight * g_t_dot[k];
+            for (r, &wb) in bras.iter().enumerate() {
+                let (gbk, gbk_dot) = (gb[r * rows + at + k], gb_dot[r * rows + at + k]);
+                ak += wb * gbk;
+                ak_dot += wb * gbk_dot;
+                out.ys_bar[r * rows + at + k] = -wb * wk_dot;
+                match pair {
+                    Pair::Single(s) => out.y_bar[at + k] -= s * wb * gbk_dot,
+                    Pair::Row(p) => {
+                        out.y_bar[at + k] -= 2.0 * wb * gbk_dot;
+                        out.y_bar[p * m + k] += wb * gbk_dot;
+                    }
+                    Pair::Exchange => {
+                        out.y_bar[at + k] -= 2.0 * wb * gbk_dot;
+                        out.y_bar[rows + at + k] += wb * gbk_dot;
+                    }
+                }
+            }
+            a[k] = ak;
+            a_dot[k] = ak_dot;
         }
         let mut r_dot = 0.0;
         for l in 0..m {
