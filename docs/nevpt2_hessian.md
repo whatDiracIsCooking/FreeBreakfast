@@ -1052,7 +1052,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | `sc_hessian_product`, the sphere terms and the unit-vector refusal | #3994 |
 | `sc_hessian_product`'s partners and the directions batched from the budget | #4013 |
 | `sc_hessian_product`'s five parts | #4018 |
-| The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356; its checks at equal weights on water #4015, at partly equal ones #4016, on the named systems #3981 |
+| The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356; its checks #4015 |
 | PC's class product of a ket with its bras, one root its n = 1 case, always with the kept span's rotation | #4116 |
 | PC-QD's effective Hamiltonian's product | #3357 |
 | PC-QD's Schur lift on every model state, its overlaps and block refusal, and the thin kept ket's refusal | #4117 |
