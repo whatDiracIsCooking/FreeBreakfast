@@ -1,0 +1,25 @@
+{
+  "cases": {
+    "h2co_ccpvdz_sa2/projector": {
+      "difference": [
+        [
+          -0.009572292382400188
+        ]
+      ],
+      "value": [
+        -0.28125945016655357
+      ]
+    }
+  },
+  "directions": [
+    40631,
+    40632
+  ],
+  "h": 0.0078125,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_qd_hvp_empty_device::writes_the_difference_references --test-threads=1",
+    "revision": "5b4e8d559b9f-dirty"
+  },
+  "seed": 40630
+}
