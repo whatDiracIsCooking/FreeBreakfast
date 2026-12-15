@@ -68,8 +68,9 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   the other backend (exit 2, could not run, a named skip; a failure fails
   the night), its verdict on the summary line and in the record; then
   the coverage run (below), its table
-  held to devtools/coverage_floor.toml's floors (a number under its floor
-  fails the night) and appended to `metrics` as coverage/YYYY-MM.jsonl.
+  held to devtools/coverage_floor.toml's floors (a number under 95 % fails
+  the night, one under its floor, its high-water mark, warns) and
+  appended to `metrics` as coverage/YYYY-MM.jsonl.
   CUDA (--preset default) by design.
   Each cargo test binary runs under devtools/case_runner.py, which times
   each case (libtest's --report-time) and measures each process's peak
@@ -129,7 +130,8 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   the lines it lists, by their text, rewritten out of the report.
   Prints the per-crate table and every case that did not run, with its
   reason, then the table against devtools/coverage_floor.toml (a crate or
-  the total under its floor fails the run; a floor the run would raise is
+  the total under 95 % fails the run; one 0.1 % or more under its floor,
+  its high-water mark, is a warning; a floor the run would raise is
   printed). Logged to <report>/coverage-<stamp>-<rev>-<preset>.log, the
   report in <log>.coverage/. Records nothing; the nightly's run is the
   series.
@@ -3335,10 +3337,11 @@ def nightly_coverage(
     """The night's coverage run (coverage_run, every crate), once the cargo
     half has passed, held to the committed floors (coverage_floor_report)
     and its `coverage` record appended to `metrics`. Its status (a failed
-    run, a number under its floor, or a record not written, fails the
-    night), its summary-line fields (`coverage=NN.N%`,
-    `coverage-floor=`, and the record's `coverage-metrics=` commit), and
-    each floor failure, for the night's issue."""
+    run, a number under LEAST_FLOOR, or a record not written, fails the
+    night; a number under its mark alone warns), its summary-line fields
+    (`coverage=NN.N%`, `coverage-floor=`, and the record's
+    `coverage-metrics=` commit), and each floor failure, for the night's
+    issue."""
     if cargo_rc:
         say(f"{tag}: coverage not run -- the cargo half failed", log=log)
         return 0, "  coverage=none", []
@@ -5271,10 +5274,12 @@ def coverage_summary(run: CoverageRun) -> str:
 
 
 # The committed floors (docs/testing.md, "Coverage"): each crate's line
-# coverage and the total's, at most one decimal and never under
-# LEAST_FLOOR, raised by the PR that raises the number and lowered only
-# with a reason on the entry. A crate with no line to count is `exempt`,
-# with why, instead of under a floor below the least.
+# coverage and the total's high-water mark, at most one decimal and never
+# under LEAST_FLOOR, raised by the PR that raises the number and lowered
+# only with a reason on the entry. A number under LEAST_FLOOR fails the
+# run; one 0.1 % or more under its mark is a warning (#4147). A crate with
+# no line to count is `exempt`, with why, instead of under a floor below
+# the least.
 COVERAGE_FLOOR = REPO_ROOT / "devtools" / "coverage_floor.toml"
 LEAST_FLOOR = 95.0
 
@@ -5347,6 +5352,16 @@ def under_floor(row: dict[str, int], floor: float) -> bool:
     )
 
 
+def under_mark(row: dict[str, int], mark: float) -> bool:
+    """Whether a row's line coverage is 0.1 % or more under its high-water
+    `mark`, exactly: covered / count at or under the mark less a tenth, in
+    integers. A row with no line to count is under no mark."""
+    return (
+        bool(row["count"])
+        and row["covered"] * 1000 <= (round(mark * 10) - 1) * row["count"]
+    )
+
+
 def floor_of(row: dict[str, int]) -> float:
     """The floor a row would set: its coverage rounded down to 0.1 %."""
     return row["covered"] * 1000 // row["count"] / 10 if row["count"] else 0.0
@@ -5354,13 +5369,16 @@ def floor_of(row: dict[str, int]) -> float:
 
 def coverage_floor_check(
     crates: dict[str, dict[str, int]], floors: dict
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
     """A run's table against the floors: what fails (a crate or the total
-    under its floor, a measured crate with no floor, a floor with no crate
-    measured, an exempt crate with a line to count) and, apart, each
-    floor the run would raise (its number
-    rounded down to 0.1 % above the floor), which fails nothing."""
+    under LEAST_FLOOR, a measured crate with no entry, an entry with no
+    crate measured, an exempt crate with a line to count); apart, what
+    warns (a crate or the total 0.1 % or more under its entry, its
+    high-water mark, and not under LEAST_FLOOR), which fails nothing; and
+    each mark the run would raise (its number rounded down to 0.1 % above
+    the mark), which fails nothing."""
     under: list[str] = []
+    warn: list[str] = []
     raise_: list[str] = []
     total = {k: sum(c[k] for c in crates.values()) for k in ("count", "covered")}
     rows = [("total", total, floors["total"])]
@@ -5382,40 +5400,48 @@ def coverage_floor_check(
                     f" lines ({tally}): give it a floor of {LEAST_FLOOR:.1f}% or more"
                 )
             continue
-        if under_floor(row, entry["floor"]):
-            under.append(f"{name} {tally} is under its floor {entry['floor']:.1f}%")
+        if under_floor(row, LEAST_FLOOR):
+            under.append(
+                f"{name} {tally} is under {LEAST_FLOOR:.1f}%, the least"
+                f" (its mark {entry['floor']:.1f}%)"
+            )
+        elif under_mark(row, entry["floor"]):
+            warn.append(f"{name} {tally} is under its mark {entry['floor']:.1f}%")
         elif floor_of(row) > entry["floor"]:
             raise_.append(
                 f"{name} {tally}: its floor {entry['floor']:.1f}% can rise to"
                 f" {floor_of(row):.1f}%"
             )
-    return under, raise_
+    return under, warn, raise_
 
 
 def coverage_floor_report(
     tag: str, crates: dict[str, dict[str, int]], log: Path | None
 ) -> tuple[list[str], str]:
-    """A run's table held to COVERAGE_FLOOR, printed: every failure, then
-    every floor the run would raise. The failures, and the summary-line
-    field `coverage-floor=pass` or `coverage-floor=FAIL(N)`."""
+    """A run's table held to COVERAGE_FLOOR, printed: every failure, every
+    warning, then every floor the run would raise. The failures, and the
+    summary-line field `coverage-floor=pass` or `coverage-floor=FAIL(N)`,
+    with ` warn(M)` after it when M numbers are under their marks."""
     try:
         floors = coverage_floors(COVERAGE_FLOOR.read_text(), str(COVERAGE_FLOOR))
     except (OSError, ValueError) as e:
-        under, raise_ = [str(e)], []
+        under, warn, raise_ = [str(e)], [], []
     else:
-        under, raise_ = coverage_floor_check(crates, floors)
+        under, warn, raise_ = coverage_floor_check(crates, floors)
     say(
-        f"{tag}: coverage floor: {len(under)} under ({COVERAGE_FLOOR.name})",
+        f"{tag}: coverage floor: {len(under)} under {LEAST_FLOOR:.1f}%,"
+        f" {len(warn)} under their marks ({COVERAGE_FLOOR.name})",
         err=bool(under),
         log=log,
     )
     for u in under:
         say(f"{tag}:   UNDER {u}", err=True, log=log)
+    for w in warn:
+        say(f"{tag}:   WARNING {w}", log=log)
     for r in raise_:
         say(f"{tag}:   raise {r}", log=log)
-    return under, (
-        f"  coverage-floor=FAIL({len(under)})" if under else "  coverage-floor=pass"
-    )
+    field = f"  coverage-floor=FAIL({len(under)})" if under else "  coverage-floor=pass"
+    return under, field + (f" warn({len(warn)})" if warn else "")
 
 
 def floor_lowerings(old: dict, new: dict) -> list[str]:

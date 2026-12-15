@@ -1,9 +1,10 @@
 """The coverage floors (docs/testing.md, "Coverage"): devtools/coverage_floor.toml
 read and checked, a run's table held to it, the nightly failing and filing
-a number under its floor, and a floor lowered without a stated reason
-refused against the file's last version, and no floor under the least
-(95, #2308), a crate with no line to count exempt instead. Nothing here
-runs cargo-llvm-cov, builds, or needs a GPU."""
+a number under the least (95, #2308) and warning of one under its floor,
+its high-water mark (#4147), and a floor lowered without a stated reason
+refused against the file's last version, and no floor under the least, a
+crate with no line to count exempt instead. Nothing here runs
+cargo-llvm-cov, builds, or needs a GPU."""
 
 from __future__ import annotations
 
@@ -203,17 +204,24 @@ def test_a_number_is_held_to_its_floor_exactly() -> None:
     assert gates.under_floor({"count": 5, "covered": 4}, 100.0)
     # No line to count: under no floor.
     assert not gates.under_floor({"count": 0, "covered": 0}, 100.0)
+    # Under a mark is 0.1 % or more under it: 97.9 % is, 97.95 % and the
+    # mark itself are not.
+    assert gates.under_mark({"count": 1000, "covered": 979}, 98.0)
+    assert not gates.under_mark({"count": 2000, "covered": 1959}, 98.0)
+    assert not gates.under_mark({"count": 1000, "covered": 980}, 98.0)
+    assert not gates.under_mark({"count": 0, "covered": 0}, 98.0)
     # The floor a run sets is its number rounded down.
     assert gates.floor_of({"count": 2941, "covered": 2632}) == 89.4
     assert gates.floor_of({"count": 3, "covered": 2}) == 66.6
 
 
-def test_the_check_names_each_failure_and_each_floor_to_raise() -> None:
+def test_the_check_names_each_failure_each_warning_and_each_floor_to_raise() -> None:
     floors = gates.coverage_floors(
         _floors(
             95.0,
             fb_a=97.0,
             fb_b=95.0,
+            fb_low=96.0,
             fb_gone=96.0,
             fb_empty="no line",
             fb_grown="no line",
@@ -222,22 +230,67 @@ def test_the_check_names_each_failure_and_each_floor_to_raise() -> None:
     crates = {
         "fb-a": {"count": 100, "covered": 96},
         "fb-b": {"count": 100, "covered": 99},
+        "fb-low": {"count": 1000, "covered": 949},
         "fb-new": {"count": 10, "covered": 10},
         "fb-empty": {"count": 0, "covered": 0},
         "fb-grown": {"count": 4, "covered": 4},
     }
-    under, raise_ = gates.coverage_floor_check(crates, floors)
+    under, warn, raise_ = gates.coverage_floor_check(crates, floors)
     assert under == [
         "fb-new has no floor (100.0% measured)",
         "fb-gone has a floor and was not measured: no such crate",
-        "fb-a 96.0% (96/100) is under its floor 97.0%",
+        "fb-low 94.9% (949/1000) is under 95.0%, the least (its mark 96.0%)",
         "fb-grown is exempt (no line) but has 4 lines (100.0% (4/4)):"
         " give it a floor of 95.0% or more",
     ]
+    assert warn == ["fb-a 96.0% (96/100) is under its mark 97.0%"]
     assert raise_ == [
-        "total 97.7% (209/214): its floor 95.0% can rise to 97.6%",
+        "total 95.4% (1158/1214): its floor 95.0% can rise to 95.3%",
         "fb-b 99.0% (99/100): its floor 95.0% can rise to 99.0%",
     ]
+
+
+# The night of 2026-12-15 (#4147, rev 83e94cb53): five numbers under their
+# marks, none under the least. The four crates have 1000 lines each, and
+# fb-other, at its mark of 100 %, brings the total to 97.2 % against its
+# mark of 98.0.
+_TODAY = {
+    "fb-core-gpu": (957, 96.3),
+    "fb-mcscf": (971, 97.4),
+    "fb-recipes": (961, 98.9),
+    "fb-steps": (953, 97.9),
+}
+
+
+def _today() -> tuple[dict, str]:
+    crates = {n: {"count": 1000, "covered": c} for n, (c, _) in _TODAY.items()}
+    # (3842 + 1643) / (4000 + 1643) is 97.2 %.
+    crates["fb-other"] = {"count": 1643, "covered": 1643}
+    marks = {n.replace("-", "_"): m for n, (_, m) in _TODAY.items()}
+    return crates, _floors(98.0, fb_other=100.0, **marks)
+
+
+def test_todays_numbers_pass_with_five_warnings() -> None:
+    crates, text = _today()
+    under, warn, raise_ = gates.coverage_floor_check(
+        crates, gates.coverage_floors(text)
+    )
+    assert under == [] and raise_ == []
+    assert warn == [
+        "total 97.2% (5485/5643) is under its mark 98.0%",
+        "fb-core-gpu 95.7% (957/1000) is under its mark 96.3%",
+        "fb-mcscf 97.1% (971/1000) is under its mark 97.4%",
+        "fb-recipes 96.1% (961/1000) is under its mark 98.9%",
+        "fb-steps 95.3% (953/1000) is under its mark 97.9%",
+    ]
+
+
+def test_a_number_at_its_mark_neither_warns_nor_fails() -> None:
+    floors = gates.coverage_floors(_floors(97.4, fb_a=97.4))
+    under, warn, raise_ = gates.coverage_floor_check(
+        {"fb-a": {"count": 1000, "covered": 974}}, floors
+    )
+    assert (under, warn, raise_) == ([], [], [])
 
 
 # --- the nightly --------------------------------------------------------------------
@@ -350,25 +403,47 @@ def _night(
     return gates.nightly_run(args, cfg), filed
 
 
-def test_a_record_under_a_floor_fails_the_night_and_files_it(
+def test_a_record_under_the_least_fails_the_night_and_files_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     rc, filed = _night(
         monkeypatch,
         tmp_path,
-        {"fb-a": {"count": 1000, "covered": 953}},
-        _floors(95.0, fb_a=95.4),
+        {
+            "fb-a": {"count": 1000, "covered": 949},
+            "fb-b": {"count": 1000, "covered": 1000},
+        },
+        _floors(95.0, fb_a=95.4, fb_b=100.0),
     )
     assert rc == 1 and filed["passed"] is False
     assert filed["failed"] == [
         "coverage (rc=1)",
-        "coverage floor: fb-a 95.3% (953/1000) is under its floor 95.4%",
+        "coverage floor: fb-a 94.9% (949/1000) is under 95.0%, the least"
+        " (its mark 95.4%)",
     ]
-    assert "coverage-floor=FAIL(1)" in filed["summary"]
+    assert "coverage-floor=FAIL(1)  " in filed["summary"]
     assert "test.py nightly FAIL(rc=1)" in filed["summary"]
-    assert "UNDER fb-a 95.3% (953/1000) is under its floor 95.4%" in (
+    assert "UNDER fb-a 94.9% (949/1000) is under 95.0%, the least" in (
         capsys.readouterr().err
     )
+
+
+def test_todays_night_passes_warning_of_each_number_under_its_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The acceptance of #4147: the night at 2026-12-15's numbers passes,
+    files nothing, and names the five as warnings, none as UNDER."""
+    crates, text = _today()
+    rc, filed = _night(monkeypatch, tmp_path, crates, text)
+    assert rc == 0 and filed["passed"] is True
+    assert filed["failed"] == []
+    assert "test.py nightly PASS " in filed["summary"]
+    assert "coverage-floor=pass warn(5)  " in filed["summary"]
+    out = capsys.readouterr()
+    assert "UNDER" not in out.err and "UNDER" not in out.out
+    for name in ("total", "fb-core-gpu", "fb-mcscf", "fb-recipes", "fb-steps"):
+        assert f"WARNING {name} " in out.out
+    assert "fb-other" not in out.out.split("coverage floor:")[1]
 
 
 def test_a_record_at_its_floors_passes_the_night(

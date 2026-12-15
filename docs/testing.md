@@ -1071,9 +1071,10 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    cargo half has passed: `test.py coverage`'s run over every crate, its
    tier 4 under the same card lock, its table held to the committed
    floors (`devtools/coverage_floor.toml`) and appended to `metrics` as a
-   `coverage` record. Its failure, a number under its floor, or a record
-   not written, fails the night, and each number under its floor is a
-   line of the night's issue.
+   `coverage` record. Its failure, a number under 95 %, or a record not
+   written, fails the night, and each number under 95 % is a line of the
+   night's issue; a number under its floor, the crate's high-water mark,
+   is a warning in the log and on the summary line, and fails nothing.
 7. **Record the run** (see "Metrics"), pass or fail, and print the
    record's peaks and the slow-case check's lists ("Slow cases") to the
    log. A case or a binary on them fails the night, the record written
@@ -1087,7 +1088,11 @@ with pytest's report in `<log>.results/`, and appends
 to `summary.log`, with `issue=…` after it when the night filed one.
 `coverage=none` is a night whose coverage leg wrote no report, or did not
 run after a failed cargo half; `coverage-floor=FAIL(N)` is one with N
-numbers under their floors (or no floor), each named in the log. `cargo=`
+numbers under 95 % (or no floor), each named in the log as `UNDER`, and
+` warn(M)` after `pass` or `FAIL(N)` (`coverage-floor=pass warn(5)`) is M
+numbers 0.1 % or more under their floors, their high-water marks, each
+named in the log as a `WARNING`; a night with warnings alone passes and
+files nothing (`nightly_stale.py` and doctor read it as a PASS). `cargo=`
 is the cargo half's passed, failed and ignored over both its `cargo test`
 runs (libtest counts a slow case as passed either way; the `slow cases run`
 lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
@@ -2337,8 +2342,9 @@ A test earns its place by catching a defect no other test catches. The rules:
   budget stay device-free.
 - **Coverage is measured, and it is a bar.** Line coverage from
   `cargo-llvm-cov`, merged over every tier, per crate, is recorded each
-  night ("Coverage", below), and held to a committed floor per crate
-  that only goes up (#2301). A percentage alone buys tests that reach lines without
+  night ("Coverage", below), and held to 95 % at least, with a
+  committed floor per crate, its high-water mark, that only goes up
+  (#2301) and warns when a number falls under it (#4147). A percentage alone buys tests that reach lines without
   checking them; the guard against that hollow coverage is the mutant
   round: a reached line no test checks is a surviving mutant.
 - **A prune reads the matrix for what mutants can say.** A test whose
@@ -2567,12 +2573,22 @@ its cargo half.
   `coverage-metrics=` commit.
 - **The floor (#2301):** `devtools/coverage_floor.toml` holds each
   crate's line-coverage floor and the total's, a percentage with one
-  decimal. The run's table is held to it: a crate or the total under its
-  floor, a measured crate with no floor, or a floor with no crate fails
-  the run (the nightly's leg, so the night, and its issue lists each),
-  and every floor the run is 0.1 % or more above is printed, failing
-  nothing. The comparison is exact (covered × 1000 against the floor's
-  tenths × lines). A by-hand `--crate` run is held to none. The push gate does not run
+  decimal: its high-water mark. The run's table is held to it (#4147): a
+  crate or the total under 95 % (`LEAST_FLOOR`, below), a measured crate
+  with no floor, or a floor with no crate fails the run (the nightly's
+  leg, so the night, and its issue lists each, as `UNDER` lines of the
+  log); a crate or the total 0.1 % or more under its floor and not under
+  95 % is a warning, a `WARNING` line of the log and the ` warn(N)` of
+  the summary line's `coverage-floor=`, which fails nothing and files
+  nothing; and every floor the run is 0.1 % or more above is printed as
+  a `raise` line, failing nothing. A night that failed only on its
+  floors stayed red until a PR raised the tests or lowered the floors, so
+  a red night carried no signal; a warning keeps a fall visible without
+  it. The mark is the committed floor, never the night before: a
+  night-to-night comparison misses a slow drift and fires on a night a
+  few cases skipped. The comparisons are exact: under 95 % is covered ×
+  1000 under 950 × lines, and under the mark is covered × 1000 at or
+  under (the floor's tenths − 1) × lines. A by-hand `--crate` run is held to none. The push gate does not run
   it: an instrumented tier 4 does not fit its five minutes.
   - **Set from a run, rounded down:** a floor is a run's number rounded
     down to 0.1 % (`covered * 1000 // lines / 10`), so the run it was read
@@ -2601,7 +2617,9 @@ its cargo half.
     refuses one under it, so CI's `test` job
     (`tests/pytest/test_coverage_floor.py`) fails it at the PR and the
     nightly's floor check fails the night; a new crate's entry is born
-    at 95 or more. A crate with no line to count (`fb-device-check`,
+    at 95 or more. It is also the only number a night fails under: a
+    crate or the total measured under 95.0 fails the night whatever its
+    floor. A crate with no line to count (`fb-device-check`,
     whose library target is empty: its checks are its tests) is held to
     no number, so its entry is `exempt`, a non-empty reason and nothing
     else, in place of a floor below the least; the total cannot be. The

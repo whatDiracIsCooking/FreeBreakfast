@@ -74,6 +74,16 @@ def test_fresh_pass_is_ok(tmp_path: Path) -> None:
     assert "10h ago" in text
 
 
+def test_a_night_warning_of_coverage_under_its_marks_is_ok(tmp_path: Path) -> None:
+    """A floor warning is no failure (#4147): the night's verdict is PASS,
+    and `coverage-floor=pass warn(N)` makes it no FAIL here or in doctor."""
+    extra = "  coverage=97.2%  coverage-floor=pass warn(5)"
+    reports = _reports(tmp_path, _night("PASS", FRESH, extra))
+    level, text = _check(reports)
+    assert level == "ok"
+    assert "warn(5)" in stale.newest((reports / "summary.log").read_text()).line
+
+
 def test_stale_pass_warns(tmp_path: Path) -> None:
     reports = _reports(tmp_path, _night("PASS", STALE), PR)
     level, text = _check(reports)
