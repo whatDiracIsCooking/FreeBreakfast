@@ -18,21 +18,23 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
-use fb_mcscf::nevpt2::nac::{pair, sum_pieces};
-use fb_mcscf::nevpt2::qd::heff;
+use fb_mcscf::nevpt2::nac::sum_pieces;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector::rotating_pairs;
 
 use super::coupling::{Coupling, CouplingReport};
-use super::dynamic::{Weighted, lagrangian};
+use super::dynamic::Weighted;
 use super::files::Nevpt2ResponseOutput;
 use super::qd::set;
-use super::walks::{density, forward};
+use super::walks::density;
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
 use crate::steps::densities::Nevpt2;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
+
+mod numerator;
+
+pub(in crate::steps::nevpt2) use numerator::{Numerator, numerator};
 
 /// QD states `[nac] states`, bra and ket, where the config asks for the
 /// QD-NEVPT2 coupling: `[nac]` beside `[nevpt2] quasi_degenerate`.
@@ -95,11 +97,8 @@ pub(super) fn budget(
 }
 
 /// QD states P and Q's three Z-vectors into `out` (`docs/nevpt2_gradient.md`,
-/// "The coupling", "Steps"): E\[W\]'s elements [`forward`], H_eff's
-/// eigenpairs ([`heff`]) and the pair ([`pair`], refused under `mult_ediff`'s
-/// gap and within 1e-8 of another state); h_PQ's Lagrangian at W^PQ and
-/// its [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance)
-/// ([`lagrangian`]), its multipliers into the host ends `z_o`, `z_c` and
+/// "The coupling", "Steps"): h_PQ's by [`numerator`] at the coupling's
+/// pair, its multipliers into the host ends `z_o`, `z_c` and
 /// the QD state's part by [`set`]; D^PT2 at T^PQ ([`density`]); then
 /// d^CAS's combination at T^PQ and d^PT2's at T = 0 and D^X = D^PT2, each
 /// at `fb_mcscf::nac::tolerance` of the root gap, into the coupling's own.
@@ -112,7 +111,7 @@ pub(super) fn budget(
 /// it).
 ///
 /// # Errors
-/// The walks', [`pair`]'s, the Lagrangian's, the root gap's, the
+/// [`numerator`]'s, the walk's, the root gap's, the
 /// combinations' and the dynamic weights'; a copy's or a read's failure.
 #[allow(
     clippy::too_many_arguments,
@@ -165,43 +164,27 @@ pub(super) fn solve<'a>(
         )?;
     }
     let mut roots = dynamic.map(|(roots, _)| roots);
-    let n = weights.len();
-    let forward_scope = scope!(info, "qd forward");
-    let elements = lagrange.qd_forward(
-        held.gpu(GPU0),
-        integrals,
-        (strings, vectors),
-        weights,
-        |gpu, built, host, scratch| {
-            forward(
-                pc,
-                (gpu, counts, built),
-                (host, scratch),
-                (&mut *host_info, &mut *info),
-            )
-        },
-    )?;
-    drop(forward_scope);
-    let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
-    let pq = pair(&eigenvalues, &eigenvectors, states, mult_ediff)?;
-    let rotating = rotating_pairs(weights).filter(|&p| p).count();
-    let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
-    let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
-    let numerator = scope!(info, "h_PQ lagrangian");
-    let got = lagrangian(
+    let Numerator {
+        pq,
+        eigenvalues,
+        eigenvectors,
+        elements,
+        got,
+        theta,
+        zeta,
+    } = numerator(
+        states,
         lagrange,
         (manager, at),
         held,
-        (c, h, integrals.0, integrals.1),
-        (strings, vectors),
-        (weights, energies, &pq.w),
-        (pc, counts, &mut *host_info, &mut *info),
-        (&mut *relaxed, diagonal, pq.tolerance(tolerance)),
-        adjoint,
-        (&mut out.zc[..], &mut *z_o, &mut *z_c, &mut theta, &mut zeta),
+        ((c, h), integrals, (strings, vectors), (weights, energies)),
+        (pc, counts, mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
+        (&mut *relaxed, diagonal, tolerance),
+        adjoint,
+        (&mut out.zc[..], &mut *z_o, &mut *z_c),
+        (&mut *host_info, &mut *info),
     )?;
-    drop(numerator);
     set(
         out,
         &got,
