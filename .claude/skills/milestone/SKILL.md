@@ -76,6 +76,47 @@ Each issue must be addressable by **one coherent, reviewable PR**. Calibrate:
   check, a named set of files/modules it will touch. That usually means one
   module and its test, landing as one rebase-merged PR.
 
+**Where to cut, and what checks each piece.** These rules hold at `create`
+and for every split during a run (B2); the splitter's brief carries them.
+
+1. **Cut on a function boundary, each piece with a check from a fixed
+   list.** A piece is a function, or one term of one, never part of a
+   function body. Its acceptance uses one of:
+   - **(a)** a tangent against a central difference of an existing forward
+     function (an exact stencil where the piece is polynomial in the step);
+   - **(b)** an adjoint by the dot-product test ⟨Jᵀw, v⟩ = ⟨w, Jv⟩ against
+     an existing tangent;
+   - **(c)** a Hessian-vector product by symmetry ⟨a, Hb⟩ = ⟨b, Ha⟩ plus a
+     second difference of the scalar;
+   - **(d)** a ported `cpp-final` test, ported with its module.
+
+   If no item applies, the cut is in the wrong place: move it. Never file a
+   piece that lands without its own check. (An adjoint with "no clean FD of
+   its own" still has (b): a tangent beside it gives J v.)
+2. **Seeded random inputs by default.** A piece's check runs at seeded
+   random inputs unless the piece relies on stationarity (a response, a
+   multiplier, a 2n+1 term). Only then does it need a converged, canonical
+   or physical point.
+3. **Physical-point harnesses come first, filed once.** File one infra
+   issue in an early wave that builds every converged or canonical
+   reference point the milestone's stationarity-dependent pieces need, at
+   `create` or else on the first split that needs one. A run never
+   discovers such points piece by piece as run-failures.
+4. **A port follows the source tree's seams.** When the plan ports a module
+   from `cpp-final`, cut at the C++ file and test-file boundaries, and make
+   each issue's acceptance its ported C++ test (d). Finer cuts are for new
+   derivations, where nothing upstream proves the maths. Plumbing and
+   sizing bugs are caught by an end-to-end check against a carried golden,
+   not by finer pieces.
+5. **Size by context, not only by time.** The 60-minute agent budget (B4)
+   stays, but a ported module whose C++ test covers its reference cases and
+   code paths is one issue however many cases that test has (B2's
+   triggers). A body that needs paragraphs of split decisions to explain
+   its cut is a sign the cut is wrong.
+6. **Name the check.** Each issue's Acceptance names its check by letter,
+   `(a)`–`(d)`, and says whether it runs at seeded random inputs or at the
+   harness's point (rule 3).
+
 Write each issue with a consistent body so a future implementer (or subagent)
 needs nothing else:
 
@@ -87,7 +128,8 @@ needs nothing else:
 - #<n>   (or: "None — ready to start")
 
 ## Acceptance
-- <the check that proves it done: a test name, a benchmark, a build>
+- <the check that proves it done: a test name, a benchmark, a build;
+  for a piece of a derivation, its check (a)–(d) and its inputs>
 
 ## Files / area
 <paths or package the PR will touch>
@@ -396,20 +438,39 @@ milestone (B5), wire them, and close the original as superseded with a
 comment naming them.
 
 **Size every issue before its agent launches**, not only at the start:
-read its Scope and Acceptance again right before dispatch. Split it when it
-carries more than one of these:
+read its Scope and Acceptance again right before dispatch. Size by the
+context an agent must hold, not only by the 60-minute budget (A2, rule 5).
+Split it when it carries more than one of these:
 - an independent derivation piece or module;
-- a reference generator, or a new machinery inside one;
+- a reference generator, or a new machinery inside one, that no ported
+  `cpp-final` test covers;
 - acceptance cases that each need their own code path (another system,
-  another weight regime);
+  another weight regime), unless they are a ported module's C++ test;
 - a refusal set or a capacity path (a walk under a cap) beside the main
   feature.
+
+A ported module whose C++ test covers its reference generator and its cases
+is one issue: cut a port at the C++ file and test-file boundaries, never
+finer (A2, rule 4).
 
 Split it, too, when one evaluation of its checks, timed and multiplied, is
 past about 15 minutes. Keeping the original issue with its trimmed scope is
 fine. Write the cut into both bodies, and make the trimmed issue refuse the
 split-off case by name until the split-off lands. Splitting after an agent is
 hours in is the failure this rule is for.
+
+**Every cut is A2's rules 1–6.** A piece is a function or one term of one,
+never part of a body, and its check is one of A2's (a)–(d): a tangent
+against a central difference, an adjoint by the dot-product test against an
+existing tangent, a Hessian-vector product by symmetry plus a second
+difference, or a ported `cpp-final` test. A cut where none applies is in the
+wrong place, so move it; never file a piece that lands without its own
+check. Checks run at seeded random inputs unless the piece relies on
+stationarity; the first split that needs a converged or canonical point
+files the milestone's one physical-point harness issue in an early wave,
+covering every such point the milestone needs (unless `create` already
+filed it), and every later piece uses it. A cut whose explanation runs to
+paragraphs of decisions is a sign it is wrong.
 
 **The splitter does the cut, not you.** Writing a split means reading the
 design pages, the old body and its neighbours, and drafting bodies. That is
@@ -418,9 +479,25 @@ judge size, from the Scope and Acceptance, and you spawn one general-purpose
 subagent per split. Its brief carries:
 - the issue number;
 - the cut you want, or the worker's SPLIT report verbatim;
-- the milestone's title and the run's rules file.
+- the milestone's title and the run's rules file;
+- the check list and the inputs rule, verbatim: "Cut on a function
+  boundary: a piece is a function or one term of one, never part of a
+  body. Each piece's acceptance is one of (a) a tangent against a central
+  difference of an existing forward function, exact stencil where the
+  piece is polynomial in the step; (b) an adjoint by the dot-product test
+  ⟨Jᵀw, v⟩ = ⟨w, Jv⟩ against an existing tangent; (c) a Hessian-vector
+  product by symmetry ⟨a, Hb⟩ = ⟨b, Ha⟩ plus a second difference of the
+  scalar; (d) a ported `cpp-final` test, ported with its module. If none
+  applies, move the cut. Checks run at seeded random inputs unless the
+  piece relies on stationarity (a response, a multiplier, a 2n+1 term);
+  only those use the milestone's physical-point harness issue, which you
+  file once, in an early wave, if it does not exist. A port is cut at the
+  C++ file and test-file boundaries only."
 
 The splitter:
+- cuts by A2's rules 1–6, and when the cut it was handed fails them (a
+  piece with no check from the list, a port cut finer than its C++ files),
+  moves the cut and says so;
 - settles the design questions the cut exposes by the docs (where an issue
   and a design page disagree, the page holds);
 - files the pieces in Part A's body format (B5's bound applies), with the
@@ -432,9 +509,10 @@ The splitter:
 Every issue it files carries the `split` label (B5); its first line names
 the issue it was cut from and, where the cut applies a rule of the plan or
 a design page, that section, so a large cut reads as the plan's and not the
-agent's. It replies with the new issue numbers, one line per decision, and
-the piece to launch first. Record that reply in the rules file, and keep it out of your
-own reasoning beyond that.
+agent's. It replies with one line per new issue,
+`#<n> <title> — check (a|b|c|d), <seeded random | harness #<h>>`, then one
+line per decision and the piece to launch first. Record that reply in the
+rules file, and keep it out of your own reasoning beyond that.
 
 ## B3. Pre-flight, once
 
@@ -990,7 +1068,9 @@ Rules:
 - Budget: about 60 minutes of your own work after the first build. If you
   can see the issue will not fit, or you are at about 3× the budget without
   green, stop. Push nothing half-done, and reply "SPLIT:" with what is done
-  and green, what is left, a proposed cut into issues, and any design
+  and green, what is left, a proposed cut into issues on function
+  boundaries, each piece with its check (a)–(d) from the milestone
+  skill's A2, and any design
   question the cut exposes. That is not STUCK. Stop at
   the issue's acceptance bar; name anything beyond it as a follow-up rather
   than doing it. A timing run is 3–4 SCF iterations, never a full
