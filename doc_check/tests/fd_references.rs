@@ -185,7 +185,7 @@ const TAG: &str = "cpp-final:";
 /// so does a whole-calculation generator new to the tree whose references
 /// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
 /// #3343).
-const CARRIED: [(&str, &str); 43] = [
+const CARRIED: [(&str, &str); 45] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -313,6 +313,14 @@ const CARRIED: [(&str, &str); 43] = [
     (
         "mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_sto3g.json",
         "cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2nb_sto3g_sa2.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian/h2nb_sto3g_sa2_hessian.json",
+        "cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py",
     ),
     (
         "mcscf/gpu/tests/data/nevpt2_hessian/h4_631g_sa2.json",

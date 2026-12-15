@@ -1709,6 +1709,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   25 s on the RTX 3080 in debug;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `the_coupled_qd_state_zero_of_h2nb_matches_its_ladder`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 0's SC-QD Hessian
+  on `h2nb_sto3g_sa2` (C2v, its symmetry-adapted coordinates) against
+  `h2nb_sto3g_sa2_hessian`'s laddered block at twice its bar, no element
+  across irreps and no pair refused (#4153), one chain, 33 s on the
+  gfx1200 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `qd_nevpt2_hessian_example` (`tests/device/examples.rs`),
   `examples/qd_nevpt2_hessian.toml` through the binary, QD state 1 of H4
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;

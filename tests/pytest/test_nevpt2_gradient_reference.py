@@ -89,6 +89,8 @@ SHA256 = {
     "nevpt2_hessian/h2co_skew_ccpvdz_sa3_weighted.json": "421825eb1ca18aff",
     "nevpt2_hessian/h2co_skew_sto3g.json": "9fbb11fcdc30a6f4",
     "nevpt2_hessian/h4_631g_sa2.json": "1e733c4fa2ef9fcd",
+    "nevpt2_hessian/h2nb_sto3g_sa2.json": "80c150d355c514bf",
+    "nevpt2_hessian/h2nb_sto3g_sa2_hessian.json": "e59c3301953d9f49",
     "nevpt2_hessian/hcn_sto3g.json": "7d46f41da553d5fe",
     "nevpt2_hessian/hexatriene_sto3g.json": "dab2d75a7cf38d96",
     "nevpt2_hessian/nh3_c3v_631g.json": "a6a1c294de6440a0",
@@ -164,7 +166,11 @@ QD_HESSIAN = [
     "h2co_skew_ccpvdz_sa3_w424",
     "nh3_c3v_631g_sa2_degenerate",
     "h4_631g_sa2",
+    "h2nb_sto3g_sa2_hessian",
 ]
+# The coupling case's system beside its Hessian (#4153): C_01's ladders by
+# the same generator, no Hessian of its own.
+QD_COUPLING = ["h2nb_sto3g_sa2"]
 DEGENERATE_HESSIAN = [
     "nh3_c3v_631g",
     "nh3_near_631g",
@@ -178,6 +184,7 @@ DEGENERATE_HESSIAN = [
 HESSIAN_GENERATORS = {
     tuple(SS_HESSIAN): "nevpt2_hessian.py",
     tuple(QD_HESSIAN): "qd_nevpt2_hessian.py",
+    tuple(QD_COUPLING): "qd_nevpt2_hessian.py",
     tuple(DEGENERATE_HESSIAN): "degenerate_pair_ladder.py",
 }
 HESSIAN_CASES = [*SS_HESSIAN, *QD_HESSIAN, *DEGENERATE_HESSIAN]
@@ -618,7 +625,12 @@ def test_each_hessian_case(name):
         assert doc["pc_floor"] == 1e-10
     quantities = list(hessian_quantities(doc))
     assert quantities, name
+    every = k
     for label, e in quantities:
+        # A ladder over fewer coordinates than every one names its block.
+        scheme = label.split()[0]
+        block = doc.get("steps", {}).get(scheme, {}).get("coordinates")
+        k = every if block is None else len(block)
         h, bar = square(e["hessian"], k), square(e["bar"], k)
         floor = e["noise"]["floor"]
         failed = name == "nh3_cs_sto3g" and label == "sc"
@@ -669,7 +681,7 @@ def test_each_hessian_case_has_its_readme_row():
     start = text.index("## `nevpt2_hessian/`")
     end = text.find("\n## ", start + 1)
     section = text[start : end if end > 0 else None]
-    for name in HESSIAN_CASES:
+    for name in [*HESSIAN_CASES, *QD_COUPLING]:
         assert f"| `{name}` |" in section, name
     for generator in HESSIAN_GENERATORS.values():
         assert f"`cpp-final:tools/nevpt2_hessian/{generator}`" in section, generator
