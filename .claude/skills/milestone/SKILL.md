@@ -66,15 +66,38 @@ sections/steps, use them as the starting seams but re-check their size.
 
 Each issue must be addressable by **one coherent, reviewable PR**. Calibrate:
 
-- **Too big** if you cannot state the PR's diff in a sentence or two, if it
-  touches unrelated subsystems, or if a reviewer would have to context-switch
-  mid-review. Split it.
+- **Too big** if the sizing list below fires, if you cannot state the PR's
+  diff in a sentence or two, if it touches unrelated subsystems, or if a
+  reviewer would have to context-switch mid-review. Split it.
 - **Too small** if it cannot stand as its own commit with its own test/check —
   a one-line tweak that only makes sense bundled with its neighbour. Merge it
   up.
 - **Just right**: one bounded change, an independently statable acceptance
   check, a named set of files/modules it will touch. That usually means one
   module and its test, landing as one rebase-merged PR.
+
+**The sizing list.** Apply it to every drafted issue, here at `create`;
+B2 runs the same list again as a re-check before each launch, and cites
+this one rather than keeping a copy. Size by the context an agent must
+hold, not only by the 60-minute budget (rule 5 below). Split an issue when
+it carries more than one of these:
+- an independent derivation piece or module;
+- a reference generator, or a new machinery inside one, that no ported
+  `cpp-final` test covers;
+- acceptance cases that each need their own code path (another system,
+  another weight regime), unless they are a ported module's C++ test;
+- a refusal set or a capacity path (a walk under a cap) beside the main
+  feature.
+
+Split it, too, when one evaluation of its checks, timed and multiplied, is
+past about 15 minutes. When nothing can be timed yet (the code does not
+exist), estimate from the nearest existing test of the same kind, and name
+that test in the draft (A4), so the estimate can be checked.
+
+A ported module whose C++ test covers its reference generator and its cases
+is one issue: cut a port at the C++ file and test-file boundaries, never
+finer (rule 4 below). Every cut the list asks for is made by rules 1–6
+below.
 
 **Where to cut, and what checks each piece.** These rules hold at `create`
 and for every split during a run (B2); the splitter's brief carries them.
@@ -99,9 +122,10 @@ and for every split during a run (B2); the splitter's brief carries them.
    or physical point.
 3. **Physical-point harnesses come first, filed once.** File one infra
    issue in an early wave that builds every converged or canonical
-   reference point the milestone's stationarity-dependent pieces need, at
-   `create` or else on the first split that needs one. A run never
-   discovers such points piece by piece as run-failures.
+   reference point the milestone's stationarity-dependent pieces need. It
+   is filed here at `create`; a run files it on the first split that needs
+   one only when `create` could not see the need (B2's re-check). A run
+   never discovers such points piece by piece as run-failures.
 4. **A port follows the source tree's seams.** When the plan ports a module
    from `cpp-final`, cut at the C++ file and test-file boundaries, and make
    each issue's acceptance its ported C++ test (d). Finer cuts are for new
@@ -110,8 +134,8 @@ and for every split during a run (B2); the splitter's brief carries them.
    not by finer pieces.
 5. **Size by context, not only by time.** The 60-minute agent budget (B4)
    stays, but a ported module whose C++ test covers its reference cases and
-   code paths is one issue however many cases that test has (B2's
-   triggers). A body that needs paragraphs of split decisions to explain
+   code paths is one issue however many cases that test has (the sizing
+   list). A body that needs paragraphs of split decisions to explain
    its cut is a sign the cut is wrong.
 6. **Name the check.** Each issue's Acceptance names its check by letter,
    `(a)`–`(d)`, and says whether it runs at seeded random inputs or at the
@@ -167,7 +191,7 @@ a decision an agent makes alone (B4.2).
 than a list of changes ("every run body moves out", "every step test is
 wrapper-only"), the issues are the things the rule covers, and they are
 counted here: list the files, bodies or cases it reaches and cut them by
-B2's sizing rule. When they cannot be counted before a measurement (a
+the sizing list above. When they cannot be counted before a measurement (a
 classification script, a timing table), file the measuring issue in wave 0
 and give the rest as a **range** ("40 to 70 issues once #<m>'s table
 exists"), named in the draft and the milestone description. Pieces written
@@ -200,7 +224,9 @@ Creating issues is public and awkward to undo. Present the whole plan first:
 - its **expected size**: the issue count, or, for a scope counted by a
   measurement (A2), the count now, the range and the issue that fixes it;
 - a **wave table** — for each issue: proposed title, its wave, its `depends on`
-  set, its labels, and a one-line scope;
+  set, its labels, a one-line scope, and its check (`(a)`–`(d)`, seeded or
+  the harness's point); where the sizing list's 15-minute trigger was
+  estimated rather than timed, the existing test it was estimated from;
 - any **labels to be created** (new area labels, a `wave-N` beyond the ones
   that exist), with description and colour;
 - call out the **wave-0 set** explicitly: "these N can be started in parallel
@@ -225,7 +251,7 @@ the DAG is visible without opening every issue. End it with the **growth
 line**, which `run` keeps current (B5):
 
 ```
-Growth: created 21 (range 40–70) · split 0 · enumerated 0 · run-failure 0 · run-follow-up 0 · outside 0
+Growth: created 21 (range 40–70) · split-prelaunch 0 · split-midrun 0 · enumerated 0 · run-failure 0 · run-follow-up 0 · outside 0
 ```
 
 ## A6. Make sure the labels exist
@@ -437,27 +463,21 @@ than one PR is split by you, not asked about: file the pieces into the
 milestone (B5), wire them, and close the original as superseded with a
 comment naming them.
 
-**Size every issue before its agent launches**, not only at the start:
-read its Scope and Acceptance again right before dispatch. Size by the
-context an agent must hold, not only by the 60-minute budget (A2, rule 5).
-Split it when it carries more than one of these:
-- an independent derivation piece or module;
-- a reference generator, or a new machinery inside one, that no ported
-  `cpp-final` test covers;
-- acceptance cases that each need their own code path (another system,
-  another weight regime), unless they are a ported module's C++ test;
-- a refusal set or a capacity path (a walk under a cap) beside the main
-  feature.
+**Re-check every issue's size before its agent launches.** `create` already
+sized every issue by A2's sizing list, so this is a re-check, and it should
+rarely fire. Right before dispatch, read the issue's Scope and Acceptance
+again against that same list (A2, "The sizing list"), for the three cases
+`create` could not settle:
+1. an issue whose size depended on an earlier wave's outcome: a
+   measurement, a design decision, a harness's shape;
+2. an issue that `main`'s merges have changed since it was created;
+3. an issue `create` got wrong.
 
-A ported module whose C++ test covers its reference generator and its cases
-is one issue: cut a port at the C++ file and test-file boundaries, never
-finer (A2, rule 4).
-
-Split it, too, when one evaluation of its checks, timed and multiplied, is
-past about 15 minutes. Keeping the original issue with its trimmed scope is
+When the list fires, keeping the original issue with its trimmed scope is
 fine. Write the cut into both bodies, and make the trimmed issue refuse the
 split-off case by name until the split-off lands. Splitting after an agent is
-hours in is the failure this rule is for.
+hours in is the failure the list is for; a re-check that fires often says
+`create` sized badly, and the growth line's `split-prelaunch` shows it (B5).
 
 **Every cut is A2's rules 1–6.** A piece is a function or one term of one,
 never part of a body, and its check is one of A2's (a)–(d): a tangent
@@ -506,7 +526,9 @@ The splitter:
   downstream issue the cut affects;
 - writes no code.
 
-Every issue it files carries the `split` label (B5); its first line names
+Every issue it files carries a split label (B5): `split-prelaunch` for a
+cut made by the re-check above, `split-midrun` for one answering an agent's
+SPLIT (B4.2). Its first line names
 the issue it was cut from and, where the cut applies a rule of the plan or
 a design page, that section, so a large cut reads as the plan's and not the
 agent's. It replies with one line per new issue,
@@ -530,14 +552,15 @@ lacks it:
 gh label create needs-user --description "Parked by a milestone run: needs the user" --color d93f0b
 ```
 
-and the four that say why a run made an issue (B5), each created if
+and the five that say why a run made an issue (B5), each created if
 missing:
 
 ```bash
-gh label create split         --description "Milestone run: a piece of an issue's own scope" --color c5def5
-gh label create enumerated    --description "Milestone run: written from a measuring issue's table" --color c5def5
-gh label create run-failure   --description "Milestone run: a failure an agent hit" --color f9d0c4
-gh label create run-follow-up --description "Milestone run: a follow-up an agent named" --color fef2c0
+gh label create split-prelaunch --description "Milestone run: a piece cut before its agent launched" --color c5def5
+gh label create split-midrun    --description "Milestone run: a piece cut from an agent's SPLIT" --color c5def5
+gh label create enumerated      --description "Milestone run: written from a measuring issue's table" --color c5def5
+gh label create run-failure     --description "Milestone run: a failure an agent hit" --color f9d0c4
+gh label create run-follow-up   --description "Milestone run: a follow-up an agent named" --color fef2c0
 ```
 
 GPU commands from Bash need `dangerouslyDisableSandbox` to see either device —
@@ -768,7 +791,7 @@ While any issue is ready or in flight:
    `TaskStop` on one that has already handed back.
 
 **Status line.** After every launch, merge, filed issue or park, print one
-line — `merged #301 → PR #310 (3/9 done, +2 filed: split 1, run-failure 1) · launched #305 [hip] ·
+line — `merged #301 → PR #310 (3/9 done, +2 filed: split-midrun 1, run-failure 1) · launched #305 [hip] ·
 in flight: #302 [cuda] #305 [hip] · parked: none` — naming each in-flight
 agent's card, and a card B3 found dead (`· gfx1200 down: one card`), so the
 user can follow a long run without reading the transcript.
@@ -781,7 +804,8 @@ goes where:
 
 | Found | Filed | Kind label | Wiring |
 |---|---|---|---|
-| A piece of an issue's own scope: a splitter's cut (B2), or a change outside the agent's partition that its issue needs | **In** the milestone | `split` | Blocks that issue, or replaces it. |
+| A piece of an issue's own scope cut before its agent launched: a splitter's cut from B2's re-check | **In** the milestone | `split-prelaunch` | Blocks that issue, or replaces it. |
+| A piece of an issue's own scope found while its agent ran: a splitter's cut of an agent's SPLIT (B4.2), or a change outside the agent's partition that its issue needs | **In** the milestone | `split-midrun` | Blocks that issue, or replaces it. |
 | A piece written from a measuring issue's table (A2's range) | **In** the milestone | `enumerated` | As the table says. |
 | A test failure, including a pre-existing flake an agent hit on its gate | **In** the milestone, `bug` + area label | `run-failure` | Blocks the issue whose agent hit it. Give the fixer its own worktree and slot; it may not loosen a tolerance or move a ratchet. |
 | A follow-up an agent names ("follow-up", "Remaining", "not done here") whose need it quotes from an original issue's **Acceptance** line | **In** the milestone, unless the tripwire below has fired | `run-follow-up` | Blocks nothing (its parent is usually closed) — it holds the milestone open. |
@@ -814,11 +838,18 @@ the table, and after each filing you update the growth line A5 put at the
 end of the milestone description (edit the description through a file and
 `gh api -X PATCH repos/{owner}/{repo}/milestones/<N> -F description=@<file>`).
 A milestone created before this rule gets the line on the run's first
-filing, with `created` the number of issues at that point. The line is how
+filing, with `created` the number of issues at that point. A line that
+still carries the old single `split` field keeps it, frozen at its count,
+and gains `split-prelaunch 0 · split-midrun 0` beside it on the run's first
+filing; every later cut counts in the two new fields. The line is how
 anyone reads, without opening an issue, whether the milestone is converging:
 
-- `split` and `enumerated` are the plan's own scope, cut finer or counted
-  late. They converge by construction and are never capped.
+- `split-prelaunch`, `split-midrun` and `enumerated` are the plan's own
+  scope, cut finer or counted late. They converge by construction and are
+  never capped. The two split counts say where the cut happened: a high
+  `split-prelaunch` is `create`'s sizing missing what the re-check caught
+  (B2), a high `split-midrun` is a cut nobody saw until an agent was in
+  it.
 - `run-failure` and `run-follow-up` filed **in** are the only growth that
   can go on without end.
 
