@@ -123,6 +123,68 @@ fn a_short_gemm_operand_panics_before_anything_is_enqueued() {
     let _ = held.gemm(N, N, 2, 2, 2, 1.0, &a, 2, &a, 2, 0.0, &mut c, 2);
 }
 
+/// A one-tile product over a long inner dimension, which `gemm` and
+/// `gemm_strided_batched` run as gemvs (#4104), is the gemm's: Aᵀ B at 3 × 2
+/// with beta, a row of A at `lda` 1 by a column of B (the NEVPT2 Sijrs
+/// dot), a column of B transposed at `ldb` 1, and a batch of dots (the
+/// Davidson's). Each element within `2 k ε Σ |a b| + ε |β c|` of the
+/// host's sum, a dot's worst-case rounding (Higham, Thm. 3.5) in either
+/// order.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_one_tile_product_over_a_long_inner_dimension_is_the_gemms() {
+    let gpu = gpu0();
+    let held = gpu.lock().unwrap();
+    let k = 4099usize;
+    let mut state = 4104;
+    let a: Vec<f64> = (0..3 * k).map(|_| uniform(&mut state)).collect();
+    let b: Vec<f64> = (0..3 * k).map(|_| uniform(&mut state)).collect();
+    let c0: Vec<f64> = (0..6).map(|_| uniform(&mut state)).collect();
+    let (a_dev, b_dev) = (device(held.stream(), &a), device(held.stream(), &b));
+    let ki = k as i32;
+    // C[i, j] = alpha Σ_l a[i k + l] b[j k + l] + beta c0, against its bar.
+    let check = |what: &str, got: &[f64], m: usize, alpha: f64, beta: f64| {
+        for (ix, &g) in got.iter().enumerate() {
+            let (i, j) = (ix % m, ix / m);
+            let terms = (0..k).map(|l| alpha * a[i * k + l] * b[j * k + l]);
+            let (want, size) = terms.fold((beta * c0[ix], 0.0), |(s, z), t| (s + t, z + t.abs()));
+            let bar = 2.0 * k as f64 * f64::EPSILON * size + f64::EPSILON * (beta * c0[ix]).abs();
+            assert!(
+                (g - want).abs() <= bar,
+                "{what} [{i}, {j}]: {g} against {want}, bar {bar:e}"
+            );
+        }
+    };
+    let mut c = device(held.stream(), &c0);
+    held.gemm(T, N, 3, 2, ki, 1.5, &a_dev, ki, &b_dev, ki, 0.5, &mut c, 3)
+        .unwrap();
+    check("Aᵀ B", &host(held.stream(), &c, 6), 3, 1.5, 0.5);
+    let mut c = device(held.stream(), &c0);
+    held.gemm(N, N, 1, 1, ki, 1.0, &a_dev, 1, &b_dev, ki, 1.0, &mut c, 1)
+        .unwrap();
+    check("a row by b", &host(held.stream(), &c, 1), 1, 1.0, 1.0);
+    let mut c = device(held.stream(), &c0);
+    held.gemm(T, T, 2, 1, ki, -1.0, &a_dev, ki, &b_dev, 1, 0.0, &mut c, 2)
+        .unwrap();
+    check("Aᵀ bᵀ", &host(held.stream(), &c, 2), 2, -1.0, 0.0);
+    let mut c = device(held.stream(), &c0);
+    let s = k as i64;
+    held.gemm_strided_batched(
+        T, N, 1, 1, ki, 1.0, &a_dev, ki, s, &b_dev, ki, s, 0.0, &mut c, 1, 1, 3,
+    )
+    .unwrap();
+    let dots = host(held.stream(), &c, 3);
+    for (i, &g) in dots.iter().enumerate() {
+        let terms = (0..k).map(|l| a[i * k + l] * b[i * k + l]);
+        let (want, size) = terms.fold((0.0, 0.0), |(s, z), t| (s + t, z + t.abs()));
+        let bar = 2.0 * k as f64 * f64::EPSILON * size;
+        assert!(
+            (g - want).abs() <= bar,
+            "dot {i}: {g} against {want}, bar {bar:e}"
+        );
+    }
+}
+
 /// syevd with its queried work: the eigenvalues of `[[2, -1, 0], [-1, 2,
 /// -1], [0, -1, 2]]`, `2 - √2`, 2 and `2 + √2`, and a zero flag.
 #[test]
