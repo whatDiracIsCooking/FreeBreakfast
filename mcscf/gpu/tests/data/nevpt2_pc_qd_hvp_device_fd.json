@@ -1,0 +1,45 @@
+{
+  "cases": {
+    "h6_631g_sa2/projector": {
+      "difference": [
+        [
+          -8.318769134778302,
+          1.7223180172281265
+        ],
+        [
+          1.7223180175616561,
+          -7.486384885403244
+        ]
+      ],
+      "value": [
+        -0.05948459465366269
+      ]
+    },
+    "h6_631g_sa2/symmetric": {
+      "difference": [
+        [
+          2.8602777192882063,
+          0.17184008134921502
+        ],
+        [
+          0.17184008129026335,
+          2.3065672522113
+        ]
+      ],
+      "value": [
+        0.025515602042806226
+      ]
+    }
+  },
+  "directions": [
+    33571,
+    33572
+  ],
+  "h": 2.5e-6,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_pc_qd_hvp_device::writes_the_difference_references --test-threads=1",
+    "revision": "1b4223f62293-dirty"
+  },
+  "seed": 33570
+}

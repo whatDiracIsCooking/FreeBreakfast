@@ -1,4 +1,4 @@
-//! SC-QD-NEVPT2's second order: the Hessian-vector product of the
+//! QD-NEVPT2's second order, SC-QD's and PC-QD's: the Hessian-vector product of the
 //! couplings' adjoint, the tangent of
 //! [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)'s
 //! bars along directions of every pair's inputs, forward over that reverse
@@ -10,7 +10,9 @@
 //! call, over the scratch [`sc_effective_hamiltonian_hvp_scratch`] sizes.
 //! At one root and W = 1 they are
 //! [`class_energies_hvp_partnered`](super::sc_hvp::class_energies_hvp_partnered)
-//! and [`class_energies_hvp`](super::sc_hvp::class_energies_hvp).
+//! and [`class_energies_hvp`](super::sc_hvp::class_energies_hvp). PC-QD's
+//! is [`pc_effective_hamiltonian_hvp`], over
+//! [`pc_effective_hamiltonian_hvp_scratch`]'s ("PC-QD" below).
 //!
 //! # One finish for every coupling
 //!
@@ -140,8 +142,29 @@
 //! couplings' first. Deciding which coordinates break the symmetry and
 //! taking them as each other's partners is the assembly's.
 //!
+//! # PC-QD
+//!
+//! PC-QD's couplings run backwards in each ket's walk
+//! ([`super::pc_adjoint`], "PC-QD"), so their tangent is each ket's class
+//! product with its bras beside it,
+//! [`class_couplings_hvp_at`] (the
+//! one body whose n = 1, weight-1 case is the one-root product), per
+//! direction, ket J and class with a solve: J at W_JJ, each bra I's pair
+//! (J, I) at W_IJ, every entry along its own direction, always with the
+//! kept span's rotation ([`super::pc_hvp`], "PC-QD"). Ket J's row of pairs'
+//! transition bars' tangent is handed over after its classes, as the
+//! reverse hands them, and Sijrs, which reads no RDM, is SC-QD's at tr W
+//! above. Each ket's base walk is the caller's: the walk backwards that
+//! gives the bars at the point keeps them (`class_couplings_walk` with its
+//! report on and its matrices kept), as the one-root product's base walks
+//! are its caller's, so no walk runs twice. PC has no empty perturbers.
+//! The Schur lift on every model state and the refusal of a ket kept below
+//! 1e-10 are not built here (#4117).
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
+//! | `pc_effective_hamiltonian_hvp`, `pc_couplings_hvp` at n states | [`pc_effective_hamiltonian_hvp`] over the caller's base walks |
+//! | `pc_effective_hamiltonian_hvp_footprint` | [`pc_effective_hamiltonian_hvp_scratch`] |
 //! | `sc_effective_hamiltonian_hvp` without partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
 //! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated`, `defect`, `coupling_defect` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] |
 //! | `empty_defect`, the coupling's first-order scale, `kEmptyDefectTolerance` | [`super::sc_hvp`]'s partner scores, the coupling's share of its first order, 1e-6 |
@@ -156,12 +179,15 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::le;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::scope;
 
 use super::integrals::{Counts, MoBlocks};
+use super::pc_adjoint::{Held, matrices_len};
+use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use super::qd::{eight, states};
 use super::qd_adjoint::off_diagonal;
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
@@ -489,7 +515,6 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     }
     let (mut pair_bars, mut work) = split_at_mut(scratch, pair_len);
     let lens = shifted_lens(counts);
-    let held_len: usize = lens.iter().sum();
     let at = |i: usize, j: usize| i * n + j;
     let finished: Vec<Class> = Class::ALL
         .iter()
@@ -963,58 +988,16 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             }
         }
 
-        // Sijrs at tr W: along Ḃ at fixed ε by the shifted passes, along ε̇
-        // analytically.
+        // Sijrs at tr W.
         if walked(Class::Sijrs, counts) {
-            let _sijrs = scope!("sijrs");
             let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
-            let inputs = &pairs[0];
-            let along = (dot_blocks, &dot_entries[0]);
-            let mut on = joined(&mut set[0], None);
-            if let Some(s) = line_step(gpu, (blocks, inputs), along, true, host, &mut work)? {
-                let (mut held, mut rest) = split_at_mut(&mut work, held_len);
-                for (k, weight) in LINE {
-                    for sign in [1.0, -1.0] {
-                        let t = sign * k * s;
-                        let (at_inputs, at_blocks) = shift(
-                            gpu,
-                            &lens,
-                            (blocks, inputs),
-                            &[(along, 1.0)],
-                            t,
-                            &mut held,
-                            (inputs.e_core, inputs.e_virt),
-                        )?;
-                        let seed = Seed::Own {
-                            weight: trace * sign * weight / (2.0 * k * s),
-                            a: &[],
-                        };
-                        reverse(
-                            gpu,
-                            Class::Sijrs,
-                            counts,
-                            &at_blocks,
-                            &at_inputs,
-                            batch,
-                            seed,
-                            &mut on,
-                            (&mut *lambda, frozen),
-                            host,
-                            &mut rest,
-                        )?;
-                    }
-                }
-            }
-            let scaled = |x: &[f64]| -> Vec<f64> { x.iter().map(|v| trace * v).collect() };
-            let (e_core, e_virt) = (scaled(along.1.e_core), scaled(along.1.e_virt));
-            sijrs = sijrs_along(
+            sijrs = sijrs_at_trace(
                 gpu,
                 counts,
-                blocks,
-                inputs,
-                batch,
-                (&e_core, &e_virt),
-                &mut on,
+                (blocks, &pairs[0]),
+                (dot_blocks, &dot_entries[0]),
+                (batch, trace),
+                &mut joined(&mut set[0], None),
                 (&mut *lambda, frozen),
                 host,
                 &mut work,
@@ -1063,6 +1046,327 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     }
     Ok((out, reports))
 }
+
+/// The `(device, pinned)` doubles of scratch
+/// [`pc_effective_hamiltonian_hvp`] takes over `counts` for `states`
+/// states at `batch`, `lwork` as
+/// [`couplings_hvp_scratch`]'s:
+/// every other state's pair's transition dm1, dm2 and dm3 bars' tangent,
+/// `(n − 1) (n_act² + n_act⁴ + n_act⁶)`, held across a ket's classes,
+/// beside the most of each class's product of a ket with its `n − 1` bras
+/// and Sijrs's ([`super::sc_hvp::hvp_scratch`]'s).
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_hvp::couplings_hvp_scratch;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp_scratch;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (two, _) = pc_effective_hamiltonian_hvp_scratch(&counts, 2, Batch::Budget, 64).unwrap();
+/// let (sr, _) = couplings_hvp_scratch(Class::Sr, &counts, Batch::Budget, 64, 1).unwrap();
+/// assert!(two >= sr + 9 + 81 + 729);
+/// ```
+///
+/// # Errors
+/// [`couplings_hvp_scratch`]'s and
+/// [`super::sc_hvp::hvp_scratch`]'s.
+pub fn pc_effective_hamiltonian_hvp_scratch(
+    counts: &Counts,
+    states: usize,
+    batch: Batch,
+    lwork: usize,
+) -> Result<(usize, usize)> {
+    let bras = states.saturating_sub(1);
+    let sijrs = super::sc_hvp::hvp_scratch(Class::Sijrs, counts, batch)?;
+    let (device, pinned) =
+        Class::ALL
+            .iter()
+            .filter(|&&c| c != Class::Sijrs)
+            .try_fold(sijrs, |(d, p), &class| {
+                let (cd, cp) = couplings_hvp_scratch(class, counts, batch, lwork, bras)?;
+                Ok::<_, Error>((d.max(cd), p.max(cp)))
+            })?;
+    Ok((bras * transition_len(counts.act) + device, pinned))
+}
+
+/// The tangent of PC-QD-NEVPT2's couplings' bars along each of
+/// `directions` (the module's "PC-QD"): of every bar
+/// [`pc_effective_hamiltonian_adjoint`](super::pc_adjoint::pc_effective_hamiltonian_adjoint)
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major, symmetric or
+/// not) over `pairs` (n × n row-major over the MO blocks `blocks` on gpu0,
+/// every entry given) at `floor`, each added onto, as that reverse pass
+/// lays them. Directions, `bars`, `lambdas` and `transition` are
+/// [`sc_effective_hamiltonian_hvp`]'s: direction u's bars are
+/// `bars[u n..(u + 1) n]` (the shared fields' onto the first's, state J's
+/// own RDMs' onto the J-th's), its Λ's `lambdas.0[u]`, and each ordered
+/// pair's transition dm1, dm2 and dm3 bars' tangent is handed to
+/// `transition(u, J, I, [dm1, dm2, dm3])` after ket J's classes, the pair
+/// (J, I)'s entry's, in row-major order, in `scratch` and queued on `gpu`'s
+/// stream, overwritten by the next ket.
+///
+/// `bases` is each ket's base walks: per ket J and class in
+/// [`Class::ALL`]'s order, the [`Held`] that
+/// [`class_couplings_walk`](super::pc_adjoint::class_couplings_walk) reports
+/// of ket J at `W_JJ` with its bras, the pairs (J, I) at `W_IJ` in the
+/// states' order, at `floor` and `pairs`' point (Sijrs's and a class with
+/// no perturber's unread, [`Held::default`] say), and `store` the S, K and
+/// S₁ each walk kept, ket after ket and class after class,
+/// [`matrices_len`] doubles each but Sijrs's. `scratch` and `host` hold
+/// [`pc_effective_hamiltonian_hvp_scratch`]'s doubles at syevd's work over
+/// the classes' orders, `info` and `host_info` one `i32` each.
+///
+/// Per direction and ket it is
+/// [`class_couplings_hvp_at`] of
+/// each class with a solve, its bras beside it and the kept span's
+/// rotation taken ([`Rotation::In`]), then Sijrs's at tr W. **A ket kept
+/// below 1e-10** of its metric's largest eigenvalue is not refused here
+/// (#4117, with the lifts on every model state).
+///
+/// ```no_run
+/// use fb_core::error_handling::Result;
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::{GpuResources, Part};
+/// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mcscf::nevpt2::pc_adjoint::Held;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp;
+/// use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
+///
+/// // Two states' product at W = u uᵀ and the default floor along one
+/// // direction, each pair's transition bars' tangent kept as it comes.
+/// #[allow(clippy::too_many_arguments)]
+/// fn product(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     blocks: &MoBlocks<DeviceBuf<f64>>,
+///     pairs: &[EnergyInputs<'_>],
+///     bases: (&[Held], Part<'_, f64>),
+///     direction: (&MoBlocks<DeviceBuf<f64>>, &[EnergyInputs<'_>]),
+///     u: [f64; 2],
+///     bars: &mut [EnergyBars<'_>],
+///     lambda: &mut [DeviceBuf<f64>],
+///     kept: &mut [DeviceBuf<f64>],
+///     host: (&mut Option<PinnedBuf<f64>>, &mut Option<PinnedBuf<i32>>),
+///     scratch: (&mut DeviceBuf<f64>, &mut DeviceBuf<i32>),
+/// ) -> Result<()> {
+///     let w = [u[0] * u[0], u[0] * u[1], u[1] * u[0], u[1] * u[1]];
+///     pc_effective_hamiltonian_hvp(
+///         gpu,
+///         counts,
+///         blocks,
+///         pairs,
+///         &w,
+///         (Batch::Budget, 1e-10),
+///         bases,
+///         &[direction],
+///         bars,
+///         (lambda, 0),
+///         |_, ket, bra, [_dm1, _dm2, dm3]| gpu.stream().copy_device(&mut kept[ket * 2 + bra], &dm3),
+///         host,
+///         scratch,
+///     )
+/// }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n for
+/// any n ≥ 1 or an entry not sharing the first's integrals, δ and orbital
+/// energies, `w` not n² long, no direction, a direction not n² entries,
+/// `bars` not n a direction, `lambdas` not one a direction, `bases` not
+/// eight a ket, `store` not n kets' matrices, or a `scratch` under the
+/// `n − 1` pairs' transition bars;
+/// [`class_couplings_hvp_at`]'s,
+/// with the ket's state in its context, the first to fail; Sijrs's walks'
+/// and `transition`'s.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(
+    directions.iter().all(|(b, d)| {
+        b.aa.len() == blocks.aa.len()
+            && b.ca.len() == blocks.ca.len()
+            && b.va.len() == blocks.va.len()
+            && b.cv.len() == blocks.cv.len()
+            && b.vc.len() == blocks.vc.len()
+            && d.iter().zip(pairs).all(|(d, p)| {
+                d.h1e.len() == p.h1e.len()
+                    && d.h2e.len() == p.h2e.len()
+                    && d.h1e_v_sr.len() == p.h1e_v_sr.len()
+                    && d.h1e_v_si.len() == p.h1e_v_si.len()
+                    && d.h1e_v_sir.len() == p.h1e_v_sir.len()
+                    && d.dm1.len() == p.dm1.len()
+                    && d.dm2.len() == p.dm2.len()
+                    && d.dm3.len() == p.dm3.len()
+                    && d.f3ca.len() == p.f3ca.len()
+                    && d.f3ac.len() == p.f3ac.len()
+                    && d.e_core.len() == p.e_core.len()
+                    && d.e_virt.len() == p.e_virt.len()
+            })
+    }),
+    "each direction's blocks and entries are the point's lengths"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_effective_hamiltonian_adjoint's, the base walks and the directions"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each direction's blocks and entries, as the walks take them"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the checks, then per direction each ket's classes and its row's hand-off, and Sijrs"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_hvp<D, H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[EnergyInputs<'_>],
+    w: &[f64],
+    (batch, floor): (Batch, f64),
+    (bases, store): (&[Held], Part<'_, f64>),
+    directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    bars: &mut [EnergyBars<'_>],
+    (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
+    mut transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
+) -> Status
+where
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
+    let n = states(PC_WHO, &given)?;
+    let m = directions.len();
+    let mats: Vec<usize> = Class::ALL
+        .iter()
+        .map(|&c| {
+            if c == Class::Sijrs {
+                0
+            } else {
+                matrices_len(c, counts)
+            }
+        })
+        .collect();
+    let per_ket: usize = mats.iter().sum();
+    if w.len() != n * n
+        || m == 0
+        || bars.len() != m * n
+        || lambdas.len() != m
+        || directions.iter().any(|(_, d)| d.len() != n * n)
+        || bases.len() != n * Class::ALL.len()
+        || store.len() != n * per_ket
+    {
+        return Err(Error::config(format!(
+            "{PC_WHO}: {n} states take W of {} and, per direction, {} entries, {n} bar sets and \
+             one Λ, at least one direction, {} base walks and a store of {}; given W of {}, {m} \
+             directions, {} bar sets, {} Λs, {} base walks and a store of {}",
+            n * n,
+            n * n,
+            n * Class::ALL.len(),
+            n * per_ket,
+            w.len(),
+            bars.len(),
+            lambdas.len(),
+            bases.len(),
+            store.len()
+        )));
+    }
+    let act = counts.act;
+    let (n2, n4) = (act * act, act.pow(4));
+    let plen = transition_len(act);
+    let held = (n - 1) * plen;
+    if scratch.len() < held {
+        return Err(Error::config(format!(
+            "{PC_WHO}: the scratch is {} doubles, under the {} pairs' {held} transition bars",
+            scratch.len(),
+            n - 1
+        )));
+    }
+    let (mut pair_bars, mut work) = split_at_mut(scratch, held);
+    let at = |i: usize, j: usize| i * n + j;
+    let of_state = |j: usize| move |e: Error| e.with_context(format!("{PC_WHO}: state {j}"));
+    let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
+    for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
+        let set = &mut bars[u * n..(u + 1) * n];
+        let lambda = &mut lambdas[u];
+        for j in 0..n {
+            let _ket = scope!("ket product");
+            gpu.stream().zero(&mut pair_bars)?;
+            let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
+            // C_IJ reads the pair (J, I) and ket J.
+            let bras: Vec<(&EnergyInputs<'_>, f64)> = others
+                .iter()
+                .map(|&i| (&pairs[at(j, i)], w[at(i, j)]))
+                .collect();
+            let dot_bras: Vec<&EnergyInputs<'_>> =
+                others.iter().map(|&i| &dot_entries[at(j, i)]).collect();
+            let (first, rest) = set.split_at_mut(1);
+            let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
+            let mut offset = j * per_ket;
+            for (x, &class) in Class::ALL.iter().enumerate() {
+                let len = mats[x];
+                if class == Class::Sijrs || !walked(class, counts) {
+                    offset += len;
+                    continue;
+                }
+                class_couplings_hvp_at(
+                    gpu,
+                    class,
+                    counts,
+                    blocks,
+                    ((&pairs[at(j, j)], w[at(j, j)]), &bras),
+                    (dot_blocks, &dot_entries[at(j, j)], &dot_bras),
+                    (batch, floor, Rotation::In),
+                    (&bases[j * Class::ALL.len() + x], part(&store, offset, len)),
+                    &mut on,
+                    &mut pair_bars,
+                    (&mut *lambda, frozen),
+                    (&mut *host, &mut *host_info),
+                    &mut work,
+                    &mut *info,
+                )
+                .map_err(of_state(j))?;
+                offset += len;
+            }
+            for (b, &i) in others.iter().enumerate() {
+                let base = b * plen;
+                transition(
+                    u,
+                    j,
+                    i,
+                    [
+                        part(&pair_bars, base, n2),
+                        part(&pair_bars, base + n2, n4),
+                        part(&pair_bars, base + n2 + n4, plen - n2 - n4),
+                    ],
+                )?;
+            }
+        }
+        if walked(Class::Sijrs, counts) {
+            sijrs_at_trace(
+                gpu,
+                counts,
+                (blocks, &pairs[0]),
+                (dot_blocks, &dot_entries[0]),
+                (batch, trace),
+                &mut joined(&mut set[0], None),
+                (&mut *lambda, frozen),
+                host,
+                &mut work,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// [`pc_effective_hamiltonian_hvp`]'s name in its errors.
+const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_hvp";
 
 /// The fixed seed at no multiplier: the walk's reads alone.
 const ZERO: Seed<'static> = Seed::Fixed {
@@ -1243,6 +1547,85 @@ fn refusal(couplings: &[String], kets: &[String]) -> Option<Error> {
         kets.len(),
         all.join("; ")
     )))
+}
+
+/// Sijrs's share of a pair walk's product along `along`, its blocks' and
+/// the first entry's tangents (the module's "The walk"): Sijrs reads no
+/// RDM, so its bars are the one-state product's at weight `trace`, tr W,
+/// onto `on` and Λ. Along Ḃ at fixed ε by the shifted passes, exact by
+/// degree; along ε̇ analytically, at `trace` ε̇. `work` holds
+/// [`super::sc_hvp::hvp_scratch`]'s for Sijrs. It returns Sijrs's energy at
+/// `inputs`, as the forward's.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, the line, the weight and the reverse's"
+)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the orbital energies' tangent at tr W, a double an orbital"
+)]
+#[track_caller]
+fn sijrs_at_trace<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    along: (&MoBlocks<D>, &EnergyInputs<'_>),
+    (batch, trace): (Batch, f64),
+    on: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<ClassEnergy> {
+    let _sijrs = scope!("sijrs");
+    let lens = shifted_lens(counts);
+    if let Some(s) = line_step(gpu, (blocks, inputs), along, true, host, work)? {
+        let (mut held, mut rest) = split_at_mut(work, lens.iter().sum());
+        for (k, weight) in LINE {
+            for sign in [1.0, -1.0] {
+                let t = sign * k * s;
+                let (at_inputs, at_blocks) = shift(
+                    gpu,
+                    &lens,
+                    (blocks, inputs),
+                    &[(along, 1.0)],
+                    t,
+                    &mut held,
+                    (inputs.e_core, inputs.e_virt),
+                )?;
+                let seed = Seed::Own {
+                    weight: trace * sign * weight / (2.0 * k * s),
+                    a: &[],
+                };
+                reverse(
+                    gpu,
+                    Class::Sijrs,
+                    counts,
+                    &at_blocks,
+                    &at_inputs,
+                    batch,
+                    seed,
+                    on,
+                    (&mut *lambda, frozen),
+                    host,
+                    &mut rest,
+                )?;
+            }
+        }
+    }
+    let scaled = |x: &[f64]| -> Vec<f64> { x.iter().map(|v| trace * v).collect() };
+    let (e_core, e_virt) = (scaled(along.1.e_core), scaled(along.1.e_virt));
+    sijrs_along(
+        gpu,
+        counts,
+        blocks,
+        inputs,
+        batch,
+        (&e_core, &e_virt),
+        on,
+        (&mut *lambda, frozen),
+        host,
+        work,
+    )
 }
 
 /// Whether a ket's perturber `t` is one the energy's guard drops: |N| ≤
