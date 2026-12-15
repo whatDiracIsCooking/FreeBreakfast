@@ -29,7 +29,8 @@
 //!    accepted orbitals and the step is searched again in the same
 //!    subspace at [`SHRINK`] of its length ([`Trah::within`]), with no new
 //!    product.
-//! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, the
+//! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, its CI
+//!    response solved to [`response_tolerance_for`] of the point's ‖g‖, the
 //!    gradient g and H's diagonal, the Davidson's preconditioner
 //!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
 //!    off zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
@@ -136,6 +137,13 @@ const CI_ITERATIONS: usize = 100;
 /// value θ, held off zero at this.
 const DIAGONAL_FLOOR: f64 = 1e-8;
 
+/// The CI response's relative stop at a step ([`response_tolerance_for`]):
+/// this share of ‖g‖ by default, a tenth of TRAH's Davidson's tenth of
+/// it, between the C++ tree's fixed 1e-8 and the loosest.
+const RESPONSE_PER_GRADIENT: f64 = 1e-2;
+const RESPONSE_TIGHTEST: f64 = 1e-8;
+const RESPONSE_LOOSEST: f64 = 1e-4;
+
 /// With dynamic weights, the largest change of a weight over the last
 /// accepted iteration at convergence: the held weights against the
 /// function of the roots' energies.
@@ -202,6 +210,9 @@ pub struct Iteration {
     /// solves, their sweeps and the sigmas they and H′ took. Zero when
     /// converged or rejected.
     pub response: ResponseCounts,
+    /// The CI response's relative stop in that step
+    /// ([`response_tolerance_for`]); 0 when converged or rejected.
+    pub response_tolerance: f64,
     /// The iteration's wall seconds on the host, the step's among them.
     pub seconds: f64,
     /// The step's wall seconds: H̃'s setup and TRAH's solve.
@@ -268,6 +279,23 @@ fn scheduled(floor: f64, last: f64, trial: f64) -> f64 {
     floor.max(CI_LOOSEST.min(CI_PER_GRADIENT * expected * expected))
 }
 
+/// The CI response's relative stop in the step at a point of gradient
+/// norm `norm` (`docs/casscf.md`, "The response's stop"): `share ‖g‖`,
+/// held between 1e-8, the C++ tree's fixed stop, and 1e-4. A `share` of 0
+/// is that fixed stop at every step.
+///
+/// ```
+/// use fb_mcscf::solve::response_tolerance_for;
+/// assert_eq!(response_tolerance_for(0.0, 1e-2), 1e-8);
+/// assert_eq!(response_tolerance_for(1e-2, 1e-1), 1e-4);
+/// assert!((response_tolerance_for(1e-2, 3e-3) - 3e-5).abs() < 1e-20);
+/// assert_eq!(response_tolerance_for(1e-2, 1e-7), 1e-8);
+/// ```
+#[must_use]
+pub fn response_tolerance_for(share: f64, norm: f64) -> f64 {
+    RESPONSE_TIGHTEST.max((share * norm).min(RESPONSE_LOOSEST))
+}
+
 /// The weights of `n_roots` roots: `weights` when they are `n_roots`
 /// non-negative numbers summing to 1 within 1e-12, equal ones `1 /
 /// n_roots` when it is empty; what [`Tenants::solve`] starts at, and what
@@ -320,7 +348,7 @@ pub fn resolved(
 }
 
 /// The step's cost at macro iteration `cycle` (#3751): TRAH's micro
-/// iterations and H̃'s columns, the CI response's block solves, their
+/// iterations and H̃'s columns, the CI response's stop and block solves, their
 /// sweeps (in all, a solve on average, and the most), the sigma vectors
 /// they and H′ took, the step's J/K passes, and the seconds.
 fn log_step(cycle: usize, record: &Iteration) {
@@ -328,11 +356,12 @@ fn log_step(cycle: usize, record: &Iteration) {
     #[allow(clippy::cast_precision_loss, reason = "counts")]
     let mean = r.sweeps as f64 / r.solves.max(1) as f64;
     log::info!(
-        "mcscf: macro {cycle:3}  step: micro {}  Hx {}  response solves {}  sweeps {} (mean \
-         {mean:.1}, most {})  sigmas {} in the solves + {} for H'c  J/K {} of {}  step {:.3} s of \
-         {:.3} s",
+        "mcscf: macro {cycle:3}  step: micro {}  Hx {}  response to {:.1e}: solves {}  sweeps {} \
+         (mean {mean:.1}, most {})  sigmas {} in the solves + {} for H'c  J/K {} of {}  step {:.3} \
+         s of {:.3} s",
         record.micro_iterations,
         record.hessian_products,
+        record.response_tolerance,
         r.solves,
         r.sweeps,
         r.most_sweeps,
@@ -520,6 +549,7 @@ impl Spans {
         let pin = |span| Some(scratch.pinned(GPU0, span));
         Tenants {
             shape: self.shape,
+            response_share: RESPONSE_PER_GRADIENT,
             solving: self.solver.carve(scratch),
             responding: self.response.carve(scratch),
             trah: self.trah.carve(scratch),
@@ -564,6 +594,8 @@ impl Spans {
 /// as asked in them.
 pub struct Tenants<'a> {
     shape: Shape,
+    /// The CI response's share of ‖g‖ ([`Tenants::response_per_gradient`]).
+    response_share: f64,
     solving: Solving<'a>,
     responding: Responding<'a>,
     trah: Trah<'a>,
@@ -653,6 +685,14 @@ enum Start<'g> {
 }
 
 impl<'t> Tenants<'t> {
+    /// The CI response's stop in each step from here on: `share` of the
+    /// point's ‖g‖ ([`response_tolerance_for`]) in place of 1e-2 of it,
+    /// and 0 the C++ tree's fixed 1e-8.
+    #[debug_requires(le!(0.0, share) && share.is_finite(), "a finite share of ‖g‖, 0 or more")]
+    pub fn response_per_gradient(&mut self, share: f64) {
+        self.response_share = share;
+    }
+
     /// The state-averaged CASSCF of the roots the tenants were laid out
     /// for, over the manager `manager` of `dims` and `basis` (the SCF's,
     /// its J/K passes over every GPU, with the GPU guards and the
@@ -818,6 +858,7 @@ impl<'t> Tenants<'t> {
                 jk_passes: 0,
                 step_jk_passes: 0,
                 response: ResponseCounts::default(),
+                response_tolerance: 0.0,
                 seconds: 0.0,
                 step_seconds: 0.0,
                 accepted: true,
@@ -892,7 +933,7 @@ impl<'t> Tenants<'t> {
 
             // 6. The step over H̃ at C, and the trial C exp(κ(x)).
             let (stepping, step_passes) = (Instant::now(), manager.passes());
-            let (newton, products, response_counts) =
+            let (newton, products, response_counts, response_tolerance) =
                 self.newton(&over, held, (&*sigma, response), (&*c, &point), &*vectors)?;
             record.step_seconds = stepping.elapsed().as_secs_f64();
             record.step_jk_passes = manager.passes() - step_passes;
@@ -902,6 +943,7 @@ impl<'t> Tenants<'t> {
             record.micro_iterations = newton.micro;
             record.hessian_products = products;
             record.response = response_counts;
+            record.response_tolerance = response_tolerance;
             record.jk_passes = manager.passes() - passes;
             record.seconds = started.elapsed().as_secs_f64();
             iterations.push(record);
@@ -1074,9 +1116,10 @@ impl<'t> Tenants<'t> {
     }
 
     /// TRAH's macro-iteration at `c`: H at the point and its diagonal, the
-    /// preconditioner uploaded, H̃ over the roots in `vectors`, and the
-    /// Davidson over its augmented Hessian; the eigenpair and the columns
-    /// of H̃ applied.
+    /// preconditioner uploaded, H̃ over the roots in `vectors`, its
+    /// response to [`response_tolerance_for`] of the point's ‖g‖, and the
+    /// Davidson over its augmented Hessian; the eigenpair, the columns of
+    /// H̃ applied, the response's counts and its stop.
     fn newton(
         &mut self,
         over: &Over<'_>,
@@ -1084,9 +1127,10 @@ impl<'t> Tenants<'t> {
         (sigma, response): (&Sigma, &mut Sigma<'t>),
         (c, point): (&impl DeviceSlice<f64>, &Point),
         vectors: &impl DeviceSlice<f64>,
-    ) -> Result<(Newton, usize, ResponseCounts)> {
+    ) -> Result<(Newton, usize, ResponseCounts, f64)> {
         let _scope = scope!("step");
         let s = self.shape;
+        let tolerance = response_tolerance_for(self.response_share, point.norm);
         let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
         let (a2, a4) = (a * a, a.pow(4));
         let block = s.dim * s.roots;
@@ -1134,7 +1178,8 @@ impl<'t> Tenants<'t> {
                 part(&into.papa, 0, m * m * a2),
             ),
             responding,
-        )?;
+        )?
+        .response_tolerance(tolerance);
         let mut products = 0;
         let mut counted = |held: &mut Held<'_>,
                            columns: &[usize],
@@ -1157,7 +1202,7 @@ impl<'t> Tenants<'t> {
         );
         *h_hessian = Some(diagonal);
         let newton = newton?;
-        Ok((newton, products, relaxed.counts()))
+        Ok((newton, products, relaxed.counts(), tolerance))
     }
 
     /// `c = C_accepted exp(κ(t u))`, u the tail of TRAH's Ritz vector.
@@ -1424,6 +1469,20 @@ mod tests {
         assert!((floor - 1e-13).abs() <= 1e-28, "{floor:e}");
         assert!((ci_tolerance_for(1e-9, 0.5, CI_FLOOR) - 1e-11_f64.min(CI_FLOOR)).abs() <= 0.0);
         assert_eq!(ci_tolerance_for(1e-14, -100.0, CI_FLOOR), CI_ROUNDOFF);
+    }
+
+    /// The response's stop: `share ‖g‖` between 1e-8 and 1e-4, and a share
+    /// of 0 the fixed 1e-8.
+    #[test]
+    fn the_response_stop_follows_the_gradient() {
+        let at = |norm| response_tolerance_for(RESPONSE_PER_GRADIENT, norm);
+        assert_eq!(at(1.0), RESPONSE_LOOSEST);
+        assert_eq!(at(1e-2), RESPONSE_LOOSEST);
+        assert!((at(2.5e-3) - 2.5e-5).abs() <= 1e-20, "{:e}", at(2.5e-3));
+        assert_eq!(at(1e-6), RESPONSE_TIGHTEST);
+        for norm in [1.0, 1e-3, 1e-9] {
+            assert_eq!(response_tolerance_for(0.0, norm), RESPONSE_TIGHTEST);
+        }
     }
 
     /// The schedule: 1e-4 ‖g‖² between the floor and 1e-8, ‖g‖ the last

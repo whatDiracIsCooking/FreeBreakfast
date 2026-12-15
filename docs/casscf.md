@@ -228,8 +228,9 @@ product of H̃ is H's plus, per column:
 - **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
   (tu|vw)′), applied to the roots.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
-  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand side,
-  the loop's; the Z-vector builds H̃ at its own, 1e-2 of its tolerance
+  root (the projector 1 − Σ_s c_s c_sᵀ), to the loop's stop of the
+  right-hand side, 1e-2 ‖g‖ between 1e-8 and 1e-4 ("The response's
+  stop"); the Z-vector builds H̃ at its own, 1e-2 of its tolerance
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
   Lagrangian"). The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
   what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
@@ -371,6 +372,32 @@ its own subspace solver, which a generalized TRAH replaces.
 - **The persistent subspace** across a macro iteration's solves: TRAH takes
   one solve a macro iteration and re-searches its own subspace on a
   rejection.
+
+## The response's stop
+
+Each product of H̃ solves the CI's response δ by conjugate gradients
+("The CI-relaxed Hessian"), and on a large active space that is most of a
+step: on the L-RSB's CAS(12,12) about three quarters of it, some 77
+sigmas a root a column at the C++ tree's fixed 1e-8 ("Measured"). The
+step's Davidson only asks its residual to a tenth of ‖g‖, so the loop
+solves the response at a stop tied to that: `solve::response_tolerance_for`,
+**`1e-2 ‖g‖` of the right-hand side off the roots, held between 1e-8 and
+1e-4**, ‖g‖ the point's, the one TRAH's tolerance is a tenth of.
+
+Why that share. A response solved to a relative residual τ leaves δ off by
+about τ ‖P b‖ over the gap of H₀ − E_r off the roots, and a product off by
+τ times the scale of H̃'s CI part, `H_oc H_cc⁻¹ H_co`, which is H̃'s own
+scale, order 1 hartree. At `τ = 1e-2 ‖g‖` a product is off by about a
+hundredth of ‖g‖, a tenth of what the Davidson leaves in its residual, so
+the step is the inexact Newton step it was at 1e-8, its error in the
+residual still proportional to ‖g‖ and the loop's rate kept. Near
+convergence ‖g‖ is under 1e-6 and the stop is the C++ tree's 1e-8; the
+loosest, 1e-4, is where ‖g‖ is 1e-2 or more, the first steps, where a
+small gap above the roots could make the CI part's scale large. The
+Z-vector's own response stop is its own and unchanged
+([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
+Lagrangian"). `Tenants::response_per_gradient` takes another share, and
+0 is the fixed 1e-8 at every step, the path it was measured against.
 
 ## Where it runs and what it holds
 
