@@ -966,9 +966,14 @@ fn zeta_lxy_on_sa2_is_ts_mixed_difference() {
     check_reference("h2o_631g_sa2", &plan, case);
 }
 
+/// Slow (#4148): `zeta_lxy_on_sa2_is_ts_mixed_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let doc = reference();
     let case = &doc["cases"]["h2o_631g_sa3"];
     let zeta = floats(&case["zeta"]);

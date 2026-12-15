@@ -1263,9 +1263,16 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
 }
 
 /// Every check, over one run.
+///
+/// Slow (#4148): `sa_terms_device.rs`'s
+/// `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotations_are_their_central_differences() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = run();
     let s = &plan.bus().shared;
     let m = s.orbitals.0;

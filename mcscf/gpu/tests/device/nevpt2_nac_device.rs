@@ -701,9 +701,15 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
     }
 }
 
+/// Slow (#4148): `nevpt2_coupling_device.rs`'s
+/// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     solves(Contraction::Pc);
 }
 

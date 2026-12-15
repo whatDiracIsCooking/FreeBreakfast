@@ -315,9 +315,15 @@ fn the_rays_limit_through_the_couplings_matches_the_second_difference() {
     );
 }
 
+/// Slow (#4148): `the_rays_limit_through_the_couplings_matches_the_second_difference` is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_is_linear_in_w() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

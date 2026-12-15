@@ -561,9 +561,16 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
     }
 }
 
+/// Slow (#4148): `nevpt2_qd_lagrangian_stationarity_device.rs`'s
+/// `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc` is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dynamic_qd_lagrangian_is_stationary_with_the_weights_moving_sc_and_pc() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Probe, None);
     let got = &plan.output(Probe).got;
     assert_eq!(got.len(), CONTRACTIONS.len());

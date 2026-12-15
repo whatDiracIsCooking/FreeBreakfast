@@ -734,9 +734,15 @@ fn each_classs_bars_match_the_difference_of_its_energy() {
     assert_eq!(seen, CLASSES.len() + Class::ALL.len() + 2);
 }
 
+/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_class_in_batches_of_three_is_itself_whole() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

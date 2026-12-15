@@ -809,9 +809,15 @@ fn the_whole_calls_bars_match_the_difference_of_the_energy() {
     assert_eq!(seen, 2 * WHOLE.len());
 }
 
+/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_class_in_batches_of_three_is_itself_whole() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -1183,9 +1189,16 @@ fn walk(
 /// ε of themselves, and with U and the multipliers held no solve
 /// amplifies it, so the bars move by about ε of the largest. The energy
 /// at the held set is the reverse's.
+///
+/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_fixed_walk_at_its_own_multipliers_is_the_reverse() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

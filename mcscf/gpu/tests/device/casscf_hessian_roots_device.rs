@@ -1433,9 +1433,15 @@ fn every_state_averages_root_matches_the_fixture() {
 /// in ρ (½ (e₀ + e₁) is the average's own weights, where G_ρ · λ and
 /// λ · H̃_ρ λ cancel to the CP residual, so the share's own largest is no
 /// scale). Each is one plan's, so nothing is committed.
+///
+/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let mut shares = Vec::new();
     for (root, rho) in [(0, [1.0, 0.0]), (1, [0.0, 1.0]), (0, [0.5, 0.5])] {
         let plan = run_at(("h2o_631g_sa2", root), Some(rho.to_vec()));
@@ -1500,9 +1506,15 @@ fn exy_of(plan: &Plan<Run>) -> Vec<f64> {
 /// affine in them through its base, and ρ sums to 1), within
 /// [`LINEAR_BAR`] of the one-hot ones' largest, a sum's round-off. Each
 /// one plan's, so nothing is committed.
+///
+/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let case = ("h2o_631g_sa2", 0);
     let plan = run_with(case, |job| {
         job.z = (
@@ -1574,9 +1586,15 @@ fn same(what: &str, got: &[Vec<f64>], want: &[Vec<f64>], bar: f64) {
 /// of each array's largest (two plans in one process are not bitwise
 /// alike on every card, [`FLOOR_BAR`]'s doc); and at ζ = 0 both shares
 /// within [`EXACT`] of zero.
+///
+/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (name, job) = ("h2o_631g_sa3", ("h2o_631g_sa3", 1));
     let case = json("zeta_terms.json")["cases"][name].clone();
     let zeta = floats(&case["zeta"]);

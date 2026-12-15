@@ -112,9 +112,16 @@ fn exactly_symmetric(case: &str, lambda: &[f64], m: usize) {
     }
 }
 
+/// Slow (#4148): `nevpt2_lambda_target_device.rs`'s
+/// `every_walk_onto_the_block_bars_by_rows_is_onto_the_whole_lambda` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let books = ledger();
     let budget = books.budget("test");
     let gpu = GpuResources::new(0, 0);

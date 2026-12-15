@@ -485,9 +485,16 @@ fn sir_two(part: &str) -> Option<(f64, f64)> {
 }
 
 /// Every check, over one run (the module's doc).
+///
+/// Slow (#4148): `nevpt2_sc_hvp_empty_device.rs`'s
+/// `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_a2_coordinates_populate_the_goldens_empty_perturbers() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = run(false);
     let s = &plan.bus().shared;
     let got = &plan.output(Probe).got;
