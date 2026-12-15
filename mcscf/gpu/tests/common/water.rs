@@ -530,6 +530,72 @@ pub fn gauge_sign(seed: u64, v: &[f64]) -> f64 {
     along.signum()
 }
 
+/// The active orbitals of `flipped` (bit i the active orbital i)
+/// negated in the `nr` roots and the RDMs, where [`Sa::gauged`] negated their
+/// columns of C: a determinant's coefficient by the parity of its
+/// flipped occupations, α's and β's (`CiLayout::Full`), each root then
+/// in its gauge of `roots` again, and γ_pq and Γ_pqrs by the product of
+/// their indices' signs. The energy, F and g are then those of the
+/// solve, in the new orbitals.
+fn flip_active<E>(
+    s: &Shared<E>,
+    held: &mut Held<'_>,
+    (flipped, roots, nr): (u64, u64, usize),
+    [ci, gamma_dev, gamma2_dev]: [&mut DeviceBuf<f64>; 3],
+    staging: PinnedBuf<f64>,
+) -> Result<PinnedBuf<f64>> {
+    let (a, dim) = (s.water.n_act, s.dim());
+    let parity = |set: &StringSet| -> Vec<f64> {
+        (set.strings().iter())
+            .map(|&i| {
+                if (i & flipped).count_ones() % 2 == 1 {
+                    -1.0
+                } else {
+                    1.0
+                }
+            })
+            .collect()
+    };
+    let (alpha, beta) = (parity(&s.alpha), parity(&s.beta));
+    assert_eq!(
+        alpha.len() * beta.len(),
+        dim,
+        "the roots are CiLayout::Full"
+    );
+    let sign = |p: usize| if flipped >> p & 1 == 1 { -1.0 } else { 1.0 };
+    let (mut host, mut staging) = read(held, &*ci, nr * dim, staging)?;
+    for root in host.chunks_exact_mut(dim) {
+        for (i, v) in root.iter_mut().enumerate() {
+            *v *= alpha[i / beta.len()] * beta[i % beta.len()];
+        }
+        if gauge_sign(roots, root) < 0.0 {
+            root.iter_mut().for_each(|v| *v = -*v);
+        }
+    }
+    let (mut gamma, back) = read(held, &*gamma_dev, a * a, staging)?;
+    let (mut gamma2, back) = read(held, &*gamma2_dev, a.pow(4), back)?;
+    staging = back;
+    for (i, v) in gamma.iter_mut().enumerate() {
+        *v *= sign(i / a) * sign(i % a);
+    }
+    for (i, v) in gamma2.iter_mut().enumerate() {
+        *v *= sign(i / a.pow(3)) * sign(i / (a * a) % a) * sign(i / a % a) * sign(i % a);
+    }
+    for (from, to) in [
+        (&host[..nr * dim], ci),
+        (&gamma[..], gamma_dev),
+        (&gamma2[..], gamma2_dev),
+    ] {
+        staging[..from.len()].copy_from_slice(from);
+        staging = held
+            .gpu(0)
+            .stream()
+            .upload(&mut part_mut(to, 0, from.len()), staging)?
+            .sync()?;
+    }
+    Ok(staging)
+}
+
 /// The point's buffers on gpu0 and the tenants it carves: the
 /// probe's `mem_budget` makes it ([`Cas::new`]) and its body runs it
 /// ([`Cas::run`]).
@@ -1422,7 +1488,7 @@ pub struct SaPoint<'p, 'a, 't> {
 ///
 /// From its committed start ([`SA_POINTS`]) a solve is at |g| near
 /// [`SA_POINT_TOL_GRAD`] at once, and runs a macro iteration or two.
-const SA_CONV_TOL_GRAD: f64 = 1e-8;
+pub const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
 
 /// The SA solve's committed starts (#3899): each point's file stem under
@@ -1568,7 +1634,9 @@ impl Sa {
     /// and each root's that of its projection on the fixed random vector
     /// of `seeds[1]` over its determinants ([`gauge_sign`]), so what a
     /// test reads off it is the same on every card. The signs are set
-    /// before the integrals at the canonical orbitals are taken.
+    /// before the integrals at the canonical orbitals are taken; an
+    /// active orbital's sign is carried into the roots and the RDMs, so
+    /// the point is the solve's (#4060).
     #[must_use]
     pub fn gauged(mut self, seeds: [u64; 2]) -> Sa {
         self.gauge = Some(seeds);
@@ -1717,7 +1785,7 @@ impl Sa {
         }
         let weights = self.weights.clone();
         println!(
-            "the SA water at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
+            "the SA solve at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
             solution.gradient_norm,
             solution.iterations.len()
         );
@@ -1811,12 +1879,17 @@ impl Sa {
             )?;
             staging = up.sync()?;
             self.staging_info = Some(host_info);
-            // The canonical orbitals' signs in the gauge.
-            if let Some([orbitals, _]) = self.gauge {
+            // The orbitals' signs in the gauge, and an active orbital's
+            // carried into the roots and γ_SA, Γ_SA (#4060).
+            if let Some([orbitals, roots]) = self.gauge {
                 let (mut host, back) = read(held, &self.c, n * m, staging)?;
-                for column in host.chunks_exact_mut(n) {
+                let mut flipped = 0_u64;
+                for (i, column) in host.chunks_exact_mut(n).enumerate() {
                     if gauge_sign(orbitals, column) < 0.0 {
                         column.iter_mut().for_each(|v| *v = -*v);
+                        if (nc..nc + a).contains(&i) {
+                            flipped |= 1 << (i - nc);
+                        }
                     }
                 }
                 staging = back;
@@ -1826,6 +1899,15 @@ impl Sa {
                     .stream()
                     .upload(&mut part_mut(&mut self.c, 0, n * m), staging)?
                     .sync()?;
+                if flipped != 0 {
+                    staging = flip_active(
+                        s,
+                        held,
+                        (flipped, roots, nr),
+                        [&mut self.roots, &mut self.gamma, &mut self.gamma2],
+                        staging,
+                    )?;
+                }
             }
         }
 

@@ -17,7 +17,9 @@
 //! - **The gauge is the point's** ([`water::Sa::gauged`] at [`GAUGE`]):
 //!   each canonical orbital's sign and the root's are read off fixed
 //!   random vectors before the integrals at the canonical orbitals are
-//!   taken, so h_MO, B_MO, λ^x and t are the same on every card, and a
+//!   taken, an active orbital's carried into the root and the RDMs so the
+//!   point stays the solve's (#4060), so h_MO, B_MO, λ^x and t are the
+//!   same on every card, and a
 //!   consumer's committed reference holds on both (#3988).
 //! - **t per coordinate** ([`Physical::run`]): S^x and h^x of every atom
 //!   on the host, M¹, the derivative's right-hand sides
