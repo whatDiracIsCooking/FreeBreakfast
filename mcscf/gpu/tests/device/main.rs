@@ -16,6 +16,7 @@ mod dynamic_response_device;
 mod exy_device;
 mod fock_device;
 mod gradient_device;
+mod hessian_block_pass_timing_device;
 mod hessian_device;
 mod hessian_explicit_device;
 mod integral_derivative_device;
