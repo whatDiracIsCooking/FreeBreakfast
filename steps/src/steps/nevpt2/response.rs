@@ -254,13 +254,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (strings, part(&vectors, 0, dim)),
                         |gpu,
                          built: &Built<'_>,
+                         source,
                          bars: &mut EnergyBars<'_>,
                          lambda,
                          host,
                          scratch| {
                             walk(
                                 (pc, crate::HessianTable::floor(&shared.config)),
-                                (gpu, &counts, built, bars),
+                                (gpu, &counts, (built, source), bars),
                                 (lambda, host, scratch),
                                 (&mut host_info, &mut info),
                                 &mut dropped,

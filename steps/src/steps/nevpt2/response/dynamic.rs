@@ -330,18 +330,17 @@ pub(super) fn lagrangian<'a>(
 ) -> Result<QdLagrangian<()>> {
     // The walk, spelled at each call so that its closure takes the
     // Lagrangian's higher-ranked signature.
+    // `walk!(source)`, the rows form's, reads the streamed source; else the builders' own blocks.
     macro_rules! walk {
-        () => {
-            |gpu, built, bars, lambda, handoff, host, scratch| {
-                backwards(
-                    pc,
-                    w,
-                    (gpu, counts, built, bars),
-                    (lambda, handoff, host, scratch),
-                    (&mut *host_info, &mut *info),
-                )
+        ($($source:ident)?) => {
+            |gpu, built, $($source,)? bars, lambda, handoff, host, scratch| {
+                let blocks = walk!(@blocks built $($source)?);
+                let (at, ends) = ((lambda, handoff, host, scratch), (&mut *host_info, &mut *info));
+                backwards(pc, w, (gpu, counts, (built, blocks), bars), at, ends)
             }
         };
+        (@blocks $built:ident) => { &$built.blocks() };
+        (@blocks $built:ident $source:ident) => { $source };
     }
     let roots = (strings, vectors);
     let at_w = (weights, energies, w);
@@ -356,7 +355,7 @@ pub(super) fn lagrangian<'a>(
                 point,
                 roots,
                 at_w,
-                walk!(),
+                walk!(source),
                 solve,
                 (h_bar, lambda, x),
                 into,

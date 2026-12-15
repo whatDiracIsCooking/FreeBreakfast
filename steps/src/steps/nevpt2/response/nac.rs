@@ -26,7 +26,7 @@ use super::coupling::{Coupling, CouplingReport};
 use super::dynamic::Weighted;
 use super::files::Nevpt2ResponseOutput;
 use super::qd::set;
-use super::walks::density;
+use super::walks::{density, qd_forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
 use crate::steps::densities::Nevpt2;
@@ -195,20 +195,21 @@ pub(super) fn solve<'a>(
     let m = at.0.n_ao;
     let mut d_pt2 = scratch.device(GPU0, spans.d_pt2);
     let density_scope = scope!(info, "D^PT2");
-    lagrange.qd_forward(
+    qd_forward!(
+        lagrange,
         held.gpu(GPU0),
         integrals,
         (strings, vectors),
         weights,
-        |gpu, built, host, walk| {
+        |gpu, built, blocks, host, walk| {
             density(
                 pc,
-                (gpu, counts, built, &pq.t),
+                (gpu, counts, (built, blocks), &pq.t),
                 (host, walk),
                 (&mut *host_info, &mut *info),
                 &mut d_pt2,
             )
-        },
+        }
     )?;
     drop(density_scope);
     let pieces_scope = scope!(info, "d^CAS and d^PT2");

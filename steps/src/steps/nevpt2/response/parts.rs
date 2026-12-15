@@ -57,13 +57,14 @@ impl Tenants {
             .parts()
             .map(|(name, len)| format!("{name} {:.3}", gib(len * size_of::<f64>())));
         log::debug!(
-            "nevpt2_response: gpu0's scratch, device {:.3} GiB: {}; the Lagrangian's {}, {} \
-             and its one scratch the most of {}; pinned {:.3} GiB: {}",
+            "nevpt2_response: gpu0's scratch, device {:.3} GiB: {}; the Lagrangian's {}, {}, \
+             {} and its one scratch the most of {}; pinned {:.3} GiB: {}",
             gib(self.device.bytes()),
             of(|p| p.1),
             inner[0],
             inner[1],
-            inner[2..].join(", "),
+            inner[2],
+            inner[3..].join(", "),
             gib(self.pinned.bytes()),
             of(|p| p.2),
         );
