@@ -1,8 +1,9 @@
 //! `nevpt2_response`'s QD coupling (`docs/nevpt2_gradient.md`, "The
-//! coupling"): [`solve`], the three Z-vectors of a pair of QD states, h_PQ's
+//! coupling"): [`solve`], the Z-vectors of a pair of QD states, h_PQ's
 //! (the QD Lagrangian at W^PQ, with dynamic weights its q and u) and
 //! d^CAS's and d^PT2's ([`fb_mcscf::nac::Tenants::combination`], D^PT2 the
-//! latter's density, with dynamic weights each moved by its own u), their
+//! latter's density, with dynamic weights each moved by its own u; with
+//! `[nac] pieces = false` one combination of their sum), their
 //! part of the `Output` ([`Coupling`]), its scratch ([`Spans`]) and its
 //! record.
 
@@ -97,19 +98,21 @@ pub(super) fn budget(
     })
 }
 
-/// QD states P and Q's three Z-vectors into `out` (`docs/nevpt2_gradient.md`,
+/// QD states P and Q's Z-vectors into `out` (`docs/nevpt2_gradient.md`,
 /// "The coupling", "Steps"): h_PQ's by [`numerator`] at the coupling's
 /// pair, its multipliers into the host ends `z_o`, `z_c` and
-/// the QD state's part by [`set`]; D^PT2 at T^PQ ([`density`]); then
-/// d^CAS's combination at T^PQ and d^PT2's at T = 0 and D^X = D^PT2, each
-/// at `fb_mcscf::nac::tolerance` of the root gap, into the coupling's own.
+/// the QD state's part by [`set`]; D^PT2 at T^PQ ([`density`]); then, with
+/// `[nac] pieces`, d^CAS's combination at T^PQ and d^PT2's at T = 0 and
+/// D^X = D^PT2, each at `fb_mcscf::nac::tolerance` of the root gap, into
+/// the coupling's own; without, their sum, the one combination at T^PQ and
+/// D^X = D^PT2 at that tolerance, into d^CAS's place, d^PT2's zero.
 /// With `dynamic` weights the roots' G and Z-vectors first
 /// ([`Roots::solve`](super::dynamic::Roots::solve)), h_PQ's q and u by its
-/// Lagrangian, and d^CAS's and d^PT2's u each at its own right-hand side
+/// Lagrangian, and each combination's u at its own right-hand side
 /// ([`Roots::correct`](super::dynamic::Roots::correct)). With `[nac]
-/// pieces = false` d^CAS's and d^PT2's multipliers, Θ, P and u join h_PQ's
-/// (u its mix) at E_Q − E_P (`Nac<Nevpt2>`'s combine divides the pass by
-/// it).
+/// pieces = false` the summed combination's multipliers, Θ, P and u join
+/// h_PQ's (u its mix) at E_Q − E_P (`Nac<Nevpt2>`'s combine divides the
+/// pass by it).
 ///
 /// # Errors
 /// [`numerator`]'s, the walk's, the root gap's, the
@@ -230,9 +233,15 @@ pub(super) fn solve<'a>(
     let root_gap = pq.root_gap(energies)?;
     let tolerance = fb_mcscf::nac::tolerance(tolerance, root_gap);
     let zero: Vec<f64> = pq.t.iter().map(|_| 0.0).collect();
+    let d_x = || Some(part(&d_pt2, 0, m * m));
+    // Apart, d^CAS's at T^PQ and d^PT2's at T = 0 with D^X; summed, the
+    // one combination at T^PQ with D^X, into d^CAS's place, d^PT2's zero.
+    let cas = (&pq.t[..], if k.pieces { None } else { d_x() });
+    let solves = [cas, (&zero[..], d_x())];
     let mut solved = [(0.0, 0); 2];
-    for (piece, (t, d_x)) in [(&pq.t[..], None), (&zero[..], Some(part(&d_pt2, 0, m * m)))]
+    for (piece, (t, d_x)) in solves
         .into_iter()
+        .take(1 + usize::from(k.pieces))
         .enumerate()
     {
         let (z_piece, c_piece) = (
@@ -265,6 +274,15 @@ pub(super) fn solve<'a>(
         }
         solved[piece] = (got.residual, got.products);
     }
+    if !k.pieces {
+        let stream = held.gpu(GPU0).stream();
+        stream.zero(&mut part_mut(&mut k.z_o[1], 0, count))?;
+        stream.zero(&mut part_mut(&mut k.z_c[1], 0, rows))?;
+        stream.zero(&mut part_mut(&mut motion[1], 0, n_ao * n_ao))?;
+        for to in [&mut k.theta[1], &mut k.pairs[1], &mut k.u[1]] {
+            to.fill(0.0);
+        }
+    }
     drop(pieces_scope);
     let mut end = scratch.pinned(GPU0, spans.end);
     let on = held.gpu(GPU0).stream();
@@ -284,11 +302,16 @@ pub(super) fn solve<'a>(
     if k.pieces {
         return Ok(());
     }
-    // One pass: h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's.
-    let device = |p: usize| (part(&k.z_o[p], 0, count), part(&k.z_c[p], 0, rows));
-    let host = |p: usize| (&k.theta[p][..], &k.pairs[p][..], &k.u[p][..]);
-    let pieces = [0, 1].map(|p| (device(p), host(p)));
+    // One pass: h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's summed.
+    let device = (part(&k.z_o[0], 0, count), part(&k.z_c[0], 0, rows));
+    let host = (&k.theta[0][..], &k.pairs[0][..], &k.u[0][..]);
     let into = (&mut qd.theta[..], &mut qd.pairs[..], &mut qd.mix[..]);
-    sum_pieces(held.gpu(GPU0), pq.ediff, pieces, end, ((z_o, z_c), into))?;
+    sum_pieces(
+        held.gpu(GPU0),
+        pq.ediff,
+        (device, host),
+        end,
+        ((z_o, z_c), into),
+    )?;
     Ok(())
 }

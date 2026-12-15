@@ -19,7 +19,8 @@ use crate::registry::Entry;
 /// A coupling's part of the answer beside the QD state's [`super::qd::Qd`],
 /// which holds h_PQ's: the mix ρ^PQ, ζ's pair matrix and Θ; with `[nac]
 /// pieces = false` its multipliers, ζ and Θ are the summed functional's,
-/// h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's.
+/// h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's, and d^CAS's place
+/// here holds the one combination of their sum, d^PT2's zeros.
 pub(crate) struct Coupling {
     /// (P, Q), bra and ket.
     pub(crate) states: (usize, usize),
@@ -55,7 +56,9 @@ pub(crate) struct CouplingReport {
     pub(crate) root_gap: f64,
     /// h_PQ's largest |ζ_sr|.
     pub(crate) max_zeta: f64,
-    /// h_PQ's, d^CAS's and d^PT2's unreduced residuals and products.
+    /// h_PQ's, d^CAS's and d^PT2's unreduced residuals and products; with
+    /// `[nac] pieces = false` d^CAS's are their summed solve's, d^PT2's
+    /// zero.
     pub(crate) residuals: [f64; 3],
     pub(crate) products: [usize; 3],
 }
@@ -143,15 +146,19 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
 pub(super) fn line(k: &Coupling) -> String {
     let r = &k.report;
     format!(
-        "nevpt2_response: the coupling <{}|d{}>, E_Q − E_P {:.6e}, root gap {:.3e}; h_PQ's, \
-         d^CAS's and d^PT2's Z-vectors at {:.3e} in {} products{}",
+        "nevpt2_response: the coupling <{}|d{}>, E_Q − E_P {:.6e}, root gap {:.3e}; {} at \
+         {:.3e} in {} products",
         k.states.0,
         k.states.1,
         r.ediff,
         r.root_gap,
+        if k.pieces {
+            "h_PQ's, d^CAS's and d^PT2's Z-vectors, apart,"
+        } else {
+            "h_PQ's and d^CAS + d^PT2's Z-vectors, summed,"
+        },
         r.residuals.iter().fold(0.0_f64, |m, x| m.max(*x)),
         r.products.iter().sum::<usize>(),
-        if k.pieces { ", apart" } else { ", summed" }
     )
 }
 
