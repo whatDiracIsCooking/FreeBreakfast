@@ -88,7 +88,7 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BUILDS, Build, Built, Dims, Field, From, Functional, Shape, capped, put, read, read_write,
+    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Shape, capped, put, read, read_write,
     split, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
@@ -457,8 +457,8 @@ fn build_forward(
 }
 
 /// Every pair's inputs of E\[W\] over `weights.len()` roots, from `h_mo`
-/// (`Cᵀ h C`, `n_mo²` row-major), `b_mo` (B over every orbital, `[p][q][Q]`,
-/// the frozen core first) and the unit CI vectors `vectors` over `alpha`
+/// (`Cᵀ h C`, `n_mo²` row-major), `b_mo` (B over every orbital,
+/// [`super::adjoint::BMo`], whole on gpu0 or on its host end) and the unit CI vectors `vectors` over `alpha`
 /// and `beta` in the full layout, root r at `[r n_det, (r + 1) n_det)`,
 /// into `arrays` on `gpu`'s stream (the module's "The functional"), its
 /// first [`arrays_len`] doubles, with `scratch` of
@@ -476,7 +476,7 @@ fn build_forward(
 /// [`super::adjoint::builders`]'.
 #[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h_mo is n_mo²")]
 #[debug_requires(
-    eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    eq!(Into::<BMo<'_>>::into(b_mo).len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "b_mo is n_mo² n_aux"
 )]
 #[allow(
@@ -488,11 +488,11 @@ fn build_forward(
     reason = "the shared arrays, the roots' RDMs, the pairs', γ_SA and ε, in order"
 )]
 #[track_caller]
-pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
     weights: &[f64],
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
     vectors: &impl DeviceSlice<f64>,
     arrays: &'a mut impl DeviceSliceMut<f64>,
@@ -741,11 +741,11 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
-pub fn qd_adjoint<H, T>(
+pub fn qd_adjoint<'b, H, T>(
     gpu: &GpuResources,
     f: &Functional,
     weights: &[f64],
-    integrals: (Part<'_, f64>, Part<'_, f64>),
+    integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
     vectors: &impl DeviceSlice<f64>,
     walk: impl FnOnce(

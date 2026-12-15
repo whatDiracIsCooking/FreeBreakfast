@@ -22,6 +22,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
@@ -289,7 +290,7 @@ pub(super) fn lagrangian<'a>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, BMo<'_>),
     (strings, vectors): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
     (weights, energies, w): (&[f64], &[f64], &[f64]),
     (pc, counts, host_info, info): (

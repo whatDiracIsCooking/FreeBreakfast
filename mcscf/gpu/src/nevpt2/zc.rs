@@ -95,7 +95,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::{Functional, rows};
+use super::adjoint::{BMo, Functional, rows};
 use crate::{OP_N, OP_T};
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
@@ -554,14 +554,18 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`adjoint_batched_scratch`]'s.
 ///
 /// [`adjoint`]'s arithmetic with B read a batch of aux rows at a time
-/// (`docs/nevpt2_gradient.md`, "What it holds"): g and w whole first, then
-/// each batch's rows of B packed, its products D B^L and z B^L and
-/// (D B^L z) formed in two batch-sized runs, its rows of Λ^Φ added onto
-/// the caller's and its terms of f and 𝒲 summed onto theirs. The batch is
-/// the widest `scratch` holds under the tile's cap
-/// ([`super::adjoint::with_tile_cap`]), never under one row; every
-/// element of Λ^Φ is a sum over its own aux row alone, and f's and 𝒲's
-/// take their sums over the rows in the batches' order.
+/// (`docs/nevpt2_gradient.md`, "What it holds"): each batch's rows of B
+/// packed, permuted out of B whole on gpu0 (g and w whole first), or with B
+/// on its host end ([`BMo::Host`]) gathered on the host into the host end,
+/// `n_mo²` runs of the batch's width, and uploaded (its rows of g and w
+/// then of the batch), its products D B^L and z B^L and (D B^L z) formed
+/// in two batch-sized runs, its rows of Λ^Φ added onto the caller's and
+/// its terms of f and 𝒲 summed onto theirs. The batch is the widest
+/// `scratch` holds under the tile's cap
+/// ([`super::adjoint::with_tile_cap`]), and with B on the host the host
+/// end too, never under one row; every element of Λ^Φ is a sum over its
+/// own aux row alone, and f's and 𝒲's take their sums over the rows in the
+/// batches' order.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a scratch under one
@@ -578,7 +582,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "h, z and h̄ are n_mo²"
 )]
 #[debug_requires(
-    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo())
+    eq!(Into::<BMo<'_>>::into(b_mo).len(), f.counts.aux * f.n_mo() * f.n_mo())
         && eq!(lambda.len(), f.counts.aux * f.n_mo() * f.n_mo()),
     "B and Λ are n_aux n_mo²"
 )]
@@ -602,10 +606,10 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the module's table, quantity by quantity"
 )]
 #[track_caller]
-pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (weights, vectors): (&[f64], Part<'_, f64>),
     z: Part<'_, f64>,
@@ -653,6 +657,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     );
     let (mm, aa) = (m * m, a * a);
     let stream = gpu.stream();
+    let b_mo: BMo<'b> = b_mo.into();
 
     let (mut d, mut rest) = split_at_mut(scratch, mm);
     let (mut g, mut rest) = split_at_mut(&mut rest, q);
@@ -696,14 +701,26 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         *host = Some(turn_read!(stream.upload(&mut d, end)?)?);
     }
 
-    // g = B vec(D) and w = B vec(z), B an n_aux × n_mo² matrix.
-    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &d, 0.0, &mut g)?;
-    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &z, 0.0, &mut w)?;
+    // g = B vec(D) and w = B vec(z), B an n_aux × n_mo² matrix, whole
+    // where B is; from the host, a batch's rows with its batch.
+    if let BMo::Device(b_mo) = b_mo {
+        gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &d, 0.0, &mut g)?;
+        gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &z, 0.0, &mut w)?;
+    }
     stream.copy_device(&mut fock, &h_mo)?;
     stream.zero(&mut part_mut(&mut w_phi, 0, aa))?;
 
-    // A batch of aux rows at a time, `width` the widest the two runs hold.
-    let width = rows(2 * mm, q).min(rest.len() / (2 * mm));
+    // A batch of aux rows at a time, `width` the widest the two runs (and
+    // from the host the host end) hold.
+    let width = match b_mo {
+        BMo::Device(_) => rows(2 * mm, q).min(rest.len() / (2 * mm)),
+        BMo::Host(_) => rows(2 * mm, q).min(rest.len() / (2 * mm)).min(room / mm),
+    };
+    if width == 0 {
+        return Err(Error::config(format!(
+            "nevpt2 z^c adjoint: the host end is {room} doubles, under the {mm} of an aux row"
+        )));
+    }
     let (mut one, mut two) = split_at_mut(&mut rest, width * mm);
     let whole = [m, m, q];
     let mut q0 = 0;
@@ -715,11 +732,45 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             Block::of(&whole, &[0, 0, q0], &[m, m, nb]),
             Block::whole(&[m, m, nb]),
         );
-        let (g_b, w_b) = (part(&g, q0, nb), part(&w, q0, nb));
         let mut b = part_mut(&mut one, 0, nb * mm);
         let mut left = part_mut(&mut two, 0, nb * mm);
         // The batch's rows of B, `[p][r][Q]` over its rows.
-        permute(gpu, 1.0, (&b_mo, &rows_of), 0.0, (&mut b, &packed))?;
+        match b_mo {
+            BMo::Device(b_mo) => permute(gpu, 1.0, (&b_mo, &rows_of), 0.0, (&mut b, &packed))?,
+            BMo::Host(b_mo) => {
+                let mut end = crate::home(host, "nevpt2 z^c adjoint's");
+                for (to, from) in end[..nb * mm]
+                    .chunks_exact_mut(nb)
+                    .zip(b_mo.chunks_exact(q))
+                {
+                    to.copy_from_slice(&from[q0..q0 + nb]);
+                }
+                *host = Some(turn_read!(stream.upload(&mut b, end)?)?);
+                gpu.gemv(
+                    OP_N,
+                    wi,
+                    mmi,
+                    1.0,
+                    &b,
+                    wi,
+                    &d,
+                    0.0,
+                    &mut part_mut(&mut g, q0, nb),
+                )?;
+                gpu.gemv(
+                    OP_N,
+                    wi,
+                    mmi,
+                    1.0,
+                    &b,
+                    wi,
+                    &z,
+                    0.0,
+                    &mut part_mut(&mut w, q0, nb),
+                )?;
+            }
+        }
+        let (g_b, w_b) = (part(&g, q0, nb), part(&w, q0, nb));
         // 𝒲 = Σ_L w_L B_L,aa − ½ Σ_{L,r} B_L,rt (z B_L)_ru over the batch,
         // as `adjoint`'s.
         gpu.gemm_strided_batched(
@@ -858,7 +909,9 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// The `(device, host end, host work)` doubles [`adjoint_batched`] takes:
 /// [`adjoint_scratch`]'s with its two `n_aux n_mo²` products a batch of
 /// aux rows each, the widest under the tile's cap
-/// ([`super::adjoint::with_tile_cap`]), never under one row.
+/// ([`super::adjoint::with_tile_cap`]), never under one row. Its host end
+/// holds one aux row of B, `n_mo²`; with B on its host end the batch is
+/// also the widest the caller's host end holds.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
