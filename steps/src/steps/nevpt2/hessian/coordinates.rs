@@ -7,7 +7,7 @@
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -55,10 +55,12 @@ pub(super) fn to_cartesian(back: &Coordinates, parts: &mut [f64]) {
 }
 
 /// The point the tangents are taken at: the functional, h and B over
-/// every orbital, the strings and the root.
+/// every orbital, the strings and the root, and whether the tangents take
+/// PC's degenerate-pair rule.
 #[derive(Clone, Copy)]
 pub(super) struct At<'a> {
     pub(super) f: &'a Functional,
+    pub(super) pc: bool,
     pub(super) point_mo: (Part<'a, f64>, Part<'a, f64>),
     pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub(super) vector: Part<'a, f64>,
@@ -86,8 +88,10 @@ pub(super) struct Cartesian<'a> {
 ///
 /// # Errors
 /// The derivative's, the tangents' (`Numerical` for a degenerate inactive
-/// pair SC refuses, naming the Cartesian), the gemms', the zeros' and the
-/// unpacks' failures.
+/// pair SC refuses, naming the Cartesian), `Unsupported` for one PC's
+/// rule records, whose terms are not built (#3367), naming the pair, its
+/// gap and the Cartesian; the gemms', the zeros' and the unpacks'
+/// failures.
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager's pass, the point, the Cartesians, Q, the run's spans and the stacks"
@@ -106,6 +110,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
 ) -> Result<f64> {
     let At {
         f,
+        pc,
         point_mo,
         strings,
         vector,
@@ -158,7 +163,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
                 part(&lambda_o, first * count, k * count),
                 part(&lambda_c, first * dim, k * dim),
             ),
-            (first, false),
+            (first, pc),
             (
                 &mut part_mut(h_chunk, 0, k * m2),
                 &mut part_mut(b_chunk, 0, k * qm2),
@@ -167,6 +172,14 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
             end,
             work,
         )?;
+        if let Some(d) = got.degenerate.first() {
+            return Err(Error::unsupported(format!(
+                "nevpt2_hessian_response: orbitals {} and {} are a degenerate inactive pair, \
+                 ε_p − ε_q = {:.3e} Eh along Cartesian {}: PC's terms of a degenerate pair are \
+                 not built (#3367)",
+                d.p, d.q, d.gap, d.coordinate
+            )));
+        }
         max_kappa_oo = max_kappa_oo.max(got.max_kappa_oo);
         let gpu = held.gpu(GPU0);
         for (chunk, rows, stack) in [

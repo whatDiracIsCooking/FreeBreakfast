@@ -1,19 +1,26 @@
-//! The SC-NEVPT2 Hessian's chain on a card (tier 4,
+//! The SC- and PC-NEVPT2 Hessians' chain on a card (tier 4,
 //! `docs/nevpt2_hessian.md`, "The bars"): `[hessian]` beside `[nevpt2]`
 //! from the config on `tests/data/nevpt2_hessian/`'s fragments, each
-//! `fb-mcscf`'s carried reference of its name, STO-3G / cc-pVDZ-JKFIT:
-//! `h2co_skew_sto3g` (skewed formaldehyde, CAS(4,4) over `[6, 7, 8, 9]`)
-//! in coordinates turning each atom a quarter about z, the push gate's
-//! case, and in Cartesians, slow; `hcn_sto3g` (CAS(4,4) over
-//! `[5, 6, 7, 8]`) in its golden's symmetry-adapted coordinates, slow. Each is
-//! a chain run of the target, its number the chain's sum, which no
-//! `fb-mcscf` function forms; `hessian.json` holds the key's rows.
+//! `fb-mcscf`'s carried reference of its name, STO-3G / cc-pVDZ-JKFIT.
+//! SC: `h2co_skew_sto3g` (skewed formaldehyde, CAS(4,4) over
+//! `[6, 7, 8, 9]`) in coordinates turning each atom a quarter about z, a
+//! push gate's case, and in Cartesians, slow; `hcn_sto3g` (CAS(4,4) over
+//! `[5, 6, 7, 8]`) in its golden's symmetry-adapted coordinates, slow.
+//! PC, at the default `[hessian] pc_floor`, 1e-10: `nh3_cs_sto3g` (Cs
+//! ammonia, CAS(2,2) over `[3, 5]`) in Cartesians, every block, the other
+//! push gate's case, the cheapest; `h2co_skew_sto3g` in Cartesians and
+//! `hcn_sto3g` in its coordinates, slow. Each is a chain run of the
+//! target, its number the chain's sum, which no `fb-mcscf` function
+//! forms; `hessian.json` holds the key's rows, and under PC `pc_floor`,
+//! each class's `kept` and its `lift_step`.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
-//!   (2.1e-7 hartree/bohr² at its largest for hcn, 1.8e-7 for h2co), in
+//!   or `pc.bar[i][j]` (SC: 2.1e-7 hartree/bohr² at its largest for hcn,
+//!   1.8e-7 for h2co; PC: 2.1e-7, 1.8e-7 and 5.5e-8 for nh3), in
 //!   the frame the reference states its Hessians in, its
-//!   `coordinates.vectors` (the identity for `h2co_skew_sto3g`): the
+//!   `coordinates.vectors` (the identity for `h2co_skew_sto3g`, the
+//!   symmetry-adapted coordinates for the other two): the
 //!   semi-numerical Hessian's own error, the ladder's floor, which the
 //!   analytic one's (its solves' residuals at 1e-10 through the
 //!   first-order form, ~1e-9) is far under.
@@ -111,17 +118,23 @@ fn key(q: &[Vec<f64>]) -> String {
     format!("coordinates = [{}]\n", rows.join(", "))
 }
 
-/// `[hessian]` beside `[nevpt2]` on the fragment `name`, from its own SCF,
-/// in the coordinates `q` when given, into `output`: every element of the
-/// reported Cartesian Hessian, taken into the reference's frame, within
-/// its bar, the asymmetry and the sum rule under theirs, the CASSCF's
-/// energy the reference's, and `hessian.json`'s `coordinates` the key's.
+/// `[hessian]` beside `[nevpt2]` at `contraction` (`"sc"` or `"pc"`) on
+/// the fragment `name`, from its own SCF, in the coordinates `q` when
+/// given, into `output`: every element of the reported Cartesian Hessian,
+/// taken into the reference's frame, within its bar, the asymmetry and the
+/// sum rule under theirs, the CASSCF's energy the reference's, and
+/// `hessian.json`'s `coordinates` the key's; under PC its `pc_floor` the
+/// default and its `kept` and `lift_step` each class's.
 // FULL CHAIN: the cases' geometries have no committed run directory, and
 // the chain reads the CASSCF's solution, which none holds.
-fn the_sc_hessian_matches(name: &str, q: Option<&[Vec<f64>]>, output: &str) {
+fn the_hessian_matches(contraction: &str, name: &str, q: Option<&[Vec<f64>]>, output: &str) {
     let want = reference(name);
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let text = text.replace(
+        "contraction = \"sc\"",
+        &format!("contraction = \"{contraction}\""),
+    );
     let coordinates = q.map(key).unwrap_or_default();
     let text = format!("{text}[hessian]\nterms = true\n{coordinates}");
     let mut config = Config::parse(&text, &dir).unwrap();
@@ -133,7 +146,8 @@ fn the_sc_hessian_matches(name: &str, q: Option<&[Vec<f64>]>, output: &str) {
     println!("E_CASSCF {casscf:.12} against {e_casscf:.12}");
     assert!((casscf - e_casscf).abs() <= ENERGY_BAR, "E_CASSCF {casscf}");
     let out = ran.plan.output(Nevpt2HessianStep);
-    let (hessian, bar) = (square(&want["sc"]["hessian"]), square(&want["sc"]["bar"]));
+    let want_h = &want[contraction];
+    let (hessian, bar) = (square(&want_h["hessian"]), square(&want_h["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
     for (name, part) in out.terms() {
         let top = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
@@ -192,6 +206,22 @@ fn the_sc_hessian_matches(name: &str, q: Option<&[Vec<f64>]>, output: &str) {
         ),
         None => assert!(record.get("coordinates").is_none(), "no coordinates"),
     }
+    if contraction == "pc" {
+        println!(
+            "pc_floor {}, kept {}, lift_step {}",
+            record["pc_floor"], record["kept"], record["lift_step"]
+        );
+        assert_eq!(
+            record["pc_floor"].as_f64(),
+            Some(1e-10),
+            "the default floor"
+        );
+        for key in ["kept", "lift_step"] {
+            let classes = record[key].as_array().map(Vec::len);
+            assert_eq!(classes, Some(8), "{key}: one a class");
+        }
+        assert!(record.get("defect").is_none(), "no SC report under PC");
+    }
 }
 
 /// `hcn_sto3g` in its golden's symmetry-adapted coordinates (C2v's A1, B1
@@ -208,7 +238,7 @@ fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
         return;
     }
     let q = rows(&reference("hcn_sto3g")["coordinates"]["vectors"]);
-    the_sc_hessian_matches("hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
+    the_hessian_matches("sc", "hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
 }
 
 /// `h2co_skew_sto3g` in Cartesians, the key absent: #3363's numbers. A
@@ -222,7 +252,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_sc_hessian_matches("h2co_skew_sto3g", None, "nevpt2_hessian_sc");
+    the_hessian_matches("sc", "h2co_skew_sto3g", None, "nevpt2_hessian_sc");
 }
 
 /// `h2co_skew_sto3g` in coordinates that turn each atom's x and y a
@@ -239,7 +269,46 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
         let x = 3 * a;
         (q[x][x + 1], q[x + 1][x], q[x + 2][x + 2]) = (1.0, -1.0, 1.0);
     }
-    the_sc_hessian_matches("h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
+    the_hessian_matches("sc", "h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
+}
+
+/// The PC Hessian of `nh3_cs_sto3g` in Cartesians, every block, its
+/// reference's frame its symmetry-adapted coordinates: the push gate's PC
+/// case, the cheapest of the three.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
+    the_hessian_matches("pc", "nh3_cs_sto3g", None, "nevpt2_hessian_pc_nh3");
+}
+
+/// The PC Hessian of `h2co_skew_sto3g` in Cartesians. A slow case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_hessian_matches("pc", "h2co_skew_sto3g", None, "nevpt2_hessian_pc_h2co");
+}
+
+/// The PC Hessian of `hcn_sto3g` in its golden's symmetry-adapted
+/// coordinates, the product taken along them. A slow case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let q = rows(&reference("hcn_sto3g")["coordinates"]["vectors"]);
+    the_hessian_matches("pc", "hcn_sto3g", Some(&q), "nevpt2_hessian_pc_hcn");
 }
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]
