@@ -8,12 +8,14 @@
 
 mod coupling;
 mod dynamic;
+mod edge;
 mod files;
 pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
 mod parts;
 pub(in crate::steps) mod prelude;
 mod qd;
+mod qd_record;
 pub(in crate::steps) mod tenants;
 mod walks;
 
@@ -39,6 +41,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::nac::Nac;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
+pub(crate) use edge::Gaps;
 pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
 pub(crate) use nac::states as coupling_states;
@@ -71,6 +74,11 @@ use walks::walk_back as walk;
 ///    where a class kept below 1e-10 is refused before the solve): E_corr
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf]
 ///    response_tolerance` and the symmetry gate, refused past 1e-8.
+///
+/// Of a QD state in a Hessian's run, the table of divisions comes between
+/// H_eff and the Lagrangian (the `edge` module's): the ensemble's edge by
+/// one more CI solve over n + 1 roots, and two roots or the edge under
+/// 1e-8 Eh refused before any CP solve.
 ///
 /// Its `Output` is (Z, z), z^c, the extra MO adjoint (h̄, Λ, X), the class
 /// energies and the diagnostics; the plan holds no `nevpt2` energy step.
@@ -168,7 +176,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
     /// walk's (a PC refusal, the step's error; in a Hessian's run a PC class
-    /// kept below 1e-10, `Numerical`), z^c's (`Numerical` for a
+    /// kept below 1e-10, `Numerical`), of a QD state in a Hessian's run
+    /// the edge's solve's and the divisions' (`Numerical` naming two roots,
+    /// or the last and the edge, under 1e-8 Eh), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
     /// and the gate's, `Numerical` naming the block past 1e-8.
     fn compute(
@@ -207,6 +217,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let Point {
                     strings,
                     e_core,
+                    sigma,
                     into,
                     integrals,
                     mut relaxed,
@@ -239,6 +250,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, into)), mult_ediff));
                     let dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
+                    let mut edge = t.edge.map(|s| s.carve(scratch));
                     qd::solve(
                         out,
                         &mut lagrange,
@@ -246,6 +258,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         held,
                         ((c, h), integrals, (strings, vectors), (weights, energies)),
                         (pc, &counts, k, coupling, dynamic),
+                        (edge.as_mut(), sigma),
                         (&mut relaxed, diagonal, tolerance),
                         (&mut h_bar, &mut x),
                         (&mut h_zo[..], &mut h_zc[..]),

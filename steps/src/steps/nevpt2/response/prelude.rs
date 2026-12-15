@@ -4,6 +4,7 @@
 //! (`docs/nevpt2_gradient.md`, "What it holds").
 
 use fb_basis::BasisSet;
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Lease, PinnedScratch};
@@ -20,8 +21,8 @@ use fb_mcscf::zvector::response_tolerance_for;
 use super::tenants::{PreludeSpans, integrals};
 use crate::steps::GPU0;
 
-/// What [`prelude`] hands its body: the strings on gpu0, the core energy
-/// and the active-space integrals, h and B over every orbital on gpu0
+/// What [`prelude`] hands its body: the strings on gpu0, the core energy,
+/// H₀'s sigma and the active-space integrals, h and B over every orbital on gpu0
 /// (`n_mo²` and `[p][q][Q]`; B empty where the layout holds it on its host
 /// end alone, `tenants::layout`'s), H̃ over H at [`response_tolerance_for`]
 /// the Z-vector's, g and H's diagonal over the packed pairs on the host,
@@ -30,6 +31,7 @@ use crate::steps::GPU0;
 pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
     pub(in crate::steps) e_core: f64,
+    pub(in crate::steps) sigma: &'p Sigma<'p>,
     pub(in crate::steps) into: &'p ActiveSpaceInto<'p>,
     pub(in crate::steps) integrals: (Part<'p, f64>, Part<'p, f64>),
     pub(in crate::steps) relaxed: RelaxedHessian<'p, 'l>,
@@ -183,6 +185,7 @@ pub(in crate::steps) fn prelude<'l, R>(
         Point {
             strings,
             e_core,
+            sigma: &sigma,
             into: &into,
             integrals: (
                 part(&h_mo, 0, m * m),

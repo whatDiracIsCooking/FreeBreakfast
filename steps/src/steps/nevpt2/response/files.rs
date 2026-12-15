@@ -2,13 +2,12 @@
 //! (`docs/step_files.md`, "Files"): `nevpt2_response.json`, the
 //! diagnostics and the class energies, which a load reads, and of a QD
 //! state its `quasi_degenerate` record (the state, H_eff's eigenvalues, the
-//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ, `max_zeta`,
-//! `root_gap` and `heff_gap`), and with dynamic weights
+//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ and the
+//! gaps, [`super::qd_record`]'s), and with dynamic weights
 //! `response_residuals`, each root's Z-vector's true residual; the
 //! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
 //! (`nevpt2_z_ci.npy`, every root's full layout, root r's from `r dim`)
-//! and z^c
-//! (`nevpt2_inactive.npy`, `n_mo × n_mo`); and the extra MO adjoint #3530's
+//! and z^c (`nevpt2_inactive.npy`, `n_mo × n_mo`); and the extra MO adjoint #3530's
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
@@ -24,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use super::Nevpt2ResponseStep;
 use super::coupling::{self, Coupling, CouplingRecord};
 use super::nac;
-use super::qd::{self, Qd, QdRecord};
+use super::qd::{self, Qd};
+use super::qd_record::{self, QdRecord};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::File;
 use crate::registry::Entry;
@@ -246,7 +246,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         frozen_core: out.frozen,
         report: out.report,
         classes,
-        quasi_degenerate: out.qd.as_ref().map(qd::record),
+        quasi_degenerate: out.qd.as_ref().map(qd_record::record),
         response_residuals: out.residuals.to_vec(),
         coupling: out.coupling.as_ref().map(coupling::record),
     };
@@ -272,7 +272,7 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
             config.1
         )));
     }
-    qd::read_back(r.quasi_degenerate, out.qd.as_mut())?;
+    qd_record::read_back(r.quasi_degenerate, out.qd.as_mut())?;
     if r.response_residuals.len() != out.residuals.len() {
         return Err(Error::config(format!(
             "[{}] load = true: '{RECORD}' holds {} roots' response residuals, not the config's {}",

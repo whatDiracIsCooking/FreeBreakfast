@@ -172,8 +172,8 @@ pub struct Nevpt2HessianOutput {
 
 /// A QD state's fields of `hessian.json` (`docs/nevpt2_hessian.md`,
 /// "Config"): the state, W = R_P R_Pᵀ (`n × n` row-major), ρ = diag W,
-/// H_eff's eigenvalues ascending, max |ζ_sr|, and term (ii)'s share, max
-/// |term (ii)| over max |H|.
+/// H_eff's eigenvalues ascending, max |ζ_sr|, term (ii)'s share, max
+/// |term (ii)| over max |H|, and the table of divisions' `gaps`.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct QdRecord {
     pub(super) state: usize,
@@ -182,6 +182,7 @@ pub(super) struct QdRecord {
     pub(super) eigenvalues: Vec<f64>,
     pub(super) max_zeta: f64,
     pub(super) term_ii_share: f64,
+    pub(super) gaps: crate::steps::nevpt2::response::Gaps,
 }
 
 /// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
@@ -346,6 +347,7 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             ("max_kappa_oo", json!(r.max_kappa_oo)),
             ("max_zeta", json!(qd.max_zeta)),
             ("term_ii_share", json!(qd.term_ii_share)),
+            ("gaps", json!(qd.gaps)),
         ] {
             record[key] = value;
         }

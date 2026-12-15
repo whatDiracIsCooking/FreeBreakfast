@@ -541,6 +541,140 @@ fn a_class_kept_under_1e_10_is_refused_before_the_lagrangian() {
     assert!(kept < 1e-10, "Sr keeps {kept}");
 }
 
+/// `h2co_c2v_sto3g` as an SC-QD state average over two roots: the
+/// refusals' case of [`the_qd_divisions_are_refused_before_anything_runs`].
+fn qd_c2v_text() -> String {
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
+    (text.replace(
+        "conv_tol_grad = 1e-10\n",
+        "conv_tol_grad = 1e-10\nnroots = 2\n",
+    ))
+    .replace(
+        "contraction = \"pc\"",
+        "contraction = \"sc\"\nquasi_degenerate = true",
+    )
+}
+
+/// The CASSCF's run `from`'s files into a fresh `name`, its `casscf.json`'s
+/// `energies` replaced by `edit`'s of them; the QD Hessian of state 0 over
+/// it with `[casscf] load`: its error, `Numerical`, its message and
+/// seconds printed.
+// FULL CHAIN: the case's geometry has no committed run directory; the
+// CASSCF is loaded, from the case's own run, its energies edited.
+fn refused_with(
+    from: &Path,
+    name: &str,
+    edit: impl FnOnce(&mut [f64]),
+) -> fb_core::error_handling::Error {
+    let input = common::fresh_output(&format!("{name}_input"));
+    std::fs::create_dir_all(&input).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, input.join(path.file_name().unwrap())).unwrap();
+    }
+    let at = input.join("casscf.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+    let mut energies: Vec<f64> = (record["energies"].as_array().unwrap().iter())
+        .map(|e| e.as_f64().unwrap())
+        .collect();
+    edit(&mut energies);
+    record["energies"] = serde_json::json!(energies);
+    std::fs::write(&at, record.to_string()).unwrap();
+    let text = qd_c2v_text().replace("[casscf]\n", "[casscf]\nload = true\n");
+    let text = format!("{text}[hessian]\nroot = 0\n");
+    let mut config = Config::parse(&text, &common::data("nevpt2_hessian")).unwrap();
+    config.input = Some(input);
+    config.output = Some(common::fresh_output(name));
+    let started = std::time::Instant::now();
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("{name}: the QD Hessian is refused");
+    };
+    println!(
+        "{name}: refused in {:.2} s at {}: {error}",
+        started.elapsed().as_secs_f64(),
+        error.origin
+    );
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    error
+}
+
+/// `cpp-final`'s `RefusesBeforeAnythingRuns` (#4181): SC-QD on
+/// `h2co_c2v_sto3g` over two roots, whose CASSCF (and its SC-QD energy,
+/// for H_eff) one run writes, and a CASCI of three roots at its orbitals
+/// (`[casci] start = "input"`) the edge E_2. The QD Hessian of state 0 is
+/// then run over a `casscf.json` whose energies are edited, and refused
+/// `Numerical` by `nevpt2_response` after H_eff, before its Lagrangian and
+/// its CP solves, the run's first error (the plan's other readers of the
+/// CASSCF, `casscf_response` and `nevpt2_eigenvector_response`, run
+/// beside it and refuse on their own, their errors after it), naming
+/// what is close:
+/// root 1 at root 0 + 5e-9 ("CASSCF roots 0 and 1"); root 1 at E_2 − 5e-9
+/// ("the ensemble's edge, roots 1 and 2"); and root 1 at E_1 + H_00 −
+/// H_11, where the two roots are of different irreps, so H_eff's coupling
+/// vanishes (checked under 1e-10) and its eigenvalues meet ("states 0 and
+/// 1 of H_eff"). The push gate's divisions case: the edited runs stop at
+/// the forward walk.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_qd_divisions_are_refused_before_anything_runs() {
+    let dir = common::data("nevpt2_hessian");
+    let written = common::fresh_output("nevpt2_qd_divisions_casscf");
+    let mut config = Config::parse(&qd_c2v_text(), &dir).unwrap();
+    config.output = Some(written.clone());
+    run(config, Backing::Real).expect("the CASSCF and its SC-QD energy");
+    let json = |at: &Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(at).unwrap()).unwrap()
+    };
+    let energy = json(&written.join("nevpt2.json"));
+    let qd = &energy["quasi_degenerate"]["effective_hamiltonian"];
+    let h = |i: usize, j: usize| qd[i][j].as_f64().unwrap();
+    println!("H_eff {qd}");
+    assert!(h(0, 1).abs() <= 1e-10, "the roots' coupling {}", h(0, 1));
+    let casci = "[molecule]\nxyz = \"h2co_c2v_sto3g.xyz\"\ncharge = 0\nmultiplicity = 1\n\
+         [basis]\nname = \"sto-3g\"\n[eri]\n\
+         aux_basis = \"cc-pvdz-jkfit\"\n[scf]\nenergy_tolerance = 1e-12\n\
+         commutator_tolerance = 1e-10\n[casci]\nncas = 6\nnelecas = 6\n\
+         active = [5, 6, 7, 8, 9, 10]\nnroots = 3\nstart = \"input\"\n";
+    let mut config = Config::parse(casci, &dir).unwrap();
+    config.input = Some(written.clone());
+    let edge_run = common::fresh_output("nevpt2_qd_divisions_casci");
+    config.output = Some(edge_run.clone());
+    run(config, Backing::Real).expect("the CASCI at the CASSCF's orbitals");
+    let edge = json(&edge_run.join("casci.json"))["energies"][2]
+        .as_f64()
+        .unwrap();
+    println!("the edge E_2 {edge:.12}");
+
+    let at = |e: &fb_core::error_handling::Error, file: &str, names: &str| {
+        let text = e.to_string();
+        assert!(e.origin.file().ends_with(file), "{file}'s: {text}");
+        assert!(e.message.contains(names), "names {names}: {text}");
+        let step = text.find("[step '").map(|i| &text[i..]);
+        assert!(
+            step.is_some_and(|s| s.starts_with("[step 'nevpt2_response']")),
+            "{text}"
+        );
+    };
+    let e = refused_with(&written, "nevpt2_qd_divisions_roots", |e| {
+        e[1] = e[0] + 5e-9
+    });
+    at(&e, "divisions.rs", "CASSCF roots 0 and 1");
+    let e = refused_with(&written, "nevpt2_qd_divisions_edge", |e| e[1] = edge - 5e-9);
+    at(&e, "divisions.rs", "the ensemble's edge, roots 1 and 2");
+    let e = refused_with(&written, "nevpt2_qd_divisions_qd", |e| {
+        e[1] += h(0, 0) - h(1, 1)
+    });
+    at(&e, "lagrangian.rs", "states 0 and 1 of H_eff");
+}
+
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]
 /// parses it, with `[hessian]` and `tables` after it.
 // FULL CHAIN: the committed run directories hold the SCF alone, and the
@@ -701,7 +835,8 @@ const H4: QdCase = QdCase {
 /// the asymmetry under 1e-9 of max |H| and the sum over atoms under
 /// 1e-7, each also under the state's largest bar; `hessian.json`'s
 /// state, ρ summing to 1 within 1e-12, W of trace 1 and ρ its diagonal,
-/// an eigenvalue a root, the maxima and term (ii)'s share finite; and
+/// an eigenvalue a root, the maxima and term (ii)'s share finite, and
+/// every one of `gaps` finite and above its floor; and
 /// each of `nevpt2_hessian_response`'s parts symmetric under 1e-9 of the
 /// largest share it sums (each is symmetric to its solves' residuals,
 /// times what they multiply), ζ's the report's `zeta_shares`. Prints
@@ -839,6 +974,24 @@ fn the_qd_state_matches(
         "term_ii_share",
     ] {
         assert!(record[key].as_f64().is_some_and(f64::is_finite), "{key}");
+    }
+    // The table of divisions (#4181): every gap finite and above its
+    // floor, 1e-8 Eh for the three refused, 1e-6 for the inactive pair's
+    // rule, and a denominator, which is never refused, positive.
+    let gaps = &record["gaps"];
+    println!("gaps {gaps}");
+    for (key, floor) in [
+        ("qd_gap", 1e-8),
+        ("root_gap", 1e-8),
+        ("edge_gap", 1e-8),
+        ("min_inactive_gap", 1e-6),
+        ("min_denominator", 0.0),
+    ] {
+        let gap = gaps[key].as_f64();
+        assert!(
+            gap.is_some_and(|g| g.is_finite() && g > floor),
+            "gaps.{key} {gap:?}"
+        );
     }
     for part in ["root_hessian", "zeta", "term_ii"] {
         assert!(record["terms"].get(part).is_some(), "terms: {part}");
