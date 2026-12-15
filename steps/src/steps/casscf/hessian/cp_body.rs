@@ -1,14 +1,16 @@
 //! `casscf_hessian_response`'s `compute`: its inputs read off the bus,
 //! `fb_mcscf::df_hessian::cp_response` over them and the step's lease
 //! (#3888), a state average's M¹, S^x and h^x filled from
-//! `hessian_shell`'s store ([`every_first`]).
+//! `hessian_shell`'s store ([`every_first`]); beside a QD `[nevpt2]`
+//! [`cp_columns`](fb_mcscf::df_hessian::cp_columns) alone (#4126).
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, View};
-use fb_mcscf::df_hessian::{CpInputs, CpOutput, CpStacks, CpZ, cp_layout, cp_response};
+use fb_mcscf::df_hessian::{CpInputs, CpOutput, CpStacks, CpZ, cp_columns, cp_layout, cp_response};
 
+use super::beside_qd;
 use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
@@ -104,6 +106,11 @@ pub(super) fn compute(
         rho: &mut out.rho,
         columns: out.columns,
     };
+    // Beside a QD [nevpt2] the CP columns alone: the root's terms are
+    // nevpt2_hessian_response's (`docs/nevpt2_hessian.md`, "Steps").
+    if averaged && beside_qd(&shared.config) {
+        return cp_columns(x, held, (t, scratch), &mut into);
+    }
     let first = |to: (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {
         every_first(shared, aux, &store, to);
     };

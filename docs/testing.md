@@ -1673,6 +1673,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `nevpt2_hessian_response` parts on `h2co_skew_ccpvdz_sa3`, each
   symmetric to 1e-9 of its largest, ζ's xx share's too (#4123), one
   chain, 81 s on the gfx1200 in debug; as the last, no QD case is fast.
+- `fb-steps`' `the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
+  `casscf_df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's
+  shares, and `casscf_hessian_response`'s CP columns alone, on
+  `h2co_skew_ccpvdz_sa3`, each written file within 1e-12 of the step's
+  `Output` (#4126), one chain, 77 s on the RTX 3080 in debug; as the
+  last, no QD case is fast.
 - `fb-steps`' `the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), the chain on `hcn_sto3g` in
   its golden's coordinates, one chain, about 85 s on the gfx1200 against

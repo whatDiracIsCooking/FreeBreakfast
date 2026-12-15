@@ -1,14 +1,16 @@
 //! `casscf_df_hessian`'s run of atoms ([`atoms`]), the weights its
 //! scratch is laid out at ([`layout_weights`]), a run's h^x
 //! ([`core_first`]) and its calls' least of the ERI buffer
-//! ([`hessian_least`]), in a module of their own beside the steps, which
-//! would pass their length's cap with them; its scratch is
-//! [`BodySpans`]'.
+//! ([`hessian_least`]), and `[hessian]`'s refusals beside `[casscf]` and
+//! `[nevpt2]` ([`refused`], [`nevpt2_refused`]), in a module of their own
+//! beside the steps, which would pass their length's cap with them; its
+//! scratch is [`BodySpans`]' ([`body_spans`]).
 
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Error, Result};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
@@ -19,11 +21,52 @@ use fb_mcscf::df_hessian::{BodySpans, cp_layout};
 use fb_mcscf::solve::resolved;
 use fb_mcscf::{derivative, exy, hessian_explicit};
 
-use crate::bus::Shared;
+use crate::bus::{Config, Shared};
+use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
+use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::sum::Gradient;
+use crate::steps::hessian::HessianTable;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
+use crate::steps::selection::Space;
+use crate::{Contraction::Sc, Nevpt2Step};
+
+/// `casscf_df_hessian`'s scratch on gpu0 at a run of `most` atoms, the
+/// space and its strings `(space, sets)` and the [`layout_weights`]: the
+/// body's [`BodySpans`], and beside a QD `[nevpt2]` ([`super::beside_qd`])
+/// ζ's shares' tenants past them ([`BodySpans::with_zeta`]), for
+/// `mem_budget`, the body and [`atoms`] alike.
+///
+/// # Errors
+/// [`BodySpans::new`]'s and [`BodySpans::with_zeta`]'s.
+pub(super) fn body_spans(
+    shared: &Shared,
+    (space, sets): (&Space, &(StringSet, StringSet)),
+    most: usize,
+    (weights, dynamic): (&[f64], bool),
+) -> Result<BodySpans> {
+    let dims = &shared.dims;
+    let (nc, a) = (space.n_core, space.n_act);
+    let spans = BodySpans::new(
+        (&dims.eri, dims.n_atom),
+        (nc, a),
+        sets,
+        most,
+        (weights, dynamic),
+    )?;
+    if !super::beside_qd(&shared.config) {
+        return Ok(spans);
+    }
+    let dim = sets.0.count() * sets.1.count();
+    spans.with_zeta(
+        (&dims.eri, dims.n_atom),
+        (nc, a),
+        (dim, weights.len()),
+        most,
+    )
+}
 
 /// The weights [`BodySpans`] are laid out at, from `[casscf]`'s: the resolved
 /// fixed ones, or with `dynamic_weights_beta` distinct ones, `2 (r + 1) /
@@ -80,14 +123,7 @@ pub(super) fn atoms(shared: &Shared) -> usize {
         let Some(((space, sets), (weights, dynamic))) = &at else {
             return (device, pinned);
         };
-        let at_s = BodySpans::new(
-            (&dims.eri, dims.n_atom),
-            (space.n_core, space.n_act),
-            sets,
-            s,
-            (weights, *dynamic),
-        )
-        .map(|t| t.bytes());
+        let at_s = body_spans(shared, (space, sets), s, (weights, *dynamic)).map(|t| t.bytes());
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
         let cp = cp_layout(
             &dims.eri,
@@ -196,4 +232,63 @@ pub(super) fn every_first(
         first_derivatives(shared, aux, store, (m1, s_x));
         core_first(shared, (store, charges.as_deref()), &every, (hx, vx));
     });
+}
+
+/// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
+/// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
+/// files being `[casscf_hessian]`'s; a `root` past the last
+/// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
+/// `[hessian]`'s line, since `casscf_response` solves one root's z.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result<()> {
+    if table.load || table.write.is_some() {
+        return Err(Error::config(format!(
+            "{at}: [hessian] load or write beside [casscf], whose Hessian's files are \
+             [casscf_hessian]'s"
+        )));
+    }
+    let casscf = config.options::<CasscfStep>();
+    let root = table.root.unwrap_or(0);
+    if root >= casscf.nroots {
+        return Err(Error::config(format!(
+            "{at}: [hessian] root = {root}: past the last of [casscf]'s {} roots, 0-based",
+            casscf.nroots
+        )));
+    }
+    let gradient = config.options::<Gradient<Scf>>().root.unwrap_or(0);
+    if config.written::<Gradient<Scf>>() && gradient != root {
+        return Err(Error::config(format!(
+            "{at}: [hessian] root = {root} beside [gradient] root = {gradient}: casscf_response \
+             solves one root's z, so the two are one root"
+        )));
+    }
+    Ok(())
+}
+
+/// `[hessian]` beside `[nevpt2]`, at `at`, `[hessian]`'s line
+/// (`docs/nevpt2_hessian.md`, "Config"), in order, each `InvalidConfig`
+/// naming the keys: a `[casci]`; `frozen_core` but `false` or 0; a
+/// `pc_floor` negative, not finite or under SC; two or more roots without
+/// `quasi_degenerate`; [`refused`]'s, past the last root at one, not 0.
+pub(crate) fn nevpt2_refused(t: &HessianTable, c: &Config, at: &str) -> Result<()> {
+    let (nevpt2, roots) = (c.options::<Nevpt2Step>(), c.options::<CasscfStep>().nroots);
+    let head = format!("{at}: [hessian] beside [nevpt2]");
+    let no = |why: &str| Err(Error::config(format!("{head} {why}")));
+    let floor = (t.pc_floor).filter(|f| !f.is_finite() || *f < 0.0 || nevpt2.contraction.eq(&Sc));
+    match () {
+        () if c.written::<CasciStep>() => no("over a [casci]: its reference is a [casscf]"),
+        () if nevpt2.frozen_core != Some(0) => no("with [nevpt2] frozen_core: the tangent and \
+            the products are all-electron; set frozen_core = false"),
+        () if let Some(f) = floor => no(&format!(
+            "with [hessian] pc_floor = {f}: PC's floor, finite and 0 or more, under [nevpt2] \
+             contraction = \"pc\" alone"
+        )),
+        () if !nevpt2.quasi_degenerate && roots > 1 => no(&format!(
+            "over [casscf] nroots = {roots} without quasi_degenerate: a state average's root's \
+             NEVPT2 Hessian is the QD Hessian's"
+        )),
+        () => refused(t, c, at),
+    }
 }

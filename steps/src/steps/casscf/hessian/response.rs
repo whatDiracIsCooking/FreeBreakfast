@@ -215,7 +215,11 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// join them ([`fb_mcscf::dynamic_hessian::corrections`]). Its scopes
     /// `hessian`, `solve`, `response`, and at a state average
     /// `root_hessian`, `integrals`, `third`, `lxl` and `rotation`, with
-    /// dynamic weights `corrections`.
+    /// dynamic weights `corrections`. Beside a QD `[nevpt2]`
+    /// (`docs/nevpt2_hessian.md`, "Steps") the block solve and its mixing
+    /// refusal alone ([`cp_columns`](fb_mcscf::df_hessian::cp_columns)):
+    /// no root's terms and no response, which stay zero, those being
+    /// `nevpt2_hessian_response`'s.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', and
