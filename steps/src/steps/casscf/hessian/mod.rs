@@ -35,8 +35,15 @@
 //! root's with a root the last axis, where the step held them all (not
 //! walked a root at a time), `casscf_energy_derivative.npy`, E_s^(x) +
 //! V_nn^x (the field's E_s^(F) past it), and `casscf_roots_z_rhs.npy`,
-//! z·G_s^x, `nroots × n_x` each; each Fortran. The store and its
-//! partner are in no file.
+//! z·G_s^x, `nroots × n_x` each; each Fortran. Beside a QD `[nevpt2]`
+//! ([`beside_qd`]) the root's own are at the state's mix ρ, and
+//! `casscf_root_rhs_theta.npy` holds every pair, `nroots (nroots − 1) / 2 ×
+//! n_x`, zero where a pair's two weights of ρ are equal; and ζ's shares,
+//! `casscf_zeta_skeleton.npy`, ∂²T/∂R∂R, `3 n_atom × 3 n_atom` in C order,
+//! and `casscf_zeta_mixed.npy`, ∂²T/∂R∂λ, `count + dim nroots + nroots
+//! (nroots − 1) / 2` a coordinate × `3 n_atom`, Fortran
+//! ([`CasscfDfHessianOutput::zeta`]). The store and its partner are in no
+//! file.
 
 mod body;
 mod cp;
@@ -52,75 +59,25 @@ mod total;
 
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
+pub(crate) use tenants::{nevpt2_refused, refused};
+
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::HeapSlab;
 
+use crate::Nevpt2Step;
 use crate::bus::Config;
-use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::densities::Scf;
-use crate::steps::gradient::sum::Gradient;
-use crate::steps::hessian::HessianTable;
-use crate::{Contraction::Sc, Nevpt2Step};
 
-/// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
-/// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
-/// files being `[casscf_hessian]`'s; a `root` past the last
-/// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
-/// `[hessian]`'s line, since `casscf_response` solves one root's z.
-///
-/// # Errors
-/// Those refusals.
-pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result<()> {
-    if table.load || table.write.is_some() {
-        return Err(Error::config(format!(
-            "{at}: [hessian] load or write beside [casscf], whose Hessian's files are \
-             [casscf_hessian]'s"
-        )));
-    }
-    let casscf = config.options::<CasscfStep>();
-    let root = table.root.unwrap_or(0);
-    if root >= casscf.nroots {
-        return Err(Error::config(format!(
-            "{at}: [hessian] root = {root}: past the last of [casscf]'s {} roots, 0-based",
-            casscf.nroots
-        )));
-    }
-    let gradient = config.options::<Gradient<Scf>>().root.unwrap_or(0);
-    if config.written::<Gradient<Scf>>() && gradient != root {
-        return Err(Error::config(format!(
-            "{at}: [hessian] root = {root} beside [gradient] root = {gradient}: casscf_response \
-             solves one root's z, so the two are one root"
-        )));
-    }
-    Ok(())
-}
-
-/// `[hessian]` beside `[nevpt2]`, at `at`, `[hessian]`'s line
-/// (`docs/nevpt2_hessian.md`, "Config"), in order, each `InvalidConfig`
-/// naming the keys: a `[casci]`; `frozen_core` but `false` or 0; a
-/// `pc_floor` negative, not finite or under SC; two or more roots without
-/// `quasi_degenerate`; [`refused`]'s, past the last root at one, not 0.
-pub(crate) fn nevpt2_refused(t: &HessianTable, c: &Config, at: &str) -> Result<()> {
-    let (nevpt2, roots) = (c.options::<Nevpt2Step>(), c.options::<CasscfStep>().nroots);
-    let head = format!("{at}: [hessian] beside [nevpt2]");
-    let no = |why: &str| Err(Error::config(format!("{head} {why}")));
-    let floor = (t.pc_floor).filter(|f| !f.is_finite() || *f < 0.0 || nevpt2.contraction.eq(&Sc));
-    match () {
-        () if c.written::<CasciStep>() => no("over a [casci]: its reference is a [casscf]"),
-        () if nevpt2.frozen_core != Some(0) => no("with [nevpt2] frozen_core: the tangent and \
-            the products are all-electron; set frozen_core = false"),
-        () if let Some(f) = floor => no(&format!(
-            "with [hessian] pc_floor = {f}: PC's floor, finite and 0 or more, under [nevpt2] \
-             contraction = \"pc\" alone"
-        )),
-        () if !nevpt2.quasi_degenerate && roots > 1 => no(&format!(
-            "over [casscf] nroots = {roots} without quasi_degenerate: a state average's root's \
-             NEVPT2 Hessian is the QD Hessian's"
-        )),
-        () => refused(t, c, at),
-    }
+/// Whether the CASSCF Hessian's steps run beside a QD `[nevpt2]`
+/// (`docs/nevpt2_hessian.md`, "Steps"): a `[nevpt2]` with
+/// `quasi_degenerate` over a `[casscf]` of more than one root, whose
+/// `nevpt2_response` gives the mix ρ, the multipliers (Z, z, Θ) and ζ in
+/// place of `casscf_response`'s one-hot weights and z, and whose
+/// `casscf_hessian_response` solves the CP columns and stops.
+pub(crate) fn beside_qd(config: &Config) -> bool {
+    config.written::<Nevpt2Step>()
+        && config.options::<Nevpt2Step>().quasi_degenerate
+        && config.options::<CasscfStep>().nroots > 1
 }
 
 /// The dynamically weighted Hessian's control, for the crate's own tests
@@ -218,7 +175,11 @@ pub(crate) const TERMS: [&str; 7] = [
 /// at a time through one root's stacks ([`Self::walked`]). The field's
 /// connection beside them ([`Self::field_connection`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
-/// a state average's are the explicit pass's own scratch.
+/// a state average's are the explicit pass's own scratch. Beside a QD
+/// `[nevpt2]` ([`beside_qd`]; `docs/nevpt2_hessian.md`, "Steps") the root
+/// is the state's mix ρ, E_ρ's E_xy at `nevpt2_response`'s (Z, z, Θ) with
+/// the Z terms' L_AB folded in, the root's own right-hand sides ρ's, and ζ's
+/// shares beside them ([`Self::zeta`]).
 pub struct CasscfDfHessianOutput {
     pub(super) terms: HeapSlab<f64>,
     pub(super) w_pq: HeapSlab<f64>,
@@ -232,8 +193,11 @@ pub struct CasscfDfHessianOutput {
     /// The one-hot run's orbital, CI and Θ right-hand sides; empty for one
     /// root, whose are the average's.
     pub(super) root_rhs: [HeapSlab<f64>; 3],
-    /// Root I's one-hot weights.
+    /// Root I's one-hot weights, beside a QD `[nevpt2]` the state's mix ρ.
     pub(super) one_hot: HeapSlab<f64>,
+    /// Beside a QD `[nevpt2]` ζ's skeleton and mixed shares
+    /// ([`Self::zeta`]); empty otherwise.
+    pub(super) zeta: [HeapSlab<f64>; 2],
     /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and
     /// Θ stacks, root s's at `s` times one's length, or walked one root's,
     /// each root's in turn; empty otherwise.
@@ -323,7 +287,9 @@ impl CasscfDfHessianOutput {
     /// The root's own orbital, CI and Θ right-hand sides at its one-hot
     /// weights, laid out as the average's, the Θ ones over the pairs that
     /// rotate at the one-hot weights; with dynamic weights the mix v's, Θ
-    /// over every pair; for one root the average's.
+    /// over every pair; beside a QD `[nevpt2]` the state's mix ρ's, Θ
+    /// over every pair, zero where a pair's two weights of ρ are equal;
+    /// for one root the average's.
     #[must_use]
     pub fn root_rhs(&self) -> [&[f64]; 3] {
         match &self.root_rhs {
@@ -385,10 +351,22 @@ impl CasscfDfHessianOutput {
         &self.field_connection
     }
 
-    /// The root's one-hot weights, a weight a root.
+    /// The root's one-hot weights, a weight a root; beside a QD
+    /// `[nevpt2]` the state's mix ρ = diag W, `nevpt2_response`'s.
     #[must_use]
     pub fn one_hot(&self) -> &[f64] {
         &self.one_hot
+    }
+
+    /// Beside a QD `[nevpt2]` ζ's shares from the one explicit pass
+    /// (`docs/nevpt2_hessian.md`, "The Z terms";
+    /// [`fb_mcscf::df_hessian::ZetaOut`]): ∂²T/∂R∂R, `3 n_atom × 3 n_atom`
+    /// at `x · 3 n_atom + y` in hartree/bohr², and ∂²T/∂R∂λ, a column of
+    /// `count + dim nroots + nroots (nroots − 1) / 2` a coordinate, every
+    /// pair's rotation a parameter; both empty otherwise.
+    #[must_use]
+    pub fn zeta(&self) -> [&[f64]; 2] {
+        self.zeta.each_ref().map(|slab| &slab[..])
     }
 
     /// The atoms a run of the derivative took: the widest the ERI buffer

@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::response::CasscfHessianResponseStep;
-use super::{CasscfDfHessianOutput, TERMS, stack_columns};
+use super::{CasscfDfHessianOutput, TERMS, beside_qd, stack_columns};
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
@@ -47,6 +47,11 @@ const ROOT_RHS: [&str; 3] = [
     "casscf_root_rhs_ci.npy",
     "casscf_root_rhs_theta.npy",
 ];
+
+/// Beside a QD `[nevpt2]` ζ's shares' files: ∂²T/∂R∂R, `3 n_atom × 3
+/// n_atom` in C order, and ∂²T/∂R∂λ, `count + dim nroots + nroots (nroots
+/// − 1) / 2` a coordinate × `3 n_atom`.
+const ZETA: [&str; 2] = ["casscf_zeta_skeleton.npy", "casscf_zeta_mixed.npy"];
 
 /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and Θ
 /// stacks' files, a root the last axis, held where the step holds every
@@ -132,13 +137,26 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
             return files;
         };
         // With dynamic weights every pair rotates, at the average's and
-        // at the mix's; one-hot, root I's pair with each other root.
-        let every = r * (r - 1) / 2;
+        // at the mix's; one-hot, root I's pair with each other root; at a
+        // QD state's ρ every pair, zero where it does not rotate.
+        let (every, qd) = (r * (r - 1) / 2, beside_qd(config));
         let (theta, root_theta) = if dynamic {
             (every, every)
         } else {
-            (rotating_pairs(&weights).filter(|&p| p).count(), r - 1)
+            let theta = rotating_pairs(&weights).filter(|&p| p).count();
+            (theta, if qd { every } else { r - 1 })
         };
+        if qd {
+            files.extend([
+                array(ZETA[0], &[x, x], true, (|o| &o.zeta[0], |o| &mut o.zeta[0])),
+                array(
+                    ZETA[1],
+                    &[count + dim * r + every, x],
+                    false,
+                    (|o| &o.zeta[1], |o| &mut o.zeta[1]),
+                ),
+            ]);
+        }
         files.extend([
             array(
                 RHS_THETA,

@@ -68,8 +68,8 @@ use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
-    CasscfStep, Config, Nevpt2HessianResponseStep, Nevpt2HessianSkeletonStep, Nevpt2HessianStep,
-    Run, run,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfStep, Config, Nevpt2HessianResponseStep,
+    Nevpt2HessianSkeletonStep, Nevpt2HessianStep, Run, run,
 };
 
 /// The CASSCF's energy against the reference's, hartree.
@@ -570,5 +570,102 @@ fn the_qd_state_parts_of_skew_formaldehyde_are_symmetric() {
             skew <= ASYMMETRY * top,
             "{name}: asymmetry {skew:e} of {top:e}"
         );
+    }
+}
+
+/// `casscf_df_hessian` and `casscf_hessian_response` beside a QD
+/// `[nevpt2]` (#4126): QD state 0 of `h2co_skew_ccpvdz_sa3` as the case
+/// above, both steps writing. The body runs at `nevpt2_response`'s mix ρ
+/// and multipliers, E_ρ's E_xy with the Z terms' L_AB folded in, ζ's
+/// shares from the same pass, the root's Θ stack over every pair, and the
+/// CP step solves the columns alone. Each written file, the seven E_xy
+/// pieces, the root's Θ stack at ρ, ζ's two shares and the three λ
+/// stacks, within 1e-12 of its largest element of the step's `Output`,
+/// the library's numbers (an `.npy` holds them exactly, so the bar is
+/// round-off's margin only); ρ sums to 1 within 1e-12 (a diagonal of
+/// W = u uᵀ, u a unit eigenvector, to the eigensolver's rounding); ζ's
+/// shares finite and not zero; the CP step's response and its four terms
+/// zero, no root's terms being its beside `[nevpt2]`; every column's
+/// residual under `[casscf] response_tolerance`'s 1e-10. A slow case: a
+/// cc-pVDZ state average's CP solve and the QD product, as the case
+/// above.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_gradient");
+    let text = std::fs::read_to_string(dir.join("h2co_skew_ccpvdz_sa3.toml")).unwrap();
+    let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 0\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    let output = common::fresh_output("nevpt2_hessian_qd_casscf_steps");
+    config.output = Some(output.clone());
+    for table in ["casscf_df_hessian", "casscf_hessian_response"] {
+        config.set_table(table, "write = true\n").unwrap();
+    }
+    let started = std::time::Instant::now();
+    let ran = run(config, Backing::Real).expect("the QD state's run");
+    println!(
+        "the QD state's chain ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    for line in ran.report() {
+        println!("{line}");
+    }
+    let (df, cp) = (
+        ran.plan.output(CasscfDfHessianStep),
+        ran.plan.output(CasscfHessianResponseStep),
+    );
+    let rho = df.one_hot();
+    let sum: f64 = rho.iter().sum();
+    println!("ρ {rho:?}, Σ ρ − 1 = {:.1e}", sum - 1.0);
+    assert!((sum - 1.0).abs() <= 1e-12, "ρ {rho:?} sums to {sum}");
+    let [skeleton, mixed] = df.zeta();
+    for (name, share) in [("∂²T/∂R∂R", skeleton), ("∂²T/∂R∂λ", mixed)] {
+        let top = common::max_abs(share);
+        println!("ζ's {name}: max {top:.6e}");
+        assert!(top.is_finite() && top > 0.0, "ζ's {name}: max {top:e}");
+    }
+    let pieces: Vec<f64> = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
+    let (orbital, ci, theta) = cp.lambda();
+    for (file, held) in [
+        ("casscf_explicit_hessian.npy", &pieces[..]),
+        ("casscf_root_rhs_theta.npy", df.root_rhs()[2]),
+        ("casscf_zeta_skeleton.npy", skeleton),
+        ("casscf_zeta_mixed.npy", mixed),
+        ("casscf_lambda_orbital.npy", orbital),
+        ("casscf_lambda_ci.npy", ci),
+        ("casscf_lambda_theta.npy", theta),
+    ] {
+        // The C-order files read back in their own order, as the step's
+        // load reads them.
+        let path = output.join(file);
+        let shape = fb_io::npy::read_npy_shape(&path).unwrap();
+        let mut read = vec![0.0; shape.iter().product()];
+        assert_eq!(read.len(), held.len(), "{file}: its length");
+        if file == "casscf_explicit_hessian.npy" || file == "casscf_zeta_skeleton.npy" {
+            fb_io::npy::read_npy_c_into(&path, &shape, &mut read).unwrap();
+        } else {
+            fb_io::npy::read_npy_into(&path, &shape, &mut read).unwrap();
+        }
+        let (off, top) = (
+            common::max_abs_difference(&read, held),
+            common::max_abs(held),
+        );
+        println!("{file}: {off:.1e} of max {top:.6e}");
+        assert!(off <= 1e-12 * top, "{file}: off by {off:e} of {top:e}");
+    }
+    let terms = cp.terms().flat_map(|(_, t)| t.iter());
+    let largest = (cp.response().iter().chain(terms)).fold(0.0_f64, |l, x| l.max(x.abs()));
+    assert!(
+        largest == 0.0,
+        "the CP step's response or terms: {largest:e}"
+    );
+    for (x, r) in cp.residuals().iter().enumerate() {
+        assert!(*r < 1e-10, "column {x}: residual {r:e}");
     }
 }

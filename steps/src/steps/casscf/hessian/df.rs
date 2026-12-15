@@ -8,19 +8,18 @@
 //! [`hessian_explicit`]: fb_mcscf::hessian_explicit
 //! [`exy`]: fb_mcscf::exy
 
-use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_mcscf::df_hessian::{BodyOut, BodySpans, HessianStacks};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
+use super::body::{self, set_one_hot};
 use super::hessian_files::hessian_files;
-use super::tenants::{atoms, hessian_least, layout_weights};
-use super::{CasscfDfHessianOutput, TERMS, stack_columns};
-use super::{body, dynamic, stacks_cap};
+use super::tenants::{atoms, body_spans, hessian_least, layout_weights};
+use super::{CasscfDfHessianOutput, TERMS, beside_qd, stack_columns};
+use super::{dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -31,6 +30,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `casscf_df_hessian` step: all-GPU under the manager's lock and
@@ -57,6 +57,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
         CasscfStep,
         HessianShellStep,
         Option<CasscfResponseStep>,
+        Option<Nevpt2ResponseStep>,
     );
     type Request = ();
 
@@ -119,13 +120,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             pass_store_len(shared, aux, (nc + a, false), budget.gpus())?
         };
         let most = atoms(shared);
-        let t = BodySpans::new(
-            (&dims.eri, dims.n_atom),
-            (space.n_core, space.n_act),
-            &sets,
-            most,
-            (&weights, dynamic),
-        )?;
+        let t = body_spans(shared, (&space, &sets), most, (&weights, dynamic))?;
         let (device, pinned) = t.bytes();
         budget.scratch(GPU0, Kind::Device, device);
         budget.scratch(GPU0, Kind::Pinned, pinned);
@@ -143,11 +138,21 @@ impl Step<MainBus> for CasscfDfHessianStep {
         let nx = stack_columns(dims.n_atom);
         // One-hot, root I's pair with each other root rotates (1 against
         // 0) and no other pair does; at the mix v, with dynamic weights,
-        // every pair.
+        // every pair; at a QD state's ρ, known at run time alone, every
+        // pair, which `body_parts` cuts to those that rotate at ρ.
+        let (qd, every) = (beside_qd(&shared.config), r * (r - 1) / 2);
         let root_rhs = match (r > 1, dynamic) {
             (false, _) => [0; 3],
+            (true, false) if qd => [nx * count, nx * dim * r, nx * every],
             (true, false) => [nx * count, nx * dim * r, nx * (r - 1)],
             (true, true) => [nx * count, nx * dim * r, nx * theta],
+        };
+        // ζ's shares: ∂²T/∂R∂R, and ∂²T/∂R∂λ a coordinate over every
+        // pair's rotation.
+        let zeta = if qd {
+            [n3 * n3, n3 * (count + dim * r + every)]
+        } else {
+            [0; 2]
         };
         // With dynamic weights every root's stacks where the cap holds
         // them, else one root's, walked (the `dynamic` module's shapes).
@@ -174,6 +179,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             hamiltonian: budget.heap(nx * r * r),
             root_rhs: root_rhs.map(|len| budget.heap(len)),
             one_hot: budget.heap(r),
+            zeta: zeta.map(|len| budget.heap(len)),
             roots: roots.map(|len| budget.heap(len)),
             walked,
             energy_x: budget.heap(if dynamic { r * nx } else { 0 }),
@@ -217,15 +223,22 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// one-hot run, folded as the coordinates' are, E_s^(F) and the W′ term
     /// with them), and the connection −Σ W^F S^x, W^F = C sym(F^\[F\]) Cᵀ,
     /// on the host, of one root at the field call's F^\[F\] and of a state
-    /// average's root at the passes' relaxed D. Its scopes `integrals`, `derivative`, `field`, `explicit`
-    /// and `connection`.
+    /// average's root at the passes' relaxed D. Beside a QD `[nevpt2]`
+    /// (`docs/nevpt2_hessian.md`, "Steps") the root's weights are the
+    /// state's mix ρ and z is `nevpt2_response`'s (Z, z, Θ), so the one
+    /// explicit pass gives E_ρ's E_xy with the Z terms' L_AB folded in, and
+    /// after it ζ's skeleton and mixed shares
+    /// ([`body_with_zeta`](fb_mcscf::df_hessian::body_with_zeta)); the
+    /// root's Θ stack is laid out over every pair after it. Its scopes `integrals`, `derivative`, `field`, `explicit`
+    /// and `connection`, and beside a QD `[nevpt2]` `zeta`.
     ///
     /// # Errors
     /// `Numerical` for a pair of equal weights under 1e-8 hartree apart
     /// ([`root_rotation::gaps`](fb_mcscf::root_rotation::gaps)), before any
     /// device work. An enqueue's, a copy's or a read's failure, and the
     /// manager calls'. `InvalidConfig` for a state average's root with no
-    /// `casscf_response` in the plan. With dynamic weights, before any
+    /// `casscf_response` in the plan, and beside a QD `[nevpt2]` with no
+    /// `nevpt2_response`. With dynamic weights, before any
     /// device work, `Numerical` for a converged weight under 1e-6, naming
     /// the root and β, and `Unsupported` where two converged weights
     /// agree, by design.
@@ -239,7 +252,8 @@ impl Step<MainBus> for CasscfDfHessianStep {
         body::compute(out, view, held, scratch)
     }
 
-    /// The files, and the root's one-hot weights from the config.
+    /// The files, and the root's one-hot weights from the config, beside
+    /// a QD `[nevpt2]` the state's mix ρ from `nevpt2_response`.
     fn load(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -247,7 +261,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        set_one_hot(out, view.shared());
+        set_one_hot(out, view)?;
         files::load(out, view, held, streams, scratch)
     }
 
@@ -260,51 +274,6 @@ impl Step<MainBus> for CasscfDfHessianStep {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
-}
-
-impl CasscfDfHessianOutput {
-    /// The strings and root I's one-hot weights the body reads, and where
-    /// it writes ([`BodyOut`]): the stacks the derivative's runs write and
-    /// the fold reads, the pieces, W_PQ, D and W, and the store.
-    pub(super) fn body_parts(&mut self) -> (&(StringSet, StringSet), &[f64], BodyOut<'_>) {
-        let [orbital, ci, theta] = &mut self.root_rhs;
-        let [f, o, c, t] = &mut self.roots;
-        let stacks = HessianStacks {
-            fock: &mut self.fock,
-            rhs_orbital: &mut self.rhs_orbital,
-            rhs_ci: &mut self.rhs_ci,
-            rhs_theta: &mut self.rhs_theta,
-            hamiltonian: &mut self.hamiltonian,
-            root_rhs: [orbital, ci, theta],
-            roots: [f, o, c, t],
-            n_roots: self.one_hot.len(),
-            walked: self.walked,
-            z_g_x: &mut self.z_g_x,
-            energy_x: &mut self.energy_x,
-            field_connection: &mut self.field_connection,
-        };
-        let out = BodyOut {
-            stacks,
-            terms: &mut self.terms,
-            w_pq: &mut self.w_pq,
-            densities: &mut self.densities,
-            store: (&mut self.store, &mut self.partner),
-        };
-        (&self.sets, &self.one_hot, out)
-    }
-}
-
-/// Root I's one-hot weights into `out`: `[hessian] root`'s (or
-/// `[gradient] root`'s, whichever `casscf_response` solved), 1 alone for
-/// one root.
-pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
-    let at = if out.one_hot.len() > 1 {
-        root(&shared.config)
-    } else {
-        0
-    };
-    out.one_hot.fill(0.0);
-    out.one_hot[at] = 1.0;
 }
 
 /// The module doc's "Its files", and the run's width, with dynamic
@@ -335,9 +304,22 @@ impl Entry for CasscfDfHessianStep {
                 "; the roots' derivative stacks walked a root at a time, past the host cap"
             }
         };
+        // Beside a QD [nevpt2], ζ's shares' largest.
+        let zeta = match out.zeta() {
+            [skeleton, mixed] if !skeleton.is_empty() => {
+                let top = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+                format!(
+                    "; at the QD state's ρ, max |ζ's ∂²T/∂R∂R| = {:.6e} hartree/bohr², \
+                     max |ζ's ∂²T/∂R∂λ| = {:.6e}",
+                    top(skeleton),
+                    top(mixed)
+                )
+            }
+            _ => String::new(),
+        };
         Vec::from([format!(
             "{}: the derivative in runs of {} of the {} atoms{roots}; max |E_xy device piece| \
-             = {largest:.6e} hartree/bohr²",
+             = {largest:.6e} hartree/bohr²{zeta}",
             Self::NAME,
             out.atoms,
             shared.dims.n_atom
