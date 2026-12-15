@@ -919,7 +919,7 @@ rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian is refused
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_shell` | The DF-RHF Hessian's, as the CASSCF Hessian's | The one-electron store | exists |
-| `nevpt2_response` | The gradient's, its adjoint (h̄, Λ, X), z^c, (Z, z, Θ), ζ and, with dynamic weights, p, q, u and the per-root solves kept; PC at the Hessian's floor | As the gradient's, and those | #3327, #3330, #3333, #3363 |
+| `nevpt2_response` | The gradient's, its adjoint (h̄, Λ, X), z^c, (Z, z, Θ), ζ and, with dynamic weights, p, q, u and the per-root solves kept; PC at the Hessian's floor; of a QD state the table of divisions right after H_eff, before its Lagrangian and any CP solve (the dynamic weights' per-root solves after it): the edge root by one more CI solve of n + 1 roots over H₀'s sigma at the solution's orbitals, its Davidson scratch the step's, none where Weyl's count of the roots' spin has no further root | As the gradient's, and those; of a QD state the QD gap and the edge | #3327, #3330, #3333, #3363, #4181 |
 | `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks and E_s^(x) | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks | #3107, #3363, #4126, #3368, #3371 |
 | `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` | λ^x, the residuals, with dynamic weights g_s·λ^x | #3099, #3411, #3363, #4126 |
 | `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms' and the κ_oo rows' brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #3371 |
@@ -964,8 +964,10 @@ inactive gaps, the Z-vector's residual, the coordinates when given; SC's
 `defect`, `mix_step` and `rounding`; PC's `kept`, `lift_step` and the
 degenerate pairs and the turned bases' `rotation_shift` (SC's keys under
 SC alone and PC's under PC); a QD
-state's `state`, `w`, `rho`, `eigenvalues`, the gaps
-of the divisions' table, `max_theta`, `max_kappa_oo`, `max_zeta` and
+state's `state`, `w`, `rho`, `eigenvalues`, `gaps` (the divisions'
+table: `qd_gap`, `root_gap`, `edge_gap`, null where the CI has no
+further root of the roots' spin, `min_inactive_gap` and
+`min_denominator`), `max_theta`, `max_kappa_oo`, `max_zeta` and
 `term_ii_share`; with dynamic weights `dynamic_weights_beta`, the
 converged `weights` and `mix`.
 

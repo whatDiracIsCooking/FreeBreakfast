@@ -250,6 +250,7 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
                 eigenvalues: eigenvalues.to_vec(),
                 max_zeta,
                 term_ii_share: largest(t.term()) / largest(&out.total),
+                gaps: lagrangian.gaps().unwrap_or_default(),
             })
         }
         _ => None,

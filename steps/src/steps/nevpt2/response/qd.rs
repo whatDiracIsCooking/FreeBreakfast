@@ -2,9 +2,12 @@
 //! functional and its Lagrangian"): [`solve`], the QD walks forward
 //! ([`forward`]) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
 //! energy's floor, 0, H_eff's eigenpairs from the forward's elements
-//! (`fb_mcscf::nevpt2::qd::heff`), the state's part of the `Output` ([`set`]) and of its record.
+//! (`fb_mcscf::nevpt2::qd::heff`), in a Hessian's run the divisions
+//! refused ([`super::edge`]), the state's part of the `Output` ([`set`]),
+//! its record [`super::qd_record`]'s.
 
 use fb_basis::BasisSet;
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Lease;
@@ -19,16 +22,14 @@ use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 
-use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{Budget, HeapSlab};
 use serde::{Deserialize, Serialize};
 
-use super::Nevpt2ResponseStep;
 use super::dynamic::Weighted;
-use super::files::{Nevpt2ResponseOutput, RECORD, Report};
+use super::edge::{Edge, refuse};
+use super::files::{Nevpt2ResponseOutput, Report};
 use super::walks::{Elements, forward, qd_forward};
 use crate::bus::Shared;
-use crate::registry::Entry;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
@@ -47,9 +48,11 @@ pub(super) type Coupling<'s, 'i> = (
 /// QD state `k`'s Lagrangian into `out`; of a QD coupling, `nac::solve`'s
 /// three Z-vectors in its place, the weights its (`docs/nevpt2_gradient.md`,
 /// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
-/// H_eff's eigenpairs (`fb_mcscf::nevpt2::qd::heff`) and W = u_k u_kᵀ ([`state`]), then
+/// H_eff's eigenpairs (`fb_mcscf::nevpt2::qd::heff`), with an `edge` (a
+/// Hessian's run) the divisions refused over H₀'s `sigma` ([`refuse`]), and W =
+/// u_k u_kᵀ ([`state`]), then
 /// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
-/// dynamic weights the `dynamic` roots' G and Z-vectors first,
+/// dynamic weights the `dynamic` roots' G and Z-vectors first, after W,
 /// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
 /// [`Tenants::qd_lagrangian_dynamic`] over them), its
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
@@ -57,8 +60,9 @@ pub(super) type Coupling<'s, 'i> = (
 /// by [`set`].
 ///
 /// # Errors
-/// The walks', [`state`]'s (`Numerical` for a state within 1e-8 of
-/// another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
+/// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
+/// the edge, under 1e-8 Eh), [`state`]'s (`Numerical` for a state within
+/// 1e-8 of another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
 /// [`Tenants::qd_lagrangian_dynamic`]'s; of a coupling `nac::solve`'s.
 #[allow(
     clippy::too_many_arguments,
@@ -86,6 +90,7 @@ pub(super) fn solve<'a>(
         Option<Coupling<'_, '_>>,
         Option<Weighted<'_, '_>>,
     ),
+    (edge, sigma): (Option<&mut Edge<'_>>, &Sigma<'_>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
@@ -109,18 +114,6 @@ pub(super) fn solve<'a>(
             (host_info, info),
         );
     }
-    let mut dynamic = dynamic;
-    if let Some((roots, space)) = dynamic.as_mut() {
-        roots.solve(
-            (manager, at),
-            held,
-            ((c, h), (strings, &vectors), *space),
-            relaxed,
-            (diagonal, tolerance),
-            &mut out.residuals,
-        )?;
-    }
-    let dynamic = dynamic.as_ref().map(|(roots, _)| roots.dynamic(energies));
     let elements = qd_forward!(
         lagrange,
         held.gpu(GPU0),
@@ -137,7 +130,24 @@ pub(super) fn solve<'a>(
         }
     )?;
     let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
+    // In a Hessian's run the divisions are refused here, before the
+    // Lagrangian or any CP solve: the first point H_eff exists.
+    let at_k = (energies, &eigenvalues[..], k);
+    let gaps = (edge.map(|e| refuse(held, e, (sigma, strings), at_k, elements.min_denominator)))
+        .transpose()?;
     let (w, heff_gap) = state(&eigenvalues, &eigenvectors, k)?;
+    let mut dynamic = dynamic;
+    if let Some((roots, space)) = dynamic.as_mut() {
+        roots.solve(
+            (manager, at),
+            held,
+            ((c, h), (strings, &vectors), *space),
+            relaxed,
+            (diagonal, tolerance),
+            &mut out.residuals,
+        )?;
+    }
+    let dynamic = dynamic.as_ref().map(|(roots, _)| roots.dynamic(energies));
     let n = weights.len();
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
@@ -164,6 +174,10 @@ pub(super) fn solve<'a>(
         spectrum,
         &elements,
     );
+    if let (Some(q), Some(g)) = (out.qd.as_mut(), gaps) {
+        q.report.qd_gap = Some(g.qd_gap);
+        q.report.edge_gap = g.edge_gap.is_finite().then_some(g.edge_gap);
+    }
     Ok(())
 }
 
@@ -229,6 +243,7 @@ pub(super) fn set<T>(
         root_gap,
         heff_gap,
         min_denominator: elements.min_denominator,
+        ..QdReport::default()
     };
 }
 
@@ -294,18 +309,13 @@ pub(crate) struct QdReport {
     /// `|λ_k + Δ_t|` (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What
     /// divides, and each one's refusal": reported, never refused).
     pub(super) min_denominator: f64,
-}
-
-/// A QD state's part of the record.
-#[derive(Serialize, Deserialize)]
-pub(super) struct QdRecord {
-    state: usize,
-    eigenvalues: Vec<f64>,
-    mix: Vec<f64>,
-    pairs: Vec<f64>,
-    theta: Vec<f64>,
-    #[serde(flatten)]
-    report: QdReport,
+    /// In a Hessian's run the smallest |E_K − E_Q| over H_eff's states Q
+    /// ≠ K, hartree; none outside one.
+    pub(super) qd_gap: Option<f64>,
+    /// In a Hessian's run E_{n+1} − E_n, root n + 1 of the CI at the
+    /// CASSCF's orbitals over its last root, hartree; none outside one,
+    /// and none where the CI has no further root of the roots' spin.
+    pub(super) edge_gap: Option<f64>,
 }
 
 /// `[casscf] nroots`, and past one root the QD state's part of the
@@ -329,67 +339,23 @@ pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> (usize, Option<Qd>
     (r, qd)
 }
 
-/// `q`'s part of `nevpt2_response.json`.
-pub(super) fn record(q: &Qd) -> QdRecord {
-    QdRecord {
-        state: q.state,
-        eigenvalues: q.eigenvalues.to_vec(),
-        mix: q.mix.to_vec(),
-        pairs: q.pairs.to_vec(),
-        theta: q.theta.to_vec(),
-        report: q.report,
-    }
-}
-
-/// The record's QD part `got` read back into `into`, the config's.
-///
-/// # Errors
-/// `InvalidConfig` naming the step's table and the file where it is
-/// another QD state, over another count of roots, or none where the config
-/// has one, or the other way round.
-pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<()> {
-    let of = |state: Option<(usize, usize)>| {
-        state.map_or("no QD state".to_owned(), |(k, n)| {
-            format!("QD state {k} over {n} roots")
-        })
-    };
-    let shape = |g: &QdRecord| (g.state, g.mix.len(), g.pairs.len(), g.theta.len());
-    let want = into
-        .as_ref()
-        .map(|q| (q.state, q.mix.len(), q.pairs.len(), q.theta.len()));
-    if got.as_ref().map(shape) != want
-        || got
-            .as_ref()
-            .is_some_and(|g| g.eigenvalues.len() != g.mix.len())
-    {
-        return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is {}, not the config's {}",
-            Nevpt2ResponseStep::TABLE,
-            of(got.as_ref().map(|g| (g.state, g.mix.len()))),
-            of(want.map(|w| (w.0, w.1)))
-        )));
-    }
-    if let (Some(g), Some(q)) = (got, into) {
-        q.eigenvalues.copy_from_slice(&g.eigenvalues);
-        q.mix.copy_from_slice(&g.mix);
-        q.pairs.copy_from_slice(&g.pairs);
-        q.theta.copy_from_slice(&g.theta);
-        q.report = g.report;
-    }
-    Ok(())
-}
-
-/// The QD state's line of the step's report.
+/// The QD state's line of the step's report, in a Hessian's run its QD
+/// gap and edge gap after it.
 pub(super) fn line(q: &Qd) -> String {
+    let r = &q.report;
+    let gaps = r.qd_gap.map_or(String::new(), |g| {
+        let edge = r.edge_gap.map_or("none".to_owned(), |e| format!("{e:.3e}"));
+        format!(", QD gap {g:.3e}, edge gap {edge}")
+    });
     format!(
         "nevpt2_response: QD state {} of H_eff's {:?}, mix {:?}; max |ζ| {:.3e}, root gap {:.3e}, \
-         H_eff gap {:.3e}, smallest denominator {:.3e}",
+         H_eff gap {:.3e}, smallest denominator {:.3e}{gaps}",
         q.state,
         &q.eigenvalues[..],
         &q.mix[..],
-        q.report.max_zeta,
-        q.report.root_gap,
-        q.report.heff_gap,
-        q.report.min_denominator
+        r.max_zeta,
+        r.root_gap,
+        r.heff_gap,
+        r.min_denominator
     )
 }

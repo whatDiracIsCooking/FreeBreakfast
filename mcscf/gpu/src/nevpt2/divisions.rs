@@ -15,10 +15,12 @@
 //! | A perturber denominator Δ_t + H_t / N_t | reported as given, never refused |
 //!
 //! A NaN or infinite energy, a root's, the edge's or H_eff's, is refused
-//! `Numerical`.
+//! `Numerical`. Whether the CI has an edge at all is [`spin_states`]'
+//! count of the roots' spin.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::binomial;
 use fb_core::{eq, le, lt};
 
 use crate::root_rotation::GAP_FLOOR;
@@ -128,4 +130,39 @@ pub fn divisions(
         min_inactive_gap,
         min_denominator,
     })
+}
+
+/// The count of spin-`S` states of `electrons` in `orbitals` orbitals
+/// (Weyl's dimension formula, `two_s` = 2S):
+///
+/// ```text
+/// (2S + 1) / (m + 1) · C(m + 1, N/2 − S) · C(m + 1, N/2 + S + 1)
+/// ```
+///
+/// over m orbitals and N electrons, 0 where N − 2S is odd or negative.
+/// An average over this many roots has no edge: the CI has no further root
+/// of the spin (ethylene's SA3-CAS(2,2)). The count of
+/// `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s `qd_sc_edge_gap`.
+///
+/// ```
+/// use fb_mcscf::nevpt2::divisions::spin_states;
+///
+/// // CAS(2,2): three singlets and one triplet.
+/// assert_eq!((spin_states(2, 2, 0), spin_states(2, 2, 2)), (3.0, 1.0));
+/// // CAS(6,6): 175 singlets.
+/// assert_eq!(spin_states(6, 6, 0), 175.0);
+/// ```
+#[must_use]
+pub fn spin_states(orbitals: usize, electrons: usize, two_s: usize) -> f64 {
+    if two_s > electrons || !(electrons - two_s).is_multiple_of(2) {
+        return 0.0;
+    }
+    let as_i32 = |x: usize| i32::try_from(x).unwrap_or(i32::MAX);
+    let (m, low, high) = (
+        as_i32(orbitals + 1),
+        as_i32((electrons - two_s) / 2),
+        as_i32((electrons + two_s) / 2 + 1),
+    );
+    let (b1, b2) = (binomial(m, low), binomial(m, high));
+    (two_s as f64 + 1.0) / f64::from(m) * b1 * b2
 }

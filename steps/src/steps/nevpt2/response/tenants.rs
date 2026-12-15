@@ -137,6 +137,8 @@ pub(in crate::steps) struct Tenants {
     pub(super) coupling: Option<super::nac::Spans>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
     pub(super) dynamic: Option<super::dynamic::Spans>,
+    /// In a QD Hessian's run, [`layout`]'s alone, the edge's solve.
+    pub(super) edge: Option<super::edge::Spans>,
     /// Each group of tenants by name, its `(device, pinned)` bytes, in
     /// the layout's order ([`Parts`]).
     pub(super) parts: Vec<(&'static str, usize, usize)>,
@@ -310,20 +312,17 @@ fn lay(
     parts.mark("B's host end", &device, &pinned);
     let (h_walk_info, h_zo, h_zc) = (pinned.span(1), pinned.span(count), pinned.span(roots * dim));
     parts.mark("host ends", &device, &pinned);
-    let coupling = (coupling)
-        .then(|| {
-            let at = (&mut device, &mut pinned);
-            super::nac::Spans::new(at, (n, nc, a), (roots, dim, count))
-        })
-        .transpose()?;
+    let at = (&mut device, &mut pinned);
+    let coupling = coupling.then(|| super::nac::Spans::new(at, (n, nc, a), (roots, dim, count)));
+    let coupling = coupling.transpose()?;
     parts.mark("a coupling's", &device, &pinned);
-    let dynamic = super::dynamic::Spans::new(
-        shared,
-        (&mut device, &mut pinned),
-        (n, a),
-        (roots, dim, count),
-    )?;
+    let at = (&mut device, &mut pinned);
+    let dynamic = super::dynamic::Spans::new(shared, at, (n, a), (roots, dim, count))?;
     parts.mark("dynamic weights'", &device, &pinned);
+    let at = (&mut device, &mut pinned);
+    let edge = (!on_gpu).then(|| super::edge::Spans::new(shared, at, &sigmas.0, sets, lwork));
+    let edge = edge.transpose()?.flatten();
+    parts.mark("the ensemble's edge", &device, &pinned);
     Ok(Tenants {
         prelude: PreludeSpans {
             strings,
@@ -360,6 +359,7 @@ fn lay(
         h_zc,
         coupling,
         dynamic,
+        edge,
         parts: parts.named,
         device,
         pinned,
