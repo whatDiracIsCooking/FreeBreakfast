@@ -297,12 +297,30 @@ sync, and an owned buffer is never freed.
     does) holds `<4, 4, 6>`'s 15,648 bytes, about 1.52 GiB on a 3080.
     Nothing here makes room for it; such a run lowers its device cap by
     the figure above. On HIP the g classes' stack is not measured.
+  - **A derivative step's stack is larger than the energy's at the same
+    momenta, and it is reached last.** At d orbitals over an f aux set
+    (cc-pVDZ over cc-pVDZ-JKFIT) nvcc `-O3` for sm_86 gives the
+    energy's `ssperi3` at most 2,128 bytes a lane and the gradient's
+    `ssgeri3` at most 7,232 (`<1, 1, 2>`; 5,984 at `<0, 2, 2>`,
+    5,136 at `<2, 2, 3>`), read with `cuobjdump
+    --dump-resource-usage`. On an RTX 3080 a probe kernel of each size
+    took 110, 496 and 618 MiB beyond a fresh context, so the gradient
+    asks about 510 MiB more of the card than the energy did, at
+    `df_gradient`'s first launches, after every step before it
+    (#4134). An explicit cap that leaves the energy's room does not
+    leave the gradient's: L-RSB's PC-QD-NEVPT2 gradient
+    (C24H36N+) at `device_cap_mib = 8704`, which its energy had run
+    at, failed at `ssgeri3<0, 2, 2>` after 35 minutes; a gradient run
+    lowers its cap by the difference, there to 8000, whose plan the
+    budget still accepts with fewer of B's rows resident.
   - **When the room is not there** the run fails with an out-of-memory
-    error at the eri build's first launches, before the first SCF
-    iteration. Lower the device cap, or `[eri] mem_per_gpu`, by what
-    the stack needs. The error says so itself: a launch's out-of-memory
-    status names the kernel stack and this remedy
-    ([`gpu_layer.md`](gpu_layer.md), "Statuses").
+    error at the first launch of the kernel that needs it: the eri
+    build's first launches, before the first SCF iteration, for the
+    largest stack of an energy, and a derivative step's first launches
+    for that step's (above). Lower the device cap, or `[eri]
+    mem_per_gpu`, by what the stack needs. The error says so itself: a
+    launch's out-of-memory status names the kernel stack and this
+    remedy ([`gpu_layer.md`](gpu_layer.md), "Statuses").
 
 ## Step scratch
 
