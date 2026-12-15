@@ -3,7 +3,7 @@ scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of
 casscf: CAS(2, 2) over a core of 1, 1 alpha and 1 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K passes
 nevpt2_response: Sc E_corr = 0.0000000000 Eh over the CASSCF's 0.0000000000; the Z-vector at 0.000e0 in 0 products
 nevpt2_response: max |z^c| 0.000e0, min inactive gap 0.000e0, Φ 0.000e0; the gate's blocks [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-nevpt2_response: QD state 1 of H_eff's [], mix []; max |ζ| 0.000e0, root gap 0.000e0, H_eff gap 0.000e0
+nevpt2_response: QD state 1 of H_eff's [], mix []; max |ζ| 0.000e0, root gap 0.000e0, H_eff gap 0.000e0, smallest denominator 0.000e0
 casscf_response: root 1's Z-vector, 0 products of the CI-relaxed Hessian, true residual NaN
 casscf_df_hessian: the derivative in runs of 4 of the 4 atoms; max |E_xy device piece| = 0.000000e0 hartree/bohr²
 casscf_hessian_response: 0 CP columns in batches of 15, 0 products of H̃, the largest unreduced residual 0.0e0; the probe's ρ = NaN

@@ -651,6 +651,7 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     walk(
         gpu, class, counts, blocks, inputs, true, batch, host, scratch,
     )
+    .map(|(energy, _)| energy)
 }
 
 /// The transition entry `inputs`'s packed norm of each of `class`'s
@@ -678,11 +679,13 @@ pub(super) fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     walk(
         gpu, class, counts, blocks, inputs, false, batch, host, scratch,
     )
-    .map(|c| c.amplitudes)
+    .map(|(c, _)| c.amplitudes)
 }
 
 /// [`class_energy`]'s body, of the state's own entry (`own`) or of a
-/// transition's, whose amplitudes are its packed norms.
+/// transition's, whose amplitudes are its packed norms; beside it the
+/// smallest of the denominators it forms ([`class_energies_nearest`]),
+/// infinite of a transition's.
 #[allow(clippy::too_many_arguments, reason = "class_energy's and the entry")]
 #[track_caller]
 fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -695,9 +698,9 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<ClassEnergy> {
+) -> Result<(ClassEnergy, f64)> {
     if !walked(class, counts) {
-        return Ok(ClassEnergy::none());
+        return Ok((ClassEnergy::none(), f64::INFINITY));
     }
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let width = match batch {
@@ -725,7 +728,12 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
     };
     if class == Class::Sijrs {
-        return walk.sijrs(blocks, plan.step, scratch);
+        let nearest = if own {
+            sijrs_nearest(inputs.e_core, inputs.e_virt)
+        } else {
+            f64::INFINITY
+        };
+        return Ok((walk.sijrs(blocks, plan.step, scratch)?, nearest));
     }
     walk.class(class, blocks, plan.step, scratch)
 }
@@ -758,6 +766,80 @@ pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let classes = <[ClassEnergy; 8]>::try_from(classes)
         .map_err(|_| Error::config("nevpt2: not eight classes"))?;
     Ok(ClassEnergies { classes, total })
+}
+
+/// [`class_energies`] and the smallest denominator its walks form,
+/// `min |Δ_t + H_t / N_t|` over the kept perturbers (the guard's, and a
+/// one-function class's `|Δ_t + η|` over every one), Sijrs's
+/// `|ε_a + ε_b − ε_i − ε_j|` over all of its ([`sijrs_nearest`]);
+/// infinite with none kept, NaN where one is NaN. QD's diagonal walk
+/// ([`super::qd::sc_effective_hamiltonian_with_denominator`]).
+///
+/// # Errors
+/// [`class_energy`]'s, the first class's to fail.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[track_caller]
+pub(super) fn class_energies_nearest<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergies, f64)> {
+    let mut nearest = f64::INFINITY;
+    let mut classes = Vec::new();
+    for &class in &Class::ALL {
+        let (energy, at) = walk(
+            gpu, class, counts, blocks, inputs, true, batch, host, scratch,
+        )?;
+        nearest = nearer(nearest, at);
+        classes.push(energy);
+    }
+    let total = classes.iter().map(|c| c.energy).sum();
+    let classes = <[ClassEnergy; 8]>::try_from(classes)
+        .map_err(|_| Error::config("nevpt2: not eight classes"))?;
+    Ok((ClassEnergies { classes, total }, nearest))
+}
+
+/// The smaller of two smallest denominators, NaN where either is.
+pub(super) fn nearer(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
+/// Sijrs's smallest denominator, `min |ε_a + ε_b − ε_i − ε_j|` over every
+/// `(i, j)` of the core energies `e_core` and `(a, b)` of the virtual
+/// `e_virt` (the module's table; PySCF guards none of them): for each
+/// hole pair and each `a`, the `b` nearest `ε_i + ε_j − ε_a` by a search
+/// of the sorted virtual energies, `n_virt` doubles held. Infinite with
+/// either empty, NaN with a NaN energy.
+pub(super) fn sijrs_nearest(e_core: &[f64], e_virt: &[f64]) -> f64 {
+    if e_core.iter().chain(e_virt).any(|e| e.is_nan()) {
+        return f64::NAN;
+    }
+    let mut sorted = e_virt.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mut nearest = f64::INFINITY;
+    for (i, &e_i) in e_core.iter().enumerate() {
+        for &e_j in &e_core[i..] {
+            let hole = e_i + e_j;
+            for &e_a in &sorted {
+                let at = sorted.partition_point(|&e_b| e_b < hole - e_a);
+                for &e_b in &sorted[at.saturating_sub(1)..(at + 1).min(sorted.len())] {
+                    nearest = nearest.min((e_a + e_b - hole).abs());
+                }
+            }
+        }
+    }
+    nearest
 }
 
 /// What every step of a walk reads.
@@ -891,7 +973,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         blocks: &impl BlockSource,
         step: usize,
         scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<ClassEnergy> {
+    ) -> Result<(ClassEnergy, f64)> {
         let gpu = self.gpu;
         let counts = self.counts;
         let (n, nc) = (counts.act, counts.core);
@@ -952,6 +1034,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         let first = slabs(class)[0];
         let extent = extent(class, counts);
         let mut sums = (0.0, 0.0);
+        let mut nearest = f64::INFINITY;
         let mut amplitudes = Vec::new();
         let mut b0 = 0;
         while b0 < extent {
@@ -1027,12 +1110,12 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                     let at = (b0, b1);
                     finish(
                         counts,
-                        inputs,
+                        (inputs.e_core, inputs.e_virt),
                         (class, own),
                         at,
                         tables,
                         eta,
-                        &mut sums,
+                        (&mut sums, &mut nearest),
                         &mut amplitudes,
                     );
                 })?;
@@ -1045,21 +1128,22 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                 let tables = t.split_at(whole);
                 finish(
                     counts,
-                    inputs,
+                    (inputs.e_core, inputs.e_virt),
                     (class, own),
                     (0, counts.virt),
                     tables,
                     eta,
-                    &mut sums,
+                    (&mut sums, &mut nearest),
                     &mut amplitudes,
                 );
             })?;
         }
-        Ok(ClassEnergy {
+        let energy = ClassEnergy {
             norm: sums.0,
             energy: sums.1,
             amplitudes,
-        })
+        };
+        Ok((energy, nearest))
     }
 
     /// A one-function class's η, or none (the module's "The walk"): Srs at
@@ -1175,25 +1259,26 @@ pub(super) fn without_overlap(
 /// One read's share of a class: its tables packed into perturbers
 /// (Sijr's over `(r, j ≤ i)`, Srsi's over `(r ≤ s, i)`, each the sum of a
 /// pair, the diagonal halved; Sir's `(i, r)` tables read over `(r, i)`),
-/// each one's Δ over the batch `[b0, b1)`, and PySCF's `_norm_to_energy`
-/// summed into `sums`, each amplitude appended; of a transition entry
-/// (not `own`), each packed norm appended and summed alone.
+/// each one's Δ over the batch `[b0, b1)` from the orbital energies, and PySCF's `_norm_to_energy`
+/// summed into `sums`, each amplitude appended and each kept perturber's
+/// `|Δ + H / N|` (a one-function class's `|Δ + η|`) taken into `nearest`,
+/// the smallest, a NaN kept; of a transition entry (not `own`), each
+/// packed norm appended and summed alone.
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
 )]
 fn finish(
     counts: &Counts,
-    inputs: &EnergyInputs<'_>,
+    (ec, ev): (&[f64], &[f64]),
     (class, own): (Class, bool),
     (b0, b1): (usize, usize),
     (norm, h): (&[f64], &[f64]),
     eta: Option<f64>,
-    sums: &mut (f64, f64),
+    (sums, nearest): (&mut (f64, f64), &mut f64),
     amplitudes: &mut Vec<f64>,
 ) {
     let (nc, nv) = (counts.core, counts.virt);
-    let (ec, ev) = (inputs.e_core, inputs.e_virt);
     let mut add = |a: usize, b: usize, scale: f64, d: f64| {
         let n_k = scale * (norm[a] + norm[b]);
         sums.0 += n_k;
@@ -1202,11 +1287,15 @@ fn finish(
             return;
         }
         let h_k = scale * (h[a] + h[b]);
-        let c = match eta {
-            Some(eta) => -1.0 / (d + eta),
-            None if n_k.abs() > NUMERICAL_ZERO => -1.0 / (d + h_k / n_k),
-            None => 0.0,
+        let den = match eta {
+            Some(eta) => Some(d + eta),
+            None if n_k.abs() > NUMERICAL_ZERO => Some(d + h_k / n_k),
+            None => None,
         };
+        if let Some(den) = den {
+            *nearest = nearer(*nearest, den.abs());
+        }
+        let c = den.map_or(0.0, |den| -1.0 / den);
         sums.1 += n_k * c;
         amplitudes.push(c);
     };
@@ -1270,5 +1359,121 @@ fn finish(
             }
         }
         Class::Sijrs => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Class, Counts, finish, nearer, sijrs_nearest};
+
+    /// A constructed spread of `len` values in `[lo, lo + width)`, the
+    /// same every run.
+    fn spread(len: usize, seed: u64, (lo, width): (f64, f64)) -> Vec<f64> {
+        let mut x = seed;
+        (0..len)
+            .map(|_| {
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                lo + width * ((x >> 11) as f64 / (1u64 << 53) as f64)
+            })
+            .collect()
+    }
+
+    fn relative(got: f64, want: f64) -> f64 {
+        (got - want).abs() / want.abs()
+    }
+
+    /// The smallest denominator the finish reports (#4180's acceptance)
+    /// equals a host recomputation over every kept perturber's
+    /// `|Δ + H / N|`, a dropped one (`|N| ≤ 1e-14`) left out, and of a
+    /// one-function class every `|Δ + η|`, at 1e-12 relative; Sijrs's
+    /// merge equals the brute force over every `(i, j, a, b)`, the spectra
+    /// overlapping, and a NaN is kept.
+    #[test]
+    fn the_smallest_denominator_is_the_walks_own() {
+        let counts = Counts {
+            aux: 0,
+            core: 3,
+            act: 2,
+            virt: 4,
+        };
+        let (ec, ev) = (spread(3, 1, (-2.0, 1.5)), spread(4, 2, (-0.4, 1.6)));
+        // Sir: perturber (r, i) at table i nb + r, Δ = ε_r − ε_i.
+        let count = counts.core * counts.virt;
+        let mut norm = spread(count, 3, (0.01, 0.2));
+        let h = spread(count, 4, (-0.3, 0.6));
+        norm[5] = 1e-15;
+        let (mut sums, mut nearest, mut amplitudes) = ((0.0, 0.0), f64::INFINITY, Vec::new());
+        let tables = (&norm[..], &h[..]);
+        let at = (0, counts.virt);
+        let sir = (Class::Sir, true);
+        let into = (&mut sums, &mut nearest);
+        finish(
+            &counts,
+            (&ec, &ev),
+            sir,
+            at,
+            tables,
+            None,
+            into,
+            &mut amplitudes,
+        );
+        let mut want = f64::INFINITY;
+        for (r, e_r) in ev.iter().enumerate() {
+            for (i, e_i) in ec.iter().enumerate() {
+                let k = i * counts.virt + r;
+                if norm[k].abs() > 1e-14 {
+                    want = want.min((e_r - e_i + h[k] / norm[k]).abs());
+                }
+            }
+        }
+        assert!(
+            relative(nearest, want) < 1e-12,
+            "Sir {nearest} against {want}"
+        );
+        // Srs as one function: every perturber (r, s) kept at ε_r + ε_s + η,
+        // its norm zero and below the guard.
+        let count = counts.virt * counts.virt;
+        let (norm, h) = (spread(count, 7, (0.0, 0.0)), spread(count, 8, (0.0, 0.0)));
+        let (mut sums, mut nearest, mut amplitudes) = ((0.0, 0.0), f64::INFINITY, Vec::new());
+        let eta = -0.37;
+        let tables = (&norm[..], &h[..]);
+        let into = (&mut sums, &mut nearest);
+        let srs = (Class::Srs, true);
+        finish(
+            &counts,
+            (&ec, &ev),
+            srs,
+            at,
+            tables,
+            Some(eta),
+            into,
+            &mut amplitudes,
+        );
+        let want = (ev.iter())
+            .flat_map(|e_r| ev.iter().map(move |e_s| (e_r + e_s + eta).abs()))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            relative(nearest, want) < 1e-12,
+            "Srs {nearest} against {want}"
+        );
+        // Sijrs, the virtual and core spectra overlapping.
+        let (ec, ev) = (spread(5, 5, (-1.0, 1.2)), spread(6, 6, (-0.1, 1.0)));
+        let mut want = f64::INFINITY;
+        for e_i in &ec {
+            for e_j in &ec {
+                for e_a in &ev {
+                    for e_b in &ev {
+                        want = want.min((e_i + e_j - e_a - e_b).abs());
+                    }
+                }
+            }
+        }
+        let got = sijrs_nearest(&ec, &ev);
+        assert!(relative(got, want) < 1e-12, "Sijrs {got} against {want}");
+        assert_eq!(sijrs_nearest(&[], &ev), f64::INFINITY);
+        assert!(sijrs_nearest(&[f64::NAN], &ev).is_nan());
+        assert!(nearer(f64::NAN, 1.0).is_nan() && nearer(2.0, f64::NAN).is_nan());
     }
 }

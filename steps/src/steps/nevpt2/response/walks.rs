@@ -162,11 +162,15 @@ pub(in crate::steps::nevpt2) use qd_forward;
 
 /// E\[W\]'s n² elements forward, `M n + N` as the walk's pair inputs: each
 /// element's total C_MN, its eight classes' energies and PC's dropped
-/// counts (0 under SC).
+/// counts (0 under SC); and the smallest perturber denominator over every
+/// state's kept perturbers, SC's `|Δ_t + H_t / N_t|`, PC's `|λ_k + Δ_t|`
+/// (`fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_with_denominator`,
+/// `pc_effective_hamiltonian_with_denominator`).
 pub(in crate::steps::nevpt2) struct Elements {
     pub(super) totals: Vec<f64>,
     pub(super) classes: Vec<[f64; 8]>,
     pub(super) dropped: Vec<[u64; 8]>,
+    pub(super) min_denominator: f64,
 }
 
 /// The QD walk forward over `built`'s pairs and the blocks `blocks`
@@ -192,7 +196,7 @@ where
     let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
     let energies = |e: &[f64; 8]| *e;
     if !pc {
-        let got = qd::sc_effective_hamiltonian(
+        let (got, min_denominator) = qd::sc_effective_hamiltonian_with_denominator(
             gpu,
             counts,
             blocks,
@@ -209,9 +213,10 @@ where
                 .map(|e| energies(&e.classes.each_ref().map(|c| c.energy)))
                 .collect(),
             dropped: got.iter().map(|_| [0; 8]).collect(),
+            min_denominator,
         });
     }
-    let got = qd::pc_effective_hamiltonian(
+    let (got, min_denominator) = qd::pc_effective_hamiltonian_with_denominator(
         gpu,
         counts,
         blocks,
@@ -233,6 +238,7 @@ where
         dropped: (got.iter())
             .map(|e| e.classes.each_ref().map(|c| c.dropped as u64))
             .collect(),
+        min_denominator,
     })
 }
 
