@@ -28,11 +28,11 @@ pub mod df;
 mod dynamic;
 mod files;
 pub mod nac;
-mod passes;
+pub(in crate::steps) mod passes;
 mod record;
 pub mod response;
 pub mod sum;
-mod tenants;
+pub(in crate::steps) mod tenants;
 
 pub(in crate::steps::casscf) use files::root;
 pub(in crate::steps::casscf) use tenants::{pass_store_len, space_of};

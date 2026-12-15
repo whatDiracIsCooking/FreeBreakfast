@@ -38,30 +38,38 @@ use fb_ci::strings::StringSpans;
 /// staging, the
 /// half-transform's slab, the energy's two sums and the host ends of γ, Γ,
 /// D and W.
-pub(super) struct Tenants {
-    pub(super) device: Layout,
-    pub(super) pinned: Layout,
-    pub(super) body: gradient::Spans,
-    pub(super) h_eff: Span<f64>,
-    pub(super) eri: Span<f64>,
-    pub(super) ppaa: Span<f64>,
-    pub(super) papa: Span<f64>,
-    pub(super) gamma: Span<f64>,
-    pub(super) gamma2: Span<f64>,
-    pub(super) matrices: [Span<f64>; 4],
-    pub(super) fock: Span<f64>,
-    pub(super) rdm: Span<f64>,
-    pub(super) d: Span<f64>,
-    pub(super) w: Span<f64>,
-    pub(super) csf: Option<Span<f64>>,
-    pub(super) strings: StringSpans,
-    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
-    pub(super) h_slab: Span<f64>,
-    pub(super) h_energy: Span<f64>,
-    pub(super) h_gamma: Span<f64>,
-    pub(super) h_gamma2: Span<f64>,
-    pub(super) h_d: Span<f64>,
-    pub(super) h_w: Span<f64>,
+pub(in crate::steps) struct Tenants {
+    pub(in crate::steps) device: Layout,
+    pub(in crate::steps) pinned: Layout,
+    pub(in crate::steps) body: gradient::Spans,
+    pub(in crate::steps) prelude: PreludeSpans,
+    pub(in crate::steps) d: Span<f64>,
+    pub(in crate::steps) w: Span<f64>,
+    pub(in crate::steps) csf: Option<Span<f64>>,
+    pub(in crate::steps) strings: StringSpans,
+    pub(in crate::steps) h_gamma: Span<f64>,
+    pub(in crate::steps) h_gamma2: Span<f64>,
+    pub(in crate::steps) h_d: Span<f64>,
+    pub(in crate::steps) h_w: Span<f64>,
+}
+
+/// [`Tenants`]' share that `passes::prelude` carves: the active space's
+/// integrals and its call's scratch, γ and Γ, the four Fock matrices and
+/// the Fock's and the RDMs' scratch; pinned, the half-transform's slab and
+/// the energy's two sums.
+pub(in crate::steps) struct PreludeSpans {
+    pub(in crate::steps) h_eff: Span<f64>,
+    pub(in crate::steps) eri: Span<f64>,
+    pub(in crate::steps) ppaa: Span<f64>,
+    pub(in crate::steps) papa: Span<f64>,
+    pub(in crate::steps) gamma: Span<f64>,
+    pub(in crate::steps) gamma2: Span<f64>,
+    pub(in crate::steps) matrices: [Span<f64>; 4],
+    pub(in crate::steps) fock: Span<f64>,
+    pub(in crate::steps) rdm: Span<f64>,
+    pub(in crate::steps) active_space: ActiveSpaceScratch<Span<f64>>,
+    pub(in crate::steps) h_slab: Span<f64>,
+    pub(in crate::steps) h_energy: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, for `roots` roots:
@@ -71,7 +79,7 @@ pub(super) struct Tenants {
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
-pub(super) fn layout(
+pub(in crate::steps) fn layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
@@ -90,23 +98,37 @@ pub(super) fn layout(
     let _: Span<u8> = device.span(d0);
     let _: Span<u8> = pinned.span(p0);
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
+    // Laid in this order, which the carving's offsets are.
+    let (h_eff, eri) = (device.span(a * a), device.span(a4));
+    let (ppaa, papa) = (device.span(m2a2), device.span(m2a2));
+    let (gamma, gamma2) = (device.span(a * a), device.span(a4));
+    let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
+    let fock = device.span(fock::scratch_len(n, m, a));
+    let rdm = device.span(rdm::scratch_len(a, dim));
+    let (d, w) = (device.span(n * n), device.span(n * n));
+    let csf = coupling.then(|| device.span(nac::scratch_len(n, a, dim)));
+    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
+    let (h_slab, h_energy) = (pinned.span(q * a * m), pinned.span(2));
     Ok(Tenants {
-        h_eff: device.span(a * a),
-        eri: device.span(a4),
-        ppaa: device.span(m2a2),
-        papa: device.span(m2a2),
-        gamma: device.span(a * a),
-        gamma2: device.span(a4),
-        matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
-        fock: device.span(fock::scratch_len(n, m, a)),
-        rdm: device.span(rdm::scratch_len(a, dim)),
-        d: device.span(n * n),
-        w: device.span(n * n),
-        csf: coupling.then(|| device.span(nac::scratch_len(n, a, dim))),
-        strings: StringSpans::new(&mut device, &mut pinned, sets, true),
-        active_space: EriManager::active_space_scratch(&mut device, &dims.eri, (m, a)),
-        h_slab: pinned.span(q * a * m),
-        h_energy: pinned.span(2),
+        prelude: PreludeSpans {
+            h_eff,
+            eri,
+            ppaa,
+            papa,
+            gamma,
+            gamma2,
+            matrices,
+            fock,
+            rdm,
+            active_space,
+            h_slab,
+            h_energy,
+        },
+        d,
+        w,
+        csf,
+        strings,
         h_gamma: pinned.span(a * a),
         h_gamma2: pinned.span(a4),
         h_d: pinned.span(n * n),

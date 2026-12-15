@@ -21,15 +21,12 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
-use fb_ci::rdm;
-use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, GradientInto};
-use fb_mcscf::fock::{self, Matrices};
+use fb_integrals::df_eri::GradientInto;
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
@@ -174,68 +171,20 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let integrals = scope!(info, "integrals");
         let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-        let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
-        let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
-        let mut into = ActiveSpaceInto {
-            h_eff: part_mut(&mut h_eff, 0, a * a),
-            eri: part_mut(&mut eri_act, 0, a.pow(4)),
-            ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
-            papa: part_mut(&mut papa, 0, m * m * a * a),
-        };
-        let mut slab = scratch.pinned(GPU0, t.h_slab);
-        let e_core = manager.active_space(
-            &dims.eri,
-            &shared.basis,
+        let passes::Prelude {
+            inactive,
+            generalized,
+            ppaa,
+            papa,
+            gamma,
+            gamma2,
+        } = passes::prelude(
+            (manager, (&dims.eri, &shared.basis)),
             held,
-            (h, c, m),
-            (nc, a),
-            shared.e_nuc,
-            (&mut t.active_space.carve(scratch), &mut slab),
-            &mut into,
+            (t.prelude, scratch),
+            ((h, c, m), (nc, a), shared.e_nuc),
+            (sets, part(casscf.vectors(), root * dim, dim)),
         )?;
-        let (mut gamma, mut gamma2) = (
-            scratch.device(GPU0, t.gamma),
-            scratch.device(GPU0, t.gamma2),
-        );
-        rdm::rdm12(
-            held.gpu(GPU0),
-            sets,
-            CiLayout::Full,
-            &[1.0],
-            &part(casscf.vectors(), root * dim, dim),
-            &mut gamma,
-            &mut gamma2,
-            &mut scratch.device(GPU0, t.rdm),
-        )?;
-        let [inactive, active, generalized, g_packed] = t.matrices;
-        let (mut inactive, mut generalized) = (
-            scratch.device(GPU0, inactive),
-            scratch.device(GPU0, generalized),
-        );
-        {
-            let mut active = scratch.device(GPU0, active);
-            let mut g_packed = scratch.device(GPU0, g_packed);
-            let mut matrices = Matrices {
-                inactive: part_mut(&mut inactive, 0, m * m),
-                active: part_mut(&mut active, 0, m * m),
-                generalized: part_mut(&mut generalized, 0, m * m),
-                gradient: part_mut(&mut g_packed, 0, count),
-            };
-            fock::build(
-                manager,
-                (&dims.eri, &shared.basis),
-                held,
-                (h, c, m),
-                (nc, a),
-                (e_core, &into),
-                (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-                (
-                    &mut scratch.device(GPU0, t.fock),
-                    scratch.pinned(GPU0, t.h_energy),
-                ),
-                &mut matrices,
-            )?;
-        }
         let response = view.read_optional(CasscfResponseStep);
         // Root I's one-hot mix, a coupling's u (zero at fixed weights), v, or ρ.
         out.mix.fill(0.0);
@@ -269,8 +218,8 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
         let fock = (
             part(&inactive, 0, m * m),
-            part(&into.ppaa, 0, m * m * a * a),
-            part(&into.papa, 0, m * m * a * a),
+            part(&ppaa, 0, m * m * a * a),
+            part(&papa, 0, m * m * a * a),
         );
         let solution = (sets, part(casscf.vectors(), 0, r * dim), casscf.weights());
         if let Some(response) = &response {
