@@ -1717,6 +1717,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gfx1200 in debug;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `sc_qd_refuses_a_degenerate_inactive_pair_naming_it`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 1's SC-QD Hessian
+  on `nh3_c3v_631g_sa2_degenerate`'s C3v geometry refused `Numerical` by
+  `nevpt2_response`'s z^c for a virtual e pair under 1e-6 Eh with |A_pq|
+  past 1e-8, the pair named (#4182), one chain to `nevpt2_response`,
+  3.7 s on the RTX 3080 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate`
   (`tests/device/nevpt2_hessian_device.rs`), the one-root PC Hessian on
   `hcn_sto3g`'s geometry at CAS(6,6) and `pc_floor = 0` refused for

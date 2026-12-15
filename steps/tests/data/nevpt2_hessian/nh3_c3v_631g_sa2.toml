@@ -1,0 +1,24 @@
+# nh3_c3v_631g_sa2, the case of fb-mcscf's
+#   tests/data/nevpt2_hessian/nh3_c3v_631g_sa2_degenerate.json:
+# its geometry (nh3_c3v_631g's), basis, active space and weights, the
+# virtual e pairs exactly degenerate. A test adds the contraction and
+# [hessian].
+[molecule]
+xyz = "nh3_c3v_631g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "6-31g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 7
+nelecas = 8
+nroots = 2
+conv_tol_grad = 1e-10
+[nevpt2]
+quasi_degenerate = true
