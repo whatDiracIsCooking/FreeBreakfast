@@ -212,7 +212,7 @@ use super::zc;
 use crate::fock::{self, Matrices};
 use crate::gradient::split_pairs;
 use crate::orbital_pairs::Pairs;
-use crate::relaxed_hessian::RelaxedHessian;
+use crate::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use crate::zvector::{
     BlockSpans, BlockTenants, Dynamic, Lambda, ROTATION_WEIGHT_TOLERANCE, rotating_pairs,
 };
@@ -220,6 +220,25 @@ use crate::{OP_N, OP_T, home};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
+
+/// What one Z-vector cost H̃'s CI response (#4188), at info: its column's
+/// products, every column of H̃ the solve applied (the probe's among
+/// them), and the response's block solves, sweeps and sigmas over them,
+/// the difference of `relaxed`'s counts `before` and `after` the solve.
+fn log_zvector(what: &str, products: usize, before: ResponseCounts, after: ResponseCounts) {
+    let solves = after.solves - before.solves;
+    let sweeps = after.sweeps - before.sweeps;
+    #[allow(clippy::cast_precision_loss, reason = "counts")]
+    let mean = sweeps as f64 / solves.max(1) as f64;
+    log::info!(
+        "{what}: the Z-vector: {products} products, {} columns of H̃; CI response: solves {solves}  \
+         sweeps {sweeps} (mean {mean:.1}, most {})  sigmas {} in the solves + {} for H'c",
+        after.columns - before.columns,
+        after.most_sweeps,
+        after.solve_sigmas - before.solve_sigmas,
+        after.derivative_sigmas - before.derivative_sigmas,
+    );
+}
 
 /// Past this a block of X^L's antisymmetric part is refused: the Z-vector's
 /// 1e-10 through ‖∂g‖, z^c's division to round-off, the CI response's
@@ -1506,6 +1525,7 @@ impl<'a> Tenants<'a> {
         // 6. The Z-vector, one column, its unreduced residual held; with
         // dynamic weights in the gradient's orientation.
         let solve_scope = scope!("Z-vector");
+        let before = relaxed.counts();
         let (mut products, mut residuals) = ([0], [0.0]);
         let mut into = Lambda {
             orbital: z_o,
@@ -1524,6 +1544,12 @@ impl<'a> Tenants<'a> {
                 .solve(held, relaxed, rhs, diagonal, tolerance, None, &mut into)?,
         };
         drop(solve_scope);
+        log_zvector(
+            "nevpt2 QD Lagrangian",
+            products[0],
+            before,
+            relaxed.counts(),
+        );
         let residual = residuals[0];
         if residual.is_nan() || residual > tolerance {
             return Err(Error::numerical(format!(
@@ -2061,6 +2087,7 @@ impl<'a> Tenants<'a> {
         self.host = Some(end);
 
         // 6. The Z-vector, one column, its unreduced residual held.
+        let before = relaxed.counts();
         let (mut products, mut residuals) = ([0], [0.0]);
         self.block.solve(
             held,
@@ -2077,6 +2104,7 @@ impl<'a> Tenants<'a> {
                 residuals: &mut residuals,
             },
         )?;
+        log_zvector("nevpt2 Lagrangian", products[0], before, relaxed.counts());
         let residual = residuals[0];
         if residual.is_nan() || residual > tolerance {
             return Err(Error::numerical(format!(
