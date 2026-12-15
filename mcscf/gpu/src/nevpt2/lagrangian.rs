@@ -196,7 +196,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
@@ -786,6 +786,7 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
     ) -> Result<T> {
+        let builders = scope!("builders forward");
         let qd = qd_adjoint::builders(
             gpu,
             &self.f,
@@ -797,6 +798,8 @@ impl<'a> Tenants<'a> {
             &mut self.host,
             &mut self.scratch,
         )?;
+        drop(builders);
+        let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(
             gpu,
@@ -848,6 +851,7 @@ impl<'a> Tenants<'a> {
         let Some(stage) = self.stage.as_mut() else {
             return Err(not_streamed());
         };
+        let builders = scope!("builders forward");
         let qd = qd_adjoint::builders_streamed(
             gpu,
             &self.f,
@@ -863,7 +867,9 @@ impl<'a> Tenants<'a> {
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
         let [end, _] = &mut stage.ends;
+        drop(builders);
         let source = source(&qd.built.shape, &qd.built, b_mo, &mut slots, end);
+        let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(
             gpu,
@@ -1300,6 +1306,7 @@ impl<'a> Tenants<'a> {
 
         // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA.
         let qd = {
+            let _backwards = scope!("E[W] backwards");
             let gpu: &GpuResources = held.gpu(GPU0);
             match self.stage.as_mut() {
                 None => qd_adjoint::adjoint_at(
@@ -1348,6 +1355,7 @@ impl<'a> Tenants<'a> {
         };
 
         // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
+        let source_scope = scope!("orbital source");
         orbital_source(
             manager,
             (dims, basis),
@@ -1359,6 +1367,8 @@ impl<'a> Tenants<'a> {
             &mut self.host,
             &mut self.scratch,
         )?;
+        drop(source_scope);
+        let zc_scope = scope!("z^c");
         let stream = held.gpu(GPU0).stream();
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
         let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
@@ -1370,6 +1380,8 @@ impl<'a> Tenants<'a> {
             Some(_) => self.overlaps(held, &roots)?,
             None => Vec::new(),
         };
+        drop(zc_scope);
+        let zc_adjoint = scope!("z^c adjoint");
         let phi = zc::adjoint_batched(
             held.gpu(GPU0),
             &f,
@@ -1386,6 +1398,8 @@ impl<'a> Tenants<'a> {
             (&mut self.host, &mut self.work[..]),
             &mut self.scratch,
         )?;
+        drop(zc_adjoint);
+        let source_scope = scope!("orbital source");
         orbital_source(
             manager,
             (dims, basis),
@@ -1398,7 +1412,9 @@ impl<'a> Tenants<'a> {
             &mut self.scratch,
         )?;
 
+        drop(source_scope);
         // 4. τ and ζ from M_ij = c_i · ȳ_j.
+        let b_scope = scope!("right-hand side");
         let along = self.overlaps(held, &roots)?;
         let (b_o, rest) = self.work.split_at_mut(count);
         let (b_c, rest) = rest.split_at_mut(len);
@@ -1486,8 +1502,10 @@ impl<'a> Tenants<'a> {
         }
         self.host = Some(end);
 
+        drop(b_scope);
         // 6. The Z-vector, one column, its unreduced residual held; with
         // dynamic weights in the gradient's orientation.
+        let solve_scope = scope!("Z-vector");
         let (mut products, mut residuals) = ([0], [0.0]);
         let mut into = Lambda {
             orbital: z_o,
@@ -1505,6 +1523,7 @@ impl<'a> Tenants<'a> {
                 .block
                 .solve(held, relaxed, rhs, diagonal, tolerance, None, &mut into)?,
         };
+        drop(solve_scope);
         let residual = residuals[0];
         if residual.is_nan() || residual > tolerance {
             return Err(Error::numerical(format!(
@@ -1526,6 +1545,7 @@ impl<'a> Tenants<'a> {
         let mix: Vec<f64> = (0..n).map(|r| mix[r] + q[r] + u[r]).collect();
 
         // 7. The gate, on the summed A, at the mix's and ζ's RDMs.
+        let gate_scope = scope!("gate");
         let worst = self.gate.residues(
             manager,
             (dims, basis),
@@ -1545,6 +1565,7 @@ impl<'a> Tenants<'a> {
             Source::Device(part(&self.a, 0, mm)),
             (&*z_o, &*z_c),
         )?;
+        drop(gate_scope);
         // The control's Lagrangian is not stationary: its gate is reported.
         let asymmetry = match self.without_q_and_u {
             true => worst,

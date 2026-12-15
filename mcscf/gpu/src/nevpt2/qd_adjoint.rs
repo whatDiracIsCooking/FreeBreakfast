@@ -692,6 +692,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let vector = |r: usize| part(vectors, r * n_det, n_det);
     {
         let (mut shared, mut rest) = split_at_mut(arrays, shared_len);
+        let shared_scope = scope!("shared builders");
         match b_host {
             Some(b) => super::adjoint::builders_streamed(
                 gpu,
@@ -722,7 +723,9 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 part(&shared, at, l)
             };
             let (eri, delta) = (get(Field::Eri), get(Field::DeltaA));
+            drop(shared_scope);
             // Each root's own RDMs.
+            let own_scope = scope!("own rdms");
             for r in 0..n {
                 let mut block = part_mut(&mut rest, r * own, own);
                 let (mut dm12, mut rdms) = split_at_mut(&mut block, n2 + a.pow(4));
@@ -747,7 +750,9 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     scratch,
                 )?;
             }
+            drop(own_scope);
             // Each ordered pair's transition RDMs.
+            let _pairs = scope!("transition rdms");
             for (k, (bra, ket)) in off_diagonal(n).enumerate() {
                 let pair = transition_len(a);
                 let mut block = part_mut(&mut rest, n * own + k * pair, pair);
@@ -1526,6 +1531,7 @@ impl Reverse<'_, '_, '_> {
                         host,
                         &mut work,
                     )?;
+                    let _flush = scope!("bars flush");
                     target.flush(gpu)?;
                     got
                 }
@@ -1542,6 +1548,7 @@ impl Reverse<'_, '_, '_> {
             }
         };
 
+        let _builders = scope!("builders backwards");
         // 1. The frame backwards: the walk's h1e_v columns and ε's elements
         // at the correlated offsets of the whole core's.
         for (field, whole_core, rows) in
@@ -1577,6 +1584,7 @@ impl Reverse<'_, '_, '_> {
         // their bars on B_cv and B_cc onto Λ's host rows.
         let built = &qd.built;
         if let (Some(b), LambdaAt::Host(lambda)) = (b_host, &mut lambda) {
+            let _runs = scope!("core runs backwards");
             runs_backward(gpu, &s, (b, built), &mut shared[..], lambda, host, scratch)?;
         }
         for build in BUILDS
@@ -1696,6 +1704,7 @@ impl Reverse<'_, '_, '_> {
         // 4. Each root's own: w_r γ̄_SA onto its dm1 bar, the traces
         // backwards, and its RDMs' bars onto ȳ_r and (tu|vw)'s bar.
         let square = Block::whole(&[a, a]);
+        let own_scope = scope!("own rdms backwards");
         for (r, chunk) in own.chunks_mut(OWN_RUNS).enumerate() {
             let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
                 <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
@@ -1733,6 +1742,7 @@ impl Reverse<'_, '_, '_> {
             add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;
         }
 
+        drop(own_scope);
         // 5. (tu|vw)'s bar onto h2e's, and h2e's onto Λ.
         {
             let (eri_b, h2e_b) = read_write(shared, Field::Eri, Field::H2e)?;
