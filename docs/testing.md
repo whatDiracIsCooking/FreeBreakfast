@@ -1668,11 +1668,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   differences and the step's files read back, two chains, each planning
   the state's `nevpt2_hessian_response` (#4123), about 80 s each on the
   gfx1200 in debug; as the last, no QD case is fast.
-- `fb-steps`' `the_qd_state_parts_of_skew_formaldehyde_are_symmetric`
-  (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
-  `nevpt2_hessian_response` parts on `h2co_skew_ccpvdz_sa3`, each
-  symmetric to 1e-9 of its largest, ζ's xx share's too (#4123), one
-  chain, 81 s on the gfx1200 in debug; as the last, no QD case is fast.
+- `fb-steps`' `the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 0's SC-QD Hessian
+  on `h2co_skew_ccpvdz_sa3` from the config in quarter-turned
+  coordinates against its golden's recorded bar, every
+  `nevpt2_hessian_response` part symmetric to 1e-9 of its largest
+  (#3368), one chain, 83 s on the RTX 3080 in debug; as the last, no QD case is fast.
+- `fb-steps`' `the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), the same of QD state 1 in
+  Cartesians, one chain, 83 s on the RTX 3080 in debug; as the last, no QD case is fast.
+- `fb-steps`' `the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), the same of QD state 2 in
+  Cartesians, one chain, 79 s on the RTX 3080 in debug; as the last, no QD case is fast.
 - `fb-steps`' `the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
   `casscf_df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's

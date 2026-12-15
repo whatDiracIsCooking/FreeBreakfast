@@ -7,24 +7,34 @@
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::Result;
 use fb_core::error_handling::Status;
-use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
 use fb_core_gpu::device::part_mut;
 use fb_core_gpu::device::{DeviceSlice, Part, part};
-use fb_core_gpu::flow::Held;
+use fb_core_gpu::flow::{Held, View};
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriDims;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
+use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 
-use super::eigenvector::Nevpt2EigenvectorResponseOutput;
+use super::e_rho::{self, ERhoTenants};
+use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{Tenants, copy_up, down, up};
+use crate::bus::MainBus;
 use crate::bus::Shared;
 use crate::steps::GPU0;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
+use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::tenants::space;
 
 /// A QD state's own tenants (`docs/nevpt2_hessian.md`, "The QD
 /// Hessian"): the two directions and two partners of a partnered pair,
@@ -37,6 +47,8 @@ pub(super) struct QdTenants {
     pub(super) pair: [Span<f64>; 2],
     /// ζ's xx share's.
     pub(super) zeta: ZetaTenants,
+    /// E_ρ's L_Ax and L_xx places'.
+    pub(super) e_rho: ERhoTenants,
 }
 
 /// ζ's xx share's tenants, a QD state's.
@@ -53,22 +65,25 @@ pub(super) struct ZetaTenants {
 }
 
 /// [`QdTenants`] after what `device` and `pinned` already hold, at
-/// `(n_mo, n_core, n_act)` orbitals and `dim` determinants a root, the
-/// roots at `weights`, and `k` coordinates.
+/// `(n_mo, n_core, n_act)` orbitals, `count` packed pairs, and `dim`
+/// determinants a root over the strings `sets`, the roots at `weights`,
+/// and `k` coordinates.
 ///
 /// # Errors
-/// [`xx::Spans::new`]'s.
+/// [`xx::Spans::new`]'s and [`e_rho::layout`]'s.
 pub(super) fn layout(
     (device, pinned): (&mut Layout, &mut Layout),
     dims: &EriDims,
-    sigma: &SigmaSpans,
-    (orbitals, dim): ((usize, usize, usize), usize),
+    (sigma, sets): (&SigmaSpans, &(StringSet, StringSet)),
+    (orbitals, dim, count): ((usize, usize, usize), usize, usize),
     (weights, k): (Vec<f64>, usize),
 ) -> Result<QdTenants> {
     let (m, a, q, r) = (orbitals.0, orbitals.2, dims.n_aux, weights.len());
     let rd = r * dim;
     let set = m * m + q * m * m + rd;
+    let e_rho = e_rho::layout((device, pinned), sigma, sets, orbitals, (count, r, dim))?;
     Ok(QdTenants {
+        e_rho,
         weights,
         pair: [2 * set, 2 * set].map(|l| device.span(l)),
         zeta: ZetaTenants {
@@ -81,27 +96,28 @@ pub(super) fn layout(
 }
 
 /// The roots a body takes, a QD state's own tenants taken from `t`: their
-/// weights (one root of weight 1 at one root), a partnered pair's spans
-/// and ζ's xx share's, the root count and the rotations the operator
-/// makes parameters (every pair's of a QD state, the unequal ones'
-/// otherwise).
+/// weights (one root of weight 1 at one root), a partnered pair's spans,
+/// ζ's xx share's and E_ρ's places', the root count and the rotations the
+/// operator makes parameters (every pair's of a QD state, the unequal
+/// ones' otherwise).
 #[allow(
     clippy::type_complexity,
-    reason = "the weights, the two QD spans' sets, the count and the rotations, taken apart at once"
+    reason = "the weights, the three QD spans' sets, the count and the rotations, taken apart at once"
 )]
 pub(super) fn roots(
     t: &mut Tenants,
 ) -> (
     Vec<f64>,
     Option<[Span<f64>; 2]>,
-    Option<ZetaTenants>,
+    Option<(ZetaTenants, ERhoTenants)>,
     usize,
     Rotations,
 ) {
     match t.qd.take() {
         Some(q) => {
             let n = q.weights.len();
-            (q.weights, Some(q.pair), Some(q.zeta), n, Rotations::Every)
+            let own = Some((q.zeta, q.e_rho));
+            (q.weights, Some(q.pair), own, n, Rotations::Every)
         }
         None => {
             let one = super::tenants::WEIGHTS.to_vec();
@@ -137,39 +153,6 @@ pub(super) fn multipliers(
         *io = Some(copy_up(held, end, lagrangian.theta(), &mut at)?);
     }
     Ok(())
-}
-
-/// W = R_P R_Pᵀ, `n × n` row-major (symmetric), of the QD state P
-/// `lagrangian` was taken at, R_P the column P of `eigenvector`'s H_eff
-/// eigenvectors: the weights term (i) and its product are at, the sign of
-/// R_P cancelling.
-///
-/// # Errors
-/// `InvalidConfig` at one root (no QD state), with no
-/// `nevpt2_eigenvector_response` in the plan, or where its state is not
-/// the Lagrangian's.
-pub(super) fn w_of(
-    lagrangian: &Nevpt2ResponseOutput,
-    eigenvector: Option<&Nevpt2EigenvectorResponseOutput>,
-) -> Result<Vec<f64>> {
-    let (Some((state, _, _)), Some(eigenvector)) = (lagrangian.state(), eigenvector) else {
-        return Err(Error::config(
-            "nevpt2_hessian_response: a QD state's product takes W = R_P R_Pᵀ from \
-             nevpt2_eigenvector_response's H_eff and nevpt2_response's state; one is missing",
-        ));
-    };
-    let (of, _, _, _) = eigenvector.report();
-    if of != state {
-        return Err(Error::config(format!(
-            "nevpt2_hessian_response: nevpt2_response is QD state {state}'s and \
-             nevpt2_eigenvector_response state {of}'s: set [gradient] root beside \
-             [hessian] root"
-        )));
-    }
-    let (values, vectors) = eigenvector.spectrum();
-    let n = values.len();
-    let r = &vectors[state * n..(state + 1) * n];
-    Ok((0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect())
 }
 
 /// ζ's xx share over the `k` Cartesians' `columns` (the operator's layout
@@ -285,4 +268,104 @@ pub(super) fn zeta_xx(
         },
     )?;
     Ok((0..k * k).map(|xy| total[xy / k + k * (xy % k)]).collect())
+}
+
+/// A QD state's own three parts into `parts`, `3 × k²` in `files::PARTS`'
+/// order from `cp` (`docs/nevpt2_hessian.md`, "The QD Hessian"): E_ρ's
+/// L_Ax (`cp`) and L_xx (`root_hessian`) by [`e_rho::places`], and ζ's
+/// three shares (`zeta`), `casscf_df_hessian`'s ∂²T/∂R∂R and ∂²T/∂R∂λ
+/// against x in both orders, then the xx share by [`zeta_xx`]; each `k ×
+/// k` row-major at `a k + b`, Cartesian. Past the step's sigma and
+/// strings, `active` is the core energy and the active-space integrals at
+/// C, and `reuse` the step's point's scratch, whose reads are done; `x` the CP columns `(λ_o, λ_c)` and every pair's
+/// θ over the Cartesians, and Λ, the same columns on gpu0 in the
+/// operator's layout.
+///
+/// # Errors
+/// [`zeta_xx`]'s and [`e_rho::places`]', and `InvalidConfig` with no
+/// `[eri]` or no `[casscf]` space.
+#[allow(
+    clippy::type_complexity,
+    reason = "the point's three pieces, and x's host parts beside its columns, taken apart at once"
+)]
+pub(super) fn own_parts(
+    view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
+    held: &mut Held<'_>,
+    ((sigma, strings), active, reuse): (
+        (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+        (f64, &ActiveSpaceInto<'_>),
+        e_rho::Reused<'_, '_>,
+    ),
+    ((x_o, x_c, x_t), columns): ((&[f64], &[f64], &[f64]), Part<'_, f64>),
+    ((zeta, e), scratch): ((ZetaTenants, ERhoTenants), &Lease<'_>),
+    parts: &mut [f64],
+) -> Status {
+    let shared = view.shared();
+    let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+    let (lagrangian, df) = (
+        view.read(Nevpt2ResponseStep),
+        view.read(CasscfDfHessianStep),
+    );
+    let manager = view.read(EriStep);
+    let manager = manager.fitted()?;
+    let (space, _) = space(shared)?;
+    let (n, k) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
+    let weights = casscf.weights();
+    let (count, rows) = (x_o.len() / k.max(1), x_c.len() / k.max(1));
+    let point = e_rho::Point {
+        h_c: (part(h.h(), 0, n * n), part(casscf.c(), 0, n * n)),
+        space: (space.n_core, space.n_act),
+        active,
+        strings,
+        roots: part(casscf.vectors(), 0, rows),
+        weights,
+        energies: casscf.energies(),
+    };
+    let xx = {
+        let _zeta = scope!(info, "zeta xx");
+        let (h, c) = point.h_c;
+        zeta_xx(
+            (manager, shared),
+            held,
+            (sigma, strings),
+            (h, c, point.roots),
+            active,
+            (
+                lagrangian.pairs().unwrap_or_default(),
+                weights.len(),
+                space.n_act,
+            ),
+            (zeta, scratch),
+            &columns,
+        )?
+    };
+    let [skeleton, mixed] = df.zeta();
+    let size = mixed.len() / k.max(1);
+    let lambda = Columns::new((x_o, x_c, x_t), (count, rows), k);
+    let (cp, root_hessian) = {
+        let _e_rho = scope!(info, "e_rho");
+        e_rho::places(
+            (manager, shared),
+            held,
+            &point,
+            (sigma, reuse),
+            lagrangian.mix(),
+            (x_o, x_c, x_t),
+            (count, rows),
+            df.root_rhs(),
+            (e, scratch),
+        )?
+    };
+    let mut blocks = parts.chunks_exact_mut(k * k);
+    let [to_cp, to_root, to_zeta] = std::array::from_fn(|_| blocks.next().unwrap_or_default());
+    to_cp.copy_from_slice(&cp);
+    to_root.copy_from_slice(&root_hessian);
+    for a in 0..k {
+        for b in 0..k {
+            let (m_a, m_b) = (&mixed[a * size..][..size], &mixed[b * size..][..size]);
+            to_zeta[a * k + b] =
+                skeleton[a * k + b] + lambda.dot(b, m_a) + lambda.dot(a, m_b) + xx[a * k + b];
+        }
+    }
+    Ok(())
 }

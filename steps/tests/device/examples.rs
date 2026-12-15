@@ -2451,7 +2451,7 @@ const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "hessian.coordinates", "hessian.
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: the NEVPT2 Hessian's three steps'
 /// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4050) sets;
-/// `nevpt2_eigenvector_response`'s, which a QD state's example sets (#3368).
+/// `nevpt2_eigenvector_response`'s, which a QD state's example sets (#4124).
 const EXAMPLE_TO_COME: [&str; 8] = [
     "nevpt2_eigenvector_response.load",
     "nevpt2_eigenvector_response.write",

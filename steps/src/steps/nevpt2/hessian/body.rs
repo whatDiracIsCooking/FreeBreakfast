@@ -17,16 +17,16 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
 use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
+use super::e_rho;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
-use super::files::pair;
 use super::first_derivatives;
 use super::product::{Product, product};
 use super::qd;
-use super::qd_product::{qd_product, report};
+use super::qd_product::{qd_product, report, w_of};
 use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{copy_up, down, layout, up};
-use super::terms::{l_ab, mix, rotation, third};
+use super::terms::{l_ab, mix, pair, rotation, third};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -256,7 +256,7 @@ pub(super) fn compute(
         // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
         Some(pair) => {
             let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
-            let w = qd::w_of(&lagrangian, eigenvector.as_deref())?;
+            let w = w_of(&lagrangian, eigenvector.as_deref())?;
             let spans = (t.pc_tenants.products, pair, t.pc_tenants.h_hvp, scratch);
             Product::Qd(qd_product(
                 held,
@@ -354,21 +354,20 @@ pub(super) fn compute(
             ],
         ),
     );
-    let zeta = match qd_zeta.take() {
+    match qd_zeta.take() {
         // L_AB is folded into `casscf_df_hessian`'s explicit pass at a QD
-        // state (#4122); ζ's xx share over the same columns.
-        Some(q) => {
-            let _zeta = scope!(info, "zeta xx");
-            Some(qd::zeta_xx(
-                (manager, shared),
-                held,
-                (&mut sigma, strings),
-                (h, c, vector),
-                (e_core, &into),
-                (lagrangian.pairs().unwrap_or_default(), roots, a),
-                (q, scratch),
-                &part(&v, 0, x * size),
-            )?)
+        // state (#4122); E_ρ's two places and ζ's shares over the columns.
+        Some(own) => {
+            let reuse = e_rho::Reused {
+                rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
+                matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
+            };
+            let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&v, 0, x * size));
+            let (at, to) = (
+                ((&mut sigma, strings), (e_core, &into), reuse),
+                &mut out.parts[8 * x * x..],
+            );
+            qd::own_parts(view, held, at, x_cols, (own, scratch), to)?;
         }
         None => {
             let h_z = down(held, h_y, &z, size)?;
@@ -387,14 +386,13 @@ pub(super) fn compute(
                 &h_z[..size],
                 z_lxy,
             )?;
-            None
         }
-    };
+    }
     // The product and the rotation terms, taken along the coordinates'
     // stacks, back in Cartesians; the Z terms' are Cartesian.
     if let Some(back) = &back {
-        to_cartesian(back, &mut out.parts[3 * x * x..]);
+        to_cartesian(back, &mut out.parts[3 * x * x..8 * x * x]);
     }
-    out.report = report(&product, mix, &found, zeta);
+    out.report = report(&product, mix, &found);
     Ok(())
 }
