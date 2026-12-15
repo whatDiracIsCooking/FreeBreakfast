@@ -22,7 +22,11 @@
 //! `h4_631g_sa2`'s two (6-31G / cc-pVDZ-JKFIT, CAS(2,2)), state 0 the push
 //! gate's QD case, the cheapest; and `h2nb_sto3g_sa2`'s state 0 (C2v,
 //! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
-//! `h2nb_sto3g_sa2_hessian`'s laddered block, slow. Each
+//! `h2nb_sto3g_sa2_hessian`'s laddered block, slow. PC-QD (#3370),
+//! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at the floor a QD state
+//! takes, 0: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
+//! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
+//! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused. Each
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
@@ -1099,13 +1103,13 @@ const H4: QdCase = QdCase {
 // FULL CHAIN: the cases' geometries have no committed run directory, and
 // the CASSCF they read is the reference's, which none holds.
 fn the_qd_state_matches(
-    case: &QdCase,
+    (case, contraction): (&QdCase, &str),
     state: usize,
     (q, block): (Option<&[Vec<f64>]>, &[usize]),
     output: &str,
 ) {
     let golden = reference(case.name);
-    let want = &golden["sc"]["states"][state];
+    let want = &golden[contraction]["states"][state];
     assert_eq!(
         want["state"].as_u64(),
         Some(state as u64),
@@ -1116,7 +1120,8 @@ fn the_qd_state_matches(
     let text = text.replace("[nevpt2]\n", &format!("{}[nevpt2]\n", case.weights));
     let coordinates = q.map(key).unwrap_or_default();
     let text = format!(
-        "{text}contraction = \"sc\"\n[hessian]\nroot = {state}\nterms = true\n{coordinates}"
+        "{text}contraction = \"{contraction}\"\n[hessian]\nroot = {state}\nterms = true\n\
+         {coordinates}"
     );
     let mut config = Config::parse(&text, &dir).unwrap();
     let output = common::fresh_output(output);
@@ -1251,6 +1256,9 @@ fn the_qd_state_matches(
     for part in ["root_hessian", "zeta", "term_ii"] {
         assert!(record["terms"].get(part).is_some(), "terms: {part}");
     }
+    if contraction == "pc" {
+        pc_qd_record(&record, r);
+    }
     // Each part's asymmetry is bounded by 1e-9 of the largest share it
     // sums, not of its own largest element: a part that is the residue of
     // a cancellation (ζ's at a state mostly of a rotating pair's root,
@@ -1295,7 +1303,12 @@ fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
         return;
     }
     let q = quarter_turn(4);
-    the_qd_state_matches(&SKEW, 0, (Some(&q), &[]), "nevpt2_hessian_qd_state0");
+    the_qd_state_matches(
+        (&SKEW, "sc"),
+        0,
+        (Some(&q), &[]),
+        "nevpt2_hessian_qd_state0",
+    );
 }
 
 /// QD state 1 of `h2co_skew_ccpvdz_sa3` in Cartesians
@@ -1309,7 +1322,7 @@ fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_qd_state_matches(&SKEW, 1, (None, &[]), "nevpt2_hessian_qd_state1");
+    the_qd_state_matches((&SKEW, "sc"), 1, (None, &[]), "nevpt2_hessian_qd_state1");
 }
 
 /// QD state 2 of `h2co_skew_ccpvdz_sa3` in Cartesians
@@ -1323,7 +1336,7 @@ fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_qd_state_matches(&SKEW, 2, (None, &[]), "nevpt2_hessian_qd_state2");
+    the_qd_state_matches((&SKEW, "sc"), 2, (None, &[]), "nevpt2_hessian_qd_state2");
 }
 
 /// Every QD state of `h2co_skew_ccpvdz_sa3_w424` in Cartesians
@@ -1344,7 +1357,7 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
     }
     for state in 0..3 {
         let output = format!("nevpt2_hessian_qd_w424_state{state}");
-        the_qd_state_matches(&SKEW_W424, state, (None, &[]), &output);
+        the_qd_state_matches((&SKEW_W424, "sc"), state, (None, &[]), &output);
     }
 }
 
@@ -1361,7 +1374,12 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // CASSCF it reads is the reference's, which none holds.
 fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
-    the_qd_state_matches(&H4, 0, (None, &[2, 5, 8]), "nevpt2_hessian_qd_h4_state0");
+    the_qd_state_matches(
+        (&H4, "sc"),
+        0,
+        (None, &[2, 5, 8]),
+        "nevpt2_hessian_qd_h4_state0",
+    );
 }
 
 /// QD state 1 of `h4_631g_sa2` in Cartesians ([`the_qd_state_matches`];
@@ -1378,7 +1396,174 @@ fn the_qd_hessian_of_h4_matches_the_reference_at_state_one() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_qd_state_matches(&H4, 1, (None, &[]), "nevpt2_hessian_qd_h4_state1");
+    the_qd_state_matches((&H4, "sc"), 1, (None, &[]), "nevpt2_hessian_qd_h4_state1");
+}
+
+/// The least kept metric eigenvalue over the largest a PC-QD state's
+/// product takes, `cpp-final`'s `kKept`: under it a ket is refused.
+const KEPT: f64 = 1e-10;
+/// The least Schur-lift step, bohr, `cpp-final`'s `kLiftStep`.
+const LIFT_STEP: f64 = 1e-3;
+
+/// A PC-QD state's `hessian.json` over `roots` roots (#3370): `pc_floor`
+/// 0, the Lagrangian's and term (ii)'s floor; `ket_kept` and
+/// `ket_lift_step` one entry a ket, eight classes each, `kept` and
+/// `lift_step` each class's least over them; every class with a metric
+/// kept at or above 1e-10 and every t* at or past 1e-3 bohr, `cpp-final`'s
+/// conditioning checks.
+fn pc_qd_record(record: &serde_json::Value, roots: usize) {
+    println!(
+        "pc_floor {}, ket_kept {}, ket_lift_step {}",
+        record["pc_floor"], record["ket_kept"], record["ket_lift_step"]
+    );
+    assert_eq!(record["pc_floor"].as_f64(), Some(0.0), "pc_floor");
+    let kets = |key: &str| -> Vec<Vec<Option<f64>>> {
+        (record[key].as_array().unwrap().iter())
+            .map(|k| {
+                (k.as_array().unwrap().iter())
+                    .map(serde_json::Value::as_f64)
+                    .collect()
+            })
+            .collect()
+    };
+    let (kept, steps) = (kets("ket_kept"), kets("ket_lift_step"));
+    assert_eq!((kept.len(), steps.len()), (roots, roots), "a ket each");
+    for c in 0..8 {
+        let least = (kept.iter())
+            .filter_map(|k| k[c])
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(record["kept"][c].as_f64(), Some(least), "kept[{c}]");
+        let step = (steps.iter()).filter_map(|k| k[c]).reduce(f64::min);
+        assert_eq!(record["lift_step"][c].as_f64(), step, "lift_step[{c}]");
+    }
+    for (ket, (kept, steps)) in kept.iter().zip(&steps).enumerate() {
+        assert_eq!((kept.len(), steps.len()), (8, 8), "ket {ket}'s classes");
+        for (c, k) in kept.iter().enumerate() {
+            let k = k.expect("a kept a class");
+            assert!(k == 0.0 || k >= KEPT, "ket {ket} class {c}: kept {k:e}");
+        }
+        for (c, t) in steps.iter().enumerate() {
+            assert!(
+                t.is_none_or(|t| t >= LIFT_STEP),
+                "ket {ket} class {c}: t* {t:?}"
+            );
+        }
+    }
+}
+
+/// QD state 0 of `h4_631g_sa2` under PC in Cartesians
+/// ([`the_qd_state_matches`], [`pc_qd_record`]; its golden's PC bar
+/// 3.5e-9 hartree/bohr² at its largest), `cpp-final`'s
+/// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`
+/// (#3370): the block, the z of atoms 0, 1 and 2, printed on its own,
+/// its elements among the whole's. The push gate's PC-QD case, the
+/// cheapest.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
+    the_qd_state_matches(
+        (&H4, "pc"),
+        0,
+        (None, &[2, 5, 8]),
+        "nevpt2_hessian_pc_qd_h4_state0",
+    );
+}
+
+/// QD state 1 of `h4_631g_sa2` under PC in Cartesians
+/// ([`the_qd_state_matches`]; its golden's PC bar 4.4e-9 hartree/bohr²
+/// at its largest), `cpp-final`'s `MatchesTheH4Fixture` at state 1
+/// (#3370).
+/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_qd_state_matches(
+        (&H4, "pc"),
+        1,
+        (None, &[]),
+        "nevpt2_hessian_pc_qd_h4_state1",
+    );
+}
+
+/// QD states 1 and 2 of `h2co_skew_ccpvdz_sa3` under PC in Cartesians
+/// ([`the_qd_state_matches`]; the golden's PC bars 5.9e-8 and 3.6e-8
+/// hartree/bohr² at their largest), `cpp-final`'s
+/// `MatchesTheSkewFixtureStateOne` and `StateTwo` (#3370).
+/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for state in 1..3 {
+        let output = format!("nevpt2_hessian_pc_qd_state{state}");
+        the_qd_state_matches((&SKEW, "pc"), state, (None, &[]), &output);
+    }
+}
+
+/// `cpp-final`'s `RefusesAThinKeptClass` (#3370): `h2co_c2v_sto3g` as a
+/// PC-QD state average over two roots, its state 0 at the floor a QD
+/// state takes, 0, where a ket's class keeps a mode under 1e-10 of its
+/// metric's largest eigenvalue: refused `Numerical` by the product, naming
+/// the state, the class, its kept, under 1e-10, and the `pc_floor` of
+/// 1e-10 that cuts it.
+/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative, the PC-QD chain through the product whose
+/// walks refuse it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
+    let text = (text.replace(
+        "conv_tol_grad = 1e-10\n",
+        "conv_tol_grad = 1e-10\nnroots = 2\n",
+    ))
+    .replace(
+        "contraction = \"pc\"",
+        "contraction = \"pc\"\nquasi_degenerate = true",
+    );
+    let mut config = Config::parse(&format!("{text}[hessian]\nroot = 0\n"), &dir).unwrap();
+    config.output = Some(common::fresh_output("nevpt2_hessian_pc_qd_kept"));
+    let started = std::time::Instant::now();
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("a ket kept under 1e-10 was differentiated");
+    };
+    println!(
+        "refused in {:.1} s at {}: {error}",
+        started.elapsed().as_secs_f64(),
+        error.origin
+    );
+    let m = &error.message;
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    assert!(m.contains(" of state "), "the state: {m}");
+    assert!(m.contains("a pc_floor of 1e-10 or more cuts it"), "{m}");
+    let kept = after(m, "it keeps ").unwrap_or_else(|| panic!("no kept: {m}"));
+    assert!(kept < KEPT, "keeps {kept}");
 }
 
 /// `casscf_df_hessian` and `casscf_hessian_response` beside a QD

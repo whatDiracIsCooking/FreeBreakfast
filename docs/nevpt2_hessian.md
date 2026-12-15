@@ -775,6 +775,23 @@ coordinates` or, without it, by its atom and axis. A pole comes back from
 degenerate-pair rule records is taken by "A degenerate inactive pair"
 below.
 
+At a QD state `nevpt2_hessian_response` takes `qd_pc_hessian_product`
+along every coordinate's t_i with no partners, at W and the run's floor,
+paired with the stacks as at one root
+(`steps/src/steps/nevpt2/hessian/pc_qd.rs`). That floor is the energy's
+cut, 0, for now: `nevpt2_response`'s QD walk backwards and term (ii)'s
+couplings run there, so `HessianTable::floor` is 0 at a QD state, the
+product's ket kept refusal guards it, and a written `pc_floor` other than
+0 is refused `Unsupported`, not built (#4214). A chunk the product refuses
+for a block is taken again a direction at a time, then each pair of the
+coordinates refused alone with one as the other's partner, every refused
+pair named in one `Numerical` with its blocks; past the product, a
+coordinate whose t* is under `LIFT_BOUND` on any ket is refused as at one
+root, naming the state. The report and `hessian.json` add `ket_kept` and
+`ket_lift_step`, each ket's in turn, `kept` and `lift_step` each class's
+least over them. A degenerate pair the tangents record at a QD state is
+refused `Unsupported`, not built (#4215).
+
 ### A degenerate inactive pair
 
 Two core (or two virtual) orbitals under PC's reach, |ε_p − ε_q| <
@@ -834,7 +851,7 @@ by three gemvs at U · Uᵀ of h̄'s and each Λ_Q's change. It is
 the coordinates and brought back as Qᵀ P Q like the product's; the
 report and `hessian.json` gain `degenerate_pairs`, `degenerate_clusters`
 and `rotation_shift` (empty, empty and 0 with no pair, where the path is
-not entered and the part is +0.0). The QD form is #3370's.
+not entered and the part is +0.0). The QD form is #4215's.
 
 **The product's floor at the cut (#1318).** Within one
 `pc_hessian_product` call every walk at the base inputs reads the base
@@ -930,8 +947,9 @@ same (#4124): each pair r < s rotates or not by `rotating_pairs`
 ([`casscf_hessian.md`](casscf_hessian.md), "Root rotations"), a rotating
 pair's Θ a CP parameter of `casscf_hessian_response`'s solve and of x, an
 equal pair's θ Eq. `qd-theta`'s and its ζ a multiplier; E_ρ's rotation
-rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian is refused
-`Unsupported`, not built, its couplings taking `pc_floor` (#3370).
+rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian runs at
+the energy's cut, 0, a written `pc_floor` other than 0 refused
+`Unsupported`, not built (#4214) (#3370).
 `examples/qd_nevpt2_hessian.toml` is a QD state's at unequal weights.
 
 | Step | What it does | Its `Output` | Built by |
@@ -1120,7 +1138,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
-| One PC-QD state at fixed weights through the steps | #3370 |
+| One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, a subset of coordinates #4217, the unequal-weight case #4218 |
 | The dynamically weighted QD Hessian through the steps | #3371 |
 | Open shells: a doublet's references and the Hessian through the steps | #3372 |
 | "What a run measured" and the crate docs | #3373 |

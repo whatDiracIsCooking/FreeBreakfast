@@ -21,9 +21,10 @@ use super::e_rho;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
 use super::first_derivatives;
+use super::pc_qd::qd_state;
 use super::product::{Product, product};
 use super::qd;
-use super::qd_product::{qd_product, report, w_of};
+use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{copy_up, down, layout, up};
 use super::terms::{l_ab, mix, pair, rotation, third};
@@ -257,10 +258,10 @@ pub(super) fn compute(
         Some(pair) => {
             let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
             let w = w_of(&lagrangian, eigenvector.as_deref())?;
-            let spans = (t.pc_tenants.products, pair, t.pc_tenants.h_hvp, scratch);
-            Product::Qd(qd_product(
+            let spans = (t.pc_tenants, pair, (scratch, &out.pool));
+            Product::Qd(qd_state(
                 held,
-                &f,
+                (&f, t.pc, records.len()),
                 point_mo,
                 (&mut sigma, strings),
                 (weights, vector),

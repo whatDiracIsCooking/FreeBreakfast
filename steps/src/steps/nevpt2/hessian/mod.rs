@@ -33,15 +33,16 @@
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
 //! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, under PC
-//! `kept`, `lift_step`, `degenerate_pairs`, `degenerate_clusters` and
-//! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
+//! `kept`, `lift_step`, a PC-QD state's `ket_kept` and `ket_lift_step`,
+//! `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, and of
+//! a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
 //! [`files::PARTS`]' order, `11 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
 //! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
-//! and `mix_step` or PC's `pc_floor`, `kept`, `lift_step`,
-//! `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under
+//! and `mix_step` or PC's `pc_floor`, `kept`, `lift_step`, a QD state's
+//! `ket_kept` and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under
 //! `[hessian] coordinates`, of a QD state `state`, `w`, `rho`,
 //! `eigenvalues`, `max_theta`, `max_kappa_oo`, `max_zeta` and
 //! `term_ii_share`, and `terms` under `[hessian] terms`, PC's with
@@ -57,6 +58,7 @@ pub mod sum;
 mod body;
 mod coordinates;
 mod e_rho;
+mod pc_qd;
 mod product;
 mod qd;
 mod qd_product;
@@ -93,7 +95,11 @@ impl crate::HessianTable {
     /// The floor PC's walks take in a run of `config`: `[hessian]
     /// pc_floor`, absent 1e-10, where `[hessian]` is written, so a
     /// `[gradient]` beside it shares it; without it 0, the energy's
-    /// round-off cut.
+    /// round-off cut. At a QD state (`[nevpt2] quasi_degenerate` over two
+    /// or more roots) 0 too: its Lagrangian's and term (ii)'s walks run
+    /// at the energy's cut, so its product does, a ket kept under 1e-10
+    /// refused (`docs/nevpt2_hessian.md`, "PC"; the floor there is
+    /// #4214's).
     ///
     /// ```
     /// use std::path::Path;
@@ -111,7 +117,9 @@ impl crate::HessianTable {
     /// ```
     #[must_use]
     pub fn floor(config: &crate::Config) -> f64 {
-        match config.written::<Hessian<crate::Scf>>() {
+        let qd = config.options::<crate::Nevpt2Step>().quasi_degenerate
+            && config.options::<crate::CasscfStep>().nroots > 1;
+        match config.written::<Hessian<crate::Scf>>() && !qd {
             true => (config.options::<Hessian<crate::Scf>>().pc_floor).unwrap_or(PC_FLOOR),
             false => 0.0,
         }
@@ -120,8 +128,9 @@ impl crate::HessianTable {
 
 /// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
 /// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
-/// weights a QD state's (#3371); and a PC-QD state's (#3370), whose term
-/// (ii) couplings run at `[hessian] pc_floor`.
+/// weights a QD state's (#3371); and a PC-QD state's at a written
+/// `[hessian] pc_floor` other than 0 (#4214), whose Lagrangian and term
+/// (ii) couplings run at the energy's cut.
 pub(crate) fn nevpt2_unbuilt(
     _: &crate::HessianTable,
     c: &crate::Config,
@@ -134,9 +143,13 @@ pub(crate) fn nevpt2_unbuilt(
             "beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: the \
              dynamically weighted QD Hessian is not built (#3371)"
         }
-        () if qd && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc => {
-            "beside [nevpt2] quasi_degenerate at contraction = \"pc\": a PC-QD state's \
-             Hessian is not built (#3370); set contraction = \"sc\""
+        () if qd
+            && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc
+            && (c.options::<Hessian<crate::Scf>>().pc_floor).is_some_and(|f| f != 0.0) =>
+        {
+            "pc_floor beside [nevpt2] quasi_degenerate at contraction = \"pc\": a PC-QD \
+             state's Hessian runs at the energy's cut, 0, and at another floor is not built \
+             (#4214); leave pc_floor out"
         }
         () => return Ok(()),
     };
