@@ -136,6 +136,18 @@ so. A builder's adjoint is its einsum's, the output and an operand swapping
 roles, so no derivative is written by hand; a trace is an einsum with a δ
 operand that takes no bar.
 
+**The walks and (tu|vw)'s builder add onto a Λ target**
+(`fb_mcscf::nevpt2::integrals::LambdaTarget`), each class walk generic
+over it: the whole Λ, its bars at the correlated frame's corners, or the
+block bars, `[x][y][Q]` over the frame, B_aa's, B_ca's, B_va's and B_cv's
+(with a frozen core the tails of the builders' B_ca and B_cv bars, which
+are over the whole core) and the walk's own B_vc bar, (tu|vw)'s onto
+B_aa's. The block bars reach Λ a run of its orbital rows at a time,
+`[p0..p1][q][Q]`, by `mo_blocks_adjoint_rows`, which the builders' whole
+call `mo_blocks_adjoint` is over every row; each element gets the same
+products either way, held at the batching bar of "The bars". A row run is
+contiguous in Λ, so Λ can be formed a batch of rows at a time.
+
 Along C → C (1 + θ) any functional of (h, B) with symmetric adjoints moves
 by Σ θ_xy X_xy (`nevpt2.tex` eqs. `X`, `Xao`):
 
