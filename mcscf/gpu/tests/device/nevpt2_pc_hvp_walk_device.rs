@@ -1,19 +1,27 @@
-//! `fb_mcscf::nevpt2::pc_hvp`'s Sir, Sr and Si and the whole PC walk on
-//! GPU 0 (tier 4), at `nevpt2_pc_hvp_device.rs`'s point (N₂ cc-pVDZ, the
-//! DF-CASSCF CAS(4,4), all-electron, its core and its virtual orbitals
-//! mixed) and at the Hessian's default conditioning floor, 1e-10, with the
-//! kept span's rotation left out (`Rotation::Out`):
+//! `fb_mcscf::nevpt2::pc_hvp`'s Sir, Sr and Si, the kept span's rotation
+//! and the whole PC walk on GPU 0 (tier 4), at `nevpt2_pc_hvp_device.rs`'s
+//! point (N₂ cc-pVDZ, the DF-CASSCF CAS(4,4), all-electron, its core and
+//! its virtual orbitals mixed), with the kept span's rotation taken
+//! (`Rotation::In`):
 //!
-//! - **Each of Sir, Sr and Si against the difference of its bars**: the
-//!   product by `class_energy_hvp_at` along `TAKEN`'s two directions at
-//!   the CI held, and Sir's along a third with the CI moving, contracted
-//!   with a fixed random unit weight over every bar and Λ, against the
-//!   committed five-point difference of `class_energy_adjoint`'s bars at
-//!   the same floor contracted with the same weight
+//! - **Each of Sir, Sr and Si against the difference of its bars**, at the
+//!   Hessian's default conditioning floor, 1e-10: the product by
+//!   `class_energy_hvp_at` along `TAKEN`'s two directions at the CI held
+//!   and a third with the CI moving, contracted with a fixed random unit
+//!   weight over every bar and Λ, against the committed five-point
+//!   difference of `class_energy_adjoint`'s bars at the same floor
+//!   contracted with the same weight
 //!   (`tests/data/nevpt2_pc_hvp_walk_device_fd.json`, the generator below),
 //!   within 1e-7 of the contraction's largest term. The class energy and
 //!   the contraction at the undisplaced inputs are the guard, within
 //!   1e-12.
+//! - **The kept span's rotation at a raised floor**, 2e-3, which drops real
+//!   modes of Srs, Sij, Sir, Sr and Si (the largest dropped at 1.5e-3 to
+//!   1.7e-3 of S's largest, the smallest kept at 2.4e-3 to 3.7e-3): every
+//!   class with a solve along two directions with the CI moving, the same
+//!   comparison, within 1e-7; and with the rotation out, every class that
+//!   drops a real mode misses by more than ten times that (Si's rows are
+//!   empty here, its class energy 0, so no rotation reaches its bars).
 //! - **The whole PC walk**, the eight classes (Sijrs by `sc_hvp`'s
 //!   product), along the two directions at the CI held: ⟨u, HVP w⟩ against
 //!   ⟨w, HVP u⟩ within 1e-10 of the largest term, and ⟨u, HVP u⟩, twice the
@@ -21,27 +29,22 @@
 //!   second difference of the PC correlation energy along u, within 1e-7
 //!   of its largest term.
 //!
-//! **The directions keep the dropped modes null.** These classes' cuts drop
-//! modes at the point, every one a null mode (Sir 2 of 32, Sr and Si 44 of
-//! 64, each under 1e-16 of the largest, the next kept above 1e-5), and
-//! `Rotation::Out` is exact only where they stay null along the direction
-//! (`pc_hvp`'s "The floor and the kept span"). A direction at the CI held
-//! moves no metric: the one- and two-electron integrals by a random
-//! symmetric (h1e) and an eight-fold symmetric (h2e) direction, f3 by its
-//! linear share in h2e (`rdm3` at c over ḣ2e), and the external fields
-//! (`h1e_v`, the orbital energies and B) at random, which no metric reads;
-//! K and S₁ go on annihilating the null modes, which are structural or the
-//! spin's. The CI moving is Sir's third: the RDMs' and f3's tangent along u
-//! = P Σ x_pq E_pq c, x = h1e² (a singlet in the point's irrep; the RDMs'
+//! **The directions.** At the default floor these classes' cuts drop only
+//! null modes (Sir 2 of 32, Sr and Si 44 of 64, each under 1e-16 of the
+//! largest, the next kept above 1e-5). A direction at the CI held moves no
+//! metric: the one- and two-electron integrals by a random symmetric (h1e)
+//! and an eight-fold symmetric (h2e) direction, f3 by its linear share in
+//! h2e (`rdm3` at c over ḣ2e), and the external fields (`h1e_v`, the
+//! orbital energies and B) at random, which no metric reads. A direction
+//! with the CI moving adds the RDMs' and f3's tangent along u = P Σ x_pq
+//! E_pq c, x = h1e or h1e² (a singlet in the point's irrep; the RDMs'
 //! `Γ(c, u) + Γ(u, c)` by `trans_rdm3` and f3's by `rdm3` at c ± u, exact
-//! for a quadratic), along which Sir's two null modes stay null. **Sr's do
-//! not**: along that u, and along a random singlet's, 16 of its 44 null
-//! modes move at first order (`Ṡ V_n ≠ 0`, the null block at −4e-5 of the
-//! largest a step of 1e-2 along the line), and so do Sir's two along a
-//! random singlet's, so a CI direction's product waits for the kept span's
-//! rotation, #4040, and the lift, #4041. Each class's dropped count is
-//! asserted constant over every stencil. The golden RDMs and f3 are the
-//! guard of the CI's (within 1e-10).
+//! for a quadratic). Along it 16 of Sr's 44 null modes move at first order
+//! (`Ṡ V_n ≠ 0`, the null block at −4e-5 of the largest a step of 1e-2
+//! along the line), which the rotation carries; with it out Sr's product
+//! missed by 6e-2. Each class's dropped count is asserted constant over
+//! every stencil. The golden RDMs and f3 are the guard of the CI's (within
+//! 1e-10).
 //!
 //! - **The steps and the bars.** The bars' difference at h = 2.5e-6,
 //!   `nevpt2_pc_hvp_device.rs`'s step: the generator's ladder moved it by
@@ -111,6 +114,21 @@ const GUARD: f64 = 1e-12;
 const RDMS: f64 = 1e-10;
 /// The classes held one by one here.
 const CLASSES: [Class; 3] = [Class::Sir, Class::Sr, Class::Si];
+/// The raised floor the kept span's rotation is held at: it drops real
+/// modes of Sir, Sr and Si and keeps every kept spectrum gapped.
+const RAISED: f64 = 2e-3;
+/// The classes with a solve, held at [`RAISED`].
+const SOLVED: [Class; 7] = [
+    Class::Sijr,
+    Class::Srsi,
+    Class::Srs,
+    Class::Sij,
+    Class::Sir,
+    Class::Sr,
+    Class::Si,
+];
+/// A dropped mode is real past this of S's largest eigenvalue.
+const REAL: f64 = 1e-12;
 /// The key of the whole walk's second differences.
 const WHOLE: &str = "whole/curvature";
 
@@ -370,7 +388,7 @@ fn adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
-    class: Class,
+    (class, floor): (Class, f64),
     p: &Point,
 ) -> (ClassEnergy, Point) {
     let stream = gpu.stream();
@@ -389,7 +407,7 @@ fn adjoint(
             &card.blocks,
             &inputs,
             Batch::Width(0),
-            FLOOR,
+            floor,
             bars,
             (lambda, 0),
             &mut host,
@@ -411,6 +429,7 @@ fn hvp(
     class: Class,
     (p, d): (&Point, &Point),
     batch: Batch,
+    (floor, rotation): (f64, Rotation),
 ) -> Point {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
@@ -452,7 +471,7 @@ fn hvp(
             c,
             &card.blocks,
             &inputs,
-            (batch, FLOOR),
+            (batch, floor),
             None,
             bars,
             (lambda, 0),
@@ -472,7 +491,7 @@ fn hvp(
             &card.blocks,
             &inputs,
             (&dot.blocks, &dot_inputs),
-            (batch, FLOOR, Rotation::Out),
+            (batch, floor, rotation),
             (&held, part(&mats, 0, len)),
             bars,
             (lambda, 0),
@@ -494,7 +513,7 @@ fn along(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, class: Class, at: &Po
         .iter()
         .map(|&s| physical(budget, gpu, ci, (s, false), at))
         .collect();
-    if class == Class::Sir {
+    if matches!(class, Class::Sir | Class::Sr | Class::Si) {
         out.push(physical(budget, gpu, ci, (TAKEN.directions[0], true), at));
     }
     out
@@ -532,7 +551,7 @@ fn sir_sr_and_si_match_the_difference_of_their_bars() {
         let dirs = along(&budget, &gpu, &ci, class, &at);
         let what = key(class);
         let reference = fd::read(TEST, &TAKEN, &what);
-        let (e, bars) = adjoint(&budget, &gpu, &c, class, &at);
+        let (e, bars) = adjoint(&budget, &gpu, &c, (class, FLOOR), &at);
         eprintln!(
             "{what}: dropped {}, smallest kept {:.2e} of the largest, the cut {:.1e}",
             e.dropped, e.kept, e.cut
@@ -540,7 +559,15 @@ fn sir_sr_and_si_match_the_difference_of_their_bars() {
         let value: f64 = w.terms(&bars).iter().sum();
         fd::guard(TEST, &reference, &[e.energy, value], GUARD);
         for (u, dir) in dirs.iter().enumerate() {
-            let product = hvp(&budget, &gpu, &c, class, (&at, dir), Batch::Budget);
+            let product = hvp(
+                &budget,
+                &gpu,
+                &c,
+                class,
+                (&at, dir),
+                Batch::Budget,
+                (FLOOR, Rotation::In),
+            );
             let terms = w.terms(&product);
             let sum: f64 = terms.iter().sum();
             let diff = reference.difference[u][0];
@@ -569,7 +596,15 @@ fn whole_terms(
 ) -> Vec<Vec<f64>> {
     let mut out = vec![Vec::new(); against.len()];
     for class in Class::ALL {
-        let product = hvp(budget, gpu, c, class, (at, d), Batch::Width(0));
+        let product = hvp(
+            budget,
+            gpu,
+            c,
+            class,
+            (at, d),
+            Batch::Width(0),
+            (FLOOR, Rotation::In),
+        );
         for (o, x) in out.iter_mut().zip(against) {
             o.extend(x.terms(&product));
         }
@@ -611,7 +646,7 @@ fn the_whole_walks_curvature_matches_the_second_difference() {
     let reference = fd::read(TEST, &TAKEN, WHOLE);
     let total: f64 = Class::ALL
         .iter()
-        .map(|&class| adjoint(&budget, &gpu, &c, class, &at).0.energy)
+        .map(|&class| adjoint(&budget, &gpu, &c, (class, FLOOR), &at).0.energy)
         .sum();
     fd::guard(TEST, &reference, &[total], GUARD);
     for (k, &s) in TAKEN.directions.iter().enumerate() {
@@ -630,6 +665,78 @@ fn the_whole_walks_curvature_matches_the_second_difference() {
             "along direction {k} ⟨u, HVP u⟩ is {off:e} off the second difference, past \
              {DIFFERENCE:e} of {big:e}"
         );
+    }
+}
+
+fn raised_key(class: Class) -> String {
+    format!("raised/{class:?}")
+}
+
+/// `TAKEN`'s two directions with the CI moving.
+fn moving(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, at: &Point) -> [Point; 2] {
+    TAKEN
+        .directions
+        .map(|s| physical(budget, gpu, ci, (s, true), at))
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_rotation_matches_the_difference_at_a_raised_floor() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let Setup { c, at, ci } = setup(&budget, &gpu);
+    let w = weight(&at);
+    let dirs = moving(&budget, &gpu, &ci, &at);
+    for class in SOLVED {
+        let what = raised_key(class);
+        let reference = fd::read(TEST, &TAKEN, &what);
+        let (e, bars) = adjoint(&budget, &gpu, &c, (class, RAISED), &at);
+        eprintln!(
+            "{what}: dropped {}, the largest dropped {:.2e} and the smallest kept {:.2e} of the \
+             largest",
+            e.dropped, e.cut, e.kept
+        );
+        let value: f64 = w.terms(&bars).iter().sum();
+        fd::guard(TEST, &reference, &[e.energy, value], GUARD);
+        for (u, dir) in dirs.iter().enumerate() {
+            let diff = reference.difference[u][0];
+            let [inside, outside] = [Rotation::In, Rotation::Out].map(|r| {
+                let product = hvp(
+                    &budget,
+                    &gpu,
+                    &c,
+                    class,
+                    (&at, dir),
+                    Batch::Budget,
+                    (RAISED, r),
+                );
+                let terms = w.terms(&product);
+                (terms.iter().sum::<f64>(), largest(&terms))
+            });
+            let (off, big) = ((inside.0 - diff).abs(), inside.1);
+            let missed = (outside.0 - diff).abs();
+            eprintln!(
+                "{what} direction {u}: ⟨w, HVP d⟩ {:.12e}, difference {diff:.12e}, off {off:.1e} \
+                 of the largest term {big:.1e}; with the rotation out off {missed:.1e}",
+                inside.0
+            );
+            assert!(
+                off <= DIFFERENCE * big,
+                "{what} along direction {u} is {off:e} off the difference, past \
+                 {DIFFERENCE:e} of {big:e}"
+            );
+            // Si's rows are empty at this point (its class energy is 0), so no
+            // rotation of its span reaches its bars.
+            if e.cut > REAL && class != Class::Si {
+                assert!(
+                    missed > 10.0 * DIFFERENCE * big,
+                    "{what} along direction {u} drops real modes, and without the rotation it \
+                     is only {missed:e} off the difference"
+                );
+            }
+        }
     }
 }
 
@@ -665,11 +772,11 @@ fn writes_the_difference_references() {
     };
     let mut cases = BTreeMap::new();
     for class in CLASSES {
-        let (e, bars) = adjoint(&budget, &gpu, &c, class, &at);
+        let (e, bars) = adjoint(&budget, &gpu, &c, (class, FLOOR), &at);
         let mut difference = Vec::new();
         for d in &along(&budget, &gpu, &ci, class, &at) {
             let a = |t: f64| -> f64 {
-                let (got, bars) = adjoint(&budget, &gpu, &c, class, &at.moved(d, t));
+                let (got, bars) = adjoint(&budget, &gpu, &c, (class, FLOOR), &at.moved(d, t));
                 assert_eq!(got.dropped, e.dropped, "{class:?}'s kept rank moves");
                 w.terms(&bars).iter().sum()
             };
@@ -689,9 +796,34 @@ fn writes_the_difference_references() {
             },
         );
     }
+    for class in SOLVED {
+        let (e, bars) = adjoint(&budget, &gpu, &c, (class, RAISED), &at);
+        let mut difference = Vec::new();
+        for d in &moving(&budget, &gpu, &ci, &at) {
+            let a = |t: f64| -> f64 {
+                let (got, bars) = adjoint(&budget, &gpu, &c, (class, RAISED), &at.moved(d, t));
+                assert_eq!(got.dropped, e.dropped, "{class:?}'s kept rank moves");
+                w.terms(&bars).iter().sum()
+            };
+            let (one, half, quarter) = (first(&a, h), first(&a, h / 2.0), first(&a, h / 4.0));
+            eprintln!(
+                "raised {class:?}: dropped {}, the difference {one:.12e}, at h / 2 {half:.12e}, at \
+                 h / 4 {quarter:.12e}",
+                e.dropped
+            );
+            difference.push(vec![one]);
+        }
+        cases.insert(
+            raised_key(class),
+            fd::Case {
+                value: vec![e.energy, w.terms(&bars).iter().sum()],
+                difference,
+            },
+        );
+    }
     let base: Vec<ClassEnergy> = Class::ALL
         .iter()
-        .map(|&class| adjoint(&budget, &gpu, &c, class, &at).0)
+        .map(|&class| adjoint(&budget, &gpu, &c, (class, FLOOR), &at).0)
         .collect();
     let total: f64 = base.iter().map(|e| e.energy).sum();
     let mut difference = Vec::new();
@@ -701,7 +833,7 @@ fn writes_the_difference_references() {
                 .iter()
                 .zip(&base)
                 .map(|(&class, e)| {
-                    let (got, _) = adjoint(&budget, &gpu, &c, class, &at.moved(d, t));
+                    let (got, _) = adjoint(&budget, &gpu, &c, (class, FLOOR), &at.moved(d, t));
                     assert_eq!(got.dropped, e.dropped, "{class:?}'s kept rank moves");
                     got.energy
                 })
