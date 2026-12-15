@@ -89,10 +89,11 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
     BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, LambdaAt, Shape, WalkOnto,
-    bars_onto_rows, capped, frame_bars, onto_rows, other_target, put, read, read_write,
-    runs_backward, runs_forward, source, split, symmetrize, symmetrize_host, terms, tile_of, whole,
+    bars_onto_rows, capped, frame_bars, frame_streamed, onto_rows, other_target, put, read,
+    read_write, runs_backward, runs_forward, source, split, symmetrize, symmetrize_host, terms,
+    tile_of, whole,
 };
-use super::integrals::{Counts, MoBlocks, Streamed, h2e_adjoint, mo_blocks_adjoint};
+use super::integrals::{Counts, MoBlocks, Streamed, StreamedBars, h2e_adjoint, mo_blocks_adjoint};
 use super::intermediates::{einsum, quadratic};
 use super::sc::EnergyInputs;
 use super::sc_adjoint::{
@@ -253,8 +254,8 @@ pub fn adjoint_scratch(
 /// in place of [`Functional::builders_scratch`]'s and
 /// [`Functional::adjoint_scratch`]'s, so without Λ's device symmetrization
 /// copy, a run of the whole core's rows at a time; the walk's beside them
-/// as before. The walk's two stage slots and their host end are the
-/// caller's, `fb_mcscf::nevpt2::integrals::streamed_scratch`'s.
+/// as before. The walk's four stage slots and their two host ends are the
+/// caller's, `fb_mcscf::nevpt2::integrals::streamed_scratch`'s each.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -972,7 +973,7 @@ where
             WalkOnto::Whole(lambda, frozen) => {
                 walk(qd, bars, (lambda, frozen), handoff, host, scratch)
             }
-            WalkOnto::Bars(_) => Err(other_target()),
+            WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
         },
         buffers,
         (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), y),
@@ -1045,7 +1046,7 @@ where
         vectors,
         |qd, bars, onto, handoff, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(qd, bars, blocks, handoff, host, scratch),
-            WalkOnto::Whole(..) => Err(other_target()),
+            WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
         },
         buffers,
         (h_bar, LambdaAt::Host(lambda), y),
@@ -1061,11 +1062,13 @@ where
 /// the host, the arrays are [`builders_streamed`]' and the bars
 /// [`streamed_lens`]' second count. The walk reads B_cv and B_vc from B's
 /// host end through the [`Streamed`] source it is handed, over the
-/// arrays' B_aa, B_ca and B_va and two device slots in `stage`, its pinned
-/// end beside them (each slot and the end
+/// arrays' B_aa, B_ca and B_va, the first two of `stage`'s four device
+/// slots and its first pinned end (each slot and end
 /// `fb_mcscf::nevpt2::integrals::streamed_scratch`'s doubles); it adds
-/// onto the block bars, B_cv's and B_vc's over the correlated core on
-/// gpu0. The table's terms over B_cv and B_cc run backwards first, a run
+/// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
+/// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
+/// and the second end onto Λ's host rows, flushed after the walk. The
+/// table's terms over B_cv and B_cc run backwards first, a run
 /// of the whole core's rows at a time, their bars on the run's B_cv and
 /// B_cc added onto Λ's rows on the host; then everything is
 /// [`qd_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's on the
@@ -1084,9 +1087,10 @@ where
     "B and Λ are n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 2 * super::integrals::streamed_scratch(&f.counts))
-        && le!(super::integrals::streamed_scratch(&f.counts), stage.1.as_ref().map_or(0, |h| h.len())),
-    "the stage is two slots of streamed_scratch's and its end holds one"
+    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts))
+        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -1108,7 +1112,7 @@ pub fn qd_adjoint_streamed<H, T>(
         &QdBuilt<'_>,
         &Streamed<'_, H>,
         &mut [EnergyBars<'_>],
-        &mut MoBlocks<PartMut<'_, f64>>,
+        &mut StreamedBars<'_, H>,
         &mut Handoff<'_>,
         &mut Option<H>,
         &mut PartMut<'_, f64>,
@@ -1120,7 +1124,7 @@ pub fn qd_adjoint_streamed<H, T>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    stage: (&mut PartMut<'_, f64>, &mut Option<H>),
+    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdAdjoint<T>>
 where
@@ -1134,8 +1138,8 @@ where
         strings,
         vectors,
         |qd, source, bars, onto, handoff, host, scratch| match (onto, source) {
-            (WalkOnto::Bars(blocks), Some(source)) => {
-                walk(qd, source, bars, blocks, handoff, host, scratch)
+            (WalkOnto::Streamed(target), Some(source)) => {
+                walk(qd, source, bars, target, handoff, host, scratch)
             }
             _ => Err(other_target()),
         },
@@ -1168,7 +1172,7 @@ pub(super) fn adjoint_at<'b, H, T>(
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [EnergyBars<'_>],
-        WalkOnto<'_, '_>,
+        WalkOnto<'_, '_, H>,
         &mut Handoff<'_>,
         &mut Option<H>,
         &mut PartMut<'_, f64>,
@@ -1223,7 +1227,7 @@ fn adjoint_in<H, T>(
         &QdBuilt<'_>,
         Option<&Streamed<'_, H>>,
         &mut [EnergyBars<'_>],
-        WalkOnto<'_, '_>,
+        WalkOnto<'_, '_, H>,
         &mut Handoff<'_>,
         &mut Option<H>,
         &mut PartMut<'_, f64>,
@@ -1235,7 +1239,7 @@ fn adjoint_in<H, T>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    stage: Option<(&mut PartMut<'_, f64>, &mut Option<H>)>,
+    stage: Option<(&mut PartMut<'_, f64>, [&mut Option<H>; 2])>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdAdjoint<T>>
 where
@@ -1307,11 +1311,7 @@ where
         )?
     };
     let shape = qd.built.shape;
-    let bars_shape = match streamed {
-        true => shape.holding(Holds::WalkBars),
-        false => shape,
-    };
-    let lens: Vec<usize> = bars_shape
+    let lens: Vec<usize> = shape
         .lens()
         .into_iter()
         .chain((0..n).flat_map(|_| own_lens(a)))
@@ -1323,7 +1323,6 @@ where
         strings,
         n_det,
         qd: &qd,
-        bars_shape,
         b_host,
     };
     cut(
@@ -1351,9 +1350,6 @@ struct Reverse<'r, 'a, 'd> {
     strings: (&'r DeviceStringSet<'d>, &'r DeviceStringSet<'d>),
     n_det: usize,
     qd: &'r QdBuilt<'a>,
-    /// The bars' layout: the arrays', or streamed the walk's B_cv and B_vc
-    /// bars beside the streamed arrays' ([`Holds::WalkBars`]).
-    bars_shape: Shape,
     /// B over every orbital on the host, streamed.
     b_host: Option<&'r [f64]>,
 }
@@ -1375,7 +1371,7 @@ impl Reverse<'_, '_, '_> {
             &QdBuilt<'_>,
             Option<&Streamed<'_, H>>,
             &mut [EnergyBars<'_>],
-            WalkOnto<'_, '_>,
+            WalkOnto<'_, '_, H>,
             &mut Handoff<'_>,
             &mut Option<H>,
             &mut PartMut<'_, f64>,
@@ -1389,7 +1385,7 @@ impl Reverse<'_, '_, '_> {
         (vectors, handoff): (&impl DeviceSlice<f64>, usize),
         (host, mut stage): (
             &mut Option<H>,
-            Option<(&mut PartMut<'_, f64>, &mut Option<H>)>,
+            Option<(&mut PartMut<'_, f64>, [&mut Option<H>; 2])>,
         ),
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<QdAdjoint<T>>
@@ -1403,7 +1399,6 @@ impl Reverse<'_, '_, '_> {
             strings,
             n_det,
             qd,
-            bars_shape: sb,
             b_host,
         } = *self;
         let s = qd.built.shape;
@@ -1513,32 +1508,37 @@ impl Reverse<'_, '_, '_> {
                 add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
                 add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
             };
-            let (mut blocks, mut whole_lambda);
-            let onto = match &mut lambda {
-                LambdaAt::Device(lambda) => {
-                    whole_lambda = part_mut(lambda, 0, m * m * q);
-                    WalkOnto::Whole(&mut whole_lambda, f.frozen)
-                }
-                LambdaAt::Host(_) => {
-                    blocks = frame_bars(&sb, [aa_b, ca_b, va_b, cv_b, vc_b]);
-                    WalkOnto::Bars(&mut blocks)
-                }
-            };
             let _walk = scope!("qd walk backwards");
-            match (&mut stage, b_host) {
-                (Some((slots, end)), Some(b)) => {
-                    let source = source(&s, &qd.built, b, slots, end);
-                    walk(
+            match (&mut stage, b_host, &mut lambda) {
+                (Some((slots, [end, bars_end])), Some(b), LambdaAt::Host(lambda)) => {
+                    let slot = slots.len() / 4;
+                    let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
+                    let source = source(&s, &qd.built, b, &mut from, end);
+                    let (cv, vc) = split_at_mut(&mut onto, slot);
+                    let mut target =
+                        frame_streamed(&s, [aa_b, ca_b, va_b], [cv, vc], lambda, bars_end);
+                    let got = walk(
                         qd,
                         Some(&source),
                         &mut bars,
-                        onto,
+                        WalkOnto::Streamed(&mut target),
                         &mut transition,
                         host,
                         &mut work,
-                    )?
+                    )?;
+                    target.flush(gpu)?;
+                    got
                 }
-                _ => walk(qd, None, &mut bars, onto, &mut transition, host, &mut work)?,
+                (_, _, LambdaAt::Device(lambda)) => {
+                    let mut whole_lambda = part_mut(lambda, 0, m * m * q);
+                    let onto = WalkOnto::Whole(&mut whole_lambda, f.frozen);
+                    walk(qd, None, &mut bars, onto, &mut transition, host, &mut work)?
+                }
+                (_, _, LambdaAt::Host(_)) => {
+                    let mut blocks = frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]);
+                    let onto = WalkOnto::Bars(&mut blocks);
+                    walk(qd, None, &mut bars, onto, &mut transition, host, &mut work)?
+                }
             }
         };
 
@@ -1779,12 +1779,27 @@ impl Reverse<'_, '_, '_> {
                     (lambda, f.frozen),
                     scratch,
                 )?,
+                // Streamed, B_cv's and B_vc's runs are empty: no slot.
+                LambdaAt::Host(lambda) if streamed => h2e_adjoint(
+                    gpu,
+                    &f.counts,
+                    &built.blocks(),
+                    &h2e_b,
+                    &mut frame_streamed(
+                        &s,
+                        [aa_b, ca_b, va_b],
+                        [whole(cv_b), whole(vc_b)],
+                        lambda,
+                        host,
+                    ),
+                    scratch,
+                )?,
                 LambdaAt::Host(_) => h2e_adjoint(
                     gpu,
                     &f.counts,
                     &built.blocks(),
                     &h2e_b,
-                    &mut frame_bars(&sb, [aa_b, ca_b, va_b, cv_b, vc_b]),
+                    &mut frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]),
                     scratch,
                 )?,
             }

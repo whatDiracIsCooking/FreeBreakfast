@@ -204,7 +204,7 @@ use super::adjoint::{
     BMo, Built, Functional, LambdaAt, WalkOnto, orbital_source, other_target, reverse,
     sc_adjoint_streamed, source,
 };
-use super::integrals::{MoBlocks, Streamed};
+use super::integrals::{Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdBuilt};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
@@ -321,9 +321,9 @@ pub struct Spans {
     host: Span<f64>,
     work: Span<f64>,
     gate: GateSpans,
-    /// The streamed walk's two stage slots on gpu0 and their pinned end,
-    /// [`Spans::streamed`]' alone.
-    stage: Option<(Span<f64>, Span<f64>)>,
+    /// The streamed walk's four stage slots on gpu0 and their two pinned
+    /// ends, [`Spans::streamed`]' alone.
+    stage: Option<(Span<f64>, [Span<f64>; 2])>,
 }
 
 /// The gate's tenants (the module's "The symmetry gate"): on gpu0 Z and z,
@@ -367,10 +367,11 @@ enum Source<'s> {
     Device(Part<'s, f64>),
 }
 
-/// The streamed walk's two stage slots on gpu0 and their pinned end.
+/// The streamed walk's four stage slots on gpu0, the source's two then
+/// the bars' two, and their two pinned ends, the source's then the bars'.
 struct Stage<'a> {
     slots: DeviceScratch<'a, f64>,
-    end: Option<PinnedScratch<'a, f64>>,
+    ends: [Option<PinnedScratch<'a, f64>>; 2],
 }
 
 /// The Lagrangian's tenants carved from a lease for one body
@@ -394,7 +395,7 @@ pub struct Tenants<'a> {
     host: Option<PinnedScratch<'a, f64>>,
     work: PinnedScratch<'a, f64>,
     gate: Gate<'a>,
-    /// The streamed walk's stage slots and their host end, the streamed
+    /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
     stage: Option<Stage<'a>>,
     /// A control for the steps' tests, false when carved: true drops q
@@ -488,10 +489,12 @@ impl Spans {
     /// [`qd_adjoint::streamed_lens`]), the adjoint's share of the scratch
     /// [`Functional::streamed_scratch`]'s (with QD
     /// [`qd_adjoint::streamed_scratch`]'s), without Λ's device
-    /// symmetrization copy, and the walk's stage is laid beside them: two
+    /// symmetrization copy, and the walk's stage is laid beside them: four
     /// slots of `fb_mcscf::nevpt2::integrals::streamed_scratch`'s doubles
-    /// on gpu0 and one pinned, the walk's B_cv and B_vc coming up through
-    /// them from B's host end.
+    /// on gpu0 and two pinned, the walk's B_cv and B_vc coming up through
+    /// the first two and the first end from B's host end, and its bars on
+    /// them going down through the last two and the second onto Λ's host
+    /// rows ([`StreamedBars`]).
     ///
     /// # Errors
     /// [`Self::new`]'s.
@@ -588,7 +591,10 @@ impl Spans {
             overlaps: qd.then(|| device.span(roots * roots)),
             stage: streamed.then(|| {
                 let slot = super::integrals::streamed_scratch(&f.counts);
-                (device.span(2 * slot), pinned.span(slot))
+                (
+                    device.span(4 * slot),
+                    [pinned.span(slot), pinned.span(slot)],
+                )
             }),
         })
     }
@@ -646,9 +652,9 @@ impl Spans {
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
             gate: self.gate.carve(scratch),
-            stage: self.stage.map(|(slots, end)| Stage {
+            stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
-                end: Some(scratch.pinned(GPU0, end)),
+                ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
             }),
             without_q_and_u: false,
         }
@@ -853,9 +859,11 @@ impl<'a> Tenants<'a> {
             &mut self.host,
             &mut self.scratch,
         )?;
-        let len = stage.slots.len();
+        // The source's two slots, the stage's first half.
+        let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
-        let source = source(&qd.built.shape, &qd.built, b_mo, &mut slots, &mut stage.end);
+        let [end, _] = &mut stage.ends;
+        let source = source(&qd.built.shape, &qd.built, b_mo, &mut slots, end);
         let len = self.scratch.len();
         walk(
             gpu,
@@ -983,7 +991,7 @@ impl<'a> Tenants<'a> {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
                 }
-                WalkOnto::Bars(_) => Err(other_target()),
+                WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
@@ -1099,7 +1107,7 @@ impl<'a> Tenants<'a> {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
                 }
-                WalkOnto::Bars(_) => Err(other_target()),
+                WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
@@ -1114,7 +1122,7 @@ impl<'a> Tenants<'a> {
     /// [`Self::lagrangian`], over the streamed tenants
     /// ([`Spans::streamed`]'s): E\[W\] backwards by
     /// [`qd_adjoint::qd_adjoint_streamed`] over B on its host end, the walk
-    /// handed the [`Streamed`] source and onto the builders' block bars, Λ
+    /// handed the [`Streamed`] source and the [`StreamedBars`] target, Λ
     /// into `lambda` (`n_aux n_mo²` on the host) a run of its rows at a
     /// time, z^c's Λ^Φ onto it a batch of aux rows at a time, and the
     /// orbital source reading it where it lies.
@@ -1189,7 +1197,7 @@ impl<'a> Tenants<'a> {
             &QdBuilt<'_>,
             &Streamed<'_, PinnedScratch<'a, f64>>,
             &mut [EnergyBars<'_>],
-            &mut MoBlocks<PartMut<'_, f64>>,
+            &mut StreamedBars<'_, PinnedScratch<'a, f64>>,
             &mut Handoff<'_>,
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
@@ -1220,8 +1228,8 @@ impl<'a> Tenants<'a> {
             (strings, roots),
             (weights, energies, w),
             |gpu, built, source, bars, onto, handoff, host, scratch| match (onto, source) {
-                (WalkOnto::Bars(blocks), Some(source)) => {
-                    walk(gpu, built, source, bars, blocks, handoff, host, scratch)
+                (WalkOnto::Streamed(target), Some(source)) => {
+                    walk(gpu, built, source, bars, target, handoff, host, scratch)
                 }
                 _ => Err(other_target()),
             },
@@ -1262,7 +1270,7 @@ impl<'a> Tenants<'a> {
             &QdBuilt<'_>,
             Option<&Streamed<'_, PinnedScratch<'a, f64>>>,
             &mut [EnergyBars<'_>],
-            WalkOnto<'_, '_>,
+            WalkOnto<'_, '_, PinnedScratch<'a, f64>>,
             &mut Handoff<'_>,
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
@@ -1322,14 +1330,17 @@ impl<'a> Tenants<'a> {
                         (h_mo, b),
                         strings,
                         &roots,
-                        |built, source, bars, blocks, handoff, host, scratch| {
-                            let onto = WalkOnto::Bars(blocks);
+                        |built, source, bars, target, handoff, host, scratch| {
+                            let onto = WalkOnto::Streamed(target);
                             walk(gpu, built, Some(source), bars, onto, handoff, host, scratch)
                         },
                         (&mut self.arrays, &mut self.bars),
                         (h_bar, at, &mut part_mut(&mut self.y, 0, len)),
                         &mut self.host,
-                        (&mut part_mut(&mut stage.slots, 0, slots), &mut stage.end),
+                        (
+                            &mut part_mut(&mut stage.slots, 0, slots),
+                            stage.ends.each_mut(),
+                        ),
                         &mut self.scratch,
                     )?
                 }
@@ -1742,7 +1753,7 @@ impl<'a> Tenants<'a> {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), host, scratch)
                 }
-                WalkOnto::Bars(_) => Err(other_target()),
+                WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
             (relaxed, gradient, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
@@ -1755,7 +1766,7 @@ impl<'a> Tenants<'a> {
     /// "What it holds"), over the streamed tenants ([`Spans::streamed`]'s):
     /// E_corr backwards by [`sc_adjoint_streamed`] over B on its host end
     /// (`b_mo`'s [`BMo::Host`]), the walk handed the [`Streamed`] source
-    /// it reads the blocks through and onto the builders' block bars, Λ
+    /// it reads the blocks through and the [`StreamedBars`] target, Λ
     /// into `lambda` (`n_aux n_mo²` on the host, B's layout) a run of its
     /// rows at a time; z^c's Λ^Φ added onto it a batch of aux rows at a
     /// time; and [`orbital_source`] reading it a batch of columns at a time
@@ -1824,7 +1835,7 @@ impl<'a> Tenants<'a> {
             &Built<'_>,
             &Streamed<'_, PinnedScratch<'a, f64>>,
             &mut EnergyBars<'_>,
-            &mut MoBlocks<PartMut<'_, f64>>,
+            &mut StreamedBars<'_, PinnedScratch<'a, f64>>,
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<ClassEnergies>,
@@ -1851,8 +1862,8 @@ impl<'a> Tenants<'a> {
             (c, h_ao, h_mo, b_mo),
             (strings, vector),
             |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
-                (WalkOnto::Bars(blocks), Some(source)) => {
-                    walk(gpu, built, source, bars, blocks, host, scratch)
+                (WalkOnto::Streamed(target), Some(source)) => {
+                    walk(gpu, built, source, bars, target, host, scratch)
                 }
                 _ => Err(other_target()),
             },
@@ -1890,7 +1901,7 @@ impl<'a> Tenants<'a> {
             &Built<'_>,
             Option<&Streamed<'_, PinnedScratch<'a, f64>>>,
             &mut EnergyBars<'_>,
-            WalkOnto<'_, '_>,
+            WalkOnto<'_, '_, PinnedScratch<'a, f64>>,
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<ClassEnergies>,
@@ -1941,14 +1952,17 @@ impl<'a> Tenants<'a> {
                         (h_mo, b),
                         strings,
                         &vector,
-                        |built, source, bars, blocks, host, scratch| {
-                            let onto = WalkOnto::Bars(blocks);
+                        |built, source, bars, target, host, scratch| {
+                            let onto = WalkOnto::Streamed(target);
                             walk(gpu, built, Some(source), bars, onto, host, scratch)
                         },
                         (&mut self.arrays, &mut self.bars),
                         (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
                         &mut self.host,
-                        (&mut part_mut(&mut stage.slots, 0, slots), &mut stage.end),
+                        (
+                            &mut part_mut(&mut stage.slots, 0, slots),
+                            stage.ends.each_mut(),
+                        ),
                         &mut self.scratch,
                     )?
                 }

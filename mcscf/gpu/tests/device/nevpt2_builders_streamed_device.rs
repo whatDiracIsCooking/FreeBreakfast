@@ -5,8 +5,10 @@
 //! and B_vc streamed (`docs/nevpt2_gradient.md`, "What it holds"), against
 //! `builders` and `sc_adjoint_rows` over B whole on gpu0. Both run under
 //! one `with_tile_cap` of one row of the core's run, so the five core rows
-//! go in five runs, the walk's B_cv and B_vc stream in runs of their rows,
-//! and Λ comes down in runs of its rows.
+//! go in five runs, the walk's B_cv and B_vc stream up in runs of their
+//! rows and its bars on them go down onto Λ's host rows in runs of the
+//! same (`fb_mcscf::nevpt2::integrals::StreamedBars`), and Λ comes down in
+//! runs of its rows.
 //!
 //! - **h1e, every `h1e_v_*` and ε within 1e-13 of their largest element**
 //!   (`docs/nevpt2_gradient.md`, "The bars", the row "A walk in batches,
@@ -196,8 +198,9 @@ fn builders_by_core_rows_are_the_resident_builders() {
             slot < counts.lens().cv,
             "{case}: the walk's B_cv streams in runs"
         );
-        let mut stage = budget.device::<f64>(0, 2 * slot);
+        let mut stage = budget.device::<f64>(0, 4 * slot);
         let mut stage_host = Some(budget.pinned::<f64>(0, slot));
+        let mut bars_host = Some(budget.pinned::<f64>(0, slot));
         let (len, (slen, sbars)) = (f.arrays_len(), f.streamed_lens());
         let (mut arrays, mut bars) = (
             budget.device::<f64>(0, len.max(slen)),
@@ -315,7 +318,10 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 (&mut arrays, &mut bars),
                 (&mut h_bar, &mut streamed[..], &mut y),
                 &mut host,
-                (&mut part_mut(&mut stage, 0, 2 * slot), &mut stage_host),
+                (
+                    &mut part_mut(&mut stage, 0, 4 * slot),
+                    [&mut stage_host, &mut bars_host],
+                ),
                 &mut scratch,
             )
         })
@@ -476,7 +482,10 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     (&mut arrays, &mut bars),
                     (&mut h_bar, &mut streamed[..], &mut y),
                     &mut host,
-                    (&mut part_mut(&mut stage, 0, 2 * slot), &mut stage_host),
+                    (
+                        &mut part_mut(&mut stage, 0, 4 * slot),
+                        [&mut stage_host, &mut bars_host],
+                    ),
                     &mut scratch,
                 )
             })

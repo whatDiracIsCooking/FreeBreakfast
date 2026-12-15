@@ -379,20 +379,25 @@ canonicalization, the slabs, the intermediates, the class walks, PC's
 solves, the couplings and H_eff's eigensolve. So `[nevpt2]` is an all-GPU
 step that reaches the other GPUs through the manager alone.
 
-**One departure from [`memory.md`](memory.md), "Batched only"**: the MO
-blocks are O(N³) and held whole on gpu0, and the walks run on gpu0 alone,
-not over every GPU. The slabs, the O(N⁴) external blocks, are never
-required whole: a class's walk holds every slab at once only where the
-whole walk's scratch is under `WALK_BYTES` (`mcscf/gpu/src/nevpt2/state.rs`),
-1 GiB of each kind, as a small molecule's is (water's, a CAS(10,10) of
+**The walks run on gpu0 alone**, not over every GPU; dealing them over
+the GPUs is a later milestone's. Everything O(N³) is batched
+([`memory.md`](memory.md), "Batched only"): of the MO blocks only B_aa,
+B_ca and B_va are held whole on gpu0, each `n_aux n_act` times an orbital
+count, and B_cv and B_vc, `n_aux n_core n_virt`, stay on the host and are
+streamed through two slots, as the table below says; the gradient's bars
+on them go down the same way ([`nevpt2_gradient.md`](nevpt2_gradient.md),
+"What it holds"). The `n_act⁶` arrays, dm3, f3ca, f3ac, are held whole.
+The slabs, the O(N⁴) external blocks, are never required whole: a
+class's walk holds every slab at once only where the whole walk's
+scratch is under `WALK_BYTES` (`mcscf/gpu/src/nevpt2/state.rs`), 1 GiB of
+each kind, as a small molecule's is (water's, a CAS(10,10) of
 decapentaene's), and otherwise walks them the widest batch under it,
 never under one row's. **The bound stands, a fixed constant and no
 key**: it bounds the step's scratch, not its time, since the walk's time
 is flat past it (gly5's walk is 4.89 s at 4 GiB, 4.95 s at 1 GiB and
 5.32 s at 256 MiB, "Measured"), as [`memory.md`](memory.md), "Batched
 only", has width stop mattering early; a test forces batches through
-`Batch::Width`, not a key. Holding B's blocks on the host and dealing the
-walks over the GPUs is the later milestone's.
+`Batch::Width`, not a key.
 
 What the step holds besides the manager's own, each a function of
 (n_aux, n_core, n_act, n_virt, `nroots`) declared in `mem_budget`'s

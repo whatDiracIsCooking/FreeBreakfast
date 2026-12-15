@@ -540,15 +540,17 @@ single GPU.
   feature is not added until it runs on a single node's GPUs, one GPU
   being the case of one.
 - **`[nevpt2]` is the one exception, by its milestone's decision.** Its
-  MO blocks, O(N³), are held whole on gpu0, and its class walks run on
-  gpu0 alone; only the transforms and F^I's J/K pass, the manager's, span
-  every GPU. Its O(N⁴) slabs are walked a batch at a time, never required
-  whole ([`nevpt2.md`](nevpt2.md), "Where it runs and what it holds").
-  Holding B's blocks on the host and dealing the walks over the GPUs is a
-  later milestone's. Its gradient's B and Λ are the same departure
-  ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"); what
-  works on them, Λ's copy, its read-back and z^c's products, is batched
-  under a cap.
+  class walks run on gpu0 alone; only the transforms and F^I's J/K pass,
+  the manager's, span every GPU, and dealing the walks over the GPUs is a
+  later milestone's. Its `n_act⁶` arrays, dm3, f3ca and f3ac and their
+  bars, are held whole. Everything O(N³) is batched as above: B_cv and
+  B_vc on the host, streamed through two slots, and B_aa, B_ca and B_va
+  whole on gpu0, `n_aux n_act` times an orbital count; its O(N⁴) slabs a
+  batch at a time, never required whole ([`nevpt2.md`](nevpt2.md), "Where
+  it runs and what it holds"). Its gradient holds B and Λ on the host and
+  the walk's bars on B_cv and B_vc go down onto Λ's host rows a run at a
+  time; what works on them is batched under a cap
+  ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds").
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20
   batches, and a width of one costs 5.6× to 11.6×. The Hessian's
