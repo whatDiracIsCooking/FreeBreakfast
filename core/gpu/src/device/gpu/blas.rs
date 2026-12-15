@@ -6,7 +6,7 @@ use fb_core::error_handling::Status;
 use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
 use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, extent, order};
-use crate::device::slice::{DeviceSlice, DeviceSliceMut, write_address};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, write_address};
 
 /// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
 /// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`]
@@ -174,6 +174,50 @@ fn stored(op: wwr_blas_operation, rows: i32, cols: i32) -> (i32, i32) {
     }
 }
 
+/// The output extent within which a gemm with a long inner dimension runs
+/// as gemvs ([`by_columns`]): one 32 × 32 tile, the smallest macro tile
+/// rocBLAS's fp64 solutions take, at most this many gemvs a call.
+const ONE_TILE: i32 = 32;
+
+/// The inner dimension from which [`by_columns`] takes a one-tile product:
+/// past it the gfx1200's one-workgroup walk loses to gemv by over 50×
+/// (#4104), and below it the product is short wherever it runs.
+const LONG_K: i32 = 1024;
+
+/// A gemm `C = alpha op_a(A) op_b(B) + beta C` whose C lies within
+/// [`ONE_TILE`] and whose inner dimension is at least [`LONG_K`], with
+/// `op_a(A)`'s columns and `op_b(B)`'s columns each contiguous: A's and B's
+/// operations and leading dimensions as `n` gemvs `c_j = alpha Aᵀ b_j +
+/// beta c_j` read them, or `None` for a product that stays one gemm.
+///
+/// rocBLAS's library solution for such a product is one workgroup that
+/// walks the whole inner dimension alone (`GSU1`, no split of k): on the
+/// gfx1200 a `1 × 1 × 31878` gemm takes 22 ms and a `1 × 1 × 24295041` one
+/// 47 s, where gemv's transposed kernel, which reduces across the device,
+/// takes 0.016 ms and 1.4 ms (#4104). A row of A one element apart (`m` 1,
+/// `lda` 1) is the same memory as A's column, and a column of B transposed
+/// at `ldb` 1 the same as B's.
+fn by_columns(
+    (op_a, op_b): (wwr_blas_operation, wwr_blas_operation),
+    (m, n, k): (i32, i32, i32),
+    (lda, ldb): (i32, i32),
+) -> Option<(i32, i32)> {
+    if !((1..=ONE_TILE).contains(&m) && (1..=ONE_TILE).contains(&n) && k >= LONG_K) {
+        return None;
+    }
+    let lda = match op_a {
+        _ if op_a == OP_T => lda,
+        _ if m == 1 && lda == 1 => k,
+        _ => return None,
+    };
+    let ldb = match op_b {
+        _ if op_b == OP_N => ldb,
+        _ if n == 1 && ldb == 1 => k,
+        _ => return None,
+    };
+    Some((lda, ldb))
+}
+
 /// Panic unless `batch` operands of [`check_matrix`]'s shape, the `i`-th
 /// `i · stride` elements past the first, fit `len` elements; `stride` is
 /// non-negative, and at least one operand's extent when `apart`, an operand
@@ -226,6 +270,14 @@ impl GpuResources {
     /// one element type, `f64` or `f32` ([`Blas`]), as for the other
     /// generic calls here.
     ///
+    /// A C within one 32 × 32 tile over an inner dimension of 1024 or more,
+    /// with `op_a(A)`'s and `op_b(B)`'s columns contiguous (`op_a`
+    /// transposed or A one row at `lda` 1, `op_b` plain or B one column at
+    /// `ldb` 1), runs as one gemv a column of C, the dot products a gemv
+    /// reduces across the device: the library's one-tile gemm walks k in
+    /// one workgroup, over 1000× slower on the gfx1200 (#4104). Its sums
+    /// then lie in gemv's order, which moves C by roundoff alone.
+    ///
     /// # Errors
     /// The library's refusal.
     ///
@@ -256,11 +308,62 @@ impl GpuResources {
         check_matrix("gemm", "A", a.len(), ra, ca, lda);
         check_matrix("gemm", "B", b.len(), rb, cb, ldb);
         check_matrix("gemm", "C", c.len(), m, n, ldc);
+        if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb)) {
+            return self.columns((m, n, k), alpha, (a, b, ld), (beta, c, ldc));
+        }
+        // SAFETY: each operand covers its extent, checked above.
+        unsafe { self.library_gemm(op_a, op_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc) }
+    }
+
+    /// The `n` gemvs of a [`by_columns`] product, `c_j = alpha Aᵀ b_j +
+    /// beta c_j`, A stored `k × m` at `lda` and B `k × n` at `ldb`, both
+    /// as [`by_columns`] reads them, C `m × n` at `ldc`; its operands
+    /// already held to their extents by the gemm that calls it.
+    #[track_caller]
+    fn columns<T: Blas>(
+        &self,
+        (m, n, k): (i32, i32, i32),
+        alpha: T,
+        (a, b, (lda, ldb)): (&impl DeviceSlice<T>, &impl DeviceSlice<T>, (i32, i32)),
+        (beta, c, ldc): (T, &mut impl DeviceSliceMut<T>, i32),
+    ) -> Status {
+        let (m_u, k_u) = (m as usize, k as usize);
+        for j in 0..n as usize {
+            let b_j = part(b, j * ldb as usize, k_u);
+            let mut c_j = part_mut(c, j * ldc as usize, m_u);
+            self.gemv(OP_T, k, m, alpha, a, lda, &b_j, beta, &mut c_j)?;
+        }
+        Ok(())
+    }
+
+    /// The library's gemm, as [`Self::gemm`] takes it, with no rewrite.
+    ///
+    /// # Safety
+    /// Each operand's slice covers its extent at its leading dimension, as
+    /// [`check_matrix`] holds it.
+    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[track_caller]
+    unsafe fn library_gemm<T: Blas>(
+        &self,
+        op_a: wwr_blas_operation,
+        op_b: wwr_blas_operation,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
+        lda: i32,
+        b: &impl DeviceSlice<T>,
+        ldb: i32,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
+    ) -> Status {
         let _current = self.current();
         let c = write_address(c);
-        // SAFETY: each operand covers its extent, checked above, and stays
-        // so until the enqueued work finishes (the slices' promise); C is
-        // its memory's only user, so apart from A and B. The handle is
+        // SAFETY: each operand covers its extent, the caller's promise, and
+        // stays so until the enqueued work finishes (the slices' promise); C
+        // is its memory's only user, so apart from A and B. The handle is
         // live and on the stream, the scalars host values in its default
         // pointer mode.
         blas_status("gemm", || unsafe {
@@ -321,7 +424,9 @@ impl GpuResources {
 
     /// `batch` gemms at fixed strides: `C_i = alpha op_a(A_i) op_b(B_i) +
     /// beta C_i`, the `i`-th operand of each `i · stride` elements past its
-    /// first, shaped as [`Self::gemm`]'s.
+    /// first, shaped as [`Self::gemm`]'s. A batch of [`Self::gemm`]'s
+    /// one-tile products whose C columns number 32 or fewer in all runs as
+    /// their gemvs, as [`Self::gemm`]'s does.
     ///
     /// # Errors
     /// The library's refusal.
@@ -359,6 +464,21 @@ impl GpuResources {
         check_batch(routine, "A", a.len(), ra, ca, lda, stride_a, batch, false);
         check_batch(routine, "B", b.len(), rb, cb, ldb, stride_b, batch, false);
         check_batch(routine, "C", c.len(), m, n, ldc, stride_c, batch, true);
+        if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb))
+            .filter(|_| batch.checked_mul(n).is_some_and(|gemvs| gemvs <= ONE_TILE))
+        {
+            // Each operand i of each batch lies `i · stride` in, its extent
+            // within the slice, checked above.
+            let at = |i: usize, stride: i64| i * stride as usize;
+            for i in 0..batch as usize {
+                let a_i = part(a, at(i, stride_a), a.len() - at(i, stride_a));
+                let b_i = part(b, at(i, stride_b), b.len() - at(i, stride_b));
+                let rest = c.len() - at(i, stride_c);
+                let mut c_i = part_mut(c, at(i, stride_c), rest);
+                self.columns((m, n, k), alpha, (&a_i, &b_i, ld), (beta, &mut c_i, ldc))?;
+            }
+            return Ok(());
+        }
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: each batch covers its extent, checked above, the C
@@ -675,7 +795,11 @@ impl GpuResources {
         // Emulated for this one call: the mode is the handle's, read at
         // enqueue, so switching it back at once leaves the call emulated.
         self.set_fp64_emulation(bits)?;
-        let product = self.gemm(op, op_b, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+        // The library's gemm, never by_columns' gemvs, which it does not
+        // emulate.
+        // SAFETY: A and C cover their extents, checked above.
+        let product =
+            unsafe { self.library_gemm(op, op_b, n, n, k, alpha, a, lda, a, lda, beta, c, ldc) };
         self.set_fp64_emulation(0)?;
         product
     }
