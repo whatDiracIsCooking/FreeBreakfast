@@ -15,7 +15,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::derivative;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{Coordinates, accumulate};
-use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, tangents};
+use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, qd_tangents, tangents};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::tenants::RUN;
@@ -55,8 +55,9 @@ pub(super) fn to_cartesian(back: &Coordinates, parts: &mut [f64]) {
 }
 
 /// The point the tangents are taken at: the functional, h and B over
-/// every orbital, the strings and the root, and whether the tangents take
-/// PC's degenerate-pair rule.
+/// every orbital, the strings and the root (every root of a QD state's
+/// average), whether the tangents take PC's degenerate-pair rule, and of
+/// a QD state the roots' weights and energies.
 #[derive(Clone, Copy)]
 pub(super) struct At<'a> {
     pub(super) f: &'a Functional,
@@ -64,6 +65,20 @@ pub(super) struct At<'a> {
     pub(super) point_mo: (Part<'a, f64>, Part<'a, f64>),
     pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub(super) vector: Part<'a, f64>,
+    pub(super) qd: Option<(&'a [f64], &'a [f64])>,
+}
+
+/// What [`stacks`] found beside the stacks: the largest |κ_oo| over the
+/// Cartesians, the degenerate pairs PC's rule recorded along each, and of
+/// a QD state every Cartesian's rotation of every pair of roots
+/// ([`QdResponse::theta`]'s layout) and the largest |θ|.
+///
+/// [`QdResponse::theta`]: fb_mcscf::nevpt2::hessian_tangents::QdResponse::theta
+pub(super) struct Found {
+    pub(super) max_kappa_oo: f64,
+    pub(super) degenerate: Vec<Degenerate>,
+    pub(super) theta: Vec<f64>,
+    pub(super) max_theta: f64,
 }
 
 /// The derivative's integrals and the CP columns of the Cartesians, in
@@ -73,9 +88,12 @@ pub(super) struct Cartesian<'a> {
     pub(super) ao: (&'a [f64], &'a [f64]),
     pub(super) m1: Part<'a, f64>,
     pub(super) c: Part<'a, f64>,
-    /// λ_o and λ_c on gpu0, the packed pairs and the determinants a
-    /// Cartesian.
+    /// λ_o and λ_c on gpu0, the packed pairs and the determinants (every
+    /// root's) a Cartesian.
     pub(super) lambda: (Part<'a, f64>, Part<'a, f64>),
+    /// Of a QD state, the CP solve's Θ on the host, the rotating pairs' a
+    /// Cartesian; empty otherwise.
+    pub(super) theta: &'a [f64],
 }
 
 /// The coordinates' stacks (the step's doc, stage 2): t_x a run of atoms
@@ -83,9 +101,11 @@ pub(super) struct Cartesian<'a> {
 /// `run`, then [`tangents`] at λ^x into the Cartesian `chunk`, each run
 /// taken into `(h_dot, b_dot, kappa)`'s k columns by [`accumulate`] at Q
 /// (`q_t`, Q's rows on gpu0); then ċ and λ_o in the coordinates from the
-/// Cartesian CP columns, κ_nr unpacked from the latter. It hands back the
-/// largest |κ_oo| over the Cartesians and the degenerate pairs PC's rule
-/// recorded along each, κ_oo left 0 (none under SC).
+/// Cartesian CP columns, κ_nr unpacked from the latter. Of a QD state the
+/// tangents are [`qd_tangents`]' over every root, κ_oo at f^SA, θ every
+/// pair's, and ċ the run's, taken into the coordinates as ḣ is. It hands
+/// back what it [`Found`], κ_oo left 0 at a pair PC's rule recorded (none
+/// under SC).
 ///
 /// # Errors
 /// The derivative's, the tangents' (`Numerical` for a degenerate inactive
@@ -102,17 +122,18 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     point: &At<'_>,
     cartesian: &Cartesian<'_>,
     (q_t, pairs): (Part<'_, f64>, &Pairs),
-    ([h_run, tau_run, w_run], [h_chunk, b_chunk, k_chunk]): ([&mut D; 3], [&mut D; 3]),
+    ([h_run, tau_run, w_run], [h_chunk, b_chunk, k_chunk, c_chunk]): ([&mut D; 3], [&mut D; 4]),
     [h_dot, b_dot, kappa, kappa_nr, c_dot, lambda_q]: [&mut D; 6],
     end: &mut Option<PinnedScratch<'h, f64>>,
     work: &mut D,
-) -> Result<(f64, Vec<Degenerate>)> {
+) -> Result<Found> {
     let At {
         f,
         pc,
         point_mo,
         strings,
         vector,
+        qd,
     } = *point;
     let dims = &shared.dims;
     let (n_atom, m, q) = (dims.n_atom, dims.n_ao, dims.eri.n_aux);
@@ -128,8 +149,16 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
             stream.zero(&mut part_mut(stack, 0, x * len))?;
         }
     }
-    let mut max_kappa_oo = 0.0_f64;
-    let mut degenerate = Vec::new();
+    let mut found = Found {
+        max_kappa_oo: 0.0,
+        degenerate: Vec::new(),
+        theta: Vec::new(),
+        max_theta: 0.0,
+    };
+    let rotating = match qd {
+        Some(_) => cartesian.theta.len() / x,
+        None => 0,
+    };
     for start in (0..n_atom).step_by(RUN) {
         let run = start..(start + RUN).min(n_atom);
         let (first, k) = (3 * start, 3 * run.len());
@@ -148,32 +177,67 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
                 &mut part_mut(w_run, 0, k * qm2),
             ),
         )?;
-        let got = tangents(
-            held.gpu(GPU0),
-            f,
-            point_mo,
-            strings,
-            &vector,
-            (
-                part(&*h_run, 0, k * m2),
-                part(&*tau_run, 0, k * m2),
-                part(&*w_run, 0, k * qm2),
-            ),
-            (
-                part(&lambda_o, first * count, k * count),
-                part(&lambda_c, first * dim, k * dim),
-            ),
-            (first, pc),
-            (
-                &mut part_mut(h_chunk, 0, k * m2),
-                &mut part_mut(b_chunk, 0, k * qm2),
-                &mut part_mut(k_chunk, 0, k * m2),
-            ),
-            end,
-            work,
-        )?;
-        degenerate.extend(got.degenerate);
-        max_kappa_oo = max_kappa_oo.max(got.max_kappa_oo);
+        let runs = (
+            part(&*h_run, 0, k * m2),
+            part(&*tau_run, 0, k * m2),
+            part(&*w_run, 0, k * qm2),
+        );
+        let columns = (
+            part(&lambda_o, first * count, k * count),
+            part(&lambda_c, first * dim, k * dim),
+        );
+        if let Some((weights, energies)) = qd {
+            let got = qd_tangents(
+                held.gpu(GPU0),
+                f,
+                (weights, energies),
+                point_mo,
+                strings,
+                &vector,
+                runs,
+                (
+                    columns.0,
+                    columns.1,
+                    &cartesian.theta[first * rotating..(first + k) * rotating],
+                ),
+                (first, pc),
+                (
+                    &mut part_mut(h_chunk, 0, k * m2),
+                    &mut part_mut(b_chunk, 0, k * qm2),
+                    &mut part_mut(c_chunk, 0, k * dim),
+                    &mut part_mut(k_chunk, 0, k * m2),
+                ),
+                end,
+                work,
+            )?;
+            found.degenerate.extend(got.inactive.degenerate);
+            found.max_kappa_oo = found.max_kappa_oo.max(got.inactive.max_kappa_oo);
+            found.max_theta = found.max_theta.max(got.max_theta);
+            found.theta.extend(got.theta);
+            let into = &mut part_mut(c_dot, 0, x * dim);
+            let chunk = part(&*c_chunk, 0, k * dim);
+            accumulate(held.gpu(GPU0), (q_t, x), (first, k), (chunk, dim), into)?;
+        } else {
+            let got = tangents(
+                held.gpu(GPU0),
+                f,
+                point_mo,
+                strings,
+                &vector,
+                runs,
+                columns,
+                (first, pc),
+                (
+                    &mut part_mut(h_chunk, 0, k * m2),
+                    &mut part_mut(b_chunk, 0, k * qm2),
+                    &mut part_mut(k_chunk, 0, k * m2),
+                ),
+                end,
+                work,
+            )?;
+            found.degenerate.extend(got.degenerate);
+            found.max_kappa_oo = found.max_kappa_oo.max(got.max_kappa_oo);
+        }
         let gpu = held.gpu(GPU0);
         for (chunk, rows, stack) in [
             (&*h_chunk, m2, &mut *h_dot),
@@ -191,17 +255,17 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
         }
     }
     let gpu = held.gpu(GPU0);
-    let columns = [
-        (lambda_c, dim, &mut *c_dot),
-        (lambda_o, count, &mut *lambda_q),
-    ];
-    for (column, rows, stack) in columns {
-        let into = &mut part_mut(stack, 0, x * rows);
-        accumulate(gpu, (q_t, x), (0, x), (column, rows), into)?;
+    // A QD state's ċ is the tangents' own, ξ with θ's rotations, taken in
+    // the walk above.
+    if qd.is_none() {
+        let into = &mut part_mut(c_dot, 0, x * dim);
+        accumulate(gpu, (q_t, x), (0, x), (lambda_c, dim), into)?;
     }
+    let into = &mut part_mut(lambda_q, 0, x * count);
+    accumulate(gpu, (q_t, x), (0, x), (lambda_o, count), into)?;
     for i in 0..x {
         let column = part(&*lambda_q, i * count, count);
         pairs.unpack(gpu, &column, &mut part_mut(kappa_nr, i * m2, m2))?;
     }
-    Ok((max_kappa_oo, degenerate))
+    Ok(found)
 }

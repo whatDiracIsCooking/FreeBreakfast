@@ -10,6 +10,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
 use super::body;
+use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report, response_files};
 use super::tenants::layout;
@@ -70,6 +71,26 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    both orders; Λᵀ (Z·∂²g) Λ by its action; and L_AB by
 ///    [`sa_terms::Tenants::lxy`] at the point.
 ///
+/// **A QD state** (`docs/nevpt2_hessian.md`, "The QD Hessian"; #4123)
+/// takes every root of the average at its weights: γ, Γ and f at the
+/// average's RDMs; stage 2 by
+/// [`qd_tangents`](fb_mcscf::nevpt2::hessian_tangents::qd_tangents) at the
+/// CP columns' ξ and Θ, κ_oo at f^SA and θ every pair's, ċ_r the run's,
+/// taken into the coordinates as ḣ is; stage 3 at the CASSCF's canonical
+/// orbital energies, f^SA's; stage 4 by
+/// [`qd_sc_hessian_product`](fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product)
+/// at W = R_P R_Pᵀ, R_P `nevpt2_eigenvector_response`'s H_eff eigenvector,
+/// paired with the stacks by three gemms, every pair of coordinates both
+/// breaking a ket's symmetry taken again as each other's partners; stage 6
+/// at (Z, {z_r}, Θ) with every pair's rotation a parameter
+/// ([`Rotations::Every`](fb_mcscf::third_derivative::Rotations::Every)), x
+/// every pair's θ, and no L_AB (`z_lxy` zero: `casscf_df_hessian` folds it
+/// into E_ρ's explicit pass, #4122); then ζ's xx share over the same
+/// columns ([`zeta_terms::xx`](fb_mcscf::zeta_terms::xx)) at ζ's folded
+/// transition RDMs, half the difference of the polarized roots' averaged
+/// RDMs, reported with max |θ|. E_ρ's L_Ax and L_xx are #3368's; the
+/// parts are reported, not summed.
+///
 /// Stages 3 to 5 are along the coordinates, and their parts come back to
 /// Cartesians as Qᵀ P Q. Its `Output` is the eight parts by name, `3 n_atom
 /// × 3 n_atom` each in Cartesians, and the report, whose coordinates are
@@ -97,6 +118,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         HessianShellStep,
         Nevpt2ResponseStep,
         CasscfHessianResponseStep,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
     type Request = ();
 
@@ -221,6 +243,13 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
 /// parent module's "Its files").
 impl Entry for Nevpt2HessianResponseStep {
     type Options = crate::StepTable;
+
+    /// A QD state's `nevpt2_eigenvector_response`, whose H_eff eigenvector
+    /// R_P gives the product's W = R_P R_Pᵀ.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let qd = shared.options::<crate::Nevpt2Step>().quasi_degenerate;
+        Vec::from_iter(qd.then_some(Nevpt2EigenvectorResponseStep::NAME))
+    }
 
     fn files(_: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
         response_files(dims)

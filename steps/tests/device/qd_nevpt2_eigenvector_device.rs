@@ -1,7 +1,7 @@
 //! A QD state's eigenvector response on a card (tier 4,
 //! `docs/nevpt2_hessian.md`, "The QD Hessian", "Steps"): `[hessian] root`
 //! beside `[nevpt2] quasi_degenerate`, planned as far as
-//! `nevpt2_eigenvector_response` until #3368 builds the sum, on
+//! `nevpt2_hessian_response`, which reads it, until #3368 builds the sum, on
 //! **`h2co_skew_ccpvdz_sa3`** (`fb-mcscf`'s carried case), SC, its every
 //! coupling h_PQ against `qd_nevpt2_nac/coupling/`'s Richardson values of
 //! `sc_h` over all 12 Cartesian components (#3309's carried goldens, the
@@ -108,11 +108,16 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 
 /// Every pair's h_PQ of QD state 0's eigenvector response on
 /// `h2co_skew_ccpvdz_sa3` at SC against the carried differences, and the
-/// step's files read back. A gate case: both runs take about 6 s on the
-/// gfx1200 in debug.
+/// step's files read back. A slow case: each run plans the state's
+/// `nevpt2_hessian_response` too (#4123), whose CP solve and QD product
+/// take each run from about 3 s to about 80 s on the gfx1200 in debug.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/qd_nevpt2_nac/coupling")
         .join(format!("{CASE}.json"));

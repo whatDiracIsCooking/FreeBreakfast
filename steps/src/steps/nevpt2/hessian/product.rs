@@ -20,10 +20,12 @@ use fb_mcscf::nevpt2::hessian::{
     Coordinates, ProductTerms, degenerate_pairs, degenerate_terms, sc_product_terms,
 };
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product, pc_hessian_product_scratch, product_len, sc_hessian_product_scratch,
+    pc_hessian_product, pc_hessian_product_scratch, product_len, qd_sc_hessian_product_scratch,
+    sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 
+use super::qd_product::QdTerms;
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
 use crate::steps::{GPU0, OP_N, OP_T};
@@ -40,11 +42,13 @@ pub(super) struct Pc {
 
 /// The fewest directions a chunk of the SC product takes: one direction
 /// and its partner, two sets (`sc_hessian_product`'s least where
-/// partnered); PC's, which has no partners, one.
-const fn least_directions(pc: bool) -> usize {
-    match pc {
-        true => 1,
-        false => 2,
+/// partnered); PC's, which has no partners, one; a QD state's, a
+/// partnered pair's two directions and two partners, four sets.
+const fn least_directions(pc: bool, qd: bool) -> usize {
+    match (pc, qd) {
+        (true, _) => 1,
+        (false, true) => 4,
+        (false, false) => 2,
     }
 }
 
@@ -66,17 +70,18 @@ const fn least_directions(pc: bool) -> usize {
 pub(super) fn directions(
     f: &Functional,
     sigma: &SigmaSpans,
-    (k, pc): (usize, Option<Pc>),
+    (k, pc, qd): (usize, Option<Pc>, Option<usize>),
     limit: Option<u64>,
 ) -> Result<usize> {
     let bytes = |w: usize| {
-        match pc {
-            Some(pc) => pc_hessian_product_scratch(f, sigma, w, (BATCH, pc.lwork)),
-            None => sc_hessian_product_scratch(f, sigma, w, BATCH),
+        match (pc, qd) {
+            (Some(pc), _) => pc_hessian_product_scratch(f, sigma, w, (BATCH, pc.lwork)),
+            (None, Some(roots)) => qd_sc_hessian_product_scratch(f, sigma, roots, w, BATCH),
+            (None, None) => sc_hessian_product_scratch(f, sigma, w, BATCH),
         }
         .map(|(device, pinned, _)| (8 * device, 8 * pinned))
     };
-    let first = least_directions(pc.is_some());
+    let first = least_directions(pc.is_some(), qd.is_some());
     let least = bytes(first)?;
     let room = limit.unwrap_or(DEFAULT_MEM_PER_GPU);
     let last = match pc {
@@ -96,9 +101,10 @@ pub(super) fn directions(
             Some(l) => format!("[eri] mem_per_gpu = {l}"),
             None => format!("[eri] mem_per_gpu unset, its default {DEFAULT_MEM_PER_GPU} B"),
         };
-        let what = match pc {
-            Some(_) => "the PC product's least, one direction,",
-            None => "the SC product's least, one direction and its partner,",
+        let what = match (pc, qd) {
+            (Some(_), _) => "the PC product's least, one direction,",
+            (None, Some(_)) => "the SC-QD product's least, two directions and their partners,",
+            (None, None) => "the SC product's least, one direction and its partner,",
         };
         Error::unsupported(format!(
             "nevpt2_hessian_response: {what} is {} B on gpu0 and {} B pinned, past {key}; \
@@ -112,6 +118,7 @@ pub(super) fn directions(
 pub(super) enum Product<'l> {
     Sc(ProductTerms),
     Pc(PcTerms<'l>),
+    Qd(QdTerms),
 }
 
 impl Product<'_> {
@@ -121,13 +128,14 @@ impl Product<'_> {
         match self {
             Product::Sc(sc) => &sc.hvp,
             Product::Pc(pc) => &pc.hvp[..k * k],
+            Product::Qd(qd) => &qd.hvp[..k * k],
         }
     }
 
     /// PC's degenerate pairs' part, `k × k` column-major; empty under SC.
     pub(super) fn degenerate(&self) -> &[f64] {
         match self {
-            Product::Sc(_) => &[],
+            Product::Sc(_) | Product::Qd(_) => &[],
             Product::Pc(pc) => &pc.degenerate,
         }
     }

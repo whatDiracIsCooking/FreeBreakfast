@@ -4,6 +4,7 @@
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::HeapSlab;
+use fb_mcscf::hessian_response::Columns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -67,6 +68,17 @@ pub struct Report {
     /// invariant to the turns; 0 with no pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_shift: Option<f64>,
+    /// Of a QD state, the largest |θ^x_sr| over every Cartesian and pair
+    /// of roots, per bohr (`docs/nevpt2_hessian.md`, "The parameter
+    /// response and the tangent").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_theta: Option<f64>,
+    /// Of a QD state, ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over the Cartesians'
+    /// parameter responses, `3 n_atom × 3 n_atom` at `x 3 n_atom + y`,
+    /// hartree/bohr² (`docs/nevpt2_hessian.md`, "The Z terms"): computed
+    /// and reported, summed by the QD state's sum (#3368).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeta: Option<Vec<f64>>,
 }
 
 /// Every NEVPT2 part of the one-root Hessian but the skeleton, `3 n_atom ×
@@ -318,4 +330,39 @@ fn set_record(out: &mut Nevpt2HessianOutput, _: &Shared, record: Value) -> Statu
     (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
     out.energies = (r.e_casscf, r.e_corr);
     Ok(())
+}
+
+/// The parts into `parts`, `x × x` blocks in [`PARTS`]' order, `x 3
+/// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
+/// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
+/// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
+/// coordinate each; then the product's, the three rotation terms' and
+/// PC's degenerate pairs' (0 where it is empty, as under SC), each `x ×
+/// x` column-major.
+///
+pub(super) fn pair<'p>(
+    parts: &'p mut [f64],
+    (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
+    (hvp, rotation): (&[f64], [&[f64]; 4]),
+) -> &'p mut [f64] {
+    let x = hvp.len().isqrt();
+    let size = lxl.len() / x.max(1);
+    let mut blocks = parts.chunks_exact_mut(x * x);
+    let [z_lxy, z_lx, z_third, product, tau, kappa, koo, degenerate] =
+        std::array::from_fn(|_| blocks.next().unwrap_or_default());
+    for i in 0..x {
+        for j in 0..x {
+            let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
+            z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
+            z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
+            product[i * x + j] = hvp[i + x * j];
+            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo, &mut *degenerate]
+                .into_iter()
+                .zip(rotation)
+            {
+                to[i * x + j] = from.get(i + x * j).copied().unwrap_or(0.0);
+            }
+        }
+    }
+    z_lxy
 }

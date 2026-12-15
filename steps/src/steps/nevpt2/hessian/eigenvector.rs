@@ -59,7 +59,8 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    under 1e-8 Eh, `Numerical` naming both states.
 ///
 /// Until #3368 builds the QD state's sum, `[hessian]` at a QD state plans
-/// as far as this step, its target: no `nevpt2_hessian` is planned, and
+/// as far as `nevpt2_hessian_response`, which reads this step's R_P: no
+/// `nevpt2_hessian` is planned, and
 /// its report says so.
 ///
 /// | Exploit | Answer |
@@ -249,7 +250,7 @@ fn report(out: &Nevpt2EigenvectorResponseOutput) -> Vec<String> {
             s.qd_gap
         ),
         format!(
-            "{}: the QD state's Hessian sum is not built (#3368); the run stops at term (ii)",
+            "{}: the QD state's Hessian sum is not built (#3368); the run stops at its parts",
             Nevpt2EigenvectorResponseStep::NAME
         ),
     ])

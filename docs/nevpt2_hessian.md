@@ -839,8 +839,9 @@ P < Q at a time h_PQ's Z-vector, the core-off pass at its multipliers and
 h_PQ on the host, every h_PQ in the sign of the first pair's R (each later
 pair's times s_P s_Q, its R_P's and R_Q's signs against those), and the
 closed forms. Until #3368 builds the QD state's sum, `[hessian]` at a QD
-state plans as far as it, its target, with no `nevpt2_hessian`, in
-Cartesians alone; `[hessian] terms` there, the sum's, and `coordinates`
+state plans as far as `nevpt2_hessian_response`, its target, which reads
+it for R_P and reports its parts unsummed (#4123), with no
+`nevpt2_hessian`, in Cartesians alone; `[hessian] terms` there, the sum's, and `coordinates`
 are refused `Unsupported`, not built (#3368), and so is a PC-QD state's
 Hessian, whose couplings take `pc_floor` (#3370).
 

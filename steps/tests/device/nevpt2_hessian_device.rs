@@ -504,3 +504,71 @@ fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
     let modes = common::max_abs_difference(a.frequencies(), b.frequencies());
     assert!(modes <= 1e-3, "the frequencies off by {modes:e} cm⁻¹");
 }
+
+/// Each `x × x` row-major part's `max |P − Pᵀ|` and `max |P|`.
+fn asymmetry_of(p: &[f64]) -> (f64, f64) {
+    let x = p.len().isqrt();
+    let (mut skew, mut top) = (0.0_f64, 0.0_f64);
+    for i in 0..x {
+        for j in 0..x {
+            skew = skew.max((p[i * x + j] - p[j * x + i]).abs());
+            top = top.max(p[i * x + j].abs());
+        }
+    }
+    (skew, top)
+}
+
+/// A QD state's parts, reported and not summed (#4123): QD state 0 of
+/// `h2co_skew_ccpvdz_sa3` (`fb-mcscf`'s carried case, three equal
+/// weights, SC) from the config, `[hessian]`'s target
+/// `nevpt2_hessian_response` until the state's sum is built (#3368). Each
+/// part's asymmetry under 1e-9 of its largest element (the page's row on
+/// the asymmetry, each part being symmetric to its solves' residuals) and
+/// ζ's xx share's the same; max |θ| and max |κ_oo| reported. A slow case:
+/// its run is a cc-pVDZ state average's CP solve and the QD product over
+/// twelve coordinates.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_qd_state_parts_of_skew_formaldehyde_are_symmetric() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_gradient");
+    let text = std::fs::read_to_string(dir.join("h2co_skew_ccpvdz_sa3.toml")).unwrap();
+    // State 0, the state `nevpt2_response` takes with no `[gradient]
+    // root` until it reads `[hessian] root` (#4110).
+    let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 0\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output("nevpt2_hessian_qd_h2co_skew"));
+    let started = std::time::Instant::now();
+    let ran = run(config, Backing::Real).expect("the QD state's run");
+    println!(
+        "the QD state's chain ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    for line in ran.report() {
+        println!("{line}");
+    }
+    let out = ran.plan.output(Nevpt2HessianResponseStep);
+    let report = out.report();
+    println!(
+        "max |θ| {:?} per bohr, max |κ_oo| {:.3e}, {} partnered pairs, defect {:.1e}",
+        report.max_theta, report.max_kappa_oo, report.pairs, report.defect
+    );
+    assert!(report.max_theta.is_some_and(f64::is_finite), "{report:?}");
+    let zeta = report
+        .zeta
+        .clone()
+        .expect("a QD state reports ζ's xx share");
+    for (name, p) in out.parts().chain(std::iter::once(("zeta", &zeta[..]))) {
+        let (skew, top) = asymmetry_of(p);
+        println!("{name}: max |P| {top:.6e}, max |P − Pᵀ| {skew:.2e}");
+        assert!(
+            skew <= ASYMMETRY * top,
+            "{name}: asymmetry {skew:e} of {top:e}"
+        );
+    }
+}
