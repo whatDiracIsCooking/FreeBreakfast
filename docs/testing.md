@@ -1655,6 +1655,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`,
   the same in coordinates turned a quarter per atom, is its fast
   representative.
+- `fb-steps`' `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`
+  (`tests/device/qd_nevpt2_term_p_device.rs`), QD state 0's term (ii) on
+  `h2co_skew_ccpvdz_sa3` against the committed displaced-geometry
+  difference of H_eff (#4039), one chain, about 5 s on the RTX 3080 in
+  debug; `qd_nevpt2_eigenvector_device.rs`'
+  `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`
+  is its fast representative.
 - `fb-steps`' `the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), the chain on `hcn_sto3g` in
   its golden's coordinates, one chain, about 85 s on the gfx1200 against
