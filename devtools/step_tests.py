@@ -654,11 +654,10 @@ def gate_seconds(log: Path) -> tuple[dict[str, float], dict[str, float]]:
     # file's seconds are its cases' (`test <file>::<case> ... ok <s>`),
     # where the log carries case times (--report-time, the nightly's
     # runner); a push gate's log carries none, and the file has no seconds.
-    for line in steps:
-        m = t.TEST_OUTCOME.match(line)
-        if m and m.group(3) and "::" in m.group(1):
-            stem = m.group(1).split("::", 1)[0]
-            per[stem] = per.get(stem, 0.0) + float(m.group(3))
+    for _, out in t.libtest_outcomes(steps):
+        if out and out[2] is not None and "::" in out[0]:
+            stem = out[0].split("::", 1)[0]
+            per[stem] = per.get(stem, 0.0) + out[2]
     figures = {
         "binaries": sum(s for _, s in every),
         "count": float(len(every)),

@@ -396,6 +396,36 @@ def test_a_hung_binary_is_killed_at_its_deadline_naming_the_case(
     assert not Path(f"/proc/{child}").exists() or _zombie(child)
 
 
+def test_a_hung_case_past_uncaptured_output_is_the_one_named(
+    tmp_path: Path,
+) -> None:
+    """#4076: a case whose outcome came on a later line, past output
+    libtest does not capture, ended; the case hung after its own logged
+    name is the one still running, not every case the list names."""
+    exe = tmp_path / _EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    body = _LIBTEST.replace(
+        'print("test tests::quick ... ok <0.001s>", flush=True)',
+        'print("test tests::quick ... [info] a step logs", flush=True)\n'
+        'print("ok <0.001s>", flush=True)',
+    ).replace(
+        'print("test tests::hangs ... ", end="", flush=True)',
+        'print("test tests::hangs ... [info] it logs too", flush=True)',
+    )
+    exe.write_text(f"#!{sys.executable}\n{body}")
+    exe.chmod(0o755)
+    run = _runner(exe, 1, tmp_path / "rss.jsonl")
+    assert run.returncode == 124
+    out = run.stdout.splitlines()
+    named = [m for x in out if (m := gates.CARGO_UNFINISHED.match(x))]
+    assert [(m["binary"], m["case"]) for m in named] == [("plant", "tests::hangs")]
+    cases = gates.cargo_cases(["     Running unittests src/lib.rs (/t/x)", *out])
+    assert [(c["name"].rsplit("::", 1)[-1], c["status"]) for c in cases] == [
+        ("quick", "pass"),
+        ("hangs", "fail"),
+    ]
+
+
 def test_a_hung_cargo_case_is_named_by_the_night(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

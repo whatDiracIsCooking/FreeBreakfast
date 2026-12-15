@@ -1,0 +1,719 @@
+{"reason":"compiler-artifact","package_id":"path+file:///w/steps#fb-steps@0.1.0","executable":"/w/target/cuda/debug/deps/device-05da228fe98b2558"}
+     Running tests/device/main.rs (target/cuda/debug/deps/device-05da228fe98b2558)
+
+running 317 tests
+test casci_device::a_start_from_a_casscf_runs_orbitals_gives_its_roots ... ok <0.519s>
+test casci_device::the_casci_files_round_trip ... ok <0.215s>
+test casscf_device::a_start_from_its_own_files_reaches_its_energy ... ok <0.196s>
+test casscf_device::the_casscf_files_round_trip ... ok <0.453s>
+test casscf_dw_gradient_device::skew_formaldehyde_at_beta_10_matches_the_difference_and_u_matters ... ok <1.373s>
+test casscf_dw_gradient_device::skew_formaldehyde_at_beta_3_matches_the_difference ... ok <0.681s>
+test casscf_dw_gradient_device::skew_formaldehyde_coupling_at_beta_10_matches_the_difference_and_u_matters ... ok <0.752s>
+test casscf_dw_gradient_device::skew_formaldehyde_coupling_at_beta_3_matches_the_difference ... ok <0.389s>
+test casscf_dw_hessian_device::skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient ... ok <13.215s>
+test casscf_dw_hessian_device::skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap ... ok <6.483s>
+test casscf_dw_hessian_device::skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient ... ok <6.689s>
+test casscf_gradient_device::a_saddle_of_the_state_average_is_refused_naming_p_ap ... ok <0.180s>
+test casscf_gradient_device::formaldehyde_sa2_roots_match_pyscfs_sacasscf ... ok <0.708s>
+test casscf_gradient_device::h2o_gradient_matches_pyscfs_df_casscf ... ok <0.230s>
+test casscf_gradient_device::the_stretched_water_root_matches_the_fixture ... ok <0.270s>
+test casscf_gradient_device::the_triplet_from_the_rohf_matches_pyscfs_df_casscf ... ok <0.321s>
+test casscf_gradient_files_device::waters_casscf_df_gradient_round_trips_through_its_files ... ok <1.190s>
+test casscf_gradient_files_device::waters_casscf_gradient_round_trips_through_its_files ... ok <2.306s>
+test casscf_gradient_files_device::waters_casscf_nac_round_trips_through_its_files ... ok <1.601s>
+test casscf_gradient_files_device::waters_casscf_response_round_trips_through_its_files ... ok <0.593s>
+test casscf_hessian_device::a_partly_equal_averages_total_matches_the_fixture ... ok <2.060s>
+test casscf_hessian_device::every_partly_equal_averages_total_matches_the_fixture ... ok <4.134s>
+test casscf_hessian_device::formaldehyde_hessian_along_the_direction_matches_pyscfs_difference ... ok <0.981s>
+test casscf_hessian_device::formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference ... ok <5.952s>
+test casscf_hessian_device::the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width ... ok <0.555s>
+test casscf_hessian_device::the_stretched_waters_hessian_matches_the_fixture ... ok <0.917s>
+test casscf_nac_device::skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric ... ok <1.008s>
+test ccsd_density_device::the_densities_round_trip_through_their_files ... [2026-12-14 11:32:04.485] [2313753] [info] [mod.rs:79] step
+[2026-12-14 11:32:04.555] [2313753] [info] [iteration.rs:412
+ok <0.864s>
+test ccsd_density_device::two_logical_gpus_give_the_plain_runs_densities ... [2026-12-14 11:32:05.326] [2314108] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.671s>
+test ccsd_density_device::water_with_all_electrons_matches_pyscfs_density ... [2026-12-14 11:32:06.005] [2314527] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.298s>
+test ccsd_device::carbon_monoxide_with_its_cores_frozen_matches_pyscf ... [2026-12-14 11:32:06.245] [2314576] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.531s>
+test ccsd_device::the_amplitudes_round_trip_with_no_iteration ... [2026-12-14 11:32:06.649] [2314579] [info] [iteration.rs:412
+[2026-12-14 11:32:06.769] [2314910] [info] [dag.rs:581] memo
+ok <0.144s>
+test ccsd_device::the_least_grant_gives_the_widest_runs_energy ... [2026-12-14 11:32:06.912] [2314986] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.823s>
+test ccsd_device::two_logical_gpus_give_one_gpus_energy ... [2026-12-14 11:32:07.659] [2315618] [info] [iteration.rs:412
+[2026-12-14 11:32:07.733] [2315795] [info] [dag.rs:581] memo
+ok <1.156s>
+test ccsd_device::water_with_all_electrons_matches_pyscf ... [2026-12-14 11:32:08.832] [2316736] [info] [iteration.rs:412
+[2026-12-14 11:32:08.892] [2316858] [info] [dag.rs:581] memo
+ok <0.091s>
+test ccsd_gradient_device::ammoniums_gradient_matches_the_reference ... [2026-12-14 11:32:08.951] [2316857] [info] [iteration.rs:412
+[2026-12-14 11:32:09.057] [2316882] [info] [dag.rs:581] memo
+ok <0.393s>
+test ccsd_gradient_device::carbon_monoxides_gradient_matches_the_reference ... [2026-12-14 11:32:09.469] [2316911] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <1.908s>
+test ccsd_gradient_device::the_gradient_round_trips_through_its_files ... [2026-12-14 11:32:11.353] [2316998] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.753s>
+test ccsd_gradient_device::the_narrowest_batches_and_two_gpus_give_the_plain_gradient ... [2026-12-14 11:32:12.096] [2317152] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <7.047s>
+test ccsd_gradient_device::the_scf_densities_give_the_scfs_gradient ... [2026-12-14 11:32:19.085] [2320109] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.644s>
+test ccsd_gradient_device::the_six_terms_sum_to_the_total ... [2026-12-14 11:32:19.789] [2320236] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.340s>
+test ccsd_gradient_device::the_two_electron_terms_round_trip_through_their_files ... [2026-12-14 11:32:20.129] [2320315] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.779s>
+test ccsd_gradient_device::waters_gradient_matches_the_reference ... [2026-12-14 11:32:20.916] [2320572] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.302s>
+test ccsd_gradient_device::waters_gradient_with_its_core_frozen_matches_the_reference ... [2026-12-14 11:32:21.218] [2320652] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.352s>
+test ccsd_lambda_device::lambda_round_trips_with_no_iteration ... [2026-12-14 11:32:21.562] [2320753] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.559s>
+test ccsd_lambda_device::one_gpus_lambda_turn_waits_only_in_its_rings ... [2026-12-14 11:32:22.122] [2320950] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.289s>
+test ccsd_lambda_device::the_lambda_turn_reports_its_stages ... [2026-12-14 11:32:22.410] [2321047] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.326s>
+test ccsd_lambda_device::two_logical_gpus_and_the_narrowest_blocks_give_the_plain_runs_lambda ... [2026-12-14 11:32:22.734] [2321379] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <4.043s>
+test ccsd_lambda_device::water_with_all_electrons_matches_pyscfs_lambda ... [2026-12-14 11:32:26.783] [2322831] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.292s>
+test ccsd_response_device::the_relaxation_round_trips_through_its_files ... [2026-12-14 11:32:27.072] [2322884] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.878s>
+test ccsd_response_device::the_scf_densities_give_no_relaxation_and_the_scfs_w ... [2026-12-14 11:32:27.950] [2323261] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.591s>
+test ccsd_response_device::water_with_all_electrons_matches_the_dense_relaxation ... [2026-12-14 11:32:28.542] [2323339] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.295s>
+test ccsd_response_device::water_with_its_core_frozen_matches_the_dense_relaxation ... [2026-12-14 11:32:28.839] [2323367] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.340s>
+test ccsd_scopes_device::the_ccsd_turn_reports_its_stages ... [2026-12-14 11:32:29.123] [2323394] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.119s>
+test chain_device::a_bar_under_the_floor_switches_at_the_cap ... [2026-12-14 11:32:29.205] [2323396] [info] [iteration.rs:412
+[2026-12-14 11:32:29.269] [2323566] [info] [dag.rs:581] memo
+ok <0.876s>
+test chain_device::a_generated_aux_basis_gives_the_committed_sets_energy ... [2026-12-14 11:32:29.837] [2323591] [info] [driver.rs:367] s
+[2026-12-14 11:32:29.844] [2323591] [info] [driver.rs:367] s
+ok <0.267s>
+test chain_device::a_replay_gives_waters_energy_and_allocates_nothing ... ok <0.059s>
+test chain_device::an_unconverged_follow_leaves_the_converged_scf ... [2026-12-14 11:32:30.377] [2323670] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.093s>
+test chain_device::benzenes_and_ethylenes_energies_match_the_recorded_ones ... [2026-12-14 11:32:30.448] [2323699] [info] [driver.rs:367] s
+[2026-12-14 11:32:30.449] [2323699] [info] [driver.rs:367] s
+ok <0.581s>
+test chain_device::diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2 ... [2026-12-14 11:32:30.956] [2323806] [info] [driver.rs:367] s
+[2026-12-14 11:32:30.958] [2323806] [info] [driver.rs:367] s
+ok <0.251s>
+test chain_device::ediis_converges_to_the_default_loops_energy ... [2026-12-14 11:32:31.266] [2323835] [info] [driver.rs:647] s
+[2026-12-14 11:32:31.269] [2323835] [info] [driver.rs:647] s
+ok <1.261s>
+test chain_device::ediis_finds_stretched_f2s_lower_solution ... [2026-12-14 11:32:32.096] [2323985] [info] [driver.rs:367] s
+[2026-12-14 11:32:32.108] [2323985] [info] [driver.rs:367] s
+ok <0.113s>
+test chain_device::following_stretched_f2s_instability_reaches_ediiss_energy ... [2026-12-14 11:32:32.702] [2324089] [info] [driver.rs:367] s
+[2026-12-14 11:32:32.704] [2324089] [info] [driver.rs:367] s
+ok <0.198s>
+test chain_device::forced_batches_and_rings_of_one_give_waters_energy ... [2026-12-14 11:32:32.884] [2324139] [info] [driver.rs:647] s
+[2026-12-14 11:32:32.886] [2324139] [info] [driver.rs:647] s
+ok <0.252s>
+test chain_device::gdm_converges_to_the_default_loops_energy ... [2026-12-14 11:32:33.155] [2324257] [info] [driver.rs:367] s
+[2026-12-14 11:32:33.161] [2324257] [info] [driver.rs:367] s
+ok <1.300s>
+test chain_device::several_gpus_give_benzenes_energy_on_one ... [2026-12-14 11:32:33.918] [2324412] [info] [driver.rs:647] s
+[2026-12-14 11:32:33.930] [2324412] [info] [driver.rs:647] s
+ok <1.517s>
+test chain_device::sync_stages_times_the_loop_by_stage ... ok <0.575s>
+test chain_device::the_first_pass_is_the_guesss_factor ... [2026-12-14 11:32:35.005] [2324513] [info] [say.rs:15] step
+[2026-12-14 11:32:35.005] [2324513] [info] [say.rs:22] step
+ok <0.618s>
+test chain_device::the_mixed_loop_gives_the_fp64_loops_energy ... [2026-12-14 11:32:37.115] [2325269] [info] [driver.rs:367] s
+[2026-12-14 11:32:37.118] [2325269] [info] [driver.rs:367] s
+ok <0.088s>
+test chain_device::the_water_dications_energy_matches_pyscfs ... [2026-12-14 11:32:37.242] [2325374] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.042s>
+test chain_device::the_worker_count_does_not_move_waters_energy ... [2026-12-14 11:32:37.297] [2325427] [info] [driver.rs:367] s
+[2026-12-14 11:32:37.298] [2325427] [info] [driver.rs:367] s
+ok <0.092s>
+test chain_device::trah_converges_to_the_default_loops_energy ... [2026-12-14 11:32:37.374] [2325507] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <1.378s>
+test chain_device::trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2 ... [2026-12-14 11:32:38.727] [2325841] [info] [driver.rs:495] s
+[2026-12-14 11:32:38.743] [2325841] [info] [driver.rs:592] s
+ok <0.331s>
+test chain_device::water_with_the_follow_makes_none ... [2026-12-14 11:32:39.062] [2326317] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.099s>
+test chain_device::waters_b_matches_pyscf ... ok <0.030s>
+test chain_device::waters_core_valence_energy_matches_pyscf ... [2026-12-14 11:32:39.191] [2326424] [info] [driver.rs:367] s
+[2026-12-14 11:32:39.192] [2326424] [info] [driver.rs:367] s
+ok <0.166s>
+test chain_device::waters_energy_matches_the_recorded_one ... ok <0.043s>
+test chain_device::waters_energy_with_emulated_fp64_gemms_matches_the_recorded_one ... [2026-12-14 11:32:39.405] [2326477] [info] [driver.rs:367] s
+[2026-12-14 11:32:39.406] [2326477] [info] [driver.rs:367] s
+ok <0.048s>
+test chain_device::znh2s_g_orbital_energy_matches_pyscf ... ok <0.510s>
+test controls_device::skipping_the_step_end_sync_fails_under_the_nan_fill ... [2026-12-14 11:32:39.486] [2326581] [info] [driver.rs:367] s
+[2026-12-14 11:32:39.487] [2326581] [info] [driver.rs:367] s
+ok <0.076s>
+test conventional_device::both_on_two_gpus_are_pyscfs ... [2026-12-14 11:32:40.029] [2326719] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.405s>
+test conventional_device::the_fp32_early_iterations_give_the_fp64_energies ... [2026-12-14 11:32:40.387] [2326871] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.564s>
+test conventional_device::the_water_cations_rohf_is_pyscfs_exact_rohf ... ok <0.159s>
+test conventional_device::water_rhf_is_pyscfs_exact_rhf ... [2026-12-14 11:32:41.005] [2327133] [info] [driver.rs:367] s
+[2026-12-14 11:32:41.005] [2327133] [info] [driver.rs:445] s
+ok <0.137s>
+test core_hamiltonian_files_device::waters_loaded_core_hamiltonian_gives_the_same_energy ... [2026-12-14 11:32:41.321] [2327234] [info] [driver.rs:1014]
+[2026-12-14 11:32:41.322] [2327234] [info] [driver.rs:367] s
+ok <0.132s>
+test cubic_device::the_default_screen_keeps_the_cubic ... [2026-12-14 11:32:41.412] [2327417] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <13.301s>
+test cubic_device::the_skew_formaldehyde_in_cc_pvtz_matches_the_hessians_difference ... [2026-12-14 11:32:54.754] [2338054] [info] [scope.rs:180] st
+[2026-12-14 11:32:54.758] [2338054] [warning] [sum.rs:424] s
+ok <13.260s>
+test cubic_device::the_skew_water_matches_the_hessians_difference ... [2026-12-14 11:33:05.613] [2342413] [info] [scope.rs:180] st
+[2026-12-14 11:33:05.618] [2342413] [warning] [sum.rs:424] s
+ok <1.263s>
+test cubic_files_device::waters_cubic_round_trips_through_its_files ... [2026-12-14 11:33:08.947] [2348502] [info] [scope.rs:180] st
+[2026-12-14 11:33:08.948] [2348502] [warning] [sum.rs:424] s
+ok <1.888s>
+test cubic_files_device::waters_cubic_writes_its_groups_apart ... [2026-12-14 11:33:11.058] [2348722] [info] [scope.rs:180] st
+[2026-12-14 11:33:11.065] [2348722] [warning] [sum.rs:424] s
+ok <0.898s>
+test cubic_files_device::waters_loaded_cubic_response_gives_the_same_cubic ... [2026-12-14 11:33:12.062] [2348913] [info] [scope.rs:180] st
+[2026-12-14 11:33:12.064] [2348913] [warning] [sum.rs:424] s
+ok <1.666s>
+test cubic_files_device::waters_loaded_df_cubic_gives_the_same_cubic ... [2026-12-14 11:33:13.670] [2349006] [info] [scope.rs:180] st
+[2026-12-14 11:33:13.671] [2349006] [warning] [sum.rs:424] s
+ok <1.514s>
+test cubic_files_device::waters_loaded_one_electron_cubic_gives_the_same_cubic ... [2026-12-14 11:33:15.049] [2349186] [info] [scope.rs:180] st
+[2026-12-14 11:33:15.050] [2349186] [info] [scope.rs:180] st
+ok <1.977s>
+test cubic_response_device::gly5s_run_is_sized_within_the_key ... ok <0.129s>
+test cubic_response_device::the_skew_waters_response_groups_match_the_reference_and_their_widths ... [2026-12-14 11:33:17.011] [2349567] [info] [scope.rs:180] st
+[2026-12-14 11:33:17.013] [2349567] [warning] [sum.rs:424] s
+ok <1.239s>
+test df_cubic_device::the_waters_e1_fit_terms_match_the_reference ... [2026-12-14 11:33:18.614] [2351238] [info] [scope.rs:180] st
+[2026-12-14 11:33:18.614] [2351238] [info] [scope.rs:180] st
+ok <2.090s>
+test df_cubic_device::the_waters_fit_part_is_the_hessians_difference_along_one_coordinate ... [2026-12-14 11:33:20.585] [2351822] [info] [scope.rs:180] st
+[2026-12-14 11:33:20.585] [2351822] [info] [scope.rs:180] st
+ok <0.755s>
+test df_cubic_device::writes_the_difference_references ... ok <0.000s>
+test df_gradient_device::a_hessian_runs_its_gradient_from_the_mo_store_with_no_pass_one ... [2026-12-14 11:33:21.230] [2351874] [info] [scope.rs:180] st
+[2026-12-14 11:33:21.230] [2351874] [info] [scope.rs:180] st
+ok <0.187s>
+test df_gradient_device::the_pass_reports_its_three_passes_and_their_stages ... [2026-12-14 11:33:21.643] [2351903] [info] [scope.rs:180] st
+[2026-12-14 11:33:21.644] [2351903] [warning] [sum.rs:424] s
+ok <0.070s>
+test eom_device::the_roots_round_trip_with_no_iteration ... [2026-12-14 11:33:21.747] [2351961] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.803s>
+test eom_device::water_with_all_electrons_matches_pyscf ... [2026-12-14 11:33:22.507] [2351990] [info] [iteration.rs:412
+[2026-12-14 11:33:22.551] [2352013] [info] [dag.rs:581] memo
+ok <0.703s>
+test eom_mo_store_device::the_committed_eom_mo_store_is_the_trees ... [2026-12-14 11:33:22.609] [2352015] [info] [iteration.rs:412
+[2026-12-14 11:33:23.274] [2352046] [info] [dag.rs:581] memo
+ok <0.127s>
+test eri_device::a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing ... [2026-12-14 11:33:23.351] [2352044] [info] [iteration.rs:412
+[2026-12-14 11:33:23.377] [2352090] [info] [dag.rs:581] memo
+ok <0.120s>
+test eri_device::a_one_gpu_build_places_the_resident_rows_on_the_card ... ok <0.070s>
+test eri_device::b_from_the_ring_of_two_equals_the_ring_of_one_on_water ... [2026-12-14 11:33:23.482] [2352163] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.073s>
+test eri_device::the_screen_zeroes_only_columns_under_the_threshold_on_benzene ... [2026-12-14 11:33:23.580] [2352275] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.651s>
+test eri_device::under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted ... ok <0.257s>
+test eri_device::with_no_key_water_is_fully_resident_and_the_dry_budget_says_so ... [2026-12-14 11:33:23.933] [2352348] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.058s>
+test eri_device::with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so ... [2026-12-14 11:33:24.548] [2352451] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.475s>
+test eri_device::with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so ... [2026-12-14 11:33:25.029] [2353233] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.113s>
+test eri_files_device::a_whole_build_leaves_a_loads_state ... [2026-12-14 11:33:25.116] [2353344] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.129s>
+test eri_files_device::b_npys_shape_is_the_same_at_two_thresholds ... [2026-12-14 11:33:25.217] [2353349] [info] [driver.rs:367] s
+[2026-12-14 11:33:25.218] [2353349] [info] [driver.rs:367] s
+ok <0.131s>
+test eri_files_device::the_conventional_slabs_round_trip ... [2026-12-14 11:33:25.397] [2353504] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.849s>
+test eri_files_device::waters_loaded_b_gives_the_same_energy ... [2026-12-14 11:33:26.137] [2353858] [info] [driver.rs:367] s
+[2026-12-14 11:33:26.138] [2353858] [info] [driver.rs:367] s
+ok <0.268s>
+test examples::a_failed_setup_writes_nothing ... ok <0.089s>
+test examples::a_trace_run_writes_each_scope_as_it_drops ... ok <0.469s>
+test examples::an_unknown_log_level_is_refused ... ok <0.088s>
+test examples::budget_only_with_a_card_visible_reads_it ... ok <0.253s>
+test examples::budget_only_with_no_card_visible_reads_none ... ok <0.233s>
+test examples::casci_example ... ok <0.369s>
+test examples::casscf_dw_gradient_example ... ok <1.090s>
+test examples::casscf_dw_hessian_example ... ok <3.715s>
+test examples::casscf_dw_nac_example ... ok <1.172s>
+test examples::casscf_examples ... ok <1.821s>
+test examples::casscf_gradient_example ... ok <0.555s>
+test examples::casscf_hessian_example ... ok <1.477s>
+test examples::casscf_nac_example ... ok <1.012s>
+test examples::casscf_sa_gradient_example ... ok <1.020s>
+test examples::casscf_sa_hessian_example ... ok <3.657s>
+test examples::ccsd_example ... ok <0.469s>
+test examples::ccsd_gradient_example ... ok <0.722s>
+test examples::conventional_rhf_example ... ok <0.457s>
+test examples::conventional_rohf_example ... ok <0.497s>
+test examples::cubic_example ... ok <1.621s>
+test examples::eom_ccsd_example ... ok <1.036s>
+test examples::every_key_is_set_by_an_example ... ok <0.010s>
+test examples::gradient_example ... ok <0.438s>
+test examples::guess_example ... ok <0.520s>
+test examples::hessian_example ... ok <0.828s>
+test examples::localization_example ... ok <0.361s>
+test examples::mixed_example ... ok <0.419s>
+test examples::mp2_example ... ok <0.363s>
+test examples::mp2_gradient_example ... ok <0.446s>
+test examples::mp2_hessian_example ... ok <1.281s>
+test examples::multipoles_example ... ok <0.374s>
+test examples::nevpt2_casci_example ... ok <0.493s>
+test examples::nevpt2_example ... ok <0.544s>
+test examples::nevpt2_gradient_example ... ok <0.836s>
+test examples::nevpt2_open_shell_example ... ok <0.862s>
+test examples::no_run_writes_into_the_tree ... ok <0.000s>
+test examples::overlap_example ... ok <0.249s>
+test examples::qd_nevpt2_dw_gradient_example ... ok <1.658s>
+test examples::qd_nevpt2_dw_nac_example ... ok <2.307s>
+test examples::qd_nevpt2_examples ... ok <1.157s>
+test examples::qd_nevpt2_gradient_example ... ok <1.601s>
+test examples::qd_nevpt2_nac_example ... ok <1.947s>
+test examples::resources_example ... ok <0.361s>
+test examples::rhf_example ... ok <0.368s>
+test examples::rohf_example ... ok <0.365s>
+test examples::stability_example ... ok <0.405s>
+test examples::the_binary_says_whether_a_step_ran_or_loaded ... ok <0.259s>
+test examples::the_calculation_key_is_refused ... ok <0.084s>
+test examples::the_command_line_is_the_config_and_budget_only ... ok <1.179s>
+test examples::the_examples_are_listed ... ok <0.000s>
+test examples::the_old_keys_are_unknown ... ok <0.498s>
+test examples::too_few_iterations_exits_max_iterations_exceeded ... ok <0.345s>
+test explicit_orbital_hessian_device::the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced ... [2026-12-14 11:33:26.490] [2354134] [info] [driver.rs:367] s
+[2026-12-14 11:33:26.491] [2354134] [info] [driver.rs:367] s
+ok <0.784s>
+test explicit_orbital_hessian_device::the_plan_charges_the_triangle_and_refuses_it_past_the_host_cap ... [2026-12-14 11:34:09.721] [2356407] [info] [scope.rs:180] st
+[2026-12-14 11:34:09.723] [2356407] [warning] [sum.rs:424] s
+ok <0.136s>
+test explicit_orbital_hessian_device::the_written_mo_store_is_pyscfs_transformed_cderi ... [2026-12-14 11:34:09.764] [2356475] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.039s>
+test explicit_orbital_hessian_device::waters_loaded_mo_store_gives_the_same_hessian ... [2026-12-14 11:34:09.926] [2356547] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.377s>
+test gradient_device::the_default_scf_tolerances_keep_the_gradient ... [2026-12-14 11:34:10.250] [2356575] [info] [scope.rs:180] st
+[2026-12-14 11:34:10.252] [2356575] [warning] [sum.rs:424] s
+ok <0.198s>
+test gradient_device::the_default_screen_keeps_the_gradient ... ok <0.545s>
+test gradient_device::water_in_cc_pvdz_matches_pyscf ... [2026-12-14 11:34:11.046] [2356636] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.187s>
+test gradient_files_device::waters_gradient_round_trips_through_its_files ... [2026-12-14 11:34:11.233] [2356686] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.224s>
+test gradient_files_device::waters_loaded_densities_give_the_same_gradient ... [2026-12-14 11:34:11.456] [2356914] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.213s>
+test gradient_files_device::waters_loaded_df_gradient_gives_the_same_gradient ... [2026-12-14 11:34:11.670] [2357096] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.272s>
+test gradient_files_device::waters_loaded_one_electron_gradient_gives_the_same_gradient ... [2026-12-14 11:34:11.746] [2357126] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.261s>
+test gradient_gpus::two_logical_gpus_give_one_gpus_gradient ... [2026-12-14 11:34:12.203] [2357669] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.172s>
+test guess_device::a_restart_from_a_converged_density_starts_converged ... [2026-12-14 11:34:12.378] [2357767] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.107s>
+test guess_device::waters_loaded_guess_gives_the_same_energy ... [2026-12-14 11:34:12.441] [2357817] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.133s>
+test guess_orbitals_device::the_water_cation_seeded_from_orbitals_reaches_the_same_energy ... [2026-12-14 11:34:12.524] [2357870] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.084s>
+test guess_orbitals_device::water_seeded_from_orbitals_reaches_the_same_energy ... [2026-12-14 11:34:12.634] [2357970] [info] [driver.rs:367] s
+[2026-12-14 11:34:12.636] [2357970] [info] [driver.rs:367] s
+ok <0.079s>
+test hessian_device::the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative ... [2026-12-14 11:34:12.718] [2358022] [info] [driver.rs:367] s
+[2026-12-14 11:34:12.719] [2358022] [info] [driver.rs:367] s
+ok <0.365s>
+test hessian_device::the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives ... [2026-12-14 11:34:13.114] [2358126] [info] [scope.rs:180] st
+[2026-12-14 11:34:13.116] [2358126] [warning] [sum.rs:424] s
+ok <0.433s>
+test hessian_device::the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms ... ok <5.087s>
+test hessian_device::the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms ... [2026-12-14 11:34:13.518] [2358178] [info] [scope.rs:180] st
+[2026-12-14 11:34:13.519] [2358178] [warning] [sum.rs:424] s
+ok <0.162s>
+test hessian_device::the_skew_formaldehyde_in_cc_pvdz_matches_pyscf ... [2026-12-14 11:34:18.805] [2358275] [info] [scope.rs:180] st
+[2026-12-14 11:34:18.805] [2358275] [info] [scope.rs:180] st
+ok <0.461s>
+test hessian_device::the_skew_water_in_cc_pvdz_matches_pyscf ... [2026-12-14 11:34:19.246] [2358339] [info] [scope.rs:180] st
+[2026-12-14 11:34:19.252] [2358339] [warning] [sum.rs:424] s
+ok <0.428s>
+test hessian_device::the_skew_water_in_cc_pvtz_matches_pyscf ... [2026-12-14 11:34:19.688] [2358561] [info] [scope.rs:180] st
+[2026-12-14 11:34:19.689] [2358561] [warning] [sum.rs:424] s
+ok <1.419s>
+test hessian_device::the_skew_water_matches_a_central_difference_of_the_gradient ... [2026-12-14 11:34:21.084] [2358684] [info] [scope.rs:180] st
+[2026-12-14 11:34:21.088] [2358684] [warning] [sum.rs:424] s
+ok <0.160s>
+test hessian_device::the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf ... [2026-12-14 11:34:21.267] [2358886] [info] [scope.rs:180] st
+[2026-12-14 11:34:21.268] [2358886] [warning] [sum.rs:424] s
+ok <0.203s>
+test hessian_device::the_skew_zinc_hydride_in_cc_pvtz_matches_pyscf ... [2026-12-14 11:34:21.444] [2358918] [info] [scope.rs:180] st
+[2026-12-14 11:34:21.445] [2358918] [warning] [sum.rs:424] s
+ok <199.159s>
+test hessian_device::two_gpus_of_one_card_and_forced_batches_give_one_gpus_hessian ... [2026-12-14 11:37:36.557] [2358951] [info] [scope.rs:180] st
+[2026-12-14 11:37:40.235] [2358951] [warning] [sum.rs:424] s
+ok <0.828s>
+test hessian_device::waters_frequencies_at_its_minimum_match_pyscfs ... [2026-12-14 11:37:41.457] [2387027] [info] [scope.rs:180] st
+[2026-12-14 11:37:41.459] [2387027] [warning] [sum.rs:424] s
+ok <0.169s>
+test hessian_device::writes_the_difference_references ... ok <0.000s>
+test hessian_files_device::waters_hessian_round_trips_through_its_files ... [2026-12-14 11:37:41.626] [2387055] [info] [scope.rs:180] st
+[2026-12-14 11:37:41.634] [2387055] [info] [scope.rs:180] st
+ok <0.458s>
+test hessian_files_device::waters_loaded_df_hessian_gives_the_same_hessian ... [2026-12-14 11:37:41.993] [2387104] [info] [scope.rs:180] st
+[2026-12-14 11:37:41.994] [2387104] [warning] [sum.rs:424] s
+ok <0.488s>
+test hessian_files_device::waters_loaded_one_electron_hessian_gives_the_same_hessian ... [2026-12-14 11:37:42.430] [2387310] [warning] [sum.rs:424] s
+[2026-12-14 11:37:42.435] [2387310] [info] [scope.rs:180] st
+ok <0.518s>
+test hessian_response_device::waters_response_matches_pyscf ... [2026-12-14 11:37:42.948] [2387638] [info] [scope.rs:180] st
+[2026-12-14 11:37:42.949] [2387638] [warning] [sum.rs:424] s
+ok <0.155s>
+test hessian_response_device::waters_response_past_the_cap_builds_the_first_derivatives ... [2026-12-14 11:37:43.254] [2387893] [info] [scope.rs:180] st
+[2026-12-14 11:37:43.254] [2387893] [info] [scope.rs:180] st
+ok <0.164s>
+test hessian_response_files_device::waters_loaded_hessian_response_gives_the_same_hessian ... [2026-12-14 11:37:43.413] [2387941] [info] [scope.rs:180] st
+[2026-12-14 11:37:43.413] [2387941] [info] [scope.rs:180] st
+ok <0.668s>
+test hessian_shell_device::waters_loaded_store_gives_the_same_hessian ... [2026-12-14 11:37:43.766] [2387991] [info] [scope.rs:180] st
+[2026-12-14 11:37:43.768] [2387991] [warning] [sum.rs:424] s
+ok <0.603s>
+test host_waits_device::each_read_of_several_copies_is_one_host_wait ... [2026-12-14 11:37:44.445] [2388602] [info] [scope.rs:180] st
+[2026-12-14 11:37:44.446] [2388602] [warning] [sum.rs:424] s
+ok <0.142s>
+test localization_device::waters_localized_orbitals_are_written_in_fock_order ... [2026-12-14 11:37:44.801] [2389051] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.159s>
+test localization_files_device::waters_localization_round_trips_through_its_files ... [2026-12-14 11:37:44.914] [2389129] [info] [driver.rs:367] s
+[2026-12-14 11:37:44.915] [2389129] [info] [driver.rs:367] s
+ok <0.195s>
+test mp2_density_device::the_steps_round_trip_through_their_files ... [2026-12-14 11:37:45.076] [2389205] [info] [driver.rs:367] s
+[2026-12-14 11:37:45.078] [2389205] [info] [driver.rs:367] s
+ok <0.067s>
+test mp2_density_device::waters_relaxed_density_with_fp32_early_sweeps_matches_pyscf ... [2026-12-14 11:37:45.273] [2389438] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.035s>
+test mp2_device::the_chemical_core_is_its_count ... ok <0.043s>
+test mp2_device::the_eri_step_holds_the_transform_at_its_least ... [2026-12-14 11:37:45.287] [2389439] [info] [pcg.rs:356] mp2_
+[2026-12-14 11:37:45.322] [2389485] [info] [dag.rs:581] memo
+ok <0.494s>
+test mp2_device::the_gradients_chain_takes_the_energy_from_mp2_density ... [2026-12-14 11:37:45.830] [2390245] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.091s>
+test mp2_device::the_pair_phases_scratch_is_one_declaration_on_every_gpu ... [2026-12-14 11:37:45.948] [2390340] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.059s>
+test mp2_device::the_steps_round_trip_through_their_files ... [2026-12-14 11:37:45.981] [2390391] [info] [dag.rs:581] memo
+cards: none read, a defaulted device cap none and a solver w
+ok <0.328s>
+test mp2_df_hessian_device::the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part ... [2026-12-14 11:37:46.330] [2390722] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <2.616s>
+test mp2_df_hessian_device::waters_explicit_part_matches_the_dense_script ... [2026-12-14 11:37:48.349] [2390849] [info] [scope.rs:180] st
+[2026-12-14 11:37:48.349] [2390849] [info] [scope.rs:180] st
+ok <1.497s>
+test mp2_gradient_device::the_narrowest_batches_and_two_gpus_give_the_plain_gradient ... [2026-12-14 11:37:50.414] [2391210] [info] [scope.rs:180] st
+[2026-12-14 11:37:50.414] [2391210] [info] [scope.rs:180] st
+ok <0.315s>
+test mp2_gradient_device::waters_gradient_matches_the_reference ... [2026-12-14 11:37:50.755] [2391448] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.085s>
+test mp2_gradient_device::waters_loaded_mp2_df_gradient_gives_the_same_gradient ... [2026-12-14 11:37:50.838] [2391472] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.163s>
+test mp2_gradient_device::waters_mp2_gradient_round_trips_through_its_files ... [2026-12-14 11:37:51.002] [2391726] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.119s>
+test mp2_gradient_scopes_device::the_gradient_steps_report_their_phases ... [2026-12-14 11:37:51.123] [2391874] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.070s>
+test mp2_hessian_amplitudes_device::one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part ... [2026-12-14 11:37:51.200] [2391901] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <2.726s>
+test mp2_hessian_amplitudes_device::waters_first_order_density_and_amplitudes_part_match_the_references ... [2026-12-14 11:37:53.321] [2392083] [info] [scope.rs:180] st
+[2026-12-14 11:37:53.321] [2392083] [info] [scope.rs:180] st
+ok <1.594s>
+test mp2_hessian_device::a_loaded_hessian_response_gives_the_same_hessian ... [2026-12-14 11:37:55.447] [2392448] [info] [scope.rs:180] st
+[2026-12-14 11:37:55.447] [2392448] [info] [scope.rs:180] st
+ok <1.551s>
+test mp2_hessian_device::ammoniums_hessian_matches_the_reference ... [2026-12-14 11:37:56.915] [2392553] [info] [scope.rs:180] st
+[2026-12-14 11:37:56.915] [2392553] [info] [scope.rs:180] st
+ok <1.532s>
+test mp2_hessian_device::carbon_monoxides_hessian_matches_the_reference ... [2026-12-14 11:37:57.450] [2392758] [info] [scope.rs:180] st
+[2026-12-14 11:37:57.450] [2392758] [info] [scope.rs:180] st
+ok <14.049s>
+test mp2_hessian_device::the_default_triangle_gives_the_mo_store_s_hessian ... [2026-12-14 11:38:00.063] [2392878] [info] [scope.rs:180] st
+[2026-12-14 11:38:00.063] [2392878] [info] [scope.rs:180] st
+ok <1.561s>
+test mp2_hessian_device::the_narrowest_batches_and_two_gpus_give_the_plain_hessian ... [2026-12-14 11:38:13.652] [2394630] [info] [scope.rs:180] st
+[2026-12-14 11:38:13.652] [2394630] [info] [scope.rs:180] st
+ok <2.737s>
+test mp2_hessian_device::the_three_parts_sum_to_the_total ... [2026-12-14 11:38:16.907] [2395672] [info] [scope.rs:180] st
+[2026-12-14 11:38:16.907] [2395672] [info] [scope.rs:180] st
+ok <0.744s>
+test mp2_hessian_device::waters_hessian_matches_the_reference ... [2026-12-14 11:38:17.136] [2396058] [info] [scope.rs:180] st
+[2026-12-14 11:38:17.136] [2396058] [info] [scope.rs:180] st
+ok <0.752s>
+test mp2_hessian_device::waters_hessian_with_its_core_frozen_matches_the_reference ... [2026-12-14 11:38:18.414] [2396109] [info] [scope.rs:180] st
+[2026-12-14 11:38:18.414] [2396109] [info] [scope.rs:180] st
+ok <0.744s>
+test mp2_hessian_device::waters_loaded_mp2_df_hessian_gives_the_same_hessian ... [2026-12-14 11:38:18.631] [2396138] [info] [scope.rs:180] st
+[2026-12-14 11:38:18.631] [2396138] [info] [scope.rs:180] st
+ok <0.358s>
+test mp2_hessian_device::waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian ... [2026-12-14 11:38:19.409] [2396192] [info] [scope.rs:180] st
+[2026-12-14 11:38:19.409] [2396192] [info] [scope.rs:180] st
+ok <0.436s>
+test mp2_hessian_device::waters_loaded_mp2_hessian_response_gives_the_same_hessian ... [2026-12-14 11:38:19.808] [2396315] [info] [scope.rs:180] st
+[2026-12-14 11:38:19.808] [2396315] [info] [scope.rs:180] st
+ok <0.406s>
+test mp2_hessian_device::waters_mp2_hessian_round_trips_through_its_files ... [2026-12-14 11:38:20.302] [2396644] [info] [scope.rs:180] st
+[2026-12-14 11:38:20.302] [2396644] [info] [scope.rs:180] st
+ok <0.422s>
+test mp2_hessian_response_device::one_atom_a_batch_and_two_gpus_give_the_plain_response_part ... [2026-12-14 11:38:20.656] [2396824] [info] [scope.rs:180] st
+[2026-12-14 11:38:20.656] [2396824] [info] [scope.rs:180] st
+ok <2.614s>
+test mp2_hessian_response_device::waters_response_part_matches_the_dense_script_and_sums_symmetric ... [2026-12-14 11:38:22.818] [2397024] [info] [scope.rs:180] st
+[2026-12-14 11:38:22.818] [2397024] [info] [scope.rs:180] st
+ok <1.513s>
+test mp2_hessian_scopes_device::the_hessian_steps_report_their_phases ... [2026-12-14 11:38:24.382] [2397439] [info] [scope.rs:180] st
+[2026-12-14 11:38:24.382] [2397439] [info] [scope.rs:180] st
+ok <0.770s>
+test mp2_phase_scopes_device::the_mp2_phases_report_their_stages ... [2026-12-14 11:38:25.681] [2397492] [info] [scope.rs:180] st
+[2026-12-14 11:38:25.681] [2397492] [info] [scope.rs:180] st
+ok <0.095s>
+test multipoles_device::the_moment_matrices_give_the_records_electronic_parts ... [2026-12-14 11:38:25.803] [2397622] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.162s>
+test multipoles_device::the_moments_round_trip_through_multipoles_json ... [2026-12-14 11:38:25.862] [2397657] [info] [driver.rs:367] s
+[2026-12-14 11:38:25.863] [2397657] [info] [driver.rs:367] s
+ok <0.125s>
+test multipoles_device::waters_moments_match_pyscfs_df_rhf ... [2026-12-14 11:38:25.984] [2397780] [info] [driver.rs:367] s
+[2026-12-14 11:38:25.985] [2397780] [info] [driver.rs:367] s
+ok <0.033s>
+test multipoles_mp2_device::waters_mp2_moments_match_pyscfs_relaxed_df_mp2_and_round_trip ... [2026-12-14 11:38:26.091] [2397879] [info] [manager.rs:834]
+[2026-12-14 11:38:26.099] [2397879] [info] [say.rs:15] step
+ok <0.131s>
+test nevpt2_device::an_open_shells_pc_over_the_casscf_is_block2s ... [2026-12-14 11:38:26.259] [2397957] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.591s>
+test nevpt2_device::nevpt2_json_round_trips ... [2026-12-14 11:38:26.587] [2397959] [info] [solve.rs:859] mc
+[2026-12-14 11:38:26.621] [2397959] [info] [solve.rs:859] mc
+ok <0.427s>
+test nevpt2_device::over_the_casci_sc_is_pyscfs_and_pc_block2s ... [2026-12-14 11:38:27.130] [2398160] [info] [solve.rs:859] mc
+[2026-12-14 11:38:27.147] [2398160] [info] [solve.rs:859] mc
+ok <0.247s>
+test nevpt2_gradient_device::nevpt2_response_files_round_trip ... [2026-12-14 11:38:27.372] [2398244] [info] [nevpt2.rs:350] n
+[2026-12-14 11:38:27.372] [2398244] [info] [scope.rs:180] st
+ok <0.921s>
+test nevpt2_gradient_device::the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s ... [2026-12-14 11:38:27.935] [2398354] [info] [scope.rs:180] st
+[2026-12-14 11:38:27.978] [2398354] [info] [scope.rs:180] st
+ok <1.338s>
+test nevpt2_qd_device::the_h8_rings_qd_energies_and_states_are_the_goldens ... [2026-12-14 11:38:29.709] [2399207] [info] [driver.rs:367] s
+[2026-12-14 11:38:29.709] [2399207] [info] [driver.rs:460] s
+ok <0.497s>
+test one_electron_cubic_device::the_batched_store_gives_the_whole_stores_terms ... [2026-12-14 11:38:30.082] [2399289] [info] [solve.rs:859] mc
+[2026-12-14 11:38:30.095] [2399289] [info] [solve.rs:859] mc
+ok <0.398s>
+test one_electron_cubic_device::the_skew_waters_one_electron_cubic_terms_match_their_definitions ... [2026-12-14 11:38:30.497] [2399368] [info] [scope.rs:180] st
+[2026-12-14 11:38:30.497] [2399368] [info] [scope.rs:180] st
+ok <0.257s>
+test one_electron_gradient_device::waters_gradient_from_the_store_is_the_contracted_forms ... [2026-12-14 11:38:30.740] [2399640] [info] [scope.rs:180] st
+[2026-12-14 11:38:30.740] [2399640] [info] [scope.rs:180] st
+ok <0.067s>
+test one_electron_gradient_device::waters_one_electron_terms_match_pyscfs ... ok <0.037s>
+test one_electron_hessian_device::a_run_at_a_time_past_the_cap_gives_the_whole_stores_terms ... [2026-12-14 11:38:31.000] [2399693] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.069s>
+test one_electron_hessian_device::the_skew_waters_one_electron_hessian_matches_pyscfs ... ok <0.034s>
+test open_localization_device::ch2_triplet_ibo_p2_localizes_like_pyscf ... ok <0.045s>
+test open_localization_device::ch2_triplet_ibo_p4_localizes_like_pyscf ... [2026-12-14 11:38:31.081] [2399767] [info] [scope.rs:180] st
+[2026-12-14 11:38:31.104] [2399792] [info] [dag.rs:581] memo
+ok <0.038s>
+test open_localization_device::ch2_triplet_p2_localizes_like_pyscf ... ok <0.033s>
+test open_localization_device::ch2_triplet_p4_localizes_like_pyscf ... [2026-12-14 11:38:31.188] [2399842] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.033s>
+test open_localization_device::water_cation_ibo_p2_localizes_like_pyscf ... ok <0.036s>
+test open_localization_device::water_cation_ibo_p4_localizes_like_pyscf ... [2026-12-14 11:38:31.256] [2399894] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.037s>
+test open_localization_device::water_cation_p2_localizes_like_pyscf ... ok <0.033s>
+test open_localization_device::water_cation_p4_localizes_like_pyscf ... [2026-12-14 11:38:31.330] [2399948] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.032s>
+test orbital_signs_device::two_scfs_of_water_give_one_c ... [2026-12-14 11:38:31.396] [2399999] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.087s>
+test orthogonalizer_metric_files_device::waters_loaded_metric_gives_the_same_energy ... [2026-12-14 11:38:31.466] [2400107] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.132s>
+test orthogonalizer_metric_files_device::waters_loaded_orthogonalizer_gives_the_same_energy ... [2026-12-14 11:38:31.534] [2400225] [info] [driver.rs:367] s
+[2026-12-14 11:38:31.535] [2400225] [info] [driver.rs:367] s
+ok <0.129s>
+test orthogonalizer_metric_files_device::waters_loads_without_a_write_read_into_the_staging ... [2026-12-14 11:38:31.656] [2400451] [info] [say.rs:15] step
+[2026-12-14 11:38:31.657] [2400451] [info] [driver.rs:1014]
+ok <0.088s>
+test qd_nevpt2_gradient_device::h8_ring_sa3_states_are_the_richardson_values ... [2026-12-14 11:38:31.832] [2400603] [info] [driver.rs:367] s
+[2026-12-14 11:38:31.834] [2400603] [info] [driver.rs:367] s
+ok <5.063s>
+test qd_nevpt2_nac_device::h8_ring_sc_coupling_is_the_brute_force_and_the_differences ... [2026-12-14 11:38:36.314] [2402199] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <5.315s>
+test recorded_device::benzenes_and_ethylenes_energies_match_the_old_paths ... [2026-12-14 11:38:40.849] [2403585] [info] [scope.rs:180] st
+[2026-12-14 11:38:40.877] [2403585] [info] [scope.rs:180] st
+ok <0.581s>
+test recorded_device::waters_energy_matches_the_old_paths ... [2026-12-14 11:38:42.669] [2404151] [info] [driver.rs:367] s
+[2026-12-14 11:38:42.672] [2404151] [info] [driver.rs:367] s
+ok <0.043s>
+test recorded_device::waters_s_h_and_metric_match_the_old_paths ... ok <0.028s>
+test rohf_device::the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs ... [2026-12-14 11:38:42.825] [2404279] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.030s>
+test rohf_device::the_triplet_methylenes_energy_matches_pyscfs ... [2026-12-14 11:38:42.896] [2404353] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.053s>
+test rohf_device::the_water_cation_on_two_gpus_and_replayed_holds_its_energy ... ok <0.073s>
+test rohf_device::the_water_cations_doublet_matches_pyscfs ... [2026-12-14 11:38:42.944] [2404382] [info] [driver.rs:367] s
+[2026-12-14 11:38:42.946] [2404382] [info] [driver.rs:367] s
+ok <0.051s>
+test rohf_ediis_device::the_triplet_methylene_converges_with_ediis_to_pyscfs_energy ... [2026-12-14 11:38:43.054] [2404469] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.054s>
+test rohf_ediis_device::the_water_cation_converges_with_ediis_to_pyscfs_energy ... ok <0.055s>
+test rohf_unwritten_device::the_water_cation_writing_nothing_matches_pyscfs ... [2026-12-14 11:38:43.122] [2404522] [info] [driver.rs:367] s
+[2026-12-14 11:38:43.124] [2404522] [info] [driver.rs:367] s
+ok <0.059s>
+test runs_device::a_planted_stale_fixture_is_found ... [2026-12-14 11:38:43.223] [2404577] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.048s>
+test runs_device::ammonium_in_cc_pvdz_holds ... ok <0.044s>
+test runs_device::carbon_monoxide_in_cc_pvtz_holds ... [2026-12-14 11:38:43.287] [2404605] [info] [driver.rs:367] s
+[2026-12-14 11:38:43.289] [2404605] [info] [driver.rs:367] s
+ok <0.079s>
+test runs_device::distorted_water_in_cc_pvdz_holds ... ok <0.033s>
+test runs_device::the_skew_formaldehyde_holds ... ok <0.060s>
+test runs_device::the_skew_water_in_cc_pvdz_holds ... [2026-12-14 11:38:43.416] [2404657] [info] [driver.rs:367] s
+[2026-12-14 11:38:43.419] [2404657] [info] [driver.rs:367] s
+ok <0.038s>
+test runs_device::the_skew_water_in_cc_pvtz_holds ... ok <0.063s>
+test runs_device::the_skew_zinc_hydride_in_cc_pvtz_holds ... [2026-12-14 11:38:43.542] [2404732] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <10.733s>
+test runs_device::the_water_cation_holds ... ok <0.032s>
+test runs_device::triplet_methylene_holds ... [2026-12-14 11:38:43.716] [2404783] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.033s>
+test runs_device::water_at_its_minimum_holds ... ok <0.031s>
+test runs_device::water_in_cc_pcvdz_holds ... [2026-12-14 11:38:54.403] [2405787] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.147s>
+test runs_device::water_in_cc_pvdz_holds ... ok <0.033s>
+test runs_device::water_in_cc_pvtz_holds ... [2026-12-14 11:38:54.470] [2405841] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.065s>
+test runs_device::water_over_cc_pvdz_accd_holds ... ok <0.124s>
+test scf_files_device::an_unconverged_scf_writes_nothing ... [2026-12-14 11:38:54.652] [2405917] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.031s>
+test scf_files_device::the_water_cations_loaded_scf_holds_its_fock_matrix ... [2026-12-14 11:38:54.836] [2405969] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.190s>
+test scf_files_device::waters_loaded_scf_gives_the_same_gradient ... [2026-12-14 11:38:54.914] [2406023] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.203s>
+test scf_limits_device::a_guess_with_no_positive_eigenvalue_is_refused ... ok <0.029s>
+test scf_limits_device::diis_then_gdm_hands_over_at_the_cap ... ok <0.047s>
+test scf_limits_device::diis_then_trah_hands_over_at_the_cap ... [2026-12-14 11:38:55.261] [2406449] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.052s>
+test scf_limits_device::each_minimiser_stops_at_max_iterations ... [2026-12-14 11:38:55.338] [2406500] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.065s>
+test schwarz_device::the_default_threshold_keeps_benzenes_energy ... [2026-12-14 11:38:55.389] [2406527] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.729s>
+test stability_device::a_davidson_iteration_makes_one_host_wait ... ok <0.039s>
+test stability_device::gly10s_check_converges_at_the_defaults ... [2026-12-14 11:38:56.055] [2406610] [info] [driver.rs:367] s
+[2026-12-14 11:38:56.067] [2406610] [info] [driver.rs:367] s
+ok <1328.417s>
+test stability_device::stretched_f2s_higher_solution_is_unstable ... [2026-12-14 11:39:58.149] [2406665] [info] [driver.rs:367] s
+[2026-12-14 11:39:58.181] [2406665] [info] [mod.rs:576] scf:
+ok <0.121s>
+test stability_device::stretched_f2s_triplet_instability_matches_pyscf ... [2026-12-14 12:01:04.702] [2581684] [info] [dag.rs:581] memo
+cards: read, each defaulted device cap and solver work buffe
+ok <0.076s>
+test stability_device::the_stability_files_round_trip ... [2026-12-14 12:01:04.779] [2581710] [info] [driver.rs:367] s
+[2026-12-14 12:01:04.780] [2581710] [info] [driver.rs:367] s
+ok <0.149s>
+test stability_device::the_triplet_methylenes_rohf_eigenvalues_match_pyscf ... [2026-12-14 12:01:04.890] [2581764] [info] [stability.rs:402
+[2026-12-14 12:01:04.890] [2581764] [info] [scope.rs:180] st
+ok <0.121s>
+test stability_device::the_water_cations_rohf_eigenvalues_match_pyscf ... ok <0.114s>
+test stability_device::waters_lowest_eigenvalues_match_pyscf ... [2026-12-14 12:01:05.088] [2581891] [info] [stability.rs:402
+[2026-12-14 12:01:05.088] [2581891] [info] [stability.rs:402
+ok <0.094s>
+test stability_device::waters_nine_roots_take_the_syevd_path ... [2026-12-14 12:01:05.241] [2581944] [info] [driver.rs:367] s
+[2026-12-14 12:01:05.243] [2581944] [info] [driver.rs:367] s
+ok <0.085s>
+test step_files_device::waters_loaded_overlap_gives_the_same_x ... ok <0.054s>
+test steps_device::a_device_past_the_visible_count_is_refused_at_setup ... ok <0.004s>
+test steps_device::the_default_device_cap_is_the_free_memory_after_setup_less_the_margin ... ok <0.008s>
+test steps_device::the_metric_reaches_two_gpus_of_one_card ... ok <0.034s>
+test steps_device::waters_x_matches_the_hosts_inverse_square_root_of_s ... [2026-12-14 12:01:05.381] [2581969] [info] [stability.rs:402
+[2026-12-14 12:01:05.381] [2581969] [info] [scope.rs:180] st
+ok <0.031s>
+test write_device::a_loaded_scf_writes_its_files_and_a_third_run_loads_them ... [2026-12-14 12:01:05.502] [2582191] [info] [manager.rs:834]
+[2026-12-14 12:01:05.510] [2582191] [info] [say.rs:15] step
+ok <0.101s>
+test write_device::an_output_directory_that_cannot_be_made_is_an_io_error_naming_it ... ok <0.009s>
+
+test result: ok. 317 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1795.22s

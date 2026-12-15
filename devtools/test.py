@@ -192,7 +192,7 @@ import sys
 import threading
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
@@ -980,6 +980,42 @@ TEST_IGNORED = re.compile(r"^test (.+?) \.\.\. ignored(?:, (.*))?$")
 TEST_OUTCOME = re.compile(
     r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:, .*?)?(?: <([0-9.]+)s>)?$"
 )
+# The outcome alone, starting a line: with one test thread libtest prints
+# `test <name> ... ` before the case runs, and output it does not capture
+# (a child process's, a logger writing to the stream itself) lands after
+# it, so the outcome ends a later line of its own (#4076).
+TEST_OUTCOME_ALONE = re.compile(r"^(ok|FAILED|ignored)(?:, .*?)?(?: <([0-9.]+)s>)?$")
+
+
+def libtest_outcomes(
+    lines: list[str],
+) -> Iterator[tuple[str, tuple[str, str, float | None] | None]]:
+    """Each line of a libtest run beside the case outcome it ends, `(name,
+    outcome, seconds)` (`ok`, `FAILED` or `ignored`; seconds where
+    --report-time printed them), else None. An outcome ends the line its
+    `test <name> ... ` began (TEST_OUTCOME), or, when uncaptured output
+    came between, the first later line that is the outcome alone
+    (TEST_OUTCOME_ALONE); a binary's `Running` or result line ends a case
+    left without one."""
+    pending = None
+    for line in lines:
+        out = None
+        if m := TEST_OUTCOME.match(line):
+            out, pending = (m.group(1), m.group(2), _seconds(m.group(3))), None
+        elif m := TEST_STARTED.match(line):
+            # Named as TEST_OUTCOME names it, ` - should panic` kept.
+            pending = m.group(0).removeprefix("test ").removesuffix(" ... ")
+        elif pending and (m := TEST_OUTCOME_ALONE.match(line)):
+            out, pending = (pending, m.group(1), _seconds(m.group(2))), None
+        elif CARGO_RUNNING.match(line) or CARGO_RESULT.match(line):
+            pending = None
+        yield line, out
+
+
+def _seconds(text: str | None) -> float | None:
+    return float(text) if text else None
+
+
 # What a recorded cargo test passes beside its arguments: each test
 # executable's compiler-artifact message on stdout, which names its package,
 # and the diagnostics rendered as cargo prints them anyway.
@@ -1433,22 +1469,25 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     libtest printed beside it (--report-time, which the nightly's runner
     passes, case_runner.py), else null. The package comes from the
     compiler-artifact message that names the binary's executable; an
-    executable no message names is `?`."""
+    executable no message names is `?`. A case whose outcome came on a
+    later line than its name, past output libtest did not capture, is
+    read as libtest_outcomes reads it."""
     packages = cargo_messages(lines)[0]
     cases: list[dict] = []
     binary = None
-    for line in lines:
+    for line, out in libtest_outcomes(lines):
         if m := CARGO_RUNNING.match(line):
             binary = recorded_binary(m, packages)
-        elif binary and (m := TEST_OUTCOME.match(line)):
+        elif binary and out:
+            name, outcome, seconds = out
             cases.append(
                 {
-                    "name": f"{binary.removeprefix('cargo ')}::{m.group(1)}",
+                    "name": f"{binary.removeprefix('cargo ')}::{name}",
                     "binary": binary,
                     "status": {"ok": "pass", "FAILED": "fail", "ignored": "skip"}[
-                        m.group(2)
+                        outcome
                     ],
-                    "seconds": float(m.group(3)) if m.group(3) else None,
+                    "seconds": seconds,
                 }
             )
     return cases

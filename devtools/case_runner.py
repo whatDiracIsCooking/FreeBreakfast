@@ -62,9 +62,13 @@ TIMED = ["-Z", "unstable-options", "--report-time"]
 DEADLINE = 7200.0
 # The runner's status for a binary killed at DEADLINE, as timeout(1)'s.
 DEADLINE_RC = 124
-# libtest's outcome on a case's line, and a case's line with none yet.
+# libtest's outcome on a case's line, a case's line begun, and the outcome
+# alone on a later line: with one test thread output libtest does not
+# capture (a child process's, a logger's) lands between a case's name and
+# its outcome (#4076).
 ENDED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (?:ok|FAILED|ignored)")
-STARTED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. $")
+STARTED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. ")
+ALONE = re.compile(r"^(?:ok|FAILED|ignored)(?:, .*?)?(?: <[0-9.]+s>)?$")
 LISTED = re.compile(r"^(.+): test$")
 
 
@@ -90,35 +94,50 @@ def command(argv: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, 
     return [exe, *args], env
 
 
-def relay(fd: int, deadline: float) -> tuple[bool, set[str], str]:
+def relay(fd: int, deadline: float) -> tuple[bool, set[str], str, str | None]:
     """The binary's output from `fd` to the runner's stdout as it comes,
     until it closes or `deadline` (a monotonic time) passes: whether it
-    closed in time, the cases whose line ended, and the unfinished tail."""
+    closed in time, the cases that ended, the unfinished tail, and the case
+    begun with no outcome yet, if any (its outcome may come on a later
+    line, past output libtest does not capture)."""
     ended: set[str] = set()
+    begun: str | None = None
     buf = b""
     out = sys.stdout.buffer
     while True:
         left = deadline - time.monotonic()
         if left <= 0 or not select.select([fd], [], [], left)[0]:
-            return False, ended, buf.decode(errors="replace")
+            return False, ended, buf.decode(errors="replace"), begun
         chunk = os.read(fd, 65536)
         if not chunk:
-            return True, ended, buf.decode(errors="replace")
+            return True, ended, buf.decode(errors="replace"), begun
         out.write(chunk)
         out.flush()
         buf += chunk
         *lines, buf = buf.split(b"\n")
-        for line in lines:
-            if m := ENDED.match(line.decode(errors="replace")):
+        for raw in lines:
+            line = raw.decode(errors="replace")
+            if m := ENDED.match(line):
                 ended.add(m.group(1))
+                begun = None
+            elif m := STARTED.match(line):
+                begun = m.group(1)
+            elif begun and ALONE.match(line):
+                ended.add(begun)
+                begun = None
 
 
-def still_running(argv: list[str], ended: set[str], tail: str) -> list[str]:
+def still_running(
+    argv: list[str], ended: set[str], tail: str, begun: str | None = None
+) -> list[str]:
     """The cases of a binary killed at its deadline that had not ended: the
-    one its unfinished line names (one test thread), else every case its
-    `--list` names, with the run's own filters, that did not end."""
-    if m := STARTED.match(tail):
+    one its unfinished line names, or the one begun with no outcome yet
+    (one test thread), else every case its `--list` names, with the run's
+    own filters, that did not end."""
+    if (m := STARTED.match(tail)) and not ENDED.match(tail):
         return [m.group(1)]
+    if begun:
+        return [begun]
     exe, *args = argv
     try:
         listed = subprocess.run(
@@ -157,7 +176,7 @@ def main(argv: list[str]) -> int:
     # A signal sent to the runner reaches the binary it stands for.
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda s, _f: os.kill(pid, s))
-    closed, ended, tail = relay(read, time.monotonic() + DEADLINE)
+    closed, ended, tail, begun = relay(read, time.monotonic() + DEADLINE)
     running: list[str] = []
     if not closed:
         try:
@@ -165,7 +184,7 @@ def main(argv: list[str]) -> int:
         except ProcessLookupError:
             pass
         if "/deps/" in cmd[0]:
-            running = still_running(argv, ended, tail)
+            running = still_running(argv, ended, tail, begun)
     os.close(read)
     _, status, usage = os.wait4(pid, 0)
     if log:
