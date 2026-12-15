@@ -40,6 +40,7 @@ mod nevpt2_nac_antisymmetry_device;
 mod nevpt2_nac_device;
 mod nevpt2_open_shell_device;
 mod nevpt2_pc_adjoint_device;
+mod nevpt2_pc_couplings_walk_device;
 mod nevpt2_pc_device;
 mod nevpt2_pc_hessian_product_device;
 mod nevpt2_pc_hvp_device;
