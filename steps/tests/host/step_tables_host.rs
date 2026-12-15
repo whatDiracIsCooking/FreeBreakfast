@@ -762,6 +762,14 @@ fn a_run_is_its_tables() {
                 "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient"
             ),
         ),
+        (
+            "nevpt2_hessian",
+            format!(
+                "{scf} hessian_shell casscf nevpt2_response casscf_df_hessian \
+                 casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
+                 nevpt2_hessian"
+            ),
+        ),
         ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
         ("overlap", "overlap".to_owned()),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),

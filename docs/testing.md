@@ -1729,6 +1729,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `nevpt2_hessian_example` (`tests/device/examples.rs`),
+  `examples/nevpt2_hessian.toml` through the binary, the SC-NEVPT2
+  Hessian of HCN in its symmetry-adapted coordinates (#4050), one chain,
+  64 s on the RTX 3080 in debug;
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
 - `fb-steps`' `the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
   `casscf_df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's

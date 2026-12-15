@@ -1,0 +1,60 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+casscf                     1.23 KiB            -        240 B
+casscf_df_hessian                 -            -   438.78 KiB
+casscf_hessian_response            -            -     7.97 KiB
+core_hamiltonian              968 B            -            -
+eri                        1.64 MiB   825.02 KiB          0 B
+guess                         968 B            -            -
+hessian_shell                     -            -   368.04 KiB
+metric                   207.57 KiB            -            -
+nevpt2_hessian                    -            -    10.20 KiB
+nevpt2_hessian_response            -            -     6.96 KiB
+nevpt2_hessian_skeleton            -            -        648 B
+nevpt2_response               592 B            -   157.05 KiB
+orthogonalizer                968 B            -            -
+overlap                       968 B            -            -
+scf                        1.98 KiB            -     1.98 KiB
+outputs (sum)              1.85 MiB   825.02 KiB   991.84 KiB
+scratch (packed)          16.33 MiB     2.74 MiB            -
+  plain sum               26.49 MiB     6.14 MiB            -
+  lower bound             16.33 MiB     2.74 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                 91.69 KiB            -            -
+total                    146.27 MiB     3.54 MiB   991.84 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 16.33 MiB, plain sum 26.49 MiB, lower bound 16.33 MiB (nevpt2_hessian_response)
+  casscf                 248.00 KiB at offset 0 B
+  casscf_df_hessian        5.12 MiB at offset 0 B
+  casscf_hessian_response   323.00 KiB at offset 0 B
+  core_hamiltonian            768 B at offset 145.25 KiB
+  eri                    145.25 KiB at offset 0 B
+  metric                 104.50 KiB at offset 0 B
+  nevpt2_hessian           3.00 KiB at offset 0 B
+  nevpt2_hessian_response    16.33 MiB at offset 0 B
+  nevpt2_hessian_skeleton     3.15 MiB at offset 0 B
+  nevpt2_response          1.06 MiB at offset 0 B
+  orthogonalizer           2.25 KiB at offset 104.50 KiB
+  overlap                     768 B at offset 146.00 KiB
+  scf                     24.00 KiB at offset 0 B
+scratch pinned 0: packed 2.74 MiB, plain sum 6.14 MiB, lower bound 2.74 MiB (nevpt2_hessian_response)
+  casscf                 120.00 KiB at offset 0 B
+  casscf_df_hessian        1.49 MiB at offset 0 B
+  casscf_hessian_response   118.75 KiB at offset 0 B
+  core_hamiltonian         1.25 KiB at offset 104.50 KiB
+  eri                      7.75 KiB at offset 0 B
+  guess                    1.00 KiB at offset 105.75 KiB
+  metric                 104.50 KiB at offset 0 B
+  nevpt2_hessian           2.25 KiB at offset 0 B
+  nevpt2_hessian_response     2.74 MiB at offset 0 B
+  nevpt2_hessian_skeleton     1.07 MiB at offset 0 B
+  nevpt2_response        510.75 KiB at offset 0 B
+  orthogonalizer              256 B at offset 106.75 KiB
+  overlap                     768 B at offset 106.75 KiB
+  scf                      2.50 KiB at offset 0 B
+remainder device 0: eri takes 163 of 163 units of 576 bytes, 91.69 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 93888, its first 163 rows on a device
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_df_hessian: Gpu(0), casscf_df_hessian: Manager(Eri), casscf_hessian_response: Gpu(0), casscf_hessian_response: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), nevpt2_hessian: Gpu(0), nevpt2_hessian_response: Gpu(0), nevpt2_hessian_response: Manager(Eri), nevpt2_hessian_skeleton: Gpu(0), nevpt2_hessian_skeleton: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

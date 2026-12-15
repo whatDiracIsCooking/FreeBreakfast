@@ -50,5 +50,4 @@ write = false
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true
-# coordinates = [[1.0, 0.0, ...], ...]  # beside [nevpt2] alone: 3 n_atom orthonormal rows of 3 n_atom, the coordinates the Hessian is taken in; absent, the Cartesians
 # pc_floor = 1e-10      # beside [nevpt2] contraction = "pc" alone: PC's conditioning floor relative to each metric's largest eigenvalue, for every part and a [gradient] beside it; absent 1e-10, 0 the energy's round-off cut
