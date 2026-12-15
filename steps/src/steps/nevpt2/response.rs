@@ -60,12 +60,11 @@ use walks::walk_back as walk;
 ///    ([`RelaxedHessian`](fb_mcscf::relaxed_hessian::RelaxedHessian)) at
 ///    [`response_tolerance_for`](fb_mcscf::zvector::response_tolerance_for)
 ///    the Z-vector's;
-/// 2. h over every orbital, Cᵀ h C by two gemms, and **B over every
-///    orbital pair whole**, `[p][q][Q]`, by one `EriManager::transform` of
-///    C by C, a tenant of the step's scratch (the page's departure from
-///    "Batched only", as the energy's MO blocks); these two are
-///    `prelude::prelude`, which another step runs over its own lease;
-/// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian`] over the
+/// 2. h over every orbital, Cᵀ h C by two gemms, and B over every
+///    orbital pair, `[p][q][Q]`, by one `EriManager::transform` of C by C,
+///    on its host end alone; these two are `prelude::prelude`, which
+///    another step runs over its own lease;
+/// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
 ///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`): E_corr
@@ -120,8 +119,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// On the heap Z, z, z^c, the class energies and the diagnostics; on
-    /// gpu0 h̄, Λ and X. Its scratch on gpu0 (the `tenants` module's
+    /// On the heap z^c, h̄, Λ, X, the class energies and the diagnostics,
+    /// Λ formed there, never whole on gpu0; on gpu0 Z and z. Its scratch on gpu0 (the `tenants` module's
     /// layout), the files' staging, the manager's lock and every GPU's.
     ///
     /// # Errors
@@ -223,7 +222,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
                 let mut dropped = [0u64; 8];
                 let counts = f.counts;
-                let [mut h_bar, mut lambda, mut x] = t.adjoint.map(dev);
+                // Λ on the host, the `Output`'s (`layout`'s leaves it no span
+                // on gpu0).
+                let [mut h_bar, _, mut x] = t.adjoint.map(dev);
                 let (mut h_zo, mut h_zc) =
                     (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
                 if let Some(k) = out.qd.as_ref().map(|q| q.state) {
@@ -240,12 +241,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         ((c, h), integrals, (strings, vectors), (weights, energies)),
                         (pc, &counts, k, coupling, dynamic),
                         (&mut relaxed, diagonal, tolerance),
-                        (&mut h_bar, &mut lambda, &mut x),
+                        (&mut h_bar, &mut x),
                         (&mut h_zo[..], &mut h_zc[..]),
                         (&mut host_info, &mut info),
                     )?;
                 } else {
-                    let got = lagrange.lagrangian(
+                    let got = lagrange.lagrangian_rows(
                         manager,
                         (&dims.eri, &shared.basis),
                         held,
@@ -266,12 +267,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             )
                         },
                         (&mut relaxed, gradient, diagonal, tolerance),
-                        (&mut h_bar, &mut lambda, &mut x),
+                        (&mut h_bar, &mut out.lambda[..], &mut x),
                         (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
                     )?;
                     files::set(out, &got, energies[0], dropped);
                 }
-                keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
+                keep(out, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
                 Ok(())
             },
@@ -304,14 +305,15 @@ impl Step<MainBus> for Nevpt2ResponseStep {
 }
 
 /// The Lagrangian's Z and z up into `out` from their host ends, and the
-/// sums' h̄, Λ and X down into it through `end`, each read waited on.
+/// sums' h̄ and X down into it through `end`, each read waited on; Λ is
+/// already there, formed on the host.
 ///
 /// # Errors
 /// A copy's or a read's failure.
 fn keep(
     out: &mut Nevpt2ResponseOutput,
     held: &mut fb_core_gpu::flow::Held<'_>,
-    adjoint: [&DeviceScratch<'_, f64>; 3],
+    adjoint: [&DeviceScratch<'_, f64>; 2],
     (z_o, z_c, mut end): (
         PinnedScratch<'_, f64>,
         PinnedScratch<'_, f64>,
@@ -323,10 +325,7 @@ fn keep(
     // the copy is on the same stream or past the step-end sync.
     drop(on.upload(&mut out.z_o, z_o)?);
     drop(on.upload(&mut out.z_c, z_c)?);
-    for (from, to) in adjoint
-        .into_iter()
-        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
-    {
+    for (from, to) in adjoint.into_iter().zip([&mut out.h_bar, &mut out.x]) {
         let len = to.len();
         end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
         to.copy_from_slice(&end[..len]);

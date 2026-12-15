@@ -1,8 +1,8 @@
 //! `nevpt2_response`'s scratch on gpu0 ([`layout`]): the point the
 //! Lagrangian is taken at, as `casscf_response` builds it (the active-space
 //! integrals, the root's RDMs, the Fock matrices, H's store and H̃'s
-//! response), h over every orbital and B's host end (B on gpu0 too for
-//! [`layout_past`]'s caller), the class walk's scratch, and
+//! response), h over every orbital and B's host end, h̄ and X (B and Λ on
+//! gpu0 too for [`layout_past`]'s caller), the class walk's scratch, and
 //! [`lagrangian::Spans`]' (`docs/nevpt2_gradient.md`, "What it holds").
 
 use fb_ci::rdm;
@@ -126,7 +126,7 @@ pub(in crate::steps) struct Tenants {
     pub(in crate::steps) prelude: PreludeSpans,
     pub(in crate::steps) walk_info: Span<i32>,
     /// The sums' h̄, Λ and X, `n_mo²`, `n_aux n_mo²` and `n_mo²`, until they
-    /// come down into the `Output`.
+    /// come down into the `Output`; Λ empty in [`layout`]'s, the `Output`'s.
     pub(in crate::steps) adjoint: [Span<f64>; 3],
     pub(in crate::steps) lagrangian: lagrangian::Spans,
     pub(in crate::steps) h_walk_info: Span<i32>,
@@ -180,7 +180,7 @@ pub(in crate::steps) struct PreludeSpans {
 }
 
 /// `nevpt2_response`'s own [`Tenants`], from the region's start, B on its
-/// host end alone (`docs/nevpt2_gradient.md`, "What it holds").
+/// host end alone, Λ on the host (`docs/nevpt2_gradient.md`, "What it holds").
 ///
 /// # Errors
 /// [`layout_past`]'s.
@@ -201,8 +201,8 @@ pub(in crate::steps) fn layout(
 /// nroots` past one (a QD state) every root's: H̃'s response at the roots,
 /// z every root's, and the Lagrangian's QD layout with the QD walks'
 /// scratch. At one root the layout is the single state's, span for span.
-/// B is on gpu0 too, so the body may read through `h_b` as a free end
-/// (another step's pair loop takes Λ down there between its solves).
+/// B and Λ are on gpu0 too, so the body may read through `h_b` as a free
+/// end (another step's pair loop takes Λ down there between its solves).
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
@@ -282,8 +282,10 @@ fn lay(
     let coupling = super::nac::states(&shared.config).is_some();
     let walk = walk(&f.counts, pc, work, (roots, coupling))?;
     let walk_info = device.span(1);
-    let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
-    parts.mark("the sums' h̄, Λ and X", &device, &pinned);
+    // Λ on gpu0 for `layout_past`'s caller alone; `layout`'s is the `Output`'s.
+    let adjoint = [m * m, usize::from(on_gpu) * q * m * m, m * m].map(|len| device.span(len));
+    let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
+    parts.mark(group, &device, &pinned);
     let lagrangian = lagrangian::Spans::new(
         &mut device,
         &mut pinned,
@@ -385,13 +387,11 @@ pub(in crate::steps::nevpt2) fn integrals<'s, 'b, 'd: 'b>(
         PinnedScratch<'s, f64>,
     ),
 ) -> Result<PinnedScratch<'s, f64>> {
-    {
-        let gpu = held.gpu(GPU0);
-        // Within an i32: mem_budget refuses n_aux n_ao² past one.
-        let ni = n as i32;
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &h, ni, &c, ni, 0.0, hc, ni)?;
-        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
-    }
+    let gpu = held.gpu(GPU0);
+    // Within an i32: mem_budget refuses n_aux n_ao² past one.
+    let ni = n as i32;
+    gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &h, ni, &c, ni, 0.0, hc, ni)?;
+    gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
     manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
     match b_mo.into() {
         Some(b_mo) => Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?),

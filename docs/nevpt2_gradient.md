@@ -832,7 +832,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), a batch of B's orbital rows for the builders and of its aux rows for z^c, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
+| `nevpt2_response` | a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²`, in the `Output`, never whole on gpu0; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on the host alone** ([`memory.md`](memory.md),
@@ -845,14 +845,28 @@ block's rows in the batch out of it, the same copies as from B whole;
 z^c takes a batch of its aux rows, which Φ and Λ^Φ need each B^L whole
 for, gathered on the host (`n_mo²` runs of the batch's width) into its
 host end and uploaded, its rows of g and w then of the batch (#4064).
-**The same departure as the energy's for Λ**: it is O(N³) and held whole
-on gpu0, as the energy's MO blocks are; the slabs are never held whole
-(Λ on the host and the walks' blocks by rows are #4066 and #4072).
-**What works on it is batched**: Λ's copy for its symmetrization a batch of aux
-rows at a time, Λ on its way down to the orbital source term a batch of
-its orbital columns (Λ_L's second index, the slowest of B_MO's layout,
-so a batch is one run, and `EriManager::lambda` takes it over those
-columns alone), and z^c's two products, D B^L and z B^L and then
+**Λ is formed on the host and is never whole on gpu0**: it is the
+`Output`'s own, on the heap, which every writer adds onto
+(`fb_mcscf::nevpt2::adjoint::sc_adjoint_rows`,
+`qd_adjoint::qd_adjoint_rows`, `lagrangian::Tenants::lagrangian_rows`
+and `qd_lagrangian_rows`; #4066). The class walks and h2e's adjoint add
+onto the builders' block bars ("The reverse pass and the orbital source
+term"), which reach Λ a run of its orbital rows at a time: the run zeroed
+on gpu0, the bars in it added by `mo_blocks_adjoint_rows`, and the run
+down into Λ's rows, one contiguous run. z^c's Λ^Φ comes down a batch of
+aux rows at a time and is added onto Λ's strided aux rows (`n_mo²` runs of
+the batch's width), the reverse of B's gather, and each Λ_L is
+symmetrized on the host once the adjoint's writers are done, the same two
+halvings and one add as on gpu0. The orbital source term reads Λ a batch
+of its orbital columns where it lies. Another step's pair loop
+(`layout_past`'s caller, the Hessian's) keeps Λ whole on gpu0, through
+the whole-Λ forms (`sc_adjoint`, `qd_adjoint`, `Tenants::lagrangian`, the
+`(Λ, frozen)` target).
+**What works on it is batched**: Λ's copy for its symmetrization on gpu0
+a batch of aux rows at a time, Λ on its way to the orbital source term a
+batch of its orbital columns (Λ_L's second index, the slowest of B_MO's
+layout, so a batch is one run, and `EriManager::lambda` takes it over
+those columns alone), and z^c's two products, D B^L and z B^L and then
 D B^L z, a batch of aux rows (`fb_mcscf::nevpt2::zc::adjoint_batched`).
 Each, B's batches among them, is declared at the whole tensor where that
 is under 512 MiB and else at the widest batch under it, never under one
@@ -914,8 +928,12 @@ Over #4064, B on its host end alone, the device is 14.445 (gradient) and
 14.714 (coupling) at CAS(12,12) and 11.114 and 11.139 at CAS(6,6), each
 5.396 under #3942's, the group "h over every orbital" 0.004 and the
 Lagrangian's unchanged (B's batches ride in its scratch); pinned
-unchanged, B's host end 5.395. What is left past a 10 GiB card is Λ
-whole, 5.4 GiB, and the builders' blocks, #4066's and #4072's.
+unchanged, B's host end 5.395. Over #4066, Λ on the host, the device is
+9.050 (gradient) and 9.318 (coupling) at CAS(12,12) and 5.719 and 5.743
+at CAS(6,6), each 5.395 under #4064's, the group "the sums' h̄ and X"
+0.004 and the Lagrangian's unchanged (Λ's row runs ride in its scratch and
+host end); pinned unchanged. What is left is the builders' blocks,
+#4072's.
 
 Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
 measured"), the RDM adjoints' tile at every determinant. Past it, what
@@ -944,7 +962,7 @@ keeps a factor over that.
 | Every adjoint (the RDMs', each class walk's, E(h, B, c)'s, E[W]'s, Φ's), ⟨bars, direction⟩ | the five-point difference of its forward along the direction | 1e-7 relative to the largest term | the difference's truncation and rounding |
 | The DF adjoints, the transition `rdm3`'s, (tu\|vw)'s bar | duality against the forward | 1e-12 relative | exact in arithmetic, linear or bilinear |
 | A walk in batches, an adjoint in tiles | whole | 1e-13; for the tiled RDM adjoint's y and Λ, of their term scale (below) | the same sums |
-| Λ's copy, its read-back and z^c's products in aux or column batches | whole | Λ's symmetrization exact; X, Φ, Λ^Φ, 𝒲 and y^c each element within 2 γ_K of its magnitudes' sum (below) | the same products, summed in another order |
+| Λ's copy, its read-back and z^c's products in aux or column batches; Λ formed on the host by row runs | whole; Λ whole on gpu0 | Λ's symmetrization exact, on gpu0 or the host; X, Φ, Λ^Φ, 𝒲 and y^c each element within 2 γ_K of its magnitudes' sum (below); Λ by row runs, h̄ and y 1e-13 of their largest element | the same products, summed in another order |
 | z^c's stationarity; ∂E[W]/∂w_r against ⟨γ̄_SA, γ_r⟩ | the five-point difference | 1e-8 | the difference's truncation |
 | Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
 | The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |

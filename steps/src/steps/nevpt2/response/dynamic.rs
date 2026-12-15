@@ -270,9 +270,29 @@ impl Roots<'_> {
     }
 }
 
+/// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's, or
+/// on the host, the step's `Output`'s (`Tenants::qd_lagrangian_rows`).
+pub(in crate::steps::nevpt2) enum LambdaEnd<'x, 'y> {
+    Device(&'x mut DeviceScratch<'y, f64>),
+    Host(&'x mut [f64]),
+}
+
+impl<'x, 'y> From<&'x mut DeviceScratch<'y, f64>> for LambdaEnd<'x, 'y> {
+    fn from(lambda: &'x mut DeviceScratch<'y, f64>) -> Self {
+        LambdaEnd::Device(lambda)
+    }
+}
+
+impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
+    fn from(lambda: &'x mut [f64]) -> Self {
+        LambdaEnd::Host(lambda)
+    }
+}
+
 /// The QD Lagrangian at W = `w` over the walk [`backwards`]:
 /// [`Tenants::qd_lagrangian`], or with `dynamic` the weights' term
-/// [`Tenants::qd_lagrangian_dynamic`], the steps' tests' control
+/// [`Tenants::qd_lagrangian_dynamic`], each with Λ on gpu0, or
+/// [`Tenants::qd_lagrangian_rows`] with Λ on the host ([`LambdaEnd`]), the steps' tests' control
 /// (`DYNAMIC_CORRECTIONS_OFF`) dropping q and u there; `qd::solve`'s call,
 /// its arguments as those take them.
 ///
@@ -300,9 +320,9 @@ pub(super) fn lagrangian<'a>(
         &mut DeviceScratch<'_, i32>,
     ),
     solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    adjoint: (
+    (h_bar, lambda, x): (
         &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
+        LambdaEnd<'_, '_>,
         &mut DeviceScratch<'_, f64>,
     ),
     into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
@@ -325,6 +345,27 @@ pub(super) fn lagrangian<'a>(
     }
     let roots = (strings, vectors);
     let at_w = (weights, energies, w);
+    let lambda = match lambda {
+        LambdaEnd::Host(lambda) => {
+            lagrange.without_q_and_u =
+                dynamic.is_some() && crate::steps::casscf::hessian::corrections_off();
+            return lagrange.qd_lagrangian_rows(
+                manager,
+                at,
+                held,
+                point,
+                roots,
+                at_w,
+                walk!(),
+                solve,
+                (h_bar, lambda, x),
+                into,
+                dynamic,
+            );
+        }
+        LambdaEnd::Device(lambda) => lambda,
+    };
+    let adjoint = (h_bar, lambda, x);
     match dynamic {
         Some(d) => {
             lagrange.without_q_and_u = crate::steps::casscf::hessian::corrections_off();
