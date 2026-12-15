@@ -50,7 +50,7 @@ energy's and the gradient's modules do. The Hessian adds:
 - **`tangent`** (#3344, #3348): the builders' forward tangent along
   (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
 - **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
-  #3353, #4040) and **`qd_hvp`** (#3354, #4033, #4062, #4063, #3357): the
+  #3353, #4040, #4116) and **`qd_hvp`** (#3354, #4033, #4062, #4063, #3357): the
   class walks' and the pair walks' second-order halves.
 - **`pc_lift`** (#4041): PC's Schur lift ("PC"), each class's ℓ and t*
   along a path of the CI vector, over the base walk's null modes.
@@ -694,6 +694,15 @@ them, so a solve's 1/kept amplification of two builds' rounding does not
 reach the Hessian's asymmetry (#1318's measurement, in
 `cpp-final:src/hessian/README.md`).
 
+**In QD** each ket's class product carries its bras in the one-root
+product's own body (`fb_mcscf::nevpt2::pc_hvp`'s "PC-QD", the port of
+`pc_couplings_hvp`): each coupling's multipliers' tangent through the
+ket's one factorization, each bra's rows and transition bars at shifted
+inputs, and every bra's rows in the kept span's rotation. It **always
+takes the kept span's rotation**: left out, the one-root product misses
+by 4e-3 to 7e-2 wherever a real mode is dropped (#4040), so leaving it out
+beside a bra is refused `InvalidConfig`.
+
 **Where it is built.** `[hessian] pc_floor` is `HessianTable::floor`,
 which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
 without `[hessian]`), so the Lagrangian, a `[gradient]` beside it among
@@ -999,6 +1008,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | `sc_hessian_product`'s partners and the directions batched from the budget | #4013 |
 | `sc_hessian_product`'s five parts | #4018 |
 | The QD parameter response, the equal-weight θ and κ_oo at f^SA | #3356; its checks at equal weights on water #4015, at partly equal ones #4016, on the named systems #3981 |
+| PC's class product of a ket with its bras, one root its n = 1 case, always with the kept span's rotation | #4116 |
 | PC-QD's effective Hamiltonian's product | #3357 |
 | `pc_hessian_product` and the lift's report | #3358 |
 | `qd_adjoint_tangent`, the QD body: the tangent of E[W]'s adjoint at fixed weights along (ḣ, Ḃ, {ċ_r}), the pair walk's second order passed in | #3359 |
