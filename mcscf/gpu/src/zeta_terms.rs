@@ -16,7 +16,7 @@
 //! |---|---|---|
 //! | ∂²T/∂R∂R at fixed parameters | `3 n_atom × 3 n_atom` on the host, as [`sa_terms::Tenants::lxy`](crate::sa_terms::Tenants::lxy) returns L_xy's z part: [`Tenants::lxy`] | here |
 //! | ∂²T/∂R∂λ at fixed parameters | a column a coordinate in the operator's layout on the host, as [`sa_terms::Tenants::lxl`](crate::sa_terms::Tenants::lxl) writes L_xλ: [`Tenants::lxl`] | here |
-//! | Λᵀ (∂²T/∂λ∂λ) Λ | `k × k` on the host over the caller's columns, as the z terms' Λᵀ Y; the orbital and CI blocks in `zeta_terms/xx.rs` | #4071, #3352 |
+//! | Λᵀ (∂²T/∂λ∂λ) Λ | `k × k` on the host over the caller's columns, as the z terms' Λᵀ Y; the orbital and CI blocks in `zeta_terms/xx.rs` | #3352 (the orbital–CI block) |
 //!
 //! **ζ's layout** is [`gradient::Tenants::root_pairs`](crate::gradient::Tenants::root_pairs)'
 //! own: a value a pair r < s in [`rotating_pairs`]'
@@ -87,7 +87,7 @@
 //! | `df_qd_zeta`'s `lxy`: `df_casscf_exy` at the folded RDMs, less at zero | [`Tenants::lxy`]: `exy`'s and `hessian_explicit`'s `build` at ω = 0, the host's terms at the transition densities |
 //! | the roots c ± C S, `mcscf::df_derivatives` at each | [`Tenants::polarized`], every stack halved |
 //! | `lxlambda`: the polarized right-hand sides, the CI rows off the roots, the Θ rows from a third `df_derivatives` at the roots | [`Tenants::lxl`], at [`Tenants::polarized`]'s halves, a column a coordinate on the host |
-//! | `lxx` | #4071, #3352 (`zeta_terms/xx.rs`) |
+//! | `lxx`: the orbital and CI blocks; the orbital–CI block | `xx::Tenants::blocks` (`zeta_terms/xx.rs`); the orbital–CI block #3352 |
 //! | `qd_zeta_footprint`'s lxy part | [`Spans::new`]'s layout |
 
 use std::cmp::Ordering;
@@ -117,6 +117,8 @@ use crate::hessian_explicit::{self, Pieces};
 use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
+
+pub mod xx;
 
 /// The GPU the share runs on past the manager's passes.
 const GPU0: usize = 0;

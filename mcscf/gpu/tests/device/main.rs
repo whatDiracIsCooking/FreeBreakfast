@@ -78,6 +78,7 @@ mod sa_terms_one_root_device;
 mod solve_device;
 mod third_derivative_device;
 mod zeta_terms_device;
+mod zeta_terms_xx_device;
 mod zvector_device;
 mod zvector_transposed_device;
 mod zvectors_device;
