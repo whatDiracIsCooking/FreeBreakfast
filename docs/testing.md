@@ -2446,6 +2446,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `relaxed_hessian_blocks_device.rs`'
   `the_block_and_the_coupled_product_are_the_relaxed_hessians`, the block
   against its columns alone, is its family's representative.
+- `fb-mcscf`'s `defining_conditions_at_unequal_weights`
+  (`tests/device/nevpt2_qd_hessian_tangents_device.rs`), the QD tangent's
+  defining conditions at the water's (0.5, 0.3, 0.2), its CP columns a
+  block solve at random right-hand sides, a second SA solve (#4015);
+  `defining_conditions_at_equal_weights`, the same conditions at equal
+  weights, is its fast representative.
+- `fb-mcscf`'s `refusals`
+  (`tests/device/nevpt2_qd_hessian_tangents_device.rs`), `qd_tangents`'
+  refusals on constructed inputs at the equal-weight point (#4015);
+  `defining_conditions_at_equal_weights`, over the same plan, is its fast
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
