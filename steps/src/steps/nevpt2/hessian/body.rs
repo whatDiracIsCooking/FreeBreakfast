@@ -1,7 +1,7 @@
 //! `nevpt2_hessian_response`'s `compute` (the step's doc), in a module of
 //! its own beside the step, which would pass its length's cap with it:
-//! the point, the tangents a run of atoms at a time, the mixing refusal,
-//! the product and the rotation terms, then the Z terms.
+//! the point, the tangents a run of atoms at a time, SC's mixing refusal,
+//! the product, SC's or PC's, and the rotation terms, then the Z terms.
 
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::Status;
@@ -14,15 +14,16 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
-use fb_mcscf::nevpt2::hessian::{mixing_step, rotation_terms, sc_product_terms};
+use fb_mcscf::nevpt2::hessian::{mixing_step, rotation_terms};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
 use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
 use super::files::{Nevpt2HessianResponseOutput, Report};
 use super::first_derivatives;
+use super::product::{Product, product};
 use super::response::Nevpt2HessianResponseStep;
-use super::tenants::{BATCH, WEIGHTS, copy_up, down, layout, pair, up};
+use super::tenants::{WEIGHTS, copy_up, down, layout, pair, up};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -52,7 +53,7 @@ pub(super) fn compute(
     let aux = aux_basis::<Nevpt2HessianResponseStep>(shared)?;
     let (space, sets) = space(shared)?;
     let f = functional(shared, &space);
-    let t = layout(shared, &space, &sets, &f)?;
+    let t = layout(shared, &space, &sets, &f, |k| held.gpu(GPU0).syevd_lwork(k))?;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let (m, n_atom) = (n, dims.n_atom);
     let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
@@ -197,6 +198,7 @@ pub(super) fn compute(
         &mut walk,
         &At {
             f: &f,
+            pc: t.pc.is_some(),
             point_mo,
             strings,
             vector,
@@ -222,12 +224,16 @@ pub(super) fn compute(
         &kappa,
         x * m2,
     )?;
-    let mix = mixing_step(
-        &h_total[..x * m2],
-        &h_kappa[..x * m2],
-        casscf.orbital_energies(),
-        (nc, a),
-    )?;
+    // PC is invariant to an inactive rotation: no mixing step.
+    let mix = match t.pc {
+        Some(_) => f64::INFINITY,
+        None => mixing_step(
+            &h_total[..x * m2],
+            &h_kappa[..x * m2],
+            casscf.orbital_energies(),
+            (nc, a),
+        )?,
+    };
     io = Some(h_total);
     drop(stage);
 
@@ -245,15 +251,15 @@ pub(super) fn compute(
         part(&c_dot, 0, x * dim),
     );
     let mut h_work = scratch.pinned(GPU0, t.h_work);
-    let product = sc_product_terms(
-        held.gpu(GPU0),
+    let product = product(
+        (t.pc, t.pc_tenants, scratch),
+        held,
         &f,
         point_mo,
         (&mut sigma, strings),
-        (vector, part(&zc, 0, m2), BATCH),
+        (vector, part(&zc, 0, m2)),
         stacks,
-        (&mut end, &mut h_work[..]),
-        &mut work,
+        (&mut end, &mut h_work[..], &mut work),
     )?;
     drop(stage);
     let stage = scope!(info, "rotation terms");
@@ -335,7 +341,7 @@ pub(super) fn compute(
         &mut out.parts,
         (&lambda_columns, &h_lxl[..x * size], &h_y[..x * size]),
         (
-            &product.hvp,
+            product.hvp(x),
             [&rotation.tau, &rotation.kappa, &rotation.kappa_oo],
         ),
     );
@@ -371,11 +377,17 @@ pub(super) fn compute(
     if let Some(back) = &back {
         to_cartesian(back, &mut out.parts[3 * x * x..]);
     }
+    let (sc, pc) = match &product {
+        Product::Sc(sc) => (Some(sc), None),
+        Product::Pc(pc) => (None, Some(pc)),
+    };
     out.report = Report {
-        defect: product.defect,
-        pairs: product.pairs.len(),
+        defect: sc.map_or(0.0, |sc| sc.defect),
+        pairs: sc.map_or(0, |sc| sc.pairs.len()),
         mix_step: mix.is_finite().then_some(mix),
         max_kappa_oo,
+        kept: pc.map(|pc| pc.kept),
+        lift_step: pc.map(|pc| pc.lift_step),
     };
     Ok(())
 }

@@ -88,6 +88,9 @@ impl Step<MainBus> for Nevpt2HessianStep {
             )));
         }
         let x = 3 * shared.dims.n_atom;
+        let contraction = shared.options::<Nevpt2Step>().contraction;
+        let pc_floor = (contraction == crate::Contraction::Pc)
+            .then(|| crate::HessianTable::floor(&shared.config));
         let lwork = shared.syevd_lwork(budget, x)?;
         let (device, pinned, _) = harmonic_layout(&shared.dims, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
@@ -97,7 +100,7 @@ impl Step<MainBus> for Nevpt2HessianStep {
             total: budget.heap(x * x),
             response: budget.heap(x * x),
             terms: terms.then(|| budget.heap(TERMS.len() * x * x)),
-            contraction: shared.options::<Nevpt2Step>().contraction,
+            contraction,
             frequencies: budget.heap(x),
             modes: 0,
             projected: 0.0,
@@ -106,6 +109,7 @@ impl Step<MainBus> for Nevpt2HessianStep {
             energies: (f64::NAN, f64::NAN),
             multipliers: (f64::NAN, f64::NAN, f64::NAN),
             report: Report::default(),
+            pc_floor,
         })
     }
 

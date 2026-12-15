@@ -1,4 +1,4 @@
-//! The SC-NEVPT2 Hessian of a one-root CASSCF after `nevpt2_response`
+//! The SC- or PC-NEVPT2 Hessian of a one-root CASSCF after `nevpt2_response`
 //! (`docs/nevpt2_hessian.md`, "Steps", "The single-state assembly"), in
 //! the coordinates `[hessian] coordinates` gives, the Cartesians without
 //! it, and reported in Cartesians: E_cas's share is the state-specific
@@ -7,7 +7,8 @@
 //! then `nevpt2_hessian_response` ([`response`]), on gpu0 under the
 //! manager's lock, every NEVPT2 part but the skeleton (the Z terms at
 //! `nevpt2_response`'s (Z, z), the total tangent t_i of each coordinate,
-//! the mixing refusal, Σ ⟨t_A, HVP t_B⟩ with SC's partners, τκ, κκ and
+//! SC's mixing refusal, Σ ⟨t_A, HVP t_B⟩ with SC's partners or PC's at
+//! `[hessian] pc_floor`, τκ, κκ and
 //! the κ_oo rows);
 //! `nevpt2_hessian_skeleton` ([`skeleton`]), the skeleton at
 //! `nevpt2_response`'s adjoint, a step of its own since its explicit pass
@@ -29,14 +30,16 @@
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
-//! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`), and
+//! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, and under PC
+//! `kept` and `lift_step`), and
 //! `nevpt2_hessian_parts.npy`, the parts in [`files::PARTS`]' order,
 //! `7 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
 //! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`
-//! and `mix_step`, Q's rows `coordinates` under `[hessian] coordinates`,
+//! and `mix_step` or PC's `pc_floor`, `kept` and `lift_step`, Q's rows
+//! `coordinates` under `[hessian] coordinates`,
 //! and `terms` under `[hessian] terms`.
 
 pub mod eigenvector;
@@ -47,6 +50,7 @@ pub mod sum;
 
 mod body;
 mod coordinates;
+mod product;
 mod tenants;
 
 use fb_basis::BasisSet;
@@ -57,11 +61,48 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::Shared;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
+
+/// `[hessian] pc_floor`'s default: kept modes just above the round-off
+/// cut make PC's second derivative not smooth, and at 1e-10 of each
+/// metric's largest eigenvalue it is clean (`docs/nevpt2_hessian.md`,
+/// "PC").
+pub(crate) const PC_FLOOR: f64 = 1e-10;
+
+impl crate::HessianTable {
+    /// The floor PC's walks take in a run of `config`: `[hessian]
+    /// pc_floor`, absent 1e-10, where `[hessian]` is written, so a
+    /// `[gradient]` beside it shares it; without it 0, the energy's
+    /// round-off cut.
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::{Config, HessianTable};
+    ///
+    /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+    ///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+    ///             [casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\n";
+    /// let floor = |tables: &str| {
+    ///     HessianTable::floor(&Config::parse(&format!("{base}{tables}"), Path::new(".")).unwrap())
+    /// };
+    /// assert_eq!(floor("[gradient]\n"), 0.0);
+    /// assert_eq!(floor("[hessian]\n"), 1e-10);
+    /// assert_eq!(floor("[gradient]\n[hessian]\npc_floor = 1e-8\n"), 1e-8);
+    /// ```
+    #[must_use]
+    pub fn floor(config: &crate::Config) -> f64 {
+        match config.written::<Hessian<crate::Scf>>() {
+            true => (config.options::<Hessian<crate::Scf>>().pc_floor).unwrap_or(PC_FLOOR),
+            false => 0.0,
+        }
+    }
+}
 
 /// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
 /// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
-/// weights a QD state's (#3371); a QD state's `terms`, its sum's (#3368),
+/// weights a QD state's (#3371); a PC-QD state's (#3370), whose term (ii)
+/// couplings run at `[hessian] pc_floor`; a QD state's `terms`, its sum's (#3368),
 /// whose chain plans as far as `nevpt2_eigenvector_response`, in
 /// Cartesians alone, a `coordinates` key refused there (#3368).
 pub(crate) fn nevpt2_unbuilt(
@@ -78,6 +119,10 @@ pub(crate) fn nevpt2_unbuilt(
         {
             "beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: the \
              dynamically weighted QD Hessian is not built (#3371)"
+        }
+        () if qd && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc => {
+            "beside [nevpt2] quasi_degenerate at contraction = \"pc\": a PC-QD state's \
+             Hessian is not built (#3370); set contraction = \"sc\""
         }
         () if qd && t.terms => {
             "terms beside [nevpt2] quasi_degenerate: a QD state's sum, whose terms they are, \

@@ -3,11 +3,12 @@
 //! `Error` value from setup at `[hessian]`'s line, naming its keys.
 //!
 //! - Refused, `InvalidConfig`: a `[casci]` reference; `frozen_core` other
-//!   than `false` or 0; `contraction = "pc"` (until #3365); a state
+//!   than `false` or 0; `[hessian] pc_floor` negative, not finite or
+//!   under `contraction = "sc"`; a state
 //!   average's root without `quasi_degenerate`; `[hessian] root` other
 //!   than 0 without it; with it a `root` past the QD states or other than
-//!   a `[gradient] root` beside it; `coordinates` beside `[casscf]` alone
-//!   or `[scf]`.
+//!   a `[gradient] root` beside it; `coordinates` or `pc_floor` beside
+//!   `[casscf]` alone or `[scf]`.
 //! - The coordinates' validation: a key not square, of a side other than
 //!   `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
 //!   refused `InvalidConfig` naming what failed; the Cartesians, a rotation
@@ -15,7 +16,8 @@
 //!   plan the chain.
 //! - Past every refusal, what the chain does not build yet, `Unsupported`
 //!   naming its issue in place of the generic miss: a QD state's sum, its
-//!   `terms`, and a QD state's `coordinates` (#3368). A QD state's
+//!   `terms`, and a QD state's `coordinates` (#3368); a PC-QD state's
+//!   (#3370). A QD state's
 //!   Hessian plans as far as `nevpt2_eigenvector_response`, its target
 //!   until #3368, with no `nevpt2_hessian`. A one-root SC Hessian, in
 //!   Cartesians or in coordinates, plans the chain's sum and no `nevpt2`
@@ -121,7 +123,7 @@ fn identity(n: usize) -> Vec<Vec<f64>> {
 #[test]
 fn each_refusal_names_its_key_at_the_hessians_line() {
     let casci = "[casci]\nncas = 4\nnelecas = 4\n";
-    let cases: [(String, &[&str]); 10] = [
+    let cases: [(String, &[&str]); 13] = [
         (format!("{casci}{SC}[hessian]\n"), &["[casci]", "[casscf]"]),
         (
             format!("{CASSCF}{SC}frozen_core = true\n[hessian]\n"),
@@ -132,8 +134,19 @@ fn each_refusal_names_its_key_at_the_hessians_line() {
             &["[nevpt2] frozen_core"],
         ),
         (
-            format!("{CASSCF}[nevpt2]\n[hessian]\n"),
-            &["[nevpt2] contraction = \"pc\"", "#3365"],
+            format!("{CASSCF}[nevpt2]\n[hessian]\npc_floor = -1e-10\n"),
+            &["[hessian] pc_floor = -0.0000000001", "0 or more"],
+        ),
+        (
+            format!("{CASSCF}[nevpt2]\n[hessian]\npc_floor = nan\n"),
+            &["[hessian] pc_floor = NaN", "finite"],
+        ),
+        (
+            format!("{CASSCF}{SC}[hessian]\npc_floor = 1e-10\n"),
+            &[
+                "[hessian] pc_floor = 0.0000000001",
+                "contraction = \"pc\" alone",
+            ],
         ),
         (
             format!("{SA2}{SC}[hessian]\n"),
@@ -158,6 +171,10 @@ fn each_refusal_names_its_key_at_the_hessians_line() {
         (
             format!("{CASSCF}[hessian]\n{}", key(&identity(9))),
             &["[hessian] coordinates", "[nevpt2]"],
+        ),
+        (
+            format!("{CASSCF}[hessian]\npc_floor = 0.0\n"),
+            &["[hessian] pc_floor", "[nevpt2]"],
         ),
     ];
     for (tables, names) in cases {
@@ -257,7 +274,8 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
 /// and so are a QD state's `coordinates`;
 /// without the key a QD state's Hessian plans as far as
 /// `nevpt2_eigenvector_response`, and no `nevpt2_hessian`, `nevpt2` or
-/// `casscf_hessian`; a one-root SC Hessian plans
+/// `casscf_hessian`; a PC-QD state's is not built (#3370); a one-root SC
+/// or PC Hessian plans
 /// the chain's sum, beside a `[gradient]` too, with no `nevpt2` energy
 /// step and no `casscf_hessian`; and the generic miss's implementers name
 /// `nevpt2`.
@@ -279,6 +297,9 @@ fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
         ErrorKind::Unsupported,
         &["coordinates", "quasi_degenerate"],
     ));
+    let tables = format!("{SA2}[nevpt2]\nquasi_degenerate = true\n[hessian]\nroot = 1\n");
+    let error = refused(&tables, ErrorKind::Unsupported, &["contraction = \"pc\""]);
+    assert!(error.message.contains("not built (#3370)"), "{error}");
     for tables in [
         format!("{SA2}{QD}[hessian]\nroot = 1\n"),
         format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\n"),
@@ -294,6 +315,8 @@ fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
     for tables in [
         format!("{CASSCF}{SC}[hessian]\n"),
         format!("{CASSCF}{SC}[gradient]\n[hessian]\nterms = true\n"),
+        format!("{CASSCF}[nevpt2]\n[hessian]\n"),
+        format!("{CASSCF}[nevpt2]\n[gradient]\n[hessian]\npc_floor = 0.0\n"),
     ] {
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
         let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");

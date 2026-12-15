@@ -62,7 +62,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::HessianTable;
-use crate::{Contraction, Nevpt2Step};
+use crate::{Contraction::Sc, Nevpt2Step};
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
 /// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
@@ -99,20 +99,22 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
 
 /// `[hessian]` beside `[nevpt2]`, at `at`, `[hessian]`'s line
 /// (`docs/nevpt2_hessian.md`, "Config"), in order, each `InvalidConfig`
-/// naming the keys: a `[casci]`; `frozen_core` but `false` or 0;
-/// `contraction = "pc"` (#3365); two or more roots without
-/// `quasi_degenerate`; [`refused`]'s, whose `root` past the last is, at one
-/// root, one other than 0.
+/// naming the keys: a `[casci]`; `frozen_core` but `false` or 0; a
+/// `pc_floor` negative, not finite or under SC; two or more roots without
+/// `quasi_degenerate`; [`refused`]'s, past the last root at one, not 0.
 pub(crate) fn nevpt2_refused(t: &HessianTable, c: &Config, at: &str) -> Result<()> {
     let (nevpt2, roots) = (c.options::<Nevpt2Step>(), c.options::<CasscfStep>().nroots);
     let head = format!("{at}: [hessian] beside [nevpt2]");
     let no = |why: &str| Err(Error::config(format!("{head} {why}")));
+    let floor = (t.pc_floor).filter(|f| !f.is_finite() || *f < 0.0 || nevpt2.contraction.eq(&Sc));
     match () {
         () if c.written::<CasciStep>() => no("over a [casci]: its reference is a [casscf]"),
         () if nevpt2.frozen_core != Some(0) => no("with [nevpt2] frozen_core: the tangent and \
             the products are all-electron; set frozen_core = false"),
-        () if nevpt2.contraction == Contraction::Pc => no("at [nevpt2] contraction = \"pc\": \
-            the PC-NEVPT2 Hessian is not built (#3365); set contraction = \"sc\""),
+        () if let Some(f) = floor => no(&format!(
+            "with [hessian] pc_floor = {f}: PC's floor, finite and 0 or more, under [nevpt2] \
+             contraction = \"pc\" alone"
+        )),
         () if !nevpt2.quasi_degenerate && roots > 1 => no(&format!(
             "over [casscf] nroots = {roots} without quasi_degenerate: a state average's root's \
              NEVPT2 Hessian is the QD Hessian's"

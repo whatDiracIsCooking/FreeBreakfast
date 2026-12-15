@@ -1,5 +1,5 @@
 //! `nevpt2_hessian_response` (`docs/nevpt2_hessian.md`, "Steps"): every
-//! NEVPT2 part of the one-root SC Hessian but the skeleton, on gpu0 under
+//! NEVPT2 part of the one-root SC or PC Hessian but the skeleton, on gpu0 under
 //! the manager's lock and every GPU's. The step's spec is on
 //! [`Nevpt2HessianResponseStep`]'s page.
 
@@ -42,13 +42,21 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    into the Cartesian ḣ, Ḃ and κ of the run, which
 ///    [`accumulate`](fb_mcscf::nevpt2::hessian::accumulate) takes into the
 ///    coordinates' stacks; ċ and κ_nr from the CP columns in the
-///    coordinates;
-/// 3. the mixing refusal, [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step)
-///    at the CASSCF's canonical orbital energies (f's core and virtual
-///    blocks are the CASSCF's at one root);
-/// 4. Σ ⟨t_A, HVP t_B⟩ with SC's partnered pairs,
-///    [`sc_product_terms`](fb_mcscf::nevpt2::hessian::sc_product_terms) at
-///    `nevpt2_response`'s z^c;
+///    coordinates; under PC the tangents take its degenerate-pair rule,
+///    and a pair it records is refused, not built (#3367);
+/// 3. under SC the mixing refusal,
+///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step) at the
+///    CASSCF's canonical orbital energies (f's core and virtual blocks are
+///    the CASSCF's at one root); PC, invariant to an inactive rotation,
+///    has none;
+/// 4. Σ ⟨t_A, HVP t_B⟩ at `nevpt2_response`'s z^c: under SC with its
+///    partnered pairs,
+///    [`sc_product_terms`](fb_mcscf::nevpt2::hessian::sc_product_terms);
+///    under PC every coordinate's
+///    [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
+///    at `[hessian] pc_floor`, no partners, paired with the stacks by
+///    three gemms, and each class's kept eigenvalue and smallest lift
+///    step reported;
 /// 5. τκ, κκ and the κ_oo rows,
 ///    [`rotation_terms`](fb_mcscf::nevpt2::hessian::rotation_terms) at its
 ///    adjoint (h̄, Λ);
@@ -122,13 +130,14 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// The parts on the heap; its scratch on gpu0 (the `tenants` module's
     /// layout, the product's batch at
     /// [`directions`](Nevpt2HessianResponseOutput::directions), SC's
-    /// partners two sets of it, and the rotation terms' four `k n_mo²`
-    /// stacks), the explicit pass's on every other GPU, the manager's lock
-    /// and every GPU's.
+    /// partners two sets of it, PC's every product and their pairing, and
+    /// the rotation terms' four `k n_mo²` stacks), the explicit pass's on
+    /// every other GPU, the manager's lock and every GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
-    /// extent, where not one direction of the product and its partner fit
+    /// extent, where not one direction of the product (under SC and its
+    /// partner) fit
     /// `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`), and the calls'
     /// `fits` (a basis past the derivative kernels, a set `[eri]
     /// mem_per_gpu` under a call's least); `InvalidConfig` with no `[eri]`
@@ -143,7 +152,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         sa_terms::fits(d, aux, m, limit)?;
         exy::fits(d, m, limit)?;
         hessian_explicit::fits(d, aux, (nc, a), budget.gpus(), limit)?;
-        let t = layout(shared, &space, &sets, &functional(shared, &space))?;
+        let t = layout(shared, &space, &sets, &functional(shared, &space), |k| {
+            shared.syevd_lwork(budget, k)
+        })?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         for gpu in 1..budget.gpus() {
@@ -167,8 +178,10 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
     /// coordinates' (`InvalidConfig` for rows not orthonormal transposed), the
     /// tangents' (`Numerical` for a degenerate inactive pair SC refuses),
-    /// the mixing refusal's (`Numerical`, "use PC-NEVPT2"), and the
-    /// product's (`Numerical` naming every refused pair).
+    /// PC's degenerate pair (`Unsupported`, #3367), the mixing refusal's
+    /// (`Numerical`, "use PC-NEVPT2"), and the product's (SC's
+    /// `Numerical` naming every refused pair; PC's as `pc_hessian_product`
+    /// raises them, a class kept under 1e-10 or a pole `Numerical`).
     fn compute(
         out: &mut Nevpt2HessianResponseOutput,
         view: &View<'_, MainBus, Self>,

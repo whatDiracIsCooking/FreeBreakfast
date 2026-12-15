@@ -68,7 +68,7 @@ use walks::walk_back as walk;
 /// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
-///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0): E_corr
+///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`): E_corr
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf]
 ///    response_tolerance` and the symmetry gate, refused past 1e-8.
 ///
@@ -254,7 +254,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                          host,
                          scratch| {
                             walk(
-                                pc,
+                                (pc, crate::HessianTable::floor(&shared.config)),
                                 (gpu, &counts, built, bars),
                                 (lambda, host, scratch),
                                 (&mut host_info, &mut info),

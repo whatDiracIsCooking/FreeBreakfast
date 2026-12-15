@@ -1660,6 +1660,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   its golden's coordinates, one chain, about 85 s on the gfx1200 against
   the formaldehyde's 14 s; the turned formaldehyde's is its fast
   representative.
+- `fb-steps`' `the_pc_hessian_of_skew_formaldehyde_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
+  chain on `h2co_skew_sto3g` in Cartesians, one chain;
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
+  representative.
+- `fb-steps`' `the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), the same on `hcn_sto3g` in
+  its golden's coordinates, one chain;
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_3_matches_the_difference`
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run

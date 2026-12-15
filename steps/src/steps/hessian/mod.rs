@@ -110,6 +110,10 @@ pub struct HessianTable {
     /// table's line naming the key and what failed, past those or under any
     /// other method.
     pub coordinates: Option<Vec<Vec<f64>>>,
+    /// Beside `[nevpt2]` at `contraction = "pc"`, PC's conditioning floor
+    /// for every PC part ([`HessianTable::floor`]); refused, `InvalidConfig`
+    /// at the table's line, negative, not finite, under SC or any other method.
+    pub pc_floor: Option<f64>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -135,7 +139,8 @@ impl Table for HessianTable {
     /// coordinates' (`coordinates`), then what the chain does not build
     /// yet (`nevpt2::hessian`'s `nevpt2_unbuilt`); beside `[casscf]` alone,
     /// the CASSCF's (`casscf::hessian`'s `refused`); and beside any other
-    /// method a `root` or `coordinates`, `InvalidConfig` naming the key.
+    /// method a `root`, `coordinates` or `pc_floor`, `InvalidConfig`
+    /// naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<Hessian<Scf>>() {
             return Ok(());
@@ -159,10 +164,14 @@ impl Table for HessianTable {
             coordinates(self, dims, at)?;
             return crate::steps::nevpt2::hessian::nevpt2_unbuilt(self, config, at);
         }
-        if self.coordinates.is_some() {
+        let given = [
+            ("coordinates", self.coordinates.is_some()),
+            ("pc_floor", self.pc_floor.is_some()),
+        ];
+        if let Some((key, _)) = given.into_iter().find(|(_, set)| *set) {
             return Err(Error::config(format!(
-                "{at}: [hessian] coordinates: the coordinates are the NEVPT2 Hessian's, and the \
-                 run's method is not [nevpt2]; remove the key"
+                "{at}: [hessian] {key}: the key is the NEVPT2 Hessian's, and the run's method is \
+                 not [nevpt2]; remove it"
             )));
         }
         if config.written::<crate::CasscfStep>() {

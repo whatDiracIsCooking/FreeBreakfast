@@ -1,7 +1,8 @@
-//! `nevpt2_response`'s class walks, each the contraction's, SC's or PC's
-//! at the energy's floor, 0, its widest batch the scratch holds: one
-//! root's backwards ([`walk_back`]), and a QD state's forward
-//! ([`forward`]) and backwards at W ([`backwards`]).
+//! `nevpt2_response`'s class walks, each the contraction's, SC's or PC's,
+//! its widest batch the scratch holds: one root's backwards
+//! ([`walk_back`]), PC's at the run's floor, and a QD state's forward
+//! ([`forward`]) and backwards at W ([`backwards`]), PC's at the energy's
+//! floor, 0.
 
 use std::ops::DerefMut;
 
@@ -15,8 +16,10 @@ use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
 
-/// The class walk backwards, SC's or PC's at the energy's floor, 0, its
-/// widest batch the scratch holds; PC's dropped counts into `dropped`, its
+/// The class walk backwards, SC's or PC's (`pc`) at `floor`
+/// ([`HessianTable::floor`](crate::HessianTable::floor): `[hessian]
+/// pc_floor` in a Hessian's run, else the energy's 0), its widest batch
+/// the scratch holds; PC's dropped counts into `dropped`, its
 /// energies handed back as SC's, the norms and amplitudes empty, which is
 /// all the Lagrangian reads of them.
 #[allow(
@@ -24,7 +27,7 @@ use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
 pub(super) fn walk_back<'a>(
-    pc: bool,
+    (pc, floor): (bool, f64),
     (gpu, counts, built, bars): (
         &fb_core_gpu::device::GpuResources,
         &fb_mcscf::nevpt2::integrals::Counts,
@@ -62,7 +65,7 @@ pub(super) fn walk_back<'a>(
         &blocks,
         &inputs,
         Batch::Budget,
-        0.0,
+        floor,
         bars,
         lambda,
         host,

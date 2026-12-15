@@ -6,16 +6,16 @@
 //! orbital), the derivative's walk, the third-derivative operator, the
 //! connection, `sa_terms`' with L_xy's, the run's first derivatives, its
 //! Cartesian tangents, Qᵀ, the coordinates' stacks, the columns and the
-//! multipliers, and one scratch the tangents, the product and the
-//! rotation terms take in turn; pinned, the host ends of every first
-//! derivative, I^x Z and the reads.
+//! multipliers, PC's products and their pairing, and one scratch the
+//! tangents, the product and the rotation terms take in turn; pinned, the
+//! host ends of every first derivative, I^x Z and the reads.
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Layout, PinnedScratch, Span, widest};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
+use fb_core_gpu::budget::{Layout, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
@@ -25,17 +25,18 @@ use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{
     rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
 };
-use fb_mcscf::nevpt2::hessian_product::sc_hessian_product_scratch;
+use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product_scratch, product_len};
 use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
 use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
 
-use crate::DEFAULT_MEM_PER_GPU;
+use super::product::{Pc, directions};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
+use crate::{Contraction, HessianTable, Nevpt2Step};
 
 /// The one root's weight.
 pub(super) const WEIGHTS: [f64; 1] = [1.0];
@@ -47,57 +48,16 @@ pub(super) const RUN: usize = 1;
 /// The class walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;
 
-/// The fewest directions a chunk of the product takes: one direction and
-/// its SC partner, two sets (`sc_hessian_product`'s least where
-/// partnered).
-const LEAST_DIRECTIONS: usize = 2;
-
-/// The directions a chunk of the SC product takes over `k` coordinates
-/// (`docs/nevpt2_hessian.md`, "What it holds"): the widest, from
-/// [`LEAST_DIRECTIONS`] to the more of k and four (every coordinate's in
-/// one chunk, and a pair's two directions and two partners), whose
-/// [`sc_hessian_product_scratch`] is within `limit` (`[eri] mem_per_gpu`,
-/// unset [`DEFAULT_MEM_PER_GPU`], the ERI's batch widths' own), device
-/// and pinned: the step's limit, never what a cap leaves
-/// (`docs/memory.md`, "Batched only"). The product takes its
-/// directions in chunks of the most its scratch holds, so a narrower
-/// width costs passes, not answers.
-///
-/// # Errors
-/// `Unsupported` where not even one direction and its partner fit,
-/// naming the key, its value and the least's bytes;
-/// [`sc_hessian_product_scratch`]'s.
-pub(super) fn directions(
-    f: &Functional,
-    sigma: &SigmaSpans,
-    k: usize,
-    limit: Option<u64>,
-) -> Result<usize> {
-    let bytes = |w: usize| {
-        sc_hessian_product_scratch(f, sigma, w, BATCH)
-            .map(|(device, pinned, _)| (8 * device, 8 * pinned))
-    };
-    let least = bytes(LEAST_DIRECTIONS)?;
-    let room = limit.unwrap_or(DEFAULT_MEM_PER_GPU);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a few widths, at most k, on the host"
-    )]
-    let widths: Vec<usize> = (LEAST_DIRECTIONS..=k.max(4)).collect();
-    widest(&widths, (room, room), |w| {
-        bytes(w).unwrap_or((usize::MAX, usize::MAX))
-    })
-    .ok_or_else(|| {
-        let key = match limit {
-            Some(l) => format!("[eri] mem_per_gpu = {l}"),
-            None => format!("[eri] mem_per_gpu unset, its default {DEFAULT_MEM_PER_GPU} B"),
-        };
-        Error::unsupported(format!(
-            "nevpt2_hessian_response: the SC product's least, one direction and its partner, \
-             is {} B on gpu0 and {} B pinned, past {key}; raise [eri] mem_per_gpu",
-            least.0, least.1
-        ))
-    })
+/// PC's product's tenants, empty but the flag's under SC.
+pub(super) struct PcTenants {
+    /// PC's products of every coordinate, `product_len` each, and their
+    /// pairing with the stacks, `k²`.
+    pub(super) products: [Span<f64>; 2],
+    /// The PC solver's flag, on gpu0 and its host end.
+    pub(super) info: Span<i32>,
+    pub(super) h_info: Span<i32>,
+    /// The pairing on the host, `k²`.
+    pub(super) h_hvp: Span<f64>,
 }
 
 /// The step's tenants of its scratch on gpu0, and their host ends.
@@ -106,6 +66,8 @@ pub(super) struct Tenants {
     pub(super) pinned: Layout,
     /// The directions a chunk of the product takes ([`directions`]).
     pub(super) directions: usize,
+    /// PC's floor and `syevd`'s work; none under SC.
+    pub(super) pc: Option<Pc>,
     /// The explicit pass's, at the region's start.
     pub(super) explicit: hessian_explicit::Spans,
     pub(super) strings: StringSpans,
@@ -140,6 +102,8 @@ pub(super) struct Tenants {
     pub(super) columns: [Span<f64>; 2],
     /// Z in the operator's layout, z^c, h̄ and Λ.
     pub(super) multipliers: [Span<f64>; 4],
+    /// PC's product's own ([`PcTenants`]).
+    pub(super) pc_tenants: PcTenants,
     /// The tangents', the product's and the rotation terms' device scratch.
     pub(super) work: Span<f64>,
     /// M¹ on gpu0.
@@ -160,11 +124,12 @@ pub(super) struct Tenants {
     pub(super) h_energy: Span<f64>,
 }
 
-/// [`Tenants`] over `space` and its strings `sets`, at the functional `f`;
-/// the derivative's runs of [`RUN`] atoms.
+/// [`Tenants`] over `space` and its strings `sets`, at the functional `f`,
+/// `lwork` syevd's work at an order on gpu0 (under PC); the derivative's
+/// runs of [`RUN`] atoms.
 ///
 /// # Errors
-/// `Unsupported` past a 32-bit extent; [`directions`]'; [`Pairs::new`]'s,
+/// `Unsupported` past a 32-bit extent; `lwork`'s; [`directions`]'; [`Pairs::new`]'s,
 /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
 /// [`sa_terms::Spans::new`]'s and the three scratches' size queries'.
 pub(super) fn layout(
@@ -172,6 +137,7 @@ pub(super) fn layout(
     space: &Space,
     sets: &(StringSet, StringSet),
     f: &Functional,
+    lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let dims = &shared.dims;
     let (n, q, a, nc, n_atom) = (
@@ -243,11 +209,35 @@ pub(super) fn layout(
     let columns = [x * size, x * size].map(|l| device.span(l));
     let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
     let (tangents, tangents_host) = tangents_scratch(f, dim, 3 * s)?;
-    // `sc_product_terms_scratch` holds the more of k and four directions'
-    // sets: charged at the chunk's width instead.
-    let directions = directions(f, &sigma, x, shared.options::<EriStep>().mem_per_gpu)?;
-    let (all, product_host, product_work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
-    let product = all - (x.max(4) - directions) * sc_product_terms_direction(f, &sigma);
+    let pc = match shared.options::<Nevpt2Step>().contraction {
+        Contraction::Sc => None,
+        Contraction::Pc => Some(Pc {
+            floor: HessianTable::floor(&shared.config),
+            lwork: syevd_lwork(1..=a.pow(3).max(2 * a * a), lwork)?,
+        }),
+    };
+    let limit = shared.options::<EriStep>().mem_per_gpu;
+    let directions = directions(f, &sigma, (x, pc), limit)?;
+    let (product, product_host, product_work) = match pc {
+        Some(pc) => pc_hessian_product_scratch(f, &sigma, directions, (BATCH, pc.lwork))?,
+        None => {
+            // `sc_product_terms_scratch` holds the more of k and four
+            // directions' sets: charged at the chunk's width instead.
+            let (all, host, work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
+            let per = sc_product_terms_direction(f, &sigma);
+            (all - (x.max(4) - directions) * per, host, work)
+        }
+    };
+    let pc_len = match pc {
+        Some(_) => [x * product_len(f, dim), x * x],
+        None => [0, 0],
+    };
+    let pc_tenants = PcTenants {
+        products: pc_len.map(|l| device.span(l)),
+        info: device.span(1),
+        h_info: pinned.span(1),
+        h_hvp: pinned.span(pc_len[1]),
+    };
     let (rotation, rotation_host) = rotation_scratch(f, x);
     let work = device.span(tangents.max(product).max(rotation));
     let m1 = device.span(3 * q * q);
@@ -264,6 +254,7 @@ pub(super) fn layout(
         device,
         pinned,
         directions,
+        pc,
         explicit,
         strings,
         sigma,
@@ -283,6 +274,7 @@ pub(super) fn layout(
         q_t,
         columns,
         multipliers,
+        pc_tenants,
         work,
         m1,
         h_first,

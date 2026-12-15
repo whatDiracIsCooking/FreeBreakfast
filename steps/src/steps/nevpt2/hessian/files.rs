@@ -29,7 +29,10 @@ pub(crate) const PARTS: [&str; 7] = [
     "koo_rows",
 ];
 
-/// What `nevpt2_hessian_response` found beside its parts.
+/// What `nevpt2_hessian_response` found beside its parts: SC's defect,
+/// pairs and t_mix (0, 0 and null under PC, which takes no partners and
+/// has no mixing step), PC's kept eigenvalues and lift steps (absent
+/// under SC), and max |κ_oo|.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Report {
     /// The largest accepted pair's weighted defect, 0 when none.
@@ -41,6 +44,17 @@ pub struct Report {
     pub mix_step: Option<f64>,
     /// The largest |κ_oo|.
     pub max_kappa_oo: f64,
+    /// Under PC, each class's smallest kept metric eigenvalue over its
+    /// largest at the point, in PySCF's class order (`Sr`, `Si`, `Sijrs`,
+    /// `Sijr`, `Srsi`, `Srs`, `Sij`, `Sir`), Sijrs's, with no metric, 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<[f64; 8]>,
+    /// Under PC, each class's smallest Schur-lift step t* over the
+    /// coordinates, bohr, in the same order: where a lifted null mode
+    /// crosses the cut (`docs/nevpt2_hessian.md`, "PC"); null where
+    /// nothing lifts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lift_step: Option<[Option<f64>; 8]>,
 }
 
 /// Every NEVPT2 part of the one-root Hessian but the skeleton, `3 n_atom ×
@@ -61,7 +75,8 @@ impl Nevpt2HessianResponseOutput {
         PARTS.into_iter().zip(self.parts.chunks_exact(len))
     }
 
-    /// The defect, the partnered pairs, t_mix and max |κ_oo|.
+    /// The defect, the partnered pairs, t_mix, max |κ_oo| and PC's kept
+    /// eigenvalues and lift steps.
     #[must_use]
     pub fn report(&self) -> Report {
         self.report
@@ -93,7 +108,7 @@ impl Nevpt2HessianSkeletonOutput {
     }
 }
 
-/// The SC-NEVPT2 Hessian of one root on the host and what the run found
+/// The SC- or PC-NEVPT2 Hessian of one root on the host and what the run found
 /// of it: its parts under `[hessian] terms`, its checks, the energies and
 /// the frequencies.
 pub struct Nevpt2HessianOutput {
@@ -114,6 +129,8 @@ pub struct Nevpt2HessianOutput {
     /// max |z^c|, the smallest inactive gap and the Z-vector's residual.
     pub(super) multipliers: (f64, f64, f64),
     pub(super) report: Report,
+    /// `[hessian] pc_floor` under PC.
+    pub(super) pc_floor: Option<f64>,
 }
 
 /// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
@@ -242,11 +259,21 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
         "max_zc": max_zc,
         "min_inactive_gap": gap,
         "residual": residual,
-        "defect": out.report.defect,
-        "pairs": out.report.pairs,
-        "mix_step": out.report.mix_step,
         "frequencies": out.frequencies(),
     });
+    let r = &out.report;
+    match out.contraction {
+        Contraction::Sc => {
+            record["defect"] = json!(r.defect);
+            record["pairs"] = json!(r.pairs);
+            record["mix_step"] = json!(r.mix_step);
+        }
+        Contraction::Pc => {
+            record["pc_floor"] = json!(out.pc_floor);
+            record["kept"] = json!(r.kept);
+            record["lift_step"] = json!(r.lift_step);
+        }
+    }
     if let Some(q) = &shared.options::<Hessian<crate::Scf>>().coordinates {
         record["coordinates"] = json!(q);
     }
