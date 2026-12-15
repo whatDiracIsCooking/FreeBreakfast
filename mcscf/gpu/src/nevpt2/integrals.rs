@@ -474,7 +474,9 @@ where
                 self.slots[k].len()
             )));
         }
+        let _fetch = scope!(trace, "block fetch");
         self.held[k] = None;
+        let gather = scope!(trace, "gather");
         let mut end = crate::home(self.host, "nevpt2 streamed blocks'");
         let [sx, sy] = b.strides;
         let mut to = 0;
@@ -491,6 +493,7 @@ where
                 }
             }
         }
+        drop(gather);
         let mut dst = part_mut(&mut self.slots[k], 0, len);
         *self.host = Some(turn_read!(gpu.stream().upload(&mut dst, end)?)?);
         self.held[k] = Some((m, run.clone()));
@@ -784,8 +787,10 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
         if len == 0 {
             return Ok(());
         }
+        let _drain = scope!(trace, "bars drain");
         let end = crate::home(self.host, "nevpt2 streamed bars'");
         let end = turn_read!(gpu.stream().download(end, &part(&self.slots[k], 0, len))?)?;
+        let _scatter = scope!(trace, "scatter");
         let n_mo = self.frozen + c.core + c.act + c.virt;
         let ([x0, y0], swapped) = m.corner(&c, self.frozen);
         for (i, x) in rows.enumerate() {
