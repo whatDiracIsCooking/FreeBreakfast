@@ -17,6 +17,11 @@
 //!   `class_lift`'s along u within [`SAME`] relative (the same builds, Γ″
 //!   assembled in another order), and ket 1, which the direction leaves,
 //!   reports ℓ = 0 and t* infinite, exactly.
+//! - **One root** (`at_one_root_it_is_the_one_state_lift`, #4178): the
+//!   model set c_0 alone, its base walks at W = 1 with no bra, along the
+//!   breaking direction: the lifts against `class_lift`'s along u within
+//!   [`SAME`] relative, as the reduction, and the one overlap row exactly
+//!   0. Before #4178 a ket's coefficients ran past their block at one root.
 //! - **The symmetric direction lifts nothing on any ket**
 //!   (`the_symmetric_direction_lifts_nothing_on_any_ket`), ċ = (u, u):
 //!   every ℓ within [`SYMMETRIC`] (#4041's bar), every overlap exactly 0.
@@ -98,6 +103,9 @@ struct Got {
     /// Ket 0 alone: the QD lifts, and `class_lift`'s per class.
     reduction: Option<PcQdLifts>,
     single: Vec<Option<Lift>>,
+    /// c_0 alone: the lifts, and `class_lift`'s per class.
+    one_root: Option<PcQdLifts>,
+    one_single: Vec<Option<Lift>>,
     /// The symmetric direction on both kets.
     symmetric: Option<PcQdLifts>,
     /// The thin ket at floor 0: the product's and the lifts' errors, ket 0
@@ -263,14 +271,13 @@ fn add(a: &[f64], b: &[f64]) -> Vec<f64> {
     a.iter().zip(b).map(|(x, y)| x + y).collect()
 }
 
-/// The four entries' tangents along ċ (u_r = ċ_r here, each ⊥ the
-/// roots): entry (N, M)'s `Γ(u_N, c_M) + Γ(c_N, u_M)`, up into
-/// `tangents`.
+/// The n² entries' tangents along ċ (u_r = ċ_r here, each ⊥ the roots):
+/// entry (N, M)'s `Γ(u_N, c_M) + Γ(c_N, u_M)`, up into `tangents`.
 #[allow(clippy::type_complexity, reason = "the probe's tenants")]
 fn tangents(
     held: &mut Held<'_>,
     sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    (c, u): (&[Vec<f64>; 2], &[Vec<f64>; 2]),
+    (c, u): (&[Vec<f64>], &[Vec<f64>]),
     (vectors, rdms, out): (
         &mut [DeviceBuf<f64>; 2],
         &mut [DeviceBuf<f64>; 3],
@@ -279,8 +286,9 @@ fn tangents(
     scratch: &mut DeviceBuf<f64>,
     host: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    for bra in 0..2 {
-        for ket in 0..2 {
+    let roots = c.len();
+    for bra in 0..roots {
+        for ket in 0..roots {
             let a = transition(
                 held,
                 sets,
@@ -298,7 +306,7 @@ fn tangents(
                 host,
             )?;
             for k in 0..3 {
-                let at = (bra * 2 + ket) * 3 + k;
+                let at = (bra * roots + ket) * 3 + k;
                 upload(held, &add(&a[k], &b[k]), &mut out[at], 0, host)?;
             }
         }
@@ -315,13 +323,13 @@ fn rdm_parts(bufs: &[DeviceBuf<f64>], at: usize, n: usize) -> [Part<'_, f64>; 3]
     ]
 }
 
-/// The four entries' tangents as `EnergyInputs` over `base`.
+/// The `entries` entries' tangents as `EnergyInputs` over `base`.
 fn dot_entries<'a>(
     base: &EnergyInputs<'a>,
     t: &'a [DeviceBuf<f64>],
-    n: usize,
+    (n, entries): (usize, usize),
 ) -> Vec<EnergyInputs<'a>> {
-    (0..4)
+    (0..entries)
         .map(|e| {
             let [dm1, dm2, dm3] = rdm_parts(t, 3 * e, n);
             EnergyInputs {
@@ -403,8 +411,9 @@ fn own<'a>(b: EnergyInputs<'a>, shared: EnergyInputs<'a>) -> EnergyInputs<'a> {
 enum Action<'d> {
     /// The lifts along one direction's raw ċ (each ⊥ the roots), and with
     /// `true` `class_lift` of ket 0 along its part too.
-    Lifts(&'d [Vec<f64>; 2], bool),
-    /// The product along a zero direction at W = 1 on the diagonal.
+    Lifts(&'d [Vec<f64>], bool),
+    /// The product along a zero direction at W = 1 on the diagonal, of a
+    /// two-state set.
     Hvp,
 }
 
@@ -414,16 +423,16 @@ enum Outcome {
     Hvp(f64),
 }
 
-/// The model set `model` at the point: its four entries (the pairs'
-/// transition RDMs by `trans_rdm3`, state 1's own RDMs and f3 by the
-/// builders), each ket's base walks at `floor` (`class_couplings_walk` at
-/// W = 1 with its bra), then `action`.
+/// The model set `model`, one state or two, at the point: its entries (the
+/// pairs' transition RDMs by `trans_rdm3`, state 1's own RDMs and f3 by
+/// the builders), each ket's base walks at `floor` (`class_couplings_walk`
+/// at [`W`] with its bra, or at 1 with none for one state), then `action`.
 #[allow(clippy::too_many_lines, reason = "the entries, the bases, the action")]
 fn model(
     held: &mut Held<'_>,
     (f, p): (&Functional, &SaPoint<'_, '_, '_>),
     bufs: &mut Bufs,
-    (model, floor): ([&Vec<f64>; 2], f64),
+    (model, floor): (&[&Vec<f64>], f64),
     action: Action<'_>,
 ) -> Result<Outcome> {
     let counts = f.counts;
@@ -448,12 +457,15 @@ fn model(
         host,
         host_info,
     } = bufs;
-    upload(held, model[0], roots, 0, host)?;
-    upload(held, model[1], roots, dim, host)?;
-    for (k, (bra, ket)) in [(model[0], model[1]), (model[1], model[0])]
-        .into_iter()
-        .enumerate()
-    {
+    let states = model.len();
+    for (r, c) in model.iter().enumerate() {
+        upload(held, c, roots, r * dim, host)?;
+    }
+    let ordered = match model {
+        [c0, c1] => vec![(*c0, *c1), (*c1, *c0)],
+        _ => Vec::new(),
+    };
+    for (k, (bra, ket)) in ordered.into_iter().enumerate() {
         let got = transition(held, p.sets, (bra, ket), (vectors, rdms), scratch, host)?;
         for (j, x) in got.iter().enumerate() {
             upload(held, x, &mut pairs[3 * k + j], 0, host)?;
@@ -480,19 +492,22 @@ fn model(
         host,
         scratch,
     )?;
-    let b1 = builders(
-        held.gpu(0),
-        f,
-        (p.h_mo, p.b_mo),
-        p.sets,
-        &part(roots, dim, dim),
-        a1,
-        host,
-        scratch,
-    )?;
     let base_in = shared.inputs();
     let in0 = own(b0.inputs(), base_in);
-    let own1 = own(b1.inputs(), base_in);
+    let b1 = if states == 2 {
+        Some(builders(
+            held.gpu(0),
+            f,
+            (p.h_mo, p.b_mo),
+            p.sets,
+            &part(roots, dim, dim),
+            a1,
+            host,
+            scratch,
+        )?)
+    } else {
+        None
+    };
     let [d1, d2, d3] = rdm_parts(&pairs[..], 0, n);
     let p01 = EnergyInputs {
         dm1: d1,
@@ -507,18 +522,28 @@ fn model(
         dm3: d3,
         ..in0
     };
-    let entries = [in0, p01, p10, own1];
+    let entries = match &b1 {
+        Some(b1) => vec![in0, p01, p10, own(b1.inputs(), base_in)],
+        None => vec![in0],
+    };
     let blocks = shared.blocks();
     let mut bases = Vec::new();
     let mut at = 0;
-    for j in 0..2 {
+    for j in 0..states {
         for class in Class::ALL {
             if class == Class::Sijrs {
                 bases.push(Base::default());
                 continue;
             }
             let len = matrices_len(class, &counts);
-            let bra = [(&entries[j * 2 + (1 - j)], W[(1 - j) * 2 + j])];
+            let (bra, weight) = if states == 2 {
+                (
+                    vec![(&entries[j * 2 + (1 - j)], W[(1 - j) * 2 + j])],
+                    W[j * 3],
+                )
+            } else {
+                (Vec::new(), 1.0)
+            };
             let [h1, h2, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bars[..10] else {
                 unreachable!("ten bars")
             };
@@ -543,7 +568,7 @@ fn model(
                 class,
                 &counts,
                 &blocks,
-                (&entries[j * 3], W[j * 3]),
+                (&entries[j * 3], weight),
                 &bra,
                 (BATCH, floor),
                 None,
@@ -559,7 +584,7 @@ fn model(
             at += len;
         }
     }
-    let c = [model[0].clone(), model[1].clone()];
+    let c: Vec<Vec<f64>> = model.iter().map(|&c| c.clone()).collect();
     match action {
         Action::Lifts(c_dot_host, single) => {
             tangents(
@@ -570,17 +595,18 @@ fn model(
                 scratch,
                 host,
             )?;
-            upload(held, &c_dot_host[0], c_dot, 0, host)?;
-            upload(held, &c_dot_host[1], c_dot, dim, host)?;
-            let dots = dot_entries(&in0, tans, n);
+            for (r, u) in c_dot_host.iter().enumerate() {
+                upload(held, u, c_dot, r * dim, host)?;
+            }
+            let dots = dot_entries(&in0, tans, (n, states * states));
             let start = Instant::now();
             let lifts = pc_effective_hamiltonian_lifts(
                 held.gpu(0),
                 (&counts, p.sets),
                 &entries,
                 (&bases, floor),
-                part(roots, 0, 2 * dim),
-                &[(&dots[..], part(c_dot, 0, 2 * dim))],
+                part(roots, 0, states * dim),
+                &[(&dots[..], part(c_dot, 0, states * dim))],
                 (host, host_info),
                 (scratch, info),
             )?;
@@ -843,7 +869,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
                 held,
                 point,
                 bufs,
-                ([&c0, &c1], FLOOR),
+                (&[&c0, &c1], FLOOR),
                 Action::Lifts(&ket0, true),
             )?
             else {
@@ -864,13 +890,27 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
                 held,
                 point,
                 bufs,
-                ([&c0, &c1], FLOOR),
+                (&[&c0, &c1], FLOOR),
                 Action::Lifts(&both, false),
             )?
             else {
                 unreachable!("lifts asked")
             };
             got.symmetric = lifts.into_iter().next();
+
+            // One root: c_0 alone along the breaking direction.
+            let Outcome::Lifts(lifts, single, _) = model(
+                held,
+                point,
+                bufs,
+                (&[&c0], FLOOR),
+                Action::Lifts(std::slice::from_ref(&u_brk), true),
+            )?
+            else {
+                unreachable!("lifts asked")
+            };
+            got.one_root = lifts.into_iter().next();
+            got.one_single = single;
 
             // The thin ket: c_0 moved so that Sir's lifted mode sits at
             // THIN of σ_max.
@@ -884,7 +924,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             let none = [zero.clone(), zero.clone()];
             for order in [[&moved, &c1], [&c1, &moved]] {
                 for action in [Action::Hvp, Action::Lifts(&none, false)] {
-                    let error = match model(held, point, bufs, (order, 0.0), action) {
+                    let error = match model(held, point, bufs, (&order, 0.0), action) {
                         Ok(_) => "accepted".to_owned(),
                         Err(e) => e.to_string(),
                     };
@@ -893,7 +933,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
                 }
             }
             for action in [Action::Hvp, Action::Lifts(&none, false)] {
-                let ran = model(held, point, bufs, ([&moved, &c1], FLOOR), action);
+                let ran = model(held, point, bufs, (&[&moved, &c1], FLOOR), action);
                 if let Ok(Outcome::Hvp(seconds)) = ran {
                     println!("one product along one direction took {seconds:.3} s");
                 }
@@ -943,36 +983,46 @@ fn got() -> &'static Got {
     })
 }
 
+/// Ket 0's lifts `qd` against `class_lift`'s `single` per class, within
+/// [`SAME`] of the direction's largest lift (Sir's): a class that lifts
+/// nothing reads round-off, whose own relative difference is no measure.
+fn same_as_single(qd: &[Lift; 8], single: &[Option<Lift>], what: &str) {
+    let largest = single
+        .iter()
+        .flatten()
+        .map(|l| l.lift.abs())
+        .fold(0.0, f64::max);
+    let mut worst = 0.0_f64;
+    for (x, single) in single.iter().enumerate() {
+        let Some(single) = single else { continue };
+        let qd = qd[x];
+        assert_eq!(
+            qd.null,
+            single.null,
+            "{what}: {:?}'s null modes",
+            Class::ALL[x]
+        );
+        let off = (qd.lift - single.lift).abs() / single.lift.abs().max(largest);
+        worst = worst.max(off);
+        assert!(
+            off <= SAME,
+            "{what}, {:?}: ket 0 lifts {:e}, class_lift {:e}",
+            Class::ALL[x],
+            qd.lift,
+            single.lift
+        );
+    }
+    println!("{what}: ket 0 against class_lift, worst {worst:.1e} relative");
+    assert!(qd[SIR].lift > 0.0, "{what}: Sir lifts on ket 0");
+}
+
 /// The reduction (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn on_ket_zero_alone_it_is_the_one_state_lift() {
     let got = got();
     let lifts = got.reduction.as_ref().expect("the reduction ran");
-    // Relative to the direction's largest lift (Sir's): a class that lifts
-    // nothing reads round-off, whose own relative difference is no measure.
-    let largest = got
-        .single
-        .iter()
-        .flatten()
-        .map(|l| l.lift.abs())
-        .fold(0.0, f64::max);
-    let mut worst = 0.0_f64;
-    for (x, single) in got.single.iter().enumerate() {
-        let Some(single) = single else { continue };
-        let qd = lifts.lifts[0][x];
-        assert_eq!(qd.null, single.null, "{:?}'s null modes", Class::ALL[x]);
-        let off = (qd.lift - single.lift).abs() / single.lift.abs().max(largest);
-        worst = worst.max(off);
-        assert!(
-            off <= SAME,
-            "{:?}: ket 0 lifts {:e}, class_lift {:e}",
-            Class::ALL[x],
-            qd.lift,
-            single.lift
-        );
-    }
-    println!("ket 0 against class_lift: worst {worst:.1e} relative");
+    same_as_single(&lifts.lifts[0], &got.single, "the reduction");
     for (x, lift) in lifts.lifts[1].iter().enumerate() {
         assert!(
             lift.lift == 0.0 && lift.step == f64::INFINITY,
@@ -981,7 +1031,17 @@ fn on_ket_zero_alone_it_is_the_one_state_lift() {
             Class::ALL[x]
         );
     }
-    assert!(lifts.lifts[0][SIR].lift > 0.0, "Sir lifts on ket 0");
+}
+
+/// One root (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_it_is_the_one_state_lift() {
+    let got = got();
+    let lifts = got.one_root.as_ref().expect("the one-root lifts ran");
+    assert_eq!(lifts.lifts.len(), 1, "one ket");
+    same_as_single(&lifts.lifts[0], &got.one_single, "one root");
+    assert_eq!(lifts.overlaps, [[[0.0; 8]]], "one root has no bra");
 }
 
 /// The symmetric direction (the module's doc).
