@@ -6,14 +6,18 @@
 //! beside the step, which would pass its length's cap with them.
 
 use fb_basis::BasisSet;
+use fb_ci::rdm;
+use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, GradientInto};
+use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
+use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::bus::Config;
 use crate::steps::GPU0;
@@ -21,6 +25,8 @@ use crate::steps::densities::Nevpt2;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::response::Coupling;
 use crate::steps::nevpt2::response::coupling_states;
+
+use super::tenants::PreludeSpans;
 
 /// The derivative passes `DfGradient<Casscf>` runs: three for the QD-NEVPT2
 /// coupling with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), one
@@ -32,12 +38,117 @@ pub(super) fn passes(config: &Config) -> usize {
     }
 }
 
+/// What [`prelude`] leaves on gpu0 for a pass: the inactive and
+/// generalized Fock matrices, ppaa and papa, and the root's γ and Γ.
+pub(in crate::steps) struct Prelude<'l> {
+    pub(in crate::steps) inactive: DeviceScratch<'l, f64>,
+    pub(in crate::steps) generalized: DeviceScratch<'l, f64>,
+    pub(in crate::steps) ppaa: DeviceScratch<'l, f64>,
+    pub(in crate::steps) papa: DeviceScratch<'l, f64>,
+    pub(in crate::steps) gamma: DeviceScratch<'l, f64>,
+    pub(in crate::steps) gamma2: DeviceScratch<'l, f64>,
+}
+
+/// `df_gradient`'s first part, before any multiplier: the active space's
+/// integrals at the orbitals `c` and the core Hamiltonian `h`, `m` orbitals
+/// with `nc` core and `a` active, the 1- and 2-RDM of `vector` over the
+/// strings `sets`, and the Fock matrices, each on gpu0 in `t`'s tenants of
+/// the caller's `scratch`. Another step runs it once and then a pass
+/// ([`gradient::Tenants::with_adjoint`] over the layout's `body`) at each set of
+/// multipliers, D and W read down by [`download`].
+///
+/// # Errors
+/// [`Pairs::new`]'s, the active space's, the RDMs' and the Fock's.
+#[allow(
+    clippy::type_complexity,
+    reason = "the orbitals and their counts, as the step's first pass takes them"
+)]
+pub(in crate::steps) fn prelude<'l>(
+    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
+    held: &mut Held<'_>,
+    (t, scratch): (PreludeSpans, &'l Lease<'_>),
+    ((h, c, m), (nc, a), e_nuc): ((Part<'_, f64>, Part<'_, f64>, usize), (usize, usize), f64),
+    (sets, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+) -> Result<Prelude<'l>> {
+    let count = Pairs::new(m, nc, a)?.count();
+    let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
+    let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
+    let mut into = ActiveSpaceInto {
+        h_eff: part_mut(&mut h_eff, 0, a * a),
+        eri: part_mut(&mut eri_act, 0, a.pow(4)),
+        ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
+        papa: part_mut(&mut papa, 0, m * m * a * a),
+    };
+    let mut slab = scratch.pinned(GPU0, t.h_slab);
+    let e_core = manager.active_space(
+        at.0,
+        at.1,
+        held,
+        (h, c, m),
+        (nc, a),
+        e_nuc,
+        (&mut t.active_space.carve(scratch), &mut slab),
+        &mut into,
+    )?;
+    let (mut gamma, mut gamma2) = (
+        scratch.device(GPU0, t.gamma),
+        scratch.device(GPU0, t.gamma2),
+    );
+    rdm::rdm12(
+        held.gpu(GPU0),
+        sets,
+        CiLayout::Full,
+        &[1.0],
+        &vector,
+        &mut gamma,
+        &mut gamma2,
+        &mut scratch.device(GPU0, t.rdm),
+    )?;
+    let [inactive, active, generalized, g_packed] = t.matrices;
+    let (mut inactive, mut generalized) = (
+        scratch.device(GPU0, inactive),
+        scratch.device(GPU0, generalized),
+    );
+    {
+        let mut active = scratch.device(GPU0, active);
+        let mut g_packed = scratch.device(GPU0, g_packed);
+        let mut matrices = Matrices {
+            inactive: part_mut(&mut inactive, 0, m * m),
+            active: part_mut(&mut active, 0, m * m),
+            generalized: part_mut(&mut generalized, 0, m * m),
+            gradient: part_mut(&mut g_packed, 0, count),
+        };
+        fock::build(
+            manager,
+            at,
+            held,
+            (h, c, m),
+            (nc, a),
+            (e_core, &into),
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            (
+                &mut scratch.device(GPU0, t.fock),
+                scratch.pinned(GPU0, t.h_energy),
+            ),
+            &mut matrices,
+        )?;
+    }
+    Ok(Prelude {
+        inactive,
+        generalized,
+        ppaa,
+        papa,
+        gamma,
+        gamma2,
+    })
+}
+
 /// D and W, `n_ao²` each on gpu0, down through the host ends `ends` into
 /// `into`, D then W, which it hands back.
 ///
 /// # Errors
 /// A copy's or a read's failure.
-pub(super) fn download<'s>(
+pub(in crate::steps) fn download<'s>(
     held: &mut Held<'_>,
     (d, w): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
     (h_d, h_w): (PinnedScratch<'s, f64>, PinnedScratch<'s, f64>),
