@@ -770,7 +770,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                         (&W, part(&bufs.z, 0, m2)),
                         BATCH,
                         directions,
-                        (none, none, none),
+                        (none, none, none, None),
                         &mut part_mut(&mut bufs.product, 0, len),
                         (&mut bufs.host, &mut bufs.work),
                         &mut scratch,

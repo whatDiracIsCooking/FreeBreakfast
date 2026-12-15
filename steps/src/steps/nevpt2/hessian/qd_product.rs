@@ -112,7 +112,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         (w, z),
         BATCH,
         (stacks.0, stacks.1, stacks.2, None),
-        (none, none, none),
+        (none, none, none, None),
         &mut part_mut(products, 0, k * len),
         (&mut *end, &mut *h_work),
         &mut *work,
@@ -188,10 +188,13 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
             part(&*two, 2 * m2, 2 * bq),
             part(&*two, 2 * (m2 + bq), 2 * rd),
         );
+        // Each partner's weight slot is its coordinate's, as the
+        // directions': none at fixed weights.
         let p = (
             part(&*swap, 0, 2 * m2),
             part(&*swap, 2 * m2, 2 * bq),
             part(&*swap, 2 * (m2 + bq), 2 * rd),
+            None,
         );
         let into = &mut part_mut(products, k * len, 2 * len);
         let got = qd_sc_hessian_product(
