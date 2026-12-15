@@ -24,7 +24,11 @@
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
-//! `degenerate_pairs` and the `rotation_shift`.
+//! `degenerate_pairs` and the `rotation_shift`. PC's refusals on
+//! `cpp-final`'s real inputs (#943) at `pc_floor = 0`: a Schur lift within
+//! 1e-3 bohr on `hcn_sto3g`'s geometry at CAS(6,6), slow, and a class
+//! kept under 1e-10 on `h2co_c2v_sto3g`, the push gate's refusal case,
+//! the cheaper.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
@@ -412,6 +416,107 @@ fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
         &[[10, 9], [12, 11]],
         "nevpt2_hessian_pc_nh3_c3v",
     );
+}
+
+/// The error of `[hessian]` beside PC-NEVPT2 at `pc_floor = 0` on the
+/// fragment `text` (over `tests/data/nevpt2_hessian/`), into `output`:
+/// refused `Numerical`, its message printed.
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the chain reads the CASSCF's solution, which none holds.
+fn pc_refused(text: &str, output: &str) -> fb_core::error_handling::Error {
+    let dir = common::data("nevpt2_hessian");
+    let text = format!("{text}[hessian]\npc_floor = 0.0\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output(output));
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("{output}: the PC Hessian is refused");
+    };
+    println!("{output}: {error}");
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    error
+}
+
+/// The value after `named` in `message`, up to its next space.
+fn after(message: &str, named: &str) -> Option<f64> {
+    let at = message.find(named)? + named.len();
+    message[at..].split([' ', ',', ';']).next()?.parse().ok()
+}
+
+/// The Schur-lift refusal on a real input (#943, `cpp-final`'s
+/// `NearbyBranchSwitchIsRefused`): `hcn_sto3g`'s geometry with CAS(6,6)
+/// over orbitals 4 to 9, the π space and the σ pair beside it, at
+/// `pc_floor = 0`. An x or y coordinate's CP response mixes σ and π, which
+/// lifts Sir's null modes, t* 2.2e-4 to 4.6e-4 bohr, a symmetry's lift;
+/// the z coordinates lift nothing. Refused `Numerical` in one error naming
+/// every x and y coordinate with class Sir and a t* under the stated 1e-3
+/// bohr bound, three orders under the fixtures' least (6.5 bohr), and no z
+/// coordinate.
+/// Slow (#4081): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// is its fast representative, the PC chain through the product whose
+/// lifts it reads.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("hcn_sto3g.toml")).unwrap();
+    let text = (text.replace("ncas = 4", "ncas = 6"))
+        .replace("nelecas = 4", "nelecas = 6")
+        .replace("active = [5, 6, 7, 8]", "active = [4, 5, 6, 7, 8, 9]")
+        .replace("contraction = \"sc\"", "contraction = \"pc\"");
+    let error = pc_refused(&text, "nevpt2_hessian_pc_lift");
+    let m = &error.message;
+    assert!(m.contains("within 1e-3 bohr"), "{m}");
+    for x in 0..9 {
+        let named = format!(
+            "atom {}'s {}, class Sir, t* ",
+            x / 3,
+            ["x", "y", "z"][x % 3]
+        );
+        match (x % 3, after(m, &named)) {
+            (2, found) => assert!(found.is_none(), "{named}: a z coordinate lifts nothing"),
+            (_, Some(t)) => assert!(t < 1e-3, "{named}{t}"),
+            (_, None) => panic!("{named}: not named in {m}"),
+        }
+    }
+    assert!(!m.contains("'s z,"), "no z coordinate: {m}");
+}
+
+/// The kept refusal on a real input (#943, `cpp-final`'s
+/// `ThinKeptClassIsRefused`): a C2v formaldehyde, CAS(6,6) over orbitals 5
+/// to 10, at `pc_floor = 0`, where Sr and Si keep 2.9e-12 and 3.8e-12 of
+/// their metrics' largest eigenvalues. Refused `Numerical` by
+/// `nevpt2_response`'s walk, before its Lagrangian is solved, naming Sr
+/// with its kept under 1e-10 and the `pc_floor` of 1e-10 that cuts it.
+/// The push gate's refusal case, the cheaper of the two: the chain stops
+/// at the walk, 1.5 s on the gfx1200.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn a_class_kept_under_1e_10_is_refused_before_the_lagrangian() {
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
+    let error = pc_refused(&text, "nevpt2_hessian_pc_kept");
+    let m = &error.message;
+    assert!(m.contains("nevpt2_response: "), "{m}");
+    let origin = error.origin.file();
+    assert!(
+        origin.ends_with("walks.rs"),
+        "the walk's, before the solve: {origin}"
+    );
+    assert!(m.contains("pc_floor of 1e-10 cuts it"), "{m}");
+    let kept = after(m, "Sr keeps ").unwrap_or_else(|| panic!("Sr not named: {m}"));
+    assert!(kept < 1e-10, "Sr keeps {kept}");
 }
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]

@@ -58,7 +58,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
 ///    at `[hessian] pc_floor`, no partners, paired with the stacks by
 ///    three gemms, and each class's kept eigenvalue and smallest lift
-///    step reported; then the recorded pairs' own terms,
+///    step reported, every coordinate and class whose lift step is under
+///    1e-3 bohr refused in one error (a class kept under 1e-10 is
+///    `nevpt2_response`'s to refuse, before its Lagrangian); then the recorded pairs' own terms,
 ///    [`degenerate_terms`](fb_mcscf::nevpt2::hessian::degenerate_terms),
 ///    each read by the product at z = 0 in bases turned within the pairs,
 ///    with the pairs and the largest shift of E_corr in a turned basis
@@ -215,7 +217,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// PC's degenerate pair (`Unsupported`, #3367), the mixing refusal's
     /// (`Numerical`, "use PC-NEVPT2"), and the product's (SC's
     /// `Numerical` naming every refused pair; PC's as `pc_hessian_product`
-    /// raises them, a class kept under 1e-10 or a pole `Numerical`).
+    /// raises them, a pole `Numerical` unchanged, and a Schur lift within
+    /// 1e-3 bohr, `Numerical` naming every coordinate, class and t*).
     fn compute(
         out: &mut Nevpt2HessianResponseOutput,
         view: &View<'_, MainBus, Self>,

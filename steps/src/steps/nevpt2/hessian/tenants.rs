@@ -245,6 +245,9 @@ pub(super) fn layout(
         Contraction::Pc => Some(Pc {
             floor: HessianTable::floor(&shared.config),
             lwork: syevd_lwork(1..=a.pow(3).max(2 * a * a), lwork)?,
+            keyed: (shared.options::<crate::steps::hessian::sum::Hessian<crate::Scf>>())
+                .coordinates
+                .is_some(),
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;

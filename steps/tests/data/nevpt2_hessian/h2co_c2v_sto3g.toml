@@ -1,0 +1,23 @@
+# h2co_c2v_sto3g, cpp-final's ThinKeptClassIsRefused input (#943): a C2v
+# formaldehyde, CAS(6,6) over orbitals 5 to 10, where Sr's and Si's
+# metrics keep real modes between the round-off cut and 1e-10 of their
+# largest. A test adds [hessian] at pc_floor = 0.
+[molecule]
+xyz = "h2co_c2v_sto3g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 6
+nelecas = 6
+active = [5, 6, 7, 8, 9, 10]
+conv_tol_grad = 1e-10
+[nevpt2]
+contraction = "pc"

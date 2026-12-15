@@ -1717,6 +1717,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gfx1200 in debug;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate`
+  (`tests/device/nevpt2_hessian_device.rs`), the one-root PC Hessian on
+  `hcn_sto3g`'s geometry at CAS(6,6) and `pc_floor = 0` refused for
+  Sir's Schur lift within 1e-3 bohr on every x and y coordinate and no z
+  (#4081), one chain to the product, 35 s on the gfx1200 in debug;
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
+  representative.
 - `fb-steps`' `qd_nevpt2_hessian_example` (`tests/device/examples.rs`),
   `examples/qd_nevpt2_hessian.toml` through the binary, QD state 1 of H4
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;

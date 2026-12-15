@@ -760,9 +760,15 @@ with the coordinates' stacks by three gemms, Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ 
 SC's chain's as it stands. Its report, and `hessian.json`'s, holds
 `pc_floor`, each class's `kept` at the point and its `lift_step`, the
 smallest t* over the coordinates in bohr (null where nothing lifts), in
-PySCF's class order. Until #4081 the refusals above are the library's as
-they stand (a kept class or a pole `Numerical` from `pc_hessian_product`,
-a lift under 1e-3 bohr reported and not refused). A pair the
+PySCF's class order. The kept refusal is `nevpt2_response`'s walk
+backwards in a Hessian's run (`steps/src/steps/nevpt2/response/walks.rs`),
+from `pc_adjoint`'s class energies at the floor, so no Lagrangian is
+solved for a Hessian it refuses; a `[gradient]` alone, at the energy's
+cut, is not refused. The lift refusal is the step's, over
+`pc_hessian_product`'s lifts, against `LIFT_BOUND`, 1e-3 bohr, a stated
+convention and no key, each coordinate named by its index in `[hessian]
+coordinates` or, without it, by its atom and axis. A pole comes back from
+`pc_adjoint` and the product with its kind and message unchanged. A pair the
 degenerate-pair rule records is taken by "A degenerate inactive pair"
 below.
 
