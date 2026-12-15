@@ -10,7 +10,7 @@ use std::ops::DerefMut;
 use fb_ci::sigma::Sigma;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -24,20 +24,26 @@ use fb_mcscf::nevpt2::hessian_product::{
     sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
+use fb_mcscf::nevpt2::pc_lift::Lift;
+use fb_mcscf::nevpt2::sc::Class;
 
+use super::LIFT_BOUND;
 use super::qd_product::QdTerms;
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
 use crate::steps::{GPU0, OP_N, OP_T};
 
 /// PC's walks at the run's floor and `syevd`'s work at every order of
-/// its largest basis, `max(n_act³, 2 n_act²)`, as `nevpt2_response`'s;
-/// none under SC.
+/// its largest basis, `max(n_act³, 2 n_act²)`, as `nevpt2_response`'s,
+/// and how a refused coordinate is named; none under SC.
 #[derive(Clone, Copy)]
 pub(super) struct Pc {
     /// `[hessian] pc_floor` ([`HessianTable::floor`](crate::HessianTable::floor)).
     pub(super) floor: f64,
     pub(super) lwork: usize,
+    /// Whether `[hessian] coordinates` is written: a refused coordinate
+    /// is named by its index there, else by its Cartesian label.
+    pub(super) keyed: bool,
 }
 
 /// The fewest directions a chunk of the SC product takes: one direction
@@ -266,8 +272,9 @@ pub(super) struct PcTerms<'l> {
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
-/// [`pc_hessian_product`]'s, as they stand (a class kept below 1e-10 and
-/// a pole among them); a gemm's or a read's failure.
+/// [`pc_hessian_product`]'s, as they stand (a pole among them, its kind
+/// and message unchanged); [`lift_refusal`]'s; a gemm's or a read's
+/// failure.
 #[allow(
     clippy::too_many_arguments,
     reason = "pc_hessian_product's, the stacks in place of the directions"
@@ -333,6 +340,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
             OP_T, OP_N, ki, ki, rows, 1.0, stack, rows, &field, rows, beta, pairing, ki,
         )?;
     }
+    lift_refusal(&got.lifts, pc.keyed)?;
     let hvp = down(held, h_hvp, paired, k * k)?;
     let mut kept = [0.0; 8];
     let mut lift_step = [None; 8];
@@ -352,4 +360,41 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         degenerate,
         rotation_shift: 0.0,
     })
+}
+
+/// The one-root PC Hessian's refusal of a Schur lift within
+/// [`LIFT_BOUND`] (`docs/nevpt2_hessian.md`, "PC") over each coordinate's
+/// `lifts` along its own t, its CI part the CP response, so t\* is in
+/// bohr: every coordinate and class under the bound named in one
+/// `Numerical` with its t\*, by its index in `[hessian] coordinates`
+/// where `keyed`, else by its atom and axis.
+///
+/// # Errors
+/// `Numerical` as above.
+fn lift_refusal(lifts: &[[Lift; 8]], keyed: bool) -> Status {
+    let mut refused = Vec::new();
+    for (i, classes) in lifts.iter().enumerate() {
+        let name = match keyed {
+            true => format!("coordinate {i}"),
+            false => format!("atom {}'s {}", i / 3, ["x", "y", "z"][i % 3]),
+        };
+        for (class, lift) in Class::ALL.iter().zip(classes) {
+            if lift.step < LIFT_BOUND {
+                refused.push(format!(
+                    "{name}, class {class:?}, t* {:.3e} bohr",
+                    lift.step
+                ));
+            }
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(()),
+        false => Err(Error::numerical(format!(
+            "nevpt2_hessian_response: the PC-NEVPT2 Hessian has no analytic form along these \
+             coordinates: a null mode of a class's metric, lifted along each, reaches the cut \
+             within {LIFT_BOUND:e} bohr, where the PC surface switches branch inside a \
+             vibrational or finite-difference step; {}",
+            refused.join("; ")
+        ))),
+    }
 }

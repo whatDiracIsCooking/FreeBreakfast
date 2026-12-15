@@ -67,7 +67,8 @@ use walks::walk_back as walk;
 /// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
-///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`): E_corr
+///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`,
+///    where a class kept below 1e-10 is refused before the solve): E_corr
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf]
 ///    response_tolerance` and the symmetry gate, refused past 1e-8.
 ///
@@ -166,7 +167,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
-    /// walk's (a PC refusal, the step's error), z^c's (`Numerical` for a
+    /// walk's (a PC refusal, the step's error; in a Hessian's run a PC class
+    /// kept below 1e-10, `Numerical`), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
     /// and the gate's, `Numerical` naming the block past 1e-8.
     fn compute(
@@ -222,6 +224,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
                 let mut dropped = [0u64; 8];
                 let counts = f.counts;
+                // A Hessian's run refuses PC's thin kept classes in the walk,
+                // before the Lagrangian is solved.
+                let hessian =
+                    (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
                 // Λ on the host, the `Output`'s (`layout`'s leaves it no span
                 // on gpu0).
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev);
@@ -260,7 +266,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                          host,
                          scratch| {
                             walk(
-                                (pc, crate::HessianTable::floor(&shared.config)),
+                                (pc, crate::HessianTable::floor(&shared.config), hessian),
                                 (gpu, &counts, (built, source), bars),
                                 (lambda, host, scratch),
                                 (&mut host_info, &mut info),

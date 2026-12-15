@@ -6,15 +6,16 @@
 
 use std::ops::DerefMut;
 
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
+use fb_mcscf::nevpt2::pc_lift::KEPT;
 use fb_mcscf::nevpt2::qd_adjoint::{Handoff, QdBuilt};
-use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
+use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
+use fb_mcscf::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 
 /// The class walk backwards over `built`'s inputs and the blocks `blocks`
 /// (`built`'s own, or the streamed source over B's host end), SC's or
@@ -23,13 +24,21 @@ use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
 /// pc_floor` in a Hessian's run, else the energy's 0), its widest batch
 /// the scratch holds; PC's dropped counts into `dropped`, its
 /// energies handed back as SC's, the norms and amplitudes empty, which is
-/// all the Lagrangian reads of them.
+/// all the Lagrangian reads of them. In a Hessian's run (`hessian`) PC's
+/// classes kept below [`KEPT`] of their metrics' largest eigenvalues are
+/// refused here, before the Lagrangian is solved
+/// (`docs/nevpt2_hessian.md`, "PC").
+///
+/// # Errors
+/// The walk's; in a Hessian's run under PC, `Numerical` naming every
+/// class kept below [`KEPT`], its kept, and the `[hessian] pc_floor` of
+/// [`KEPT`] that cuts it.
 #[allow(
     clippy::type_complexity,
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
 pub(super) fn walk_back<'a>(
-    (pc, floor): (bool, f64),
+    (pc, floor, hessian): (bool, f64, bool),
     (gpu, counts, (built, blocks), bars): (
         &fb_core_gpu::device::GpuResources,
         &fb_mcscf::nevpt2::integrals::Counts,
@@ -78,6 +87,9 @@ pub(super) fn walk_back<'a>(
     for (to, class) in dropped.iter_mut().zip(&e.classes) {
         *to = class.dropped as u64;
     }
+    if hessian {
+        thin_kept(&e.classes)?;
+    }
     Ok(ClassEnergies {
         classes: e.classes.map(|c| ClassEnergy {
             norm: 0.0,
@@ -86,6 +98,30 @@ pub(super) fn walk_back<'a>(
         }),
         total: e.total,
     })
+}
+
+/// The one-root PC Hessian's refusal of a thin kept class
+/// (`docs/nevpt2_hessian.md`, "PC"): every class whose smallest kept
+/// metric eigenvalue is positive and under [`KEPT`] of its largest, named
+/// in one `Numerical` with its kept; a class with no kept mode is the
+/// walk's to refuse, and Sijrs has no metric.
+///
+/// # Errors
+/// `Numerical` as above.
+fn thin_kept(classes: &[pc::ClassEnergy; 8]) -> Status {
+    let thin: Vec<String> = (Class::ALL.iter().zip(classes))
+        .filter(|(_, c)| c.kept > 0.0 && c.kept < KEPT)
+        .map(|(class, c)| format!("{class:?} keeps {:.3e}", c.kept))
+        .collect();
+    match thin.is_empty() {
+        true => Ok(()),
+        false => Err(Error::numerical(format!(
+            "nevpt2_response: the PC-NEVPT2 Hessian is not attainable where a class keeps a \
+             metric eigenvalue under {KEPT:e} of its largest: {}; a [hessian] pc_floor of \
+             {KEPT:e} cuts it",
+            thin.join(", ")
+        ))),
+    }
 }
 
 /// E\[W\]'s builders and a forward QD walk over the Lagrangian's tenants

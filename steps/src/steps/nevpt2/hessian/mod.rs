@@ -80,6 +80,15 @@ use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 /// "PC").
 pub(crate) const PC_FLOOR: f64 = 1e-10;
 
+/// The least Schur-lift step t\* the one-root PC Hessian takes along a
+/// coordinate, bohr (`docs/nevpt2_hessian.md`, "PC"): a stated
+/// convention, not a measurement. Closer than this a lifted null mode of a
+/// class's metric crosses the cut inside a vibrational or
+/// finite-difference step, where the PC surface switches branch and one
+/// analytic Hessian does not represent it, so a coordinate and class with
+/// t\* under it are refused.
+pub(crate) const LIFT_BOUND: f64 = 1e-3;
+
 impl crate::HessianTable {
     /// The floor PC's walks take in a run of `config`: `[hessian]
     /// pc_floor`, absent 1e-10, where `[hessian]` is written, so a
