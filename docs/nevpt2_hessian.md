@@ -352,8 +352,10 @@ shares is T's full second derivative: the skeleton and mixed shares by
 exact polarization at the roots ± C S, S = (n/4) 𝒵, 𝒵 the symmetric matrix
 of the ζ; the xx share from `relaxed_hessian`'s operator at the folded
 transition RDMs less its value at zero RDMs (the exponential's ½ κ²
-against the gradient included, so nothing is added off stationarity) and
-the CI part from sigmas and two Gram matrices. Every share drops the core
+against the gradient included, so nothing is added off stationarity), the
+CI part from sigmas and two Gram matrices, and the orbital–CI part from the
+transition orbital gradient at the folded RDMs' first-order change along
+each column. Every share drops the core
 energy: it multiplies ⟨c_s|c_r⟩, whose derivatives along C e^κ and e^A c
 vanish.
 
