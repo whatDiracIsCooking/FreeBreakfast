@@ -10,7 +10,7 @@ use std::ops::DerefMut;
 use fb_ci::sigma::Sigma;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -20,14 +20,12 @@ use fb_mcscf::nevpt2::hessian::{
     Coordinates, ProductTerms, degenerate_pairs, degenerate_terms, sc_product_terms,
 };
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product, pc_hessian_product_scratch, product_len, qd_sc_hessian_product_scratch,
-    sc_hessian_product_scratch,
+    pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
+    qd_sc_hessian_product_scratch, sc_hessian_product_scratch,
 };
-use fb_mcscf::nevpt2::{
-    hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift, sc::Class,
-};
+use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
 
-use super::LIFT_BOUND;
+use super::pc_qd::lift_refusal;
 use super::qd_product::QdTerms;
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
@@ -48,12 +46,14 @@ pub(super) struct Pc {
 
 /// The fewest directions a chunk of the SC product takes: one direction
 /// and its partner, two sets (`sc_hessian_product`'s least where
-/// partnered); PC's, which has no partners, one; a QD state's, a
-/// partnered pair's two directions and two partners, four sets.
+/// partnered); PC's at one root, which has no partners, one; a QD
+/// state's, a partnered pair's two directions and two partners, four
+/// sets, PC's too, whose partners pair a refused pair for the Schur
+/// lift's block refusal.
 const fn least_directions(pc: bool, qd: bool) -> usize {
     match (pc, qd) {
-        (true, _) => 1,
-        (false, true) => 4,
+        (true, false) => 1,
+        (_, true) => 4,
         (false, false) => 2,
     }
 }
@@ -81,7 +81,10 @@ pub(super) fn directions(
 ) -> Result<usize> {
     let bytes = |w: usize| {
         match (pc, qd) {
-            (Some(pc), _) => pc_hessian_product_scratch(f, sigma, w, (BATCH, pc.lwork)),
+            (Some(pc), Some(roots)) => {
+                qd_pc_hessian_product_scratch(f, sigma, roots, w, (BATCH, pc.lwork))
+            }
+            (Some(pc), None) => pc_hessian_product_scratch(f, sigma, w, (BATCH, pc.lwork)),
             (None, Some(roots)) => qd_sc_hessian_product_scratch(f, sigma, roots, w, BATCH),
             (None, None) => sc_hessian_product_scratch(f, sigma, w, BATCH),
         }
@@ -90,9 +93,9 @@ pub(super) fn directions(
     let first = least_directions(pc.is_some(), qd.is_some());
     let least = bytes(first)?;
     let room = limit.unwrap_or(DEFAULT_MEM_PER_GPU);
-    let last = match pc {
-        Some(_) => k.max(first),
-        None => k.max(4),
+    let last = match (pc, qd) {
+        (Some(_), None) => k.max(first),
+        _ => k.max(4),
     };
     #[allow(
         clippy::disallowed_methods,
@@ -108,7 +111,8 @@ pub(super) fn directions(
             None => format!("[eri] mem_per_gpu unset, its default {DEFAULT_MEM_PER_GPU} B"),
         };
         let what = match (pc, qd) {
-            (Some(_), _) => "the PC product's least, one direction,",
+            (Some(_), Some(_)) => "the PC-QD product's least, two directions and their partners,",
+            (Some(_), None) => "the PC product's least, one direction,",
             (None, Some(_)) => "the SC-QD product's least, two directions and their partners,",
             (None, None) => "the SC product's least, one direction and its partner,",
         };
@@ -340,7 +344,8 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
             OP_T, OP_N, ki, ki, rows, 1.0, stack, rows, &field, rows, beta, pairing, ki,
         )?;
     }
-    lift_refusal(&got.lifts, pc.keyed)?;
+    let per_ket: Vec<&[[Lift; 8]]> = (got.lifts.iter()).map(std::slice::from_ref).collect();
+    lift_refusal(&per_ket, pc.keyed, false)?;
     let hvp = down(held, h_hvp, paired, k * k)?;
     let mut kept = [0.0; 8];
     let mut lift_step = [None; 8];
@@ -360,41 +365,4 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         degenerate,
         rotation_shift: 0.0,
     })
-}
-
-/// The one-root PC Hessian's refusal of a Schur lift within
-/// [`LIFT_BOUND`] (`docs/nevpt2_hessian.md`, "PC") over each coordinate's
-/// `lifts` along its own t, its CI part the CP response, so t\* is in
-/// bohr: every coordinate and class under the bound named in one
-/// `Numerical` with its t\*, by its index in `[hessian] coordinates`
-/// where `keyed`, else by its atom and axis.
-///
-/// # Errors
-/// `Numerical` as above.
-fn lift_refusal(lifts: &[[Lift; 8]], keyed: bool) -> Status {
-    let mut refused = Vec::new();
-    for (i, classes) in lifts.iter().enumerate() {
-        let name = match keyed {
-            true => format!("coordinate {i}"),
-            false => format!("atom {}'s {}", i / 3, ["x", "y", "z"][i % 3]),
-        };
-        for (class, lift) in Class::ALL.iter().zip(classes) {
-            if lift.step < LIFT_BOUND {
-                refused.push(format!(
-                    "{name}, class {class:?}, t* {:.3e} bohr",
-                    lift.step
-                ));
-            }
-        }
-    }
-    match refused.is_empty() {
-        true => Ok(()),
-        false => Err(Error::numerical(format!(
-            "nevpt2_hessian_response: the PC-NEVPT2 Hessian has no analytic form along these \
-             coordinates: a null mode of a class's metric, lifted along each, reaches the cut \
-             within {LIFT_BOUND:e} bohr, where the PC surface switches branch inside a \
-             vibrational or finite-difference step; {}",
-            refused.join("; ")
-        ))),
-    }
 }

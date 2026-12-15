@@ -15,8 +15,9 @@
 //!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted, and
 //!   plan the chain.
 //! - Past every refusal, what the chain does not build yet, `Unsupported`
-//!   naming its issue in place of the generic miss: a PC-QD state's
-//!   (#3370). A QD state's Hessian at equal weights, under `terms` and in
+//!   naming its issue in place of the generic miss: a PC-QD state's at a
+//!   written `pc_floor` other than 0 (#4214). A PC-QD state's without it
+//!   (#3370) or an SC-QD state's Hessian at equal weights, under `terms` and in
 //!   coordinates too, and at 0.4/0.2/0.4 (#4124), plans the sum `nevpt2_hessian` with
 //!   `nevpt2_eigenvector_response` and `nevpt2_hessian_response`. A
 //!   one-root SC Hessian, in Cartesians or in coordinates, plans the
@@ -271,8 +272,9 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
     );
 }
 
-/// Past every refusal a PC-QD state's Hessian is refused as not built
-/// (#3370); at equal weights and at 0.4/0.2/0.4, which #3368 refused
+/// Past every refusal a PC-QD state's Hessian at a written `pc_floor`
+/// other than 0 is refused as not built (#4214), and without it, or at 0,
+/// plans its sum (#3370); at equal weights and at 0.4/0.2/0.4, which #3368 refused
 /// (#4124), a QD state's Hessian plans
 /// the sum `nevpt2_hessian` with `nevpt2_eigenvector_response` and
 /// `nevpt2_hessian_response`, under `[hessian] terms`, in coordinates and
@@ -283,10 +285,17 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
 #[test]
 fn the_chain_plans_its_sum_at_fixed_weights() {
     let sa3 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.4, 0.2, 0.4]\n";
-    let tables = format!("{SA2}[nevpt2]\nquasi_degenerate = true\n[hessian]\nroot = 1\n");
-    let error = refused(&tables, ErrorKind::Unsupported, &["contraction = \"pc\""]);
-    not_built(&error, "#3370");
+    let pc = "[nevpt2]\nquasi_degenerate = true\n";
+    let tables = format!("{SA2}{pc}[hessian]\nroot = 1\npc_floor = 1e-10\n");
+    let error = refused(
+        &tables,
+        ErrorKind::Unsupported,
+        &["pc_floor", "contraction = \"pc\""],
+    );
+    not_built(&error, "#4214");
     for tables in [
+        format!("{SA2}{pc}[hessian]\nroot = 1\n"),
+        format!("{SA2}{pc}[hessian]\nroot = 1\npc_floor = 0\n"),
         format!("{SA2}{QD}[hessian]\nroot = 1\n"),
         format!("{SA2}{QD}[hessian]\nroot = 1\nterms = true\n"),
         format!("{SA2}{QD}[hessian]\nroot = 1\n{}", key(&identity(9))),

@@ -26,7 +26,8 @@ use fb_mcscf::nevpt2::hessian::{
     degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
 };
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product_scratch, product_len, qd_sc_hessian_product_scratch,
+    pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
+    qd_sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 use fb_mcscf::nevpt2::sc::Batch;
@@ -253,6 +254,9 @@ pub(super) fn layout(
     let limit = shared.options::<EriStep>().mem_per_gpu;
     let directions = directions(f, &sigma, (x, pc, quasi.then_some(r)), limit)?;
     let (product, product_host, product_work) = match pc {
+        Some(pc) if quasi => {
+            qd_pc_hessian_product_scratch(f, &sigma, r, directions, (BATCH, pc.lwork))?
+        }
         Some(pc) => pc_hessian_product_scratch(f, &sigma, directions, (BATCH, pc.lwork))?,
         None if quasi => qd_sc_hessian_product_scratch(f, &sigma, r, directions, BATCH)?,
         None => {
@@ -264,6 +268,9 @@ pub(super) fn layout(
         }
     };
     let (pc_len, degenerate) = match pc {
+        // Every direction's product and a refused pair's two, and the
+        // pairing; a QD state's degenerate pairs are not built (#4215).
+        Some(_) if quasi => ([(x + 2) * product_len(f, rd), x * x], (0, 0)),
         Some(_) => (
             [x * product_len(f, dim), x * x],
             degenerate_scratch(f, dim, x),

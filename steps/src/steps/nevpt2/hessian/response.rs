@@ -172,7 +172,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// the rotation terms' four `k n_mo²` stacks), the explicit pass's on
     /// every other GPU, the manager's lock and every GPU's; under PC, the
     /// product's base walks' U, V, M and M_Δ on the heap, a slab each
-    /// (`pc_hessian_product_pool`'s at one root).
+    /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's).
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -203,8 +203,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         }
         lock_eri_and_every_gpu(budget);
         let x = 3 * shared.dims.n_atom;
+        let roots = t.qd.as_ref().map_or(1, |q| q.weights.len());
         let slabs = match t.pc {
-            Some(_) => pc_hessian_product_pool(&f.counts, 1)
+            Some(_) => pc_hessian_product_pool(&f.counts, roots)
                 .map(|len| budget.heap(len))
                 .collect(),
             None => Vec::new(),

@@ -64,6 +64,12 @@ pub struct Report {
     /// nothing lifts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lift_step: Option<[Option<f64>; 8]>,
+    /// Under PC at a QD state, `kept` of each ket in turn (`kept` the least).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ket_kept: Option<Vec<[f64; 8]>>,
+    /// Under PC at a QD state, `lift_step` of each ket's own lift in turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ket_lift_step: Option<Vec<[Option<f64>; 8]>>,
     /// Under PC, the inactive pairs `[p, q]` (q < p) its degenerate-pair
     /// rule took, unrotated, every pair under its 1e-4 Eh reach and every
     /// pair of a cluster they chain together, their terms the `degenerate`
@@ -104,7 +110,7 @@ pub struct Nevpt2HessianResponseOutput {
     /// The directions a chunk of the product takes, the budget's.
     pub(super) directions: usize,
     /// Under PC, the heap slabs its product's base walks report U, V, M
-    /// and M_Δ on (`pc_hessian_product_pool`'s at one root); none under
+    /// and M_Δ on (`pc_hessian_product_pool`'s at its roots); none under
     /// SC.
     pub(super) pool: HeldPool,
 }
@@ -336,6 +342,10 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["pc_floor"] = json!(out.pc_floor);
             record["kept"] = json!(r.kept);
             record["lift_step"] = json!(r.lift_step);
+            if r.ket_kept.is_some() {
+                record["ket_kept"] = json!(r.ket_kept);
+                record["ket_lift_step"] = json!(r.ket_lift_step);
+            }
             record["degenerate_pairs"] = json!(r.degenerate_pairs);
             record["degenerate_clusters"] = json!(r.degenerate_clusters);
             record["rotation_shift"] = json!(r.rotation_shift);

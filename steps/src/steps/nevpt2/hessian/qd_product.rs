@@ -24,13 +24,18 @@ use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::{GPU0, OP_N, OP_T};
 
 /// What a QD state's product hands the step: Σ ⟨t_i, product(t_j)⟩, `k ×
-/// k` column-major, (i, j) at `i + k j`, not symmetrized; the pairs taken
-/// again as each other's partners; and the largest accepted defect over
-/// every ket's and every coupling's, 0 when none.
+/// k` column-major, (i, j) at `i + k j`, not symmetrized; under SC the
+/// pairs taken again as each other's partners and the largest accepted
+/// defect over every ket's and every coupling's, 0 when none; under PC,
+/// none and 0, and per ket each class's smallest kept metric eigenvalue
+/// over its largest and smallest t* over the coordinates, bohr, `None`
+/// where nothing lifts, in `Class::ALL`'s order.
 pub(super) struct QdTerms {
     pub(super) hvp: Vec<f64>,
     pub(super) pairs: Vec<(usize, usize)>,
     pub(super) defect: f64,
+    pub(super) kept: Option<Vec<[f64; 8]>>,
+    pub(super) lift_step: Option<Vec<[Option<f64>; 8]>>,
 }
 
 /// Σ ⟨t_i, product(t_j)⟩ of a QD state (the step's doc, stage 4): every
@@ -244,12 +249,19 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
              their empty perturbers' energy is not a quadratic form on the pair{refused}"
         )));
     }
-    Ok(QdTerms { hvp, pairs, defect })
+    Ok(QdTerms {
+        hvp,
+        pairs,
+        defect,
+        kept: None,
+        lift_step: None,
+    })
 }
 
 /// The step's report (`nevpt2_hessian_response.json`) from its parts'
 /// findings: the product's, SC's or a QD state's partnered pairs and
-/// defect, PC's kept eigenvalues, lift steps, degenerate pairs, their
+/// defect, PC's kept eigenvalues and lift steps (a PC-QD state's least
+/// over its kets, and each ket's), degenerate pairs, their
 /// clusters and rotation shift; the mixing step `mix`, infinite where nothing mixes;
 /// the tangents' `found`, and max |θ| and ζ's `zeta_shares` a QD state's.
 pub(super) fn report(
@@ -267,13 +279,27 @@ pub(super) fn report(
         Product::Pc(pc) => Some(pc),
         _ => None,
     };
+    // A PC-QD state's per ket, and each class's least over its kets.
+    let kets = match product {
+        Product::Qd(qd) => qd.kept.as_ref().zip(qd.lift_step.as_ref()),
+        _ => None,
+    };
+    let least = kets.map(|(kept, steps)| {
+        let kept: [f64; 8] =
+            std::array::from_fn(|c| (kept.iter()).fold(f64::INFINITY, |l, k| l.min(k[c])));
+        let steps: [Option<f64>; 8] =
+            std::array::from_fn(|c| (steps.iter()).filter_map(|s| s[c]).reduce(f64::min));
+        (kept, steps)
+    });
     Report {
         defect,
         pairs,
         mix_step: mix.is_finite().then_some(mix),
         max_kappa_oo: found.max_kappa_oo,
-        kept: pc.map(|pc| pc.kept),
-        lift_step: pc.map(|pc| pc.lift_step),
+        kept: pc.map(|pc| pc.kept).or(least.map(|l| l.0)),
+        lift_step: pc.map(|pc| pc.lift_step).or(least.map(|l| l.1)),
+        ket_kept: kets.map(|k| k.0.clone()),
+        ket_lift_step: kets.map(|k| k.1.clone()),
         degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
         degenerate_clusters: pc.map(|pc| clusters(&pc.pairs)),
         rotation_shift: pc.map(|pc| pc.rotation_shift),
