@@ -175,7 +175,7 @@ use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::pc::{
     ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Solved, Walk, dispatch,
     finish, h1e_v_dims, matrices, n1, one_body, regroup_scratch, shares, sizes, slab_dims, t_dims,
-    t1_dims, transition_matrices, tuples, walked, y_dims,
+    t1_dims, transition_matrices, tuples, u_at, walked, y_dims,
 };
 use super::qd::states;
 use super::sc::{Batch, Class, EnergyInputs, without_overlap};
@@ -1027,8 +1027,18 @@ where
     let d2 = d * d;
     let solved = match &fixed {
         None => {
-            let solved =
-                walk.solve_class(class, &get, d, floor, (&mut t, &mut t1), &mut region, info)?;
+            // U stays on the device unless reported: d·m doubles, past
+            // the allocation record at n_act = 8 (#4120).
+            let solved = walk.solve_class(
+                class,
+                &get,
+                d,
+                floor,
+                (&mut t, &mut t1),
+                &mut region,
+                report,
+                info,
+            )?;
             // The solve's S, K and S₁, V and σ, where `solve_class` left
             // them in its region: S and K symmetrized at 0 and d², V at
             // 2d², σ at 7d², S₁ at 7d² + 3d.
@@ -1059,14 +1069,19 @@ where
                     0.0
                 },
                 kept: h.sigma[dropped] / s_max,
-                u: h.u.clone(),
+                u: Vec::new(),
             }
         }
     };
     let m = solved.lambda.len();
     let mi = dispatch(class, m)?;
     let mut u = part_mut(&mut u, 0, d * m);
-    walk.put(&mut u, solved.u.iter().copied())?;
+    match &fixed {
+        Some((h, _)) => walk.put(&mut u, h.u.iter().copied())?,
+        None => gpu
+            .stream()
+            .copy_device(&mut u, &part(&region, u_at(d), d * m))?,
+    }
     let u = part(&u, 0, d * m);
     // A fixed walk's T = S U and t1 = S₁ᵀ U over the held matrices, or
     // its own inputs' (the module's "The fixed walk").
@@ -1729,7 +1744,10 @@ where
         *to += v;
     }
     if report {
-        seen.u.clone_from(&solved.u);
+        seen.u = match &fixed {
+            Some((h, _)) => h.u.clone(),
+            None => solved.u,
+        };
         seen.lambda.clone_from(&solved.lambda);
         seen.core_bar = core_bar;
         seen.virt_bar = virt_bar;
@@ -1746,7 +1764,7 @@ where
             dropped: solved.dropped,
             cut: solved.cut,
             kept: solved.kept,
-            u: solved.u,
+            u: Vec::new(),
             g,
         },
         couplings,
