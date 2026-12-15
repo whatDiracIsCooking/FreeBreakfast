@@ -86,6 +86,13 @@
 //! weights, the rotating pairs staying the built ones': at one-hot e_I it
 //! is root I's own parameter Hessian, the state average's sum's.
 //!
+//! **The CI rows' solve** ([`RelaxedHessian::respond`]) is the coupled
+//! product's CI rows at x_o and Θ zero solved for a given right-hand side
+//! g, `P (H₀ − E_r) x_c,r = P g_r` a root of weight: step 3's solve, one
+//! unpreconditioned `pcg` a root over the block on `P (H₀ − E_r)` in the
+//! roots' layout, with no H, no H′ and no H_oc, so no J/K pass. The block
+//! solve's w is it (`crate::zvector`, "The block solve").
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Response::new`] in `mem_budget` and carved once a body
 //! ([`Response::carve`]), with [`fb_recipes::pcg::Pcg`]'s among it.
@@ -95,11 +102,13 @@
 //! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
 //! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], a block a root's solve, H's J/K one pass a block with [`Hessian::block`] |
 //! | `apply_coupled`, with `theta` | [`RelaxedHessian::apply_coupled`], Θ over the rotating pairs alone, the CI rows in the roots' sector by the symmetric layout |
+//! | `couple`, one column or a block | [`RelaxedHessian::respond`], its w alone, to the caller's absolute stop shared over the roots of weight; H_oc w is [`RelaxedHessian::apply_coupled`]'s at x_o = 0 |
 //! | `RelaxedHessian::delta` | [`RelaxedHessian::delta`], scaled, projected and in the full layout, with its part along the roots |
 //! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
 //! | `response_tolerance` | [`RelaxedHessian::response_tolerance`], 1e-8 by default |
 //! | `response_max_iterations` | fixed at the C++ default, 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
-//! | `respond`, `couple`, `coupling`, the mixing flags, `pcg_ci_response` | not ported: a CI or a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
+//! | `respond`, a column's response and its transition RDMs | private, inside [`LinearOperator::apply`] |
+//! | `coupling`, the mixing flags, `pcg_ci_response` | not ported: a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
 
 use contracts::debug_requires;
 use fb_ci::rdm;
@@ -109,7 +118,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -608,6 +617,161 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         RelaxedHessian {
             at: weights,
             ..self
+        }
+    }
+
+    /// x_c whose CI rows in [`RelaxedHessian::apply_coupled`] at x_o and Θ
+    /// zero are `g`'s off the roots, on k columns (the module's "The CI
+    /// rows' solve"): `P (H₀ − E_r) x_c,r = P g_r` for each root of weight
+    /// of the products' weights, x_c,r zero for a root of weight 0. `g` and
+    /// `into` are in the coupled product's CI coordinates, the full layout,
+    /// root r's at `r L` of a column's `L R`, and `into` comes off every
+    /// root. One unpreconditioned `pcg` solve a root of weight over the k
+    /// columns, from zero, each column to `tolerance / √R₊` on its true
+    /// residual, R₊ the roots of weight, so that a column's CI rows are
+    /// within `tolerance` over every root. No J/K pass: H, H′ and H_oc are
+    /// not taken. It overwrites the response [`RelaxedHessian::delta`]
+    /// reads, and [`Self::counts`] does not count it.
+    ///
+    /// # Errors
+    /// `pcg`'s `Divergence` for a direction `P (H₀ − E_r)` is not positive
+    /// along, `MaxIterationsExceeded` past 200 sweeps, an enqueue's or a
+    /// launch's failure.
+    #[debug_requires(le!(1, k) && le!(k, self.t.shape.k), "a column, at most the layout's block")]
+    #[debug_requires(
+        le!(k * self.t.shape.roots * self.t.shape.full(), g.len())
+            && le!(k * self.t.shape.roots * self.t.shape.full(), into.len()),
+        "g and into hold k columns of the roots' full layout"
+    )]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    pub fn respond(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        g: &Part<'_, f64>,
+        into: &mut PartMut<'_, f64>,
+        tolerance: f64,
+    ) -> Status {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let vectors = r * k;
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri, vi) = (l as i32, r as i32, vectors as i32);
+        let (alpha, beta) = self.sets;
+        let (sigma, layout) = (self.sigma, s.layout);
+        let (at, energies) = (self.at, self.energies);
+        let stop = tolerance / (at.iter().filter(|w| **w > 0.0).count() as f64).sqrt();
+        let Responding {
+            c,
+            b,
+            delta,
+            rhs,
+            x,
+            projection,
+            ones,
+            sigma_scratch,
+            solver,
+            h_work,
+            ..
+        } = &mut *self.t;
+        // The residuals' place past the norms', as the product's.
+        let residuals = &mut h_work[2 * m * m + a * a + 3 * a.pow(4) + s.k..][..k];
+
+        // P g in the layout, through b's place; x_c through δ's.
+        let gpu = held.gpu(GPU0);
+        {
+            let mut packed = part_mut(b, 0, l * vectors);
+            match layout {
+                CiLayout::Symmetric => pack(gpu, s.strings, vectors, g, &mut packed)?,
+                CiLayout::Full => gpu
+                    .stream()
+                    .copy_device(&mut packed, &part(g, 0, l * vectors))?,
+            }
+            let mut overlaps = part_mut(projection, 0, r * vectors);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ri,
+                vi,
+                li,
+                1.0,
+                &*c,
+                li,
+                &packed,
+                li,
+                0.0,
+                &mut overlaps,
+                ri,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                li,
+                vi,
+                ri,
+                -1.0,
+                &*c,
+                li,
+                &overlaps,
+                ri,
+                1.0,
+                &mut packed,
+                li,
+            )?;
+        }
+        gpu.stream().zero(&mut part_mut(delta, 0, l * vectors))?;
+        for root in (0..r).filter(|&root| at[root] > 0.0) {
+            let e_r = energies[root];
+            let gpu = held.gpu(GPU0);
+            for j in 0..k {
+                gpu.stream().copy_device(
+                    &mut part_mut(rhs, j * l, l),
+                    &part(b, (j * r + root) * l, l),
+                )?;
+            }
+            let mut op = |held: &mut Held<'_>,
+                          block: &[usize],
+                          input: &Part<'_, f64>,
+                          output: &mut PartMut<'_, f64>,
+                          _: bool|
+             -> Status {
+                let shift = (&*c, &*ones, &mut *projection, &mut *sigma_scratch);
+                shifted(
+                    held.gpu(GPU0),
+                    (sigma, alpha, beta, layout),
+                    shift,
+                    e_r,
+                    (l, r, block.len()),
+                    input,
+                    output,
+                )
+            };
+            solver.solve(
+                held,
+                "the CI-relaxed Hessian's CI rows",
+                (&part(rhs, 0, l * k), &*ones),
+                &mut part_mut(x, 0, l * k),
+                (stop, MAX_SWEEPS, false),
+                residuals,
+                &mut op,
+            )?;
+            let gpu = held.gpu(GPU0);
+            for j in 0..k {
+                gpu.stream().copy_device(
+                    &mut part_mut(delta, (j * r + root) * l, l),
+                    &part(x, j * l, l),
+                )?;
+            }
+        }
+        let gpu = held.gpu(GPU0);
+        let full = s.full() * vectors;
+        match layout {
+            CiLayout::Symmetric => {
+                unpack(gpu, s.strings, vectors, &part(delta, 0, l * vectors), into)
+            }
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut part_mut(into, 0, full), &part(delta, 0, full)),
         }
     }
 
@@ -1234,31 +1398,16 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                               output: &mut PartMut<'_, f64>,
                               _: bool|
                  -> Status {
-                    let gpu = held.gpu(GPU0);
-                    let nc = block.len();
-                    solve_sigmas += nc;
-                    let (ln, nci) = ((l * nc) as i32, nc as i32);
-                    sigma.apply(gpu, alpha, beta, layout, input, output, sigma_scratch)?;
-                    gpu.gemm(
-                        OP_N, OP_N, ln, 1, 1, -e_r, input, ln, &*ones, 1, 1.0, output, ln,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, ri, nci, li, 1.0, &*c, li, &*output, li, 0.0, projection, ri,
-                    )?;
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        li,
-                        nci,
-                        ri,
-                        -1.0,
-                        &*c,
-                        li,
-                        &*projection,
-                        ri,
-                        1.0,
+                    solve_sigmas += block.len();
+                    let shift = (&*c, &*ones, &mut *projection, &mut *sigma_scratch);
+                    shifted(
+                        held.gpu(GPU0),
+                        (sigma, alpha, beta, layout),
+                        shift,
+                        e_r,
+                        (l, r, block.len()),
+                        input,
                         output,
-                        li,
                     )
                 };
                 let (sweeps, _) = solver.solve(
@@ -1376,6 +1525,60 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             OP_N, OP_N, ck, 1, 1, 1.0, &to, ck, &*ones, 1, 1.0, output, ck,
         )
     }
+}
+
+/// `P (H₀ − E_r)` on the `n` CI vectors `input` (`l` each, in `layout`)
+/// into `output`, P off the `r` roots `c`: the response's operator (the
+/// module's step 3), over `sigma`'s H₀ on `alpha` and `beta`, `ones` a
+/// vector of ones and `projection` the roots' overlaps' place.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "H₀, its tenants, E_r and the extents"
+)]
+fn shifted(
+    gpu: &GpuResources,
+    (sigma, alpha, beta, layout): (
+        &Sigma<'_>,
+        &DeviceStringSet<'_>,
+        &DeviceStringSet<'_>,
+        CiLayout,
+    ),
+    (c, ones, projection, scratch): (
+        &DeviceScratch<'_, f64>,
+        &DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'_, f64>,
+    ),
+    e_r: f64,
+    (l, r, n): (usize, usize, usize),
+    input: &Part<'_, f64>,
+    output: &mut PartMut<'_, f64>,
+) -> Status {
+    // The extents the BLAS takes, each within `RelaxedHessian::new`'s
+    // contracts' i32.
+    let (li, ri, ln, ni) = (l as i32, r as i32, (l * n) as i32, n as i32);
+    sigma.apply(gpu, alpha, beta, layout, input, output, scratch)?;
+    gpu.gemm(
+        OP_N, OP_N, ln, 1, 1, -e_r, input, ln, ones, 1, 1.0, output, ln,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, ri, ni, li, 1.0, c, li, &*output, li, 0.0, projection, ri,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        li,
+        ni,
+        ri,
+        -1.0,
+        c,
+        li,
+        &*projection,
+        ri,
+        1.0,
+        output,
+        li,
+    )
 }
 
 /// F^I, ppaa and papa on the host, column-major as on the device, at

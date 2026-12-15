@@ -20,7 +20,7 @@ scratch (packed)           2.58 MiB     1.49 MiB            -
   lower bound              2.58 MiB     1.49 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    133.24 MiB     2.08 MiB     1.67 MiB
+total                    133.23 MiB     2.08 MiB     1.67 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)

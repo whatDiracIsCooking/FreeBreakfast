@@ -73,8 +73,8 @@
 //!    direction H̃ is not positive along or the cap, is a `Divergence`
 //!    calling H̃ singular. ρ is returned; the column is in no result.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
-//!    w by `fb_recipes::pcg` from zero, unpreconditioned, over the coupled
-//!    product's CI rows at x_o = 0, to half `tolerance` (skipped for a
+//!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
+//!    x_o = 0 solved with no J/K pass, to half `tolerance` (skipped for a
 //!    batch with no CI rows); H_oc (w + Θ^w) by one coupled product at
 //!    x_o = 0; then `pcg` on H̃'s block product, preconditioned by
 //!    `1 / diag(H)` as the single solve is, to half `tolerance` per
@@ -118,12 +118,8 @@
 //!    pass's; the residual left is the caller's to judge.
 //!    [`BlockTenants::solve`]'s orientation takes none.
 //!
-//! The CI rows' solve takes the coupled product at x_o = 0, whose orbital
-//! rows are H's product of zero, one J/K pass a sweep that the CI rows do
-//! not need: `RelaxedHessian` has no entry for its CI response to a given
-//! right-hand side (`cpp-final`'s `couple`), and the solve is held to the
-//! public products. Its scratch is laid out by [`BlockSpans::new`] and
-//! carved once a body.
+//! Its scratch is laid out by [`BlockSpans::new`] and carved once a body;
+//! w's solve runs in H̃'s own tenants.
 //!
 //! | C++ (`cpp-final:src/response/zvector`) | Rust |
 //! |---|---|
@@ -135,7 +131,7 @@
 //! | `zvectors` with `CpSolver::Schur`, a CI right-hand side y and a rotation one t | [`BlockTenants::solve`], over [`BlockSpans::carve`]'s tenants, with the probe column of `cpp-final:src/hessian` |
 //! | `ZVectors` | the caller's [`Lambda`] stacks |
 //! | `zvectors_footprint` | [`BlockSpans::new`] |
-//! | `CpSolver::PerColumn`, `CpSolver::Coupled`, `couple`, `coupling` | not ported: Schur alone, the C++ tree's default; w's solve over the coupled product's CI rows |
+//! | `CpSolver::PerColumn`, `CpSolver::Coupled`, `couple`, `coupling` | not ported: Schur alone, the C++ tree's default; w's solve is [`RelaxedHessian::respond`] |
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
@@ -684,11 +680,11 @@ fn rows(
 
 /// The block solve's host work: Θ's inputs, products and results (five
 /// of `P k`, P the pairs of roots), the rotations' gaps (P), δ's part
-/// along the roots (R²), the probe (`count`), two residuals a column
-/// (2 k), and Woodbury's matrices and vectors (`3 R² + R + 2 R k`).
+/// along the roots (R²), the probe (`count`), a residual a column (k),
+/// and Woodbury's matrices and vectors (`3 R² + R + 2 R k`).
 fn block_work_len(count: usize, roots: usize, k: usize) -> usize {
     let p = roots * (roots - 1) / 2;
-    5 * p * k + p + roots * roots + count + 2 * k + 3 * roots * roots + roots + 2 * roots * k
+    5 * p * k + p + roots * roots + count + k + 3 * roots * roots + roots + 2 * roots * k
 }
 
 /// The block solve's tenants of the caller's scratch past H̃'s own, for
@@ -700,11 +696,9 @@ pub struct BlockSpans {
     full: usize,
     k: usize,
     pcg: Pcg,
-    ci_pcg: Pcg,
     orbital: [Span<f64>; 5],
     ci: [Span<f64>; 4],
     inverse: Span<f64>,
-    ones: Span<f64>,
     dots: Span<f64>,
     h_io: Span<f64>,
     h_work: Span<f64>,
@@ -718,7 +712,6 @@ pub struct BlockTenants<'a> {
     full: usize,
     k: usize,
     solver: Solver<'a>,
-    ci_solver: Solver<'a>,
     /// Over the pairs, `count k` each: b, −b̃ (then the orbital
     /// residual), λ_o, zeros and a product's orbital rows.
     orbital: [DeviceScratch<'a, f64>; 5],
@@ -726,7 +719,6 @@ pub struct BlockTenants<'a> {
     /// and a product's CI rows.
     ci: [DeviceScratch<'a, f64>; 4],
     inverse: DeviceScratch<'a, f64>,
-    ones: DeviceScratch<'a, f64>,
     dots: DeviceScratch<'a, f64>,
     h_io: Option<PinnedScratch<'a, f64>>,
     h_work: PinnedScratch<'a, f64>,
@@ -772,9 +764,9 @@ impl BlockSpans {
     /// hold, for `count` packed pairs, `n_roots` roots whose CI vectors
     /// are `full` long in the full layout, and batches of at most `k`
     /// columns. On gpu0: five blocks of `count k` and four of `R L k`
-    /// (`L = full`), the preconditioner (`count`), a vector of ones
-    /// (`R L`) and the dots (`2 k + R² + 2 R k`), then [`Pcg::new`]'s at
-    /// order `count` and at order `R L`, `k` columns each. Pinned: the
+    /// (`L = full`), the preconditioner (`count`) and the dots (`2 k + R²
+    /// + 2 R k`), then [`Pcg::new`]'s at order `count` and `k` columns.
+    /// w's solve takes H̃'s ([`RelaxedHessian::respond`]). Pinned: the
     /// reads' host end and the host's work. H̃'s own are
     /// [`Response::new`](crate::relaxed_hessian::Response::new)'s at `k`
     /// columns.
@@ -796,11 +788,9 @@ impl BlockSpans {
             full,
             k,
             pcg: Pcg::new(device, pinned, count, k),
-            ci_pcg: Pcg::new(device, pinned, rows, k),
             orbital: [(); 5].map(|()| device.span(count * k)),
             ci: [(); 4].map(|()| device.span(rows * k)),
             inverse: device.span(count),
-            ones: device.span(rows),
             dots: device.span(dots),
             h_io: pinned.span((count * k).max(rows * k).max(dots)),
             h_work: pinned.span(block_work_len(count, n_roots, k)),
@@ -821,11 +811,9 @@ impl BlockSpans {
             full: self.full,
             k: self.k,
             solver: self.pcg.carve(scratch),
-            ci_solver: self.ci_pcg.carve(scratch),
             orbital: self.orbital.map(dev),
             ci: self.ci.map(dev),
             inverse: dev(self.inverse),
-            ones: dev(self.ones),
             dots: dev(self.dots),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             h_work: scratch.pinned(GPU0, self.h_work),
@@ -972,11 +960,9 @@ impl BlockTenants<'_> {
             full,
             k,
             solver,
-            ci_solver,
             orbital,
             ci,
             inverse,
-            ones,
             dots,
             h_io,
             h_work,
@@ -1001,7 +987,6 @@ impl BlockTenants<'_> {
         let (along, rest) = rest.split_at_mut(r * r);
         let (s, rest) = rest.split_at_mut(n);
         let (residuals, rest) = rest.split_at_mut(k);
-        let (ci_residuals, rest) = rest.split_at_mut(k);
         let (m, rest) = rest.split_at_mut(r * r);
         let (lu, rest) = rest.split_at_mut(r * r);
         let (x, rest) = rest.split_at_mut(r);
@@ -1009,13 +994,9 @@ impl BlockTenants<'_> {
         let (gl, c) = rest.split_at_mut(r * k);
         zero_theta.fill(0.0);
 
-        // The preconditioner, the CI's vector of ones and the zeros.
+        // The preconditioner and the zeros.
         precondition(held, inverse, h_io, &diagonal[..n])?;
         let gpu = held.gpu(GPU0);
-        let mut host = home(h_io, "block solve's reads");
-        host[..l].fill(1.0);
-        host = turn_read!(gpu.stream().upload(ones, host)?)?;
-        *h_io = Some(host);
         gpu.stream().zero(zeros)?;
 
         // The rotations' gaps E_s − E_r, the rotation rows' diagonal: one
@@ -1097,36 +1078,16 @@ impl BlockTenants<'_> {
                     }
                 }
 
-                // w = −(H₀ − E_r)⁻¹ P y_r: the CI rows' own solve, its operator
-                // the coupled product's CI rows at x_o = 0.
+                // w = −(H₀ − E_r)⁻¹ P y_r: the coupled product's CI rows at
+                // x_o = 0 solved for −y, with no J/K pass.
                 let any_ci = pass > 0 || rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
                 if any_ci {
-                    let mut ci_rows = |held: &mut Held<'_>,
-                                       block: &[usize],
-                                       input: &Part<'_, f64>,
-                                       output: &mut PartMut<'_, f64>,
-                                       _: bool|
-                     -> Status {
-                        let kc = block.len();
-                        relaxed.apply_coupled(
-                            held,
-                            kc,
-                            (&part(&*zeros, 0, n * kc), input, &zero_theta[..p * kc]),
-                            (
-                                &mut part_mut(y_o, 0, n * kc),
-                                output,
-                                &mut y_theta[..p * kc],
-                            ),
-                        )
-                    };
-                    ci_solver.solve(
+                    relaxed.respond(
                         held,
-                        "the CP-CASSCF's CI rows",
-                        (&part(minus_y, 0, lk), &*ones),
+                        kb,
+                        &part(minus_y, 0, lk),
                         &mut part_mut(w, 0, lk),
-                        (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
-                        &mut ci_residuals[..kb],
-                        &mut ci_rows,
+                        UNREDUCED_SHARE * tolerance,
                     )?;
                 } else {
                     held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
