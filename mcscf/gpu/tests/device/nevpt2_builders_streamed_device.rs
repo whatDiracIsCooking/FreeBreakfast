@@ -350,7 +350,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
         let (qd_d, qd_p) =
             with_tile_cap(cap, || qd_adjoint::adjoint_scratch(&f, dim, walk)).unwrap();
         let (qs_d, qs_p) =
-            with_tile_cap(cap, || qd_adjoint::streamed_scratch(&f, dim, walk)).unwrap();
+            with_tile_cap(cap, || qd_adjoint::streamed_scratch(&f, n, dim, walk)).unwrap();
         let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));
         let mut host = Some(budget.pinned::<f64>(0, qd_p.max(qs_p).max(whole)));
         let ((len, bars_len), (slen, sbars)) = (

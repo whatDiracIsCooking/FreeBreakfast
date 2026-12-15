@@ -42,7 +42,10 @@
 //!
 //! 1. **Each transition pair as it is handed over**: dm1's and dm2's bars
 //!    folded into dm3's by the traces' adjoint, and
-//!    `fb_ci::rdm::trans_rdm3_adjoint` onto ȳ_bra and ȳ_ket.
+//!    `fb_ci::rdm::trans_rdm3_adjoint` onto ȳ_bra and ȳ_ket. Streamed
+//!    ([`qd_adjoint_streamed`]), each pair's bars are held as handed over
+//!    and folded in that order once the walk is done, in its room, so the
+//!    fold's tile is never beside the walk's ([`streamed_scratch`]).
 //! 2. **The shared builders backwards** ([`super::adjoint`], "The reverse
 //!    pass", steps 1 and 2): the frame, then the table, the last build
 //!    first, but for the traces, which are each root's own. γ̄_SA collects
@@ -177,13 +180,32 @@ pub fn streamed_lens(f: &Functional, roots: usize) -> (usize, usize) {
 }
 
 /// The hand-off's doubles over `a` active orbitals and `n_det`
-/// determinants: dm2's and dm3's bars, the bra's and the ket's, and the
-/// more of the traces' adjoints' and `trans_rdm3_adjoint`'s at a tile of
-/// every determinant, capped as [`Functional::adjoint_scratch`]'s.
+/// determinants: dm2's and dm3's bars, then [`handoff_work`]'s.
 fn handoff_len(a: usize, n_det: usize) -> Result<usize> {
+    Ok(a.pow(4) + a.pow(6) + handoff_work(a, n_det)?)
+}
+
+/// The hand-off's doubles past the bars it folds: the bra's and the
+/// ket's, and the more of the traces' adjoints' and `trans_rdm3_adjoint`'s
+/// at a tile of every determinant, capped as
+/// [`Functional::adjoint_scratch`]'s, that tile [`handoff_tile`]'s.
+fn handoff_work(a: usize, n_det: usize) -> Result<usize> {
+    Ok(2 * n_det + handoff_tile(a, n_det)?)
+}
+
+/// The doubles of the hand-off's tile: the more of the traces' adjoints'
+/// and `trans_rdm3_adjoint`'s at a tile of every determinant, capped.
+fn handoff_tile(a: usize, n_det: usize) -> Result<usize> {
     let tile = capped(n_det, |w| rdm3_adjoint_scratch_len(a, w, false));
-    let work = tile.max(trace_scratch(a)?);
-    Ok(a.pow(4) + a.pow(6) + 2 * n_det + work)
+    Ok(tile.max(trace_scratch(a)?))
+}
+
+/// The doubles the streamed hand-off holds through the walk over `roots`
+/// roots: every ordered pair's transition bars as the walk hands them
+/// over, dm1's, dm2's and dm3's ([`transition_len`]), folded onto ȳ after
+/// it ([`qd_adjoint_streamed`]).
+fn held_len(a: usize, roots: usize) -> usize {
+    roots * roots.saturating_sub(1) * transition_len(a)
 }
 
 /// The doubles of scratch the two traces' adjoints take.
@@ -249,13 +271,18 @@ pub fn adjoint_scratch(
     Ok((handoff_len(f.counts.act, n_det)? + rest, walk.1.max(pinned)))
 }
 
-/// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`]):
-/// the forward's and the builders' adjoints' [`Functional::streamed_scratch`]'s
-/// in place of [`Functional::builders_scratch`]'s and
-/// [`Functional::adjoint_scratch`]'s, so without Λ's device symmetrization
-/// copy, a run of the whole core's rows at a time; the walk's beside them
-/// as before. The walk's four stage slots and their two host ends are the
-/// caller's, `fb_mcscf::nevpt2::integrals::streamed_scratch`'s each.
+/// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`])
+/// at `roots` roots: the forward's and the builders' adjoints'
+/// [`Functional::streamed_scratch`]'s in place of
+/// [`Functional::builders_scratch`]'s and [`Functional::adjoint_scratch`]'s,
+/// so without Λ's device symmetrization copy, a run of the whole core's
+/// rows at a time. The hand-off holds only every ordered pair's transition
+/// bars through the walk (`roots (roots − 1)` of `n_act² + n_act⁴ +
+/// n_act⁶`) and folds them onto ȳ after it, in the walk's room: the more
+/// of the forward's, the reverse's, and the held bars beside the more of
+/// the walk's and the fold's. The walk's four stage slots and their two
+/// host ends are the caller's,
+/// `fb_mcscf::nevpt2::integrals::streamed_scratch`'s each.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -267,9 +294,13 @@ pub fn adjoint_scratch(
 ///     frozen: 1,
 ///     electrons: 4,
 /// };
-/// let (device, pinned) = streamed_scratch(&f, 36, (1000, 7)).unwrap();
-/// assert!(device >= 1000 + 4usize.pow(6) && pinned >= 7);
+/// let (device, pinned) = streamed_scratch(&f, 2, 36, (1000, 7)).unwrap();
+/// let held = 2 * (4 * 4 + 4usize.pow(4) + 4usize.pow(6));
+/// assert!(device >= held + 1000 && pinned >= 7);
 /// assert!(device >= f.streamed_scratch(36).unwrap().0);
+/// // One root holds no pair: the walk's room alone, past the reverse's.
+/// let (one, _) = streamed_scratch(&f, 1, 36, (1 << 20, 7)).unwrap();
+/// assert_eq!(one, 1 << 20);
 /// ```
 ///
 /// # Errors
@@ -277,12 +308,15 @@ pub fn adjoint_scratch(
 /// adjoint the lowering refuses.
 pub fn streamed_scratch(
     f: &Functional,
+    roots: usize,
     n_det: usize,
     walk: (usize, usize),
 ) -> Result<(usize, usize)> {
+    let a = f.counts.act;
     let (forward, pinned) = f.streamed_scratch(n_det)?;
-    let rest = walk.0.max(forward).max(own_scratch(f, n_det, n_det, true)?);
-    Ok((handoff_len(f.counts.act, n_det)? + rest, walk.1.max(pinned)))
+    let own = own_scratch(f, n_det, n_det, true)?;
+    let walked = held_len(a, roots) + walk.0.max(handoff_work(a, n_det)?);
+    Ok((forward.max(own).max(walked), walk.1.max(pinned)))
 }
 
 /// The trace build's string whose output is `out`, dm2's or dm1's.
@@ -1077,12 +1111,16 @@ where
 /// of the whole core's rows at a time, their bars on the run's B_cv and
 /// B_cc added onto Λ's rows on the host; then everything is
 /// [`qd_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's on the
-/// host. `scratch` and the host end hold [`streamed_scratch`]'s doubles at
-/// the walk's.
+/// host. Each transition pair's bars are held as the walk hands them
+/// over and folded onto ȳ after it (the module's "The reverse pass", step
+/// 1). `scratch` and the host end hold [`streamed_scratch`]'s doubles at
+/// `weights.len()` roots and the walk's.
 ///
 /// # Errors
 /// [`qd_adjoint_rows`]', [`builders_streamed`]' in place of [`builders`]',
-/// and the scratch and host end against [`streamed_scratch`]'s.
+/// the scratch and host end against [`streamed_scratch`]'s, and
+/// `InvalidConfig` for a walk that hands over more pairs than the roots'
+/// ordered pairs.
 ///
 /// # Panics
 /// [`qd_adjoint`]'s.
@@ -1276,12 +1314,26 @@ where
             vectors.len()
         )));
     }
-    let handoff = handoff_len(a, n_det)?;
-    let (need, pinned) = match streamed {
-        true => streamed_scratch(f, 1, (0, 0))?,
-        false => adjoint_scratch(f, 1, (0, 0))?,
+    // The hand-off's front of the scratch through the walk: streamed, every
+    // pair's bars, folded after it in the walk's room; else its copies and
+    // its work, each pair folded as it comes.
+    let (handoff, need) = match streamed {
+        true => {
+            let held = held_len(a, n);
+            let (need, pinned) = streamed_scratch(f, n, 1, (0, 0))?;
+            let need = need
+                .max(own_scratch(f, n_det, 1, true)?)
+                .max(held + handoff_work(a, n_det)?);
+            (held, (need, pinned))
+        }
+        false => {
+            let handoff = handoff_len(a, n_det)?;
+            let (need, pinned) = adjoint_scratch(f, 1, (0, 0))?;
+            let need = need.max(handoff + own_scratch(f, n_det, 1, false)?);
+            (handoff, (need, pinned))
+        }
     };
-    let need = need.max(handoff + own_scratch(f, n_det, 1, streamed)?);
+    let (need, pinned) = need;
     let room = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
@@ -1482,39 +1534,72 @@ impl Reverse<'_, '_, '_> {
                 })
                 .collect::<Result<Vec<EnergyBars<'_>>>>()?;
             let (mut pass, mut work) = split_at_mut(scratch, handoff);
-            let mut transition = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                let _handoff = scope!("hand-off");
-                let [dm1_b, dm2_b, dm3_b] = got;
+            // A pair's bars folded onto ȳ_bra and ȳ_ket: dm1's and dm2's
+            // into dm3's (`t2`, `t3`, copies), then dm3's by
+            // `trans_rdm3_adjoint`, over `room`'s two vectors and one tile.
+            let tile_len = handoff_tile(a, n_det)?;
+            let mut fold = |(bra, ket): (usize, usize),
+                            dm1_b: Part<'_, f64>,
+                            (t2, t3): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+                            room: &mut PartMut<'_, f64>|
+             -> Status {
                 let [_, dm2, dm3] = qd.pair(bra, ket);
-                let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
-                let (mut t3, mut rest) = split_at_mut(&mut rest, n6);
-                let (mut bra_bar, mut rest) = split_at_mut(&mut rest, n_det);
-                let (mut ket_bar, mut tile) = split_at_mut(&mut rest, n_det);
-                gpu.stream().copy_device(&mut t2, &dm2_b)?;
-                gpu.stream().copy_device(&mut t3, &dm3_b)?;
+                let (mut bra_bar, mut rest) = split_at_mut(room, n_det);
+                let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
+                let mut tile = part_mut(&mut rest, 0, tile_len);
                 traces_adjoint(
                     gpu,
                     (a, per_electron),
                     delta,
                     (dm2, dm3),
                     dm1_b,
-                    &mut t2,
-                    &mut t3,
+                    t2,
+                    t3,
                     &mut tile,
                 )?;
                 trans_rdm3_adjoint(
                     gpu,
                     strings,
                     (&vector(bra), &vector(ket)),
-                    &t3,
+                    &*t3,
                     (&mut bra_bar, &mut ket_bar),
                     &mut tile,
                 )?;
                 add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
                 add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
             };
-            let _walk = scope!("qd walk backwards");
-            match (&mut stage, b_host, &mut lambda) {
+            // Streamed, each pair's bars held as handed over, in order.
+            let plen = transition_len(a);
+            let mut handed: Vec<(usize, usize)> = Vec::new();
+            let mut transition = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                let _handoff = scope!("hand-off");
+                let [dm1_b, dm2_b, dm3_b] = got;
+                if streamed {
+                    let k = handed.len();
+                    if (k + 1) * plen > pass.len() {
+                        return Err(Error::config(format!(
+                            "nevpt2 QD adjoint: the walk hands over pair {k}, past the {} its \
+                             roots' ordered pairs hold",
+                            pass.len() / plen.max(1)
+                        )));
+                    }
+                    let mut slot = part_mut(&mut pass, k * plen, plen);
+                    let (mut t1, mut rest) = split_at_mut(&mut slot, n2);
+                    let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
+                    gpu.stream().copy_device(&mut t1, &dm1_b)?;
+                    gpu.stream().copy_device(&mut t2, &dm2_b)?;
+                    gpu.stream().copy_device(&mut t3, &dm3_b)?;
+                    handed.push((bra, ket));
+                    return Ok(());
+                }
+                let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
+                let (mut t3, mut room) = split_at_mut(&mut rest, n6);
+                gpu.stream().copy_device(&mut t2, &dm2_b)?;
+                gpu.stream().copy_device(&mut t3, &dm3_b)?;
+                fold((bra, ket), dm1_b, (&mut t2, &mut t3), &mut room)
+            };
+            let walk_scope = scope!("qd walk backwards");
+            let got = match (&mut stage, b_host, &mut lambda) {
                 (Some((slots, [end, bars_end])), Some(b), LambdaAt::Host(lambda)) => {
                     let slot = slots.len() / 4;
                     let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
@@ -1545,7 +1630,17 @@ impl Reverse<'_, '_, '_> {
                     let onto = WalkOnto::Bars(&mut blocks);
                     walk(qd, None, &mut bars, onto, &mut transition, host, &mut work)?
                 }
+            };
+            drop(walk_scope);
+            // Streamed, the held pairs folded in the walk's room, in order.
+            let _fold = scope!("hand-off");
+            for (k, &pair) in handed.iter().enumerate() {
+                let mut slot = part_mut(&mut pass, k * plen, plen);
+                let (t1, mut rest) = split_at_mut(&mut slot, n2);
+                let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
+                fold(pair, part(&t1, 0, n2), (&mut t2, &mut t3), &mut work)?;
             }
+            got
         };
 
         let _builders = scope!("builders backwards");
