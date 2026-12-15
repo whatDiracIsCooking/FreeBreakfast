@@ -6,9 +6,13 @@
 //! CAS(4,4), all-electron, its SA2 at (0.5, 0.5) solved from its committed
 //! start and canonicalized over f^SA, then its correlated core and its
 //! virtuals each mixed on the host by `MIXED_SEEDS`' rotations (h and B
-//! carried there; the roots, over the active space, unmoved, each signed
-//! on the host so its largest element is positive), as
-//! `nevpt2_qd_hessian_product_device.rs`'s point. W = R Rᵀ at R =
+//! carried there; the roots, over the active space, unmoved), as
+//! `nevpt2_qd_hessian_product_device.rs`'s point, in a fixed gauge
+//! (`Sa::gauged`, #3988): every canonical orbital's sign and each root's
+//! read off a fixed random vector on the host, before the integrals are
+//! taken, so the point, the mixing and the seeded directions' frame are
+//! the same on every card (the canonicalization's eigensolver picks each
+//! orbital's sign, which the mixing would otherwise carry into the point). W = R Rᵀ at R =
 //! (0.8, 0.6), a state's form; the multipliers z seeded on the host,
 //! symmetric over the core–core and virtual–virtual pairs, as z^c is laid
 //! out.
@@ -39,12 +43,13 @@
 //!   `h⁴ A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`; the generator prints its
 //!   half-step ladder, whose change at `TAKEN.h` against `h / 2` is the
 //!   truncation's measure, at SC's h = 2⁻¹⁴ (`nevpt2_hessian_product_device.rs`).
-//!   On the gfx1200 the ladder moved by at most 2.8e-9 of an output's
+//!   On the gfx1200 the ladder moved by at most 9.8e-10 of an output's
 //!   largest element (the raw y along the second direction), the rounding
 //!   of y's sums over h, about twice the step's: the difference at h is
-//!   within about 1.5e-9 and the bar holds it with a margin of over sixty.
-//!   The product met it within 4.3e-10 at worst (ẏ along the first
-//!   direction, of its largest element).
+//!   within about 5e-10 and the bar holds it with a margin of two hundred.
+//!   The product met it within 4.4e-10 at worst (ẏ along the first
+//!   direction, of its largest element), on the gfx1200 and the RTX 3080
+//!   alike, the guard within 2e-14 on both.
 //! - **No empty tuple populated** along any direction, every ket of every
 //!   report: the product is then the derivative the difference takes.
 
@@ -97,6 +102,9 @@ const SAMPLES: usize = 256;
 const DIFFERENCE: f64 = 1e-7;
 /// The guard, absolute.
 const GUARD: f64 = 1e-9;
+/// The point's gauge (`Sa::gauged`, #3988): the canonical orbitals' and
+/// the roots' signs each read off a fixed random vector on the host.
+const GAUGE: [u64; 2] = [40_910, 40_911];
 
 /// One evaluation of the adjoint or its tangent, as the reference holds
 /// it: h̄ whole, y whole (every root's), Λ at the samples, Λ against the
@@ -579,7 +587,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let (m, q, dim, n) = (f.n_mo(), f.counts.aux, s.dim(), SA2.len());
         let (m2, qm2, ny) = (m * m, q * m * m, n * dim);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?;
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?.gauged(GAUGE);
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let walk = sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?;
         let qd = adjoint_scratch(&f, dim, walk)?;
@@ -640,17 +648,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let inputs = &mut out.inputs;
         out.sa.run(s, manager, held, lease, |held, p| {
             let gpu = held.gpu(0);
-            // The roots, each signed on the host: its largest element
-            // positive.
-            let mut roots = download(gpu, &p.roots, (0, ny), &mut bufs.host)?;
-            for c in roots.chunks_mut(dim) {
-                let top = (0..dim)
-                    .max_by(|&i, &j| c[i].abs().total_cmp(&c[j].abs()))
-                    .unwrap_or(0);
-                if c[top] < 0.0 {
-                    c.iter_mut().for_each(|x| *x = -*x);
-                }
-            }
+            let roots = download(gpu, &p.roots, (0, ny), &mut bufs.host)?;
             upload(gpu, &roots, &mut inputs.vectors, &mut bufs.host)?;
             let (host_h, host_b) = mixed(s, p.host_h, p.host_b);
             upload(gpu, &host_h, h_mo, &mut bufs.host)?;
