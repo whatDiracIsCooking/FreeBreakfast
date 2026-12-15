@@ -104,7 +104,7 @@
 //! below): each bra's `ȳ` on `y_{I←J}` held beside the ket's, each bra's
 //! T and t1 built from its own transition metrics, unsymmetrized, at the
 //! held U, and each bra's `y_{I←J}` reported. A fixed walk's report
-//! leaves U and V empty: it ran at the held set's.
+//! leaves U, V, M and M_Δ empty: it ran at the held set's.
 //!
 //! # The held set's storage
 //!
@@ -119,8 +119,11 @@
 //! `HeapSlab`s a step's `mem_budget` made through its `Budget`, the heap
 //! kind ("The budget" there), owned by its `Output` and lent
 //! to its body, so a report allocates nothing past the record and a
-//! replay reuses the same slabs. Either reads as `[f64]`, and a fixed
-//! walk takes a held set of either.
+//! replay reuses the same slabs. Either reads as `[f64]`. A fixed walk
+//! takes a held set of either, or one whose four fields are on the
+//! device, [`Part`]s of its caller's scratch, which it copies from
+//! without a turn through the host ([`HeldField`]): the Hessian-vector
+//! product's ([`super::pc_hvp`]), whose held sets are made on the device.
 //!
 //! # PC-QD
 //!
@@ -185,7 +188,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, syevd_lwork,
 };
-use fb_core_gpu::scope;
+use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
@@ -536,7 +539,8 @@ where
 /// [`super::pc`]'s tuple order, `m` the kept count. Its four d²-sized
 /// fields, U, V, M and M_Δ, are `B`'s: a `Vec` by default, or a
 /// [`HeldPool`]'s slabs, [`Pooled`] (the module's "The held set's
-/// storage"); either reads as `[f64]`.
+/// storage"), either read as `[f64]`; a fixed walk also takes them on the
+/// device, as [`Part`]s ([`HeldField`]).
 #[derive(Clone, Debug)]
 pub struct Held<B = Vec<f64>> {
     /// U, `d × m` column-major. A fixed walk reports it empty: it ran at
@@ -555,9 +559,11 @@ pub struct Held<B = Vec<f64>> {
     pub delta: Vec<f64>,
     /// `ȳ`, laid as `y`.
     pub y_bar: Vec<f64>,
-    /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major.
+    /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major. A fixed walk reports it
+    /// empty: it ran at the held set's.
     pub m: B,
-    /// `M_Δ = Σ_t Δ_t a_t w_tᵀ`, `m × m` column-major.
+    /// `M_Δ = Σ_t Δ_t a_t w_tᵀ`, `m × m` column-major. A fixed walk
+    /// reports it empty.
     pub m_delta: B,
     /// The bar on the core orbital energies.
     pub core_bar: Vec<f64>,
@@ -598,7 +604,7 @@ impl<B: Default> Held<B> {
     }
 }
 
-impl<B: Deref<Target = [f64]>> Held<B> {
+impl<B: HeldField> Held<B> {
     /// `InvalidConfig` unless every field a fixed walk reads is its
     /// length for `class` over `counts`, and `mats`, the held matrices'
     /// length, [`matrices_len`].
@@ -607,12 +613,12 @@ impl<B: Deref<Target = [f64]>> Held<B> {
         let m = self.lambda.len();
         let rows = shares(class) * tuples(class, counts, extent) * m;
         let want = [
-            ("U", self.u.len(), d * m),
-            ("V", self.v.len(), d * d),
+            ("U", self.u.doubles(), d * m),
+            ("V", self.v.doubles(), d * d),
             ("σ", self.sigma.len(), d),
             ("ȳ", self.y_bar.len(), rows),
-            ("M", self.m.len(), m * m),
-            ("M_Δ", self.m_delta.len(), m * m),
+            ("M", self.m.doubles(), m * m),
+            ("M_Δ", self.m_delta.doubles(), m * m),
             ("the core bar", self.core_bar.len(), counts.core),
             ("the virtual bar", self.virt_bar.len(), counts.virt),
             (
@@ -741,9 +747,101 @@ impl Drop for Pooled {
     }
 }
 
+/// Where a held set's d²-sized fields, U, V, M and M_Δ, are read from
+/// (the module's "The held set's storage"): the host, a `Vec` or a
+/// [`Pooled`], put through the walk's host end, or the device, a [`Part`]
+/// of the caller's scratch, copied on the device.
+pub trait HeldField {
+    /// The doubles it holds.
+    fn doubles(&self) -> usize;
+
+    /// It into the head of `dst`, a host field through `host`, the walk's
+    /// host end, which holds `dst`.
+    ///
+    /// # Errors
+    /// The copy's failure.
+    ///
+    /// # Panics
+    /// If `host` is not home (an earlier read failed and took it), or a
+    /// host field's `dst` is longer than the host end.
+    fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        host: &mut Option<H>,
+        dst: &mut impl DeviceSliceMut<f64>,
+    ) -> Status;
+}
+
+/// `from` into the head of `dst` through the host end `host`.
+#[track_caller]
+fn put_host<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    from: &[f64],
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    dst: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let mut end = crate::home(host, "nevpt2 PC's");
+    let len = dst.len().min(from.len());
+    end[..len].copy_from_slice(&from[..len]);
+    *host = Some(turn_read!(
+        gpu.stream().upload(&mut part_mut(dst, 0, len), end)?
+    )?);
+    Ok(())
+}
+
+impl HeldField for Vec<f64> {
+    fn doubles(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[track_caller]
+    fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        host: &mut Option<H>,
+        dst: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        put_host(self, gpu, host, dst)
+    }
+}
+
+impl HeldField for Pooled {
+    fn doubles(&self) -> usize {
+        self.deref().len()
+    }
+
+    #[track_caller]
+    fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        host: &mut Option<H>,
+        dst: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        put_host(self, gpu, host, dst)
+    }
+}
+
+impl HeldField for Part<'_, f64> {
+    fn doubles(&self) -> usize {
+        DeviceSlice::len(self)
+    }
+
+    #[track_caller]
+    fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        _: &mut Option<H>,
+        dst: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let len = dst.len().min(DeviceSlice::len(self));
+        gpu.stream()
+            .copy_device(&mut part_mut(dst, 0, len), &part(self, 0, len))
+    }
+}
+
 /// Where a walk's report goes: `false` none, `true` a `Vec` each field,
 /// a [`HeldPool`] its d²-sized fields on the pool's slabs.
-trait Report {
+pub(super) trait Report {
     /// U's, V's, M's and M_Δ's storage.
     type Buf: Deref<Target = [f64]> + Default;
     /// Whether the walk reports.
@@ -981,7 +1079,7 @@ pub fn class_couplings_walk_pooled<B, H, I>(
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(ClassEnergy, Vec<f64>, Held<Pooled>)>
 where
-    B: Deref<Target = [f64]>,
+    B: HeldField,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -1004,14 +1102,15 @@ where
     )
 }
 
-/// [`class_couplings_walk`]'s body, its report `report`'s.
+/// [`class_couplings_walk`]'s body, its report `report`'s, its held set
+/// `B`'s.
 #[allow(clippy::too_many_arguments, reason = "class_couplings_walk's")]
 #[allow(
     clippy::type_complexity,
     reason = "each bra's entry and weight, as the reverse takes them"
 )]
 #[track_caller]
-fn couplings_walk<B, R, H, I>(
+pub(super) fn couplings_walk<B, R, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -1029,7 +1128,7 @@ fn couplings_walk<B, R, H, I>(
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(ClassEnergy, Vec<f64>, Held<R::Buf>)>
 where
-    B: Deref<Target = [f64]>,
+    B: HeldField,
     R: Report,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -1219,7 +1318,7 @@ fn walk_back<B, R, H, I>(
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(ClassEnergy, Vec<f64>, Held<R::Buf>)>
 where
-    B: Deref<Target = [f64]>,
+    B: HeldField,
     R: Report,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -1384,7 +1483,7 @@ where
     let mi = dispatch(class, m)?;
     let mut u = part_mut(&mut u, 0, d * m);
     match &fixed {
-        Some((h, _)) => walk.put(&mut u, h.u.iter().copied())?,
+        Some((h, _)) => h.u.onto(gpu, walk.host, &mut u)?,
         None => gpu
             .stream()
             .copy_device(&mut u, &part(&region, u_at(d), d * m))?,
@@ -1786,10 +1885,10 @@ where
     }
     poles.check(class, d)?;
     if let Some((h, _)) = &fixed {
-        walk.put(&mut mgg, h.m.iter().copied())?;
-        walk.put(&mut mgg_delta, h.m_delta.iter().copied())?;
+        h.m.onto(gpu, walk.host, &mut mgg)?;
+        h.m_delta.onto(gpu, walk.host, &mut mgg_delta)?;
     }
-    if report {
+    if report && fixed.is_none() {
         seen.m = walk.read(&mgg, |x| rep.hold("M", x))??;
         seen.m_delta = walk.read(&mgg_delta, |x| rep.hold("M_Δ", x))??;
     }
@@ -2258,7 +2357,7 @@ fn span_at<'m, B, H, I>(
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
-    B: Deref<Target = [f64]>,
+    B: HeldField,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -2294,7 +2393,7 @@ where
             )
         }
     };
-    walk.put(&mut v, h.v.iter().copied())?;
+    h.v.onto(gpu, walk.host, &mut v)?;
     let v_n = part(&v, 0, d * nd);
     let v_k = part(&v, d * nd, d * m);
 
