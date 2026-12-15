@@ -86,7 +86,7 @@ pub(super) fn walk_back<'a>(
 /// E\[W\]'s n² elements forward, `M n + N` as the walk's pair inputs: each
 /// element's total C_MN, its eight classes' energies and PC's dropped
 /// counts (0 under SC).
-pub(super) struct Elements {
+pub(in crate::steps::nevpt2) struct Elements {
     pub(super) totals: Vec<f64>,
     pub(super) classes: Vec<[f64; 8]>,
     pub(super) dropped: Vec<[u64; 8]>,

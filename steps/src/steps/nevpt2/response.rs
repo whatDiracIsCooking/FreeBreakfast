@@ -9,7 +9,7 @@
 mod coupling;
 mod dynamic;
 mod files;
-mod nac;
+pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
 mod parts;
 mod qd;
