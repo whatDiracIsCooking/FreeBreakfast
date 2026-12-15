@@ -1658,10 +1658,21 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`
   (`tests/device/qd_nevpt2_term_p_device.rs`), QD state 0's term (ii) on
   `h2co_skew_ccpvdz_sa3` against the committed displaced-geometry
-  difference of H_eff (#4039), one chain, about 5 s on the RTX 3080 in
-  debug; `qd_nevpt2_eigenvector_device.rs`'
-  `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`
-  is its fast representative.
+  difference of H_eff (#4039), one chain, which plans the state's
+  `nevpt2_hessian_response` too (#4123); no QD case is fast: each chain
+  of a QD state's `[hessian]` runs a cc-pVDZ state average's CP solve and
+  the QD product, about 80 s on the gfx1200 in debug.
+- `fb-steps`' `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`
+  (`tests/device/qd_nevpt2_eigenvector_device.rs`), QD state 0's every
+  coupling h_PQ on `h2co_skew_ccpvdz_sa3` against the carried
+  differences and the step's files read back, two chains, each planning
+  the state's `nevpt2_hessian_response` (#4123), about 80 s each on the
+  gfx1200 in debug; as the last, no QD case is fast.
+- `fb-steps`' `the_qd_state_parts_of_skew_formaldehyde_are_symmetric`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
+  `nevpt2_hessian_response` parts on `h2co_skew_ccpvdz_sa3`, each
+  symmetric to 1e-9 of its largest, ζ's xx share's too (#4123), one
+  chain, 81 s on the gfx1200 in debug; as the last, no QD case is fast.
 - `fb-steps`' `the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference`
   (`tests/device/nevpt2_hessian_device.rs`), the chain on `hcn_sto3g` in
   its golden's coordinates, one chain, about 85 s on the gfx1200 against

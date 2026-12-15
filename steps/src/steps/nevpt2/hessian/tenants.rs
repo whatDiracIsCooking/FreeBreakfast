@@ -21,20 +21,25 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
-use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{
     degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
 };
-use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product_scratch, product_len};
-use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
+use fb_mcscf::nevpt2::hessian_product::{
+    pc_hessian_product_scratch, product_len, qd_sc_hessian_product_scratch,
+};
+use fb_mcscf::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::solve::resolved;
+use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
 
 use super::product::{Pc, directions};
+use super::qd::{self, QdTenants};
 use crate::bus::Shared;
 use crate::steps::GPU0;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 use crate::{Contraction, HessianTable, Nevpt2Step};
@@ -95,19 +100,22 @@ pub(super) struct Tenants {
     /// Every coordinate's ḣ, Ḃ, κ, κ_nr and ċ, then λ_o, in the
     /// coordinates; then the Cartesian CP columns λ_c and λ_o.
     pub(super) stacks: [Span<f64>; 8],
-    /// A run's Cartesian ḣ, Ḃ and κ, before [`accumulate`] takes them into
-    /// the coordinates.
+    /// A run's Cartesian ḣ, Ḃ and κ, and of a QD state every root's ċ,
+    /// before [`accumulate`] takes them into the coordinates.
     ///
     /// [`accumulate`]: fb_mcscf::nevpt2::hessian::accumulate
-    pub(super) chunk: [Span<f64>; 3],
+    pub(super) chunk: [Span<f64>; 4],
     /// Q's rows on gpu0, Qᵀ column-major.
     pub(super) q_t: Span<f64>,
     /// The operator's columns Λ and their Y, every coordinate's.
     pub(super) columns: [Span<f64>; 2],
     /// Z in the operator's layout, z^c, h̄ and Λ.
     pub(super) multipliers: [Span<f64>; 4],
-    /// PC's product's own ([`PcTenants`]).
+    /// PC's product's own ([`PcTenants`]); a QD state's product's every
+    /// direction and their pairing there too.
     pub(super) pc_tenants: PcTenants,
+    /// A QD state's own; none at one root.
+    pub(super) qd: Option<QdTenants>,
     /// The tangents', the product's and the rotation terms' device scratch.
     pub(super) work: Span<f64>,
     /// M¹ on gpu0.
@@ -167,6 +175,19 @@ pub(super) fn layout(
     let count = Pairs::new(m, nc, a)?.count();
     let dim = sets.0.count() * sets.1.count();
     let orbitals = (m, nc, a);
+    // A QD state's roots and every pair's rotation, at its average's
+    // weights; one root of weight 1 otherwise.
+    let casscf = shared.options::<CasscfStep>();
+    let quasi = shared.options::<Nevpt2Step>().quasi_degenerate && casscf.nroots > 1;
+    let weights = match quasi {
+        true => resolved(&casscf.weights, casscf.nroots, None)?,
+        false => WEIGHTS.to_vec(),
+    };
+    let (r, rotations) = match quasi {
+        true => (weights.len(), Rotations::Every),
+        false => (1, Rotations::Unequal),
+    };
+    let (rd, theta) = (r * dim, rotations.slots(&weights));
     let s = RUN;
     let explicit = hessian_explicit::Spans::new(&dims.eri, n_atom, orbitals, 1).with_rotation();
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -194,27 +215,31 @@ pub(super) fn layout(
         &dims.eri,
         (&sets.0, &sets.1),
         orbitals,
-        1,
+        r,
     )?;
     let connection = exy::Spans::new((&mut device, &mut pinned), &dims.eri, n_atom, orbitals, 1)
         .with_rotation(&mut device);
-    let terms = sa_terms::Spans::new(
+    let terms = sa_terms::Spans::with_rotations(
         (&mut device, &mut pinned),
         &dims.eri,
         orbitals,
-        (dim, &WEIGHTS),
+        (dim, &weights),
         (s, s),
+        rotations,
     )?
     .with_lxy((&mut device, &mut pinned), n_atom);
     let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
-    let stacks =
-        [m * m, q * m * m, m * m, m * m, dim, count, dim, count].map(|l| device.span(x * l));
-    let chunk = [m * m, q * m * m, m * m].map(|l| device.span(3 * s * l));
+    let stacks = [m * m, q * m * m, m * m, m * m, rd, count, rd, count].map(|l| device.span(x * l));
+    let chunk =
+        [m * m, q * m * m, m * m, if quasi { rd } else { 0 }].map(|l| device.span(3 * s * l));
     let q_t = device.span(x * x);
-    let size = count + dim;
+    let size = count + rd + theta;
     let columns = [x * size, x * size].map(|l| device.span(l));
     let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
-    let (tangents, tangents_host) = tangents_scratch(f, dim, 3 * s)?;
+    let (tangents, tangents_host) = match quasi {
+        true => qd_tangents_scratch(f, dim, r, 3 * s)?,
+        false => tangents_scratch(f, dim, 3 * s)?,
+    };
     let pc = match shared.options::<Nevpt2Step>().contraction {
         Contraction::Sc => None,
         Contraction::Pc => Some(Pc {
@@ -223,9 +248,10 @@ pub(super) fn layout(
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
-    let directions = directions(f, &sigma, (x, pc), limit)?;
+    let directions = directions(f, &sigma, (x, pc, quasi.then_some(r)), limit)?;
     let (product, product_host, product_work) = match pc {
         Some(pc) => pc_hessian_product_scratch(f, &sigma, directions, (BATCH, pc.lwork))?,
+        None if quasi => qd_sc_hessian_product_scratch(f, &sigma, r, directions, BATCH)?,
         None => {
             // `sc_product_terms_scratch` holds the more of k and four
             // directions' sets: charged at the chunk's width instead.
@@ -239,6 +265,9 @@ pub(super) fn layout(
             [x * product_len(f, dim), x * x],
             degenerate_scratch(f, dim, x),
         ),
+        // Every direction's product and a partnered pair's two, and the
+        // pairing.
+        None if quasi => ([(x + 2) * product_len(f, rd), x * x], (0, 0)),
         None => ([0, 0], (0, 0)),
     };
     let pc_tenants = PcTenants {
@@ -249,6 +278,16 @@ pub(super) fn layout(
         degenerate: device.span(degenerate.0),
     };
     let (rotation, rotation_host) = rotation_scratch(f, x);
+    let qd = match quasi {
+        true => Some(qd::layout(
+            (&mut device, &mut pinned),
+            &dims.eri,
+            &sigma,
+            (orbitals, dim),
+            (weights.clone(), x),
+        )?),
+        false => None,
+    };
     let work = device.span(tangents.max(product).max(rotation));
     let m1 = device.span(3 * q * q);
     let ao = x * n * n;
@@ -259,7 +298,7 @@ pub(super) fn layout(
     let h_end = pinned.span(host_end.into_iter().max().unwrap_or(0));
     let h_slab = pinned.span(q * a * m);
     let h_b = pinned.span(q * m * m);
-    let io = [x * size, x * m * m, x * count, x * dim, x * x];
+    let io = [x * size, x * m * m, x * count, x * rd, x * x, rd];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
     let (h_kappa, h_energy) = (pinned.span(x * m * m), pinned.span(2));
     Ok(Tenants {
@@ -287,6 +326,7 @@ pub(super) fn layout(
         columns,
         multipliers,
         pc_tenants,
+        qd,
         work,
         m1,
         h_first,
@@ -334,40 +374,4 @@ pub(super) fn copy_up<'l>(
 ) -> Result<PinnedScratch<'l, f64>> {
     end[..host.len()].copy_from_slice(host);
     up(held, end, host.len(), dst)
-}
-
-/// The parts into `parts`, `x × x` blocks in [`PARTS`]' order, `x 3
-/// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
-/// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
-/// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
-/// coordinate each; then the product's, the three rotation terms' and
-/// PC's degenerate pairs' (0 where it is empty, as under SC), each `x ×
-/// x` column-major.
-///
-/// [`PARTS`]: super::files::PARTS
-pub(super) fn pair<'p>(
-    parts: &'p mut [f64],
-    (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
-    (hvp, rotation): (&[f64], [&[f64]; 4]),
-) -> &'p mut [f64] {
-    let x = hvp.len().isqrt();
-    let size = lxl.len() / x.max(1);
-    let mut blocks = parts.chunks_exact_mut(x * x);
-    let [z_lxy, z_lx, z_third, product, tau, kappa, koo, degenerate] =
-        std::array::from_fn(|_| blocks.next().unwrap_or_default());
-    for i in 0..x {
-        for j in 0..x {
-            let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
-            z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
-            z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
-            product[i * x + j] = hvp[i + x * j];
-            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo, &mut *degenerate]
-                .into_iter()
-                .zip(rotation)
-            {
-                to[i * x + j] = from.get(i + x * j).copied().unwrap_or(0.0);
-            }
-        }
-    }
-    z_lxy
 }

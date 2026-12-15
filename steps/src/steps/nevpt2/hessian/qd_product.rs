@@ -1,0 +1,277 @@
+//! `nevpt2_hessian_response`'s QD product (the step's doc, stage 4), in a
+//! module of its own beside the step's body and the one-root product,
+//! which would pass their length's cap with it: every coordinate's
+//! [`qd_sc_hessian_product`] paired with the stacks, the pairs of
+//! coordinates breaking a ket's symmetry taken again as each other's
+//! partners, and the report the body hands out.
+
+use fb_ci::sigma::Sigma;
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::hessian::breaking_pairs;
+use fb_mcscf::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
+
+use super::coordinates::Found;
+use super::files::Report;
+use super::product::Product;
+use super::tenants::{BATCH, down};
+use crate::steps::{GPU0, OP_N, OP_T};
+
+/// What a QD state's product hands the step: Σ ⟨t_i, product(t_j)⟩, `k ×
+/// k` column-major, (i, j) at `i + k j`, not symmetrized; the pairs taken
+/// again as each other's partners; and the largest accepted defect over
+/// every ket's and every coupling's, 0 when none.
+pub(super) struct QdTerms {
+    pub(super) hvp: Vec<f64>,
+    pub(super) pairs: Vec<(usize, usize)>,
+    pub(super) defect: f64,
+}
+
+/// Σ ⟨t_i, product(t_j)⟩ of a QD state (the step's doc, stage 4): every
+/// coordinate's [`qd_sc_hessian_product`] at the point `(h_mo, b_mo)`, the
+/// roots `vectors` at `weights`, W and z^c `z`, into `products`, paired
+/// with the coordinates' `stacks` (ḣ, Ḃ and every root's ċ) by three
+/// gemms into `paired`; then, per ket, every pair of coordinates both
+/// breaking its symmetry ([`breaking_pairs`] over that ket's reports),
+/// taken again as each other's partners through `pair`'s two sets, each
+/// pair's two elements replaced. The spans are the layout's, carved from
+/// `lease` here: `products` and `paired`, `pair` and the pairing's read
+/// `h_hvp`; `end`, `h_work` and `work` are its host end, host work and
+/// device scratch.
+///
+/// # Errors
+/// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
+/// [`qd_sc_hessian_product`]'s, but a pair's `Numerical`, which is
+/// collected: `Numerical` naming every refused pair with its message; a
+/// gemm's, a copy's or a read's failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "qd_sc_hessian_product's, the stacks in place of the directions, and the pairing's"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the product's operands, as it takes them"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the products, their pairing, and the pairs, in order"
+)]
+pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
+    held: &mut Held<'_>,
+    f: &Functional,
+    point_mo: (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    (w, z): (&[f64], Part<'_, f64>),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ([products, paired], pair, h_hvp, lease): (
+        [Span<f64>; 2],
+        [Span<f64>; 2],
+        Span<f64>,
+        &Lease<'_>,
+    ),
+    (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
+    work: &mut D,
+) -> Result<QdTerms> {
+    let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
+    let [mut two, mut swap] = pair.map(|span| lease.device(GPU0, span));
+    let (products, paired, two, swap) = (&mut products, &mut paired, &mut two, &mut swap);
+    let h_hvp = lease.pinned(GPU0, h_hvp);
+    let (m2, rd) = (f.n_mo() * f.n_mo(), vectors.len());
+    let bq = f.counts.aux * m2;
+    let k = stacks.0.len() / m2;
+    let len = product_len(f, rd);
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::unsupported(format!(
+                "nevpt2_hessian_response: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (ki, rows) = (
+        blas("k", k)?,
+        [
+            blas("n_mo²", m2)?,
+            blas("n_aux n_mo²", bq)?,
+            blas("n n_det", rd)?,
+        ],
+    );
+    let none = part(&stacks.0, 0, 0);
+    let got = qd_sc_hessian_product(
+        held.gpu(GPU0),
+        f,
+        point_mo,
+        (&mut *sigma, strings),
+        (weights, vectors),
+        (w, z),
+        BATCH,
+        (stacks.0, stacks.1, stacks.2, None),
+        (none, none, none),
+        &mut part_mut(products, 0, k * len),
+        (&mut *end, &mut *h_work),
+        &mut *work,
+    )?;
+    // ⟨t_i, P_j⟩ over the first `count` directions of a product laid out
+    // field by field (ḣ̄, then Λ̇, then ẏ), `k × count` column-major.
+    let pair_with = |gpu: &GpuResources,
+                     (product, count): (&Part<'_, f64>, usize),
+                     into: &mut DeviceScratch<'_, f64>|
+     -> Result<()> {
+        let n = i32::try_from(count).unwrap_or_default();
+        let lens = [m2, bq, rd];
+        let mut at = 0;
+        for (i, (stack, len)) in [&stacks.0, &stacks.1, &stacks.2]
+            .into_iter()
+            .zip(lens)
+            .enumerate()
+        {
+            let field = part(product, at, count * len);
+            let beta = if i == 0 { 0.0 } else { 1.0 };
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ki,
+                n,
+                rows[i],
+                1.0,
+                stack,
+                rows[i],
+                &field,
+                rows[i],
+                beta,
+                &mut part_mut(into, 0, k * count),
+                ki,
+            )?;
+            at += count * len;
+        }
+        Ok(())
+    };
+    pair_with(held.gpu(GPU0), (&part(products, 0, k * len), k), paired)?;
+    let h_hvp = down(held, h_hvp, paired, k * k)?;
+    let mut hvp = h_hvp[..k * k].to_vec();
+    let mut h_hvp = Some(h_hvp);
+
+    // The pairs, per ket, as each other's partners: directions (t_j, t_i),
+    // partners (t_i, t_j).
+    let kets = got.reports.first().map_or(0, |r| r.kets.len());
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for ket in 0..kets {
+        let reports: Vec<_> = (got.reports.iter()).map(|r| r.kets[ket].clone()).collect();
+        for pair in breaking_pairs(&reports) {
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+    }
+    let (mut defect, mut refused) = (0.0_f64, String::new());
+    for &(i, j) in &pairs {
+        {
+            let stream = held.gpu(GPU0).stream();
+            let mut at = 0;
+            for (stack, l) in [(&stacks.0, m2), (&stacks.1, bq), (&stacks.2, rd)] {
+                for (to, (first, second)) in [(&mut *two, (j, i)), (&mut *swap, (i, j))] {
+                    stream.copy_device(&mut part_mut(to, at, l), &part(stack, first * l, l))?;
+                    stream
+                        .copy_device(&mut part_mut(to, at + l, l), &part(stack, second * l, l))?;
+                }
+                at += 2 * l;
+            }
+        }
+        let d = (
+            part(&*two, 0, 2 * m2),
+            part(&*two, 2 * m2, 2 * bq),
+            part(&*two, 2 * (m2 + bq), 2 * rd),
+        );
+        let p = (
+            part(&*swap, 0, 2 * m2),
+            part(&*swap, 2 * m2, 2 * bq),
+            part(&*swap, 2 * (m2 + bq), 2 * rd),
+        );
+        let into = &mut part_mut(products, k * len, 2 * len);
+        let got = qd_sc_hessian_product(
+            held.gpu(GPU0),
+            f,
+            point_mo,
+            (&mut *sigma, strings),
+            (weights, vectors),
+            (w, z),
+            BATCH,
+            (d.0, d.1, d.2, None),
+            p,
+            into,
+            (&mut *end, &mut *h_work),
+            &mut *work,
+        );
+        let got = match got {
+            Ok(got) => got,
+            Err(e) if e.kind == ErrorKind::Numerical => {
+                refused.push_str(&format!("; ({i}, {j}): {}", e.message));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        for report in &got.reports {
+            let kets = report.kets.iter().flat_map(|r| r.defects.iter());
+            defect = (kets.chain(&report.coupling_defects)).fold(defect, |d, &x| d.max(x));
+        }
+        pair_with(
+            held.gpu(GPU0),
+            (&part(products, k * len, 2 * len), 2),
+            paired,
+        )?;
+        let read = down(
+            held,
+            h_hvp.take().expect("the pairing's host end is home"),
+            paired,
+            2 * k,
+        )?;
+        hvp[i + k * j] = read[i];
+        hvp[j + k * i] = read[k + j];
+        h_hvp = Some(read);
+    }
+    if !refused.is_empty() {
+        return Err(Error::numerical(format!(
+            "nevpt2_hessian_response: SC-QD-NEVPT2 has no Hessian on these coordinate pairs: \
+             their empty perturbers' energy is not a quadratic form on the pair{refused}"
+        )));
+    }
+    Ok(QdTerms { hvp, pairs, defect })
+}
+
+/// The step's report (`nevpt2_hessian_response.json`) from its parts'
+/// findings: the product's, SC's or a QD state's partnered pairs and
+/// defect, PC's kept eigenvalues, lift steps, degenerate pairs and
+/// rotation shift; the mixing step `mix`, infinite where nothing mixes;
+/// the tangents' `found`, max |θ| a QD state's; and ζ's xx share `zeta`.
+pub(super) fn report(
+    product: &Product<'_>,
+    mix: f64,
+    found: &Found,
+    zeta: Option<Vec<f64>>,
+) -> Report {
+    let (pairs, defect) = match product {
+        Product::Sc(sc) => (sc.pairs.len(), sc.defect),
+        Product::Qd(qd) => (qd.pairs.len(), qd.defect),
+        Product::Pc(_) => (0, 0.0),
+    };
+    let pc = match product {
+        Product::Pc(pc) => Some(pc),
+        _ => None,
+    };
+    Report {
+        defect,
+        pairs,
+        mix_step: mix.is_finite().then_some(mix),
+        max_kappa_oo: found.max_kappa_oo,
+        kept: pc.map(|pc| pc.kept),
+        lift_step: pc.map(|pc| pc.lift_step),
+        degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
+        rotation_shift: pc.map(|pc| pc.rotation_shift),
+        max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
+        zeta,
+    }
+}

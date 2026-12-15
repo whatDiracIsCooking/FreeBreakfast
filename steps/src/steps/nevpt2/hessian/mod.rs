@@ -16,7 +16,10 @@
 //! `nevpt2_hessian` ([`sum`]), the sum, its asymmetry and symmetrized
 //! form, its sum rule and the frequencies. `[hessian]` beside `[nevpt2]`
 //! plans the sum, which reads the rest, and no `nevpt2` energy step and no
-//! `casscf_hessian`.
+//! `casscf_hessian`. At a QD state it plans as far as
+//! `nevpt2_hessian_response`, beside `nevpt2_eigenvector_response`'s
+//! term (ii), whose parts are reported and not summed until the state's
+//! sum is built (#3368).
 //!
 //! **The coordinates.** Every part is bilinear in the Cartesian tangents
 //! but the product: an SC perturber empty by symmetry that a direction
@@ -52,7 +55,10 @@ pub mod sum;
 mod body;
 mod coordinates;
 mod product;
+mod qd;
+mod qd_product;
 mod tenants;
+mod terms;
 
 use fb_basis::BasisSet;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
@@ -104,7 +110,7 @@ impl crate::HessianTable {
 /// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
 /// weights a QD state's (#3371); a PC-QD state's (#3370), whose term (ii)
 /// couplings run at `[hessian] pc_floor`; a QD state's `terms`, its sum's (#3368),
-/// whose chain plans as far as `nevpt2_eigenvector_response`, in
+/// whose chain plans as far as `nevpt2_hessian_response`'s parts, in
 /// Cartesians alone, a `coordinates` key refused there (#3368).
 pub(crate) fn nevpt2_unbuilt(
     t: &crate::HessianTable,
@@ -127,8 +133,8 @@ pub(crate) fn nevpt2_unbuilt(
         }
         () if qd && t.terms => {
             "terms beside [nevpt2] quasi_degenerate: a QD state's sum, whose terms they are, \
-             is not built (#3368); the chain plans as far as nevpt2_eigenvector_response's \
-             term (ii) without the key"
+             is not built (#3368); the chain plans as far as nevpt2_hessian_response's \
+             parts without the key"
         }
         () if qd && t.coordinates.is_some() => {
             "coordinates beside [nevpt2] quasi_degenerate: a QD state's chain in coordinates \

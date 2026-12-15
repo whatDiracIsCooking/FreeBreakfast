@@ -18,8 +18,8 @@
 //!   naming its issue in place of the generic miss: a QD state's sum, its
 //!   `terms`, and a QD state's `coordinates` (#3368); a PC-QD state's
 //!   (#3370). A QD state's
-//!   Hessian plans as far as `nevpt2_eigenvector_response`, its target
-//!   until #3368, with no `nevpt2_hessian`. A one-root SC Hessian, in
+//!   Hessian plans as far as `nevpt2_hessian_response`, its target until
+//!   #3368, with `nevpt2_eigenvector_response` and no `nevpt2_hessian`. A one-root SC Hessian, in
 //!   Cartesians or in coordinates, plans the chain's sum and no `nevpt2`
 //!   energy step or
 //!   `casscf_hessian` (its run is `nevpt2_hessian_device`'s), and the
@@ -273,7 +273,8 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
 /// #3368, where `[hessian] terms` asks for it, beside a `[gradient]` too,
 /// and so are a QD state's `coordinates`;
 /// without the key a QD state's Hessian plans as far as
-/// `nevpt2_eigenvector_response`, and no `nevpt2_hessian`, `nevpt2` or
+/// `nevpt2_hessian_response`, with `nevpt2_eigenvector_response`, and no
+/// `nevpt2_hessian`, `nevpt2` or
 /// `casscf_hessian`; a PC-QD state's is not built (#3370); a one-root SC
 /// or PC Hessian plans
 /// the chain's sum, beside a `[gradient]` too, with no `nevpt2` energy
@@ -307,7 +308,9 @@ fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
         let ran = dry_in(&common::geometry(""), &config).expect("a QD state plans its term (ii)");
         let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
-        assert!(steps.contains(&"nevpt2_eigenvector_response"), "{steps:?}");
+        for present in ["nevpt2_eigenvector_response", "nevpt2_hessian_response"] {
+            assert!(steps.contains(&present), "{present}: {steps:?}");
+        }
         for absent in ["nevpt2_hessian", "nevpt2", "casscf_hessian"] {
             assert!(!steps.contains(&absent), "{absent}: {steps:?}");
         }
