@@ -175,6 +175,41 @@
 //! direction with one is refused `Unsupported`. At one root of weight 1
 //! and W = \[1\] it is [`adjoint_tangent`]'s arithmetic.
 //!
+//! # The QD product
+//!
+//! [`qd_sc_hessian_product`] is SC-QD's product of E\[W\] + Φ^SA in
+//! (h, B, {c_r}) at fixed weights (the README's "The SC-QD Hessian-vector
+//! product in (h, B, {c_r})"): [`qd_adjoint_tangent`] over SC's pair walks,
+//! Φ^SA's share by the same exact stencil at the weights and every root,
+//! and X and A at the summed adjoint, as [`sc_hessian_product`] composes
+//! them. The roots must be orthonormal within 1e-10 on Cᵀ C. A CI
+//! direction moves the root set by c_r(K) = e^K c_r (`nevpt2.tex`, Eq.
+//! `qd-K`), so a raw ċ is first taken to the generators',
+//!
+//! ```text
+//! u_r = ċ_r − ½ Σ_s c_s (c_s·ċ_r + c_r·ċ_s)
+//! ```
+//!
+//! and the builders' tangent, the walk and Φ^SA run along (ḣ, Ḃ, u). The
+//! product's y is the gradient over raw CI directions of the Hessian in K,
+//!
+//! ```text
+//! y = K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ − (K_u ȳ_r) c_rᵀ]),
+//! K*(M) = (M − Mᵀ) C − ½ C (Q − Qᵀ),   Q = Cᵀ M C,
+//! ```
+//!
+//! ȳ every root's raw adjoint (E\[W\]'s and Φ^SA's), K_u y = Σ_r [u_r (c_r·y)
+//! − c_r (ξ_r·y)] with ξ_r = u_r − Σ_s c_s (c_s·u_r): the first term is Π ẏ,
+//! the second the root set's curvature ½ {K_t, K_u} c_r. M is a sum of
+//! rank-one terms over Ẏ, Ȳ, U and C, so y = Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c
+//! with n × n coefficients formed on the host from five overlaps (Cᵀ C,
+//! Cᵀ Ẏ, Cᵀ Ȳ, Cᵀ U and Uᵀ Ȳ, a gemm and a read each), the vectors never
+//! leaving the card. At one root, ċ ⊥ c, it is [`sc_hessian_product`]'s y
+//! but along c: the sphere's −c (u·y) is the normalization's, which the
+//! exponential parametrization does not have. The weight slot is #4088's,
+//! refused; a partner is passed to the walk, which scores it (#4062). The
+//! directions are taken in chunks as [`sc_hessian_product`]'s.
+//!
 //! # PC
 //!
 //! [`pc_hessian_product`] is the same body with PC's walks in SC's places
@@ -214,6 +249,9 @@
 //! | `qd_hessian_product`'s body along (ḣ, Ḃ, {ċ_r}), `QdProductWalk`'s `adjoint` and `hvp`, `QdFixedBars` | [`qd_adjoint_tangent`], the two closures, the kept bars and pairs |
 //! | `qd_rdms_tangent` | the QD sweep's pair and root steps |
 //! | `qd_hessian_product_footprint`'s body | [`qd_adjoint_tangent_scratch`] |
+//! | `qd_sc_hessian_product`, `QdScHessianProduct` | [`qd_sc_hessian_product`], [`QdScHessianProduct`], the caller's `product` in [`product_len`]'s layout at `n n_det` |
+//! | `root_set_projection`, `generator_apply`, `generator_adjoint` | the QD product's u = Π(ċ) and its y's coefficients on the host |
+//! | `qd_sc_hessian_product_footprint` | [`qd_sc_hessian_product_scratch`] |
 
 use std::cell::RefCell;
 use std::ops::DerefMut;
@@ -241,10 +279,14 @@ use super::pc_lift::{Lift, class_lift, lift_scratch};
 use super::qd_adjoint::{
     self, Handoff, QdAdjoint, QdBuilt, off_diagonal, own_len, qd_adjoint, traces_adjoint,
 };
+use super::qd_hvp::{
+    QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
+};
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch, einsum_adjoint,
-    term_adjoint, transition_len,
+    sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch, term_adjoint,
+    transition_len,
 };
 use super::sc_hvp::{EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch};
 use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
@@ -1155,9 +1197,9 @@ pub fn qd_adjoint_tangent_scratch(
 /// walks'.
 ///
 /// SC's walks are
-/// [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)
-/// and [`sc_effective_hamiltonian_hvp_partnered`](super::qd_hvp::sc_effective_hamiltonian_hvp_partnered), whose
-/// [`QdEmptyReport`](super::qd_hvp::QdEmptyReport) is the report:
+/// [`sc_effective_hamiltonian_adjoint`]
+/// and [`sc_effective_hamiltonian_hvp_partnered`], whose
+/// [`QdEmptyReport`] is the report:
 ///
 /// ```no_run
 /// # use fb_core::error_handling::Result;
@@ -1911,6 +1953,42 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    phi_tangent_at(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (&[1.0], vector),
+        z,
+        directions,
+        product,
+        (host, work),
+        scratch,
+    )
+}
+
+/// [`phi_tangent`] over a state average (the module's "The QD product"):
+/// Φ^SA's share at `weights` over the roots `vectors`, stacked root r at
+/// `r n_det`, each direction's u every root's (`k n n_det`); one root of
+/// weight 1 is [`phi_tangent`]'s. The held head is [`phi_held`]'s at
+/// `n n_det`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "zc::adjoint's, the directions and the product"
+)]
+#[track_caller]
+fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vector): (&[f64], Part<'_, f64>),
+    z: Part<'_, f64>,
+    directions: (Part<'_, f64>, Part<'_, f64>),
+    product: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let (n_det, bq) = (vector.len(), q * m * m);
     let held = phi_held(f, n_det);
@@ -1972,7 +2050,7 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 f,
                 (h_mo, part(&b_s, 0, bq)),
                 (&mut *sigma, strings),
-                (&[1.0], part(&c_s, 0, n_det)),
+                (weights, part(&c_s, 0, n_det)),
                 z,
                 (&mut h_s, &mut lambda_s, &mut y_s, &mut w_s),
                 (&mut *host, &mut *work),
@@ -2653,6 +2731,688 @@ fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         permute(gpu, -ck, (&yv, &one), 1.0, (&mut yk, &one))?;
     }
     Ok((energies, phi, reports))
+}
+
+/// What [`qd_sc_hessian_product`] returns beside the product.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct QdScHessianProduct {
+    /// [`qd_adjoint()`]'s at the point: the pair walk's n² elements, ε_SA,
+    /// γ̄_SA and the weights' bars.
+    pub adjoint: QdAdjoint<Vec<ClassEnergies>>,
+    /// Φ^SA = ⟨z, f^SA⟩ at the point.
+    pub phi: f64,
+    /// Per direction, the pair walk's report of its empty tuples.
+    pub reports: Vec<QdEmptyReport>,
+}
+
+/// [`qd_sc_hessian_product`]'s name in its errors.
+const QD_SC_WHO: &str = "nevpt2::qd_sc_hessian_product";
+
+/// The `(device, pinned, host work)` doubles of scratch
+/// [`qd_sc_hessian_product`] takes at `f`'s shape over `roots` roots,
+/// `count` sets, the sigma `sigma` lays out and the walk's `batch`, a
+/// direction one set and a partnered direction two: the held head (the QD
+/// builders' value twice, Ē and one direction's Ė, the base adjoint, the
+/// moved ẏ, 𝒲 and the roots' overlaps, and a set's tangent and generator
+/// u each) beside the more of [`qd_adjoint_tangent_scratch`]'s at SC's pair
+/// walks (the transition dm3 bars held whole, n(n − 1) n_act⁶ twice among
+/// them) and Φ^SA's at the roots, which take the rest in turn; the host end
+/// the more of theirs; and the host work [`zc::adjoint`]'s at the roots. A
+/// smaller scratch is taken in chunks of directions, as
+/// [`sc_hessian_product`]'s, at least one direction's.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian_product::{qd_sc_hessian_product_scratch, sc_hessian_product_scratch};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let two = qd_sc_hessian_product_scratch(&f, &sigma, 2, 1, Batch::Width(0)).unwrap();
+/// let more = qd_sc_hessian_product_scratch(&f, &sigma, 2, 3, Batch::Width(0)).unwrap();
+/// let one = sc_hessian_product_scratch(&f, &sigma, 1, Batch::Width(0)).unwrap();
+/// // Two roots hold every ordered pair's transition bars, more than one root's.
+/// assert!(two.0 > one.0 + 2 * 4usize.pow(6));
+/// assert!(more.0 > two.0);
+/// ```
+///
+/// # Errors
+/// The walks' scratch's and [`qd_adjoint_tangent_scratch`]'s.
+pub fn qd_sc_hessian_product_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    roots: usize,
+    count: usize,
+    batch: Batch,
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let zc = zc::adjoint_scratch(f, roots, sigma);
+    let (work, pinned) = qd_product_work(f, roots, n_det, batch, zc)?;
+    Ok((
+        qd_product_fixed(f, roots, n_det) + count * qd_product_set(f, roots, n_det) + work,
+        pinned,
+        zc.2,
+    ))
+}
+
+/// The `(device, pinned)` doubles past the QD product's held head: the more
+/// of [`qd_adjoint_tangent`]'s at SC's pair walks and Φ^SA's tangent's,
+/// `zc` being [`zc::adjoint_scratch`]'s at the roots.
+fn qd_product_work(
+    f: &Functional,
+    roots: usize,
+    n_det: usize,
+    batch: Batch,
+    zc: (usize, usize, usize),
+) -> Result<(usize, usize)> {
+    let (ad, ap) = sc_effective_hamiltonian_adjoint_scratch(&f.counts, batch)?;
+    let (hd, hp) = sc_effective_hamiltonian_hvp_scratch(&f.counts, batch)?;
+    let (td, tp) = qd_adjoint_tangent_scratch(f, roots, n_det, (ad.max(hd), ap.max(hp)))?;
+    Ok((td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1)))
+}
+
+/// The QD product's held head that no set takes: the builders' value and
+/// the partners', Ē, Ė, the base adjoint, the moved ẏ, 𝒲 and four n × n
+/// overlaps.
+fn qd_product_fixed(f: &Functional, roots: usize, n_det: usize) -> usize {
+    let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
+    let bars = qd_adjoint::arrays_len(f, roots).1;
+    2 * qd_outputs_len(f, roots)
+        + 2 * bars
+        + m * m
+        + q * m * m
+        + 2 * roots * n_det
+        + a * a
+        + 4 * roots * roots
+}
+
+/// One set's share of the QD product's held head: its tangent and its u.
+fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
+    qd_outputs_len(f, roots) + roots * n_det
+}
+
+/// SC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in
+/// (h, B, {c_r}) at the point `(h_mo, b_mo, vectors)`, the weights
+/// `weights` held fixed, any symmetric `w` and the fixed multipliers `z`
+/// (the module's "The QD product"), all-electron, the pair walks SC's at
+/// `batch`.
+///
+/// `vectors` are the roots over `strings` in the sigma's full layout,
+/// stacked root r at `r n_det`, orthonormal; `sigma` the caller's over the
+/// same strings (its integrals are left [`zc::adjoint`]'s). The directions
+/// are stacked as [`qd_adjoint_tangent`] takes them, every ċ_r any vector:
+/// direction k's ḣ at `k n_mo²`, Ḃ at `k n_aux n_mo²` and ċ_r at
+/// `(k n + r) n_det`; the fourth entry is the weights' tangent ẇ, which must
+/// be `None` (#4088). `partners` is empty, or one partner a direction laid
+/// out and projected the same way, handed to
+/// [`sc_effective_hamiltonian_hvp_partnered`] with its direction. Per
+/// direction the product goes into `product`, [`product_len`] at
+/// `n n_det` doubles a direction laid out field by field over the
+/// directions: every ḣ̄ (`n_mo²` each), then every Λ̇, ẏ (every root's,
+/// root r's at `r n_det`), Ẋ and Ȧ, ḣ̄ and Λ̇ in [`sc_adjoint`]'s layouts, ẏ
+/// in the generators' image (the module's "The QD product"), Ẋ and Ȧ
+/// [`source_tangent`]'s. It returns [`qd_adjoint()`]'s result, Φ^SA and
+/// each direction's [`QdEmptyReport`]. The host end and `work` hold
+/// [`qd_sc_hessian_product_scratch`]'s; the directions are taken in chunks
+/// of the most `scratch` holds, all of them in one at
+/// [`qd_sc_hessian_product_scratch`]'s over every set.
+///
+/// # Errors
+/// `Unsupported`, before anything is enqueued, for a weight slot ẇ, not
+/// built (#4088); `InvalidConfig`, before the adjoint runs, for a
+/// `partners` neither empty nor one a direction, a scratch under one
+/// direction's (two sets where partnered), an extent past the BLAS's
+/// 32-bit dispatch, or two roots whose overlap is more than 1e-10 from
+/// δ_rs; then [`qd_adjoint_tangent`]'s, the pair walks' (a partnered
+/// pair past 1e-6 `Numerical`), [`qd_builders_tangent`]'s,
+/// [`zc::adjoint`]'s, Φ^SA's and [`source_tangent`]'s; a gemm's, a read's,
+/// a copy's or a permute's failure.
+///
+/// # Panics
+/// [`qd_adjoint_tangent`]'s; if the host end is not home: an earlier read
+/// failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(vectors.len(), weights.len() * sigma.dim(fb_ci::sigma::Layout::Full))
+        && eq!(w.len(), weights.len() * weights.len()),
+    "a vector a weight, and W n × n"
+)]
+#[debug_requires(
+    (0..weights.len()).all(|i| (0..i).all(|j| {
+        w[i * weights.len() + j] == w[j * weights.len() + i]
+    })),
+    "W is symmetric"
+)]
+#[debug_requires(
+    eq!(directions.0.len() % h_mo.len(), 0)
+        && eq!(directions.1.len() * h_mo.len(), directions.0.len() * b_mo.len())
+        && eq!(directions.2.len() * h_mo.len(), directions.0.len() * vectors.len()),
+    "ḣ, Ḃ and every ċ_r are whole directions"
+)]
+#[debug_requires(
+    eq!(
+        product.len(),
+        directions.0.len() / h_mo.len() * product_len(f, vectors.len())
+    ),
+    "product holds every direction's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the integrals, the strings and sigma, the roots, W and z, the batch, the directions, the partners, the product and the three scratches"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
+)]
+#[track_caller]
+pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    (w, z): (&[f64], Part<'_, f64>),
+    batch: Batch,
+    directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+    partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<QdScHessianProduct> {
+    let (h_dot, b_dot, c_dot, w_dot) = directions;
+    if let Some(w_dot) = w_dot {
+        return Err(Error::unsupported(format!(
+            "{QD_SC_WHO}: a weight slot ẇ of {} doubles is given; the weight slot is not built \
+             (#4088)",
+            w_dot.len()
+        )));
+    }
+    let directions = (h_dot, b_dot, c_dot);
+    let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
+    let ny = vectors.len();
+    let n_det = ny / n.max(1);
+    let (m2, bq) = (m * m, q * m * m);
+    let count = directions.0.len() / m2;
+    let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
+    let lens =
+        |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
+    if partnered && lens(&partners) != lens(&directions) {
+        return Err(Error::config(format!(
+            "{QD_SC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
+             {} of ċ for {count} directions",
+            partners.0.len(),
+            partners.1.len(),
+            partners.2.len()
+        )));
+    }
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        n,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = qd_product_work(f, n, n_det, batch, zc)?;
+    let (fixed, per) = (
+        qd_product_fixed(f, n, n_det),
+        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
+    );
+    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
+    if (count > 0 && width == 0) || scratch.len() < fixed + need {
+        return Err(Error::config(format!(
+            "{QD_SC_WHO}: the scratch is {} doubles, under the {} one direction takes",
+            scratch.len(),
+            fixed + need + per
+        )));
+    }
+
+    let (mut ht, mut rest) = split_at_mut(product, count * m2);
+    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
+    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
+    let sizes = (m2, bq, ny);
+    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    let mut reports = Vec::with_capacity(count);
+    let mut first = None;
+    let mut k = 0;
+    loop {
+        let width = width.min(count - k);
+        let counts = f.counts;
+        let (adjoint, phi, got) = qd_chunk(
+            gpu,
+            f,
+            (h_mo, b_mo),
+            (&mut *sigma, strings),
+            (weights, vectors, z),
+            (
+                stacked(&directions, (k, width), sizes),
+                stacked(&partners, (k, width), sizes),
+            ),
+            (
+                &mut part_mut(&mut ht, k * m2, width * m2),
+                &mut part_mut(&mut lt, k * bq, width * bq),
+                &mut part_mut(&mut yt, k * ny, width * ny),
+                &mut part_mut(&mut xt, k * m2, width * m2),
+                &mut part_mut(&mut at, k * m2, width * m2),
+            ),
+            (&mut *host, &mut *work),
+            scratch,
+            (
+                |qd: &QdBuilt<'_>,
+                 bars: &mut [EnergyBars<'_>],
+                 lambda: (&mut PartMut<'_, f64>, usize),
+                 transition: &mut Handoff<'_>,
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    sc_effective_hamiltonian_adjoint(
+                        gpu,
+                        &counts,
+                        &qd.blocks(),
+                        &qd.pairs(),
+                        w,
+                        batch,
+                        bars,
+                        lambda,
+                        transition,
+                        host,
+                        scratch,
+                    )
+                },
+                |x: &QdBuilt<'_>,
+                 dot: &QdBuilt<'_>,
+                 partner: Option<&QdBuilt<'_>>,
+                 bars: &mut [EnergyBars<'_>],
+                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+                 transition: &mut Handoff<'_>,
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    let (blocks, pairs) = (dot.blocks(), dot.pairs());
+                    let partner = partner.map(|p| (p.blocks(), p.pairs()));
+                    let one;
+                    let list: &[_] = match &partner {
+                        Some((blocks, pairs)) => {
+                            one = [(blocks, &pairs[..])];
+                            &one
+                        }
+                        None => &[],
+                    };
+                    sc_effective_hamiltonian_hvp_partnered(
+                        gpu,
+                        &counts,
+                        &x.blocks(),
+                        &x.pairs(),
+                        w,
+                        batch,
+                        &[(&blocks, &pairs[..])],
+                        list,
+                        bars,
+                        (std::slice::from_mut(lambda), frozen),
+                        |_, bra, ket, got| transition(bra, ket, got),
+                        host,
+                        scratch,
+                    )
+                    .and_then(|(_, reports)| {
+                        reports.into_iter().next().ok_or_else(|| {
+                            Error::config(format!("{QD_SC_WHO}: the walk reported no direction"))
+                        })
+                    })
+                },
+            ),
+        )?;
+        reports.extend(got);
+        first.get_or_insert((adjoint, phi));
+        k += width;
+        if k >= count {
+            break;
+        }
+    }
+    let (adjoint, phi) =
+        first.ok_or_else(|| Error::config(format!("{QD_SC_WHO}: no chunk ran")))?;
+    Ok(QdScHessianProduct {
+        adjoint,
+        phi,
+        reports,
+    })
+}
+
+/// `out = aᵀ x` over the `n` roots' stacked columns of `n_det` (`(n, n_det)`
+/// as the BLAS takes them), `n × n` column-major, read back: element
+/// `s + n r` is `a_s · x_r`.
+fn overlaps<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (a, x): (&Part<'_, f64>, &Part<'_, f64>),
+    (n, n_det): (i32, i32),
+    out: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+) -> Result<Vec<f64>> {
+    gpu.gemm(
+        OP_T, OP_N, n, n, n_det, 1.0, a, n_det, x, n_det, 0.0, out, n,
+    )?;
+    read(gpu, host, &*out)
+}
+
+/// `a b` of two `n × n` column-major matrices.
+#[allow(clippy::disallowed_macros, reason = "an n × n on the host")]
+fn times(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+    let mut out = vec![0.0; n * n];
+    for r in 0..n {
+        for t in 0..n {
+            out[t + n * r] = (0..n).map(|s| a[t + n * s] * b[s + n * r]).sum();
+        }
+    }
+    out
+}
+
+/// `aᵀ` of an `n × n` column-major matrix.
+fn transposed(a: &[f64], n: usize) -> Vec<f64> {
+    (0..n * n).map(|k| a[k / n + n * (k % n)]).collect()
+}
+
+/// The root set's y terms' coefficients (the module's "The QD product"):
+/// from the overlaps `S = Cᵀ C`, `Cᵀ Ẏ`, `Cᵀ Ȳ`, `Cᵀ U` and `Uᵀ Ȳ`, the
+/// `n × n` matrices `[K_ẏ, K_ȳ, K_u, K_c]` of
+/// `y = Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c`, each column-major.
+fn root_set_terms(n: usize, [s, gd, gy, gu, py]: [&[f64]; 5]) -> [Vec<f64>; 4] {
+    let mix = |terms: &[(f64, &[f64])]| -> Vec<f64> {
+        (0..n * n)
+            .map(|k| terms.iter().map(|(c, m)| c * m[k]).sum())
+            .collect()
+    };
+    let (gut, gyt, gdt) = (transposed(gu, n), transposed(gy, n), transposed(gd, n));
+    let alpha = mix(&[(-0.5, gy)]);
+    let beta = mix(&[(0.5, py), (-0.5, &times(&gut, gy, n))]);
+    let beta_s = times(&beta, s, n);
+    let q = mix(&[
+        (1.0, &times(gd, s, n)),
+        (0.5, &times(gy, &gut, n)),
+        (1.0, &times(&times(gu, &alpha, n), s, n)),
+        (1.0, &times(s, &beta_s, n)),
+    ]);
+    let k_u = mix(&[(1.0, &times(&alpha, s, n)), (-0.5, &gyt)]);
+    let k_c = mix(&[
+        (1.0, &beta_s),
+        (-1.0, &gdt),
+        (-1.0, &times(&transposed(&alpha, n), &gut, n)),
+        (-1.0, &times(&transposed(&beta, n), s, n)),
+        (-0.5, &q),
+        (0.5, &transposed(&q, n)),
+    ]);
+    [s.to_vec(), mix(&[(0.5, &gut)]), k_u, k_c]
+}
+
+/// One chunk of a QD product's directions, each with its partner where
+/// `partners` is not empty, into the chunk's fields of the product, the
+/// pair walk backwards and its second order `walks`: the second given,
+/// beside the value's and the direction's [`QdBuilt`], the partner's. It
+/// returns [`qd_adjoint()`]'s result, Φ^SA and each direction's report.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the products', the product's five fields apart, and the walks"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the overlaps, the projection, the partners' tangent, the adjoint's tangent, Φ^SA's, X and A, and the root set's terms, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the directions and partners, the product's five fields and the walks' closures"
+)]
+#[track_caller]
+fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors, z): (&[f64], Part<'_, f64>, Part<'_, f64>),
+    (directions, partners): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    ),
+    (ht, lt, yt, xt, at): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+    ),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    (walk, mut hvp): (
+        impl FnOnce(
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        impl FnMut(
+            &QdBuilt<'_>,
+            &QdBuilt<'_>,
+            Option<&QdBuilt<'_>>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<R>,
+    ),
+) -> Result<(QdAdjoint<T>, f64, Vec<R>)> {
+    let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
+    let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
+    let n_det = ny / n;
+    let count = directions.0.len() / m2;
+    let partnered = !partners.0.is_empty();
+    let n_p = usize::from(partnered) * count;
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "{QD_SC_WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let dims = (blas("n", n)?, blas("n_det", n_det)?);
+
+    let (outputs, bars_len) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n).1);
+    let (mut value, mut rest) = split_at_mut(scratch, outputs);
+    let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
+    let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
+    let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n_p * outputs);
+    let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut y, mut rest) = split_at_mut(&mut rest, ny);
+    let (mut moved, mut rest) = split_at_mut(&mut rest, ny);
+    let (mut u, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * ny);
+    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
+    let (mut gram, mut work_d) = split_at_mut(&mut rest, 4 * n * n);
+
+    // The roots orthonormal within 1e-10.
+    let s = overlaps(gpu, (&vectors, &vectors), dims, &mut gram, host)?;
+    for r in 0..n {
+        for t in 0..n {
+            let overlap = s[t + n * r];
+            if (overlap - f64::from(u8::from(r == t))).abs() > UNIT {
+                return Err(Error::config(format!(
+                    "{QD_SC_WHO}: roots {t} and {r} overlap by {overlap:.17}: the vectors must \
+                     be orthonormal within {UNIT:e}"
+                )));
+            }
+        }
+    }
+
+    // Each direction's u = Π(ċ), u_r = ċ_r − ½ Σ_s c_s (c_s·ċ_r + c_r·ċ_s),
+    // the partners' alike.
+    let one = Block::whole(&[n_det]);
+    let mut project = |from: &Part<'_, f64>, to: &mut PartMut<'_, f64>, len: usize| -> Status {
+        for k in 0..len {
+            let cd = part(from, k * ny, ny);
+            let d = overlaps(gpu, (&vectors, &cd), dims, &mut gram, host)?;
+            let mut uk = part_mut(to, k * ny, ny);
+            gpu.stream().copy_device(&mut uk, &cd)?;
+            for r in 0..n {
+                let mut ur = part_mut(&mut uk, r * n_det, n_det);
+                for t in 0..n {
+                    let coefficient = 0.5 * (d[t + n * r] + d[r + n * t]);
+                    permute(
+                        gpu,
+                        -coefficient,
+                        (&part(&vectors, t * n_det, n_det), &one),
+                        1.0,
+                        (&mut ur, &one),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    };
+    project(&directions.2, &mut u, count)?;
+    project(&partners.2, &mut p_u, n_p)?;
+
+    // The partners' QD builders' tangent, handed to the walk with their
+    // directions, one a direction in order.
+    let partner_outputs = match partnered {
+        true => {
+            qd_builders_tangent(
+                gpu,
+                f,
+                weights,
+                (h_mo, b_mo),
+                strings,
+                &vectors,
+                (partners.0, partners.1, part(&p_u, 0, n_p * ny)),
+                None,
+                (&mut p_value, &mut p_tangents),
+                host,
+                &mut work_d,
+            )?
+            .1
+        }
+        false => Vec::new(),
+    };
+    let mut next = 0;
+
+    // E[W]'s adjoint and its tangent along (ḣ, Ḃ, u).
+    let (h_dot, b_dot, _) = directions;
+    let len_y = count * ny;
+    let (adjoint, reports) = qd_adjoint_tangent(
+        gpu,
+        f,
+        weights,
+        (h_mo, b_mo),
+        strings,
+        &vectors,
+        (h_dot, b_dot, part(&u, 0, len_y), None),
+        (
+            walk,
+            |x: &QdBuilt<'_>,
+             dot: &QdBuilt<'_>,
+             bars: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let k = next;
+                next += 1;
+                let partner = partner_outputs.get(k).map(|p| &p.qd);
+                hvp(x, dot, partner, bars, lambda, transition, host, scratch)
+            },
+        ),
+        (&mut value, &mut tangents, &mut bars, &mut bar_dot),
+        (&mut h_bar, &mut lambda, &mut y),
+        (&mut *ht, &mut *lt, &mut *yt),
+        host,
+        &mut work_d,
+    )?;
+
+    // Φ^SA's adjoint onto E[W]'s, its tangent onto the product's, and X's
+    // and A's tangents at the sums.
+    let phi = zc::adjoint(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (&mut *sigma, strings),
+        (weights, vectors),
+        z,
+        (&mut h_bar, &mut lambda, &mut y, &mut w_act),
+        (&mut *host, &mut *work),
+        &mut work_d,
+    )?;
+    phi_tangent_at(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (weights, vectors),
+        z,
+        (b_dot, part(&u, 0, len_y)),
+        (&mut *lt, &mut *yt),
+        (&mut *host, &mut *work),
+        &mut work_d,
+    )?;
+    source_tangent(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (part(&h_bar, 0, m2), part(&lambda, 0, bq)),
+        (h_dot, b_dot),
+        (part(&*ht, 0, count * m2), part(&*lt, 0, count * bq)),
+        (&mut *xt, &mut *at),
+    )?;
+
+    // The root set's terms: y = K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ −
+    // (K_u ȳ_r) c_rᵀ]), as Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c.
+    let yv = part(&y, 0, ny);
+    let gy = overlaps(gpu, (&vectors, &yv), dims, &mut gram, host)?;
+    for k in 0..count {
+        let uk = part(&u, k * ny, ny);
+        let gu = overlaps(gpu, (&vectors, &uk), dims, &mut gram, host)?;
+        let py = overlaps(gpu, (&uk, &yv), dims, &mut gram, host)?;
+        let mut yk = part_mut(yt, k * ny, ny);
+        let gd = overlaps(gpu, (&vectors, &part(&yk, 0, ny)), dims, &mut gram, host)?;
+        let terms = root_set_terms(n, [&s, &gd, &gy, &gu, &py]);
+        gpu.stream().zero(&mut moved)?;
+        for (from, coefficients) in [
+            (&part(&yk, 0, ny), &terms[0]),
+            (&yv, &terms[1]),
+            (&uk, &terms[2]),
+            (&vectors, &terms[3]),
+        ] {
+            for r in 0..n {
+                let mut to = part_mut(&mut moved, r * n_det, n_det);
+                for t in 0..n {
+                    permute(
+                        gpu,
+                        coefficients[t + n * r],
+                        (&part(from, t * n_det, n_det), &one),
+                        1.0,
+                        (&mut to, &one),
+                    )?;
+                }
+            }
+        }
+        gpu.stream().copy_device(&mut yk, &moved)?;
+    }
+    Ok((adjoint, phi, reports))
 }
 
 /// What [`pc_hessian_product`] returns beside the product.
