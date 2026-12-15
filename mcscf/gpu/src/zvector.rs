@@ -67,11 +67,17 @@
 //!    x_o, x_c zero; none when no pair rotates.
 //! 2. **The probe column** (`cpp-final:src/hessian`, "A singular
 //!    H̃"): H̃ u = −s for a fixed unit s over the pairs (splitmix64 from
-//!    seed 978) with no CI part, solved as a column is. Its Rayleigh
-//!    quotient `ρ = −u·s / u·u ≥ λ_min(H̃)` at or under 1e-8 max diag(H),
-//!    what each product's CI response resolves, or its solve meeting a
-//!    direction H̃ is not positive along or the cap, is a `Divergence`
-//!    calling H̃ singular. ρ is returned; the column is in no result.
+//!    seed 978) with no CI part, by the columns' `pcg` from zero to its
+//!    own stop, a residual of 1e-2 / √n, n the pairs (the looser of that
+//!    and `tolerance`): from zero the iterate's Rayleigh quotient is a
+//!    bound `ρ_k = −u_k·s / u_k·u_k ≥ λ_min(H̃)` at every sweep, and it
+//!    reaches the near-null direction, whose share of a random unit s is
+//!    about 1 / √n, once the residual is under that share
+//!    (`PROBE_RESIDUAL`). ρ at or under 1e-8 max diag(H), what each
+//!    product's CI response resolves, or its solve meeting a direction H̃
+//!    is not positive along or the cap, is a `Divergence` calling H̃
+//!    singular. ρ is returned and its products said at debug; the column
+//!    is in no result.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
 //!    x_o = 0 solved with no J/K pass, to half `tolerance` (skipped for a
@@ -299,13 +305,14 @@ impl Tenants<'_> {
     /// The probe column of H̃, the block solve's
     /// ([`BlockTenants::solve`], the module's "The block solve", 2.), on
     /// `relaxed` with `diagonal` H's diagonal over the pairs, to
+    /// its own stop, the looser of 1e-2 / √n over the n pairs and
     /// `tolerance`: H̃ u = −s for a fixed unit s, its Rayleigh quotient
     /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back. A Z-vector on H̃ is
     /// [`Tenants::solve`]'s after it, the caller's to run once an H̃: a
     /// state average's saddle point has an H̃ with a negative direction
     /// the Z-vector's own Krylov space need not meet, and there its PCG
     /// has no convergence guarantee (`docs/casscf_gradient.md`, "The
-    /// state-averaged Lagrangian"). One more solve's products.
+    /// state-averaged Lagrangian"). A loose solve's products.
     ///
     /// # Errors
     /// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
@@ -511,6 +518,17 @@ const PROBE_BAR: f64 = 1e-8;
 const REFINEMENTS: usize = 3;
 /// The probe's seed: s is the same on every run (#978's number).
 const PROBE_SEED: u64 = 978;
+/// The probe column's stop: its residual at or under this over `√n`, n
+/// the pairs, of its unit s (the module's "The block solve", 2.). From
+/// zero, PCG's residual is orthogonal to the space its iterate lies in,
+/// so `u_kᵀ H̃ u_k = −u_kᵀ s` and ρ_k is a Rayleigh quotient of H̃ at
+/// every iterate, at least λ_min(H̃). It comes down to λ_min only once
+/// u_k holds the near-null direction v, whose coefficient in s is about
+/// `1 / √n` for a random unit s: with the residual within 1e-2 of that,
+/// u_k's part along v is within about 1e-2 of the solution's, and ρ_k
+/// within about that share of the converged one, ample against a bar at
+/// 1e-8 of max diag(H).
+const PROBE_RESIDUAL: f64 = 1e-2;
 
 /// The probe's fixed unit right-hand side over `n` pairs, into `into`:
 /// splitmix64's uniform numbers in [−1, 1), normalized.
@@ -534,9 +552,10 @@ fn probe(into: &mut [f64]) {
 /// The probe column (the module's "The block solve", 2.), the one check
 /// of H̃'s curvature both solves run: H̃ u = −s for [`probe`]'s s over
 /// the `s.len()` pairs, by `solver` on `relaxed` from zero, preconditioned
-/// by `inverse`, to `tolerance`, −s in `minus` and u in `u`, the reads
-/// through `h_io`; ρ = −u·s / u·u back, over `diagonal` H's over the
-/// pairs.
+/// by `inverse`, to the looser of [`PROBE_RESIDUAL`] over `√n` and
+/// `tolerance`, −s in `minus` and u in `u`, the reads through `h_io`;
+/// ρ = −u·s / u·u back, over `diagonal` H's over the pairs, and its
+/// products said at debug.
 ///
 /// # Errors
 /// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
@@ -576,13 +595,14 @@ fn probe_column(
         )),
         _ => e,
     };
-    solver
+    let stop = (PROBE_RESIDUAL / (n as f64).sqrt()).max(tolerance);
+    let (sweeps, _) = solver
         .solve(
             held,
             "H̃'s probe column",
             (&part(minus, 0, n), inverse),
             &mut part_mut(u, 0, n),
-            (tolerance, MAX_PRODUCTS, false),
+            (stop, MAX_PRODUCTS, false),
             &mut [0.0],
             relaxed,
         )
@@ -601,6 +621,11 @@ fn probe_column(
              {rho:.3e} is not above the bar {bar:.3e}, 1e-8 of max diag(H)"
         )));
     }
+    log::debug!(
+        "H̃'s probe column: ρ {rho:.3e} over the bar {bar:.3e} after {} products, its stop \
+         {stop:.1e}",
+        sweeps + 1
+    );
     Ok(rho)
 }
 
