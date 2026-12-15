@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,9 @@ OPEN_CASES = {
 }
 OPEN_TOLERANCES = TOLERANCES | {"s2": 1e-8, "ms_rdms": 1e-10}
 OPEN_SMALLER = "h2o_cation_ccpvdz_cas54"
+# The generators' minimum gate: its line, and casscf_reference.py's bar.
+MINIMUM = "the coupled Hessian's least eigenvalue"
+STABLE_CURVATURE = 1e-4
 
 
 def shapes(c: int, a: int, v: int, naux: int, nci: tuple) -> dict:
@@ -216,11 +220,23 @@ def test_each_open_shell_case_met_its_gates(name):
 def test_the_generator_reproduces_the_smaller_open_shell_case(tmp_path):
     """The generator rerun on h2o_cation_ccpvdz_cas54 (about half a minute)
     against the committed arrays: every SC and PC class energy and both
-    totals."""
+    totals; and that it gated the CASSCF at a minimum (#3712), the coupled
+    orbital-CI Hessian's least eigenvalue over STABLE_CURVATURE."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
-    rerun(EMIT, "--only", OPEN_SMALLER, "--out", tmp_path, seconds=60)
+    run = rerun(
+        EMIT,
+        "--only",
+        OPEN_SMALLER,
+        "--out",
+        tmp_path,
+        seconds=60,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    (line,) = [x for x in run.stdout.splitlines() if MINIMUM in x]
+    assert float(line.split()[-1]) > STABLE_CURVATURE, line
     worst = 0.0
     for key in ("class_energies", "pc_class_energies", "e_nevpt2_total", "e_pc_total"):
         old = numpy.load(DATA / OPEN_SMALLER / f"{key}.npy")

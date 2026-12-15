@@ -32,7 +32,11 @@ water cation (`examples/water_cation.xyz`, a doublet) and methylene
 (`casscf_gradient_reference.METHYLENE`, a triplet), each the lowest root of
 the molecule's spin at M_S = S, `nelecas = (n_alpha, n_beta)`, over a
 polished DF-CASSCF from the DF-ROHF (`casscf_gradient_reference.polish`'s
-Newton steps to |g| < 1e-10), a DFCASCI over its orbitals, and from there
+Newton steps to |g| < 1e-10), gated at a minimum (`coupled_minimum`: the
+least eigenvalue of `casscf_reference.coupled`'s coupled orbital-CI
+Hessian over its STABLE_CURVATURE, 1e-4, #3712; the orbital Hessian the
+polish checks cannot see a saddle along a CI direction), a DFCASCI over
+its orbitals, and from there
 the N2 cases' arrays and gates. The C++ tree never ran an open shell, so
 these are the only check the open-shell path has: the root's <S^2> is
 S(S+1) to `SPIN`, and its spin-summed dm1, dm2 and dm3 are the M_S = S - 1
@@ -97,6 +101,7 @@ from pyscf.mcscf.df import _DFCAS
 from pyscf.mrpt import dfnevpt2, nevpt2
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import casscf_gradient_reference  # noqa: E402
 from casscf_gradient_reference import (  # noqa: E402
     CASES as CASSCF_CASES,
 )
@@ -118,6 +123,7 @@ from casscf_gradient_reference import (  # noqa: E402
     polish,
     spin_roots,
 )
+from casscf_reference import STABLE_CURVATURE, coupled  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -625,6 +631,20 @@ def polish_symmetric(name: str, mc, mo):
     return mo
 
 
+def coupled_minimum(name: str, mc, mo) -> float:
+    """The least eigenvalue of the coupled orbital-CI Hessian at the
+    polished mo (`casscf_reference.coupled`, the CI the lowest roots of
+    spin S re-solved densely), over STABLE_CURVATURE or the case refuses:
+    `polish`'s orbital Hessian alone cannot see a saddle along a CI
+    direction, at which PySCF's (SA-)CASSCF can stop on an open shell
+    (NH2's SA2, #3288)."""
+    _, h, _ = coupled(casscf_gradient_reference, mc, mo)
+    least = float(numpy.linalg.eigvalsh(h)[0])
+    print(f"{name}: the coupled Hessian's least eigenvalue {least:.2e}", flush=True)
+    assert least > STABLE_CURVATURE, f"{name}: a saddle, the coupled least {least}"
+    return least
+
+
 def spin_gate(name: str, casci, mo, vectors: list) -> dict:
     """`vectors`, the lowest roots of the molecule's spin S at M_S = S over
     mo: each one's <S^2> against S(S+1) to SPIN, and the spin-summed dm1,
@@ -821,6 +841,7 @@ def open_case(name: str) -> tuple[dict, dict]:
     optimize(mc, mc.kernel, mf.mo_coeff)
     assert mc.converged, f"{name}: mc1step did not converge"
     mo = polish(name, mc, mc.mo_coeff, [1.0])
+    coupled_minimum(name, mc, mo)
 
     casci = fitted_casci(name, fitted_scf(mol, auxbasis, mo), ncas, nelecas, mo)
     out, parts = solved(name, casci, mol, auxbasis, True)
