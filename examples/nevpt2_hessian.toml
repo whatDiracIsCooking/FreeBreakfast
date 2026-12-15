@@ -1,0 +1,64 @@
+# The SC-NEVPT2 analytic nuclear Hessian of HCN (hcn.xyz) in STO-3G over
+# its one-root DF-CASSCF, CAS(4,4) over the two pi and two pi* orbitals,
+# the DF-RHF's own fit in cc-pVDZ-JKFIT, taken in symmetry-adapted
+# coordinates (the linear molecule's z, x and y blocks), and its harmonic
+# frequencies. Writes the SCF's and the CASSCF's files, as casscf.toml
+# does; nevpt2_response's, as nevpt2_gradient.toml does; the Hessian's
+# parts, nevpt2_hessian_parts.npy and its report, and the skeleton,
+# nevpt2_hessian_skeleton.npy; and hessian.npy (3 n_atom x 3 n_atom,
+# hartree/bohr^2, symmetric, in Cartesians, the xyz file's atom order) and
+# hessian.json (the contraction, the asymmetry and the sum rule, E_CASSCF
+# and E_corr, the coordinates' rows, each term and the frequencies),
+# beside budget.txt and timing.json.
+
+[molecule]
+xyz = "hcn.xyz"        # Angstrom, relative to this file
+
+[basis]
+name = "sto-3g"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: one root here; qd_nevpt2_hessian.toml has a QD state's
+ncas = 4
+nelecas = 4
+active = [5, 6, 7, 8]
+conv_tol_grad = 1e-10  # the Hessian is first order in |g|: tighten it past the default 1e-6
+
+[nevpt2]               # the run's method; with [hessian] no nevpt2 energy step runs
+contraction = "sc"     # default "pc"
+
+[hessian]              # the NEVPT2 Hessian: nevpt2_response, the CASSCF Hessian's two steps, then the NEVPT2 Hessian's three
+terms = true           # default false: hessian.json holds each term too
+# beside [nevpt2] alone: 3 n_atom orthonormal rows of 3 n_atom over the
+# Cartesians in the atoms' order (H x, H y, H z, C x, ...), the coordinates
+# the Hessian's response is taken in, reported back in Cartesians; absent,
+# the Cartesians. Here the z block (A1), then x (B1), then y (B2).
+coordinates = [
+    [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+]
+
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true
+
+[nevpt2_hessian_response]  # load: read the parts and their report from the input; write: them, off by default
+load = false
+write = true
+
+[nevpt2_hessian_skeleton]  # load: read the skeleton from the input; write: it, off by default
+load = false
+write = true
+
+[nevpt2_hessian]       # load: read hessian.npy and hessian.json from the input; write: them, on by default
+load = false
+write = true

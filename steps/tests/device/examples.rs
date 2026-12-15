@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 44] = [
+const EXAMPLES: [&str; 45] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -102,6 +102,7 @@ const EXAMPLES: [&str; 44] = [
     "qd_nevpt2_nac.toml",
     "qd_nevpt2_dw_nac.toml",
     "qd_nevpt2_hessian.toml",
+    "nevpt2_hessian.toml",
 ];
 
 /// `examples/<file>`.
@@ -1308,6 +1309,60 @@ fn qd_nevpt2_hessian_example() {
     assert_eq!(term.shape, [12, 12], "term (ii)");
     let couplings = fb_io::npy::read_npy(&dir.join("nevpt2_couplings.npy")).unwrap();
     assert_eq!(couplings.shape, [3, 4, 3], "the pairs' couplings");
+}
+
+/// The SC-NEVPT2 Hessian's example (#4050), HCN in its symmetry-adapted
+/// coordinates, writes `hessian.npy`, the three atoms' nine coordinates
+/// square, symmetric bitwise; `hessian.json`, SC, its `coordinates` the
+/// key's rows exactly, its terms and the linear molecule's four
+/// frequencies; `nevpt2_hessian_parts.npy`, the eleven parts nine square;
+/// and `nevpt2_hessian_skeleton.npy`, nine square. The values are
+/// `nevpt2_hessian_device.rs`'s to check (`hcn_sto3g` in the same
+/// coordinates against its reference).
+/// Slow (#4050): `nevpt2_hessian_device.rs`'
+/// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_nevpt2_hessian", "nevpt2_hessian.toml");
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [9, 9], "HCN's coordinates square");
+    for r in 0..9 {
+        for c in 0..9 {
+            let (a, b) = (h.data[r + 9 * c], h.data[c + 9 * r]);
+            assert_eq!(a.to_bits(), b.to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    assert_eq!(json["contraction"], "sc", "{text}");
+    let config: toml::Table =
+        toml::from_str(&std::fs::read_to_string(example("nevpt2_hessian.toml")).unwrap()).unwrap();
+    let key = config["hessian"]["coordinates"].as_array().unwrap();
+    let rows = json["coordinates"].as_array().expect("the key's rows");
+    assert_eq!(rows.len(), 9, "{text}");
+    for (row, want) in rows.iter().zip(key) {
+        let (row, want) = (row.as_array().unwrap(), want.as_array().unwrap());
+        assert!(
+            row.iter()
+                .zip(want)
+                .all(|(a, b)| a.as_f64() == b.as_float()),
+            "{text}"
+        );
+    }
+    assert!(json["terms"]["skeleton"].is_array(), "{text}");
+    let frequencies = json["frequencies"].as_array().unwrap();
+    assert_eq!(frequencies.len(), 4, "the linear molecule's modes: {text}");
+    let parts = fb_io::npy::read_npy(&dir.join("nevpt2_hessian_parts.npy")).unwrap();
+    assert_eq!(parts.shape, [11, 9, 9], "the parts");
+    let skeleton = fb_io::npy::read_npy(&dir.join("nevpt2_hessian_skeleton.npy")).unwrap();
+    assert_eq!(skeleton.shape, [9, 9], "the skeleton");
+    assert!(dir.join("nevpt2_hessian_response.json").is_file());
 }
 
 /// The CASSCF gradient's example writes both its files: `gradient.npy`,
@@ -2518,25 +2573,15 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
     }
 }
 
-/// The keys no example can set beside the key it shows in a comment
-/// instead: `input` names a previous run's directory, which must exist;
-/// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
-/// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
-/// then sets; `[hessian] coordinates` and `pc_floor`, the NEVPT2
-/// Hessian's, which no example sets until #4050 adds its own.
-const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "hessian.coordinates", "hessian.pc_floor"];
+/// The keys no example sets, each shown in a comment instead: `input`
+/// names a previous run's directory, which must exist; `[hessian]
+/// pc_floor`, PC's, which neither NEVPT2 Hessian's example, both SC, sets.
+const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: the NEVPT2 Hessian's three steps'
-/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4050) sets.
-const EXAMPLE_TO_COME: [&str; 6] = [
-    "nevpt2_hessian.load",
-    "nevpt2_hessian.write",
-    "nevpt2_hessian_response.load",
-    "nevpt2_hessian_response.write",
-    "nevpt2_hessian_skeleton.load",
-    "nevpt2_hessian_skeleton.write",
-];
+/// does, when its entry is dropped: none now, the NEVPT2 Hessian's three
+/// steps' `load` and `write` set by `examples/nevpt2_hessian.toml` (#4050).
+const EXAMPLE_TO_COME: [&str; 0] = [];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
