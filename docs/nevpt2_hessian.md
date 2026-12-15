@@ -701,7 +701,14 @@ ket's one factorization, each bra's rows and transition bars at shifted
 inputs, and every bra's rows in the kept span's rotation. It **always
 takes the kept span's rotation**: left out, the one-root product misses
 by 4e-3 to 7e-2 wherever a real mode is dropped (#4040), so leaving it out
-beside a bra is refused `InvalidConfig`.
+beside a bra is refused `InvalidConfig`. The pair walk over it is
+`fb_mcscf::nevpt2::qd_hvp`'s `pc_effective_hamiltonian_hvp` (#3357): per
+direction and ket, each class with a solve with the ket's bras at W, every
+pair at the floor, each ket's row of transition bars handed over as the
+reverse hands them, and Sijrs SC-QD's at tr W. Each ket's base walks are
+its caller's, kept by the walk backwards that gives the bars at the point,
+so no walk runs twice; a ket kept under 1e-10 is refused with the lifts
+on every model state (#4117), not by the walk.
 
 **Where it is built.** `[hessian] pc_floor` is `HessianTable::floor`,
 which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
