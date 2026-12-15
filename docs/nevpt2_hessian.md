@@ -650,7 +650,14 @@ Hessian reproduces a method's artefact exactly; it does not remove one.
   cancel, so a walk moves η_t by about ρ_t (1 + |η_t|), and the Hessian's
   parts, from separate walks, cancel to the element. 1e-7 is the
   `cpp-final` measurement's log-midpoint between the largest accepted ρ
-  and the smallest refused one.
+  and the smallest refused one. σ_t is half a unit round-off absolute
+  for those three classes and 4ε |N_t| for every other with a finish;
+  Sijrs and a one-function class, whose amplitudes do not read N, have
+  none. The products' walks report each root's largest ρ_t from the
+  tables they walk, a root W does not weigh (Σ_I |W_IJ| = 0) reporting
+  none, and the refusal comes after the product (a QD state's before its
+  partnered pairs), every reported root's ρ_t named in it; an accepted
+  run writes them as `rounding`.
 
 **Null-norm perturbers (#3430).** At a symmetric point some SC perturbers
 have a slab row the RDMs annihilate, so their N is rounding-sized, about
@@ -1119,6 +1126,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | Dynamic weights: ẇ, the W′ and W″ corrections, the weight floor | #3364 |
 | PC, one root, `[hessian] pc_floor`, its report | #3365 |
 | PC's refusals: a class kept below 1e-10, a lift under 1e-3 bohr, a pole, each named | #4081 |
+| SC's rounding report ρ_t and its refusal past 1e-7 in both SC Hessians, `h2nb_sto3g_sa2`'s state 1 | #4185 |
 | Term (ii)'s closed forms and the QD gap's refusal, `hessian::eigenvector_response` | #3366 |
 | Term (ii)'s step, every pair's coupling | #4038 |
 | Term (ii) against displaced-geometry H_eff on `h2co_skew_ccpvdz_sa3` | #4039 |

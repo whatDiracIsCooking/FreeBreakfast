@@ -1748,6 +1748,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   to the product, 8 s on the gfx1200 in debug;
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
   fast representative.
+- `fb-steps`' `the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 1's SC-QD Hessian
+  on `h2nb_sto3g_sa2` refused by SC's conditioning rule on root 1's Si
+  after the product (#4185), one chain, 34 s on the gfx1200 in debug;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate`
   (`tests/device/nevpt2_hessian_device.rs`), the one-root PC Hessian on
   `hcn_sto3g`'s geometry at CAS(6,6) and `pc_floor = 0` refused for

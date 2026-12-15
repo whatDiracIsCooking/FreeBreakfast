@@ -449,11 +449,22 @@ fn with_no_empty_perturber_a_partner_changes_nothing() {
     let (alone, bars) = walk(&budget, &gpu, &c, (&at, &u), &[]);
     let (partnered, with) = walk(&budget, &gpu, &c, (&at, &u), &[&w]);
     let (alone, partnered) = (alone.unwrap(), partnered.unwrap());
-    assert_eq!(alone.1, EmptyReport::default(), "nothing is empty");
+    // The kept perturbers' rounding bound, the same with a partner.
+    let rounding = alone.1.rounding;
+    assert!(rounding.is_some(), "the rounding bound is reported");
+    assert_eq!(
+        alone.1,
+        EmptyReport {
+            rounding,
+            ..EmptyReport::default()
+        },
+        "nothing is empty"
+    );
     assert_eq!(
         partnered.1,
         EmptyReport {
             defects: vec![0.0],
+            rounding,
             ..EmptyReport::default()
         }
     );

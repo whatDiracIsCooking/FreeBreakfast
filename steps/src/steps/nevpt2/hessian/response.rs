@@ -283,15 +283,19 @@ impl Entry for Nevpt2HessianResponseStep {
         let parts: Vec<String> = (out.parts())
             .map(|(name, p)| format!("{name} {:.3e}", largest(p)))
             .collect();
+        let rounding: Vec<String> = (r.rounding.iter().flatten())
+            .map(|r| format!("root {} {} {:.1e}", r.root, r.class, r.rho))
+            .collect();
         Vec::from([format!(
             "{}: max |part| {}; max |κ_oo| {:.3e}, t_mix {:?} bohr, {} partnered pairs, defect \
-             {:.1e}; the product {} directions a chunk",
+             {:.1e}, ρ_t [{}]; the product {} directions a chunk",
             Self::NAME,
             parts.join(", "),
             r.max_kappa_oo,
             r.mix_step,
             r.pairs,
             r.defect,
+            rounding.join(", "),
             out.directions
         )])
     }

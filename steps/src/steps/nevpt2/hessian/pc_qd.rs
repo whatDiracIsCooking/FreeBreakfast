@@ -263,6 +263,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
         defect: 0.0,
         kept: Some(kept),
         lift_step: Some(lift_step),
+        rounding: None,
     })
 }
 

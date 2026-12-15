@@ -142,6 +142,16 @@
 //! couplings' first. Deciding which coordinates break the symmetry and
 //! taking them as each other's partners is the assembly's.
 //!
+//! # The rounding report
+//!
+//! Each ket's [`EmptyReport`] carries the largest [`Rounding`], ρ_t =
+//! σ_t / |N_t|, over its own tables' kept perturbers, Sijrs and the
+//! one-function classes skipped, where W weighs the ket (Σ_I |W_IJ| > 0),
+//! none where it does not: the conditioning of the walks its couplings
+//! read (`docs/nevpt2_hessian.md`, "SC"). The tables are the point's, so
+//! every direction reports the same; refusing past the bar is the
+//! assembly's.
+//!
 //! # PC-QD
 //!
 //! PC-QD's couplings run backwards in each ket's walk
@@ -192,7 +202,8 @@
 //! | `pc_effective_hamiltonian_hvp_footprint` | [`pc_effective_hamiltonian_hvp_scratch`] |
 //! | `qd_pc_hessian_product`'s `lifts`, `lift_steps` and `overlaps` | [`pc_effective_hamiltonian_lifts`], [`PcQdLifts`], over [`pc_effective_hamiltonian_lifts_scratch`] |
 //! | the lift's block refusal | [`PcQdLifts::refused`], [`LiftBlock`] |
-//! | `sc_effective_hamiltonian_hvp` without partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
+//! | `sc_effective_hamiltonian_hvp` without partners | [`sc_effective_hamiltonian_hvp`] |
+//! | `ScEffectiveHamiltonianHvp`'s `rounding`, `rounding_at` and `rounding_norm`, `norm_rounding` | each ket's [`EmptyReport::rounding`], [`Rounding`] |
 //! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated`, `defect`, `coupling_defect` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] |
 //! | `empty_defect`, the coupling's first-order scale, `kEmptyDefectTolerance` | [`super::sc_hvp`]'s partner scores, the coupling's share of its first order, 1e-6 |
 //! | `pair_second_tables` | the ordered pairs' shifted norm passes' reads by the seven-point second difference |
@@ -229,8 +240,8 @@ use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, joined, reverse, sijrs_along, transition_len, whole_mut,
 };
 use super::sc_hvp::{
-    DEFECT, EmptyReport, LINE, Line, POPULATED, Score, class_energies_hvp_scratch, line_step,
-    moved, partner_scores, rungs, shift, shifted_lens,
+    DEFECT, EmptyReport, LINE, Line, POPULATED, Rounding, Score, class_energies_hvp_scratch,
+    line_step, moved, partner_scores, rungs, shift, shifted_lens,
 };
 use crate::{OP_N, OP_T};
 
@@ -666,6 +677,19 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             .collect()
     };
 
+    // Each ket's largest rounding bound over its kept perturbers, where W
+    // weighs it (Σ_I |W_IJ| > 0; the module's "The rounding report").
+    let rounding: Vec<Option<Rounding>> = (0..n)
+        .map(|j| {
+            let weighed = (0..n).any(|i| w[at(i, j)] != 0.0);
+            (finished.iter().zip(&own[j]))
+                .filter(|_| weighed)
+                .fold(None, |m, (&class, read)| {
+                    Rounding::larger(m, Rounding::largest(class, read))
+                })
+        })
+        .collect();
+
     let mut sijrs = ClassEnergy::none();
     let mut reports = Vec::with_capacity(m);
     for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
@@ -767,7 +791,11 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     ray.tbar = -1.0 / (line.base.delta[t] + score.eta);
                 }
             }
-            report.kets.push(EmptyReport { defects, ..got });
+            report.kets.push(EmptyReport {
+                defects,
+                rounding: rounding[j],
+                ..got
+            });
             both.push(scored);
             steps.push(step);
             limits.push(rays);
