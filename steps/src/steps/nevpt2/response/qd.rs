@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::Nevpt2ResponseStep;
 use super::dynamic::Weighted;
 use super::files::{Nevpt2ResponseOutput, RECORD, Report};
-use super::walks::{Elements, forward};
+use super::walks::{Elements, forward, qd_forward};
 use crate::bus::Shared;
 use crate::registry::Entry;
 use crate::steps::GPU0;
@@ -120,19 +120,20 @@ pub(super) fn solve<'a>(
         )?;
     }
     let dynamic = dynamic.as_ref().map(|(roots, _)| roots.dynamic(energies));
-    let elements = lagrange.qd_forward(
+    let elements = qd_forward!(
+        lagrange,
         held.gpu(GPU0),
         integrals,
         (strings, vectors),
         weights,
-        |gpu, built, host, scratch| {
+        |gpu, built, blocks, host, scratch| {
             forward(
                 pc,
-                (gpu, counts, built),
+                (gpu, counts, built, blocks),
                 (host, scratch),
                 (&mut *host_info, &mut *info),
             )
-        },
+        }
     )?;
     let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
     let (w, heff_gap) = state(&eigenvalues, &eigenvectors, k)?;

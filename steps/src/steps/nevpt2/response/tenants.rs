@@ -218,7 +218,7 @@ pub(in crate::steps) fn layout_past(
     lay(shared, space, sets, (pc, true), lwork, start)
 }
 
-/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu`.
+/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu`, else the streamed Lagrangian.
 fn lay(
     shared: &Shared,
     space: &Space,
@@ -286,7 +286,7 @@ fn lay(
     let adjoint = [m * m, usize::from(on_gpu) * q * m * m, m * m].map(|len| device.span(len));
     let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
-    let lagrangian = lagrangian::Spans::new(
+    let lagrangian = [lagrangian::Spans::streamed, lagrangian::Spans::new][usize::from(on_gpu)](
         &mut device,
         &mut pinned,
         &f,

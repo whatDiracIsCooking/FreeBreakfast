@@ -21,7 +21,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::dynamic::{LambdaEnd, lagrangian};
-use super::super::walks::{Elements, forward};
+use super::super::walks::{Elements, forward, qd_forward};
 use crate::steps::GPU0;
 
 /// What [`numerator`] answers: the pair, H_eff's spectrum, E\[W\]'s
@@ -85,19 +85,20 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
 ) -> Result<Numerator> {
     let n = weights.len();
     let forward_scope = scope!(info, "qd forward");
-    let elements = lagrange.qd_forward(
+    let elements = qd_forward!(
+        lagrange,
         held.gpu(GPU0),
         integrals,
         (strings, vectors),
         weights,
-        |gpu, built, host, scratch| {
+        |gpu, built, blocks, host, scratch| {
             forward(
                 pc,
-                (gpu, counts, built),
+                (gpu, counts, built, blocks),
                 (host, scratch),
                 (&mut *host_info, &mut *info),
             )
-        },
+        }
     )?;
     drop(forward_scope);
     let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);

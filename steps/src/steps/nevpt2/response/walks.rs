@@ -10,13 +10,15 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::nevpt2::adjoint::Built;
-use fb_mcscf::nevpt2::integrals::{Counts, LambdaTarget};
+use fb_mcscf::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
 use fb_mcscf::nevpt2::qd_adjoint::{Handoff, QdBuilt};
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
 
-/// The class walk backwards, SC's or PC's (`pc`) at `floor`
+/// The class walk backwards over `built`'s inputs and the blocks `blocks`
+/// (`built`'s own, or the streamed source over B's host end), SC's or
+/// PC's (`pc`) at `floor`
 /// ([`HessianTable::floor`](crate::HessianTable::floor): `[hessian]
 /// pc_floor` in a Hessian's run, else the energy's 0), its widest batch
 /// the scratch holds; PC's dropped counts into `dropped`, its
@@ -28,10 +30,10 @@ use fb_mcscf::nevpt2::{pc_adjoint, qd, sc_adjoint};
 )]
 pub(super) fn walk_back<'a>(
     (pc, floor): (bool, f64),
-    (gpu, counts, built, bars): (
+    (gpu, counts, (built, blocks), bars): (
         &fb_core_gpu::device::GpuResources,
         &fb_mcscf::nevpt2::integrals::Counts,
-        &Built<'_>,
+        (&Built<'_>, &impl BlockSource),
         &mut EnergyBars<'_>,
     ),
     (lambda, host, scratch): (
@@ -45,12 +47,12 @@ pub(super) fn walk_back<'a>(
     ),
     dropped: &mut [u64; 8],
 ) -> Result<ClassEnergies> {
-    let (blocks, inputs) = (built.blocks(), built.inputs());
+    let inputs = built.inputs();
     if !pc {
         return sc_adjoint::class_energies_adjoint(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &inputs,
             Batch::Budget,
             bars,
@@ -62,7 +64,7 @@ pub(super) fn walk_back<'a>(
     let e = pc_adjoint::class_energies_adjoint(
         gpu,
         counts,
-        &blocks,
+        blocks,
         &inputs,
         Batch::Budget,
         floor,
@@ -86,6 +88,42 @@ pub(super) fn walk_back<'a>(
     })
 }
 
+/// E\[W\]'s builders and a forward QD walk over the Lagrangian's tenants
+/// `lagrange`: `Tenants::qd_forward` with B whole on gpu0 (the resident
+/// layout, `layout_past`'s), the walk handed the builders' own blocks, or
+/// `Tenants::qd_forward_rows` with B on its host end (the streamed layout,
+/// `layout`'s), handed the streamed source; the walk is spelled once,
+/// `|gpu, built, blocks, host, scratch| body`, `blocks` either.
+macro_rules! qd_forward {
+    (
+        $lagrange:expr, $gpu:expr, $integrals:expr, $roots:expr, $weights:expr,
+        |$g:ident, $built:ident, $blocks:ident, $host:ident, $scratch:ident| $body:expr
+    ) => {{
+        use fb_mcscf::nevpt2::adjoint::BMo;
+        let (h_mo, b_mo) = $integrals;
+        match Into::<BMo<'_>>::into(b_mo) {
+            BMo::Host(b) => $lagrange.qd_forward_rows(
+                $gpu,
+                (h_mo, b),
+                $roots,
+                $weights,
+                |$g, $built, $blocks, $host, $scratch| $body,
+            ),
+            BMo::Device(_) => $lagrange.qd_forward(
+                $gpu,
+                (h_mo, b_mo),
+                $roots,
+                $weights,
+                |$g, $built, $host, $scratch| {
+                    let $blocks = &$built.blocks();
+                    $body
+                },
+            ),
+        }
+    }};
+}
+pub(in crate::steps::nevpt2) use qd_forward;
+
 /// E\[W\]'s n² elements forward, `M n + N` as the walk's pair inputs: each
 /// element's total C_MN, its eight classes' energies and PC's dropped
 /// counts (0 under SC).
@@ -95,8 +133,9 @@ pub(in crate::steps::nevpt2) struct Elements {
     pub(super) dropped: Vec<[u64; 8]>,
 }
 
-/// The QD walk forward over `built`, SC's or PC's (`pc`) at the floor 0,
-/// its widest batch the scratch holds.
+/// The QD walk forward over `built`'s pairs and the blocks `blocks`
+/// (`built`'s own, or the streamed source over B's host end), SC's or
+/// PC's (`pc`) at the floor 0, its widest batch the scratch holds.
 ///
 /// # Errors
 /// The walk's: a PC refusal naming the class and the state among them.
@@ -106,7 +145,7 @@ pub(in crate::steps::nevpt2) struct Elements {
 )]
 pub(super) fn forward<H, I>(
     pc: bool,
-    (gpu, counts, built): (&GpuResources, &Counts, &QdBuilt<'_>),
+    (gpu, counts, built, blocks): (&GpuResources, &Counts, &QdBuilt<'_>, &impl BlockSource),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
     (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
 ) -> Result<Elements>
@@ -114,14 +153,13 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let blocks = built.blocks();
     let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
     let energies = |e: &[f64; 8]| *e;
     if !pc {
         let got = qd::sc_effective_hamiltonian(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &pairs,
             &[],
             Batch::Budget,
@@ -140,7 +178,7 @@ where
     let got = qd::pc_effective_hamiltonian(
         gpu,
         counts,
-        &blocks,
+        blocks,
         &pairs,
         &[],
         Batch::Budget,
@@ -162,8 +200,10 @@ where
     })
 }
 
-/// The QD walk backwards at H̄ = `w`, SC's or PC's at the floor 0, onto
-/// the bars, the Λ target and the hand-off `qd_lagrangian` gives it.
+/// The QD walk backwards at H̄ = `w` over `built`'s pairs and the blocks
+/// `blocks` (`built`'s own, or the streamed source), SC's or PC's at the
+/// floor 0, onto the bars, the Λ target and the hand-off `qd_lagrangian`
+/// gives it.
 ///
 /// # Errors
 /// The walk's.
@@ -174,7 +214,12 @@ where
 pub(super) fn backwards<'a>(
     pc: bool,
     w: &[f64],
-    (gpu, counts, built, bars): (&GpuResources, &Counts, &QdBuilt<'_>, &mut [EnergyBars<'_>]),
+    (gpu, counts, (built, blocks), bars): (
+        &GpuResources,
+        &Counts,
+        (&QdBuilt<'_>, &impl BlockSource),
+        &mut [EnergyBars<'_>],
+    ),
     (lambda, handoff, host, scratch): (
         impl LambdaTarget,
         &mut Handoff<'_>,
@@ -186,12 +231,12 @@ pub(super) fn backwards<'a>(
         &mut DeviceScratch<'_, i32>,
     ),
 ) -> Result<()> {
-    let (blocks, pairs) = (built.blocks(), built.pairs());
+    let pairs = built.pairs();
     if pc {
         pc_adjoint::pc_effective_hamiltonian_adjoint(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &pairs,
             w,
             Batch::Budget,
@@ -207,7 +252,7 @@ pub(super) fn backwards<'a>(
         sc_adjoint::sc_effective_hamiltonian_adjoint(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &pairs,
             w,
             Batch::Budget,
@@ -222,7 +267,8 @@ pub(super) fn backwards<'a>(
 }
 
 /// D^PT2 at T `t` into `d_pt2`, `n_mo²` (`docs/nevpt2_gradient.md`, "The
-/// coupling"): the QD walk forward over the diagonal pairs alone, whose
+/// coupling"): the QD walk forward over the diagonal pairs alone and the
+/// blocks `blocks` (`built`'s own, or the streamed source), whose
 /// first-order kets [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`]
 /// or [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] then take over
 /// every pair, SC's or PC's (`pc`) at the floor 0.
@@ -235,7 +281,12 @@ pub(super) fn backwards<'a>(
 )]
 pub(super) fn density<H, I>(
     pc: bool,
-    (gpu, counts, built, t): (&GpuResources, &Counts, &QdBuilt<'_>, &[f64]),
+    (gpu, counts, (built, blocks), t): (
+        &GpuResources,
+        &Counts,
+        (&QdBuilt<'_>, &impl BlockSource),
+        &[f64],
+    ),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
     (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
     d_pt2: &mut DeviceScratch<'_, f64>,
@@ -245,7 +296,7 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     use fb_mcscf::nevpt2::nac::{pc_pt2_transition_density, sc_pt2_transition_density};
-    let (blocks, all) = (built.blocks(), built.pairs());
+    let all = built.pairs();
     let n = t.len().isqrt();
     let every: Vec<_> = all.iter().copied().map(Some).collect();
     let diagonal: Vec<_> = (0..n * n)
@@ -255,7 +306,7 @@ where
         let kets: Vec<_> = qd::sc_effective_hamiltonian(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &diagonal,
             &[],
             Batch::Budget,
@@ -268,7 +319,7 @@ where
         return sc_pt2_transition_density(
             gpu,
             counts,
-            &blocks,
+            blocks,
             &every,
             &kets,
             t,
@@ -281,7 +332,7 @@ where
     let kets: Vec<_> = qd::pc_effective_hamiltonian(
         gpu,
         counts,
-        &blocks,
+        blocks,
         &diagonal,
         &[],
         Batch::Budget,

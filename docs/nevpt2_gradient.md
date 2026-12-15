@@ -832,7 +832,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²`, in the `Output`, never whole on gpu0; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's two stage slots and their pinned end, B_cv's and B_vc's rows coming up from B's host end through them (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`); a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²`, in the `Output`, never whole on gpu0; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on the host alone** ([`memory.md`](memory.md),
@@ -932,8 +932,14 @@ unchanged, B's host end 5.395. Over #4066, Λ on the host, the device is
 9.050 (gradient) and 9.318 (coupling) at CAS(12,12) and 5.719 and 5.743
 at CAS(6,6), each 5.395 under #4064's, the group "the sums' h̄ and X"
 0.004 and the Lagrangian's unchanged (Λ's row runs ride in its scratch and
-host end); pinned unchanged. What is left is the builders' blocks,
-#4072's.
+host end); pinned unchanged. Over #4110, the builders' B_cv, B_vc and B_cc
+off gpu0 (`Spans::streamed`), the device is 7.378 (gradient) and 7.646
+(coupling) at CAS(12,12) and 3.907 and 3.931 at CAS(6,6), 1.672 and 1.812
+under #4066's: the Lagrangian's arrays 1.964 to 0.379 and their bars 1.920
+to 1.774 at CAS(12,12), its adjoint's share 1.976 to 1.535, and the walk's
+stage 0.500 beside them; pinned 0.250 more, the stage's end and the core
+runs' rows (7.579 and 7.643, 6.938 and 6.942). What is left on gpu0 is the
+walk's own B_cv and B_vc bars, #4098's.
 
 Before #3941 decapentaene declared 11.0 and 20.6 GiB ("What a run
 measured"), the RDM adjoints' tile at every determinant. Past it, what
