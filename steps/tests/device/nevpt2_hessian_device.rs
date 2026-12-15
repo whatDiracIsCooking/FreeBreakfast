@@ -30,7 +30,10 @@
 //! `cpp-final`'s real inputs (#943) at `pc_floor = 0`: a Schur lift within
 //! 1e-3 bohr on `hcn_sto3g`'s geometry at CAS(6,6), slow, and a class
 //! kept under 1e-10 on `h2co_c2v_sto3g`, the push gate's refusal case,
-//! the cheaper.
+//! the cheaper. SC-QD's refusal of a degenerate inactive pair:
+//! `nh3_c3v_631g_sa2_degenerate`'s state 1 (6-31G / cc-pVDZ-JKFIT,
+//! SA(2)-CAS(8,7)), its virtual e pair named by `nevpt2_response`'s z^c,
+//! slow.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
@@ -1619,4 +1622,62 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
         laddered[a],
         laddered[b]
     );
+}
+
+/// SC-QD's degenerate inactive pair refused through the steps (#4182,
+/// `cpp-final`'s `RefusesADegenerateInactivePair`): QD state 1 of
+/// `nh3_c3v_631g_sa2_degenerate` (C3v ammonia, 6-31G / cc-pVDZ-JKFIT,
+/// SA(2)-CAS(8,7) at equal weights), whose virtual e pair is exactly
+/// degenerate in the state-averaged Fock (the golden's virtual gap
+/// 6.5e-14 Eh). The C++ tree refused it in the tangents, naming the
+/// coordinate; here `nevpt2_response`'s z^c refuses it first, before any
+/// coordinate is formed (`docs/nevpt2_gradient.md`, "The inactive
+/// multipliers z^c"): the state's |A_pq| is past 1e-8 on the pair, so
+/// SC's z^c is not determined by the state. Refused `Numerical` from
+/// `zc.rs`, naming two virtual orbitals, their gap under the 1e-6 Eh floor
+/// and |A_pq| past 1e-8.
+/// Slow (#4182): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative, the QD chain through `nevpt2_response`
+/// that refuses here.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let golden = reference("nh3_c3v_631g_sa2_degenerate");
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("nh3_c3v_631g_sa2.toml")).unwrap();
+    let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 1\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output("nevpt2_hessian_qd_nh3_c3v_degenerate"));
+    let started = std::time::Instant::now();
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("a degenerate inactive pair was taken");
+    };
+    println!(
+        "nh3 refuses in {:.1} s: {error}",
+        started.elapsed().as_secs_f64()
+    );
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    let m = &error.message;
+    assert!(m.starts_with("nevpt2 z^c: orbitals "), "{m}");
+    let origin = error.origin.file();
+    assert!(origin.ends_with("zc.rs"), "z^c's: {origin}");
+    let named: Vec<&str> = (m.split("orbitals ").nth(1).unwrap().split(' ')).collect();
+    let (p, q): (usize, usize) = (named[0].parse().unwrap(), named[2].parse().unwrap());
+    let active = golden["active"].as_array().unwrap();
+    let virtuals = active.last().unwrap().as_u64().unwrap() as usize + 1;
+    assert!(p >= virtuals && q >= virtuals, "a virtual pair: {p}, {q}");
+    let gap = after(m, "are ").unwrap_or_else(|| panic!("no gap: {m}"));
+    assert!(gap < 1e-6, "the gap {gap:e}");
+    let a = after(m, "|A_pq| is ").unwrap_or_else(|| panic!("no |A_pq|: {m}"));
+    assert!(a > 1e-8, "|A_pq| {a:e}");
 }
