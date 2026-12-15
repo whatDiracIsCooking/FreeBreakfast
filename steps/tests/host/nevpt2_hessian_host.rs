@@ -15,15 +15,15 @@
 //!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted, and
 //!   plan the chain.
 //! - Past every refusal, what the chain does not build yet, `Unsupported`
-//!   naming its issue in place of the generic miss: a QD state's sum, its
-//!   `terms`, and a QD state's `coordinates` (#3368); a PC-QD state's
-//!   (#3370). A QD state's
-//!   Hessian plans as far as `nevpt2_hessian_response`, its target until
-//!   #3368, with `nevpt2_eigenvector_response` and no `nevpt2_hessian`. A one-root SC Hessian, in
-//!   Cartesians or in coordinates, plans the chain's sum and no `nevpt2`
-//!   energy step or
-//!   `casscf_hessian` (its run is `nevpt2_hessian_device`'s), and the
-//!   generic miss names `nevpt2` among the Hessian's implementers.
+//!   naming its issue in place of the generic miss: a QD state at weights
+//!   not all equal (#4124), naming them; a PC-QD state's (#3370). A QD
+//!   state's Hessian at equal weights, under `terms` and in coordinates
+//!   too, plans the sum `nevpt2_hessian` with
+//!   `nevpt2_eigenvector_response` and `nevpt2_hessian_response`. A
+//!   one-root SC Hessian, in Cartesians or in coordinates, plans the
+//!   chain's sum. Neither plans a `nevpt2` energy step or `casscf_hessian`
+//!   (their runs are `nevpt2_hessian_device`'s), and the generic miss
+//!   names `nevpt2` among the Hessian's implementers.
 //! - The product's charge: its batch of directions the widest whose
 //!   scratch `[eri] mem_per_gpu` holds (unset, `DEFAULT_MEM_PER_GPU`),
 //!   from one direction and its partner to every coordinate's, each
@@ -88,10 +88,13 @@ fn refused(tables: &str, kind: ErrorKind, names: &[&str]) -> Error {
 }
 
 /// What the chain does not build yet: `Unsupported` at `[hessian]`'s line
-/// naming its issue, and not the generic miss's "has no Hessian".
-fn not_built(error: &Error) {
+/// naming its issue `issue`, and not the generic miss's "has no Hessian".
+fn not_built(error: &Error, issue: &str) {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.message.contains("not built (#3368)"), "{error}");
+    assert!(
+        error.message.contains(&format!("not built ({issue})")),
+        "{error}"
+    );
     assert!(!error.message.contains("has no Hessian"), "{error}");
 }
 
@@ -269,49 +272,41 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
     );
 }
 
-/// Past every refusal a QD state's sum is refused as not built, naming
-/// #3368, where `[hessian] terms` asks for it, beside a `[gradient]` too,
-/// and so are a QD state's `coordinates`;
-/// without the key a QD state's Hessian plans as far as
-/// `nevpt2_hessian_response`, with `nevpt2_eigenvector_response`, and no
-/// `nevpt2_hessian`, `nevpt2` or
-/// `casscf_hessian`; a PC-QD state's is not built (#3370); a one-root SC
-/// or PC Hessian plans
-/// the chain's sum, beside a `[gradient]` too, with no `nevpt2` energy
-/// step and no `casscf_hessian`; and the generic miss's implementers name
+/// Past every refusal a QD state's Hessian at weights not all equal,
+/// 0.4/0.2/0.4, is refused as not built (#4124), naming the weights, and
+/// a PC-QD state's (#3370); at equal weights a QD state's Hessian plans
+/// the sum `nevpt2_hessian` with `nevpt2_eigenvector_response` and
+/// `nevpt2_hessian_response`, under `[hessian] terms`, in coordinates and
+/// beside a `[gradient]` too; a one-root SC or PC Hessian plans the
+/// chain's sum, beside a `[gradient]` too; neither plans a `nevpt2` energy
+/// step or `casscf_hessian`; and the generic miss's implementers name
 /// `nevpt2`.
 #[test]
-fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
-    for tables in [
-        format!("{SA2}{QD}[hessian]\nroot = 1\nterms = true\n"),
-        format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\nterms = true\n"),
-    ] {
-        not_built(&refused(
-            &tables,
-            ErrorKind::Unsupported,
-            &["[nevpt2]", "terms"],
-        ));
-    }
-    let tables = format!("{SA2}{QD}[hessian]\nroot = 1\n{}", key(&identity(9)));
-    not_built(&refused(
-        &tables,
-        ErrorKind::Unsupported,
-        &["coordinates", "quasi_degenerate"],
-    ));
+fn the_chain_plans_its_sum_and_a_qd_state_at_unequal_weights_is_refused() {
+    let sa3 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.4, 0.2, 0.4]\n";
+    let tables = format!("{sa3}{QD}[hessian]\nroot = 1\n");
+    let names = ["quasi_degenerate", "weights = [0.4, 0.2, 0.4]"];
+    not_built(&refused(&tables, ErrorKind::Unsupported, &names), "#4124");
     let tables = format!("{SA2}[nevpt2]\nquasi_degenerate = true\n[hessian]\nroot = 1\n");
     let error = refused(&tables, ErrorKind::Unsupported, &["contraction = \"pc\""]);
-    assert!(error.message.contains("not built (#3370)"), "{error}");
+    not_built(&error, "#3370");
     for tables in [
         format!("{SA2}{QD}[hessian]\nroot = 1\n"),
-        format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\n"),
+        format!("{SA2}{QD}[hessian]\nroot = 1\nterms = true\n"),
+        format!("{SA2}{QD}[hessian]\nroot = 1\n{}", key(&identity(9))),
+        format!("{SA2}{QD}[gradient]\nroot = 1\n[hessian]\nroot = 1\nterms = true\n"),
     ] {
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
-        let ran = dry_in(&common::geometry(""), &config).expect("a QD state plans its term (ii)");
+        let ran = dry_in(&common::geometry(""), &config).expect("a QD state plans its sum");
         let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
-        for present in ["nevpt2_eigenvector_response", "nevpt2_hessian_response"] {
+        for present in [
+            "nevpt2_eigenvector_response",
+            "nevpt2_hessian_response",
+            "nevpt2_hessian",
+        ] {
             assert!(steps.contains(&present), "{present}: {steps:?}");
         }
-        for absent in ["nevpt2_hessian", "nevpt2", "casscf_hessian"] {
+        for absent in ["nevpt2", "casscf_hessian"] {
             assert!(!steps.contains(&absent), "{absent}: {steps:?}");
         }
     }

@@ -337,11 +337,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // chain reads the CASSCF's solution, which none holds.
 fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference() {
-    let mut q: Vec<Vec<f64>> = (0..12).map(|_| [0.0; 12].to_vec()).collect();
-    for a in 0..4 {
-        let x = 3 * a;
-        (q[x][x + 1], q[x + 1][x], q[x + 2][x + 2]) = (1.0, -1.0, 1.0);
-    }
+    let q = quarter_turn(4);
     let _ = the_hessian_matches("sc", "h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
 }
 
@@ -518,59 +514,189 @@ fn asymmetry_of(p: &[f64]) -> (f64, f64) {
     (skew, top)
 }
 
-/// A QD state's parts, reported and not summed (#4123): QD state 0 of
-/// `h2co_skew_ccpvdz_sa3` (`fb-mcscf`'s carried case, three equal
-/// weights, SC) from the config, `[hessian]`'s target
-/// `nevpt2_hessian_response` until the state's sum is built (#3368). Each
-/// part's asymmetry under 1e-9 of its largest element (the page's row on
-/// the asymmetry, each part being symmetric to its solves' residuals) and
-/// ζ's xx share's the same; max |θ| and max |κ_oo| reported. A slow case:
-/// its run is a cc-pVDZ state average's CP solve and the QD product over
-/// twelve coordinates.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
+/// The turn of each atom's x and y a quarter about z over `n_atom` atoms
+/// (exact in binary, Q ≠ Qᵀ).
+fn quarter_turn(n_atom: usize) -> Vec<Vec<f64>> {
+    let k = 3 * n_atom;
+    let mut q: Vec<Vec<f64>> = (0..k).map(|_| vec![0.0; k]).collect();
+    for a in 0..n_atom {
+        let x = 3 * a;
+        (q[x][x + 1], q[x + 1][x], q[x + 2][x + 2]) = (1.0, -1.0, 1.0);
+    }
+    q
+}
+
+/// QD state `state` of `h2co_skew_ccpvdz_sa3` (`fb-mcscf`'s carried case,
+/// three equal weights, SC) from the config, in the coordinates `q` when
+/// given, into `output` (#3368): every element of the Cartesian Hessian
+/// within its golden's recorded bar (`sc.states[state].bar`, 1.1e-7,
+/// 5.0e-7 and 2.9e-7 hartree/bohr² at their largest), the asymmetry under
+/// 1e-9 of max |H| and the sum over atoms under 1e-7, each also under the
+/// state's largest bar; `hessian.json`'s state, ρ summing to 1 within
+/// 1e-12, W of trace 1 and ρ its diagonal, three eigenvalues, the maxima
+/// and term (ii)'s share finite; and each of `nevpt2_hessian_response`'s
+/// parts symmetric under 1e-9 of its largest element (each is symmetric
+/// to its solves' residuals). Prints the run's seconds.
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // CASSCF it reads is the reference's, which none holds.
-fn the_qd_state_parts_of_skew_formaldehyde_are_symmetric() {
-    if common::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
+fn the_qd_state_matches(state: usize, q: Option<&[Vec<f64>]>, output: &str) {
+    let name = "h2co_skew_ccpvdz_sa3";
+    let want = &reference(name)["sc"]["states"][state];
     let dir = common::data("nevpt2_gradient");
-    let text = std::fs::read_to_string(dir.join("h2co_skew_ccpvdz_sa3.toml")).unwrap();
-    // State 0, the state `nevpt2_response` takes with no `[gradient]
-    // root` until it reads `[hessian] root` (#4110).
-    let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 0\n");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let coordinates = q.map(key).unwrap_or_default();
+    let text = format!(
+        "{text}contraction = \"sc\"\n[hessian]\nroot = {state}\nterms = true\n{coordinates}"
+    );
     let mut config = Config::parse(&text, &dir).unwrap();
-    config.output = Some(common::fresh_output("nevpt2_hessian_qd_h2co_skew"));
+    let output = common::fresh_output(output);
+    config.output = Some(output.clone());
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).expect("the QD state's run");
     println!(
-        "the QD state's chain ran in {:.1} s",
+        "QD state {state}'s chain ran in {:.1} s",
         started.elapsed().as_secs_f64()
     );
     for line in ran.report() {
         println!("{line}");
     }
-    let out = ran.plan.output(Nevpt2HessianResponseStep);
-    let report = out.report();
+    let out = ran.plan.output(Nevpt2HessianStep);
+    for (part, p) in out.terms() {
+        println!("{part}: max |part| {:.6e}", common::max_abs(p));
+    }
+    let (hessian, bar) = (square(&want["hessian"]), square(&want["bar"]));
+    let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
+    let total = out.total();
+    let n = hessian.len().isqrt();
+    let (mut worst, mut at) = (0.0_f64, 0);
+    for (i, ((got, want), bar)) in total.iter().zip(&hessian).zip(&bar).enumerate() {
+        let ratio = (got - want).abs() / bar;
+        if ratio > worst {
+            (worst, at) = (ratio, i);
+        }
+    }
+    let miss = (total.iter().zip(&hessian)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
     println!(
-        "max |θ| {:?} per bohr, max |κ_oo| {:.3e}, {} partnered pairs, defect {:.1e}",
-        report.max_theta, report.max_kappa_oo, report.pairs, report.defect
+        "QD state {state}: max |H − H_ref| {miss:.2e}; worst element ({}, {}): {:.10} against \
+         {:.10}, {worst:.3} of its bar {:.2e}; asymmetry {:.2e}, sum rule {:.2e}, largest bar \
+         {largest:.2e}; frequencies {:?}",
+        at / n,
+        at % n,
+        total[at],
+        hessian[at],
+        bar[at],
+        out.asymmetry(),
+        out.sum_rule(),
+        out.frequencies()
     );
-    assert!(report.max_theta.is_some_and(f64::is_finite), "{report:?}");
-    let zeta = report
-        .zeta
-        .clone()
-        .expect("a QD state reports ζ's xx share");
-    for (name, p) in out.parts().chain(std::iter::once(("zeta", &zeta[..]))) {
-        let (skew, top) = asymmetry_of(p);
-        println!("{name}: max |P| {top:.6e}, max |P − Pᵀ| {skew:.2e}");
+    assert!(worst <= 1.0, "element {at} at {worst} of its bar");
+    let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
+    let top = common::max_abs(total);
+    assert!(
+        asymmetry <= ASYMMETRY * top && asymmetry <= largest,
+        "asymmetry {asymmetry:e}"
+    );
+    assert!(
+        sum_rule <= SUM_RULE && sum_rule <= largest,
+        "sum rule {sum_rule:e}"
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(output.join("hessian.json")).unwrap())
+            .unwrap();
+    println!(
+        "state {}, ρ {}, eigenvalues {}, max |θ| {}, max |κ_oo| {}, max |ζ| {}, max |z^c| {}, \
+         term (ii)'s share {}",
+        record["state"],
+        record["rho"],
+        record["eigenvalues"],
+        record["max_theta"],
+        record["max_kappa_oo"],
+        record["max_zeta"],
+        record["max_zc"],
+        record["term_ii_share"]
+    );
+    assert_eq!(record["state"].as_u64(), Some(state as u64), "the state");
+    let floats = |key: &str| -> Vec<f64> {
+        (record[key].as_array().unwrap().iter())
+            .map(|v| v.as_f64().unwrap())
+            .collect()
+    };
+    let (rho, w) = (floats("rho"), floats("w"));
+    assert_eq!((rho.len(), w.len(), floats("eigenvalues").len()), (3, 9, 3));
+    assert!((rho.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "ρ {rho:?}");
+    for (r, value) in rho.iter().enumerate() {
         assert!(
-            skew <= ASYMMETRY * top,
-            "{name}: asymmetry {skew:e} of {top:e}"
+            (w[4 * r] - value).abs() <= 1e-12,
+            "ρ is diag W: {w:?}, {rho:?}"
         );
     }
+    for key in [
+        "max_theta",
+        "max_kappa_oo",
+        "max_zeta",
+        "max_zc",
+        "term_ii_share",
+    ] {
+        assert!(record[key].as_f64().is_some_and(f64::is_finite), "{key}");
+    }
+    for part in ["root_hessian", "zeta", "term_ii"] {
+        assert!(record["terms"].get(part).is_some(), "terms: {part}");
+    }
+    for (part, p) in ran.plan.output(Nevpt2HessianResponseStep).parts() {
+        let (skew, top) = asymmetry_of(p);
+        println!("{part}: max |P| {top:.6e}, max |P − Pᵀ| {skew:.2e}");
+        assert!(
+            skew <= ASYMMETRY * top,
+            "{part}: asymmetry {skew:e} of {top:e}"
+        );
+    }
+}
+
+/// QD state 0 of `h2co_skew_ccpvdz_sa3` in the quarter-turned coordinates
+/// ([`the_qd_state_matches`]; the golden's frame is the Cartesians, which
+/// the Hessian is reported in, so Q and Qᵀ are not swapped anywhere a QD
+/// state's product or rotation terms take them). A slow case: a cc-pVDZ
+/// state average's CP solve, the QD product over twelve coordinates and
+/// term (ii)'s three couplings.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let q = quarter_turn(4);
+    the_qd_state_matches(0, Some(&q), "nevpt2_hessian_qd_state0");
+}
+
+/// QD state 1 of `h2co_skew_ccpvdz_sa3` in Cartesians
+/// ([`the_qd_state_matches`]). A slow case, as state 0's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_qd_state_matches(1, None, "nevpt2_hessian_qd_state1");
+}
+
+/// QD state 2 of `h2co_skew_ccpvdz_sa3` in Cartesians
+/// ([`the_qd_state_matches`]). A slow case, as state 0's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_qd_state_matches(2, None, "nevpt2_hessian_qd_state2");
 }
 
 /// `casscf_df_hessian` and `casscf_hessian_response` beside a QD

@@ -16,9 +16,11 @@ use fb_mcscf::nevpt2::hessian::breaking_pairs;
 use fb_mcscf::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
 
 use super::coordinates::Found;
+use super::eigenvector::Nevpt2EigenvectorResponseOutput;
 use super::files::Report;
 use super::product::Product;
 use super::tenants::{BATCH, down};
+use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::{GPU0, OP_N, OP_T};
 
 /// What a QD state's product hands the step: Σ ⟨t_i, product(t_j)⟩, `k ×
@@ -246,13 +248,8 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
 /// findings: the product's, SC's or a QD state's partnered pairs and
 /// defect, PC's kept eigenvalues, lift steps, degenerate pairs and
 /// rotation shift; the mixing step `mix`, infinite where nothing mixes;
-/// the tangents' `found`, max |θ| a QD state's; and ζ's xx share `zeta`.
-pub(super) fn report(
-    product: &Product<'_>,
-    mix: f64,
-    found: &Found,
-    zeta: Option<Vec<f64>>,
-) -> Report {
+/// the tangents' `found`, and max |θ| a QD state's.
+pub(super) fn report(product: &Product<'_>, mix: f64, found: &Found) -> Report {
     let (pairs, defect) = match product {
         Product::Sc(sc) => (sc.pairs.len(), sc.defect),
         Product::Qd(qd) => (qd.pairs.len(), qd.defect),
@@ -272,6 +269,38 @@ pub(super) fn report(
         degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
         rotation_shift: pc.map(|pc| pc.rotation_shift),
         max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
-        zeta,
     }
+}
+
+/// W = R_P R_Pᵀ, `n × n` row-major (symmetric), of the QD state P
+/// `lagrangian` was taken at, R_P the column P of `eigenvector`'s H_eff
+/// eigenvectors: the weights term (i) and its product are at, the sign of
+/// R_P cancelling.
+///
+/// # Errors
+/// `InvalidConfig` at one root (no QD state), with no
+/// `nevpt2_eigenvector_response` in the plan, or where its state is not
+/// the Lagrangian's.
+pub(super) fn w_of(
+    lagrangian: &Nevpt2ResponseOutput,
+    eigenvector: Option<&Nevpt2EigenvectorResponseOutput>,
+) -> Result<Vec<f64>> {
+    let (Some((state, _, _)), Some(eigenvector)) = (lagrangian.state(), eigenvector) else {
+        return Err(Error::config(
+            "nevpt2_hessian_response: a QD state's product takes W = R_P R_Pᵀ from \
+             nevpt2_eigenvector_response's H_eff and nevpt2_response's state; one is missing",
+        ));
+    };
+    let (of, _, _, _) = eigenvector.report();
+    if of != state {
+        return Err(Error::config(format!(
+            "nevpt2_hessian_response: nevpt2_response is QD state {state}'s and \
+             nevpt2_eigenvector_response state {of}'s: set [gradient] root beside \
+             [hessian] root"
+        )));
+    }
+    let (values, vectors) = eigenvector.spectrum();
+    let n = values.len();
+    let r = &vectors[state * n..(state + 1) * n];
+    Ok((0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect())
 }

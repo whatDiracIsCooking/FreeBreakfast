@@ -4,7 +4,6 @@
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::HeapSlab;
-use fb_mcscf::hessian_response::Columns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -20,8 +19,10 @@ use crate::steps::nevpt2::options::Contraction;
 /// [`Nevpt2HessianResponseOutput::parts`] holds them: the Z terms' three
 /// places (L_AB, I^x Z against λ in both orders, the third derivative
 /// along Z), Σ ⟨t_A, HVP t_B⟩, τκ, κκ, the κ_oo rows and PC's degenerate
-/// pairs' terms (zero under SC).
-pub(crate) const PARTS: [&str; 8] = [
+/// pairs' terms (zero under SC); then a QD state's own, zero at one root:
+/// E_ρ's L_Ax (the CP right-hand side at ρ against x in both orders) and
+/// L_xx (x_Aᵀ H̃_ρ x_B), and ζ's three shares.
+pub(crate) const PARTS: [&str; 11] = [
     "z_lxy",
     "z_lx",
     "z_third",
@@ -30,6 +31,9 @@ pub(crate) const PARTS: [&str; 8] = [
     "rotation_kappa",
     "koo_rows",
     "degenerate",
+    "cp",
+    "root_hessian",
+    "zeta",
 ];
 
 /// What `nevpt2_hessian_response` found beside its parts: SC's defect,
@@ -73,19 +77,11 @@ pub struct Report {
     /// response and the tangent").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_theta: Option<f64>,
-    /// Of a QD state, ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over the Cartesians'
-    /// parameter responses, `3 n_atom × 3 n_atom` at `x 3 n_atom + y`,
-    /// hartree/bohr² (`docs/nevpt2_hessian.md`, "The Z terms"): computed
-    /// and reported, summed by the QD state's sum (#3368).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zeta: Option<Vec<f64>>,
 }
 
-/// Every NEVPT2 part of the one-root Hessian but the skeleton, `3 n_atom ×
-/// 3 n_atom` each at `x 3 n_atom + y`, hartree/bohr², by name
-/// (`z_lxy`, `z_lx`, `z_third`, `hvp`, `rotation_tau`, `rotation_kappa`,
-/// `koo_rows` and `degenerate`), each as summed, not symmetrized; and the
-/// run's report.
+/// Every NEVPT2 part of the Hessian but the skeleton, `3 n_atom × 3
+/// n_atom` each at `x 3 n_atom + y`, hartree/bohr², by name (`PARTS`'),
+/// each as summed, not symmetrized; and the run's report.
 pub struct Nevpt2HessianResponseOutput {
     pub(super) parts: HeapSlab<f64>,
     pub(super) report: Report,
@@ -156,15 +152,36 @@ pub struct Nevpt2HessianOutput {
     pub(super) report: Report,
     /// `[hessian] pc_floor` under PC.
     pub(super) pc_floor: Option<f64>,
+    /// Of a QD state, what `hessian.json` records of it; none at one root.
+    pub(super) qd: Option<QdRecord>,
+}
+
+/// A QD state's fields of `hessian.json` (`docs/nevpt2_hessian.md`,
+/// "Config"): the state, W = R_P R_Pᵀ (`n × n` row-major), ρ = diag W,
+/// H_eff's eigenvalues ascending, max |ζ_sr|, and term (ii)'s share, max
+/// |term (ii)| over max |H|.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct QdRecord {
+    pub(super) state: usize,
+    pub(super) w: Vec<f64>,
+    pub(super) rho: Vec<f64>,
+    pub(super) eigenvalues: Vec<f64>,
+    pub(super) max_zeta: f64,
+    pub(super) term_ii_share: f64,
 }
 
 /// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
-/// table holds them: E_xy, E_cas's response E_xλ λ^y, then every NEVPT2
-/// part ([`PARTS`]'s, the skeleton among them).
-pub(super) const TERMS: [&str; 11] = [
-    "exy", "cp", PARTS[0], PARTS[1], PARTS[2], "skeleton", PARTS[3], PARTS[4], PARTS[5], PARTS[6],
-    PARTS[7],
+/// table holds them (`docs/nevpt2_hessian.md`, "Steps"): E_xy, at one
+/// root E_cas's response E_xλ λ^y and at a QD state E_ρ's L_Ax, then every
+/// NEVPT2 part ([`PARTS`]'s, the skeleton among them) and a QD state's
+/// term (ii).
+pub(super) const TERMS: [&str; 14] = [
+    "exy", PARTS[8], PARTS[0], PARTS[9], PARTS[1], PARTS[2], PARTS[10], "skeleton", PARTS[3],
+    PARTS[4], PARTS[5], PARTS[6], PARTS[7], "term_ii",
 ];
+
+/// [`TERMS`]' a QD state's alone: `hessian.json` holds them there.
+const QD_TERMS: [&str; 3] = [PARTS[9], PARTS[10], "term_ii"];
 
 impl Nevpt2HessianOutput {
     /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
@@ -213,7 +230,7 @@ impl Nevpt2HessianOutput {
 const RESPONSE_RECORD: &str = "nevpt2_hessian_response.json";
 
 /// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy`, the
-/// parts `8 × 3 n_atom × 3 n_atom` in C order.
+/// parts `11 × 3 n_atom × 3 n_atom` in C order.
 pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
     let x = 3 * dims.n_atom;
     let parts: HostArray<Nevpt2HessianResponseOutput> = (|o| &o.parts, |o| &mut o.parts);
@@ -305,11 +322,26 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
     if let Some(q) = &shared.options::<Hessian<crate::Scf>>().coordinates {
         record["coordinates"] = json!(q);
     }
+    if let Some(qd) = &out.qd {
+        for (key, value) in [
+            ("state", json!(qd.state)),
+            ("w", json!(qd.w)),
+            ("rho", json!(qd.rho)),
+            ("eigenvalues", json!(qd.eigenvalues)),
+            ("max_theta", json!(r.max_theta)),
+            ("max_kappa_oo", json!(r.max_kappa_oo)),
+            ("max_zeta", json!(qd.max_zeta)),
+            ("term_ii_share", json!(qd.term_ii_share)),
+        ] {
+            record[key] = value;
+        }
+    }
     if out.terms.is_some() {
-        // `degenerate` is PC's alone.
-        let pc = out.contraction == Contraction::Pc;
+        // `degenerate` is PC's alone, and the QD terms a QD state's.
+        let (pc, qd) = (out.contraction == Contraction::Pc, out.qd.is_some());
         record["terms"] = (out.terms())
             .filter(|(name, _)| pc || *name != PARTS[7])
+            .filter(|(name, _)| qd || !QD_TERMS.contains(name))
             .map(|(name, t)| (name.to_owned(), rows(t, x)))
             .collect::<serde_json::Map<_, _>>()
             .into();
@@ -330,39 +362,4 @@ fn set_record(out: &mut Nevpt2HessianOutput, _: &Shared, record: Value) -> Statu
     (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
     out.energies = (r.e_casscf, r.e_corr);
     Ok(())
-}
-
-/// The parts into `parts`, `x × x` blocks in [`PARTS`]' order, `x 3
-/// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
-/// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
-/// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
-/// coordinate each; then the product's, the three rotation terms' and
-/// PC's degenerate pairs' (0 where it is empty, as under SC), each `x ×
-/// x` column-major.
-///
-pub(super) fn pair<'p>(
-    parts: &'p mut [f64],
-    (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
-    (hvp, rotation): (&[f64], [&[f64]; 4]),
-) -> &'p mut [f64] {
-    let x = hvp.len().isqrt();
-    let size = lxl.len() / x.max(1);
-    let mut blocks = parts.chunks_exact_mut(x * x);
-    let [z_lxy, z_lx, z_third, product, tau, kappa, koo, degenerate] =
-        std::array::from_fn(|_| blocks.next().unwrap_or_default());
-    for i in 0..x {
-        for j in 0..x {
-            let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
-            z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
-            z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
-            product[i * x + j] = hvp[i + x * j];
-            for (to, from) in [&mut *tau, &mut *kappa, &mut *koo, &mut *degenerate]
-                .into_iter()
-                .zip(rotation)
-            {
-                to[i * x + j] = from.get(i + x * j).copied().unwrap_or(0.0);
-            }
-        }
-    }
-    z_lxy
 }

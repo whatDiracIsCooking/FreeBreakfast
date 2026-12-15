@@ -1,7 +1,7 @@
 //! A QD state's eigenvector response on a card (tier 4,
 //! `docs/nevpt2_hessian.md`, "The QD Hessian", "Steps"): `[hessian] root`
-//! beside `[nevpt2] quasi_degenerate`, planned as far as
-//! `nevpt2_hessian_response`, which reads it, until #3368 builds the sum, on
+//! beside `[nevpt2] quasi_degenerate`, planned with the state's sum
+//! `nevpt2_hessian` and `nevpt2_hessian_response`, which read it, on
 //! **`h2co_skew_ccpvdz_sa3`** (`fb-mcscf`'s carried case), SC, its every
 //! coupling h_PQ against `qd_nevpt2_nac/coupling/`'s Richardson values of
 //! `sc_h` over all 12 Cartesian components (#3309's carried goldens, the

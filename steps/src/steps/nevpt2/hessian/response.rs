@@ -17,6 +17,7 @@ use super::tenants::layout;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -85,16 +86,22 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// at (Z, {z_r}, Θ) with every pair's rotation a parameter
 /// ([`Rotations::Every`](fb_mcscf::third_derivative::Rotations::Every)), x
 /// every pair's θ, and no L_AB (`z_lxy` zero: `casscf_df_hessian` folds it
-/// into E_ρ's explicit pass, #4122); then ζ's xx share over the same
-/// columns ([`zeta_terms::xx`](fb_mcscf::zeta_terms::xx)) at ζ's folded
+/// into E_ρ's explicit pass, #4122); then ζ's three shares, the
+/// skeleton and mixed ones `casscf_df_hessian`'s, the mixed against x in
+/// both orders, and the xx share over the same columns
+/// ([`zeta_terms::xx`](fb_mcscf::zeta_terms::xx)) at ζ's folded
 /// transition RDMs, half the difference of the polarized roots' averaged
-/// RDMs, reported with max |θ|. E_ρ's L_Ax and L_xx are #3368's; the
-/// parts are reported, not summed.
+/// RDMs, max |θ| reported; and E_ρ's L_Ax and L_xx
+/// ([`hessian_share::share`](fb_mcscf::nevpt2::hessian_share::share)
+/// over H̃ at ρ's RDMs and Fock, one column at a time), the right-hand
+/// side at ρ `casscf_df_hessian`'s, x the CP columns with every pair's θ
+/// (#3368).
 ///
 /// Stages 3 to 5 are along the coordinates, and their parts come back to
-/// Cartesians as Qᵀ P Q. Its `Output` is the eight parts by name, `3 n_atom
-/// × 3 n_atom` each in Cartesians, and the report, whose coordinates are
-/// Q's rows.
+/// Cartesians as Qᵀ P Q. Its `Output` is the eleven parts by name, `3
+/// n_atom × 3 n_atom` each in Cartesians (a QD state's three, `cp`,
+/// `root_hessian` and `zeta`, zero at one root), and the report, whose
+/// coordinates are Q's rows.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -117,6 +124,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         CasscfStep,
         HessianShellStep,
         Nevpt2ResponseStep,
+        CasscfDfHessianStep,
         CasscfHessianResponseStep,
         Option<Nevpt2EigenvectorResponseStep>,
     );

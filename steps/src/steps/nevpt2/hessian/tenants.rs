@@ -282,8 +282,8 @@ pub(super) fn layout(
         true => Some(qd::layout(
             (&mut device, &mut pinned),
             &dims.eri,
-            &sigma,
-            (orbitals, dim),
+            (&sigma, sets),
+            (orbitals, dim, count),
             (weights.clone(), x),
         )?),
         false => None,

@@ -58,10 +58,8 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    largest element over every state and the smallest QD gap, refused
 ///    under 1e-8 Eh, `Numerical` naming both states.
 ///
-/// Until #3368 builds the QD state's sum, `[hessian]` at a QD state plans
-/// as far as `nevpt2_hessian_response`, which reads this step's R_P: no
-/// `nevpt2_hessian` is planned, and
-/// its report says so.
+/// `nevpt2_hessian_response` reads this step's R_P, and the sum
+/// `nevpt2_hessian` its term (ii).
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -234,26 +232,20 @@ fn state(config: &Config) -> usize {
     config.options::<Hessian<crate::Scf>>().root.unwrap_or(0)
 }
 
-/// The run's lines: the state, the largest term, the sum rule, the
-/// smallest gap and the residuals, and the sum not built.
+/// The run's line: the state, the largest term, the sum rule, the
+/// smallest gap and the residuals.
 fn report(out: &Nevpt2EigenvectorResponseOutput) -> Vec<String> {
     let s = &out.scalars;
     let worst = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
-    Vec::from([
-        format!(
-            "{}: QD state {} term (ii) max |H| {:.6e}, sum rule {:.1e}, smallest QD gap {:.6e} \
-             hartree, the couplings' largest residual {worst:.1e}",
-            Nevpt2EigenvectorResponseStep::NAME,
-            s.state,
-            s.largest,
-            s.sum_rule,
-            s.qd_gap
-        ),
-        format!(
-            "{}: the QD state's Hessian sum is not built (#3368); the run stops at its parts",
-            Nevpt2EigenvectorResponseStep::NAME
-        ),
-    ])
+    Vec::from([format!(
+        "{}: QD state {} term (ii) max |H| {:.6e}, sum rule {:.1e}, smallest QD gap {:.6e} \
+         hartree, the couplings' largest residual {worst:.1e}",
+        Nevpt2EigenvectorResponseStep::NAME,
+        s.state,
+        s.largest,
+        s.sum_rule,
+        s.qd_gap
+    )])
 }
 
 /// `nevpt2_eigenvector_response.json`, `.npy` and `nevpt2_couplings.npy`

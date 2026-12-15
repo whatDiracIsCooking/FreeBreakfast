@@ -13,7 +13,7 @@ use fb_mcscf::df_hessian::total;
 
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianOutput;
-use super::files::{Report, TERMS, total_files};
+use super::files::{QdRecord, Report, TERMS, total_files};
 use super::response::Nevpt2HessianResponseStep;
 use super::skeleton::Nevpt2HessianSkeletonStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -27,14 +27,27 @@ use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
-/// The `nevpt2_hessian` step, `[hessian]`'s target beside `[nevpt2]` over
-/// a one-root `[casscf]`: a host step and gpu0's eigensolve under its
-/// lock,
+/// The `nevpt2_hessian` step, `[hessian]`'s target beside `[nevpt2]`: a
+/// host step and gpu0's eigensolve under its lock, over a one-root
+/// `[casscf]`
 ///
 /// ```text
 /// d²E/dx dy = E_xy + E_xλ λ^y + z_lxy + z_lx + z_third + skeleton + hvp
 ///           + rotation_tau + rotation_kappa + koo_rows + degenerate
 /// ```
+///
+/// and of QD state P of a state average (`docs/nevpt2_hessian.md`, "The
+/// QD Hessian"), term (i) at W = R_P R_Pᵀ plus term (ii),
+///
+/// ```text
+/// d²E_P/dx dy = E_xy + cp + root_hessian + z_lx + z_third + zeta + skeleton
+///             + hvp + rotation_tau + rotation_kappa + koo_rows + term_ii
+/// ```
+///
+/// E_xy there E_ρ's at the Lagrangian, the Z terms' L_AB folded in, `cp`
+/// and `root_hessian` E_ρ's two response places and `zeta` ζ's three
+/// shares, `nevpt2_hessian_response`'s, and term (ii)
+/// `nevpt2_eigenvector_response`'s.
 ///
 /// E_xy from `casscf_df_hessian`'s device pieces and, on the host pool,
 /// its one-electron, overlap, metric and nuclear terms; E_xλ λ^y
@@ -111,6 +124,7 @@ impl Step<MainBus> for Nevpt2HessianStep {
             multipliers: (f64::NAN, f64::NAN, f64::NAN),
             report: Report::default(),
             pc_floor,
+            qd: None,
         })
     }
 
@@ -196,8 +210,13 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     let host = std::array::from_fn(|_| host.next().unwrap_or_default());
     let mut pieces = df.terms().map(|(_, p)| p);
     let pieces = std::array::from_fn(|_| pieces.next().unwrap_or_default());
-    let named: Vec<(&str, &[f64])> = std::iter::once(("cp", cp.response()))
-        .chain(nevpt2.parts())
+    // At a QD state `cp` is E_ρ's L_Ax, `nevpt2_hessian_response`'s:
+    // `casscf_hessian_response` solves the CP columns alone there.
+    let qd = term_ii.is_some();
+    let named: Vec<(&str, &[f64])> = (!qd)
+        .then(|| ("cp", cp.response()))
+        .into_iter()
+        .chain(nevpt2.parts().filter(|(name, _)| qd || *name != "cp"))
         .chain(std::iter::once(("skeleton", skeleton.skeleton())))
         .chain(term_ii.as_ref().map(|t| ("term_ii", t.term())))
         .collect();
@@ -218,6 +237,23 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     let (max_zc, gap) = lagrangian.inactive();
     out.multipliers = (max_zc, gap, lagrangian.residual().0);
     out.report = nevpt2.report();
+    out.qd = match (term_ii.as_deref(), lagrangian.state()) {
+        (Some(t), Some((state, eigenvalues, [max_zeta, _, _]))) => {
+            let (_, vectors) = t.spectrum();
+            let n = eigenvalues.len();
+            let r = &vectors[state * n..(state + 1) * n];
+            let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+            Some(QdRecord {
+                state,
+                w: (0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect(),
+                rho: lagrangian.mix().to_vec(),
+                eigenvalues: eigenvalues.to_vec(),
+                max_zeta,
+                term_ii_share: largest(t.term()) / largest(&out.total),
+            })
+        }
+        _ => None,
+    };
     Ok(())
 }
 

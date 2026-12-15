@@ -463,7 +463,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             })
         };
         let row = of(method).or_else(|| registry::over(method).and_then(of));
-        row.or_else(|| unfolded(config, table, method))
+        row.or_else(|| unfolded(table, method))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
@@ -496,20 +496,13 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
 /// The target of the flat property table `table` under the method `method`
 /// where the property is not yet one generic step a method
 /// (`docs/derivatives.md`, "Where each piece is built"): the CASSCF's
-/// Hessian and the NEVPT2's, of a QD state `nevpt2_hessian_response`,
-/// whose parts are reported and not summed, until its sum is built
-/// (#3368); `None` for any other.
-fn unfolded(config: &Config, table: &str, method: &str) -> Option<&'static registry::Row> {
+/// Hessian and the NEVPT2's, of one root and of a QD state; `None` for any
+/// other.
+fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
     use registry::of;
     match method {
         CasscfStep::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<CasscfHessianStep>())
-        }
-        Nevpt2Step::NAME
-            if table == <Hessian<Scf> as Entry>::TABLE
-                && config.options::<Nevpt2Step>().quasi_degenerate =>
-        {
-            Some(of::<Nevpt2HessianResponseStep>())
         }
         Nevpt2Step::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<Nevpt2HessianStep>())
