@@ -165,7 +165,8 @@ pub(super) fn multipliers(
 /// is `nevpt2_response`'s ζ pair matrix, ζ_sr at `r + n s` for r < s;
 /// `(h, c, roots)` the AO core Hamiltonian, the orbitals and the roots;
 /// `active` the active-space integrals at C; `q` the share's tenants,
-/// carved from `scratch` here, at `n` roots.
+/// carved from `scratch` here, at `n` roots. Hands back the share beside
+/// the largest of the products its blocks subtract.
 ///
 /// # Errors
 /// An enqueue's, a copy's, a read's or the share's failure.
@@ -183,7 +184,7 @@ pub(super) fn zeta_xx(
     (pairs, n, n_act): (&[f64], usize, usize),
     (q, scratch): (ZetaTenants, &Lease<'_>),
     columns: &Part<'_, f64>,
-) -> Result<Vec<f64>> {
+) -> Result<(Vec<f64>, f64)> {
     let rd = roots.len();
     let dim = rd / n.max(1);
     let k = 3 * shared.dims.n_atom;
@@ -251,7 +252,7 @@ pub(super) fn zeta_xx(
     let (orbital, rest) = h_xx.split_at_mut(k * k);
     let (ci, rest) = rest.split_at_mut(k * k);
     let (orbital_ci, total) = rest.split_at_mut(k * k);
-    tenants.blocks(
+    let pieces = tenants.blocks(
         manager,
         (&shared.dims.eri, &shared.basis),
         held,
@@ -267,7 +268,8 @@ pub(super) fn zeta_xx(
             total: &mut total[..k * k],
         },
     )?;
-    Ok((0..k * k).map(|xy| total[xy / k + k * (xy % k)]).collect())
+    let xx = (0..k * k).map(|xy| total[xy / k + k * (xy % k)]).collect();
+    Ok((xx, pieces))
 }
 
 /// A QD state's own three parts into `parts`, `3 × k²` in `files::PARTS`'
@@ -279,7 +281,9 @@ pub(super) fn zeta_xx(
 /// strings, `active` is the core energy and the active-space integrals at
 /// C, and `reuse` the step's point's scratch, whose reads are done; `x` the CP columns `(λ_o, λ_c)` and every pair's
 /// θ over the Cartesians, and Λ, the same columns on gpu0 in the
-/// operator's layout.
+/// operator's layout. Hands back the largest |element| of ζ's four shares
+/// before they are summed, and of the products the xx share's blocks
+/// subtract.
 ///
 /// # Errors
 /// [`zeta_xx`]'s and [`e_rho::places`]', and `InvalidConfig` with no
@@ -299,7 +303,7 @@ pub(super) fn own_parts(
     ((x_o, x_c, x_t), columns): ((&[f64], &[f64], &[f64]), Part<'_, f64>),
     ((zeta, e), scratch): ((ZetaTenants, ERhoTenants), &Lease<'_>),
     parts: &mut [f64],
-) -> Status {
+) -> Result<f64> {
     let shared = view.shared();
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
     let (lagrangian, df) = (
@@ -321,7 +325,7 @@ pub(super) fn own_parts(
         weights,
         energies: casscf.energies(),
     };
-    let xx = {
+    let (xx, pieces) = {
         let _zeta = scope!(info, "zeta xx");
         let (h, c) = point.h_c;
         zeta_xx(
@@ -360,12 +364,19 @@ pub(super) fn own_parts(
     let [to_cp, to_root, to_zeta] = std::array::from_fn(|_| blocks.next().unwrap_or_default());
     to_cp.copy_from_slice(&cp);
     to_root.copy_from_slice(&root_hessian);
+    let mut shares = pieces;
     for a in 0..k {
         for b in 0..k {
             let (m_a, m_b) = (&mixed[a * size..][..size], &mixed[b * size..][..size]);
-            to_zeta[a * k + b] =
-                skeleton[a * k + b] + lambda.dot(b, m_a) + lambda.dot(a, m_b) + xx[a * k + b];
+            let four = [
+                skeleton[a * k + b],
+                lambda.dot(b, m_a),
+                lambda.dot(a, m_b),
+                xx[a * k + b],
+            ];
+            shares = four.iter().fold(shares, |l, v| l.max(v.abs()));
+            to_zeta[a * k + b] = four.iter().sum();
         }
     }
-    Ok(())
+    Ok(shares)
 }

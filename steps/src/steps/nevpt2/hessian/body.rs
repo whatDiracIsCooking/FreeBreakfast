@@ -354,6 +354,7 @@ pub(super) fn compute(
             ],
         ),
     );
+    let mut zeta_shares = None;
     match qd_zeta.take() {
         // L_AB is folded into `casscf_df_hessian`'s explicit pass at a QD
         // state (#4122); E_ρ's two places and ζ's shares over the columns.
@@ -367,7 +368,7 @@ pub(super) fn compute(
                 ((&mut sigma, strings), (e_core, &into), reuse),
                 &mut out.parts[8 * x * x..],
             );
-            qd::own_parts(view, held, at, x_cols, (own, scratch), to)?;
+            zeta_shares = Some(qd::own_parts(view, held, at, x_cols, (own, scratch), to)?);
         }
         None => {
             let h_z = down(held, h_y, &z, size)?;
@@ -393,6 +394,6 @@ pub(super) fn compute(
     if let Some(back) = &back {
         to_cartesian(back, &mut out.parts[3 * x * x..8 * x * x]);
     }
-    out.report = report(&product, mix, &found);
+    out.report = report(&product, mix, &found, zeta_shares);
     Ok(())
 }

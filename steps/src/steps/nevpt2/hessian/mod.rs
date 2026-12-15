@@ -34,7 +34,7 @@
 //! the first two off by default: `nevpt2_hessian_response.json`, the
 //! report (`defect`, `pairs`, `mix_step`, `max_kappa_oo`, under PC
 //! `kept`, `lift_step`, `degenerate_pairs` and `rotation_shift`, and of a
-//! QD state `max_theta`), and `nevpt2_hessian_parts.npy`, the parts in
+//! QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
 //! [`files::PARTS`]' order, `11 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
@@ -111,10 +111,8 @@ impl crate::HessianTable {
 
 /// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
 /// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
-/// weights a QD state's (#3371); a PC-QD state's (#3370), whose term (ii)
-/// couplings run at `[hessian] pc_floor`; and a QD state of a state
-/// average whose weights are not all equal (#4124), whose CP solve
-/// rotates the unequal pairs.
+/// weights a QD state's (#3371); and a PC-QD state's (#3370), whose term
+/// (ii) couplings run at `[hessian] pc_floor`.
 pub(crate) fn nevpt2_unbuilt(
     _: &crate::HessianTable,
     c: &crate::Config,
@@ -122,26 +120,15 @@ pub(crate) fn nevpt2_unbuilt(
 ) -> fb_core::error_handling::Result<()> {
     let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
     let casscf = c.options::<crate::CasscfStep>();
-    let weights = fb_mcscf::solve::resolved(&casscf.weights, casscf.nroots, None);
-    let unequal = weights
-        .as_deref()
-        .ok()
-        .filter(|w| fb_mcscf::zvector::rotating_pairs(w).any(|p| p));
     let unbuilt = match () {
         () if qd && casscf.dynamic_weights_beta.is_some() => {
             "beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: the \
              dynamically weighted QD Hessian is not built (#3371)"
-                .to_owned()
         }
         () if qd && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc => {
             "beside [nevpt2] quasi_degenerate at contraction = \"pc\": a PC-QD state's \
              Hessian is not built (#3370); set contraction = \"sc\""
-                .to_owned()
         }
-        () if qd && let Some(w) = unequal => format!(
-            "beside [nevpt2] quasi_degenerate over [casscf] weights = {w:?}: a QD state's \
-             Hessian at weights not all equal is not built (#4124); set equal weights"
-        ),
         () => return Ok(()),
     };
     Err(fb_core::error_handling::Error::unsupported(format!(

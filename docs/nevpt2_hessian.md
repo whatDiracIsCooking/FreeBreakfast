@@ -890,9 +890,14 @@ R_P, and the sum `nevpt2_hessian` for term (ii); E_ρ's L_Ax and L_xx are
 `nevpt2_hessian_response`'s, by `hessian_share::share` over H̃ built at
 ρ's RDMs and Fock, one column of x at a time, the right-hand side at ρ
 `casscf_df_hessian`'s, and ζ's mixed share is taken against x there
-beside its xx share (#3368). A QD state's Hessian at weights not all
-equal is refused `Unsupported`, not built (#4124), and so is a PC-QD
-state's, whose couplings take `pc_floor` (#3370).
+beside its xx share (#3368). At weights not all equal the steps are the
+same (#4124): each pair r < s rotates or not by `rotating_pairs`
+([`casscf_hessian.md`](casscf_hessian.md), "Root rotations"), a rotating
+pair's Θ a CP parameter of `casscf_hessian_response`'s solve and of x, an
+equal pair's θ Eq. `qd-theta`'s and its ζ a multiplier; E_ρ's rotation
+rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian is refused
+`Unsupported`, not built, its couplings taking `pc_floor` (#3370).
+`examples/qd_nevpt2_hessian.toml` is a QD state's at unequal weights.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
@@ -1071,7 +1076,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | Term (ii) against displaced-geometry H_eff on `h2co_skew_ccpvdz_sa3` | #4039 |
 | PC's degenerate inactive pair | #3367 |
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
-| One SC-QD state at fixed weights through the steps | #3368 |
+| One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369 |
 | One PC-QD state at fixed weights through the steps | #3370 |
 | The dynamically weighted QD Hessian through the steps | #3371 |
