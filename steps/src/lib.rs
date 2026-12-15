@@ -281,6 +281,9 @@ pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, Multipoles, MultipolesOutput};
 pub use steps::nac::{Nac, NacOutput, NacTable};
+pub use steps::nevpt2::hessian::eigenvector::{
+    Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep,
+};
 pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
 pub use steps::nevpt2::hessian::response::{
     Nevpt2HessianResponseOutput, Nevpt2HessianResponseStep,
@@ -460,7 +463,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             })
         };
         let row = of(method).or_else(|| registry::over(method).and_then(of));
-        row.or_else(|| unfolded(table, method))
+        row.or_else(|| unfolded(config, table, method))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
@@ -493,12 +496,19 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
 /// The target of the flat property table `table` under the method `method`
 /// where the property is not yet one generic step a method
 /// (`docs/derivatives.md`, "Where each piece is built"): the CASSCF's
-/// Hessian and the NEVPT2's; `None` for any other.
-fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
+/// Hessian and the NEVPT2's, of a QD state `nevpt2_eigenvector_response`
+/// until its sum is built (#3368); `None` for any other.
+fn unfolded(config: &Config, table: &str, method: &str) -> Option<&'static registry::Row> {
     use registry::of;
     match method {
         CasscfStep::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<CasscfHessianStep>())
+        }
+        Nevpt2Step::NAME
+            if table == <Hessian<Scf> as Entry>::TABLE
+                && config.options::<Nevpt2Step>().quasi_degenerate =>
+        {
+            Some(of::<Nevpt2EigenvectorResponseStep>())
         }
         Nevpt2Step::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
             Some(of::<Nevpt2HessianStep>())

@@ -418,6 +418,7 @@ steps! {
     casscf::hessian::sum::CasscfHessianStep,
     nevpt2::hessian::response::Nevpt2HessianResponseStep,
     nevpt2::hessian::skeleton::Nevpt2HessianSkeletonStep,
+    nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep,
     nevpt2::hessian::sum::Nevpt2HessianStep,
     nevpt2::Nevpt2Step,
 }
@@ -622,7 +623,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 66, "the steps");
+        assert_eq!(steps, 67, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -689,7 +690,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 66, "the step tables the registry parses");
+        assert_eq!(parsed, 67, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -798,7 +799,8 @@ mod tests {
     /// add, each once: over every example and MP2's multipoles, each
     /// planned step has its row, the one of its name, method and reads,
     /// and every row is planned
-    /// by one of them, the NEVPT2 Hessian's by a config of its own.
+    /// by one of them, the NEVPT2 Hessian's and a QD state's by configs of
+    /// their own.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
@@ -810,6 +812,14 @@ mod tests {
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
         configs.push(("nevpt2 hessian".to_owned(), nevpt2_hessian.to_owned()));
+        // A QD state's, as far as its term (ii) until #3368.
+        let qd = nevpt2_hessian
+            .replace("nelecas = 4\n", "nelecas = 4\nnroots = 2\n")
+            .replace(
+                "contraction = \"sc\"\n",
+                "contraction = \"sc\"\nquasi_degenerate = true\n",
+            );
+        configs.push(("qd-nevpt2 hessian".to_owned(), qd));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
             let plan = planned(text);

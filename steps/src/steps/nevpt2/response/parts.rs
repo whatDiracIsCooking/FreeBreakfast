@@ -16,6 +16,15 @@ pub(super) struct Parts {
 }
 
 impl Parts {
+    /// No group yet, its first mark counting from `device`'s and
+    /// `pinned`'s bytes: a layout laid past another step's tenants.
+    pub(super) fn past(device: &Layout, pinned: &Layout) -> Parts {
+        Parts {
+            at: (device.bytes(), pinned.bytes()),
+            named: Vec::new(),
+        }
+    }
+
     /// What `device` and `pinned` grew by since the last mark, as `name`'s,
     /// added onto a group of that name.
     pub(super) fn mark(&mut self, name: &'static str, device: &Layout, pinned: &Layout) {

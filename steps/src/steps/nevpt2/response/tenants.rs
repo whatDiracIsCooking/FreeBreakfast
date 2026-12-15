@@ -178,22 +178,38 @@ pub(in crate::steps) struct PreludeSpans {
     pub(in crate::steps) h_b: Span<f64>,
 }
 
-/// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
-/// `lwork` syevd's work at an order on gpu0; over `[casscf] nroots` past
-/// one (a QD state, the table's refusals hold the rest) every root's: H̃'s
-/// response at the roots, z every root's, and the Lagrangian's QD layout
-/// with the QD walks' scratch. At one root the layout is the single
-/// state's, span for span.
+/// [`layout_past`] from the region's start.
 ///
 /// # Errors
-/// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
-/// refusals at these counts and [`lagrangian::Spans::new`]'s.
+/// [`layout_past`]'s.
 pub(in crate::steps) fn layout(
     shared: &Shared,
     space: &Space,
     sets: &(StringSet, StringSet),
     pc: bool,
+    lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<Tenants> {
+    let start = (Layout::new(), Layout::new());
+    layout_past(shared, space, sets, pc, lwork, start)
+}
+
+/// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
+/// `lwork` syevd's work at an order on gpu0, laid past `(device, pinned)`
+/// (another step's tenants that must start the region); over `[casscf]
+/// nroots` past one (a QD state) every root's: H̃'s response at the roots,
+/// z every root's, and the Lagrangian's QD layout with the QD walks'
+/// scratch. At one root the layout is the single state's, span for span.
+///
+/// # Errors
+/// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
+/// refusals at these counts and [`lagrangian::Spans::new`]'s.
+pub(in crate::steps) fn layout_past(
+    shared: &Shared,
+    space: &Space,
+    sets: &(StringSet, StringSet),
+    pc: bool,
     mut lwork: impl FnMut(usize) -> Result<usize>,
+    (mut device, mut pinned): (Layout, Layout),
 ) -> Result<Tenants> {
     let dims = &shared.dims;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
@@ -212,8 +228,7 @@ pub(in crate::steps) fn layout(
     let dim = sets.0.count() * sets.1.count();
     let roots = shared.options::<CasscfStep>().nroots;
     let f = functional(shared, space);
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let mut parts = Parts::default();
+    let mut parts = Parts::past(&device, &pinned);
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
     let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
@@ -362,35 +377,4 @@ pub(in crate::steps::nevpt2) fn integrals<'s>(
     }
     manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
     Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?)
-}
-
-/// The Lagrangian's Z and z up into `out` from their host ends, and the
-/// sums' h̄, Λ and X down into it through `end`, each read waited on.
-///
-/// # Errors
-/// A copy's or a read's failure.
-pub(super) fn keep(
-    out: &mut super::Nevpt2ResponseOutput,
-    held: &mut fb_core_gpu::flow::Held<'_>,
-    adjoint: [&DeviceScratch<'_, f64>; 3],
-    (z_o, z_c, mut end): (
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-    ),
-) -> fb_core::error_handling::Status {
-    let on = held.gpu(crate::steps::GPU0).stream();
-    // Dropped: each host end is a tenant of the lease, and what reads
-    // the copy is on the same stream or past the step-end sync.
-    drop(on.upload(&mut out.z_o, z_o)?);
-    drop(on.upload(&mut out.z_c, z_c)?);
-    for (from, to) in adjoint
-        .into_iter()
-        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
-    {
-        let len = to.len();
-        end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
-        to.copy_from_slice(&end[..len]);
-    }
-    Ok(())
 }
