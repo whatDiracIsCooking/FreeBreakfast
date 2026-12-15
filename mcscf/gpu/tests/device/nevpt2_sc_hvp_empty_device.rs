@@ -20,6 +20,13 @@
 //!   scaled); with `TAKEN`'s second direction as its partner, a generic
 //!   pair, it scores Si's populated perturbers above zero, refused or
 //!   reported.
+//! - **The QD walk at one root**: at the ray's-limit point,
+//!   `qd_hvp::sc_effective_hamiltonian_hvp_partnered` at W = 1 with no
+//!   partner is `class_energies_hvp_partnered`: every bar within 1e-10 of
+//!   the latter's largest, the one-root call being the same walk in
+//!   another order, the energies within 1e-12, its ket's report the same
+//!   populated perturbers, population and scale (within 1e-10, relative),
+//!   and no coupling's share.
 //! - **No empty perturber, no change**: on the mixed DF-RHF CAS(8,8), where
 //!   every perturber is populated, the walk with a partner and without one
 //!   give the same bars to the last bit, and an empty report.
@@ -40,6 +47,9 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::qd_hvp::{
+    QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
+};
 use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergies};
 use fb_mcscf::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
@@ -68,6 +78,9 @@ const SECOND: f64 = 1e-7;
 const GUARD: f64 = 1e-12;
 /// A pair is refused past this weighted defect.
 const DEFECT: f64 = 1e-6;
+/// The QD walk at one root against the one-state walk, relative to the
+/// latter's largest bar, and its report's population and scale.
+const ONE_ROOT: f64 = 1e-10;
 
 /// The whole walk's product at `p` along `d` with `partners`, and its bars.
 fn walk(
@@ -112,6 +125,41 @@ fn walk(
             &mut host,
             &mut work,
         )
+    })
+}
+
+/// `sc_effective_hamiltonian_hvp_partnered` at `p` as one state at W = 1
+/// along `d` with no partner, and its bars.
+fn qd_walk(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    (p, d): (&Point, &Point),
+) -> ((Vec<ClassEnergies>, Vec<QdEmptyReport>), Point) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, p);
+    let dot = OnCard::new(budget, stream, c, d);
+    let (dev, pinned) = sc_effective_hamiltonian_hvp_scratch(c, Batch::Budget).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let (inputs, dot_inputs) = ([card.inputs(p)], [dot.inputs(d)]);
+    with_bars(budget, stream, p, |bars, lambda| {
+        sc_effective_hamiltonian_hvp_partnered(
+            gpu,
+            c,
+            &card.blocks,
+            &inputs,
+            &[1.0],
+            Batch::Budget,
+            &[(&dot.blocks, &dot_inputs[..])],
+            &[],
+            std::slice::from_mut(bars),
+            (std::slice::from_mut(lambda), 0),
+            |_, _, _, _| Ok(()),
+            &mut host,
+            &mut work,
+        )
+        .unwrap()
     })
 }
 
@@ -174,6 +222,72 @@ fn the_rays_limit_matches_the_second_difference() {
         off <= SECOND * scale,
         "Si's ray's limit is {off:e} off the second difference, past {SECOND:e} of {scale:e}"
     );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = super::nevpt2_sc_hvp_device::load(&VARIANTS[CAS44]);
+    let u = direction(RAY.directions[0], &at);
+    let (want, wanted) = walk(&budget, &gpu, &c, (&at, &u), &[]);
+    let (want, want_report) = want.unwrap();
+    let (got, bars) = qd_walk(&budget, &gpu, &c, (&at, &u));
+    let (got, reports) = got;
+
+    for (class, (x, y)) in got[0].classes.iter().zip(&want.classes).enumerate() {
+        let de = x.energy - y.energy;
+        assert!(de.abs() <= GUARD, "class {class}: energy {de:e} off");
+    }
+    let all = |p: &Point| -> Vec<f64> { p.fields.iter().flatten().chain(&p.b).copied().collect() };
+    let (x, y) = (all(&bars), all(&wanted));
+    let top = y.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let worst = x
+        .iter()
+        .zip(&y)
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    eprintln!("the QD walk's bars {worst:.1e} off the one-state walk's, of {top:.1e}");
+    assert!(top > 0.0, "the one-state walk has no bar");
+    assert!(
+        worst <= ONE_ROOT * top,
+        "the QD walk's bars are {worst:e} off the one-state walk's, past {ONE_ROOT:e} of {top:e}"
+    );
+
+    let [report] = &reports[..] else {
+        panic!("{} reports for one direction", reports.len())
+    };
+    let [ket] = &report.kets[..] else {
+        panic!("{} kets' reports at one state", report.kets.len())
+    };
+    eprintln!(
+        "ket 0: populated {:?}, population {:.6e} against {:.6e}, scale {:.6e} against {:.6e}, \
+         coupling share {:e}",
+        ket.populated.iter().map(Vec::len).collect::<Vec<_>>(),
+        ket.population,
+        want_report.population,
+        ket.scale,
+        want_report.scale,
+        report.coupling_k6
+    );
+    assert!(
+        !ket.populated[si()].is_empty(),
+        "the direction populates none of Si's empty perturbers"
+    );
+    assert_eq!(ket.populated, want_report.populated);
+    for (what, x, y) in [
+        ("population", ket.population, want_report.population),
+        ("scale", ket.scale, want_report.scale),
+    ] {
+        assert!(
+            (x - y).abs() <= ONE_ROOT * y.abs(),
+            "the ket's {what} {x:e} is off the one-state walk's {y:e}"
+        );
+    }
+    assert!(ket.defects.is_empty() && report.coupling_defects.is_empty());
+    assert_eq!(report.coupling_k6, 0.0, "one state has no coupling");
 }
 
 #[test]

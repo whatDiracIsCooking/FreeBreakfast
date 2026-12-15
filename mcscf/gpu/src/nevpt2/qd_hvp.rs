@@ -4,11 +4,14 @@
 //! bars along directions of every pair's inputs, forward over that reverse
 //! pass at fixed multipliers. The port of `sc_effective_hamiltonian_hvp`
 //! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The
-//! SC-QD Hessian-vector product") without its empty tuples, for the QD
-//! Hessian (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
-//! [`sc_effective_hamiltonian_hvp`], over the scratch
-//! [`sc_effective_hamiltonian_hvp_scratch`] sizes. At one root and W = 1 it
-//! is [`class_energies_hvp`](super::sc_hvp::class_energies_hvp).
+//! SC-QD Hessian-vector product") without its partners' defects, for the
+//! QD Hessian (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
+//! [`sc_effective_hamiltonian_hvp_partnered`], with each direction's
+//! [`QdEmptyReport`], and [`sc_effective_hamiltonian_hvp`], its no-partner
+//! call, over the scratch [`sc_effective_hamiltonian_hvp_scratch`] sizes.
+//! At one root and W = 1 they are
+//! [`class_energies_hvp_partnered`](super::sc_hvp::class_energies_hvp_partnered)
+//! and [`class_energies_hvp`](super::sc_hvp::class_energies_hvp).
 //!
 //! # One finish for every coupling
 //!
@@ -85,16 +88,43 @@
 //!
 //! # Empty perturbers
 //!
-//! A perturber ket N's guard drops that a direction populates at second
-//! order takes the ray's limit in every coupling with ket N, with the
-//! coupling defects the QD Hessian's refusal reads: not built (#4033). Such
-//! a call is refused `Unsupported`, populated as [`super::sc_hvp`] reads
-//! it, N^uu above [`POPULATED`] of the ket's population scale; an empty
-//! perturber the direction leaves empty keeps zero multipliers.
+//! **Empty** is the energy's guard, |N| ≤ 1e-14 on ket N's own tables
+//! (`docs/nevpt2_hessian.md`, "SC": a null-norm perturber the guard keeps,
+//! #3430, is not empty). A direction u **populates** one
+//! by [`super::sc_hvp`]'s rule over ket N's tables: its N^uu, the seven-point
+//! second difference of the ket's six shifted own passes, above
+//! [`POPULATED`] of the ket's population scale ([`EmptyReport::scale`]
+//! over the ket's finished classes). Such a perturber takes the ray's limit
+//! (`cpp-final`'s K6) in every coupling with ket N, whatever W weighs it,
+//! at T̄ = −1 / (Δ + η), η = H^uu / N^uu:
+//!
+//! - **on the diagonal**, [`super::sc_hvp`]'s P̄ = 2T̄ + ΔT̄² and Q̄ = T̄² at
+//!   W_NN;
+//! - **in coupling (M, N)**, T̄ on T, in the ordered pairs' shifted passes;
+//!   and where the bra's tuple is empty too, T, N and H are all of second
+//!   order along u and the coupling is the quadratic form T̄ T^uu, its N's
+//!   and H's multipliers −ρ η T̄² and ρ T̄² at W_MN, ρ = T^uu / N^uu. T^uu is
+//!   the mean of the two ordered pairs' T second tables, the seven-point
+//!   second difference of their six shifted norm passes: exact by degree,
+//!   as N^uu is, so no generated reference holds it;
+//! - **where the bra's tuple is populated**, T is of first order along u
+//!   (Eq. `qd-scfail`), T / N grows as 1/s and N's and H's multipliers have
+//!   no limit: only T̄ on T is formed.
+//!
+//! The ket's own multipliers at the limit go through six more shifted own
+//! passes along u at those multipliers alone, as [`super::sc_hvp`]'s; no
+//! multipliers' tangent is taken on them. The couplings' share of ⟨u, HVP
+//! u⟩ is [`QdEmptyReport::coupling_k6`]. An empty perturber the direction
+//! leaves empty keeps zero multipliers. Partners, each ket's defect and the
+//! coupling defects past 1e-6, are not built (#4062):
+//! [`sc_effective_hamiltonian_hvp_partnered`] refuses a partner
+//! `Unsupported`.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
-//! | `sc_effective_hamiltonian_hvp` without empty tuples, partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
+//! | `sc_effective_hamiltonian_hvp` without partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
+//! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] (its defects not built, #4062) |
+//! | `pair_second_tables` | the ordered pairs' shifted norm passes' reads by the seven-point second difference |
 //! | `sc_effective_hamiltonian_hvp_footprint` | [`sc_effective_hamiltonian_hvp_scratch`] |
 //! | `sc_effective_hamiltonian_tangent`'s Ṫ, Ṅ, Ḣ, Δ̇ | the shifted passes' reads, by the exact weights |
 //! | `fixed_adjoint`, `pair_fixed_adjoint` | `Seed::Fixed` and `Seed::Transition` through the reverse's own walks |
@@ -118,7 +148,8 @@ use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, joined, reverse, sijrs_along, transition_len, whole_mut,
 };
 use super::sc_hvp::{
-    LINE, POPULATED, class_energies_hvp_scratch, line_step, moved, rungs, shift, shifted_lens,
+    EmptyReport, LINE, POPULATED, class_energies_hvp_scratch, line_step, moved, rungs, shift,
+    shifted_lens,
 };
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
@@ -226,10 +257,84 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 /// `bars` not n a direction, `lambdas` not one a direction, or a `scratch`
 /// under one pair's transition bars; `InvalidConfig` naming the class and
 /// the state when a ket's tables are not its transitions' perturbers;
-/// `Unsupported` when a direction populates a perturber a ket's guard
-/// drops (the module's "Empty perturbers", #4033); `Numerical` when a
-/// one-function class is one at some rung and not at another; the
-/// reverse's errors, the first walk's to fail, and `transition`'s.
+/// `Numerical` when a one-function class is one at some rung and not at
+/// another; the reverse's errors, the first walk's to fail, and
+/// `transition`'s.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sc_effective_hamiltonian_adjoint's and the directions"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each direction's blocks and entries, as the walks take them"
+)]
+#[track_caller]
+pub fn sc_effective_hamiltonian_hvp<
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[EnergyInputs<'_>],
+    w: &[f64],
+    batch: Batch,
+    directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    bars: &mut [EnergyBars<'_>],
+    (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
+    transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<ClassEnergies>> {
+    sc_effective_hamiltonian_hvp_partnered(
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        w,
+        batch,
+        directions,
+        &[],
+        bars,
+        (lambdas, frozen),
+        transition,
+        host,
+        scratch,
+    )
+    .map(|(elements, _)| elements)
+}
+
+/// What one direction's product did with the empty perturbers (the
+/// module's "Empty perturbers"), [`sc_effective_hamiltonian_hvp_partnered`]'s
+/// per-direction report.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QdEmptyReport {
+    /// Per ket, in the states' order, its own tables' report: the empty
+    /// perturbers the direction populated by class, the population and the
+    /// ket's population scale, and per partner its diagonal defect.
+    pub kets: Vec<EmptyReport>,
+    /// The ray's limit's share of ⟨u, HVP u⟩ through the couplings: Σ
+    /// W_MN T̄ T^uu over each coupling (M, N), M ≠ N, whose bra's and ket's
+    /// tuple are both empty, the ket's populated.
+    pub coupling_k6: f64,
+    /// Per partner, in the order given, the largest coupling defect: not
+    /// built (#4062), so empty.
+    pub coupling_defects: Vec<f64>,
+}
+
+/// [`sc_effective_hamiltonian_hvp`] with `partners` (the module's "Empty
+/// perturbers"): the same products, and per direction its
+/// [`QdEmptyReport`]. `partners` is none or one a direction, each of n²
+/// entries in `directions`' layout; a partner is not built (#4062).
+///
+/// # Errors
+/// [`sc_effective_hamiltonian_hvp`]'s; `InvalidConfig`, before anything is
+/// enqueued, for a partner count other than none or one a direction or a
+/// partner not n² entries; `Unsupported` for any partner, not built
+/// (#4062).
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
@@ -289,7 +394,7 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
     reason = "each direction's blocks and entries, as the walks take them"
 )]
 #[track_caller]
-pub fn sc_effective_hamiltonian_hvp<
+pub fn sc_effective_hamiltonian_hvp_partnered<
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 >(
@@ -300,12 +405,13 @@ pub fn sc_effective_hamiltonian_hvp<
     w: &[f64],
     batch: Batch,
     directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    partners: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     bars: &mut [EnergyBars<'_>],
     (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
     mut transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<ClassEnergies>> {
+) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)> {
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
     let n = states(WHO, &given)?;
     let m = directions.len();
@@ -323,6 +429,23 @@ pub fn sc_effective_hamiltonian_hvp<
             w.len(),
             bars.len(),
             lambdas.len()
+        )));
+    }
+    if !(partners.is_empty() || partners.len() == m)
+        || partners.iter().any(|(_, d)| d.len() != n * n)
+    {
+        return Err(Error::config(format!(
+            "{WHO}: partners are none or one a direction, each of {} entries; given {} partners \
+             for {m} directions",
+            n * n,
+            partners.len()
+        )));
+    }
+    if !partners.is_empty() {
+        return Err(Error::unsupported(format!(
+            "{WHO}: {} partners given; a partner's defects on the empty perturbers are not built \
+             (#4062)",
+            partners.len()
         )));
     }
     let act = counts.act;
@@ -454,13 +577,20 @@ pub fn sc_effective_hamiltonian_hvp<
     };
 
     let mut sijrs = ClassEnergy::none();
+    let mut reports = Vec::with_capacity(m);
     for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
         let set = &mut bars[u * n..(u + 1) * n];
         let lambda = &mut lambdas[u];
+        let mut report = QdEmptyReport {
+            coupling_defects: vec![0.0; partners.len()],
+            ..QdEmptyReport::default()
+        };
 
-        // Each ket's shifted own passes at its base multipliers, and the
-        // reads' derivatives.
+        // Each ket's shifted own passes at its base multipliers, the reads'
+        // derivatives, and the empty perturbers u populates.
         let mut dots: Vec<Vec<Report>> = Vec::new();
+        let mut steps = Vec::with_capacity(n);
+        let mut limits: Vec<Vec<Vec<Option<Ray>>>> = Vec::with_capacity(n);
         for j in 0..n {
             let _ket = scope!("ket shifted");
             let point = (blocks, &pairs[at(j, j)]);
@@ -491,13 +621,43 @@ pub fn sc_effective_hamiltonian_hvp<
                     &mut work,
                 )?;
                 ket.push(derivative(class, read, &rungs, s)?);
-                seconds.push((class, second(&read.norm, &rungs, s)));
+                seconds.push((
+                    second(&read.norm, rungs.iter().map(|r| &r.norm[..]), s),
+                    second(&read.h, rungs.iter().map(|r| &r.h[..]), s),
+                ));
             }
-            if let Some(s) = step {
-                populated(u, j, &own[j], &seconds, s)?;
-            }
+            let (got, rays) = match step {
+                Some(s) => populated(&own[j], &seconds, s, &finished),
+                None => (
+                    EmptyReport::default(),
+                    own[j].iter().map(|r| vec![None; r.norm.len()]).collect(),
+                ),
+            };
+            report.kets.push(EmptyReport {
+                defects: vec![0.0; partners.len()],
+                ..got
+            });
+            steps.push(step);
+            limits.push(rays);
             dots.push(ket);
         }
+        // The amplitudes the fixed-multiplier term takes along u: c, and
+        // T̄ on each perturber u populates.
+        let c_ray: Vec<Vec<Vec<f64>>> = c
+            .iter()
+            .zip(&limits)
+            .map(|(cs, rays)| {
+                cs.iter()
+                    .zip(rays)
+                    .map(|(c, r)| {
+                        c.iter()
+                            .zip(r)
+                            .map(|(&c, r)| r.map_or(c, |r| r.tbar))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
         let c_dot: Vec<Vec<Vec<f64>>> = own
             .iter()
             .zip(&dots)
@@ -510,9 +670,11 @@ pub fn sc_effective_hamiltonian_hvp<
             })
             .collect();
 
-        // Each ordered pair's shifted norm passes at its base B, and one at
-        // Ḃ; its transition bars' tangent handed over.
+        // Each ordered pair's shifted norm passes at its base B (T̄ on the
+        // perturbers u populates), and one at Ḃ; its transition bars'
+        // tangent handed over, and its T second tables kept.
         let mut norm_dots: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
+        let mut norm_seconds: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
         for (bra, ket) in off_diagonal(n) {
             let _pair = scope!("pair shifted");
             gpu.stream().zero(&mut pair_bars)?;
@@ -522,8 +684,9 @@ pub fn sc_effective_hamiltonian_hvp<
             let got = with_pair(&mut set[0], &mut pair_bars, act, |on| {
                 let mut out = Vec::new();
                 for (x, &class) in finished.iter().enumerate() {
-                    let bar = pair_bar(bra, ket, x, &c);
+                    let bar = pair_bar(bra, ket, x, &c_ray);
                     let mut t_dot = vec![0.0; bar.len()];
+                    let mut t_rungs = Vec::new();
                     if let Some(s) = step {
                         let (mut held, mut rest) = split_at_mut(&mut work, held_len);
                         for (k, weight) in LINE {
@@ -569,9 +732,16 @@ pub fn sc_effective_hamiltonian_hvp<
                                 for (d, v) in t_dot.iter_mut().zip(&read.amplitudes) {
                                     *d += coefficient * v;
                                 }
+                                t_rungs.push(read.amplitudes);
                             }
                         }
                     }
+                    let t_uu = match step {
+                        Some(s) => {
+                            second(&norms[at(bra, ket)][x], t_rungs.iter().map(|r| &r[..]), s)
+                        }
+                        None => vec![0.0; t_dot.len()],
+                    };
                     let bar_dot = pair_bar(bra, ket, x, &c_dot);
                     reverse(
                         gpu,
@@ -586,11 +756,11 @@ pub fn sc_effective_hamiltonian_hvp<
                         host,
                         &mut work,
                     )?;
-                    out.push(t_dot);
+                    out.push((t_dot, t_uu));
                 }
                 Ok(out)
             })?;
-            norm_dots[at(bra, ket)] = got;
+            (norm_dots[at(bra, ket)], norm_seconds[at(bra, ket)]) = got.into_iter().unzip();
             transition(
                 u,
                 bra,
@@ -630,6 +800,50 @@ pub fn sc_effective_hamiltonian_hvp<
                     &pairs[at(j, j)],
                     batch,
                     seed,
+                    &mut on,
+                    (&mut *lambda, frozen),
+                    host,
+                    &mut work,
+                )?;
+            }
+            // The ray's limit on ket j's own tables, in six more shifted
+            // passes along u at its multipliers alone.
+            let Some(s) = steps[j] else { continue };
+            let _ray = scope!("ket ray");
+            let point = (blocks, &pairs[at(j, j)]);
+            let along = (dot_blocks, &dot_entries[at(j, j)]);
+            for (x, &class) in finished.iter().enumerate() {
+                let rays = &limits[j][x];
+                if rays.iter().all(Option::is_none) {
+                    continue;
+                }
+                let read = &own[j][x];
+                let (mut p, mut q) = (vec![0.0; rays.len()], vec![0.0; rays.len()]);
+                for (t, ray) in rays.iter().enumerate() {
+                    let Some(r) = ray else { continue };
+                    let delta = read.delta[t];
+                    let tbar2 = r.tbar * r.tbar;
+                    p[t] = w[at(j, j)] * (2.0 * r.tbar + delta * tbar2);
+                    q[t] = w[at(j, j)] * tbar2;
+                    for i in (0..n).filter(|&i| i != j && guarded(&own[i][x], t)) {
+                        let wij = w[at(i, j)];
+                        let t_uu =
+                            0.5 * (norm_seconds[at(i, j)][x][t] + norm_seconds[at(j, i)][x][t]);
+                        let rho = t_uu / r.nuu;
+                        p[t] -= wij * rho * r.eta * tbar2;
+                        q[t] += wij * rho * tbar2;
+                        report.coupling_k6 +=
+                            wij * (r.tbar * t_uu + rho * tbar2 * (r.huu - r.eta * r.nuu));
+                    }
+                }
+                rungs(
+                    gpu,
+                    class,
+                    counts,
+                    point,
+                    &[(along, 1.0)],
+                    (batch, s),
+                    Some((&p, &q, (0.0, 0.0))),
                     &mut on,
                     (&mut *lambda, frozen),
                     host,
@@ -695,6 +909,7 @@ pub fn sc_effective_hamiltonian_hvp<
                 &mut work,
             )?;
         }
+        reports.push(report);
     }
 
     // The elements, from the base reads: the diagonal's Σ N c, the
@@ -732,7 +947,7 @@ pub fn sc_effective_hamiltonian_hvp<
             out.push(eight(classes)?);
         }
     }
-    Ok(out)
+    Ok((out, reports))
 }
 
 /// The fixed seed at no multiplier: the walk's reads alone.
@@ -885,59 +1100,89 @@ fn derivative(class: Class, read: &Report, rungs: &[Report], s: f64) -> Result<R
     Ok(dot)
 }
 
-/// N's second derivative along the line, the seven-point second difference
-/// `(Σ_k w_k (N(k s) + N(−k s)) − 490 N(0)) / 180 s²`, `w = (270, −27,
-/// 2)`, exact for N of degree at most seven ([`super::sc_hvp`], "Empty
-/// perturbers").
+/// A table's second derivative along the line, the seven-point second
+/// difference `(Σ_k w_k (A(k s) + A(−k s)) − 490 A(0)) / 180 s²`, `w =
+/// (270, −27, 2)`, of its reads `at` at the point and `rungs` at the six
+/// shifted ones ([`LINE`]'s order, + then −): exact for A of degree at
+/// most seven, so for N, H and T ([`super::sc_hvp`], "Empty perturbers").
 #[allow(
     clippy::disallowed_methods,
     reason = "a double a perturber, as the reverse's own finish"
 )]
-fn second(at: &[f64], rungs: &[Report], s: f64) -> Vec<f64> {
+fn second<'a>(at: &[f64], rungs: impl IntoIterator<Item = &'a [f64]>, s: f64) -> Vec<f64> {
     const W: [f64; 3] = [270.0, -27.0, 2.0];
     let mut out: Vec<f64> = at.iter().map(|x| -490.0 * x).collect();
-    for (k, w) in W.iter().enumerate() {
-        for r in &rungs[2 * k..2 * k + 2] {
-            for (o, x) in out.iter_mut().zip(&r.norm) {
-                *o += w * x;
-            }
+    for (r, rung) in rungs.into_iter().enumerate() {
+        for (o, x) in out.iter_mut().zip(rung) {
+            *o += W[r / 2] * x;
         }
     }
     out.iter_mut().for_each(|o| *o /= 180.0 * s * s);
     out
 }
 
-/// `Unsupported` when direction `u` populates a perturber ket `j`'s guard
-/// drops: N^uu above [`POPULATED`] of the ket's population scale, the
-/// larger of its largest |N^uu| and its largest |N| over (8 s)², over the
-/// ket's finished classes `reads` and their second tables `seconds`.
+/// A perturber's ray's limit along a direction: T̄ = −1 / (Δ + η) at η =
+/// H^uu / N^uu, and its second tables.
+#[derive(Clone, Copy)]
+struct Ray {
+    tbar: f64,
+    eta: f64,
+    nuu: f64,
+    huu: f64,
+}
+
+/// The empty perturbers a direction populates on one ket (the module's
+/// "Empty perturbers"): N^uu above [`POPULATED`] of the ket's population
+/// scale, the larger of its largest |N^uu| and its largest |N| over (8
+/// s)², over the ket's finished classes `finished`, their reads `reads`
+/// and second tables `seconds` (N's, H's) at the step `s`. It returns the
+/// ket's report, its scale 0 when nothing is empty, and per class each
+/// perturber's ray's limit, `None` where it is not populated.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a limit a perturber, as the reverse's own finish"
+)]
 fn populated(
-    u: usize,
-    j: usize,
     reads: &[Report],
-    seconds: &[(Class, Vec<f64>)],
+    seconds: &[(Vec<f64>, Vec<f64>)],
     s: f64,
-) -> Result<()> {
+    finished: &[Class],
+) -> (EmptyReport, Vec<Vec<Option<Ray>>>) {
+    let mut report = EmptyReport::default();
+    let mut rays: Vec<Vec<Option<Ray>>> = reads.iter().map(|r| vec![None; r.norm.len()]).collect();
+    if !reads
+        .iter()
+        .any(|r| (0..r.norm.len()).any(|t| guarded(r, t)))
+    {
+        return (report, rays);
+    }
     let largest = reads
         .iter()
         .flat_map(|r| &r.norm)
         .fold(0.0_f64, |m, x| m.max(x.abs()));
-    let scale = seconds
+    report.scale = seconds
         .iter()
-        .flat_map(|(_, n)| n)
+        .flat_map(|(n, _)| n)
         .fold(largest / (64.0 * s * s), |m, x| m.max(x.abs()));
-    for (read, (class, nuu)) in reads.iter().zip(seconds) {
-        for (t, &x) in nuu.iter().enumerate() {
-            if guarded(read, t) && x > POPULATED * scale {
-                return Err(Error::unsupported(format!(
-                    "{WHO}: direction {u} populates state {j}'s {class:?} perturber {t}, empty by \
-                     the energy's guard (|N| <= 1e-14), N^uu {x:.3e} against the scale \
-                     {scale:.3e}; the empty tuples' ray's limit is not built (#4033)"
-                )));
+    for (((read, (nuu, huu)), class), rays) in
+        reads.iter().zip(seconds).zip(finished).zip(&mut rays)
+    {
+        let at = Class::ALL.iter().position(|c| c == class).unwrap_or(0);
+        for (t, ray) in rays.iter_mut().enumerate() {
+            if guarded(read, t) && nuu[t] > POPULATED * report.scale {
+                report.populated[at].push(t);
+                report.population = report.population.max(nuu[t]);
+                let eta = huu[t] / nuu[t];
+                *ray = Some(Ray {
+                    tbar: -1.0 / (read.delta[t] + eta),
+                    eta,
+                    nuu: nuu[t],
+                    huu: huu[t],
+                });
             }
         }
     }
-    Ok(())
+    (report, rays)
 }
 
 /// A ket's multipliers on its own tables, in the amplitudes' order, and a

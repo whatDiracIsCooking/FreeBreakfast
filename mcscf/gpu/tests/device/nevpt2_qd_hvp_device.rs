@@ -32,6 +32,12 @@
 //! - **At one root and W = 1** the call is `class_energies_hvp`: on each of
 //!   `h6_631g_sa2`'s roots alone, every bar within 1e-10 of the largest of
 //!   `class_energies_hvp`'s, and the energies within 1e-12.
+//! - **The partnered entry point with no partner** is the call: with no
+//!   empty perturber, `sc_effective_hamiltonian_hvp_partnered` gives
+//!   `sc_effective_hamiltonian_hvp`'s elements and bars to the last bit and
+//!   an empty report a direction; a partner is refused `Unsupported`
+//!   naming #4062, and a partner count other than none or one a direction
+//!   `InvalidConfig`.
 
 #![allow(
     clippy::disallowed_methods,
@@ -48,16 +54,19 @@ use common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, direction, download, forward, functional,
     ledger, load, terms, upload,
 };
+use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::qd_hvp::{
-    sc_effective_hamiltonian_hvp, sc_effective_hamiltonian_hvp_scratch,
+    QdEmptyReport, sc_effective_hamiltonian_hvp, sc_effective_hamiltonian_hvp_partnered,
+    sc_effective_hamiltonian_hvp_scratch,
 };
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::{
     EnergyBars, sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };
+use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
 use fb_mcscf::nevpt2::sc_hvp::{class_energies_hvp, class_energies_hvp_scratch};
 
 const TEST: &str = "nevpt2_qd_hvp_device";
@@ -213,6 +222,17 @@ fn adjoint(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, p: &Point, w: &[
     read_back(budget, stream, p, (&sets, &cores, &virts), &handed, &lambda)
 }
 
+/// Which entry point [`product`] calls.
+#[derive(Clone, Copy)]
+enum Call<'a> {
+    /// `sc_effective_hamiltonian_hvp`.
+    Qd,
+    /// At one state, `class_energies_hvp` along each direction.
+    OneRoot,
+    /// `sc_effective_hamiltonian_hvp_partnered` with these partners.
+    Partnered(&'a [Point]),
+}
+
 /// `sc_effective_hamiltonian_hvp` at `p` and `w` along `dirs`, or, at one
 /// state and `one_root`, `class_energies_hvp` along each: the elements and
 /// each direction's bars.
@@ -224,12 +244,40 @@ fn hvp(
     dirs: &[Point],
     one_root: bool,
 ) -> (Vec<ClassEnergies>, Vec<Bars>) {
+    let call = if one_root { Call::OneRoot } else { Call::Qd };
+    let (elements, bars, _) = product(budget, gpu, c, (p, w), dirs, call).unwrap();
+    (elements, bars)
+}
+
+/// The product at `p` and `w` along `dirs` by `call`: the elements, each
+/// direction's bars and, from the partnered call, each direction's report.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the inputs on the card, the three calls and the bars read back"
+)]
+fn product(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    (p, w): (&Point, &[f64]),
+    dirs: &[Point],
+    call: Call<'_>,
+) -> Result<(Vec<ClassEnergies>, Vec<Bars>, Vec<QdEmptyReport>)> {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
     let cards: Vec<OnCard> = dirs
         .iter()
         .map(|d| OnCard::new(budget, stream, c, d))
         .collect();
+    let partners = match call {
+        Call::Partnered(v) => v,
+        _ => &[],
+    };
+    let partner_cards: Vec<OnCard> = partners
+        .iter()
+        .map(|d| OnCard::new(budget, stream, c, d))
+        .collect();
+    let one_root = matches!(call, Call::OneRoot);
     let (n, m) = (p.n, dirs.len());
     let mut sets: Vec<(Vec<DeviceBuf<f64>>, Vec<usize>)> =
         (0..m * n).map(|_| bar_buffers(budget, stream, p)).collect();
@@ -247,6 +295,7 @@ fn hvp(
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut handed: Vec<Handed> = vec![BTreeMap::new(); m];
+    let mut reports = Vec::new();
     let elements = {
         let mut bars: Vec<EnergyBars<'_>> = sets
             .iter_mut()
@@ -256,6 +305,11 @@ fn hvp(
         let pairs = card.pairs(p);
         let dot_pairs: Vec<Vec<EnergyInputs<'_>>> =
             cards.iter().zip(dirs).map(|(k, d)| k.pairs(d)).collect();
+        let partner_pairs: Vec<Vec<EnergyInputs<'_>>> = partner_cards
+            .iter()
+            .zip(partners)
+            .map(|(k, d)| k.pairs(d))
+            .collect();
         if one_root {
             let mut got = Vec::new();
             for (u, (k, d)) in cards.iter().zip(&dot_pairs).enumerate() {
@@ -282,29 +336,56 @@ fn hvp(
                 .zip(&dot_pairs)
                 .map(|(k, d)| (&k.blocks, &d[..]))
                 .collect();
-            sc_effective_hamiltonian_hvp(
-                gpu,
-                c,
-                &card.blocks,
-                &pairs,
-                w,
-                Batch::Width(0),
-                &directions,
-                &mut bars,
-                (&mut lambdas[..], 0),
-                |u, bra, ket, rdms| {
-                    let got: Vec<Vec<f64>> =
-                        rdms.iter().map(|r| download(budget, stream, r)).collect();
-                    assert!(
-                        handed[u].insert((bra, ket), got).is_none(),
-                        "({u}, {bra}, {ket}) twice"
-                    );
-                    Ok(())
-                },
-                &mut host,
-                &mut work,
-            )
-            .unwrap()
+            let given: Vec<(&MoBlocks<DeviceBuf<f64>>, &[EnergyInputs<'_>])> = partner_cards
+                .iter()
+                .zip(&partner_pairs)
+                .map(|(k, d)| (&k.blocks, &d[..]))
+                .collect();
+            let keep = |u: usize,
+                        bra: usize,
+                        ket: usize,
+                        rdms: [fb_core_gpu::device::Part<'_, f64>; 3]| {
+                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                assert!(
+                    handed[u].insert((bra, ket), got).is_none(),
+                    "({u}, {bra}, {ket}) twice"
+                );
+                Ok(())
+            };
+            if let Call::Partnered(_) = call {
+                let (elements, got) = sc_effective_hamiltonian_hvp_partnered(
+                    gpu,
+                    c,
+                    &card.blocks,
+                    &pairs,
+                    w,
+                    Batch::Width(0),
+                    &directions,
+                    &given,
+                    &mut bars,
+                    (&mut lambdas[..], 0),
+                    keep,
+                    &mut host,
+                    &mut work,
+                )?;
+                reports = got;
+                elements
+            } else {
+                sc_effective_hamiltonian_hvp(
+                    gpu,
+                    c,
+                    &card.blocks,
+                    &pairs,
+                    w,
+                    Batch::Width(0),
+                    &directions,
+                    &mut bars,
+                    (&mut lambdas[..], 0),
+                    keep,
+                    &mut host,
+                    &mut work,
+                )?
+            }
         }
     };
     let bars = (0..m)
@@ -320,7 +401,7 @@ fn hvp(
             )
         })
         .collect();
-    (elements, bars)
+    Ok((elements, bars, reports))
 }
 
 /// Every bar of `b`, fields then Λ.
@@ -471,6 +552,63 @@ fn at_one_root_and_unit_weight_it_is_class_energies_hvp() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_partnered_call_with_no_partner_is_the_call_and_a_partner_is_refused() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let dirs = [direction(TAKEN.directions[0], &at)];
+    let [(_, w), _] = weights(at.n);
+    let (want, wanted, _) = product(&budget, &gpu, &c, (&at, &w), &dirs, Call::Qd).unwrap();
+    let (got, bars, reports) =
+        product(&budget, &gpu, &c, (&at, &w), &dirs, Call::Partnered(&[])).unwrap();
+    let bits = |b: &Bars| -> Vec<u64> { all(b).map(f64::to_bits).collect() };
+    assert!(
+        bits(&bars[0]) == bits(&wanted[0]),
+        "the partnered call moved the bars"
+    );
+    for (k, (x, y)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(
+            x.total.to_bits(),
+            y.total.to_bits(),
+            "element {k}: {} against {}",
+            x.total,
+            y.total
+        );
+    }
+    assert_eq!(
+        reports,
+        [QdEmptyReport {
+            kets: vec![EmptyReport::default(); at.n],
+            ..QdEmptyReport::default()
+        }],
+        "nothing is empty"
+    );
+
+    let refused = |partners: &[Point]| {
+        product(
+            &budget,
+            &gpu,
+            &c,
+            (&at, &w),
+            &dirs,
+            Call::Partnered(partners),
+        )
+        .err()
+        .expect("a partner is refused")
+    };
+    let e = refused(&dirs);
+    eprintln!("one partner: {e}");
+    assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
+    assert!(e.to_string().contains("#4062"), "{e}");
+    let e = refused(&[dirs[0].clone(), dirs[0].clone()]);
+    eprintln!("two partners for one direction: {e}");
+    assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
 }
 
 /// Writes `tests/data/nevpt2_qd_hvp_device_fd.json` (`fd::command(TEST)`):
