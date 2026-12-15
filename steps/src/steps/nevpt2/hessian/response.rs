@@ -7,6 +7,8 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
+use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
 use super::body;
@@ -168,7 +170,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// [`directions`](Nevpt2HessianResponseOutput::directions), SC's
     /// partners two sets of it, PC's every product and their pairing, and
     /// the rotation terms' four `k n_mo²` stacks), the explicit pass's on
-    /// every other GPU, the manager's lock and every GPU's.
+    /// every other GPU, the manager's lock and every GPU's; under PC, the
+    /// product's base walks' U, V, M and M_Δ on the heap, a slab each
+    /// (`pc_hessian_product_pool`'s at one root).
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -188,9 +192,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         sa_terms::fits(d, aux, m, limit)?;
         exy::fits(d, m, limit)?;
         hessian_explicit::fits(d, aux, (nc, a), budget.gpus(), limit)?;
-        let t = layout(shared, &space, &sets, &functional(shared, &space), |k| {
-            shared.syevd_lwork(budget, k)
-        })?;
+        let f = functional(shared, &space);
+        let t = layout(shared, &space, &sets, &f, |k| shared.syevd_lwork(budget, k))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         for gpu in 1..budget.gpus() {
@@ -200,10 +203,17 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         }
         lock_eri_and_every_gpu(budget);
         let x = 3 * shared.dims.n_atom;
+        let slabs = match t.pc {
+            Some(_) => pc_hessian_product_pool(&f.counts, 1)
+                .map(|len| budget.heap(len))
+                .collect(),
+            None => Vec::new(),
+        };
         Ok(Nevpt2HessianResponseOutput {
             parts: budget.heap(PARTS.len() * x * x),
             report: Report::default(),
             directions: t.directions,
+            pool: HeldPool::new(slabs),
         })
     }
 

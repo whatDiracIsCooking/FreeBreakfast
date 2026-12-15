@@ -115,10 +115,11 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product,
-    qd_pc_hessian_product_scratch, qd_sc_hessian_product, qd_sc_hessian_product_scratch,
-    sc_hessian_product, sc_hessian_product_scratch,
+    pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
+    qd_pc_hessian_product, qd_pc_hessian_product_scratch, qd_sc_hessian_product,
+    qd_sc_hessian_product_scratch, sc_hessian_product, sc_hessian_product_scratch,
 };
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, qd_adjoint};
 use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
 use fb_mcscf::nevpt2::sc_adjoint::{
@@ -234,6 +235,8 @@ struct Bufs {
     /// PC's solver flag.
     info: DeviceBuf<i32>,
     host_info: Option<PinnedBuf<i32>>,
+    /// The PC products' base walks' slabs; none under SC.
+    pool: HeldPool,
 }
 
 struct ProbeOutput {
@@ -768,6 +771,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 host: Some(budget.pinned(0, host.max(len))),
                 info: budget.device(0, 1),
                 host_info: Some(budget.pinned(0, 1)),
+                pool: HeldPool::new(Vec::new()),
             },
             got: Got::default(),
         })
@@ -1114,6 +1118,11 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                 host: Some(budget.pinned(0, host.max(len))),
                 info: budget.device(0, 1),
                 host_info: Some(budget.pinned(0, 1)),
+                pool: HeldPool::new(
+                    pc_hessian_product_pool(&f.counts, n)
+                        .map(|len| budget.heap(len))
+                        .collect(),
+                ),
             },
             got: Got::default(),
         })
@@ -1204,6 +1213,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                     host,
                     info,
                     host_info,
+                    pool,
                     ..
                 } = bufs;
                 let vectors = if skew { &*skewed } else { &*vectors };
@@ -1228,7 +1238,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                         part(&*c_dot, at * ny, len * ny),
                     ),
                     &mut part_mut(product, 0, count * product_len(&f, ny)),
-                    (host, host_info, work),
+                    (host, host_info, work, &*pool),
                     &mut scratch,
                     info,
                 )
@@ -1310,7 +1320,12 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                     part(&bufs.c_dot, 0, K * dim),
                 ),
                 &mut part_mut(&mut bufs.product, 0, len),
-                (&mut bufs.host, &mut bufs.host_info, &mut bufs.work),
+                (
+                    &mut bufs.host,
+                    &mut bufs.host_info,
+                    &mut bufs.work,
+                    &bufs.pool,
+                ),
                 &mut scratch,
                 &mut bufs.info,
             )?;

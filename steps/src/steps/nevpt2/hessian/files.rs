@@ -4,6 +4,7 @@
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::HeapSlab;
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -96,6 +97,10 @@ pub struct Nevpt2HessianResponseOutput {
     pub(super) report: Report,
     /// The directions a chunk of the product takes, the budget's.
     pub(super) directions: usize,
+    /// Under PC, the heap slabs its product's base walks report U, V, M
+    /// and M_Δ on (`pc_hessian_product_pool`'s at one root); none under
+    /// SC.
+    pub(super) pool: HeldPool,
 }
 
 impl Nevpt2HessianResponseOutput {

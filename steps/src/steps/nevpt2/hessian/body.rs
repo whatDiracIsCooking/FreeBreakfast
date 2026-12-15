@@ -272,7 +272,7 @@ pub(super) fn compute(
             )?)
         }
         None => product(
-            (t.pc, t.pc_tenants, scratch),
+            (t.pc, t.pc_tenants, scratch, &out.pool),
             held,
             &f,
             point_mo,

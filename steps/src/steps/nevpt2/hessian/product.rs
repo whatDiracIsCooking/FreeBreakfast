@@ -23,9 +23,9 @@ use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_sc_hessian_product_scratch,
     sc_hessian_product_scratch,
 };
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
-use fb_mcscf::nevpt2::pc_lift::Lift;
-use fb_mcscf::nevpt2::sc::Class;
+use fb_mcscf::nevpt2::{
+    hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift, sc::Class,
+};
 
 use super::LIFT_BOUND;
 use super::qd_product::QdTerms;
@@ -147,13 +147,12 @@ impl Product<'_> {
     }
 }
 
-/// The product of the step's doc, stage 4, at the point `(h_mo, b_mo,
-/// vector)` and `nevpt2_response`'s z^c `z`, over the coordinates'
-/// `stacks`: SC's [`sc_product_terms`] where `pc` is none, else
-/// [`pc_terms`] at it in the tenants `t` of `lease`, then the terms of
-/// PC's degenerate pairs, `records` along the Cartesians, in the
-/// coordinates `q`. `end`, `h_work` and `work` are the layout's host end,
-/// host work and device scratch.
+/// The product of the step's doc, stage 4, at the point `(h_mo, b_mo, vector)` and
+/// `nevpt2_response`'s z^c `z`, over the coordinates' `stacks`: SC's [`sc_product_terms`]
+/// where `pc` is none, else [`pc_terms`] at it in the tenants `t` of `lease` and `pool`'s
+/// slabs, then the terms of PC's degenerate pairs, `records` along the Cartesians, in the
+/// coordinates `q`. `end`, `h_work` and `work` are the layout's host end, host work and
+/// device scratch.
 ///
 /// # Errors
 /// [`sc_product_terms`]' (`Numerical` naming every refused pair) or
@@ -167,7 +166,7 @@ impl Product<'_> {
     reason = "the product's operands, as it takes them"
 )]
 pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
-    (pc, t, lease): (Option<Pc>, PcTenants, &'l Lease<'l>),
+    (pc, t, lease, pool): (Option<Pc>, PcTenants, &'l Lease<'l>, &HeldPool),
     held: &mut Held<'_>,
     f: &Functional,
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -204,7 +203,7 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
         stacks,
         (&mut products, &mut paired),
         (&mut *end, &mut host_info, &mut *h_work),
-        (&mut *work, &mut info),
+        (&mut *work, &mut info, pool),
         lease.pinned(GPU0, t.h_hvp),
     )?;
     terms.pairs = degenerate_pairs(records)?;
@@ -237,7 +236,7 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
         (&terms.pairs, &phi, &split, terms.energy),
         stacks,
         &mut lease.device(GPU0, t.degenerate),
-        (end, &mut host_info, h_work),
+        (end, &mut host_info, h_work, pool),
         work,
         &mut info,
     )?;
@@ -268,7 +267,8 @@ pub(super) struct PcTerms<'l> {
 /// `z` and `pc`'s floor into `products` (every coordinate's,
 /// [`product_len`] each, field by field), then `paired` = Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ +
 /// Ċᵀ ẏ by three gemms, read into `h_hvp`. `scratch`, the host end,
-/// `info`, `host_info` and `work` hold the step's layout's.
+/// `info`, `host_info` and `work` hold the step's layout's, `pool` its
+/// base walks' reports.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
@@ -296,7 +296,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         &mut Option<impl HostSliceMut<i32> + DerefMut<Target = [i32]>>,
         &mut [f64],
     ),
-    (scratch, info): (&mut D, &mut impl DeviceSliceMut<i32>),
+    (scratch, info, pool): (&mut D, &mut impl DeviceSliceMut<i32>, &HeldPool),
     h_hvp: PinnedScratch<'l, f64>,
 ) -> Result<PcTerms<'l>> {
     let (m2, n_det) = (f.n_mo() * f.n_mo(), vector.len());
@@ -313,7 +313,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         (BATCH, pc.floor, pc.lwork),
         stacks,
         &mut part_mut(products, 0, len),
-        (end, host_info, work),
+        (end, host_info, work, pool),
         scratch,
         info,
     )?;

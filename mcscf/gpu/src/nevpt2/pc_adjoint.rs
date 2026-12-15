@@ -585,7 +585,7 @@ impl Default for Held {
 
 impl<B: Default> Held<B> {
     /// Every field empty.
-    fn empty() -> Held<B> {
+    pub(super) fn empty() -> Held<B> {
         Held {
             u: B::default(),
             lambda: Vec::new(),
