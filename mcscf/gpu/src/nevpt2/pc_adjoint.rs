@@ -103,7 +103,24 @@
 //! [`class_couplings_walk`] is the same of a ket with its bras ("PC-QD"
 //! below): each bra's `ȳ` on `y_{I←J}` held beside the ket's, each bra's
 //! T and t1 built from its own transition metrics, unsymmetrized, at the
-//! held U, and each bra's `y_{I←J}` reported.
+//! held U, and each bra's `y_{I←J}` reported. A fixed walk's report
+//! leaves U and V empty: it ran at the held set's.
+//!
+//! # The held set's storage
+//!
+//! U (`d × m`), V, M and M_Δ (`d × d` at most, `m ≤ d`) are a report's
+//! d²-sized fields, 2 MiB each at n_act = 8 (d = 512), past the
+//! allocation record a step's body is held to, and large host data is a
+//! `HeapSlab` (`docs/memory.md`, "Heap given back"). They are [`Held`]'s type
+//! parameter: a `Vec` by default, what [`class_energy_walk`] and
+//! [`class_couplings_walk`] report, or [`Pooled`], what
+//! [`class_couplings_walk_pooled`] reports, each field on a slab of a
+//! [`HeldPool`] and back in it when the field drops. The slabs are
+//! `HeapSlab`s a step's `mem_budget` made through its `Budget`, the heap
+//! kind ("The budget" there), owned by its `Output` and lent
+//! to its body, so a report allocates nothing past the record and a
+//! replay reuses the same slabs. Either reads as `[f64]`, and a fixed
+//! walk takes a held set of either.
 //!
 //! # PC-QD
 //!
@@ -157,12 +174,13 @@
 //!
 //! The classes' homogeneity sums, which no consumer reads, are not formed.
 
-use std::ops::DerefMut;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::widest;
+use fb_core_gpu::budget::{HeapSlab, widest};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, syevd_lwork,
@@ -515,15 +533,20 @@ where
 /// What a class's walk ran at and read (the module's "The fixed walk"):
 /// the held set a fixed walk takes in place of its own solve and
 /// multipliers. Rows are the whole extent's, each tuple's `m` modes in
-/// [`super::pc`]'s tuple order, `m` the kept count.
-#[derive(Clone, Debug, Default)]
-pub struct Held {
-    /// U, `d × m` column-major.
-    pub u: Vec<f64>,
+/// [`super::pc`]'s tuple order, `m` the kept count. Its four d²-sized
+/// fields, U, V, M and M_Δ, are `B`'s: a `Vec` by default, or a
+/// [`HeldPool`]'s slabs, [`Pooled`] (the module's "The held set's
+/// storage"); either reads as `[f64]`.
+#[derive(Clone, Debug)]
+pub struct Held<B = Vec<f64>> {
+    /// U, `d × m` column-major. A fixed walk reports it empty: it ran at
+    /// the held set's.
+    pub u: B,
     /// K′'s eigenvalues λ, ascending, `m` of them.
     pub lambda: Vec<f64>,
-    /// S's eigenvectors V, `d × d` column-major, the dropped first.
-    pub v: Vec<f64>,
+    /// S's eigenvectors V, `d × d` column-major, the dropped first. A
+    /// fixed walk reports it empty: it ran at the held set's.
+    pub v: B,
     /// S's eigenvalues σ, ascending, `d` of them.
     pub sigma: Vec<f64>,
     /// The read `y`, Srsi's exchange rows after its own.
@@ -533,9 +556,9 @@ pub struct Held {
     /// `ȳ`, laid as `y`.
     pub y_bar: Vec<f64>,
     /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major.
-    pub m: Vec<f64>,
+    pub m: B,
     /// `M_Δ = Σ_t Δ_t a_t w_tᵀ`, `m × m` column-major.
-    pub m_delta: Vec<f64>,
+    pub m_delta: B,
     /// The bar on the core orbital energies.
     pub core_bar: Vec<f64>,
     /// The bar on the virtual orbital energies.
@@ -548,7 +571,34 @@ pub struct Held {
     pub ys_bar: Vec<f64>,
 }
 
-impl Held {
+impl Default for Held {
+    fn default() -> Held {
+        Held::empty()
+    }
+}
+
+impl<B: Default> Held<B> {
+    /// Every field empty.
+    fn empty() -> Held<B> {
+        Held {
+            u: B::default(),
+            lambda: Vec::new(),
+            v: B::default(),
+            sigma: Vec::new(),
+            y: Vec::new(),
+            delta: Vec::new(),
+            y_bar: Vec::new(),
+            m: B::default(),
+            m_delta: B::default(),
+            core_bar: Vec::new(),
+            virt_bar: Vec::new(),
+            ys: Vec::new(),
+            ys_bar: Vec::new(),
+        }
+    }
+}
+
+impl<B: Deref<Target = [f64]>> Held<B> {
     /// `InvalidConfig` unless every field a fixed walk reads is its
     /// length for `class` over `counts`, and `mats`, the held matrices'
     /// length, [`matrices_len`].
@@ -586,6 +636,143 @@ impl Held {
             ))),
             None => Ok(()),
         }
+    }
+}
+
+/// The heap slabs a walk's report holds its d²-sized fields on (the
+/// module's "The held set's storage"): slabs a step's `mem_budget` made
+/// through its `Budget`, each lent whole to one field and back when the
+/// field drops. Four slabs of `d²` doubles hold one report.
+///
+/// ```
+/// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+/// use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+///
+/// let cap = Cap { written: Some(1 << 30), used: 1 << 30, reading: None };
+/// let caps = Caps { device: vec![cap], host: cap };
+/// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
+/// let budget = ledger.budget("a");
+/// let pool = HeldPool::new((0..4).map(|_| budget.heap::<f64>(64)).collect());
+/// assert_eq!(pool.free(), 4);
+/// ```
+#[derive(Clone)]
+pub struct HeldPool(Arc<Mutex<Vec<HeapSlab<f64>>>>);
+
+impl HeldPool {
+    /// The pool of `slabs`.
+    #[must_use]
+    pub fn new(slabs: Vec<HeapSlab<f64>>) -> HeldPool {
+        HeldPool(Arc::new(Mutex::new(slabs)))
+    }
+
+    /// The slabs not lent.
+    #[must_use]
+    pub fn free(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// `from` on the shortest free slab that holds it, `InvalidConfig`
+    /// naming `what` when none does.
+    fn hold(&self, what: &str, from: &[f64]) -> Result<Pooled> {
+        let mut slab = {
+            let mut free = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = free
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.len() >= from.len())
+                .min_by_key(|(_, s)| s.len())
+                .map(|(k, _)| k)
+                .ok_or_else(|| {
+                    Error::config(format!(
+                        "nevpt2 PC report: no free slab of the pool holds {what}'s {} doubles",
+                        from.len()
+                    ))
+                })?;
+            free.swap_remove(at)
+        };
+        slab[..from.len()].copy_from_slice(from);
+        Ok(Pooled {
+            slab: Some(slab),
+            len: from.len(),
+            home: Some(self.clone()),
+        })
+    }
+}
+
+/// A field of a pooled report: a [`HeldPool`]'s slab, read as its first
+/// `len` doubles, back in the pool when it drops.
+#[derive(Default)]
+pub struct Pooled {
+    slab: Option<HeapSlab<f64>>,
+    len: usize,
+    home: Option<HeldPool>,
+}
+
+impl std::fmt::Debug for HeldPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HeldPool {{ free: {} }}", self.free())
+    }
+}
+
+impl std::fmt::Debug for Pooled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Deref for Pooled {
+    type Target = [f64];
+
+    fn deref(&self) -> &[f64] {
+        self.slab.as_ref().map_or(&[], |s| &s[..self.len])
+    }
+}
+
+impl Drop for Pooled {
+    fn drop(&mut self) {
+        if let (Some(slab), Some(home)) = (self.slab.take(), &self.home) {
+            // The pool's `Vec` kept its capacity when the slab was taken,
+            // so the push allocates nothing.
+            home.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(slab);
+        }
+    }
+}
+
+/// Where a walk's report goes: `false` none, `true` a `Vec` each field,
+/// a [`HeldPool`] its d²-sized fields on the pool's slabs.
+trait Report {
+    /// U's, V's, M's and M_Δ's storage.
+    type Buf: Deref<Target = [f64]> + Default;
+    /// Whether the walk reports.
+    fn on(&self) -> bool;
+    /// `from`, the field `what`, held.
+    fn hold(&self, what: &str, from: &[f64]) -> Result<Self::Buf>;
+}
+
+impl Report for bool {
+    type Buf = Vec<f64>;
+
+    fn on(&self) -> bool {
+        *self
+    }
+
+    fn hold(&self, _: &str, from: &[f64]) -> Result<Vec<f64>> {
+        Ok(from.to_vec())
+    }
+}
+
+impl Report for &HeldPool {
+    type Buf = Pooled;
+
+    fn on(&self) -> bool {
+        true
+    }
+
+    fn hold(&self, what: &str, from: &[f64]) -> Result<Pooled> {
+        HeldPool::hold(self, what, from)
     }
 }
 
@@ -731,6 +918,122 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    couplings_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        (inputs, weight),
+        bras,
+        (batch, floor),
+        held,
+        bars,
+        pair_bars,
+        lambda,
+        (keep, report),
+        (host, host_info),
+        scratch,
+        info,
+    )
+}
+
+/// [`class_couplings_walk`] with its report on `pool`'s slabs (the
+/// module's "The held set's storage"): U, V, M and M_Δ each a
+/// [`Pooled`], back in the pool when it drops, every other field a `Vec`
+/// as [`class_couplings_walk`]'s. The same arithmetic, so its report is
+/// [`class_couplings_walk`]'s with `report` to the bit. `held` may be
+/// either storage's.
+///
+/// # Errors
+/// [`class_couplings_walk`]'s; `InvalidConfig` when no free slab of
+/// `pool` holds a field.
+///
+/// # Panics
+/// [`class_energy_adjoint`]'s.
+#[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_couplings_walk's, its report the pool"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each bra's entry and weight, as the reverse takes them"
+)]
+#[track_caller]
+pub fn class_couplings_walk_pooled<B, H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    (inputs, weight): (&EnergyInputs<'_>, f64),
+    bras: &[(&EnergyInputs<'_>, f64)],
+    (batch, floor): (Batch, f64),
+    held: Option<(&Held<B>, Option<Part<'_, f64>>)>,
+    bars: &mut EnergyBars<'_>,
+    pair_bars: &mut impl DeviceSliceMut<f64>,
+    lambda: impl LambdaTarget,
+    (keep, pool): (Option<&mut PartMut<'_, f64>>, &HeldPool),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, Vec<f64>, Held<Pooled>)>
+where
+    B: Deref<Target = [f64]>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    couplings_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        (inputs, weight),
+        bras,
+        (batch, floor),
+        held,
+        bars,
+        pair_bars,
+        lambda,
+        (keep, pool),
+        (host, host_info),
+        scratch,
+        info,
+    )
+}
+
+/// [`class_couplings_walk`]'s body, its report `report`'s.
+#[allow(clippy::too_many_arguments, reason = "class_couplings_walk's")]
+#[allow(
+    clippy::type_complexity,
+    reason = "each bra's entry and weight, as the reverse takes them"
+)]
+#[track_caller]
+fn couplings_walk<B, R, H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    (inputs, weight): (&EnergyInputs<'_>, f64),
+    bras: &[(&EnergyInputs<'_>, f64)],
+    (batch, floor): (Batch, f64),
+    held: Option<(&Held<B>, Option<Part<'_, f64>>)>,
+    bars: &mut EnergyBars<'_>,
+    pair_bars: &mut impl DeviceSliceMut<f64>,
+    lambda: impl LambdaTarget,
+    (keep, report): (Option<&mut PartMut<'_, f64>>, R),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, Vec<f64>, Held<R::Buf>)>
+where
+    B: Deref<Target = [f64]>,
+    R: Report,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     if class == Class::Sijrs {
         return Err(Error::config(
             "nevpt2 PC fixed walk: Sijrs is SC's, with no solve to hold",
@@ -867,7 +1170,7 @@ where
         blocks,
         ket,
         (batch, floor),
-        None,
+        None::<(&Held, _)>,
         bars,
         (pair_bars, plen),
         lambda,
@@ -899,32 +1202,35 @@ where
     reason = "the host's multipliers, a double a tuple and mode, as the forward's amplitudes"
 )]
 #[track_caller]
-fn walk_back<H, I>(
+fn walk_back<B, R, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
     ket: &Ket<'_, '_>,
     (batch, floor): (Batch, f64),
-    fixed: Option<(&Held, Option<Part<'_, f64>>)>,
+    fixed: Option<(&Held<B>, Option<Part<'_, f64>>)>,
     bars: &mut EnergyBars<'_>,
     (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
     mut lambda: impl LambdaTarget,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
-    (keep, report): (Option<&mut PartMut<'_, f64>>, bool),
+    (keep, rep): (Option<&mut PartMut<'_, f64>>, R),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(ClassEnergy, Vec<f64>, Held)>
+) -> Result<(ClassEnergy, Vec<f64>, Held<R::Buf>)>
 where
+    B: Deref<Target = [f64]>,
+    R: Report,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let report = rep.on();
     let inputs = ket.inputs;
     let nbra = ket.bras.len();
     let (n, nc) = (counts.act, counts.core);
     let (d, extent) = sizes(class, counts);
     if tuples(class, counts, extent) == 0 {
-        return Ok((none(), vec![0.0; nbra], Held::default()));
+        return Ok((none(), vec![0.0; nbra], Held::empty()));
     }
     if let Some((h, mats)) = &fixed {
         h.fits(class, counts, mats.as_ref().map(DeviceSlice::len))?;
@@ -1023,12 +1329,13 @@ where
         host,
         host_info,
     };
-    let mut seen = Held::default();
+    let mut seen = Held::empty();
     let d2 = d * d;
     let solved = match &fixed {
         None => {
-            // U stays on the device unless reported: d·m doubles, past
-            // the allocation record at n_act = 8 (#4120).
+            // U stays on the device, read into the report from its
+            // tenant below: d·m doubles, past the allocation record at
+            // n_act = 8 (#4120).
             let solved = walk.solve_class(
                 class,
                 &get,
@@ -1036,7 +1343,7 @@ where
                 floor,
                 (&mut t, &mut t1),
                 &mut region,
-                report,
+                false,
                 info,
             )?;
             // The solve's S, K and S₁, V and σ, where `solve_class` left
@@ -1051,7 +1358,7 @@ where
                 }
             }
             if report {
-                seen.v = walk.read(&part(&region, 2 * d2, d2), <[f64]>::to_vec)?;
+                seen.v = walk.read(&part(&region, 2 * d2, d2), |x| rep.hold("V", x))??;
                 seen.sigma = walk.read(&part(&region, 7 * d2, d), <[f64]>::to_vec)?;
             }
             solved
@@ -1083,6 +1390,9 @@ where
             .copy_device(&mut u, &part(&region, u_at(d), d * m))?,
     }
     let u = part(&u, 0, d * m);
+    if report && fixed.is_none() {
+        seen.u = walk.read(&u, |x| rep.hold("U", x))??;
+    }
     // A fixed walk's T = S U and t1 = S₁ᵀ U over the held matrices, or
     // its own inputs' (the module's "The fixed walk").
     if let Some((_, mats)) = &fixed {
@@ -1480,8 +1790,8 @@ where
         walk.put(&mut mgg_delta, h.m_delta.iter().copied())?;
     }
     if report {
-        seen.m = walk.read(&mgg, <[f64]>::to_vec)?;
-        seen.m_delta = walk.read(&mgg_delta, <[f64]>::to_vec)?;
+        seen.m = walk.read(&mgg, |x| rep.hold("M", x))??;
+        seen.m_delta = walk.read(&mgg_delta, |x| rep.hold("M_Δ", x))??;
     }
     let (t_bar, t1_bar, mgg, mgg_delta) = (
         part(&t_bar, 0, d * m),
@@ -1744,15 +2054,10 @@ where
         *to += v;
     }
     if report {
-        seen.u = match &fixed {
-            Some((h, _)) => h.u.clone(),
-            None => solved.u,
-        };
         seen.lambda.clone_from(&solved.lambda);
         seen.core_bar = core_bar;
         seen.virt_bar = virt_bar;
         if let Some((h, _)) = &fixed {
-            seen.v.clone_from(&h.v);
             seen.sigma.clone_from(&h.sigma);
             seen.y_bar.clone_from(&h.y_bar);
             seen.ys_bar.clone_from(&h.ys_bar);
@@ -1940,19 +2245,20 @@ where
     reason = "the coefficients on the host, a double a dropped and kept pair"
 )]
 #[track_caller]
-fn span_at<'m, H, I>(
+fn span_at<'m, B, H, I>(
     walk: &mut Walk<'_, '_, H, I>,
     class: Class,
     get: &impl Fn(Intermediate) -> Part<'m, f64>,
     (u, m): (Part<'_, f64>, usize),
     (t_bar, t1_bar, mgg): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     extra: Option<Part<'_, f64>>,
-    (h, mats): (&Held, Option<&Part<'_, f64>>),
+    (h, mats): (&Held<B>, Option<&Part<'_, f64>>),
     y: &mut impl DeviceSliceMut<f64>,
     (z, kb): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
