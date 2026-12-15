@@ -29,8 +29,9 @@
 //!   one's largest element: `qd_adjoint` at one root is `sc_adjoint`'s
 //!   arithmetic, and the QD sweep's root step is the one-root sweep's RDM
 //!   step, its traces the table's.
-//! - **A weight slot is refused** `Unsupported`, naming #4088, before
-//!   anything runs.
+//!
+//! The weight slot's checks are `nevpt2_qd_hessian_product_device.rs`'s,
+//! through the product that carries it.
 //!
 //! Every run is in one process on the same point, so the checks hold on
 //! any card and need no committed reference.
@@ -42,7 +43,7 @@
 )]
 
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -92,7 +93,6 @@ struct Got {
     at_w: Vec<Tangents>,
     qd_one: Tangents,
     single: Tangents,
-    refusal: Option<(ErrorKind, String)>,
 }
 
 struct Bufs {
@@ -470,20 +470,6 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             upload(gpu, &cd, &mut bufs.c_dot, &mut bufs.host)?;
             let integrals = (part(&*h_mo, 0, m2), part(&*b_mo, 0, qm2));
 
-            // The weight slot, refused before anything runs.
-            got.refusal = qd_call(
-                gpu,
-                &f,
-                (&SA2, &seeded_w(W_SEEDS[0], n, 1.0)),
-                integrals,
-                p.sets,
-                (dim, K, Some(&[0.0; K * 2])),
-                bufs,
-                &mut scratch,
-            )
-            .err()
-            .map(|e| (e.kind, e.to_string()));
-
             // W₁, W₂ and a W₁ + b W₂.
             let w1 = seeded_w(W_SEEDS[0], n, 1.0);
             let w2 = seeded_w(W_SEEDS[1], n, 0.0);
@@ -618,10 +604,6 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 fn the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states() {
     let plan = water::run(Probe, ());
     let got = &plan.output(Probe).got;
-
-    let (kind, message) = got.refusal.clone().expect("a weight slot is refused");
-    assert_eq!(kind, ErrorKind::Unsupported, "{message}");
-    assert!(message.contains("#4088"), "{message}");
 
     let [a, b, sum] = &got.at_w[..] else {
         panic!("three runs at W")

@@ -1,40 +1,72 @@
 //! `fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product` (tier 4,
-//! `docs/nevpt2_hessian.md`, "The Hessian-vector product"): SC-QD's product
-//! of E\[W\] + Φ^SA in (h, B, {c_r}) at fixed weights, on
-//! `common::water`'s state-averaged point (`Sa`): `casscf_fock.json`'s
-//! water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), all-electron, its SA2 at
-//! (0.5, 0.5), the correlated core and the virtuals each mixed on the host
-//! by `MIXED_SEEDS`' rotations (h and B carried there; the roots, over the
-//! active space, unmoved), as `nevpt2_qd_adjoint_tangent_device.rs`'s
-//! point. W = R Rᵀ at R = (0.8, 0.6), a state's form; the multipliers z
-//! seeded on the host, symmetric over the core–core and virtual–virtual
-//! pairs, as z^c is laid out. Three directions seeded on the host, ḣ
-//! symmetric and each Ḃ_L symmetric in its orbital pair, of unit norm:
-//! (ḣ, Ḃ, 0), (0, 0, {ċ_r}) and (ḣ, Ḃ, {ċ_r}), each ċ_r a unit singlet
-//! orthogonal to both roots plus 0.3 c_r + 0.2 c_s (s the other root), so
-//! the generators' projection has an in-span share to take off.
+//! `docs/nevpt2_hessian.md`, "The Hessian-vector product", "Dynamic
+//! weights"): SC-QD's product of E\[W\] + Φ^SA in (h, B, {c_r}) and its
+//! weight slot ẇ, on `common::water`'s state-averaged point (`Sa`):
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
+//! all-electron, its SA2 at (0.5, 0.5), the correlated core and the
+//! virtuals each mixed on the host by `MIXED_SEEDS`' rotations (h and B
+//! carried there; the roots, over the active space, unmoved), as
+//! `nevpt2_qd_adjoint_tangent_device.rs`'s point, in `Sa::gauged`'s fixed
+//! gauge (#3988, seeds `GAUGE`), so the committed difference below holds
+//! on every card. W = R Rᵀ at R = (0.8, 0.6), a state's form; the
+//! multipliers z seeded on the host, symmetric over the core–core and
+//! virtual–virtual pairs, as z^c is laid out. Five directions seeded on
+//! the host, ḣ symmetric and each Ḃ_L symmetric in its orbital pair, of
+//! unit norm: (ḣ, Ḃ, 0), (0, 0, {ċ_r}), (ḣ, Ḃ, {ċ_r}), (0, 0, 0, ẇ_a) and
+//! (ḣ, Ḃ, {ċ_r}, ẇ_b), each ċ_r a unit singlet orthogonal to both roots
+//! plus 0.3 c_r + 0.2 c_s (s the other root), so the generators'
+//! projection has an in-span share to take off, ẇ_a and ẇ_b of unit norm
+//! (`TAKEN.directions`' seeds), each summing to 0 as a dynamic weights'
+//! ẇ = W′ ė does (the weights stay an average along it), the first three
+//! directions' ẇ zero.
 //!
-//! - **One root** (`the_qd_product_is_symmetric_and_one_root_is_the_single_states`):
+//! - **Along ẇ alone** (`the_qd_product_is_symmetric_and_its_weight_slot_the_difference`):
+//!   direction 3's ḣ̄, Λ̇, ẏ, Ẋ and Ȧ and its ṗ against the five-point
+//!   difference at w ± h ẇ_a, ± 2h ẇ_a (`TAKEN.h` = 2⁻¹², (h, B, {c_r})
+//!   and z held) of `qd_adjoint` (SC's pair walk at W) plus `zc::adjoint`
+//!   at the shifted weights, and of N_r = ∂(E\[W\] + Φ^SA)/∂w_r there,
+//!   `qd_adjoint`'s ⟨γ̄_SA, γ_r⟩ plus Φ^SA's ⟨c_r, y^c_r⟩ / 2 w_r off the
+//!   roots' overlaps with ȳ before and after `zc::adjoint` (the gradient's
+//!   route, not the product's ⟨𝒲, γ_r⟩); X = 2 h h̄ + 2 B Λ and A = X − Xᵀ
+//!   on the host, the differenced raw ẏ_r taken through `hessian_product`'s
+//!   K*(M) on the host (with u = 0 it is the generators' projection). The
+//!   committed difference is `tests/data/nevpt2_qd_hessian_product_device_fd.json`
+//!   (the generator below): h̄, ȳ, X, A and N whole, Λ at `SAMPLES`
+//!   elements and in one contraction with a fixed random weight. Each
+//!   within `DIFFERENCE` = 1e-7 of its output's largest element, the
+//!   contraction of its term scale, ṗ of N's largest: the milestone's bar
+//!   for a product against a five-point difference, the truncation
+//!   `h⁴ A⁽⁵⁾ / 30` and the rounding `~ ε |A| / h`, the ladder from h to
+//!   h / 2 printed by the generator. The guard: every pair walk element's
+//!   class energies, Φ^SA, N and the base adjoint's contractions on fixed
+//!   weights, within 1e-9. Written on the RTX 3080: the ladder moved by at
+//!   most 8.2e-10 of an output's largest element (A's), and the product
+//!   met the difference within 3.7e-10 at worst (ḣ̄).
+//! - **One root**:
 //!   at root 0 of weight 1, W = \[1\], along the same (ḣ, Ḃ) with ċ that
 //!   root's unit singlet ⊥ both roots, h̄, Λ, X and A whole and y's part ⊥
 //!   c against `sc_hessian_product`'s, each within 1e-10 of the field's
 //!   largest element: the same terms in another order. y's share along c
 //!   is the sphere's normalization −c (u·y), which the root set's
 //!   exponential parametrization does not have.
-//! - **Symmetric over pairs** of directions, no ẇ slot: ⟨d_a, P d_b⟩ =
-//!   ⟨d_b, P d_a⟩ over (h, B, every raw ċ_r) within 1e-9 of the pairings'
-//!   term scale, the round-off of the contractions, as
-//!   `sc_hessian_product`'s symmetry line.
+//! - **Symmetric over pairs** of the five directions, the weight slots
+//!   included: ⟨d_a, P d_b⟩ = ⟨d_b, P d_a⟩ over (h, B, every raw ċ_r, ẇ),
+//!   ⟨ẇ_a, ṗ_b⟩ the weight row's share, within 1e-9 of the pairings' term
+//!   scale, the round-off of the contractions, as `sc_hessian_product`'s
+//!   symmetry line; the pairs (3, ·) and (·, 4) mix ẇ with (ḣ, Ḃ, {ċ_r}),
+//!   and (3, 4) is ẇ with ẇ.
 //! - **Refusals**: root 1 moved by 1e-8 c_0 (an overlap 1e-8 off)
-//!   `InvalidConfig`, naming the overlap; a weight slot `Unsupported`,
-//!   naming #4088, before anything runs.
+//!   `InvalidConfig`, naming the overlap; a weight slot beside partners
+//!   `Unsupported`, naming the partners, before anything runs.
 //! - **No empty tuple populated** along any direction, every ket of every
 //!   report: the point is off the symmetric one, where a pair that both
 //!   populate one is not bilinear (`docs/nevpt2_hessian.md`, "SC").
 //!
-//! Every run is in one process on the same point, so the checks hold on
-//! any card and need no committed reference; the five-point difference is
-//! #4090's.
+//! The symmetry and the one-root checks are in one process on the same
+//! point; the difference along ẇ is committed, never recomputed in a gate
+//! (`docs/testing.md`, "Finite-difference references are generated, not
+//! recomputed"); the fixed weights' difference is
+//! `nevpt2_qd_hessian_product_fd_device.rs`'s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -42,29 +74,56 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_ci::sigma::SigmaSpans;
+use std::collections::BTreeMap;
+
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
     product_len, qd_sc_hessian_product, qd_sc_hessian_product_scratch, sc_hessian_product,
     sc_hessian_product_scratch,
 };
+use fb_mcscf::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, qd_adjoint};
 use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
+use fb_mcscf::nevpt2::sc_adjoint::{
+    sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
+};
+use fb_mcscf::nevpt2::zc;
 
 use crate::common;
 
 use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
 use common::{fd, singlet};
 
+const TEST: &str = "nevpt2_qd_hessian_product_device";
+/// The difference's step, Λ's samples' seed and ẇ_a's and ẇ_b's seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: 0.000_244_140_625,
+    seed: 40_880,
+    directions: [40_881, 40_882],
+};
+/// The point's gauge (`Sa::gauged`, #3988).
+const GAUGE: [u64; 2] = [40_883, 40_884];
 /// The state average's weights, and W = R Rᵀ at R = (0.8, 0.6).
 const SA2: [f64; 2] = [0.5, 0.5];
 const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
 /// The directions' seed.
 const SEED: u64 = 40_890;
-/// The directions of the run: (ḣ, Ḃ, 0), (0, 0, {ċ_r}) and (ḣ, Ḃ, {ċ_r}).
-const K: usize = 3;
+/// The directions of the run: (ḣ, Ḃ, 0), (0, 0, {ċ_r}), (ḣ, Ḃ, {ċ_r}),
+/// (0, 0, 0, ẇ_a) and (ḣ, Ḃ, {ċ_r}, ẇ_b).
+const K: usize = 5;
+/// The direction along ẇ alone.
+const ALONG_W: usize = 3;
+/// Λ̇'s elements the reference holds.
+const SAMPLES: usize = 256;
+/// Each tangent against the difference, of its output's largest element.
+const DIFFERENCE: f64 = 1e-7;
+/// The guard, absolute.
+const GUARD: f64 = 1e-9;
 /// The one-root comparison, of each field's largest element.
 const SAME: f64 = 1e-10;
 /// The symmetry, of the pairings' term scale.
@@ -84,11 +143,21 @@ struct Fields {
 
 #[derive(Default)]
 struct Got {
-    /// The SA2 run's directions, raw, and its product.
+    /// The SA2 run's directions, raw, and its product and ṗ.
     hd: Vec<f64>,
     bd: Vec<f64>,
     cd: Vec<f64>,
+    wd: Vec<f64>,
     sa: Fields,
+    p_dot: Vec<f64>,
+    /// The roots, the guard's quantity and the base adjoint, as the
+    /// reference holds them; under the generator the difference along ẇ_a
+    /// at `TAKEN.h` and at half of it.
+    roots: Vec<f64>,
+    guard: Vec<f64>,
+    base: Held3,
+    difference: Vec<f64>,
+    half: Vec<f64>,
     /// Root 0 at weight 1, its ċ, and `sc_hessian_product`'s there.
     root: Vec<f64>,
     qd_one: Fields,
@@ -105,6 +174,12 @@ struct Bufs {
     b_dot: DeviceBuf<f64>,
     c_dot: DeviceBuf<f64>,
     z: DeviceBuf<f64>,
+    arrays: DeviceBuf<f64>,
+    bars: DeviceBuf<f64>,
+    h_bar: DeviceBuf<f64>,
+    lambda: DeviceBuf<f64>,
+    y: DeviceBuf<f64>,
+    w_act: DeviceBuf<f64>,
     product: DeviceBuf<f64>,
     work: Vec<f64>,
     host: Option<PinnedBuf<f64>>,
@@ -121,6 +196,257 @@ struct ProbeOutput {
 
 #[derive(Clone, Copy)]
 struct Probe;
+
+/// The bus's extra: whether to take the difference.
+type Write = bool;
+
+/// One evaluation of the adjoint or its tangent, as the reference holds
+/// it: h̄ and y whole (every root's), Λ at the samples and against the
+/// weight, X and A whole, and N (a root each).
+#[derive(Clone, Default)]
+struct Held3 {
+    h: Vec<f64>,
+    y: Vec<f64>,
+    lambda: Vec<f64>,
+    contraction: f64,
+    x: Vec<f64>,
+    a: Vec<f64>,
+    n: Vec<f64>,
+}
+
+impl Held3 {
+    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64]), n: &[f64]) -> Held3 {
+        let (at, w) = (
+            samples(lambda.len()),
+            fd::direction(TAKEN.seed + 1, lambda.len()),
+        );
+        Held3 {
+            h: h.to_vec(),
+            y: y.to_vec(),
+            lambda: at.iter().map(|&i| lambda[i]).collect(),
+            contraction: lambda.iter().zip(&w).map(|(a, b)| a * b).sum(),
+            x: x.to_vec(),
+            a: a.to_vec(),
+            n: n.to_vec(),
+        }
+    }
+
+    /// h̄, y, Λ's samples, the contraction, X, A and N, end to end.
+    fn flat(&self) -> Vec<f64> {
+        let mut v = self.h.clone();
+        v.extend(&self.y);
+        v.extend(&self.lambda);
+        v.push(self.contraction);
+        v.extend(&self.x);
+        v.extend(&self.a);
+        v.extend(&self.n);
+        v
+    }
+
+    /// The same fields read back out of a [`Held3::flat`] laid out as this.
+    fn unflat(&self, v: &[f64]) -> Held3 {
+        let mut at = 0;
+        let mut next = |len: usize| {
+            let got = v[at..at + len].to_vec();
+            at += len;
+            got
+        };
+        Held3 {
+            h: next(self.h.len()),
+            y: next(self.y.len()),
+            lambda: next(self.lambda.len()),
+            contraction: next(1)[0],
+            x: next(self.x.len()),
+            a: next(self.a.len()),
+            n: next(self.n.len()),
+        }
+    }
+}
+
+/// splitmix64's stream from `seed`.
+fn stream(seed: u64) -> impl FnMut() -> u64 {
+    let mut state = seed;
+    move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+/// Λ's sampled elements, seeded on the host.
+fn samples(len: usize) -> Vec<usize> {
+    let mut next = stream(TAKEN.seed);
+    (0..SAMPLES)
+        .map(|_| (next() % len as u64) as usize)
+        .collect()
+}
+
+fn largest(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
+}
+
+fn worst(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// X = 2 h h̄ + 2 Σ_L B^L Λ_L on the host, column-major `m²` (X_xy at
+/// `x + m y`), h and h̄ `[p][q]`, B and Λ `[p][q][Q]`; and A = X − Xᵀ.
+fn host_source(
+    (h, h_bar): (&[f64], &[f64]),
+    (b, lambda): (&[f64], &[f64]),
+    (m, q): (usize, usize),
+) -> (Vec<f64>, Vec<f64>) {
+    let mut x = vec![0.0; m * m];
+    for xx in 0..m {
+        for y in 0..m {
+            let mut v = 0.0;
+            for r in 0..m {
+                v += h[xx * m + r] * h_bar[r * m + y];
+                let (br, lr) = (q * (r + m * xx), q * (y + m * r));
+                v += (0..q).map(|l| b[br + l] * lambda[lr + l]).sum::<f64>();
+            }
+            x[xx + m * y] = 2.0 * v;
+        }
+    }
+    let a = (0..m * m).map(|k| x[k] - x[(k % m) * m + k / m]).collect();
+    (x, a)
+}
+
+/// The product's y along a direction with no CI part from the raw tangents
+/// `y_dot` of every ȳ_r: `hessian_product`'s K*(M) at M = Σ_r ẏ_r c_rᵀ,
+/// y_r = ẏ_r − ½ Σ_s c_s (c_s·ẏ_r + c_r·ẏ_s) at orthonormal roots `c`,
+/// stacked root by root at `dim`.
+fn projected(y_dot: &[f64], c: &[f64], dim: usize) -> Vec<f64> {
+    let n = c.len() / dim;
+    let at = |v: &[f64], r: usize| v[r * dim..(r + 1) * dim].to_vec();
+    (0..n)
+        .flat_map(|r| {
+            let mut y = at(y_dot, r);
+            for s in 0..n {
+                let k = 0.5 * (dot(&at(c, s), &at(y_dot, r)) + dot(&at(c, r), &at(y_dot, s)));
+                y.iter_mut().zip(at(c, s)).for_each(|(y, c)| *y -= k * c);
+            }
+            y
+        })
+        .collect()
+}
+
+/// `qd_adjoint` over SC's pair walk at `W`, then `zc::adjoint` at the
+/// weights onto it, at `(h_mo, b_mo)`, the roots in `bufs.vectors`
+/// (`roots` on the host) and `weights`: h̄, Λ and every root's ȳ left in `bufs`; it
+/// returns every pair walk element's class energies, Φ^SA and N_r =
+/// ⟨γ̄_SA, γ_r⟩ + ⟨c_r, y^c_r⟩ / 2 w_r a root.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, the weights and the buffers"
+)]
+fn adjoint(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    roots: &[f64],
+    weights: &[f64],
+    bufs: &mut Bufs,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(Vec<f64>, f64, Vec<f64>)> {
+    let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
+    let (m2, qm2, ny) = (m * m, q * m * m, roots.len());
+    let vectors = part(&bufs.vectors, 0, ny);
+    let dim = ny / n;
+    let (qa, qb) = arrays_len(f, n);
+    let counts = f.counts;
+    let got = qd_adjoint(
+        gpu,
+        f,
+        weights,
+        (h_mo, b_mo),
+        sets,
+        &vectors,
+        |qd, bars, lambda, transition, host, scratch| {
+            sc_effective_hamiltonian_adjoint(
+                gpu,
+                &counts,
+                &qd.blocks(),
+                &qd.pairs(),
+                &W,
+                BATCH,
+                bars,
+                lambda,
+                transition,
+                host,
+                scratch,
+            )
+        },
+        (
+            &mut part_mut(&mut bufs.arrays, 0, qa),
+            &mut part_mut(&mut bufs.bars, 0, qb),
+        ),
+        (
+            &mut part_mut(&mut bufs.h_bar, 0, m2),
+            &mut part_mut(&mut bufs.lambda, 0, qm2),
+            &mut part_mut(&mut bufs.y, 0, ny),
+        ),
+        &mut bufs.host,
+        scratch,
+    )?;
+    let before = download(gpu, &bufs.y, (0, ny), &mut bufs.host)?;
+    let phi = zc::adjoint(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, sets),
+        (weights, vectors),
+        part(&bufs.z, 0, m2),
+        (
+            &mut part_mut(&mut bufs.h_bar, 0, m2),
+            &mut part_mut(&mut bufs.lambda, 0, qm2),
+            &mut part_mut(&mut bufs.y, 0, ny),
+            &mut bufs.w_act,
+        ),
+        (&mut bufs.host, &mut bufs.work),
+        scratch,
+    )?;
+    let after = download(gpu, &bufs.y, (0, ny), &mut bufs.host)?;
+    let n_r = (0..n)
+        .map(|r| {
+            let run = r * dim..(r + 1) * dim;
+            let phi_r = dot(&roots[run.clone()], &after[run.clone()])
+                - dot(&roots[run.clone()], &before[run]);
+            got.weight_bars[r] + phi_r / (2.0 * weights[r])
+        })
+        .collect();
+    let energies = got
+        .walked
+        .iter()
+        .flat_map(|e| e.classes.iter().map(|c| c.energy))
+        .collect();
+    Ok((energies, phi, n_r))
+}
+
+/// h̄, y and Λ read back from `bufs`, with X and A on the host at `(h, b)`
+/// and N.
+fn held3(
+    gpu: &GpuResources,
+    bufs: &mut Bufs,
+    (h, b): (&[f64], &[f64]),
+    (m, q, ny): (usize, usize, usize),
+    n_r: &[f64],
+) -> Result<Held3> {
+    let hb = download(gpu, &bufs.h_bar, (0, m * m), &mut bufs.host)?;
+    let y = download(gpu, &bufs.y, (0, ny), &mut bufs.host)?;
+    let l = download(gpu, &bufs.lambda, (0, q * m * m), &mut bufs.host)?;
+    let (x, a) = host_source((h, &hb), (b, &l), (m, q));
+    Ok(Held3::of(&hb, &y, &l, (&x, &a), n_r))
+}
 
 /// Direction `seed`'s ḣ (symmetric `m²`) and Ḃ (each Ḃ_L symmetric in its
 /// orbital pair, `[p][r][Q]`), each of unit norm.
@@ -141,7 +467,7 @@ fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// A CI direction from `seed`: a singlet orthogonal to every root of
 /// `roots` (stacked), of unit norm.
-fn ci_direction(s: &Shared<()>, roots: &[f64], seed: u64) -> Vec<f64> {
+fn ci_direction<E>(s: &Shared<E>, roots: &[f64], seed: u64) -> Vec<f64> {
     let dim = s.dim();
     let mut u = singlet(&s.alpha, &s.beta, &fd::direction(seed, dim));
     for c in roots.chunks(dim) {
@@ -172,7 +498,7 @@ fn multipliers(m: usize, nc: usize, v0: usize) -> Vec<f64> {
 /// the orbitals with the correlated core and the virtuals each mixed by
 /// `MIXED_SEEDS`' rotations, as `Water::load` mixes C: orbital `p0 + i`
 /// becomes `Σ_k u_ik` orbital `p0 + k`.
-fn mixed(s: &Shared<()>, h: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
+fn mixed<E>(s: &Shared<E>, h: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let w = &s.water;
     let (m, q) = (w.n_mo, s.dims.n_aux);
     let mut u = vec![0.0; m * m];
@@ -216,6 +542,14 @@ fn mixed(s: &Shared<()>, h: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
         out
     };
     (turn(h, 1), turn(b, q))
+}
+
+/// A weight direction from `seed`: `n` weights summing to 0, of unit norm,
+/// as a dynamic weights' ẇ = W′ ė sums (W′'s columns sum to 0).
+fn weight_direction(seed: u64, n: usize) -> Vec<f64> {
+    let d = fd::direction(seed, n);
+    let mean = d.iter().sum::<f64>() / n as f64;
+    unit(d.into_iter().map(|x| x - mean).collect())
 }
 
 fn unit(v: Vec<f64>) -> Vec<f64> {
@@ -284,15 +618,17 @@ fn fields(
     })
 }
 
-/// ⟨d_a, P d_b⟩ over (h, B, c), and its term scale: Σ of each pairing's
-/// |terms|.
+/// ⟨d_a, P d_b⟩ over (h, B, c, w), and its term scale: Σ of each
+/// pairing's |terms|.
 fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, ny): (usize, usize, usize)) -> (f64, f64) {
     let mut value = 0.0;
     let mut scale = 0.0;
+    let n = SA2.len();
     for (t, p, n) in [
         (&got.hd, &got.sa.h, m2),
         (&got.bd, &got.sa.lambda, qm2),
         (&got.cd, &got.sa.y, ny),
+        (&got.wd, &got.p_dot, n),
     ] {
         for (x, y) in t[a * n..(a + 1) * n].iter().zip(&p[b * n..(b + 1) * n]) {
             value += x * y;
@@ -312,36 +648,41 @@ fn perpendicular(y: &[f64], c: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-impl Step<Run<ProbeOutput, ()>> for Probe {
+impl Step<Run<ProbeOutput, Write>> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, ()>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Write>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<()>) -> Placement {
+    fn placement(_: &Shared<Write>) -> Placement {
         Placement::AllGpus
     }
 
-    fn demands(s: &Shared<()>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, ()>, Self>) {
+    fn demands(s: &Shared<Write>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, Write>, Self>) {
         let (device, pinned) = Cas::demands(s);
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<()>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Write>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let f = s.functional();
         let (m, q, dim, n) = (f.n_mo(), f.counts.aux, s.dim(), SA2.len());
         let (m2, qm2) = (m * m, q * m * m);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?;
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA2)?.gauged(GAUGE);
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let walk = sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?;
+        let qd = adjoint_scratch(&f, dim, walk)?;
+        let phi = zc::adjoint_scratch(&f, n, &spans);
         let all = [
             qd_sc_hessian_product_scratch(&f, &spans, n, K, BATCH)?,
             qd_sc_hessian_product_scratch(&f, &spans, 1, K, BATCH)?,
             sc_hessian_product_scratch(&f, &spans, K, BATCH)?,
+            (qd.0, qd.1, 0),
+            phi,
         ];
         let (need, host, work) = all.iter().fold((0, 0, 0), |(d, p, w), &(a, b, c)| {
             (d.max(a), p.max(b), w.max(c))
@@ -352,6 +693,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         water::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, n * dim);
+        let (arrays, bars) = arrays_len(&f, n);
         Ok(ProbeOutput {
             sa,
             scratch: Some(scratch),
@@ -363,6 +705,12 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 b_dot: dev(K * qm2),
                 c_dot: dev(K * n * dim),
                 z: dev(m2),
+                arrays: dev(arrays),
+                bars: dev(bars),
+                h_bar: dev(m2),
+                lambda: dev(qm2),
+                y: dev(n * dim),
+                w_act: dev(f.counts.act.pow(2)),
                 product: dev(len),
                 work: vec![0.0; work],
                 host: Some(budget.pinned(0, host.max(len))),
@@ -374,7 +722,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, ()>, Self>,
+        view: &View<'_, Run<ProbeOutput, Write>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -390,9 +738,9 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             let gpu = held.gpu(0);
             let roots = download(gpu, &p.roots, (0, ny), &mut bufs.host)?;
             upload(gpu, &roots, &mut bufs.vectors, &mut bufs.host)?;
-            let (h, b) = mixed(s, p.host_h, p.host_b);
-            upload(gpu, &h, h_mo, &mut bufs.host)?;
-            upload(gpu, &b, b_mo, &mut bufs.host)?;
+            let (host_h, host_b) = mixed(s, p.host_h, p.host_b);
+            upload(gpu, &host_h, h_mo, &mut bufs.host)?;
+            upload(gpu, &host_b, b_mo, &mut bufs.host)?;
             let nc = f.counts.core;
             let zs = multipliers(m, nc, nc + f.counts.act);
             upload(gpu, &zs, &mut bufs.z, &mut bufs.host)?;
@@ -409,14 +757,19 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 .collect();
             for k in 0..K {
                 let (h, b) = match k {
-                    1 => (vec![0.0; m2], vec![0.0; qm2]),
+                    1 | ALONG_W => (vec![0.0; m2], vec![0.0; qm2]),
                     _ => direction(SEED + k as u64, m, q),
                 };
                 got.hd.extend(h);
                 got.bd.extend(b);
                 match k {
-                    0 => got.cd.extend(vec![0.0; ny]),
+                    0 | ALONG_W => got.cd.extend(vec![0.0; ny]),
                     _ => got.cd.extend(&raw),
+                }
+                match k {
+                    ALONG_W => got.wd.extend(weight_direction(TAKEN.directions[0], n)),
+                    4 => got.wd.extend(weight_direction(TAKEN.directions[1], n)),
+                    _ => got.wd.extend(vec![0.0; n]),
                 }
             }
             upload(gpu, &got.hd, &mut bufs.h_dot, &mut bufs.host)?;
@@ -428,14 +781,77 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             }
             upload(gpu, &skewed, &mut bufs.skewed, &mut bufs.host)?;
             let integrals = (part(&*h_mo, 0, m2), part(&*b_mo, 0, qm2));
+            let wd = got.wd.clone();
+            // The base adjoint and N, the guard's and the difference's.
+            let (energies, phi, n_r) = adjoint(
+                gpu,
+                &f,
+                integrals,
+                (&mut *p.spare, p.sets),
+                &roots,
+                &SA2,
+                bufs,
+                &mut scratch,
+            )?;
+            got.base = held3(gpu, bufs, (&host_h, &host_b), (m, q, ny), &n_r)?;
+            got.guard = energies;
+            got.guard.push(phi);
+            got.guard.extend(&n_r);
+            for (seed, of) in [(TAKEN.seed + 2, &got.base.h), (TAKEN.seed + 3, &got.base.y)] {
+                let w = fd::direction(seed, of.len());
+                got.guard.push(dot(of, &w));
+            }
+            got.guard.push(got.base.contraction);
+            got.roots = roots.clone();
+
+            // The generator: the adjoint and N at w + o ẇ_a, (h, B, {c_r})
+            // held; X and A on the host there.
+            if s.extra {
+                let w_a = &wd[ALONG_W * n..(ALONG_W + 1) * n];
+                let mut at = |o: f64| -> Result<Vec<f64>> {
+                    let weights: Vec<f64> = SA2.iter().zip(w_a).map(|(w, d)| w + o * d).collect();
+                    let (_, _, n_r) = adjoint(
+                        gpu,
+                        &f,
+                        integrals,
+                        (&mut *p.spare, p.sets),
+                        &roots,
+                        &weights,
+                        bufs,
+                        &mut scratch,
+                    )?;
+                    Ok(held3(gpu, bufs, (&host_h, &host_b), (m, q, ny), &n_r)?.flat())
+                };
+                for (step, into) in [(TAKEN.h, 0), (TAKEN.h / 2.0, 1)] {
+                    let mut d = vec![0.0; got.base.flat().len()];
+                    for (o, wt) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                        for (d, x) in d.iter_mut().zip(at(o * step)?) {
+                            *d += wt * x / (12.0 * step);
+                        }
+                    }
+                    match into {
+                        0 => got.difference = d,
+                        _ => got.half = d,
+                    }
+                }
+            }
+
             let none = part(&bufs.h_dot, 0, 0);
             let len = K * product_len(&f, ny);
 
-            // The weight slot and the skewed roots, refused.
+            // A weight slot beside partners and the skewed roots, refused.
             for (into, vectors, slot) in [
-                (&mut got.slot, &bufs.vectors, Some(&[0.0; K * 2][..])),
+                (&mut got.slot, &bufs.vectors, Some(&wd[..])),
                 (&mut got.skewed, &bufs.skewed, None),
             ] {
+                let partners = match slot {
+                    Some(_) => (
+                        part(&bufs.h_dot, 0, K * m2),
+                        part(&bufs.b_dot, 0, K * qm2),
+                        part(&bufs.c_dot, 0, K * ny),
+                    ),
+                    None => (none, none, none),
+                };
                 *into = qd_sc_hessian_product(
                     gpu,
                     &f,
@@ -450,7 +866,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                         part(&bufs.c_dot, 0, K * ny),
                         slot,
                     ),
-                    (none, none, none),
+                    partners,
                     &mut part_mut(&mut bufs.product, 0, len),
                     (&mut bufs.host, &mut bufs.work),
                     &mut scratch,
@@ -459,7 +875,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 .map(|e| (e.kind, e.to_string()));
             }
 
-            // The SA2 product.
+            // The SA2 product, every direction with its weight slot.
             let result = qd_sc_hessian_product(
                 gpu,
                 &f,
@@ -472,7 +888,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     part(&bufs.h_dot, 0, K * m2),
                     part(&bufs.b_dot, 0, K * qm2),
                     part(&bufs.c_dot, 0, K * ny),
-                    None,
+                    Some(&wd),
                 ),
                 (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
@@ -480,13 +896,14 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 &mut scratch,
             )?;
             got.reports = result.reports;
+            got.p_dot = result.p_dot;
             got.sa = fields(gpu, &bufs.product, (m2, qm2, ny), &mut bufs.host)?;
 
             // One root of weight 1 at W = [1], root 0, its ċ ⊥ both roots.
             let u0 = ci(0);
             let cd_one: Vec<f64> = (0..K)
                 .flat_map(|k| match k {
-                    0 => vec![0.0; dim],
+                    0 | ALONG_W => vec![0.0; dim],
                     _ => u0.clone(),
                 })
                 .collect();
@@ -535,7 +952,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 
     fn load(
         _: &mut Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -544,7 +961,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
     fn write(
         _: &Self::Output,
-        _: &View<'_, Run<ProbeOutput, ()>, Self>,
+        _: &View<'_, Run<ProbeOutput, Write>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -556,18 +973,21 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 /// The module's doc.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_qd_product_is_symmetric_and_one_root_is_the_single_states() {
-    let plan = water::run(Probe, ());
+fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
+    let plan = water::run(Probe, false);
     let s = &plan.bus().shared;
     let got = &plan.output(Probe).got;
     let f = s.functional();
     let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
     let ny = SA2.len() * dim;
 
-    let (kind, message) = got.slot.clone().expect("a weight slot is refused");
-    println!("a weight slot: {message}");
+    let (kind, message) = got
+        .slot
+        .clone()
+        .expect("a weight slot beside partners is refused");
+    println!("a weight slot beside partners: {message}");
     assert_eq!(kind, ErrorKind::Unsupported, "{message}");
-    assert!(message.contains("#4088"), "{message}");
+    assert!(message.contains("partners"), "{message}");
     let (kind, message) = got.skewed.clone().expect("skewed roots are refused");
     println!("roots {SKEW:e} off orthonormal: {message}");
     assert_eq!(kind, ErrorKind::InvalidConfig, "{message}");
@@ -618,4 +1038,92 @@ fn the_qd_product_is_symmetric_and_one_root_is_the_single_states() {
             );
         }
     }
+
+    // Along ẇ alone, against the committed difference.
+    let reference = fd::read(TEST, &TAKEN, "weights");
+    let moved = fd::guard(TEST, &reference, &got.guard, GUARD);
+    println!("the guard moved by {moved:.1e} since the reference");
+    let d = got.base.unflat(&reference.difference[0]);
+    let k = ALONG_W;
+    let at = |v: &[f64], len: usize| v[k * len..(k + 1) * len].to_vec();
+    let t = &got.sa;
+    let y = projected(&d.y, &got.roots, dim);
+    let p_dot = at(&got.p_dot, SA2.len());
+    let lambda: Vec<f64> = samples(qm2)
+        .iter()
+        .map(|&i| t.lambda[k * qm2 + i])
+        .collect();
+    let (h, ty, x, a) = (at(&t.h, m2), at(&t.y, ny), at(&t.x, m2), at(&t.a, m2));
+    let lambda_k = at(&t.lambda, qm2);
+    let parts = [
+        ("ḣ̄", &h[..], &d.h[..], largest(&h)),
+        ("ẏ", &ty[..], &y[..], largest(&ty)),
+        ("Λ̇", &lambda[..], &d.lambda[..], largest(&lambda_k)),
+        ("Ẋ", &x[..], &d.x[..], largest(&x)),
+        ("Ȧ", &a[..], &d.a[..], largest(&a)),
+        ("ṗ", &p_dot[..], &d.n[..], largest(&d.n)),
+    ];
+    for (what, analytic, difference, scale) in parts {
+        let off = worst(analytic, difference);
+        println!(
+            "along ẇ: {what} off the difference by {off:.2e} of its largest {scale:.3e} ({:.1e})",
+            off / scale
+        );
+        assert!(
+            off <= DIFFERENCE * scale,
+            "along ẇ: {what} is {off:e} off the difference, past {:e}",
+            DIFFERENCE * scale
+        );
+    }
+    let w = fd::direction(TAKEN.seed + 1, qm2);
+    let contraction = dot(&lambda_k, &w);
+    let scale: f64 = lambda_k.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum();
+    let off = (contraction - d.contraction).abs();
+    println!(
+        "along ẇ: Λ̇'s contraction {contraction:.6e} off by {off:.2e} of its scale {scale:.3e} \
+         ({:.1e})",
+        off / scale
+    );
+    assert!(
+        off <= DIFFERENCE * scale,
+        "along ẇ: Λ̇'s contraction is {off:e} off, past {:e}",
+        DIFFERENCE * scale
+    );
+}
+
+/// The generator: the five-point difference along ẇ_a of `qd_adjoint` plus
+/// `zc::adjoint` and of N, X and A, at `TAKEN.h`, its ladder against
+/// `h / 2` printed, and the guard's quantity.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        return;
+    }
+    let plan = water::run(Probe, true);
+    let got = &plan.output(Probe).got;
+    let (d, half) = (got.base.unflat(&got.difference), got.base.unflat(&got.half));
+    for (what, at, h) in [
+        ("h̄", &d.h, &half.h),
+        ("y", &d.y, &half.y),
+        ("Λ", &d.lambda, &half.lambda),
+        ("X", &d.x, &half.x),
+        ("A", &d.a, &half.a),
+        ("N", &d.n, &half.n),
+    ] {
+        let (moved, scale) = (worst(at, h), largest(at));
+        println!(
+            "along ẇ: {what}'s ladder moves by {moved:.2e} of {scale:.3e} ({:.1e}) from h to h / 2",
+            moved / scale
+        );
+    }
+    let mut cases = BTreeMap::new();
+    cases.insert(
+        "weights".to_owned(),
+        fd::Case {
+            value: got.guard.clone(),
+            difference: vec![got.difference.clone()],
+        },
+    );
+    fd::write(TEST, &TAKEN, &cases);
 }

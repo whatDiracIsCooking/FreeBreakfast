@@ -255,7 +255,15 @@ rank-one (H, Δ) block its identities; PC's, Eq. `qd-pcfinish`), each
 transition pair's bars through the transition bra/ket adjoints onto ẏ_M
 and ẏ_N, and the root set's curvature ½ {K_u, K_v} c_r on the host. A raw
 ċ_r goes to the generator's u_r = ċ_r − ½ Σ_s c_s (c_s·ċ_r + c_r·ċ_s). The
-roots must be orthonormal to **1e-10**, else `InvalidConfig`.
+roots must be orthonormal to **1e-10**, else `InvalidConfig`. **The weight
+slot** ẇ ("Dynamic weights") is a direction's fourth entry: it moves γ_SA
+in the builders' tangent and the weights on Φ^SA's stencil line, whose
+adjoint stays a quartic in t, and adds ẇ_r γ̄_SA onto each root's dm1 bar;
+the product answers it with **ṗ**, the tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩,
+ṗ_r = ⟨γ̄̇_SA + 𝒲̇, γ_r⟩ + ⟨γ̄_SA + 𝒲, γ̇_r⟩, along the whole direction
+(`qd_sc_hessian_product`'s `p_dot`; E\[W\]'s share from the QD body,
+`qd_adjoint_tangent`, so PC-QD's product carries it unchanged). A partner
+carries no ẇ: a weight slot beside partners is `Unsupported`.
 
 ⟨t_A, HVP t_B⟩ is the product along t_B paired with t_A, three dots a
 product (h̄'s, Λ's and y's tangents against ḣ_A, Ḃ_A and ċ_A).
@@ -518,7 +526,9 @@ constraints at the solution.
   γ̇_SA += Σ_r ẇ^A_r γ_r, and κ_oo^A = −f^SA(A)_pq / (ε_p − ε_q) as before.
 - **t_A gains the slot ẇ^A**, which the QD product takes through γ̇_SA
   into the builders' tangent and Φ^SA's, and which it answers with **the
-  tangent of p**, ṗ_r = d p_r along t_A, beside h̄'s, Λ's and y's.
+  tangent of p**, ṗ_r = d p_r along t_A, beside h̄'s, Λ's and y's
+  (`qd_sc_hessian_product`'s weight slot and `p_dot`, "The Hessian-vector
+  product").
 
 **The second derivative**, term by term of L, along (y_A, A) and (y_B, B):
 
