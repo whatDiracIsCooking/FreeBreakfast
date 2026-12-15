@@ -1,19 +1,25 @@
 //! The SC-NEVPT2 Hessian's chain on a card (tier 4,
 //! `docs/nevpt2_hessian.md`, "The bars"): `[hessian]` beside `[nevpt2]`
-//! from the config on `h2co_skew_sto3g` (`tests/data/nevpt2_hessian/`'s
-//! fragment, `fb-mcscf`'s carried reference of that name: skewed
-//! formaldehyde, STO-3G / cc-pVDZ-JKFIT, CAS(4,4) over `[6, 7, 8, 9]`), in
-//! Cartesians, the one chain run of the target, its number the chain's
-//! sum, which no `fb-mcscf` function forms.
+//! from the config on `tests/data/nevpt2_hessian/`'s fragments, each
+//! `fb-mcscf`'s carried reference of its name, STO-3G / cc-pVDZ-JKFIT:
+//! `h2co_skew_sto3g` (skewed formaldehyde, CAS(4,4) over `[6, 7, 8, 9]`)
+//! in coordinates turning each atom a quarter about z, the push gate's
+//! case, and in Cartesians, slow; `hcn_sto3g` (CAS(4,4) over
+//! `[5, 6, 7, 8]`) in its golden's symmetry-adapted coordinates, slow. Each is
+//! a chain run of the target, its number the chain's sum, which no
+//! `fb-mcscf` function forms; `hessian.json` holds the key's rows.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
-//!   (1.8e-7 hartree/bohr² at its largest): the semi-numerical Hessian's
-//!   own error, the ladder's floor, which the analytic one's (its solves'
-//!   residuals at 1e-10 through the first-order form, ~1e-9) is far under.
+//!   (2.1e-7 hartree/bohr² at its largest for hcn, 1.8e-7 for h2co), in
+//!   the frame the reference states its Hessians in, its
+//!   `coordinates.vectors` (the identity for `h2co_skew_sto3g`): the
+//!   semi-numerical Hessian's own error, the ladder's floor, which the
+//!   analytic one's (its solves' residuals at 1e-10 through the
+//!   first-order form, ~1e-9) is far under.
 //! - **The asymmetry before symmetrizing under 1e-9 of max |H|, and the
 //!   sum over the atoms per axis under 1e-7 hartree/bohr²** (the page's
-//!   rows; both under the largest recorded bar, 1.8e-7): each is zero in
+//!   rows; both under the largest recorded bar): each is zero in
 //!   exact arithmetic, the CP and Z-vector residuals reaching the first
 //!   through the first-order form and the device's rounding the second.
 //! - **The CASSCF's energy the reference's within 1e-8 hartree**: the
@@ -52,10 +58,11 @@ const ASYMMETRY: f64 = 1e-9;
 /// The sum over the atoms' bar, hartree/bohr².
 const SUM_RULE: f64 = 1e-7;
 
-/// `fb-mcscf`'s carried reference `h2co_skew_sto3g.json`.
-fn reference() -> serde_json::Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/nevpt2_hessian/h2co_skew_sto3g.json");
+/// `fb-mcscf`'s carried reference `<name>.json`.
+fn reference(name: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../mcscf/gpu/tests/data/nevpt2_hessian/{name}.json"
+    ));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -67,19 +74,59 @@ fn square(value: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// `[hessian]` beside `[nevpt2]` on the fragment, from its own SCF: every
-/// element within its bar, the asymmetry and the sum rule under theirs,
-/// and the CASSCF's energy the reference's.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
-fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
-    let want = reference();
+/// A reference matrix, by rows.
+fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
+    (value.as_array().unwrap().iter())
+        .map(|row| {
+            (row.as_array().unwrap().iter())
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        })
+        .collect()
+}
+
+/// Q P Qᵀ of the row-major `p` at the reference's `coordinates.vectors`,
+/// the frame its Hessians are stated in (the identity for
+/// `h2co_skew_sto3g`, the symmetry-adapted coordinates for `hcn_sto3g`).
+fn in_reference_frame(want: &serde_json::Value, p: &[f64]) -> Vec<f64> {
+    let q = rows(&want["coordinates"]["vectors"]);
+    let n = q.len();
+    let qp: Vec<f64> = (0..n * n)
+        .map(|k| (0..n).map(|x| q[k / n][x] * p[x * n + k % n]).sum())
+        .collect();
+    (0..n * n)
+        .map(|k| (0..n).map(|y| qp[(k / n) * n + y] * q[k % n][y]).sum())
+        .collect()
+}
+
+/// `coordinates = q` as a TOML line, each double as Rust spells it, which
+/// TOML reads back exactly.
+fn key(q: &[Vec<f64>]) -> String {
+    let rows: Vec<String> = (q.iter())
+        .map(|row| {
+            let r: Vec<String> = row.iter().map(|v| format!("{v:?}")).collect();
+            format!("[{}]", r.join(", "))
+        })
+        .collect();
+    format!("coordinates = [{}]\n", rows.join(", "))
+}
+
+/// `[hessian]` beside `[nevpt2]` on the fragment `name`, from its own SCF,
+/// in the coordinates `q` when given, into `output`: every element of the
+/// reported Cartesian Hessian, taken into the reference's frame, within
+/// its bar, the asymmetry and the sum rule under theirs, the CASSCF's
+/// energy the reference's, and `hessian.json`'s `coordinates` the key's.
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the chain reads the CASSCF's solution, which none holds.
+fn the_sc_hessian_matches(name: &str, q: Option<&[Vec<f64>]>, output: &str) {
+    let want = reference(name);
     let dir = common::data("nevpt2_hessian");
-    let text = std::fs::read_to_string(dir.join("h2co_skew_sto3g.toml")).unwrap();
-    let mut config = Config::parse(&format!("{text}[hessian]\nterms = true\n"), &dir).unwrap();
-    config.output = Some(common::fresh_output("nevpt2_hessian_sc"));
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let coordinates = q.map(key).unwrap_or_default();
+    let text = format!("{text}[hessian]\nterms = true\n{coordinates}");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    let output = common::fresh_output(output);
+    config.output = Some(output.clone());
     let ran = run(config, Backing::Real).expect("the Hessian's run");
     let casscf = ran.plan.output(CasscfStep).energy();
     let e_casscf = want["energies"]["casscf"].as_f64().unwrap();
@@ -97,9 +144,10 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
         .fold(vec![0.0; hessian.len()], |acc, (_, p)| {
             acc.iter().zip(p).map(|(a, b)| a + b).collect()
         });
+    let e_cas = in_reference_frame(&want, &e_cas);
     let cas_miss = (e_cas.iter().zip(&casscf_ref)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
     println!("E_cas's share against the reference's CASSCF Hessian: {cas_miss:.2e}");
-    let total = out.total();
+    let total = &in_reference_frame(&want, out.total())[..];
     let mut worst = (0.0_f64, 0);
     for (i, ((got, want), bar)) in total.iter().zip(&hessian).zip(&bar).enumerate() {
         let ratio = (got - want).abs() / bar;
@@ -110,8 +158,8 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
     let n = (hessian.len() as f64).sqrt() as usize;
     let (ratio, at) = worst;
     println!(
-        "worst element ({}, {}): {:.10} against {:.10}, {ratio:.3} of its bar {:.2e}; asymmetry \
-         {:.2e}, sum rule {:.2e}, largest bar {largest:.2e}; frequencies {:?}",
+        "{name}: worst element ({}, {}): {:.10} against {:.10}, {ratio:.3} of its bar {:.2e}; \
+         asymmetry {:.2e}, sum rule {:.2e}, largest bar {largest:.2e}; frequencies {:?}",
         at / n,
         at % n,
         total[at],
@@ -122,7 +170,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
         out.frequencies()
     );
     assert!(ratio <= 1.0, "element {at} at {ratio} of its bar");
-    let top = common::max_abs(total);
+    let top = common::max_abs(out.total());
     let asymmetry = out.asymmetry();
     assert!(
         asymmetry <= ASYMMETRY * top && asymmetry <= largest,
@@ -133,6 +181,65 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
         sum_rule <= SUM_RULE && sum_rule <= largest,
         "sum rule {sum_rule:e}"
     );
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(output.join("hessian.json")).unwrap())
+            .unwrap();
+    match q {
+        Some(q) => assert_eq!(
+            rows(&record["coordinates"]),
+            q,
+            "hessian.json's coordinates"
+        ),
+        None => assert!(record.get("coordinates").is_none(), "no coordinates"),
+    }
+}
+
+/// `hcn_sto3g` in its golden's symmetry-adapted coordinates (C2v's A1, B1
+/// and B2 over the linear molecule, a permutation of the Cartesians), the
+/// frame its reference is stated in. A slow case: its run takes six times
+/// the formaldehyde's on the gfx1200, 85 s against 14 s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let q = rows(&reference("hcn_sto3g")["coordinates"]["vectors"]);
+    the_sc_hessian_matches("hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
+}
+
+/// `h2co_skew_sto3g` in Cartesians, the key absent: #3363's numbers. A
+/// slow case: the push gate's chain case is the turned one's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_sc_hessian_matches("h2co_skew_sto3g", None, "nevpt2_hessian_sc");
+}
+
+/// `h2co_skew_sto3g` in coordinates that turn each atom's x and y a
+/// quarter about z (exact in binary, Q ≠ Qᵀ), reported in Cartesians: the
+/// reference within its bars, so Q and Qᵀ are not swapped anywhere. The
+/// push gate's chain case, the cheapest.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference() {
+    let mut q: Vec<Vec<f64>> = (0..12).map(|_| [0.0; 12].to_vec()).collect();
+    for a in 0..4 {
+        let x = 3 * a;
+        (q[x][x + 1], q[x + 1][x], q[x + 2][x + 2]) = (1.0, -1.0, 1.0);
+    }
+    the_sc_hessian_matches("h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
 }
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]

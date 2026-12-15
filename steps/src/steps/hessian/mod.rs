@@ -133,8 +133,7 @@ impl Table for HessianTable {
     /// `docs/derivatives.md`, "The refusal"; beside `[nevpt2]`, the
     /// NEVPT2's refusals (`casscf::hessian`'s `nevpt2_refused`), then the
     /// coordinates' (`coordinates`), then `Unsupported` for what the chain
-    /// does not build yet, a QD state's (#3366) and a `coordinates` key
-    /// (#4027); beside `[casscf]` alone,
+    /// does not build yet, a QD state's (#3366); beside `[casscf]` alone,
     /// the CASSCF's (`casscf::hessian`'s `refused`); and beside any other
     /// method a `root` or `coordinates`, `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -158,15 +157,13 @@ impl Table for HessianTable {
         if config.written::<crate::Nevpt2Step>() {
             crate::steps::casscf::hessian::nevpt2_refused(self, config, at)?;
             coordinates(self, dims, at)?;
-            let unbuilt = match config.options::<crate::Nevpt2Step>().quasi_degenerate {
-                true => "beside [nevpt2] quasi_degenerate: a QD state's chain is not built (#3366)",
-                false if self.coordinates.is_some() => {
-                    "coordinates beside [nevpt2]: the chain \
-                    in coordinates is not built (#4027); remove the key for the Cartesian one"
-                }
-                false => return Ok(()),
-            };
-            return Err(Error::unsupported(format!("{at}: [hessian] {unbuilt}")));
+            if config.options::<crate::Nevpt2Step>().quasi_degenerate {
+                return Err(Error::unsupported(format!(
+                    "{at}: [hessian] beside [nevpt2] quasi_degenerate: a QD state's chain is not \
+                     built (#3366)"
+                )));
+            }
+            return Ok(());
         }
         if self.coordinates.is_some() {
             return Err(Error::config(format!(

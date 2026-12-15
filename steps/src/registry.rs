@@ -803,7 +803,7 @@ mod tests {
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                               [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[mp2]\n[multipoles]\n";
-        // The NEVPT2 Hessian's example is #4027's; its chain until then.
+        // The NEVPT2 Hessian's example is #4050's; its chain until then.
         let nevpt2_hessian = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                               [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                               [casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\ncontraction = \"sc\"\n[hessian]\n";

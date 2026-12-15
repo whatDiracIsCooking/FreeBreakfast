@@ -4,10 +4,11 @@
 //! themselves out from it, then the point's (the strings, a sigma, the
 //! active-space integrals, γ and Γ, the Fock matrices, h and B over every
 //! orbital), the derivative's walk, the third-derivative operator, the
-//! connection, `sa_terms`' with L_xy's, the run's first derivatives, the
-//! coordinates' stacks, the columns and the multipliers, and one scratch
-//! the tangents, the product and the rotation terms take in turn; pinned,
-//! the host ends of every first derivative, I^x Z and the reads.
+//! connection, `sa_terms`' with L_xy's, the run's first derivatives, its
+//! Cartesian tangents, Qᵀ, the coordinates' stacks, the columns and the
+//! multipliers, and one scratch the tangents, the product and the
+//! rotation terms take in turn; pinned, the host ends of every first
+//! derivative, I^x Z and the reads.
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
@@ -65,8 +66,16 @@ pub(super) struct Tenants {
     pub(super) terms: sa_terms::Spans,
     /// A run's h^x, τ^x and W^x.
     pub(super) run: [Span<f64>; 3],
-    /// Every coordinate's ḣ, Ḃ, κ, κ_nr and ċ (λ_c), then λ_o.
-    pub(super) stacks: [Span<f64>; 6],
+    /// Every coordinate's ḣ, Ḃ, κ, κ_nr and ċ, then λ_o, in the
+    /// coordinates; then the Cartesian CP columns λ_c and λ_o.
+    pub(super) stacks: [Span<f64>; 8],
+    /// A run's Cartesian ḣ, Ḃ and κ, before [`accumulate`] takes them into
+    /// the coordinates.
+    ///
+    /// [`accumulate`]: fb_mcscf::nevpt2::hessian::accumulate
+    pub(super) chunk: [Span<f64>; 3],
+    /// Q's rows on gpu0, Qᵀ column-major.
+    pub(super) q_t: Span<f64>,
     /// The operator's columns Λ and their Y, every coordinate's.
     pub(super) columns: [Span<f64>; 2],
     /// Z in the operator's layout, z^c, h̄ and Λ.
@@ -166,7 +175,10 @@ pub(super) fn layout(
     )?
     .with_lxy((&mut device, &mut pinned), n_atom);
     let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
-    let stacks = [m * m, q * m * m, m * m, m * m, dim, count].map(|l| device.span(x * l));
+    let stacks =
+        [m * m, q * m * m, m * m, m * m, dim, count, dim, count].map(|l| device.span(x * l));
+    let chunk = [m * m, q * m * m, m * m].map(|l| device.span(3 * s * l));
+    let q_t = device.span(x * x);
     let size = count + dim;
     let columns = [x * size, x * size].map(|l| device.span(l));
     let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
@@ -181,7 +193,7 @@ pub(super) fn layout(
     let h_work = pinned.span(product_work);
     let h_end = pinned.span(tangents_host.max(product_host).max(rotation_host));
     let h_slab = pinned.span(q * a * m);
-    let io = [q * m * m, x * size, x * m * m, x * count, x * dim];
+    let io = [q * m * m, x * size, x * m * m, x * count, x * dim, x * x];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
     let (h_kappa, h_energy) = (pinned.span(x * m * m), pinned.span(2));
     Ok(Tenants {
@@ -202,6 +214,8 @@ pub(super) fn layout(
         terms,
         run,
         stacks,
+        chunk,
+        q_t,
         columns,
         multipliers,
         work,
