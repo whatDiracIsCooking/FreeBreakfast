@@ -218,6 +218,24 @@ fn by_columns(
     Some((lda, ldb))
 }
 
+/// The most columns of C one library gemm is given: past 2²¹ columns
+/// (65,536 tiles of 32) rocBLAS's own fp64 solutions on the gfx1200 (ROCm
+/// 7.2.4) compute every column beyond the 2²¹st wrong, with no error: a
+/// `6 × 2200000 × 6` Dgemm misses 617,088 elements by up to 1.9, where
+/// hipBLASLt's and cuBLAS's are right (#4118). Half that limit, a round
+/// bound any card's grid holds.
+const WIDE: i32 = 1 << 20;
+
+/// Where column `j` of `op(X)`, `X` stored at `ld`, begins: column `j` of
+/// X under `WWR_BLAS_OP_N`, its row `j` transposed.
+fn column_at(op: wwr_blas_operation, j: i32, ld: i32) -> usize {
+    if op == OP_N {
+        j as usize * ld as usize
+    } else {
+        j as usize
+    }
+}
+
 /// Panic unless `batch` operands of [`check_matrix`]'s shape, the `i`-th
 /// `i · stride` elements past the first, fit `len` elements; `stride` is
 /// non-negative, and at least one operand's extent when `apart`, an operand
@@ -276,7 +294,10 @@ impl GpuResources {
     /// `ldb` 1), runs as one gemv a column of C, the dot products a gemv
     /// reduces across the device: the library's one-tile gemm walks k in
     /// one workgroup, over 1000× slower on the gfx1200 (#4104). Its sums
-    /// then lie in gemv's order, which moves C by roundoff alone.
+    /// then lie in gemv's order, which moves C by roundoff alone. A C of
+    /// more than 2²⁰ columns runs as gemms of 2²⁰ columns at most, each
+    /// column's sums unchanged: past 2²¹ the gfx1200's library computes
+    /// the columns wrong (#4118).
     ///
     /// # Errors
     /// The library's refusal.
@@ -308,6 +329,18 @@ impl GpuResources {
         check_matrix("gemm", "A", a.len(), ra, ca, lda);
         check_matrix("gemm", "B", b.len(), rb, cb, ldb);
         check_matrix("gemm", "C", c.len(), m, n, ldc);
+        if n > WIDE && m > 0 && k > 0 {
+            for j in (0..n).step_by(WIDE as usize) {
+                let (bj, cj) = (column_at(op_b, j, ldb), column_at(OP_N, j, ldc));
+                let b_j = part(b, bj, b.len() - bj);
+                let mut c_j = part_mut(c, cj, c.len() - cj);
+                let n_j = WIDE.min(n - j);
+                self.gemm(
+                    op_a, op_b, m, n_j, k, alpha, a, lda, &b_j, ldb, beta, &mut c_j, ldc,
+                )?;
+            }
+            return Ok(());
+        }
         if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb)) {
             return self.columns((m, n, k), alpha, (a, b, ld), (beta, c, ldc));
         }
@@ -426,7 +459,8 @@ impl GpuResources {
     /// beta C_i`, the `i`-th operand of each `i · stride` elements past its
     /// first, shaped as [`Self::gemm`]'s. A batch of [`Self::gemm`]'s
     /// one-tile products whose C columns number 32 or fewer in all runs as
-    /// their gemvs, as [`Self::gemm`]'s does.
+    /// their gemvs, and a C of more than 2²⁰ columns by column blocks, as
+    /// [`Self::gemm`]'s does.
     ///
     /// # Errors
     /// The library's refusal.
@@ -464,6 +498,33 @@ impl GpuResources {
         check_batch(routine, "A", a.len(), ra, ca, lda, stride_a, batch, false);
         check_batch(routine, "B", b.len(), rb, cb, ldb, stride_b, batch, false);
         check_batch(routine, "C", c.len(), m, n, ldc, stride_c, batch, true);
+        if n > WIDE && m > 0 && k > 0 && batch > 0 {
+            for j in (0..n).step_by(WIDE as usize) {
+                let (bj, cj) = (column_at(op_b, j, ldb), column_at(OP_N, j, ldc));
+                let b_j = part(b, bj, b.len() - bj);
+                let mut c_j = part_mut(c, cj, c.len() - cj);
+                self.gemm_strided_batched(
+                    op_a,
+                    op_b,
+                    m,
+                    WIDE.min(n - j),
+                    k,
+                    alpha,
+                    a,
+                    lda,
+                    stride_a,
+                    &b_j,
+                    ldb,
+                    stride_b,
+                    beta,
+                    &mut c_j,
+                    ldc,
+                    stride_c,
+                    batch,
+                )?;
+            }
+            return Ok(());
+        }
         if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb))
             .filter(|_| batch.checked_mul(n).is_some_and(|gemvs| gemvs <= ONE_TILE))
         {
