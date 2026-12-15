@@ -247,7 +247,7 @@ one, the gradient's. A residual-including CI–CI block against the
 gradient's z would be wrong with no symptom.
 
 **The QD products** (`qd_sc_hessian_product`, `qd_pc_hessian_product`;
-#3359, #3362) are the same over E[W]'s adjoint at any symmetric W and
+#3359, #4089, #4088, #3362) are the same over E[W]'s adjoint at any symmetric W and
 Φ^SA's at the weights, along (ḣ, Ḃ, {ċ_r}): the pair walks' second order
 (SC's off-diagonal finish, Eq. `qd-scfinish`, Euler's three zeros and the
 rank-one (H, Δ) block its identities; PC's, Eq. `qd-pcfinish`), each
