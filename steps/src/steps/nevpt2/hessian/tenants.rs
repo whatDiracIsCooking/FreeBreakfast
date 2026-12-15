@@ -14,7 +14,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Layout, PinnedScratch, Span};
+use fb_core_gpu::budget::{Layout, PinnedScratch, Span, widest};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -22,14 +22,19 @@ use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{rotation_scratch, sc_product_terms_scratch};
+use fb_mcscf::nevpt2::hessian::{
+    rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
+};
+use fb_mcscf::nevpt2::hessian_product::sc_hessian_product_scratch;
 use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
 use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
 
+use crate::DEFAULT_MEM_PER_GPU;
 use crate::bus::Shared;
 use crate::steps::GPU0;
+use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 
 /// The one root's weight.
@@ -42,10 +47,65 @@ pub(super) const RUN: usize = 1;
 /// The class walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;
 
+/// The fewest directions a chunk of the product takes: one direction and
+/// its SC partner, two sets (`sc_hessian_product`'s least where
+/// partnered).
+const LEAST_DIRECTIONS: usize = 2;
+
+/// The directions a chunk of the SC product takes over `k` coordinates
+/// (`docs/nevpt2_hessian.md`, "What it holds"): the widest, from
+/// [`LEAST_DIRECTIONS`] to the more of k and four (every coordinate's in
+/// one chunk, and a pair's two directions and two partners), whose
+/// [`sc_hessian_product_scratch`] is within `limit` (`[eri] mem_per_gpu`,
+/// unset [`DEFAULT_MEM_PER_GPU`], the ERI's batch widths' own), device
+/// and pinned: the step's limit, never what a cap leaves
+/// (`docs/memory.md`, "Batched only"). The product takes its
+/// directions in chunks of the most its scratch holds, so a narrower
+/// width costs passes, not answers.
+///
+/// # Errors
+/// `Unsupported` where not even one direction and its partner fit,
+/// naming the key, its value and the least's bytes;
+/// [`sc_hessian_product_scratch`]'s.
+pub(super) fn directions(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    k: usize,
+    limit: Option<u64>,
+) -> Result<usize> {
+    let bytes = |w: usize| {
+        sc_hessian_product_scratch(f, sigma, w, BATCH)
+            .map(|(device, pinned, _)| (8 * device, 8 * pinned))
+    };
+    let least = bytes(LEAST_DIRECTIONS)?;
+    let room = limit.unwrap_or(DEFAULT_MEM_PER_GPU);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a few widths, at most k, on the host"
+    )]
+    let widths: Vec<usize> = (LEAST_DIRECTIONS..=k.max(4)).collect();
+    widest(&widths, (room, room), |w| {
+        bytes(w).unwrap_or((usize::MAX, usize::MAX))
+    })
+    .ok_or_else(|| {
+        let key = match limit {
+            Some(l) => format!("[eri] mem_per_gpu = {l}"),
+            None => format!("[eri] mem_per_gpu unset, its default {DEFAULT_MEM_PER_GPU} B"),
+        };
+        Error::unsupported(format!(
+            "nevpt2_hessian_response: the SC product's least, one direction and its partner, \
+             is {} B on gpu0 and {} B pinned, past {key}; raise [eri] mem_per_gpu",
+            least.0, least.1
+        ))
+    })
+}
+
 /// The step's tenants of its scratch on gpu0, and their host ends.
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
+    /// The directions a chunk of the product takes ([`directions`]).
+    pub(super) directions: usize,
     /// The explicit pass's, at the region's start.
     pub(super) explicit: hessian_explicit::Spans,
     pub(super) strings: StringSpans,
@@ -104,7 +164,7 @@ pub(super) struct Tenants {
 /// the derivative's runs of [`RUN`] atoms.
 ///
 /// # Errors
-/// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s,
+/// `Unsupported` past a 32-bit extent; [`directions`]'; [`Pairs::new`]'s,
 /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
 /// [`sa_terms::Spans::new`]'s and the three scratches' size queries'.
 pub(super) fn layout(
@@ -183,7 +243,11 @@ pub(super) fn layout(
     let columns = [x * size, x * size].map(|l| device.span(l));
     let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
     let (tangents, tangents_host) = tangents_scratch(f, dim, 3 * s)?;
-    let (product, product_host, product_work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
+    // `sc_product_terms_scratch` holds the more of k and four directions'
+    // sets: charged at the chunk's width instead.
+    let directions = directions(f, &sigma, x, shared.options::<EriStep>().mem_per_gpu)?;
+    let (all, product_host, product_work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
+    let product = all - (x.max(4) - directions) * sc_product_terms_direction(f, &sigma);
     let (rotation, rotation_host) = rotation_scratch(f, x);
     let work = device.span(tangents.max(product).max(rotation));
     let m1 = device.span(3 * q * q);
@@ -199,6 +263,7 @@ pub(super) fn layout(
     Ok(Tenants {
         device,
         pinned,
+        directions,
         explicit,
         strings,
         sigma,

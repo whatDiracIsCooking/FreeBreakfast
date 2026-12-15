@@ -50,6 +50,8 @@ pub struct Report {
 pub struct Nevpt2HessianResponseOutput {
     pub(super) parts: HeapSlab<f64>,
     pub(super) report: Report,
+    /// The directions a chunk of the product takes, the budget's.
+    pub(super) directions: usize,
 }
 
 impl Nevpt2HessianResponseOutput {
@@ -63,6 +65,16 @@ impl Nevpt2HessianResponseOutput {
     #[must_use]
     pub fn report(&self) -> Report {
         self.report
+    }
+
+    /// The directions a chunk of the SC product takes: the widest whose
+    /// scratch is within `[eri] mem_per_gpu` (unset,
+    /// [`DEFAULT_MEM_PER_GPU`](crate::DEFAULT_MEM_PER_GPU)), from one
+    /// direction and its partner to every coordinate's
+    /// (`docs/nevpt2_hessian.md`, "What it holds").
+    #[must_use]
+    pub fn directions(&self) -> usize {
+        self.directions
     }
 }
 
