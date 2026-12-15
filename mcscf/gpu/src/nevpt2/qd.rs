@@ -56,7 +56,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 use fb_recipes::davidson::{ascending, jacobi};
 
-use super::integrals::{Counts, MoBlocks};
+use super::integrals::{BlockSource, Counts};
 use super::pc;
 use super::sc::{
     Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies, transition_norms,
@@ -141,7 +141,7 @@ use super::sc::{
 pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
     kets: &[ClassEnergies],
     batch: Batch,
@@ -306,7 +306,7 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
 pub fn pc_effective_hamiltonian<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
     kets: &[pc::ClassEnergies],
     batch: Batch,

@@ -121,7 +121,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, ExtBlock, LambdaTarget, MoBlocks, slab, slab_adjoint};
+use super::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget, slab, slab_adjoint};
 use super::intermediates::{
     Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
 };
@@ -325,7 +325,7 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     bars: &mut EnergyBars<'_>,
@@ -350,7 +350,7 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     seed: Seed<'_>,
@@ -378,7 +378,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     seed: Seed<'_>,
@@ -416,7 +416,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 pub(super) fn sijrs_along<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     along: (&[f64], &[f64]),
@@ -490,7 +490,7 @@ fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     seed: Seed<'_>,
@@ -582,7 +582,7 @@ pub fn class_energies_adjoint_scratch(counts: &Counts, batch: Batch) -> Result<(
 pub fn class_energies_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     bars: &mut EnergyBars<'_>,
@@ -786,7 +786,7 @@ pub(super) fn transition_len(n: usize) -> usize {
 pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     pairs: &[EnergyInputs<'_>],
     w_bar: &[f64],
     batch: Batch,
@@ -1056,12 +1056,12 @@ pub(super) fn joined<'s>(
 struct Back<'w, 'a, B, H> {
     gpu: &'w GpuResources,
     counts: &'w Counts,
-    blocks: &'w MoBlocks<B>,
+    blocks: &'w B,
     inputs: &'w EnergyInputs<'a>,
     host: &'w mut Option<H>,
 }
 
-impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '_, B, H> {
+impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '_, B, H> {
     /// `src` read back through the host end.
     #[track_caller]
     fn read(&mut self, src: &impl DeviceSlice<f64>) -> Result<Vec<f64>> {

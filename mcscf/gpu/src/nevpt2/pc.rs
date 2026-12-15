@@ -115,7 +115,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, ExtBlock, MoBlocks, slab};
+use super::integrals::{BlockSource, Counts, ExtBlock, slab};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
 use super::sc::{self, Batch, Class, EnergyInputs, without_overlap};
 use crate::{OP_N, OP_T, RIGHT};
@@ -585,7 +585,7 @@ pub fn class_energy<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     floor: f64,
@@ -680,7 +680,7 @@ pub(super) fn coupling<H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     ket: &ClassEnergy,
     batch: Batch,
@@ -739,7 +739,7 @@ where
 pub fn class_energies<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     floor: f64,
@@ -919,7 +919,7 @@ where
     fn class(
         &mut self,
         class: Class,
-        blocks: &MoBlocks<impl DeviceSlice<f64>>,
+        blocks: &impl BlockSource,
         step: usize,
         floor: f64,
         ket: Option<&ClassEnergy>,

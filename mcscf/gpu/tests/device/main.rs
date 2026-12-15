@@ -61,6 +61,7 @@ mod nevpt2_sc_device;
 mod nevpt2_sc_empty_nh3_device;
 mod nevpt2_sc_hvp_device;
 mod nevpt2_sc_hvp_empty_device;
+mod nevpt2_streamed_device;
 mod nevpt2_tangent_device;
 mod nevpt2_zc;
 mod nevpt2_zc_device;
