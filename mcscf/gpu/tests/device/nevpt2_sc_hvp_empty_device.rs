@@ -26,7 +26,10 @@
 //!   the latter's largest, the one-root call being the same walk in
 //!   another order, the energies within 1e-12, its ket's report the same
 //!   populated perturbers, population and scale (within 1e-10, relative),
-//!   and no coupling's share.
+//!   and no coupling's share; with a partner, 2u and `TAKEN`'s second
+//!   direction in turn, the ket's defect within 1e-10 (relative) of the
+//!   one-state walk's and the bars within 1e-10 of its largest, 2u's
+//!   under 1e-6 and the generic one's above zero, or both walks refusing.
 //! - **No empty perturber, no change**: on the mixed DF-RHF CAS(8,8), where
 //!   every perturber is populated, the walk with a partner and without one
 //!   give the same bars to the last bit, and an empty report.
@@ -129,16 +132,32 @@ fn walk(
 }
 
 /// `sc_effective_hamiltonian_hvp_partnered` at `p` as one state at W = 1
-/// along `d` with no partner, and its bars.
+/// along `d` with `partner`, and its bars.
+#[allow(
+    clippy::type_complexity,
+    reason = "the partnered call's result beside the bars"
+)]
 fn qd_walk(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
     (p, d): (&Point, &Point),
-) -> ((Vec<ClassEnergies>, Vec<QdEmptyReport>), Point) {
+    partner: Option<&Point>,
+) -> (Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)>, Point) {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
     let dot = OnCard::new(budget, stream, c, d);
+    let other = partner.map(|v| OnCard::new(budget, stream, c, v));
+    let other_inputs: Vec<_> = other
+        .iter()
+        .zip(partner)
+        .map(|(o, v)| [o.inputs(v)])
+        .collect();
+    let partners: Vec<_> = other
+        .iter()
+        .zip(&other_inputs)
+        .map(|(o, i)| (&o.blocks, &i[..]))
+        .collect();
     let (dev, pinned) = sc_effective_hamiltonian_hvp_scratch(c, Batch::Budget).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
@@ -152,14 +171,13 @@ fn qd_walk(
             &[1.0],
             Batch::Budget,
             &[(&dot.blocks, &dot_inputs[..])],
-            &[],
+            &partners,
             std::slice::from_mut(bars),
             (std::slice::from_mut(lambda), 0),
             |_, _, _, _| Ok(()),
             &mut host,
             &mut work,
         )
-        .unwrap()
     })
 }
 
@@ -235,8 +253,8 @@ fn the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk() {
     let u = direction(RAY.directions[0], &at);
     let (want, wanted) = walk(&budget, &gpu, &c, (&at, &u), &[]);
     let (want, want_report) = want.unwrap();
-    let (got, bars) = qd_walk(&budget, &gpu, &c, (&at, &u));
-    let (got, reports) = got;
+    let (got, bars) = qd_walk(&budget, &gpu, &c, (&at, &u), None);
+    let (got, reports) = got.unwrap();
 
     for (class, (x, y)) in got[0].classes.iter().zip(&want.classes).enumerate() {
         let de = x.energy - y.energy;
@@ -321,6 +339,80 @@ fn a_proportional_partner_is_accepted_and_a_generic_one_scored() {
             let message = e.to_string();
             eprintln!("(u, w): refused: {message}");
             assert!(message.contains("rho_tau"), "{message}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = super::nevpt2_sc_hvp_device::load(&VARIANTS[CAS44]);
+    let [u, w] = RAY.directions.map(|s| direction(s, &at));
+    let twice = scaled(&u, 2.0);
+    let all = |p: &Point| -> Vec<f64> { p.fields.iter().flatten().chain(&p.b).copied().collect() };
+    for (name, v) in [("(u, 2u)", &twice), ("(u, w)", &w)] {
+        let (want, wanted) = walk(&budget, &gpu, &c, (&at, &u), &[v]);
+        let (got, bars) = qd_walk(&budget, &gpu, &c, (&at, &u), Some(v));
+        let ((want, want_report), (got, reports)) = match (want, got) {
+            (Ok(want), Ok(got)) => (want, got),
+            (Err(want), Err(got)) => {
+                eprintln!("{name}: refused by both: {got}");
+                assert_eq!(got.kind, want.kind, "{got}");
+                assert!(got.to_string().contains("rho_tau"), "{got}");
+                assert_eq!(name, "(u, w)", "a proportional partner is refused: {got}");
+                continue;
+            }
+            (want, got) => panic!(
+                "{name}: the one-state walk {} and the QD walk {}",
+                if want.is_ok() { "accepts" } else { "refuses" },
+                if got.is_ok() { "accepts" } else { "refuses" }
+            ),
+        };
+        let [report] = &reports[..] else {
+            panic!("{} reports for one direction", reports.len())
+        };
+        let [ket] = &report.kets[..] else {
+            panic!("{} kets' reports at one state", report.kets.len())
+        };
+        let (x, y) = (ket.defects[0], want_report.defects[0]);
+        let off = (x - y).abs();
+        let (got_bars, want_bars) = (all(&bars), all(&wanted));
+        let top = want_bars.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let worst = got_bars
+            .iter()
+            .zip(&want_bars)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        eprintln!(
+            "{name}: defect {x:.6e} against {y:.6e}, {off:.1e} off; bars {worst:.1e} off of \
+             {top:.1e}; coupling defects {:?}",
+            report.coupling_defects
+        );
+        assert_eq!(ket.defects.len(), 1, "one partner, one defect");
+        assert!(
+            off <= ONE_ROOT * y.abs(),
+            "{name}: the ket's defect {x:e} is off the one-state walk's {y:e}"
+        );
+        assert!(
+            top > 0.0 && worst <= ONE_ROOT * top,
+            "{name}: the QD walk's bars are {worst:e} off the one-state walk's, past \
+             {ONE_ROOT:e} of {top:e}"
+        );
+        for (class, (a, b)) in got[0].classes.iter().zip(&want.classes).enumerate() {
+            let de = a.energy - b.energy;
+            assert!(
+                de.abs() <= GUARD,
+                "{name}: class {class}: energy {de:e} off"
+            );
+        }
+        assert_eq!(report.coupling_defects, [0.0], "one state has no coupling");
+        if name == "(u, 2u)" {
+            assert!(x <= DEFECT, "(u, 2u) scores {x:e}");
+        } else {
+            assert!(x > 0.0, "(u, w) scores zero");
         }
     }
 }

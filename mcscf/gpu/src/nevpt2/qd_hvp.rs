@@ -4,8 +4,7 @@
 //! bars along directions of every pair's inputs, forward over that reverse
 //! pass at fixed multipliers. The port of `sc_effective_hamiltonian_hvp`
 //! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The
-//! SC-QD Hessian-vector product") without its partners' defects, for the
-//! QD Hessian (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
+//! SC-QD Hessian-vector product"), for the QD Hessian (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
 //! [`sc_effective_hamiltonian_hvp_partnered`], with each direction's
 //! [`QdEmptyReport`], and [`sc_effective_hamiltonian_hvp`], its no-partner
 //! call, over the scratch [`sc_effective_hamiltonian_hvp_scratch`] sizes.
@@ -115,15 +114,37 @@
 //! passes along u at those multipliers alone, as [`super::sc_hvp`]'s; no
 //! multipliers' tangent is taken on them. The couplings' share of ⟨u, HVP
 //! u⟩ is [`QdEmptyReport::coupling_k6`]. An empty perturber the direction
-//! leaves empty keeps zero multipliers. Partners, each ket's defect and the
-//! coupling defects past 1e-6, are not built (#4062):
-//! [`sc_effective_hamiltonian_hvp_partnered`] refuses a partner
-//! `Unsupported`.
+//! leaves empty keeps zero multipliers.
+//!
+//! **Partners** ([`sc_effective_hamiltonian_hvp_partnered`]): along a pair
+//! (u, v), u a direction and v its partner, a tuple both populate on ket
+//! N's tables takes the mean of η_u and η_v in every ray's limit above,
+//! and every ket is scored twice, whatever W weighs it (a state W does not
+//! weigh still enters through h_PQ):
+//!
+//! - **the diagonal**, [`super::sc_hvp`]'s weighted defect over ket N's own
+//!   tables, ρ_τ = max(|η_u − η_v|, 2 |κ − c η|) / |Δ + η| at unit
+//!   populations by the tuple's share of the pair's Hessian over S, by the
+//!   same scoring ([`EmptyReport::defects`]);
+//! - **the coupling** (M, N), per bra M: the same ρ_τ by the tuple's share of
+//!   the coupling's first order, max(|Ṫ_u|, |Ṫ_v|) / |Δ + η|, Ṫ the mean of
+//!   the two ordered pairs' T tangents, over the largest such share over
+//!   ket N's tuples (a kept one's η its own), so a tuple with a zero
+//!   transition tangent scores zero ([`QdEmptyReport::coupling_defects`]).
+//!   Where the bra's tuple is populated, the coupling is of first order along
+//!   the pair (Eq. `qd-scfail`) and has a Hessian there only where H is
+//!   proportional to N.
+//!
+//! Past 1e-6 (`cpp-final`'s `kEmptyDefectTolerance`) the call fails
+//! `Numerical`, every refused pair of the call named in one error, the
+//! couplings' first. Deciding which coordinates break the symmetry and
+//! taking them as each other's partners is the assembly's.
 //!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `sc_effective_hamiltonian_hvp` without partners or the rounding report | [`sc_effective_hamiltonian_hvp`] |
-//! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] (its defects not built, #4062) |
+//! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated`, `defect`, `coupling_defect` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] |
+//! | `empty_defect`, the coupling's first-order scale, `kEmptyDefectTolerance` | [`super::sc_hvp`]'s partner scores, the coupling's share of its first order, 1e-6 |
 //! | `pair_second_tables` | the ordered pairs' shifted norm passes' reads by the seven-point second difference |
 //! | `sc_effective_hamiltonian_hvp_footprint` | [`sc_effective_hamiltonian_hvp_scratch`] |
 //! | `sc_effective_hamiltonian_tangent`'s Ṫ, Ṅ, Ḣ, Δ̇ | the shifted passes' reads, by the exact weights |
@@ -148,8 +169,8 @@ use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, joined, reverse, sijrs_along, transition_len, whole_mut,
 };
 use super::sc_hvp::{
-    EmptyReport, LINE, POPULATED, class_energies_hvp_scratch, line_step, moved, rungs, shift,
-    shifted_lens,
+    DEFECT, EmptyReport, LINE, Line, POPULATED, Score, class_energies_hvp_scratch, line_step,
+    moved, partner_scores, rungs, shift, shifted_lens,
 };
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
@@ -314,27 +335,39 @@ pub fn sc_effective_hamiltonian_hvp<
 pub struct QdEmptyReport {
     /// Per ket, in the states' order, its own tables' report: the empty
     /// perturbers the direction populated by class, the population and the
-    /// ket's population scale, and per partner its diagonal defect.
+    /// ket's population scale, and its diagonal defect against the
+    /// direction's partner (one, none with no partners).
     pub kets: Vec<EmptyReport>,
     /// The ray's limit's share of ⟨u, HVP u⟩ through the couplings: Σ
     /// W_MN T̄ T^uu over each coupling (M, N), M ≠ N, whose bra's and ket's
     /// tuple are both empty, the ket's populated.
     pub coupling_k6: f64,
-    /// Per partner, in the order given, the largest coupling defect: not
-    /// built (#4062), so empty.
+    /// The largest coupling defect against the direction's partner over
+    /// every coupling (M, N), M ≠ N (one, none with no partners; the
+    /// module's "Empty perturbers").
     pub coupling_defects: Vec<f64>,
 }
 
 /// [`sc_effective_hamiltonian_hvp`] with `partners` (the module's "Empty
 /// perturbers"): the same products, and per direction its
 /// [`QdEmptyReport`]. `partners` is none or one a direction, each of n²
-/// entries in `directions`' layout; a partner is not built (#4062).
+/// entries in `directions`' layout, direction u's partner the u-th, each
+/// pair scored on the tuples both populate.
+///
+/// A partner costs, per direction, twelve shifted walks of each finished
+/// class per ket whose tables the direction populates an empty tuple on
+/// (six along the partner, six along their sum), and six for each ordered
+/// pair whose bra or ket has a tuple both populate (along the partner);
+/// none with no empty tuple.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian_hvp`]'s; `InvalidConfig`, before anything is
 /// enqueued, for a partner count other than none or one a direction or a
-/// partner not n² entries; `Unsupported` for any partner, not built
-/// (#4062).
+/// partner not n² entries; `Numerical` naming every pair of the call whose
+/// weighted defect is past 1e-6, in one error, the couplings' first: a
+/// coupling's with the coupling (bra, ket), the class, the tuple, the
+/// direction and ρ_τ, a ket's with the state, the class, the perturber, the
+/// direction and ρ_τ.
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
@@ -441,13 +474,10 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             partners.len()
         )));
     }
-    if !partners.is_empty() {
-        return Err(Error::unsupported(format!(
-            "{WHO}: {} partners given; a partner's defects on the empty perturbers are not built \
-             (#4062)",
-            partners.len()
-        )));
-    }
+    // Each direction's report holds one defect, its partner's, when
+    // partners are given.
+    let slots = usize::from(!partners.is_empty());
+    let (mut couplings_refused, mut kets_refused) = (Vec::new(), Vec::new());
     let act = counts.act;
     let (n2, n4) = (act * act, act.pow(4));
     let pair_len = transition_len(act);
@@ -581,8 +611,9 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
         let set = &mut bars[u * n..(u + 1) * n];
         let lambda = &mut lambdas[u];
+        let partner = partners.get(u).copied();
         let mut report = QdEmptyReport {
-            coupling_defects: vec![0.0; partners.len()],
+            coupling_defects: vec![0.0; slots],
             ..QdEmptyReport::default()
         };
 
@@ -590,6 +621,7 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         // derivatives, and the empty perturbers u populates.
         let mut dots: Vec<Vec<Report>> = Vec::new();
         let mut steps = Vec::with_capacity(n);
+        let mut both: Vec<Option<Vec<Vec<Option<Score>>>>> = Vec::with_capacity(n);
         let mut limits: Vec<Vec<Vec<Option<Ray>>>> = Vec::with_capacity(n);
         for j in 0..n {
             let _ket = scope!("ket shifted");
@@ -600,6 +632,7 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
             let mut ket = Vec::new();
             let mut seconds = Vec::new();
+            let mut lines = Vec::new();
             for (x, &class) in finished.iter().enumerate() {
                 let read = &own[j][x];
                 let Some(s) = step else {
@@ -621,22 +654,61 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     &mut work,
                 )?;
                 ket.push(derivative(class, read, &rungs, s)?);
-                seconds.push((
-                    second(&read.norm, rungs.iter().map(|r| &r.norm[..]), s),
-                    second(&read.h, rungs.iter().map(|r| &r.h[..]), s),
-                ));
+                let line = Line {
+                    base: copied(read),
+                    rungs,
+                    step: s,
+                };
+                seconds.push(line.second());
+                lines.push((class, line));
             }
-            let (got, rays) = match step {
+            let (got, mut rays) = match step {
                 Some(s) => populated(&own[j], &seconds, s, &finished),
                 None => (
                     EmptyReport::default(),
                     own[j].iter().map(|r| vec![None; r.norm.len()]).collect(),
                 ),
             };
-            report.kets.push(EmptyReport {
-                defects: vec![0.0; partners.len()],
-                ..got
-            });
+            // The partner's score on the tuples both populate, and the mean
+            // η there in the ray's limit.
+            let mut defects = vec![0.0_f64; slots];
+            let mut scored = None;
+            if let Some((v_blocks, v_entries)) = partner.filter(|_| got.population > 0.0) {
+                let (n_u, h_u): (Vec<Vec<f64>>, Vec<Vec<f64>>) = seconds.iter().cloned().unzip();
+                scored = partner_scores(
+                    gpu,
+                    counts,
+                    point,
+                    (along, (v_blocks, &v_entries[at(j, j)])),
+                    batch,
+                    (&lines, &n_u, &h_u, got.scale),
+                    &mut on,
+                    (&mut *lambda, frozen),
+                    host,
+                    &mut work,
+                )?;
+            }
+            for (((class, line), rays), scores) in
+                lines.iter().zip(&mut rays).zip(scored.iter().flatten())
+            {
+                for (t, (ray, score)) in rays.iter_mut().zip(scores).enumerate() {
+                    let (Some(ray), Some(score)) = (ray, score) else {
+                        continue;
+                    };
+                    defects[0] = defects[0].max(score.weighted);
+                    if score.weighted > DEFECT {
+                        kets_refused.push(format!(
+                            "state {j}, {class:?} perturber {t}, direction {u} and its partner: \
+                             rho_tau {:.3e}, weighted {:.3e}",
+                            score.rho, score.weighted
+                        ));
+                    }
+                    ray.eta = score.eta;
+                    ray.tbar = -1.0 / (line.base.delta[t] + score.eta);
+                }
+            }
+            report.kets.push(EmptyReport { defects, ..got });
+            both.push(scored);
             steps.push(step);
             limits.push(rays);
             dots.push(ket);
@@ -675,72 +747,66 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         // tangent handed over, and its T second tables kept.
         let mut norm_dots: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
         let mut norm_seconds: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
+        // And, where its bra or ket has a tuple u and the partner both
+        // populate, its six shifted norm passes along the partner: Ṫ_v.
+        let mut partner_dots: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
+        let scored = |j: usize| both[j].iter().flatten().flatten().any(Option::is_some);
         for (bra, ket) in off_diagonal(n) {
             let _pair = scope!("pair shifted");
-            gpu.stream().zero(&mut pair_bars)?;
             let entry = &pairs[at(bra, ket)];
+            if let Some((v_blocks, v_entries)) = partner.filter(|_| scored(bra) || scored(ket)) {
+                let along = (v_blocks, &v_entries[at(bra, ket)]);
+                let step = line_step(gpu, (blocks, entry), along, false, host, &mut work)?;
+                partner_dots[at(bra, ket)] = with_pair(&mut set[0], &mut pair_bars, act, |on| {
+                    let mut out = Vec::new();
+                    for (x, &class) in finished.iter().enumerate() {
+                        let count = norms[at(bra, ket)][x].len();
+                        out.push(match step {
+                            Some(s) => {
+                                pair_rungs(
+                                    gpu,
+                                    (class, counts, batch, &lens),
+                                    (blocks, entry, (bra, ket)),
+                                    (along, s),
+                                    (&[], count),
+                                    on,
+                                    (&mut *lambda, frozen),
+                                    host,
+                                    &mut work,
+                                )?
+                                .0
+                            }
+                            None => vec![0.0; count],
+                        });
+                    }
+                    Ok(out)
+                })?;
+            }
+            gpu.stream().zero(&mut pair_bars)?;
             let along = (dot_blocks, &dot_entries[at(bra, ket)]);
             let step = line_step(gpu, (blocks, entry), along, false, host, &mut work)?;
             let got = with_pair(&mut set[0], &mut pair_bars, act, |on| {
                 let mut out = Vec::new();
                 for (x, &class) in finished.iter().enumerate() {
                     let bar = pair_bar(bra, ket, x, &c_ray);
-                    let mut t_dot = vec![0.0; bar.len()];
-                    let mut t_rungs = Vec::new();
-                    if let Some(s) = step {
-                        let (mut held, mut rest) = split_at_mut(&mut work, held_len);
-                        for (k, weight) in LINE {
-                            for sign in [1.0, -1.0] {
-                                let t = sign * k * s;
-                                let coefficient = sign * weight / (2.0 * k * s);
-                                let scaled: Vec<f64> =
-                                    bar.iter().map(|b| coefficient * b).collect();
-                                let line = [(along, 1.0)];
-                                let e_core = moved(entry.e_core, &line, t, |d| d.e_core);
-                                let e_virt = moved(entry.e_virt, &line, t, |d| d.e_virt);
-                                let (at_inputs, at_blocks) = shift(
-                                    gpu,
-                                    &lens,
-                                    (blocks, entry),
-                                    &line,
-                                    t,
-                                    &mut held,
-                                    (&e_core, &e_virt),
-                                )?;
-                                let read = reverse(
-                                    gpu,
-                                    class,
-                                    counts,
-                                    &at_blocks,
-                                    &at_inputs,
-                                    batch,
-                                    Seed::Transition(&scaled),
-                                    on,
-                                    (&mut *lambda, frozen),
-                                    host,
-                                    &mut rest,
-                                )?;
-                                if read.amplitudes.len() != t_dot.len() {
-                                    return Err(Error::numerical(format!(
-                                        "{WHO}: the transition ({bra}, {ket})'s {class:?} walk \
-                                         at the rung {t:e} read {} perturbers where the base \
-                                         point read {}",
-                                        read.amplitudes.len(),
-                                        t_dot.len()
-                                    )));
-                                }
-                                for (d, v) in t_dot.iter_mut().zip(&read.amplitudes) {
-                                    *d += coefficient * v;
-                                }
-                                t_rungs.push(read.amplitudes);
-                            }
-                        }
-                    }
-                    let t_uu = match step {
+                    let (t_dot, t_uu) = match step {
                         Some(s) => {
-                            second(&norms[at(bra, ket)][x], t_rungs.iter().map(|r| &r[..]), s)
+                            let (t_dot, t_rungs) = pair_rungs(
+                                gpu,
+                                (class, counts, batch, &lens),
+                                (blocks, entry, (bra, ket)),
+                                (along, s),
+                                (&bar, bar.len()),
+                                on,
+                                (&mut *lambda, frozen),
+                                host,
+                                &mut work,
+                            )?;
+                            let t_uu =
+                                second(&norms[at(bra, ket)][x], t_rungs.iter().map(|r| &r[..]), s);
+                            (t_dot, t_uu)
                         }
-                        None => vec![0.0; t_dot.len()],
+                        None => (vec![0.0; bar.len()], vec![0.0; bar.len()]),
                     };
                     let bar_dot = pair_bar(bra, ket, x, &c_dot);
                     reverse(
@@ -771,6 +837,51 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     part(&pair_bars, n2 + n4, pair_len - n2 - n4),
                 ],
             )?;
+        }
+
+        // The coupling defects: per ket with a tuple both populate and per
+        // bra, ρ_τ by the tuple's share of the coupling's first order.
+        for j in (0..n).filter(|&j| scored(j)) {
+            for i in (0..n).filter(|&i| i != j) {
+                let mut tuples = Vec::new();
+                let mut named = Vec::new();
+                for (x, &class) in finished.iter().enumerate() {
+                    let read = &own[j][x];
+                    let scores = both[j].as_ref().map(|s| &s[x]);
+                    for t in 0..read.norm.len() {
+                        let score = scores.and_then(|s| s[t]);
+                        let eta = match (read.eta, score) {
+                            (Some((xy, s)), _) => xy / s,
+                            (None, _) if !guarded(read, t) => read.h[t] / read.norm[t],
+                            (None, Some(score)) => score.eta,
+                            (None, None) => continue,
+                        };
+                        let dot = |of: &[Vec<Vec<f64>>]| -> f64 {
+                            let get = |p: usize| of[p].get(x).map_or(0.0, |d| d[t]);
+                            0.5 * (get(at(i, j)) + get(at(j, i)))
+                        };
+                        tuples.push(Tuple {
+                            t_u: dot(&norm_dots),
+                            t_v: dot(&partner_dots),
+                            gap: read.delta[t] + eta,
+                            rho: score.map(|s| s.rho),
+                        });
+                        named.push((class, t));
+                    }
+                }
+                for ((weighted, tuple), (class, t)) in
+                    coupling_scores(&tuples).into_iter().zip(&tuples).zip(named)
+                {
+                    report.coupling_defects[0] = report.coupling_defects[0].max(weighted);
+                    if weighted > DEFECT {
+                        couplings_refused.push(format!(
+                            "coupling ({i}, {j}), {class:?} tuple {t}, direction {u} and its \
+                             partner: rho_tau {:.3e}, weighted {weighted:.3e}",
+                            tuple.rho.unwrap_or(0.0)
+                        ));
+                    }
+                }
+            }
         }
 
         // Each ket's own pass at the multipliers' tangent.
@@ -911,6 +1022,9 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         }
         reports.push(report);
     }
+    if let Some(e) = refusal(&couplings_refused, &kets_refused) {
+        return Err(e);
+    }
 
     // The elements, from the base reads: the diagonal's Σ N c, the
     // couplings' Σ T̄ c of their ket.
@@ -984,6 +1098,151 @@ fn with_pair<R>(
         e_virt: &mut *shared.e_virt,
     };
     f(&mut on)
+}
+
+/// A copy of what a walk read.
+fn copied(read: &Report) -> Report {
+    Report {
+        norm: read.norm.clone(),
+        h: read.h.clone(),
+        delta: read.delta.clone(),
+        eta: read.eta,
+    }
+}
+
+/// One ordered pair's six shifted norm passes of `class` along `along` at
+/// the step `s`, each seeded with `bar` at its rung's weight (`bar` empty:
+/// the reads alone), over the pair's `entry` at `blocks`: T's derivative
+/// along the line by the exact weights, `count` perturbers, and each rung's
+/// T in [`LINE`]'s order, + then −; `Numerical` when a rung read another
+/// count.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk, the pair, the line, the seed and the reverse's"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the pair's point and its name, as the message takes it"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "six reads and their weighted sum, a double a perturber, as the reverse's own finish"
+)]
+#[track_caller]
+fn pair_rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (class, counts, batch, lens): (Class, &Counts, Batch, &[usize; 15]),
+    (blocks, entry, (bra, ket)): (
+        &MoBlocks<impl DeviceSlice<f64>>,
+        &EnergyInputs<'_>,
+        (usize, usize),
+    ),
+    (along, s): ((&MoBlocks<D>, &EnergyInputs<'_>), f64),
+    (bar, count): (&[f64], usize),
+    on: &mut EnergyBars<'_>,
+    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<(Vec<f64>, Vec<Vec<f64>>)> {
+    let mut t_dot = vec![0.0; count];
+    let mut t_rungs = Vec::new();
+    let (mut held, mut rest) = split_at_mut(work, lens.iter().sum());
+    for (k, weight) in LINE {
+        for sign in [1.0, -1.0] {
+            let t = sign * k * s;
+            let coefficient = sign * weight / (2.0 * k * s);
+            let scaled: Vec<f64> = bar.iter().map(|b| coefficient * b).collect();
+            let line = [(along, 1.0)];
+            let e_core = moved(entry.e_core, &line, t, |d| d.e_core);
+            let e_virt = moved(entry.e_virt, &line, t, |d| d.e_virt);
+            let (at_inputs, at_blocks) = shift(
+                gpu,
+                lens,
+                (blocks, entry),
+                &line,
+                t,
+                &mut held,
+                (&e_core, &e_virt),
+            )?;
+            let read = reverse(
+                gpu,
+                class,
+                counts,
+                &at_blocks,
+                &at_inputs,
+                batch,
+                Seed::Transition(&scaled),
+                on,
+                (&mut *lambda, frozen),
+                host,
+                &mut rest,
+            )?;
+            if read.amplitudes.len() != count {
+                return Err(Error::numerical(format!(
+                    "{WHO}: the transition ({bra}, {ket})'s {class:?} walk at the rung {t:e} \
+                     read {} perturbers where the base point read {count}",
+                    read.amplitudes.len(),
+                )));
+            }
+            for (d, v) in t_dot.iter_mut().zip(&read.amplitudes) {
+                *d += coefficient * v;
+            }
+            t_rungs.push(read.amplitudes);
+        }
+    }
+    Ok((t_dot, t_rungs))
+}
+
+/// One tuple of ket N in a coupling (M, N), as its defect is scored: the
+/// coupling's transition tangent along the direction and along its
+/// partner, Δ + η at the ket's η (a kept tuple's own, an empty one's mean
+/// over the pair), and ρ_τ where the pair both populate it.
+#[derive(Clone, Copy)]
+struct Tuple {
+    t_u: f64,
+    t_v: f64,
+    gap: f64,
+    rho: Option<f64>,
+}
+
+/// The coupling defect of each of a coupling's `tuples` on its ket (the
+/// module's "Empty perturbers"): ρ_τ weighted by the tuple's share of the
+/// coupling's first order, max(|Ṫ_u|, |Ṫ_v|) / |Δ + η|, over the largest
+/// such share; zero where no pair populates the tuple, where its
+/// transition tangent is zero, and when every share is.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a score a tuple, as the reverse's own finish"
+)]
+fn coupling_scores(tuples: &[Tuple]) -> Vec<f64> {
+    let share = |t: &Tuple| t.t_u.abs().max(t.t_v.abs()) / t.gap.abs();
+    let largest = tuples.iter().map(share).fold(0.0_f64, f64::max);
+    tuples
+        .iter()
+        .map(|t| match t.rho {
+            Some(rho) if largest > 0.0 => rho * share(t) / largest,
+            _ => 0.0,
+        })
+        .collect()
+}
+
+/// Every refused pair of the call in one `Numerical` error, the couplings'
+/// first, or none.
+fn refusal(couplings: &[String], kets: &[String]) -> Option<Error> {
+    if couplings.is_empty() && kets.is_empty() {
+        return None;
+    }
+    let all: Vec<&str> = couplings.iter().chain(kets).map(String::as_str).collect();
+    Some(Error::numerical(format!(
+        "{WHO}: {} empty tuple(s) (|N| <= 1e-14) a direction and its partner both populate have \
+         H not proportional to N on the pair, their weighted defect past {DEFECT:e} ({} in a \
+         coupling, {} on a ket's own tables); the couplings have no Hessian on those pairs: {}",
+        all.len(),
+        couplings.len(),
+        kets.len(),
+        all.join("; ")
+    )))
 }
 
 /// Whether a ket's perturber `t` is one the energy's guard drops: |N| ≤
@@ -1100,11 +1359,12 @@ fn derivative(class: Class, read: &Report, rungs: &[Report], s: f64) -> Result<R
     Ok(dot)
 }
 
-/// A table's second derivative along the line, the seven-point second
+/// A transition's T second table along the line, the seven-point second
 /// difference `(Σ_k w_k (A(k s) + A(−k s)) − 490 A(0)) / 180 s²`, `w =
 /// (270, −27, 2)`, of its reads `at` at the point and `rungs` at the six
 /// shifted ones ([`LINE`]'s order, + then −): exact for A of degree at
-/// most seven, so for N, H and T ([`super::sc_hvp`], "Empty perturbers").
+/// most seven, as a ket's N and H second tables, which are
+/// [`super::sc_hvp`]'s lines' ("Empty perturbers").
 #[allow(
     clippy::disallowed_methods,
     reason = "a double a perturber, as the reverse's own finish"
@@ -1280,5 +1540,90 @@ impl Fixed {
                 (tau_dot * n * n + 2.0 * tau * n * n_dot) / d2 - 2.0 * tau * n * n * d_dot / d3;
         }
         f
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::{Tuple, coupling_scores, refusal};
+    use crate::nevpt2::sc_hvp::Pair;
+
+    const DELTA: f64 = 0.75;
+
+    /// A kept tuple of the coupling, its η its own: it sets the scale and
+    /// scores nothing.
+    const KEPT: Tuple = Tuple {
+        t_u: 0.4,
+        t_v: -0.2,
+        gap: 1.1,
+        rho: None,
+    };
+
+    /// The empty tuple a pair populates, its tables `pair`, at transition
+    /// tangents (t_u, t_v).
+    fn empty(pair: &Pair, (t_u, t_v): (f64, f64)) -> Tuple {
+        let eta = 0.5 * (pair.huu / pair.nuu + pair.hvv / pair.nvv);
+        Tuple {
+            t_u,
+            t_v,
+            gap: DELTA + eta,
+            rho: Some(pair.defect(DELTA)),
+        }
+    }
+
+    /// The coupling score is zero on a proportional pair (u, 2u) and on a
+    /// tuple with a zero transition tangent, and positive on a generic pair
+    /// (the module's "Empty perturbers", Partners).
+    #[test]
+    fn the_coupling_score_is_zero_on_a_proportional_pair_and_a_zero_tangent() {
+        let (nuu, huu) = (0.5, -0.125);
+        let proportional = Pair {
+            nuu,
+            huu,
+            nvv: 4.0 * nuu,
+            hvv: 4.0 * huu,
+            nuv: 2.0 * nuu,
+            huv: 2.0 * huu,
+        };
+        let generic = Pair {
+            nuu,
+            huu,
+            nvv: 0.3,
+            hvv: 0.2,
+            nuv: 0.1,
+            huv: 0.05,
+        };
+        let scores = coupling_scores(&[
+            KEPT,
+            empty(&proportional, (0.3, 0.6)),
+            empty(&generic, (0.0, 0.0)),
+            empty(&generic, (0.25, -0.1)),
+        ]);
+        assert_eq!(scores[..3], [0.0; 3], "{scores:?}");
+        assert!(scores[3] > 0.1, "{scores:?}");
+        assert_eq!(
+            coupling_scores(&[empty(&generic, (0.0, 0.0))]),
+            [0.0],
+            "a coupling with no first order scores nothing"
+        );
+    }
+
+    /// A refused set of two pairs is named in one `Numerical` error, the
+    /// coupling's first.
+    #[test]
+    fn a_refused_set_is_named_in_one_error_couplings_first() {
+        assert!(refusal(&[], &[]).is_none());
+        let coupling = "coupling (1, 0), Si tuple 3, direction 0 and its partner: rho_tau 2e-1";
+        let ket = "state 0, Si perturber 3, direction 0 and its partner: rho_tau 2e-1";
+        let e = refusal(&[coupling.to_owned()], &[ket.to_owned()]).expect("two refused pairs");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        let message = e.to_string();
+        let (at_coupling, at_ket) = (message.find(coupling), message.find(ket));
+        assert!(
+            at_coupling.is_some() && at_ket.is_some() && at_coupling < at_ket,
+            "{message}"
+        );
     }
 }
