@@ -74,6 +74,7 @@ mod nevpt2_sc_hvp_empty_device;
 mod nevpt2_streamed_bars_device;
 mod nevpt2_streamed_device;
 mod nevpt2_tangent_device;
+mod nevpt2_weight_tangents_device;
 mod nevpt2_zc;
 mod nevpt2_zc_device;
 mod orbital_pairs;

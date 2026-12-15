@@ -1,0 +1,37 @@
+{
+  "cases": {
+    "weights": {
+      "difference": [
+        [
+          0.1061452553940588,
+          -0.15601663880439767,
+          0.007211915637059955,
+          0.042659467773269455
+        ],
+        [
+          0.1182054795467072,
+          0.2284495327636288,
+          0.18821638289597095,
+          -0.5348713952062596
+        ]
+      ],
+      "value": [
+        0.308516652189897,
+        0.30105640066568484,
+        0.21958774076310056,
+        0.1708392063813177
+      ]
+    }
+  },
+  "directions": [
+    33641,
+    33642
+  ],
+  "h": 0.0009765625,
+  "provenance": {
+    "card": "AMD Radeon RX 9060 XT",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_weight_tangents_device::writes_the_difference_references --test-threads=1",
+    "revision": "7d20edffab1a-dirty"
+  },
+  "seed": 3364
+}

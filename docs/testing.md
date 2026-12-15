@@ -3029,7 +3029,9 @@ stationarity (`nevpt2_adjoint_device.rs`, `nevpt2_sc_adjoint_device.rs`,
 `nevpt2_qd_lagrangian_stationarity_device.rs`,
 `nevpt2_qd_lagrangian_dynamic_stationarity_device.rs`,
 `nevpt2_qd_coupling_device.rs`), with the NEVPT2 Hessian's tangent and
-product (`nevpt2_tangent_device.rs`, `nevpt2_sc_hvp_device.rs`), each a
+product (`nevpt2_tangent_device.rs`, `nevpt2_sc_hvp_device.rs`) and the
+dynamic weights' slot ẇ against the weights' own difference
+(`nevpt2_weight_tangents_device.rs`, host arithmetic), each a
 module of its `device` binary (`mcscf/gpu/tests/device/`). The NEVPT2
 gradients' and couplings' whole-calculation differences are generators of
 the next paragraph's kind: the frozen-core single-state gradient's over
