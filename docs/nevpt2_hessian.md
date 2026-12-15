@@ -571,11 +571,18 @@ and the Z terms at the converged weights and the dynamic z. In the total-derivat
 corrections are
 
 ```text
-dynamic_first   H′_xy = Σ_rs W′_rs (dE_s/dx D_y a_r + dE_s/dy D_x a_r)
+dynamic_first   H′_xy = Σ_rs W′_rs (dE_s/dx D_y a_r + dE_s/dy D_x a_r) + Σ_r ẇ^x_r ṗ_r(t_y)
 dynamic_second  H″_xy = Σ_rst W″_rst (a_r + p_r) dE_s/dx dE_t/dy
 ```
 
-`dynamic_hessian::corrections`' two, at NEVPT2's a_r and a_r + p_r.
+`dynamic_hessian::corrections`' two, at NEVPT2's a_r and a_r + p_r, and
+the product's weight row ⟨ẇ^x, ṗ(t_y)⟩ taken once, never with (x ↔ y)
+added: the product along t_y, ẇ^y in its slot, gives ẇ^y's cross terms
+in its other rows, so H′ alone is not symmetric and the assembled
+Hessian is. They are `fb_mcscf::nevpt2::hessian`'s `dynamic_first`,
+which takes ẇ, D a and ṗ per coordinate, and `dynamic_second`, beside
+`hessian_tangents::weight_tangents`' ẇ^x = W′ dE/dx; with no β all three
+are zero.
 Each statement names the fixed-weight piece it reuses: the CP columns are
 the CASSCF Hessian's dynamic ones, E_ρ's three places the fixed-weight
 ones at v, the Z terms the fixed-weight ones at the dynamic z, the
@@ -589,8 +596,9 @@ With W′ = W″ = 0, q, u, ẇ and both corrections vanish and this is the
 fixed-weight Hessian at the converged weights.
 
 **What it refuses beyond the fixed-weight Hessian's**: a root whose weight
-is under **1e-6**, naming β, the CASSCF Hessian's floor (a CP column's CI
-error grows as τ / w_r); a pivot of `1 + M W′` or `1 + M W′ᵀ` at or under
+is under **1e-6** (`hessian_tangents::WEIGHT_FLOOR`, refused by
+`weight_tangents` and `dynamic_second`), naming β, the CASSCF Hessian's
+floor (a CP column's CI error grows as τ / w_r); a pivot of `1 + M W′` or `1 + M W′ᵀ` at or under
 1e-12 of the largest, `Numerical` naming β; two converged weights that
 agree, above.
 
