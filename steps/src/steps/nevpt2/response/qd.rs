@@ -33,6 +33,7 @@ use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
+use crate::steps::hessian::sum::Hessian;
 
 /// A QD coupling's scratch and lease, its point's space and active-space
 /// integrals, and `[nac] mult_ediff`, which [`solve`] hands to
@@ -301,13 +302,17 @@ pub(super) struct QdRecord {
 }
 
 /// `[casscf] nroots`, and past one root the QD state's part of the
-/// `Output` on the heap, the state `[gradient] root`: H_eff's eigenvalues,
-/// the mix and Θ a root or pair each, ζ's pair matrix `nroots²`.
+/// `Output` on the heap, the state `[nac] states`' bra, else `[gradient]
+/// root`, else `[hessian] root` (the eigenvector step's state), else 0:
+/// H_eff's eigenvalues, the mix and Θ a root or pair each, ζ's pair matrix
+/// `nroots²`.
 pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> (usize, Option<Qd>) {
     let r = shared.options::<CasscfStep>().nroots;
+    let root = (shared.options::<Gradient<Scf>>().root)
+        .or(shared.options::<Hessian<Scf>>().root)
+        .unwrap_or(0);
     let qd = (r > 1).then(|| Qd {
-        state: super::nac::states(&shared.config)
-            .map_or(shared.options::<Gradient<Scf>>().root.unwrap_or(0), |s| s.0),
+        state: super::nac::states(&shared.config).map_or(root, |s| s.0),
         eigenvalues: budget.heap(r),
         mix: budget.heap(r),
         pairs: budget.heap(r * r),
