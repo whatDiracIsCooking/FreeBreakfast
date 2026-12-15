@@ -144,6 +144,37 @@
 //! chunk's and every chunk's in order. The five parts are #4018's: a call
 //! with `parts` is refused.
 //!
+//! # The QD body
+//!
+//! [`qd_adjoint_tangent`] is [`adjoint_tangent`] over a state average
+//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"; the README's
+//! "The SC-QD Hessian-vector product in (h, B, {c_r})"): the tangent of
+//! [`qd_adjoint()`]'s h̄, Λ and every root's raw ȳ_r, E\[W\]'s adjoint at
+//! fixed weights and any W, along (ḣ, Ḃ, {ċ_r}), the pair walk backwards
+//! and its second order passed in, so SC-QD's walk and PC-QD's (#3362)
+//! feed the one body. The kept pass is [`qd_adjoint()`]'s bars (the shared
+//! ones and each root's own RDMs', folded) and each ordered pair's
+//! transition bars, kept as the walk hands them over and folded into dm3's
+//! by the traces' adjoint. Per direction:
+//!
+//! - **Jᵀ Ė**: the pair walk's second order along [`qd_builders_tangent`]'s
+//!   tangent onto the shared bars, each root's own and Λ̇, each pair's
+//!   transition bars' tangent folded and through `trans_rdm3_adjoint` at
+//!   (c_M, c_N) onto ẏ_M and ẏ_N; the frame and the table backwards but the
+//!   traces, γ̄_SA's tangent collecting in the shared dm1 bar; each root's
+//!   own step, w_r γ̄_SA's tangent onto its dm1 bar, the traces' adjoint
+//!   and `rdm3_adjoint` at c_r onto ẏ_r; then the integrals, as one root's.
+//! - **J̇ᵀ Ē**: the table's one-slot terms at the shared Ē; each root's
+//!   (tu|vw) tangent and its bra/ket share at c_r ± s ċ_r by polarization,
+//!   at its own Ē, as one root's; and each pair's at its fixed dm3 bar: the
+//!   transition dm3 is bilinear in (bra, ket), so one `trans_rdm3_adjoint`
+//!   at (ċ_M, ċ_N) is both roots' share.
+//!
+//! **The weight slot** is the direction's fourth entry, the weights'
+//! tangent ẇ as [`qd_builders_tangent`] takes it: not built (#4088), so a
+//! direction with one is refused `Unsupported`. At one root of weight 1
+//! and W = \[1\] it is [`adjoint_tangent`]'s arithmetic.
+//!
 //! # PC
 //!
 //! [`pc_hessian_product`] is the same body with PC's walks in SC's places
@@ -180,12 +211,15 @@
 //! | `sc_hessian_product`, `ScHessianProduct`, `AdjointTangent` | [`sc_hessian_product`], [`ScHessianProduct`], the caller's `product` in [`product_len`]'s layout |
 //! | `hessian_product`'s projection and normalization terms | [`sc_hessian_product`]'s, the module's "The product on the sphere" |
 //! | `sc_hessian_product_footprint` | [`sc_hessian_product_scratch`] |
+//! | `qd_hessian_product`'s body along (ḣ, Ḃ, {ċ_r}), `QdProductWalk`'s `adjoint` and `hvp`, `QdFixedBars` | [`qd_adjoint_tangent`], the two closures, the kept bars and pairs |
+//! | `qd_rdms_tangent` | the QD sweep's pair and root steps |
+//! | `qd_hessian_product_footprint`'s body | [`qd_adjoint_tangent_scratch`] |
 
 use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3};
+use fb_ci::rdm::{rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3, trans_rdm3_adjoint};
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -204,13 +238,16 @@ use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::pc_adjoint::{Held, class_energy_walk, matrices_len};
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
 use super::pc_lift::{Lift, class_lift, lift_scratch};
+use super::qd_adjoint::{
+    self, Handoff, QdAdjoint, QdBuilt, off_diagonal, own_len, qd_adjoint, traces_adjoint,
+};
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch, einsum_adjoint,
-    term_adjoint,
+    term_adjoint, transition_len,
 };
 use super::sc_hvp::{EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch};
-use super::tangent::builders_tangent;
+use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
 use super::zc;
 use super::{pc, pc_adjoint, pc_hvp, sc_hvp};
 use crate::{OP_N, OP_T};
@@ -606,7 +643,7 @@ fn term_back(
 )]
 #[allow(
     clippy::too_many_lines,
-    reason = "the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
+    reason = "the walk, the frame and the table, the RDMs, then the integrals, in order"
 )]
 #[allow(
     clippy::type_complexity,
@@ -636,7 +673,6 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     work: &mut PartMut<'_, f64>,
 ) -> Result<R> {
     let s = x.shape;
-    let (m, q, cw) = (s.m(), s.q, s.cw);
     let total = f.arrays_len();
     let stream = gpu.stream();
     stream.zero(h_k)?;
@@ -697,9 +733,176 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         hvp(x, dot, &mut energy_bars, (lambda_k, 0), host, work)?
     };
 
+    // 1. to 3. The frame, the table and B_cc's diagonal backwards.
+    table_back(
+        gpu,
+        f,
+        (x, dot, fixed),
+        &mut runs,
+        (e_core, e_virt),
+        true,
+        h_k,
+        host,
+        work,
+    )?;
+
+    // 4. The RDMs: Ė's bars onto ẏ and (tu|vw)'s, then (tu|vw)'s tangent
+    // at Ē's f3 bars, dm3's zero, onto ẏ.
+    {
+        let [
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            eri_b,
+            dm3_b,
+            f3ca_b,
+            f3ac_b,
+            ..,
+        ] = &mut runs;
+        let len = |w| rdm3_adjoint_scratch_len(s.a, w, true);
+        let f3 = (
+            part(&*f3ca_b, 0, f3ca_b.len()),
+            part(&*f3ac_b, 0, f3ac_b.len()),
+        );
+        rdm3_adjoint(
+            gpu,
+            strings,
+            vector,
+            &x.get(F::Eri),
+            &part(&*dm3_b, 0, dm3_b.len()),
+            Some(f3),
+            y_k,
+            eri_b,
+            &mut tile_of(work, vector.len(), len),
+        )?;
+        let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac)));
+        let Spares {
+            zero_dm3,
+            y: [y0, y1],
+            eri: [eri0, eri1],
+            moved,
+        } = spares;
+        rdm3_adjoint(
+            gpu,
+            strings,
+            vector,
+            &dot.get(F::Eri),
+            &*zero_dm3,
+            fixed_f3(),
+            y0,
+            eri0,
+            &mut tile_of(work, vector.len(), len),
+        )?;
+        let along = Block::whole(&[vector.len()]);
+        permute(gpu, 1.0, (&*y0, &along), 1.0, (y_k, &along))?;
+        // The CI slot (the module's "The CI slot"): y's and (tu|vw)'s bars
+        // at c ± s u, Ē's dm3 and f3 bars, by polarization.
+        if let Some(step) = step {
+            polarized(
+                gpu,
+                strings,
+                (vector, cd, step),
+                (&x.get(F::Eri), &fixed.get(F::Dm3), fixed_f3()),
+                ([y0, y1], [eri0, eri1], moved),
+                (y_k, eri_b),
+                work,
+            )?;
+        }
+    }
+
+    // 5. and 6. (tu|vw)'s bar onto h2e's, the integrals backwards, and
+    // the symmetrization.
+    integrals_back(gpu, f, (x, dot, fixed), &mut runs, (h_k, lambda_k), work)?;
+    Ok(report)
+}
+
+/// The bra/ket share of `rdm3_adjoint` at Ē's dm3 and f3 bars (the
+/// module's "The CI slot"): y's and (tu|vw)'s bars at `c ± step u`, their
+/// difference over `2 step` onto `y_k` and `eri_b`, the spares' two bars
+/// of each and the moved vector its room.
+#[allow(
+    clippy::type_complexity,
+    reason = "the point and the line, the bars, the spares and the two outputs"
+)]
+fn polarized(
+    gpu: &GpuResources,
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    (vector, cd, step): (&impl DeviceSlice<f64>, Part<'_, f64>, f64),
+    (eri, dm3, f3): (
+        &Part<'_, f64>,
+        &Part<'_, f64>,
+        Option<(Part<'_, f64>, Part<'_, f64>)>,
+    ),
+    ([y0, y1], [eri0, eri1], moved): (
+        [&mut PartMut<'_, f64>; 2],
+        [&mut PartMut<'_, f64>; 2],
+        &mut PartMut<'_, f64>,
+    ),
+    (y_k, eri_b): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    work: &mut PartMut<'_, f64>,
+) -> Status {
+    let (n_det, a, a4) = (vector.len(), strings.0.n_orbitals(), eri0.len());
+    let len = |w| rdm3_adjoint_scratch_len(a, w, true);
+    let along = Block::whole(&[n_det]);
+    for (sign, y, e) in [(1.0, &mut *y0, &mut *eri0), (-1.0, &mut *y1, &mut *eri1)] {
+        gpu.stream().copy_device(moved, &part(vector, 0, n_det))?;
+        permute(gpu, sign * step, (&cd, &along), 1.0, (&mut *moved, &along))?;
+        rdm3_adjoint(
+            gpu,
+            strings,
+            &*moved,
+            eri,
+            dm3,
+            f3,
+            y,
+            e,
+            &mut tile_of(work, n_det, len),
+        )?;
+    }
+    let half = 0.5 / step;
+    let whole4 = Block::whole(&[a4]);
+    for (scale, y, e) in [(half, &*y0, &*eri0), (-half, &*y1, &*eri1)] {
+        permute(gpu, scale, (y, &along), 1.0, (&mut *y_k, &along))?;
+        permute(gpu, scale, (e, &whole4), 1.0, (&mut *eri_b, &whole4))?;
+    }
+    Ok(())
+}
+
+/// Steps 1 to 3 of a sweep over the shared bars `runs` (the module's
+/// "Forward over reverse"): the frame backwards, ε's bars' tangents up,
+/// the table backwards (each term's Jᵀ Ė at Ė's output bar and its J̇ᵀ Ē,
+/// one other operand at its tangent, at Ē's), the traces among them where
+/// `traces` (a QD sweep takes them each root's own), its h blocks onto
+/// `h_k`, and B_cc's diagonal's bar onto B_cc's.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the three arrays, the bars, ε's, the traces, ḣ̄, the host end and the work"
+)]
+fn table_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (x, dot, fixed): (&Built<'_>, &Built<'_>, &Built<'_>),
+    runs: &mut [PartMut<'_, f64>],
+    (e_core, e_virt): (Vec<f64>, Vec<f64>),
+    traces: bool,
+    h_k: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Status {
+    let s = x.shape;
+    let (m, q, cw) = (s.m(), s.q, s.cw);
+
     // 1. The frame backwards.
     for (field, whole_core, rows) in [(F::Si, F::SiW, s.a), (F::Sir, F::SirW, s.v)] {
-        let (bar, to) = read_write(&mut runs, field, whole_core)?;
+        let (bar, to) = read_write(runs, field, whole_core)?;
         let at = Block::of(&[rows, cw], &[0, s.f], &[rows, s.c]);
         permute(
             gpu,
@@ -716,7 +919,11 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     // J̇ᵀ Ē, one other operand at its tangent, at Ē's.
     let per_electron = 1.0 / f.electrons as f64;
     let delta_a = x.get(F::DeltaA);
-    for build in BUILDS.iter().rev() {
+    for build in BUILDS
+        .iter()
+        .rev()
+        .filter(|b| traces || !matches!(b.out, F::Dm1 | F::Dm2))
+    {
         let out_dims = s.dims(build.out);
         for t in build.terms {
             let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
@@ -733,7 +940,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             let delta = t.delta.map_or(delta_a, |d| x.get(d));
             for (k, &op) in t.ops.iter().enumerate() {
                 {
-                    let (out_bar, to) = read_write(&mut runs, build.out, op)?;
+                    let (out_bar, to) = read_write(runs, build.out, op)?;
                     term_back(
                         gpu,
                         t,
@@ -784,110 +991,44 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     }
 
     // 3. B_cc's diagonal's bar onto B_cc's diagonal.
-    {
-        let (bar, to) = read_write(&mut runs, F::Ccd, F::Cc)?;
-        let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
-        permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
-    }
+    let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
+    let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
+    permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))
+}
 
-    // 4. The RDMs: Ė's bars onto ẏ and (tu|vw)'s, then (tu|vw)'s tangent
-    // at Ē's f3 bars, dm3's zero, onto ẏ; (tu|vw)'s onto h2e's, and h2e's
-    // adjoint at Ė's bar and at Ḃ's blocks.
+/// Steps 5 and 6 of a sweep over the shared bars `runs`: (tu|vw)'s bar
+/// onto h2e's, [`h2e_adjoint`] at Ė's h2e bar and at Ḃ's blocks with Ē's,
+/// the builders' blocks onto Λ̇ over the whole core, and ḣ̄ and each Λ̇_L
+/// symmetrized.
+fn integrals_back(
+    gpu: &GpuResources,
+    f: &Functional,
+    (x, dot, fixed): (&Built<'_>, &Built<'_>, &Built<'_>),
+    runs: &mut [PartMut<'_, f64>],
+    (h_k, lambda_k): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+    work: &mut PartMut<'_, f64>,
+) -> Status {
+    let s = x.shape;
+    let (m, q, cw) = (s.m(), s.q, s.cw);
     {
-        let [
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            h2e_b,
-            eri_b,
-            dm3_b,
-            f3ca_b,
-            f3ac_b,
-            ..,
-        ] = &mut runs;
-        let len = |w| rdm3_adjoint_scratch_len(s.a, w, true);
-        let f3 = (
-            part(&*f3ca_b, 0, f3ca_b.len()),
-            part(&*f3ac_b, 0, f3ac_b.len()),
-        );
-        rdm3_adjoint(
-            gpu,
-            strings,
-            vector,
-            &x.get(F::Eri),
-            &part(&*dm3_b, 0, dm3_b.len()),
-            Some(f3),
-            y_k,
-            eri_b,
-            &mut tile_of(work, vector.len(), len),
-        )?;
-        let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac)));
-        let Spares {
-            zero_dm3,
-            y: [y0, y1],
-            eri: [eri0, eri1],
-            moved,
-        } = spares;
-        rdm3_adjoint(
-            gpu,
-            strings,
-            vector,
-            &dot.get(F::Eri),
-            &*zero_dm3,
-            fixed_f3(),
-            y0,
-            eri0,
-            &mut tile_of(work, vector.len(), len),
-        )?;
-        let along = Block::whole(&[vector.len()]);
-        permute(gpu, 1.0, (&*y0, &along), 1.0, (y_k, &along))?;
-        // The CI slot (the module's "The CI slot"): y's and (tu|vw)'s bars
-        // at c ± s u, Ē's dm3 and f3 bars, by polarization.
-        if let Some(step) = step {
-            for (sign, y, eri) in [(1.0, &mut *y0, &mut *eri0), (-1.0, &mut *y1, &mut *eri1)] {
-                gpu.stream()
-                    .copy_device(moved, &part(vector, 0, vector.len()))?;
-                permute(gpu, sign * step, (&cd, &along), 1.0, (&mut *moved, &along))?;
-                rdm3_adjoint(
-                    gpu,
-                    strings,
-                    &*moved,
-                    &x.get(F::Eri),
-                    &fixed.get(F::Dm3),
-                    fixed_f3(),
-                    y,
-                    eri,
-                    &mut tile_of(work, vector.len(), len),
-                )?;
-            }
-            let half = 0.5 / step;
-            let a4 = Block::whole(&[s.a.pow(4)]);
-            for (scale, y, eri) in [(half, &*y0, &*eri0), (-half, &*y1, &*eri1)] {
-                permute(gpu, scale, (y, &along), 1.0, (&mut *y_k, &along))?;
-                permute(gpu, scale, (eri, &a4), 1.0, (&mut *eri_b, &a4))?;
-            }
-        }
+        let (eri_b, h2e_b) = read_write(runs, F::Eri, F::H2e)?;
         let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
         permute(
             gpu,
             1.0,
-            (&part(&*eri_b, 0, eri_b.len()), &from),
+            (&eri_b, &from),
             1.0,
             (h2e_b, &Block::whole(&[s.a; 4])),
         )?;
+    }
+    {
         let mut lambda = part_mut(lambda_k, 0, m * m * q);
+        let h2e_b = &runs[F::H2e as usize];
         h2e_adjoint(
             gpu,
             &f.counts,
             &x.blocks(),
-            &part(&*h2e_b, 0, h2e_b.len()),
+            &part(h2e_b, 0, h2e_b.len()),
             (&mut lambda, 0),
             work,
         )?;
@@ -901,7 +1042,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         )?;
     }
 
-    // 5. The builders' blocks onto Λ̇ over the whole core.
+    // The builders' blocks onto Λ̇ over the whole core.
     {
         let whole_core = Counts {
             core: cw,
@@ -928,10 +1069,757 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         )?;
     }
 
-    // 6. ḣ̄ and each Λ̇_L symmetrized.
+    // ḣ̄ and each Λ̇_L symmetrized.
     symmetrize(gpu, h_k, (m, 1), work)?;
-    symmetrize(gpu, lambda_k, (m, q), work)?;
-    Ok(report)
+    symmetrize(gpu, lambda_k, (m, q), work)
+}
+
+/// [`qd_adjoint_tangent`]'s name in its errors.
+const QD_WHO: &str = "nevpt2::qd_adjoint_tangent";
+
+/// The head [`qd_adjoint_tangent`] holds over `roots` roots: each ordered
+/// pair's transition bars twice (Ē's, folded, and one direction's Ė, as
+/// the walk hands them over; dm1, dm2 and dm3 each), then
+/// [`adjoint_tangent`]'s spares.
+fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
+    2 * roots * roots.saturating_sub(1) * transition_len(s.a) + spares_len(s, n_det)
+}
+
+/// The `(device, pinned)` doubles of scratch [`qd_adjoint_tangent`] takes
+/// over `roots` roots of `n_det` determinants each, `walks` the more of
+/// the QD walk backwards' and of its second order's: a held head (each
+/// ordered pair's transition bars, Ē's and a direction's Ė, held whole,
+/// and [`Functional::adjoint_tangent_scratch`]'s spares) and the more of
+/// [`Functional::tangent_scratch`]'s and [`qd_adjoint::adjoint_scratch`]'s
+/// at the walks', which take the rest in turn; pinned, the more of theirs.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 0,
+///     electrons: 4,
+/// };
+/// let one = qd_adjoint_tangent_scratch(&f, 1, 36, (1 << 20, 64)).unwrap();
+/// let two = qd_adjoint_tangent_scratch(&f, 2, 36, (1 << 20, 64)).unwrap();
+/// // Two roots hold two ordered pairs' transition bars twice.
+/// assert_eq!(two.0 - one.0, 2 * 2 * (16 + 4usize.pow(4) + 4usize.pow(6)));
+/// ```
+///
+/// # Errors
+/// [`Functional::tangent_scratch`]'s and [`qd_adjoint::adjoint_scratch`]'s.
+pub fn qd_adjoint_tangent_scratch(
+    f: &Functional,
+    roots: usize,
+    n_det: usize,
+    walks: (usize, usize),
+) -> Result<(usize, usize)> {
+    let (td, tp) = f.tangent_scratch(n_det)?;
+    let (ad, ap) = qd_adjoint::adjoint_scratch(f, n_det, walks)?;
+    Ok((
+        qd_held_len(&Shape::of(f), roots, n_det) + td.max(ad),
+        tp.max(ap),
+    ))
+}
+
+/// The tangent of [`qd_adjoint()`]'s h̄, Λ and every root's ȳ, E\[W\]'s
+/// adjoint at `weights`, along each direction (ḣ, Ḃ, {ċ_r}) at the point
+/// `(h_mo, b_mo, vectors)` (the module's "The QD body"), the QD walk
+/// backwards and its second order passed in as `walks`.
+///
+/// The roots are stacked as [`qd_adjoint()`] takes them, root r at
+/// `r n_det`. Direction k's ḣ is at `h_dot + k n_mo²`, its Ḃ at
+/// `b_dot + k n_aux n_mo²` and every root's ċ_r at
+/// `c_dot + (k n + r) n_det`, raw, as [`qd_builders_tangent`] takes them;
+/// the fourth entry is the weights' tangent ẇ, which must be `None` (the
+/// weight slot is #4088's). First [`qd_adjoint()`] runs with `walks.0`, its
+/// arrays in `value`'s head, its bars Ē kept in `bars` and each ordered
+/// pair's transition bars kept as the walk hands them over, its adjoints
+/// written to `adjoint`, `(h̄, Λ, ȳ)`; then [`qd_builders_tangent`] fills
+/// `value` and `tangents`; then per direction `walks.1` takes the
+/// value's and the direction's [`QdBuilt`] and adds Ė onto bars laid as
+/// [`qd_adjoint()`] lays them (zeroed, one [`EnergyBars`] a root), Λ's
+/// tangent onto Λ (zeroed) and hands each ordered pair's transition bars'
+/// tangent over, returning the walk's report for that direction; the
+/// sweep writes direction k's ḣ̄, Λ̇ and every root's ẏ_r at `k n_mo²`,
+/// `k n_aux n_mo²` and `(k n + r) n_det` of `product`, in [`qd_adjoint()`]'s
+/// layouts, ḣ̄ and each Λ̇_L symmetrized and ẏ raw. It returns
+/// [`qd_adjoint()`]'s result and each direction's report.
+///
+/// `value` holds [`qd_outputs_len`] doubles, `tangents` that a direction,
+/// `bars` and `bar_dot` [`qd_adjoint::arrays_len`]'s second count each;
+/// `scratch` and the host end hold [`qd_adjoint_tangent_scratch`]'s at the
+/// walks'.
+///
+/// SC's walks are
+/// [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)
+/// and [`sc_effective_hamiltonian_hvp_partnered`](super::qd_hvp::sc_effective_hamiltonian_hvp_partnered), whose
+/// [`QdEmptyReport`](super::qd_hvp::QdEmptyReport) is the report:
+///
+/// ```no_run
+/// # use fb_core::error_handling::Result;
+/// # use fb_core_gpu::budget::PinnedBuf;
+/// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
+/// # use fb_ci::strings::DeviceStringSet;
+/// # use fb_mcscf::nevpt2::adjoint::Functional;
+/// # use fb_mcscf::nevpt2::hessian_product::qd_adjoint_tangent;
+/// # use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
+/// # use fb_mcscf::nevpt2::qd_hvp::{QdEmptyReport, sc_effective_hamiltonian_hvp_partnered};
+/// # use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
+/// # #[allow(clippy::too_many_arguments)]
+/// # fn run(
+/// #     gpu: &GpuResources,
+/// #     f: &Functional,
+/// #     integrals: (Part<'_, f64>, Part<'_, f64>),
+/// #     strings: (&DeviceStringSet, &DeviceStringSet),
+/// #     vectors: Part<'_, f64>,
+/// #     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+/// #     buffers: [PartMut<'_, f64>; 4],
+/// #     adjoint: [PartMut<'_, f64>; 3],
+/// #     product: [PartMut<'_, f64>; 3],
+/// #     host: &mut Option<PinnedBuf<f64>>,
+/// #     scratch: &mut PartMut<'_, f64>,
+/// # ) -> Result<(QdAdjoint<Vec<ClassEnergies>>, Vec<QdEmptyReport>)> {
+/// // Two roots at weights (0.6, 0.4), W a state's R Rᵀ.
+/// let (weights, w) = ([0.6, 0.4], [0.64, 0.48, 0.48, 0.36]);
+/// let [mut value, mut tangents, mut bars, mut bar_dot] = buffers;
+/// let [mut h_bar, mut lambda, mut y] = adjoint;
+/// let [mut h_dot, mut lambda_dot, mut y_dot] = product;
+/// let (h, b, c) = directions;
+/// qd_adjoint_tangent(
+///     gpu,
+///     f,
+///     &weights,
+///     integrals,
+///     strings,
+///     &vectors,
+///     (h, b, c, None),
+///     (
+///         |qd, bars, lambda, transition, host, scratch| {
+///             sc_effective_hamiltonian_adjoint(
+///                 gpu, &f.counts, &qd.blocks(), &qd.pairs(), &w, Batch::Budget, bars,
+///                 lambda, transition, host, scratch,
+///             )
+///         },
+///         |x, dot, bars, (lambda, frozen), transition, host, scratch| {
+///             let (blocks, pairs) = (dot.blocks(), dot.pairs());
+///             sc_effective_hamiltonian_hvp_partnered(
+///                 gpu, &f.counts, &x.blocks(), &x.pairs(), &w, Batch::Budget,
+///                 &[(&blocks, &pairs[..])], &[], bars,
+///                 (std::slice::from_mut(lambda), frozen),
+///                 |_, bra, ket, got| transition(bra, ket, got), host, scratch,
+///             )
+///             .map(|(_, mut reports)| reports.remove(0))
+///         },
+///     ),
+///     (&mut value, &mut tangents, &mut bars, &mut bar_dot),
+///     (&mut h_bar, &mut lambda, &mut y),
+///     (&mut h_dot, &mut lambda_dot, &mut y_dot),
+///     host,
+///     scratch,
+/// )
+/// # }
+/// ```
+///
+/// # Errors
+/// `Unsupported`, before anything is enqueued, for a weight slot ẇ, not
+/// built (#4088); `InvalidConfig`, before anything is enqueued, for a
+/// `vectors`, a `y` or a `product`'s ẏ not one vector a root (and a
+/// direction), a `scratch` under its held head, or `n_det` past the
+/// BLAS's 32-bit dispatch; [`qd_adjoint()`]'s, [`qd_builders_tangent`]'s and
+/// the walks'; `rdm3_adjoint`'s, `trans_rdm3_adjoint`'s, [`h2e_adjoint`]'s,
+/// and an einsum's, a permute's, a gemv's or a copy's failure.
+///
+/// # Panics
+/// [`qd_adjoint()`]'s and [`qd_builders_tangent`]'s; if the host end is not
+/// home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the tangent is all-electron")]
+#[debug_requires(
+    eq!(directions.0.len() % (f.n_mo() * f.n_mo()), 0),
+    "ḣ is whole n_mo² directions"
+)]
+#[debug_requires(
+    eq!(directions.1.len(), directions.0.len() * f.counts.aux),
+    "Ḃ is n_aux n_mo² a direction"
+)]
+#[debug_requires(
+    eq!(directions.2.len() * f.n_mo() * f.n_mo(), directions.0.len() * vectors.len()),
+    "ċ is every root's vector a direction"
+)]
+#[debug_requires(
+    le!(qd_outputs_len(f, weights.len()), buffers.0.len())
+        && le!(
+            directions.0.len() / (f.n_mo() * f.n_mo()) * qd_outputs_len(f, weights.len()),
+            buffers.1.len()
+        ),
+    "value and tangents hold the outputs"
+)]
+#[debug_requires(
+    le!(qd_adjoint::arrays_len(f, weights.len()).1, buffers.2.len())
+        && le!(qd_adjoint::arrays_len(f, weights.len()).1, buffers.3.len()),
+    "bars and bar_dot hold every bar"
+)]
+#[debug_requires(
+    eq!(adjoint.0.len(), f.n_mo() * f.n_mo())
+        && eq!(adjoint.1.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "h̄ is n_mo² and Λ n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
+    "the product's ḣ̄ and Λ̇ are a direction's ḣ and Ḃ"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "qd_adjoint's, the directions, the second walk and the product"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the checks, the held head, the base adjoint with its pairs kept, the tangent and the sweeps, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the two walks' closures, their arguments spelled out once"
+)]
+#[track_caller]
+pub fn qd_adjoint_tangent<H, T, R>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    integrals: (Part<'_, f64>, Part<'_, f64>),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vectors: &impl DeviceSlice<f64>,
+    directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+    (walk, mut hvp): (
+        impl FnOnce(
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        impl FnMut(
+            &QdBuilt<'_>,
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<R>,
+    ),
+    buffers: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    adjoint: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    product: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(QdAdjoint<T>, Vec<R>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let (h_dot, b_dot, c_dot, w_dot) = directions;
+    if let Some(w) = w_dot {
+        return Err(Error::unsupported(format!(
+            "{QD_WHO}: a weight slot ẇ of {} doubles is given; the weight slot is not built \
+             (#4088)",
+            w.len()
+        )));
+    }
+    let s = Shape::of(f);
+    let (m, q, a) = (s.m(), s.q, s.a);
+    let n = weights.len();
+    let n_det = strings.0.strings().len() * strings.1.strings().len();
+    let (m2, bq, ny) = (m * m, m * m * q, n * n_det);
+    let count = h_dot.len() / m2;
+    let (value, tangents, bars, bar_dot) = buffers;
+    let (h_t, lambda_t, y_t) = product;
+    let held = qd_held_len(&s, n, n_det);
+    if n == 0
+        || vectors.len() != ny
+        || adjoint.2.len() != ny
+        || y_t.len() != count * ny
+        || scratch.len() < held
+    {
+        return Err(Error::config(format!(
+            "{QD_WHO}: {n} roots of {n_det} determinants take vectors and ȳ of {ny} doubles, ẏ \
+             of {} for {count} directions and a scratch of at least {held}; given {}, {}, {} and \
+             {}",
+            count * ny,
+            vectors.len(),
+            adjoint.2.len(),
+            y_t.len(),
+            scratch.len()
+        )));
+    }
+    let n_det32 = i32::try_from(n_det).map_err(|_| {
+        Error::config(format!(
+            "{QD_WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
+        ))
+    })?;
+    let (pairs, tl) = (n * (n - 1), transition_len(a));
+
+    let (mut head, mut work) = split_at_mut(scratch, held);
+    let (mut fixed_pairs, mut rest) = split_at_mut(&mut head, pairs * tl);
+    let (mut pairs_dot, mut rest) = split_at_mut(&mut rest, pairs * tl);
+    let (zero_dm3, mut rest) = split_at_mut(&mut rest, a.pow(6));
+    let (y0, mut rest) = split_at_mut(&mut rest, n_det);
+    let (y1, mut rest) = split_at_mut(&mut rest, n_det);
+    let (moved, mut rest) = split_at_mut(&mut rest, n_det);
+    let (eri0, mut rest) = split_at_mut(&mut rest, a.pow(4));
+    let (eri1, mut norm) = split_at_mut(&mut rest, a.pow(4));
+
+    // Each ċ_r's polarization step, 1 / ‖ċ_r‖, none where ċ_r is zero.
+    #[allow(clippy::disallowed_methods, reason = "a step a root and direction")]
+    let mut steps = Vec::with_capacity(count * n);
+    for k in 0..count * n {
+        let cd = part(&c_dot, k * n_det, n_det);
+        gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, &mut norm)?;
+        let squared = read(gpu, host, &norm)?[0];
+        steps.push((squared > 0.0).then(|| 1.0 / squared.sqrt()));
+    }
+    let mut spares = Spares {
+        zero_dm3,
+        y: [y0, y1],
+        eri: [eri0, eri1],
+        moved,
+    };
+
+    // The base point's adjoint, its bars Ē kept, and each ordered pair's
+    // transition bars as the walk hands them over.
+    let (arrays, _) = qd_adjoint::arrays_len(f, n);
+    let base = {
+        let kept = &mut fixed_pairs;
+        qd_adjoint(
+            gpu,
+            f,
+            weights,
+            integrals,
+            strings,
+            vectors,
+            |qd: &QdBuilt<'_>,
+             bars: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut keep = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                    keep_pair(gpu, (n, bra, ket), got, &mut *kept)?;
+                    transition(bra, ket, got)
+                };
+                walk(qd, bars, lambda, &mut keep, host, scratch)
+            },
+            (&mut part_mut(value, 0, arrays), &mut *bars),
+            adjoint,
+            host,
+            &mut work,
+        )?
+    };
+
+    // The builders' value and every direction's tangent, and Ē's
+    // transition bars folded by the traces' adjoint.
+    let (x, dots) = qd_builders_tangent(
+        gpu,
+        f,
+        weights,
+        integrals,
+        strings,
+        vectors,
+        (h_dot, b_dot, c_dot),
+        None,
+        (value, tangents),
+        host,
+        &mut work,
+    )?;
+    let values = x.qd.pairs();
+    let delta = x.qd.built.get(F::DeltaA);
+    for (k, (bra, ket)) in off_diagonal(n).enumerate() {
+        fold(
+            gpu,
+            (a, f.electrons),
+            delta,
+            &values[bra * n + ket],
+            &mut part_mut(&mut fixed_pairs, k * tl, tl),
+            &mut work,
+        )?;
+    }
+    let total = f.arrays_len();
+    let fixed = Built {
+        shape: s,
+        arrays: part(&*bars, 0, total),
+        epsilon: Vec::new(),
+    };
+    let fixed_own = part(&*bars, total, n * own_len(a));
+    gpu.stream().zero(&mut spares.zero_dm3)?;
+
+    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    let mut reports = Vec::with_capacity(count);
+    for (k, dot) in dots.iter().enumerate() {
+        let mut h_k = part_mut(h_t, k * m2, m2);
+        let mut lambda_k = part_mut(lambda_t, k * bq, bq);
+        let mut y_k = part_mut(y_t, k * ny, ny);
+        let report = qd_sweep(
+            gpu,
+            f,
+            weights,
+            (strings, vectors),
+            (&x.qd, &dot.qd),
+            (&fixed, fixed_own, part(&fixed_pairs, 0, pairs * tl)),
+            &mut hvp,
+            (bar_dot, &mut pairs_dot),
+            (&mut h_k, &mut lambda_k, &mut y_k),
+            (
+                &mut spares,
+                &steps[k * n..(k + 1) * n],
+                part(&c_dot, k * ny, ny),
+            ),
+            host,
+            &mut work,
+        )?;
+        reports.push(report);
+    }
+    Ok((base, reports))
+}
+
+/// The transition bars `got` (dm1, dm2 and dm3) of the ordered pair
+/// `(bra, ket)` of `n` roots copied into its run of `store`, the pairs in
+/// [`off_diagonal`]'s order, [`transition_len`] doubles each.
+fn keep_pair(
+    gpu: &GpuResources,
+    (n, bra, ket): (usize, usize, usize),
+    got: [Part<'_, f64>; 3],
+    store: &mut PartMut<'_, f64>,
+) -> Status {
+    let len: usize = got.iter().map(DeviceSlice::len).sum();
+    let k = bra * (n - 1) + ket - usize::from(ket > bra);
+    let mut at = k * len;
+    for g in got {
+        gpu.stream()
+            .copy_device(&mut part_mut(store, at, g.len()), &g)?;
+        at += g.len();
+    }
+    Ok(())
+}
+
+/// One ordered pair's transition bars in `slot` (dm1, dm2, dm3) folded
+/// into its dm3 bar by the traces' adjoint over the pair's inputs
+/// `values`, as [`qd_adjoint()`]'s hand-off folds them.
+fn fold(
+    gpu: &GpuResources,
+    (a, electrons): (usize, usize),
+    delta: Part<'_, f64>,
+    values: &EnergyInputs<'_>,
+    slot: &mut PartMut<'_, f64>,
+    work: &mut PartMut<'_, f64>,
+) -> Status {
+    let (dm1, mut rest) = split_at_mut(slot, a * a);
+    let (mut dm2, mut dm3) = split_at_mut(&mut rest, a.pow(4));
+    traces_adjoint(
+        gpu,
+        (a, 1.0 / electrons as f64),
+        delta,
+        (values.dm2, values.dm3),
+        part(&dm1, 0, a * a),
+        &mut dm2,
+        &mut dm3,
+        work,
+    )
+}
+
+/// `onto += from`, both `from.len()` long.
+fn add_onto(
+    gpu: &GpuResources,
+    from: &impl DeviceSlice<f64>,
+    onto: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let whole = Block::whole(&[from.len()]);
+    permute(gpu, 1.0, (from, &whole), 1.0, (onto, &whole))
+}
+
+/// One direction's QD sweep (the module's "The QD body"): the pair walk's
+/// second order onto Ė in `bar_dot` and Λ̇, each pair's transition bars'
+/// tangent kept in `pairs_dot`; each pair's Ė folded and onto ẏ_bra and
+/// ẏ_ket at the roots, and Ē's at the direction's (ċ_bra, ċ_ket); the
+/// frame and the table but the traces backwards; each root's own RDM
+/// step, as [`sweep`]'s at its root with w_r γ̄_SA's tangent onto its dm1
+/// bar first; then the integrals, into `(h_k, lambda_k, y_k)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the weights, the strings and the roots, the arrays, Ē, the walk, Ė, the product, the spares, the host end and the work"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the walk, the pairs, the frame and the table, the roots' own, then the integrals, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the second walk's closure, as qd_adjoint_tangent takes it"
+)]
+fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    (strings, vectors): ((&DeviceStringSet, &DeviceStringSet), &impl DeviceSlice<f64>),
+    (x, dot): (&QdBuilt<'_>, &QdBuilt<'_>),
+    (fixed, fixed_own, fixed_pairs): (&Built<'_>, Part<'_, f64>, Part<'_, f64>),
+    hvp: &mut impl FnMut(
+        &QdBuilt<'_>,
+        &QdBuilt<'_>,
+        &mut [EnergyBars<'_>],
+        (&mut PartMut<'_, f64>, usize),
+        &mut Handoff<'_>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<R>,
+    (bar_dot, pairs_dot): (&mut impl DeviceSliceMut<f64>, &mut PartMut<'_, f64>),
+    (h_k, lambda_k, y_k): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+    ),
+    (spares, steps, cd): (&mut Spares<'_>, &[Option<f64>], Part<'_, f64>),
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<R> {
+    let s = x.built.shape;
+    let a = s.a;
+    let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
+    let n = weights.len();
+    let n_det = vectors.len() / n;
+    let (own, tl) = (own_len(a), transition_len(a));
+    let stream = gpu.stream();
+    stream.zero(h_k)?;
+    stream.zero(lambda_k)?;
+    stream.zero(y_k)?;
+    let (_, bars_len) = qd_adjoint::arrays_len(f, n);
+    let mut bars = part_mut(bar_dot, 0, bars_len);
+    stream.zero(&mut bars)?;
+    let c = |r: usize| part(vectors, r * n_det, n_det);
+    let u = |r: usize| part(&cd, r * n_det, n_det);
+    let xs = (&x.built, &dot.built, fixed);
+    let x_pairs = x.pairs();
+    let delta = x.built.get(F::DeltaA);
+    let lens: Vec<usize> = s
+        .lens()
+        .into_iter()
+        .chain((0..n).flat_map(|_| [a2, a4, a6, a6, a6, 0, 0, 0, 0, 0]))
+        .collect();
+    crate::cut(
+        bars,
+        &lens,
+        Vec::new(),
+        |runs: &mut [PartMut<'_, f64>]| {
+            let (shared, owns) = runs.split_at_mut(Field::ALL.len());
+
+            // The pair walk's second order onto Ė, each root's own RDMs' on
+            // its set and the shared fields' on root 0's, onto Λ̇, and each
+            // pair's transition bars' tangent kept.
+            #[allow(
+                clippy::disallowed_macros,
+                reason = "the orbital energies' bars' tangents, a double an orbital"
+            )]
+            let (mut e_core, mut e_virt) = (vec![0.0; s.c], vec![0.0; s.v]);
+            let report = {
+                let [
+                    ..,
+                    h2e_b,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    h1e_b,
+                    sr_b,
+                    _,
+                    _,
+                    _,
+                    _,
+                    si_b,
+                    sir_b,
+                ] = <&mut [PartMut<'_, f64>; 27]>::try_from(&mut *shared).map_err(|_| {
+                    Error::config(format!("{QD_WHO}: the shared bars are not laid out"))
+                })?;
+                let mut first = Some([h1e_b, h2e_b, sr_b, si_b, sir_b].map(|b| whole(b)));
+                let mut energies = Some((&mut e_core[..], &mut e_virt[..]));
+                let mut energy_bars = owns
+                    .chunks_mut(10)
+                    .map(|chunk| {
+                        let [dm1, dm2, dm3, f3ca, f3ac, x1, x2, x3, x4, x5] =
+                            <&mut [PartMut<'_, f64>; 10]>::try_from(chunk).map_err(|_| {
+                                Error::config(format!("{QD_WHO}: a root's bars are not laid out"))
+                            })?;
+                        let [h1e, h2e, h1e_v_sr, h1e_v_si, h1e_v_sir] = first
+                            .take()
+                            .unwrap_or_else(|| [x1, x2, x3, x4, x5].map(|b| whole(b)));
+                        let (e_core, e_virt): (&mut [f64], &mut [f64]) =
+                            energies.take().unwrap_or((&mut [], &mut []));
+                        Ok(EnergyBars {
+                            h1e,
+                            h2e,
+                            h1e_v_sr,
+                            h1e_v_si,
+                            h1e_v_sir,
+                            dm1: whole(dm1),
+                            dm2: whole(dm2),
+                            dm3: whole(dm3),
+                            f3ca: whole(f3ca),
+                            f3ac: whole(f3ac),
+                            e_core,
+                            e_virt,
+                        })
+                    })
+                    .collect::<Result<Vec<EnergyBars<'_>>>>()?;
+                let mut keep = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                    keep_pair(gpu, (n, bra, ket), got, &mut *pairs_dot)
+                };
+                hvp(
+                    x,
+                    dot,
+                    &mut energy_bars,
+                    (lambda_k, 0),
+                    &mut keep,
+                    host,
+                    work,
+                )?
+            };
+
+            // Each pair: Ė folded and through the bra/ket adjoint at the roots
+            // onto ẏ_bra and ẏ_ket, Jᵀ Ė; and Ē's at the direction's
+            // (ċ_bra, ċ_ket), J̇ᵀ Ē, bilinear in (bra, ket), so one call is
+            // both roots' tangent.
+            let Spares {
+                zero_dm3,
+                y: [y0, y1],
+                eri: [eri0, eri1],
+                moved,
+            } = &mut *spares;
+            let moves = steps.iter().any(Option::is_some);
+            for (k, (bra, ket)) in off_diagonal(n).enumerate() {
+                let mut slot = part_mut(pairs_dot, k * tl, tl);
+                fold(
+                    gpu,
+                    (a, f.electrons),
+                    delta,
+                    &x_pairs[bra * n + ket],
+                    &mut slot,
+                    work,
+                )?;
+                let tile = |w| rdm3_adjoint_scratch_len(a, w, false);
+                let at = [
+                    Some((c(bra), c(ket), part(&slot, a2 + a4, a6))),
+                    moves.then(|| (u(bra), u(ket), part(&fixed_pairs, k * tl + a2 + a4, a6))),
+                ];
+                for (bra_v, ket_v, dm3_bar) in at.into_iter().flatten() {
+                    trans_rdm3_adjoint(
+                        gpu,
+                        strings,
+                        (&bra_v, &ket_v),
+                        &dm3_bar,
+                        (&mut *y0, &mut *y1),
+                        &mut tile_of(work, n_det, tile),
+                    )?;
+                    add_onto(gpu, &*y0, &mut part_mut(y_k, bra * n_det, n_det))?;
+                    add_onto(gpu, &*y1, &mut part_mut(y_k, ket * n_det, n_det))?;
+                }
+            }
+
+            // 1. to 3. The frame and the table but the traces backwards, and
+            // B_cc's diagonal: γ̄_SA's tangent collects in the shared dm1 bar.
+            table_back(gpu, f, xs, shared, (e_core, e_virt), false, h_k, host, work)?;
+
+            // 4. Each root's own: w_r γ̄_SA's tangent onto its dm1 bar, the
+            // traces backwards, its RDMs' Ė onto ẏ_r and (tu|vw)'s bar; then
+            // (tu|vw)'s tangent at Ē's f3 bars, dm3's zero, and Ē's bra/ket
+            // share at c_r ± s ċ_r by polarization.
+            let square = Block::whole(&[a, a]);
+            let len = |w| rdm3_adjoint_scratch_len(a, w, true);
+            for (r, chunk) in owns.chunks_mut(10).enumerate() {
+                let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
+                    <&mut [PartMut<'_, f64>; 10]>::try_from(chunk).map_err(|_| {
+                        Error::config(format!("{QD_WHO}: a root's bars are not laid out"))
+                    })?;
+                {
+                    let gamma = &shared[Field::Dm1 as usize];
+                    let gamma = part(gamma, 0, a2);
+                    permute(gpu, weights[r], (&gamma, &square), 1.0, (dm1_b, &square))?;
+                }
+                let at = &x_pairs[r * n + r];
+                traces_adjoint(
+                    gpu,
+                    (a, 1.0 / f.electrons as f64),
+                    delta,
+                    (at.dm2, at.dm3),
+                    part(dm1_b, 0, a2),
+                    dm2_b,
+                    dm3_b,
+                    work,
+                )?;
+                let mut y_r = part_mut(y_k, r * n_det, n_det);
+                rdm3_adjoint(
+                    gpu,
+                    strings,
+                    &c(r),
+                    &x.built.get(F::Eri),
+                    &part(dm3_b, 0, a6),
+                    Some((part(f3ca_b, 0, a6), part(f3ac_b, 0, a6))),
+                    &mut *y0,
+                    &mut *eri0,
+                    &mut tile_of(work, n_det, len),
+                )?;
+                add_onto(gpu, &*y0, &mut y_r)?;
+                add_onto(gpu, &*eri0, &mut shared[Field::Eri as usize])?;
+                let fixed_at = |k: usize| part(&fixed_own, r * own + a2 + a4 + k * a6, a6);
+                let fixed_f3 = || Some((fixed_at(1), fixed_at(2)));
+                rdm3_adjoint(
+                    gpu,
+                    strings,
+                    &c(r),
+                    &dot.built.get(F::Eri),
+                    &*zero_dm3,
+                    fixed_f3(),
+                    &mut *y0,
+                    &mut *eri0,
+                    &mut tile_of(work, n_det, len),
+                )?;
+                add_onto(gpu, &*y0, &mut y_r)?;
+                if let Some(step) = steps[r] {
+                    polarized(
+                        gpu,
+                        strings,
+                        (&c(r), u(r), step),
+                        (&x.built.get(F::Eri), &fixed_at(0), fixed_f3()),
+                        ([&mut *y0, &mut *y1], [&mut *eri0, &mut *eri1], &mut *moved),
+                        (&mut y_r, &mut shared[Field::Eri as usize]),
+                        work,
+                    )?;
+                }
+            }
+
+            // 5. and 6. (tu|vw)'s bar onto h2e's, the integrals backwards, and
+            // the symmetrization.
+            integrals_back(gpu, f, xs, shared, (h_k, lambda_k), work)?;
+            Ok(report)
+        },
+    )
 }
 
 /// The `(device, host end, host work)` doubles [`phi_tangent`] takes at
