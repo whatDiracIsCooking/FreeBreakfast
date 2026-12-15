@@ -83,6 +83,19 @@ Z . g along the displaced Lowdin path, which fb-mcscf's
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
         tools/emit/casscf_hessian_prototype.py --z-terms
+
+With `--zeta` it writes `mcscf/gpu/tests/data/zeta_terms.json` (ZETA,
+#4067; `--zeta <path>` elsewhere), in about ten seconds: at
+casscf_hessian.json's h2o_631g_sa2 and h2o_631g_sa3, every pair's Theta a
+parameter (`Model(every=True)`, `ThirdDerivative::with_rotations` at
+`Every`), a seeded zeta and three columns Lambda, and the mixed differences
+of the zeta term T = sum_{r<s} zeta_sr <c_s|H|c_r> along the displaced
+Lowdin path and the columns (H without E_core and V_nn), which
+fb-mcscf's `zeta_terms_device.rs` and `zeta_terms_xx_device.rs` are held
+to; nothing is written past an estimate of 1e-8 or under a block of 1e-6:
+
+    OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
+        tools/emit/casscf_hessian_prototype.py --zeta
 """
 
 from __future__ import annotations
@@ -141,6 +154,26 @@ Z_COLUMNS = 3
 Z_SCALE = 0.1
 Z_STEP = 4e-3
 Z_ESTIMATE = 1e-8
+# The zeta term's references (#4067): casscf_hessian.json's SA2 and SA3
+# equal-weight water, every pair a zeta pair, a seeded zeta and
+# ZETA_COLUMNS columns at Z_SCALE, the mixed differences of T at ZETA_STEP,
+# each estimate under a tenth of the device's 1e-7 bar and each block's
+# largest element past ten bars, so a missing piece shows.
+ZETA = ROOT / "mcscf/gpu/tests/data/zeta_terms.json"
+ZETA_COMMAND = (
+    "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
+    "tools/emit/casscf_hessian_prototype.py --zeta"
+)
+ZETA_CASES = ("h2o_631g_sa2", "h2o_631g_sa3")
+ZETA_SEED = 3352
+ZETA_COLUMNS = 3
+# 6e-3, not --z-terms' 4e-3: there an lxy sum over the atoms stood 1.09
+# times its estimates (3.1e-11), the rounding the gap R(h) - R(2h) does not
+# always carry; at 6e-3 the truncation, which the gap bounds, leads (worst
+# estimate 2.8e-9, the sums within 0.27 of theirs); 8e-3 put one at 8.9e-9.
+ZETA_STEP = 6e-3
+ZETA_ESTIMATE = 1e-8
+ZETA_BLOCK = 1e-6
 
 WATER = {"atoms": WATER_STRETCHED, "basis": "6-31g.json", "ncas": 4, "nelecas": (2, 2)}
 H2CO = {
@@ -435,10 +468,15 @@ def rotating(weights):
 
 
 class Model:
-    def __init__(self, case, nmo, nelectron, weights):
+    def __init__(self, case, nmo, nelectron, weights, every=False):
         self.weights = np.asarray(weights, dtype=float)
         self.nroots = len(self.weights)
         self.thetas, self.equal_pairs = rotating(self.weights)
+        if every:
+            # Every pair's Theta a parameter, the equal pairs' too, in
+            # (r, s) order (`ThirdDerivative::with_rotations` at `Every`,
+            # #4001; casscf_stretched_reference.py's `Model(every=True)`).
+            self.thetas, self.equal_pairs = sorted(self.thetas + self.equal_pairs), []
         self.nmo = nmo
         self.ncas, self.nelecas = case["ncas"], tuple(case["nelecas"])
         self.ncore = (nelectron - sum(self.nelecas)) // 2
@@ -544,7 +582,9 @@ class Model:
     def weighted_rdms(self, cs, w):
         return self.full_rdms(*self.active_rdms(cs, w))
 
-    def sigma(self, ho, go, cs):
+    def sigma(self, ho, go, cs, core=True):
+        """H c for each root c; with `core` False the active part alone,
+        the core energy's E_core c left out."""
         i, a = slice(0, self.ncore), slice(self.ncore, self.nocc)
         ecore = (
             2 * np.trace(ho[i, i])
@@ -562,12 +602,9 @@ class Model:
         shape = (self.na, self.nb)
         out = np.empty_like(cs)
         for r in range(cs.shape[1]):
-            out[:, r] = (
-                fci.direct_spin1.contract_2e(
-                    h2e, cs[:, r].reshape(shape), self.ncas, self.nelecas
-                ).ravel()
-                + ecore * cs[:, r]
-            )
+            out[:, r] = fci.direct_spin1.contract_2e(
+                h2e, cs[:, r].reshape(shape), self.ncas, self.nelecas
+            ).ravel() + (ecore * cs[:, r] if core else 0.0)
         return out
 
     def one_hot(self, r, s=None):
@@ -1752,10 +1789,11 @@ def check_roots(solver, ref, a, results):
 # --- the z terms at one root: Z.g's differences (#3347) ---------------------
 
 
-def z_basis(model, root):
-    """A singlet CI basis whose first column is the committed root itself
-    (no symmetrization or QR, which may turn its sign): the root's
-    complement in the singlet space."""
+def z_basis(model, roots):
+    """A singlet CI basis whose first columns are the committed roots
+    themselves, (ndet, n) (no symmetrization or QR, which may turn a
+    root's sign), then the roots' complement in the singlet space."""
+    n = roots.shape[1]
     shape = (model.na, model.nb)
     s2 = np.array(
         [
@@ -1765,9 +1803,9 @@ def z_basis(model, root):
     )
     w, u = np.linalg.eigh(0.5 * (s2 + s2.T))
     singlets = u[:, np.abs(w) < 1e-8]
-    rest = singlets - np.outer(root, root @ singlets)
+    rest = singlets - roots @ (roots.T @ singlets)
     u = np.linalg.svd(rest, full_matrices=False)[0]
-    return np.hstack([root[:, None], u[:, : model.nv - 1]])
+    return np.hstack([roots, u[:, : model.nv - n]])
 
 
 def device_pairs(model):
@@ -1806,7 +1844,7 @@ def write_z_terms(path=Z_TERMS):
     doc = json.loads((FIXTURE.parent / "casscf_hessian.json").read_text())
     entry = next(c for c in doc["cases"] if c["name"] == Z_CASE)
     arrays = {k: np.load(FIXTURE.parent / v) for k, v in entry["arrays"].items()}
-    c0, root = arrays["c"], arrays["ci"][:, 0]
+    c0, root = arrays["c"], arrays["ci"][:, :1]
     atoms = [(a["symbol"], tuple(a["coord"])) for a in entry["atoms"]]
     case = {
         "atoms": atoms,
@@ -1941,6 +1979,238 @@ def write_z_terms(path=Z_TERMS):
     return True
 
 
+# --- the zeta term: T = sum zeta_sr <c_s|H|c_r>'s differences (#4067) ------
+
+
+def zeta_case(name, rng):
+    """One case of ZETA: casscf_hessian.json's `name`, its committed
+    orbitals and roots, every pair's Theta a parameter, a seeded zeta and
+    ZETA_COLUMNS columns, and the mixed differences of T (see write_zeta)."""
+    doc = json.loads((FIXTURE.parent / "casscf_hessian.json").read_text())
+    entry = next(c for c in doc["cases"] if c["name"] == name)
+    arrays = {k: np.load(FIXTURE.parent / v) for k, v in entry["arrays"].items()}
+    c0, roots = arrays["c"], arrays["ci"]
+    atoms = [(a["symbol"], tuple(a["coord"])) for a in entry["atoms"]]
+    case = {
+        "atoms": atoms,
+        "basis": f"{entry['basis']}.json",
+        "ncas": entry["ncas"],
+        "nelecas": tuple(entry["nelecas"]),
+    }
+    x0 = np.array([r for _, r in atoms], dtype=float)
+    nelectron = 2 * entry["ncore"] + sum(entry["nelecas"])
+    model = Model(case, c0.shape[1], nelectron, entry["weights"], every=True)
+    nr = model.nroots
+    assert roots.shape[1] == nr, (name, roots.shape)
+    v = z_basis(model, roots)
+    pairs = device_pairs(model)
+    rest = v[:, nr:]
+    zeta = rng.uniform(-0.5, 0.5, len(model.thetas))
+    # 𝒵, symmetric with a zero diagonal: T = sum_{r<s} zeta_sr H_sr.
+    zmat = np.zeros((nr, nr))
+    for (r, s), x in zip(model.thetas, zeta, strict=True):
+        zmat[r, s] = zmat[s, r] = x
+
+    def column():
+        """One column, the device's (packed pairs, each root's d over the
+        determinants, Theta_sr for every r < s) and the prototype's lambda."""
+        packed = Z_SCALE * rng.uniform(-1, 1, len(pairs))
+        # d_r: random determinants projected on the singlets off every
+        # root, a projector whatever basis spans them.
+        ds = [
+            rest @ (rest.T @ (Z_SCALE * rng.uniform(-1, 1, model.ndet)))
+            for _ in range(nr)
+        ]
+        theta = Z_SCALE * rng.uniform(-1, 1, len(model.thetas))
+        k = np.zeros((model.nmo, model.nmo))
+        for (p, q), val in zip(pairs, packed, strict=True):
+            k[p, q], k[q, p] = val, -val
+        lam = np.concatenate(
+            [[k[p, q] for p, q in model.pairs], *(rest.T @ d for d in ds), theta]
+        )
+        return np.concatenate([packed, *ds, theta]), lam
+
+    columns = [column() for _ in range(ZETA_COLUMNS)]
+    orbital = np.zeros(model.npar)
+    orbital[: model.nk] = 1.0
+    ci = np.zeros(model.npar)
+    ci[model.nk : model.ntheta] = 1.0
+    theta = 1.0 - orbital - ci
+    points = {}
+
+    def point(coords):
+        key = coords.tobytes()
+        if key not in points:
+            geom = Geometry(case, coords)
+            points[key] = Point(model, geom, c0 @ inv_sqrt(c0.T @ geom.s @ c0), v)
+        return points[key]
+
+    def f(coords, lam=None):
+        """T at coords and lam: the active sigma alone (no E_core, no
+        V_nn), the off-diagonal <c_s|H|c_r> weighted by zeta."""
+        at = point(coords)
+        u, y = (np.eye(model.nmo), v) if lam is None else at.rotated(lam)
+        uo = u[:, : model.nocc]
+        ho = uo.T @ at.hm @ uo
+        go = np.einsum("pqrs,pa,qb,rc,sd->abcd", at.gm, uo, uo, uo, uo, optimize=True)
+        cs = y[:, :nr]
+        h = cs.T @ model.sigma(ho, go, cs, core=False)
+        return 0.25 * float(np.sum(zmat * (h + h.T)))
+
+    t1 = time.time()
+    t = f(x0)
+    f(displaced(x0, 0, ZETA_STEP))
+    print(f"{name}: T = {t:.6e}, one geometry and T {time.time() - t1:.2f} s")
+    n = x0.size
+    terms = {}
+
+    def table(rows):
+        return {
+            "value": [[r[0] for r in row] for row in rows],
+            "estimate": [[r[1] for r in row] for row in rows],
+        }
+
+    terms["lxy"] = table(
+        [
+            [
+                mixed(
+                    lambda a, b, x=x, y=y: f(displaced(displaced(x0, x, a), y, b)),
+                    ZETA_STEP,
+                )
+                for y in range(n)
+            ]
+            for x in range(n)
+        ]
+    )
+    for key, mask in (
+        ("lxl", 1.0),
+        ("lxl_orbital", orbital),
+        ("lxl_ci", ci),
+        ("lxl_theta", theta),
+    ):
+        terms[key] = table(
+            [
+                [
+                    mixed(
+                        lambda a, b, x=x, lam=mask * lam: f(
+                            displaced(x0, x, a), b * lam
+                        ),
+                        ZETA_STEP,
+                    )
+                    for _, lam in columns
+                ]
+                for x in range(n)
+            ]
+        )
+    for key, mask in (("lxx", 1.0), ("lxx_orbital", orbital), ("lxx_ci", ci + theta)):
+        terms[key] = table(
+            [
+                [
+                    mixed(
+                        lambda a, b, li=mask * li, lj=mask * lj: f(x0, a * li + b * lj),
+                        ZETA_STEP,
+                    )
+                    for _, lj in columns
+                ]
+                for _, li in columns
+            ]
+        )
+    return {
+        "zeta": zeta.tolist(),
+        "t": t,
+        "columns": [d.tolist() for d, _ in columns],
+        **terms,
+    }
+
+
+def zeta_checks(name, out):
+    """ZETA's refusals: every entry's estimate under ZETA_ESTIMATE, every
+    block's largest element past ZETA_BLOCK (lxy, each lxl_*, lxx_orbital,
+    lxx_ci and the cross term lxx - lxx_orbital - lxx_ci). True if all
+    hold; each miss is printed, naming the entry."""
+    ok = True
+    for key, entry in out.items():
+        if not isinstance(entry, dict):
+            continue
+        top = np.abs(entry["estimate"]).max()
+        ok &= report(f"{name} {key}'s error estimate", top, ZETA_ESTIMATE)
+    blocks = {
+        k: np.asarray(out[k]["value"])
+        for k in ("lxy", "lxl_orbital", "lxl_ci", "lxl_theta", "lxx_orbital", "lxx_ci")
+    }
+    blocks["lxx cross"] = (
+        np.asarray(out["lxx"]["value"]) - blocks["lxx_orbital"] - blocks["lxx_ci"]
+    )
+    for key, value in blocks.items():
+        ok &= report(
+            f"{name} {key}'s largest element", np.abs(value).max(), ZETA_BLOCK, True
+        )
+    return ok
+
+
+def write_zeta(path=ZETA):
+    """ZETA: at casscf_hessian.json's ZETA_CASES (the SA2 and SA3 equal-
+    weight water, their committed orbitals and roots), every pair's Theta a
+    parameter, a seeded zeta (ZETA_SEED, each case its own generator) and
+    three columns Lambda in fb-mcscf's operator layout at `Every`, and the
+    mixed differences of T(R, lambda) = sum_{r<s} zeta_sr <c_s|H|c_r> over
+    C(R) e^K, C(R) = C (C^T S(R) C)^-1/2, and the roots (V e^A)_r: lxy,
+    lxl and its three restrictions, lxx and its two. H is the active sigma
+    alone, no E_core and no V_nn: they multiply <c_s|c_r>, which stays
+    zero along e^A, and their rounding, lifted by 1/h^2, would sit in the
+    differences. Nothing is written past an estimate of ZETA_ESTIMATE or
+    under a block of ZETA_BLOCK. `path` is where, ZETA unless a
+    regeneration's check writes elsewhere."""
+    cases = {}
+    ok = True
+    for name in ZETA_CASES:
+        cases[name] = zeta_case(name, np.random.default_rng(ZETA_SEED))
+        ok &= zeta_checks(name, cases[name])
+    if not ok:
+        print(f"a check missed its bar: {path.name} not written")
+        return False
+    worst = max(
+        np.abs(e["estimate"]).max()
+        for case in cases.values()
+        for e in case.values()
+        if isinstance(e, dict)
+    )
+    out = {
+        "description": "The zeta term's references (zeta_terms_device.rs, "
+        "zeta_terms_xx_device.rs; #4067): at casscf_hessian.json's "
+        "h2o_631g_sa2 and h2o_631g_sa3 (the stretched water, CAS(4,4), "
+        "6-31G / cc-pVDZ-JKFIT, its committed orbitals and roots, every "
+        "pair's Theta a parameter), a seeded zeta (zeta_sr, r < s in (r, s) "
+        "order, uniform in [-0.5, 0.5]) and three columns Lambda in "
+        "fb-mcscf's operator layout at Every (the packed pairs, each root's "
+        "d over the determinants, singlet and off every root, Theta_sr for "
+        "every r < s, c_r gaining Theta_sr c_s), and the mixed differences "
+        "of T(R, lambda) = sum_{r<s} zeta_sr <c_s|H|c_r>, H without E_core "
+        "and V_nn, over C(R) e^K, C(R) = C (C^T S(R) C)^-1/2, and the roots "
+        "(V e^A)_r: lxy [x][y] = d2T/dR_x dR_y; lxl [x][j] = d2T/dR_x dt at "
+        "t Lambda_j, and lxl_orbital, lxl_ci, lxl_theta at Lambda_j's packed "
+        "pairs, CI rows, Theta slots alone; lxx [i][j] = d2T/ds dt at s "
+        "Lambda_i + t Lambda_j, and lxx_orbital, lxx_ci at the columns' "
+        "orbital parts alone and their CI rows and Theta slots alone; t at "
+        "R0, lambda = 0. Each value is the Richardson mixed central "
+        "difference over h and 2h, its estimate the gap to the same over 2h "
+        "and 4h. Bohr, hartree.",
+        "provenance": {
+            "pyscf": __import__("pyscf").__version__,
+            "numpy": np.__version__,
+            "command": ZETA_COMMAND,
+        },
+        "seed": ZETA_SEED,
+        "step": ZETA_STEP,
+        "estimate_bar": ZETA_ESTIMATE,
+        "bar": BAR,
+        "cases": cases,
+    }
+    path.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {path}: worst estimate {worst:.2e}")
+    return True
+
+
 def main():
     # PySCF's own OpenMP over the CI's tiny strings costs ~30 ms a call in
     # thread start-up at 8 threads; numpy's BLAS keeps OMP_NUM_THREADS.
@@ -1951,6 +2221,10 @@ def main():
         write_fixture()
         print(f"wall {time.time() - t0:.0f} s")
         return
+    if names[:1] == ["--zeta"]:
+        ok = write_zeta(*(Path(p) for p in names[1:2]))
+        print(f"wall {time.time() - t0:.0f} s")
+        sys.exit(0 if ok else 1)
     if names[:1] == ["--z-terms"]:
         ok = write_z_terms(*(Path(p) for p in names[1:2]))
         print(f"wall {time.time() - t0:.0f} s")
