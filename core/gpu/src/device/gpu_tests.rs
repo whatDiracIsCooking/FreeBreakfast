@@ -185,6 +185,50 @@ fn a_one_tile_product_over_a_long_inner_dimension_is_the_gemms() {
     }
 }
 
+/// A C past 2²¹ columns is the host's product in every column: `C (6 ×
+/// 2²¹ + 64) = A (6 × 6) B + C`, the PC-NEVPT2 Sijr walk's einsum shape at
+/// L-RSB, whose columns past 2²¹ the gfx1200's rocBLAS got wrong by up to
+/// 1.9 (#4118), and the same as a batch of one. Each element within `2 k ε
+/// Σ |a b| + ε |c|`, a six-term dot's worst-case rounding.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_gemm_past_two_to_the_21_columns_is_the_hosts() {
+    let gpu = gpu0();
+    let held = gpu.lock().unwrap();
+    let (m, k, n) = (6usize, 6usize, (1usize << 21) + 64);
+    let mut state = 4118;
+    let a: Vec<f64> = (0..m * k).map(|_| uniform(&mut state)).collect();
+    let b: Vec<f64> = (0..k * n).map(|_| uniform(&mut state)).collect();
+    let c0: Vec<f64> = (0..m * n).map(|_| uniform(&mut state)).collect();
+    let (a_dev, b_dev) = (device(held.stream(), &a), device(held.stream(), &b));
+    let check = |what: &str, got: &[f64]| {
+        for (ix, &g) in got.iter().enumerate() {
+            let (i, j) = (ix % m, ix / m);
+            let terms = (0..k).map(|l| a[i + l * m] * b[l + j * k]);
+            let (want, size) = terms.fold((c0[ix], 0.0), |(s, z), t| (s + t, z + t.abs()));
+            let bar = 2.0 * k as f64 * f64::EPSILON * size + f64::EPSILON * c0[ix].abs();
+            assert!(
+                (g - want).abs() <= bar,
+                "{what} [{i}, {j}]: {g} against {want}, bar {bar:e}"
+            );
+        }
+    };
+    let (mi, ki, ni) = (m as i32, k as i32, n as i32);
+    let mut c = device(held.stream(), &c0);
+    held.gemm(
+        N, N, mi, ni, ki, 1.0, &a_dev, mi, &b_dev, ki, 1.0, &mut c, mi,
+    )
+    .unwrap();
+    check("gemm", &host(held.stream(), &c, m * n));
+    let mut c = device(held.stream(), &c0);
+    let (sa, sb, sc) = ((m * k) as i64, (k * n) as i64, (m * n) as i64);
+    held.gemm_strided_batched(
+        N, N, mi, ni, ki, 1.0, &a_dev, mi, sa, &b_dev, ki, sb, 1.0, &mut c, mi, sc, 1,
+    )
+    .unwrap();
+    check("gemm_strided_batched", &host(held.stream(), &c, m * n));
+}
+
 /// syevd with its queried work: the eigenvalues of `[[2, -1, 0], [-1, 2,
 /// -1], [0, -1, 2]]`, `2 - √2`, 2 and `2 + √2`, and a zero flag.
 #[test]
