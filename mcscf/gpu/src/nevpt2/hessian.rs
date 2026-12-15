@@ -184,6 +184,7 @@ use super::hessian_product::{
     pc_hessian_product, product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
 use super::hessian_tangents::{Degenerate, weight_floor};
+use super::pc_adjoint::HeldPool;
 use super::sc::Batch;
 use super::sc_hvp::{EmptyReport, POPULATED};
 use crate::dynamic_weights::DynamicWeights;
@@ -1096,7 +1097,7 @@ fn identity(m: usize) -> Vec<f64> {
 /// `stacks` the coordinates' ḣ, Ḃ and ċ (the total tangent's) that each
 /// π/4 reading is paired with. Each reading is one [`pc_hessian_product`]
 /// at z = 0 and one direction, at `batch`, the floor `floor` and `lwork`,
-/// in its scratch, host end, `work` and `info`; `held` holds
+/// in its scratch, host end, `work`, `pool` and `info`; `held` holds
 /// [`degenerate_scratch`]'s device doubles and the host end the more of
 /// its pinned ones and the product's. Three products a pair, one a group
 /// of disjoint partners, one a pair sharing an orbital with it.
@@ -1145,7 +1146,7 @@ pub fn degenerate_terms<H, I>(
     (pairs, phi, split, energy): (&[[usize; 2]], &[f64], &[f64], f64),
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     held: &mut impl DeviceSliceMut<f64>,
-    (host, host_info, work): (&mut Option<H>, &mut Option<I>, &mut [f64]),
+    (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<DegenerateTerms>
@@ -1268,7 +1269,7 @@ where
             (batch, floor, lwork),
             (direction, part(&w, 0, bq), part(&zero, m2, n_det)),
             &mut product,
-            (&mut *host, &mut *host_info, &mut *work),
+            (&mut *host, &mut *host_info, &mut *work, pool),
             &mut *scratch,
             &mut *info,
         )?;

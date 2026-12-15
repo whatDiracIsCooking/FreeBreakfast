@@ -73,9 +73,10 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
-    product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch, qd_sc_hessian_product,
-    qd_sc_hessian_product_scratch,
+    pc_hessian_product_pool, product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch,
+    qd_sc_hessian_product, qd_sc_hessian_product_scratch,
 };
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::pc_adjoint::{
     pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
 };
@@ -474,6 +475,8 @@ struct Bufs {
     /// PC's solver flag.
     info: DeviceBuf<i32>,
     host_info: Option<PinnedBuf<i32>>,
+    /// The PC product's base walks' slabs.
+    pool: HeldPool,
 }
 
 struct ProbeOutput {
@@ -678,6 +681,11 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 host: Some(budget.pinned(0, host)),
                 info: budget.device(0, 1),
                 host_info: Some(budget.pinned(0, 1)),
+                pool: HeldPool::new(
+                    pc_hessian_product_pool(&f.counts, n)
+                        .map(|len| budget.heap(len))
+                        .collect(),
+                ),
             },
             got: Got::default(),
         })
@@ -789,7 +797,12 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                         directions,
                         (none, none, none),
                         &mut part_mut(&mut bufs.product, 0, len),
-                        (&mut bufs.host, &mut bufs.host_info, &mut bufs.work),
+                        (
+                            &mut bufs.host,
+                            &mut bufs.host_info,
+                            &mut bufs.work,
+                            &bufs.pool,
+                        ),
                         &mut scratch,
                         &mut bufs.info,
                     )?;

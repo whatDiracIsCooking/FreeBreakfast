@@ -74,7 +74,7 @@
 //! | `kPcLiftStep`, `kPcLiftOverlap` | [`LIFT_STEP`], [`LIFT_OVERLAP`] |
 //! | `pc_metric_lifts_footprint` | [`lift_scratch`] |
 
-use std::ops::DerefMut;
+use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -207,7 +207,7 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
 )]
 #[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
-pub fn class_lift<H, I>(
+pub fn class_lift<B, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -216,12 +216,13 @@ pub fn class_lift<H, I>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     ),
-    (base, floor): (&Held, f64),
+    (base, floor): (&Held<B>, f64),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<Lift>
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -281,7 +282,7 @@ where
 )]
 #[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
-pub fn class_couplings_lift<H, I>(
+pub fn class_couplings_lift<B, H, I>(
     gpu: &GpuResources,
     (class, counts): (Class, &Counts),
     (inputs, bras): (&EnergyInputs<'_>, &[(&EnergyInputs<'_>, &EnergyInputs<'_>)]),
@@ -289,12 +290,13 @@ pub fn class_couplings_lift<H, I>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     ),
-    (base, floor, state): (&Held, f64, usize),
+    (base, floor, state): (&Held<B>, f64, usize),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(Lift, Vec<f64>)>
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -401,7 +403,7 @@ where
 ///
 /// # Errors
 /// `Numerical` as above.
-pub(super) fn kept_refusal(class: Class, base: &Held, state: Option<usize>) -> Status {
+pub(super) fn kept_refusal<B>(class: Class, base: &Held<B>, state: Option<usize>) -> Status {
     let (d, m) = (base.sigma.len(), base.lambda.len());
     if m == 0 || m > d {
         return Ok(());
@@ -691,7 +693,7 @@ where
     reason = "small scratch: an overlap per bra and a bra's two parts"
 )]
 #[track_caller]
-fn lift_on<H, I>(
+fn lift_on<B, H, I>(
     gpu: &GpuResources,
     (class, counts): (Class, &Counts),
     (inputs, bras): (&EnergyInputs<'_>, &[(&EnergyInputs<'_>, &EnergyInputs<'_>)]),
@@ -699,12 +701,13 @@ fn lift_on<H, I>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     ),
-    (base, floor, state): (&Held, f64, Option<usize>),
+    (base, floor, state): (&Held<B>, f64, Option<usize>),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(Lift, Vec<f64>)>
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {

@@ -66,8 +66,9 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::sc_adjoint;
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product, pc_hessian_product_scratch, product_len,
+    pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
 };
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::pc_lift::Lift;
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::nevpt2::zc;
@@ -150,6 +151,7 @@ struct Bufs {
     work: Vec<f64>,
     host: Option<PinnedBuf<f64>>,
     host_info: Option<PinnedBuf<i32>>,
+    pool: HeldPool,
 }
 
 struct ProbeOutput {
@@ -386,6 +388,11 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 work: vec![0.0; work],
                 host: Some(budget.pinned(0, host.max(K * product_len(&f, dim)))),
                 host_info: Some(budget.pinned::<i32>(0, 1)),
+                pool: HeldPool::new(
+                    pc_hessian_product_pool(&f.counts, 1)
+                        .map(|len| budget.heap(len))
+                        .collect(),
+                ),
             },
             got: Got::default(),
         })
@@ -448,7 +455,12 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                         part(&bufs.c_dot, 0, K * dim),
                     ),
                     &mut part_mut(&mut bufs.product, 0, len),
-                    (&mut bufs.host, &mut bufs.host_info, &mut bufs.work),
+                    (
+                        &mut bufs.host,
+                        &mut bufs.host_info,
+                        &mut bufs.work,
+                        &bufs.pool,
+                    ),
                     &mut scratch,
                     &mut bufs.info,
                 )?;

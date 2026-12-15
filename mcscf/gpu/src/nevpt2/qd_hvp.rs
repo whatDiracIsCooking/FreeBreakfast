@@ -202,7 +202,7 @@
 //! | Eq. qd-scfinish's ten second derivatives | the multipliers' tangent above |
 //! | `sijrs_hvp` at Σ_J H̄_JJ | Sijrs's shifted passes at tr W and its analytic walk along tr W ε̇ |
 
-use std::ops::DerefMut;
+use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -219,7 +219,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
 use super::integrals::{Counts, MoBlocks};
-use super::pc_adjoint::{Held, matrices_len};
+use super::pc_adjoint::{Held, HeldField, matrices_len};
 use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
 use super::qd::{eight, states};
@@ -1257,14 +1257,14 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
     reason = "the checks, then per direction each ket's classes and its row's hand-off, and Sijrs"
 )]
 #[track_caller]
-pub fn pc_effective_hamiltonian_hvp<D, H, I>(
+pub fn pc_effective_hamiltonian_hvp<B, D, H, I>(
     gpu: &GpuResources,
     counts: &Counts,
     blocks: &MoBlocks<impl DeviceSlice<f64>>,
     pairs: &[EnergyInputs<'_>],
     w: &[f64],
     (batch, floor): (Batch, f64),
-    (bases, store): (&[Held], Part<'_, f64>),
+    (bases, store): (&[Held<B>], Part<'_, f64>),
     directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     bars: &mut [EnergyBars<'_>],
     (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
@@ -1273,6 +1273,7 @@ pub fn pc_effective_hamiltonian_hvp<D, H, I>(
     (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
 ) -> Status
 where
+    B: HeldField,
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -1571,17 +1572,18 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
     reason = "small scratch: the report, a lift and an overlap per state, class and direction"
 )]
 #[track_caller]
-pub fn pc_effective_hamiltonian_lifts<H, I>(
+pub fn pc_effective_hamiltonian_lifts<B, H, I>(
     gpu: &GpuResources,
     (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
     pairs: &[EnergyInputs<'_>],
-    (bases, floor): (&[Held], f64),
+    (bases, floor): (&[Held<B>], f64),
     roots: Part<'_, f64>,
     directions: &[(&[EnergyInputs<'_>], Part<'_, f64>)],
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
 ) -> Result<Vec<PcQdLifts>>
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {

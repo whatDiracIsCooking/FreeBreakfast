@@ -247,8 +247,11 @@
 //! (`docs/nevpt2_hessian.md`, "PC"), at the caller's floor `[hessian]
 //! pc_floor`, with no partners (PC has no empty perturbers). The walk
 //! backwards runs each class with a solve as `pc_adjoint`'s own walk with
-//! its report on, keeping its S, K and S₁ in one store held across a
-//! chunk's directions, and Sijrs as SC's; along each direction each class's
+//! its report on the caller's [`HeldPool`] (U, V, M and M_Δ each a
+//! [`Pooled`] slab, [`pc_hessian_product_pool`]'s, back in the pool when
+//! the chunk's next walk backwards or the call's end drops them), keeping
+//! its S, K and S₁ in one store held across a chunk's directions, and
+//! Sijrs as SC's; along each direction each class's
 //! second order is `pc_hvp`'s at that base walk and its matrices, the kept
 //! span's rotation in ([`Rotation::In`]: the derivative wherever the cut
 //! drops a mode), and Sijrs's SC's. Then each class's Schur lift
@@ -266,7 +269,9 @@
 //! walks in SC's places (`docs/nevpt2_hessian.md`, "PC"), every pair at
 //! the caller's floor. The walk backwards runs each ket's classes with a
 //! solve as `pc_adjoint`'s `class_couplings_walk`, its bras beside it, its
-//! report on and its S, K and S₁ kept in one store of every ket's, and
+//! report on the caller's [`HeldPool`] (every ket's,
+//! [`pc_hessian_product_pool`]'s at the roots) and its S, K and S₁ kept in
+//! one store of every ket's, and
 //! Sijrs SC's at tr W; along each direction, first the Schur lift on every
 //! model state (`qd_hvp`'s `pc_effective_hamiltonian_lifts`), a block
 //! [`PcQdLifts::refused`] along the direction and its partner refused
@@ -284,7 +289,7 @@
 //! | `qd_pc_lifts_footprint`, `qd_pc_hessian_product_footprint` | [`qd_pc_hessian_product_scratch`] |
 //! | `pc_hessian_product`'s `PcMatrixStore` | the store of the base walks' S, K and S₁ in its scratch |
 //! | `pc_metric_lifts` along a direction's u | [`class_lift`], per direction and class |
-//! | `pc_hessian_product_footprint` | [`pc_hessian_product_scratch`] |
+//! | `pc_hessian_product_footprint` | [`pc_hessian_product_scratch`], and the base walks' host matrices [`pc_hessian_product_pool`] |
 //! | `hessian_product`'s base pass, `builders_adjoint` with its bars kept | [`sc_adjoint`] into the caller's `bars` |
 //! | `direction_arrays` | [`builders_tangent`] |
 //! | `ProductWalk::adjoint`, `ProductWalk::hvp` | the two closures |
@@ -323,8 +328,9 @@ use super::adjoint::{
     sc_adjoint, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
+use super::pc::sizes;
 use super::pc_adjoint::{
-    Held, class_couplings_walk, class_energy_walk, matrices_len,
+    Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch,
 };
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
@@ -3697,7 +3703,7 @@ pub fn qd_pc_hessian_product_scratch(
 /// solver's flag.
 struct PcQdWalks<'s, I> {
     store: PartMut<'s, f64>,
-    bases: Vec<Held>,
+    bases: Vec<Held<Pooled>>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
 }
@@ -3706,9 +3712,9 @@ struct PcQdWalks<'s, I> {
 /// onto `bars`, Λ and, through `transition`, each ordered pair's
 /// transition bars, as `pc_adjoint`'s `pc_effective_hamiltonian_adjoint`
 /// runs it, but each ket's classes with a solve through
-/// `class_couplings_walk` with its report on and its S, K and S₁ kept in
-/// `store`, ket after ket: it returns the n² elements and the base walks,
-/// per ket and class (Sijrs's [`Held::default`]), as
+/// `class_couplings_walk` with its report on `pool` and its S, K and S₁
+/// kept in `store`, ket after ket: it returns the n² elements and the base
+/// walks, per ket and class (Sijrs's empty), as
 /// [`pc_effective_hamiltonian_hvp`] takes them. Sijrs is SC's at tr W.
 #[allow(
     clippy::too_many_arguments,
@@ -3727,13 +3733,13 @@ fn pc_qd_walk_back<H, I>(
     bars: &mut [EnergyBars<'_>],
     (lambda, frozen): (&mut PartMut<'_, f64>, usize),
     transition: &mut Handoff<'_>,
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (host, host_info, pool): (&mut Option<H>, &mut Option<I>, &HeldPool),
     (store, scratch, info): (
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, i32>,
     ),
-) -> Result<(Vec<pc::ClassEnergies>, Vec<Held>)>
+) -> Result<(Vec<pc::ClassEnergies>, Vec<Held<Pooled>>)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -3781,11 +3787,11 @@ where
                     for i in 0..n {
                         elements[at(i, j)].push(none());
                     }
-                    bases.push(Held::default());
+                    bases.push(Held::empty());
                     continue;
                 }
                 let len = matrices_len(class, counts);
-                let (own, couplings, base) = class_couplings_walk(
+                let (own, couplings, base) = class_couplings_walk_pooled(
                     gpu,
                     class,
                     counts,
@@ -3793,11 +3799,11 @@ where
                     (&pairs[at(j, j)], w[at(j, j)]),
                     &bras,
                     (batch, floor),
-                    None,
+                    None::<(&Held, _)>,
                     &mut on,
                     &mut pair_bars,
                     (&mut *lambda, frozen),
-                    (Some(&mut part_mut(store, offset, len)), true),
+                    (Some(&mut part_mut(store, offset, len)), pool),
                     (&mut *host, &mut *host_info),
                     &mut work,
                     &mut *info,
@@ -3910,7 +3916,7 @@ fn one_root_lifts<H, I>(
     (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
     (inputs, dot): (&EnergyInputs<'_>, &EnergyInputs<'_>),
     (c, c_dot): (Part<'_, f64>, Part<'_, f64>),
-    (bases, floor): (&[Held], f64),
+    (bases, floor): (&[Held<Pooled>], f64),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut PartMut<'_, f64>,
     info: &mut PartMut<'_, i32>,
@@ -3989,14 +3995,17 @@ where
 /// [`qd_adjoint()`]'s result over PC's elements, Φ^SA, each direction's
 /// [`PcQdLifts`] and ṗ. The host end and `work` hold
 /// [`qd_pc_hessian_product_scratch`]'s, `info` and `host_info` one `i32`
-/// each; the directions are taken in chunks of the most `scratch` holds.
+/// each, and `pool` [`pc_hessian_product_pool`]'s slabs at the roots,
+/// every one back in it by the return; the directions are taken in chunks
+/// of the most `scratch` holds.
 ///
 /// # Errors
 /// `InvalidConfig`, before the adjoint runs, for a `partners` neither
 /// empty nor one a direction, a scratch under one direction's (two sets
 /// where partnered), an extent past the BLAS's 32-bit dispatch, or two
 /// roots whose overlap is more than 1e-10 from δ_rs; then
-/// [`qd_adjoint_tangent`]'s, the walks' (a class the energy refuses, a ket
+/// [`qd_adjoint_tangent`]'s, the walks' (a class the energy refuses,
+/// `InvalidConfig` for a `pool` with no free slab to hold a field, a ket
 /// kept under 1e-10 of its metric's largest eigenvalue, `Numerical`
 /// naming the state), the lifts', **`Numerical` for a direction whose
 /// lifts and its partner's refuse a block** (`docs/nevpt2_hessian.md`,
@@ -4081,7 +4090,7 @@ pub fn qd_pc_hessian_product<H, I>(
     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     product: &mut impl DeviceSliceMut<f64>,
-    (host, host_info, work): (&mut Option<H>, &mut Option<I>, &mut [f64]),
+    (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<QdPcHessianProduct>
@@ -4190,6 +4199,8 @@ where
                         info,
                         host_info,
                     } = &mut *held;
+                    // The last chunk's base walks back in the pool first.
+                    bases.clear();
                     let (elements, walked) = pc_qd_walk_back(
                         gpu,
                         &counts,
@@ -4198,7 +4209,7 @@ where
                         bars,
                         lambda,
                         transition,
-                        (host, &mut **host_info),
+                        (host, &mut **host_info, pool),
                         (store, scratch, info),
                     )?;
                     *bases = walked;
@@ -4446,6 +4457,33 @@ pub fn pc_hessian_product_scratch(
     ))
 }
 
+/// The slabs, in doubles, of the [`HeldPool`] [`pc_hessian_product`]
+/// (`roots` 1) or [`qd_pc_hessian_product`] (`roots` its roots) holds its
+/// base walks' reports on over `counts` (the module's "PC"): every root's
+/// every class with a solve four, U, V, M and M_Δ, each that class's `d²`
+/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes). A step's
+/// `mem_budget` makes each through its `Budget`; every call hands them
+/// back by its return, so one pool serves the calls in turn.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
+/// // Seven classes with a solve, four slabs each, per root.
+/// assert_eq!(pc_hessian_product_pool(&counts, 1).count(), 28);
+/// assert_eq!(pc_hessian_product_pool(&counts, 2).count(), 56);
+/// // Sr's and Si's metrics are n_act³ on a side.
+/// assert_eq!(pc_hessian_product_pool(&counts, 1).max(), Some(4usize.pow(6)));
+/// ```
+pub fn pc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterator<Item = usize> {
+    let counts = *counts;
+    let classes = Class::ALL.into_iter().filter(|&c| c != Class::Sijrs);
+    (0..roots).flat_map(move |_| {
+        (classes.clone()).flat_map(move |c| std::iter::repeat_n(sizes(c, &counts).0.pow(2), 4))
+    })
+}
+
 /// [`pc_hessian_product`]'s name in its errors.
 const PC_WHO: &str = "nevpt2::pc_hessian_product";
 
@@ -4454,7 +4492,7 @@ const PC_WHO: &str = "nevpt2::pc_hessian_product";
 /// chunk's energies and the solver's flag.
 struct PcWalks<'s, I> {
     store: PartMut<'s, f64>,
-    bases: Vec<Held>,
+    bases: Vec<Held<Pooled>>,
     energies: Option<pc::ClassEnergies>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
@@ -4471,7 +4509,8 @@ struct PcWalks<'s, I> {
 /// [`product_len`] doubles a direction field by field. It returns PC's
 /// class energies, Φ and each direction's lifts. The host end and `work`
 /// hold [`pc_hessian_product_scratch`]'s, `info` and `host_info` one
-/// `i32` each; the directions are taken in chunks of the most `scratch`
+/// `i32` each, and `pool` [`pc_hessian_product_pool`]'s slabs at one
+/// root, every one back in it by the return; the directions are taken in chunks of the most `scratch`
 /// holds, all of them in one at [`pc_hessian_product_scratch`]'s over
 /// every direction.
 ///
@@ -4479,7 +4518,8 @@ struct PcWalks<'s, I> {
 /// `InvalidConfig`, before the adjoint runs, for a scratch under one
 /// direction's, an extent past the BLAS's 32-bit dispatch, or a `vector`
 /// whose |c|² is more than 1e-10 from 1; then [`adjoint_tangent`]'s, the
-/// walks' (a class the energy refuses, a base walk kept under 1e-10 of its
+/// walks' (a class the energy refuses, `InvalidConfig` for a `pool` with
+/// no free slab to hold a field, a base walk kept under 1e-10 of its
 /// metric's largest eigenvalue, `Numerical`), [`builders_tangent`]'s,
 /// [`zc::adjoint`]'s, [`phi_tangent`]'s and [`source_tangent`]'s; a
 /// `trans_rdm3`'s, a gemv's, a read's, a copy's or a permute's failure.
@@ -4530,7 +4570,7 @@ pub fn pc_hessian_product<H, I>(
     (batch, floor, lwork): (Batch, f64, usize),
     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     product: &mut impl DeviceSliceMut<f64>,
-    (host, host_info, work): (&mut Option<H>, &mut Option<I>, &mut [f64]),
+    (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<PcHessianProduct>
@@ -4636,23 +4676,26 @@ where
                                 scratch,
                                 info,
                             )?);
-                            bases.push(Held::default());
+                            bases.push(Held::empty());
                             continue;
                         }
                         let len = matrices_len(class, &counts);
-                        let (energy, base) = class_energy_walk(
+                        let (mut no_bras, mut scratch) = split_at_mut(scratch, 0);
+                        let (energy, _, base) = class_couplings_walk_pooled(
                             gpu,
                             class,
                             &counts,
                             &blocks,
-                            &inputs,
+                            (&inputs, 1.0),
+                            &[],
                             (batch, floor),
-                            None,
+                            None::<(&Held, _)>,
                             bars,
+                            &mut no_bras,
                             (&mut *lambda, frozen),
-                            (Some(&mut part_mut(store, at, len)), true),
+                            (Some(&mut part_mut(store, at, len)), pool),
                             (host, host_info),
-                            scratch,
+                            &mut scratch,
                             info,
                         )?;
                         at += len;
@@ -4768,7 +4811,7 @@ fn class_lifts<H, I>(
     gpu: &GpuResources,
     (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
     (inputs, dot, u): (&EnergyInputs<'_>, &EnergyInputs<'_>, Part<'_, f64>),
-    (bases, floor): (&[Held], f64),
+    (bases, floor): (&[Held<Pooled>], f64),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut PartMut<'_, f64>,
     info: &mut PartMut<'_, i32>,

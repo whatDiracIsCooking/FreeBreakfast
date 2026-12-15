@@ -14,7 +14,9 @@
 //! `degenerate` part identically zero); and the degenerate inactive pairs
 //! (`cpp-final`'s `pc_nevpt2_degenerate` cases, 6-31G / cc-pVDZ-JKFIT):
 //! `nh3_c3v_631g` (C3v ammonia, CAS(8,7), the virtual e pairs (10, 9) and
-//! (12, 11)), in Cartesians, slow. SC-QD, `cpp-final`'s
+//! (12, 11)), in Cartesians, slow, and `ch4_td_631g` (Td methane,
+//! CAS(8,8), two virtual t2 clusters of three pairs each), in Cartesians,
+//! slow, under the allocation record at n_act = 8. SC-QD, `cpp-final`'s
 //! `df_qd_sc_nevpt2_hessian_gpu.cpp` cases: `h2co_skew_ccpvdz_sa3`'s three
 //! states at equal weights and at 0.4/0.2/0.4 (`_w424`), slow; and
 //! `h4_631g_sa2`'s two (6-31G / cc-pVDZ-JKFIT, CAS(2,2)), state 0 the push
@@ -415,6 +417,26 @@ fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
         "nh3_c3v_631g",
         &[[10, 9], [12, 11]],
         "nevpt2_hessian_pc_nh3_c3v",
+    );
+}
+
+/// Td methane's PC Hessian, its two virtual t2 triples each an exactly
+/// degenerate cluster, so pairs share an orbital, in Cartesians: the
+/// chain at n_act = 8 under the allocation record, d² = 2 MiB a class
+/// matrix of Sr and Si (#4166). A slow case: about 170 s on the gfx1200.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_degenerate_pairs_hessian_matches(
+        "ch4_td_631g",
+        &[[10, 9], [11, 9], [11, 10], [14, 13], [15, 13], [15, 14]],
+        "nevpt2_hessian_pc_ch4_td",
     );
 }
 
