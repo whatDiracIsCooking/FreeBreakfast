@@ -16,9 +16,9 @@
 //!
 //! | Block | T_uv | From |
 //! |---|---|---|
-//! | orbital | κ_uᵀ (H(γ^ζ, Γ^ζ) − H(0)) κ_v | [`fock::build`] and [`Hessian::new`] at ζ's folded RDMs, then at zero ones, each [`Hessian`]'s product over the κ, two gemms |
+//! | orbital | κ_uᵀ (H(γ^ζ, Γ^ζ) − H(0)) κ_v | [`fock::build`] and [`Hessian::new`] at ζ's folded RDMs, then at zero ones, each [`Hessian`]'s product over the κ, two gemms, subtracted on the host |
 //! | CI | ⟨X_u, H X_v 𝒵⟩ − ½ ⟨X_v, P_u 𝒵⟩ − ½ ⟨X_u, P_v 𝒵⟩ | the sigmas H C and H X, two Gram matrices Xᵀ (H X) and Xᵀ P, summed over 𝒵 on the host |
-//! | orbital–CI | g(R_u) · κ_v + g(R_v) · κ_u | R_u = Σ_q T(X_u,q, (C 𝒵)_q) by `fb_ci::rdm::trans_rdm12` a root, summed on the host; [`fock::build`] there and [`nac::transition_gradient`], g(R_u) − g(0), a column; two gemms |
+//! | orbital–CI | g(R_u) · κ_v + g(R_v) · κ_u | R_u = Σ_q T(X_u,q, (C 𝒵)_q) by `fb_ci::rdm::trans_rdm12` a root, summed on the host; [`fock::build`] there and [`nac::transition_gradient`], g(R_u) − g(0), a column; one gemm, summed both ways round on the host |
 //!
 //! **The orbital block.** [`Hessian`] is the exact second derivative of
 //! the energy along C e^κ at fixed RDMs, off stationarity too: its
@@ -359,6 +359,11 @@ impl Tenants<'_> {
     /// for the roots' strings; the sigma's integrals are set here, the
     /// active Hamiltonian at C without its core energy, and left so.
     ///
+    /// Hands back the largest |element| of the four products the orbital
+    /// and orbital–CI blocks subtract before they do, κ_uᵀ H(γ^ζ, Γ^ζ)
+    /// κ_v, κ_uᵀ H(0) κ_v, κ_uᵀ g(R_v) and κ_uᵀ g(0): the scale of the
+    /// blocks' round-off, which a block that cancels is far under.
+    ///
     /// # Errors
     /// The parts' ([`Pairs::new`]'s for the operator), an enqueue's, a
     /// pass's and a read's.
@@ -411,7 +416,7 @@ impl Tenants<'_> {
         (zeta, folded): (&[f64], (Part<'_, f64>, Part<'_, f64>)),
         columns: &Part<'_, f64>,
         into: &mut Blocks<'_>,
-    ) -> Status {
+    ) -> Result<f64> {
         let shape = self.shape;
         let Shape {
             m,
@@ -744,16 +749,31 @@ impl Tenants<'_> {
         }
         let gpu = held.gpu(GPU0);
         let [at_zeta, at_zero] = &*products;
-        // The orbital block, then the orbital–CI block κ_uᵀ g_v + g_uᵀ κ_v,
-        // side by side in the Gram matrix's place.
+        // The orbital block's two products κ_uᵀ H(γ^ζ, Γ^ζ) κ_v and κ_uᵀ H(0)
+        // κ_v side by side in the Gram matrix's place, read and subtracted
+        // on the host; then the orbital–CI block's κ_uᵀ (g(R_v) − g(0)) and
+        // κ_uᵀ g(0), g(0) the zero RDMs' gradient the operator's last Fock
+        // build left, summed both ways round on the host. Each product's
+        // largest is the scale the blocks' round-off is of.
         let (mut out, mut rest) = split_at_mut(gram, k * k);
         let mut cross = part_mut(&mut rest, 0, k * k);
         gpu.gemm(
             OP_T, OP_N, ki, ki, ci, 1.0, &*kappa, ci, at_zeta, ci, 0.0, &mut out, ki,
         )?;
         gpu.gemm(
-            OP_T, OP_N, ki, ki, ci, -1.0, &*kappa, ci, at_zero, ci, 1.0, &mut out, ki,
+            OP_T, OP_N, ki, ki, ci, 1.0, &*kappa, ci, at_zero, ci, 0.0, &mut cross, ki,
         )?;
+        let io = home(h_io, "orbital blocks' read");
+        let io = turn_read!(gpu.stream().download(io, &part(&*gram, 0, 2 * k * k))?)?;
+        let (k2, mut scale) = (k * k, 0.0_f64);
+        for at in 0..k2 {
+            let (with, without) = (io[at], io[k2 + at]);
+            into.orbital[at] = with - without;
+            scale = scale.max(with.abs()).max(without.abs());
+        }
+        let (mut out, mut rest) = split_at_mut(gram, k * k);
+        let mut cross = part_mut(&mut rest, 0, k);
+        let g_zero = part(&matrices[3], 0, count);
         gpu.gemm(
             OP_T,
             OP_N,
@@ -766,32 +786,24 @@ impl Tenants<'_> {
             &*gradients,
             ci,
             0.0,
-            &mut cross,
+            &mut out,
             ki,
         )?;
         gpu.gemm(
-            OP_T,
-            OP_N,
-            ki,
-            ki,
-            ci,
-            1.0,
-            &*gradients,
-            ci,
-            &*kappa,
-            ci,
-            1.0,
-            &mut cross,
-            ki,
+            OP_T, OP_N, ki, 1, ci, 1.0, &*kappa, ci, &g_zero, ci, 0.0, &mut cross, ki,
         )?;
-        let io = home(h_io, "orbital blocks' read");
-        let io = turn_read!(gpu.stream().download(io, &part(&*gram, 0, 2 * k * k))?)?;
-        into.orbital.copy_from_slice(&io[..k * k]);
-        into.orbital_ci.copy_from_slice(&io[k * k..2 * k * k]);
+        let io = turn_read!(gpu.stream().download(io, &part(&*gram, 0, k2 + k))?)?;
+        for u in 0..k {
+            for v in 0..k {
+                let (uv, vu, zero) = (io[u + k * v], io[v + k * u], io[k2 + u]);
+                into.orbital_ci[u + k * v] = uv + vu;
+                scale = scale.max((uv + zero).abs()).max(zero.abs());
+            }
+        }
         *h_io = Some(io);
         for (at, total) in into.total.iter_mut().enumerate() {
             *total = into.orbital[at] + into.ci[at] + into.orbital_ci[at];
         }
-        Ok(())
+        Ok(scale)
     }
 }

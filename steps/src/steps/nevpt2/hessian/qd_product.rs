@@ -248,8 +248,13 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
 /// findings: the product's, SC's or a QD state's partnered pairs and
 /// defect, PC's kept eigenvalues, lift steps, degenerate pairs and
 /// rotation shift; the mixing step `mix`, infinite where nothing mixes;
-/// the tangents' `found`, and max |θ| a QD state's.
-pub(super) fn report(product: &Product<'_>, mix: f64, found: &Found) -> Report {
+/// the tangents' `found`, and max |θ| and ζ's `zeta_shares` a QD state's.
+pub(super) fn report(
+    product: &Product<'_>,
+    mix: f64,
+    found: &Found,
+    zeta_shares: Option<f64>,
+) -> Report {
     let (pairs, defect) = match product {
         Product::Sc(sc) => (sc.pairs.len(), sc.defect),
         Product::Qd(qd) => (qd.pairs.len(), qd.defect),
@@ -269,6 +274,7 @@ pub(super) fn report(product: &Product<'_>, mix: f64, found: &Found) -> Report {
         degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
         rotation_shift: pc.map(|pc| pc.rotation_shift),
         max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
+        zeta_shares,
     }
 }
 

@@ -77,6 +77,15 @@ pub struct Report {
     /// response and the tangent").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_theta: Option<f64>,
+    /// Of a QD state, the largest |element| of ζ's four shares before the
+    /// `zeta` part sums them (∂²T/∂R∂R, ∂²T/∂R∂λ against x in both orders
+    /// and the xx share) and of the products the xx share's blocks
+    /// subtract (κᵀ H κ at ζ's RDMs and at zero ones, κᵀ g at R and at
+    /// zero), hartree/bohr²: the scale of the part's
+    /// round-off, which a part that is the residue of a cancellation is
+    /// far under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeta_shares: Option<f64>,
 }
 
 /// Every NEVPT2 part of the Hessian but the skeleton, `3 n_atom × 3

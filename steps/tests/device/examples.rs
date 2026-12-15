@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 43] = [
+const EXAMPLES: [&str; 44] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -101,6 +101,7 @@ const EXAMPLES: [&str; 43] = [
     "qd_nevpt2_dw_gradient.toml",
     "qd_nevpt2_nac.toml",
     "qd_nevpt2_dw_nac.toml",
+    "qd_nevpt2_hessian.toml",
 ];
 
 /// `examples/<file>`.
@@ -1230,6 +1231,83 @@ fn qd_nevpt2_dw_nac_example() {
     }
     let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
     assert_eq!(d.shape, [3, 3], "water's atoms by axes");
+}
+
+/// The SC-QD-NEVPT2 Hessian's example (#4124), QD state 1 of H4 over a
+/// state average at 0.4/0.4/0.2, writes `hessian.npy`, the four atoms'
+/// twelve coordinates square, symmetric bitwise; `hessian.json`, the state,
+/// ρ summing to 1 and W = R_P R_Pᵀ's diagonal within 1e-12, three
+/// eigenvalues ascending, the maxima and term (ii)'s share finite, six
+/// frequencies; and `nevpt2_eigenvector_response`'s three files, its state,
+/// its pairs' Z-vector residuals under `[casscf] response_tolerance`'s
+/// default 1e-10, term (ii) twelve square and the three pairs' couplings.
+/// The values are `nevpt2_hessian_device.rs`'s to check (an unequal
+/// weights' QD Hessian against its golden on formaldehyde).
+/// Slow (#4124): `nevpt2_hessian_device.rs`'
+/// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_qd_nevpt2_hessian", "qd_nevpt2_hessian.toml");
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [12, 12], "H4's coordinates square");
+    for r in 0..12 {
+        for c in 0..12 {
+            let (a, b) = (h.data[r + 12 * c], h.data[c + 12 * r]);
+            assert_eq!(a.to_bits(), b.to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    let numbers = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    assert_eq!(json["state"], 1, "{text}");
+    assert_eq!(json["contraction"], "sc", "{text}");
+    let (w, rho, eigenvalues) = (
+        numbers(&json["w"]),
+        numbers(&json["rho"]),
+        numbers(&json["eigenvalues"]),
+    );
+    assert_eq!((w.len(), rho.len(), eigenvalues.len()), (9, 3, 3), "{text}");
+    assert!((rho.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    for (r, value) in rho.iter().enumerate() {
+        assert!((w[4 * r] - value).abs() <= 1e-12, "ρ is diag W: {text}");
+    }
+    assert!(eigenvalues.is_sorted(), "{text}");
+    for key in [
+        "max_theta",
+        "max_kappa_oo",
+        "max_zeta",
+        "max_zc",
+        "term_ii_share",
+    ] {
+        assert!(
+            json[key].as_f64().is_some_and(f64::is_finite),
+            "{key}: {text}"
+        );
+    }
+    assert_eq!(numbers(&json["frequencies"]).len(), 6, "H4's modes: {text}");
+    let text = std::fs::read_to_string(dir.join("nevpt2_eigenvector_response.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).expect("its record parses");
+    println!("nevpt2_eigenvector_response.json: {text}");
+    assert_eq!(record["state"], 1, "{text}");
+    let residuals = numbers(&record["residuals"]);
+    assert!(
+        residuals.len() == 3 && residuals.iter().all(|r| *r <= 1e-10),
+        "{text}"
+    );
+    let term = fb_io::npy::read_npy(&dir.join("nevpt2_eigenvector_response.npy")).unwrap();
+    assert_eq!(term.shape, [12, 12], "term (ii)");
+    let couplings = fb_io::npy::read_npy(&dir.join("nevpt2_couplings.npy")).unwrap();
+    assert_eq!(couplings.shape, [3, 4, 3], "the pairs' couplings");
 }
 
 /// The CASSCF gradient's example writes both its files: `gradient.npy`,
@@ -2450,11 +2528,8 @@ const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "hessian.coordinates", "hessian.
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: the NEVPT2 Hessian's three steps'
-/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4050) sets;
-/// `nevpt2_eigenvector_response`'s, which a QD state's example sets (#4124).
-const EXAMPLE_TO_COME: [&str; 8] = [
-    "nevpt2_eigenvector_response.load",
-    "nevpt2_eigenvector_response.write",
+/// `load` and `write`, which `examples/nevpt2_hessian.toml` (#4050) sets.
+const EXAMPLE_TO_COME: [&str; 6] = [
     "nevpt2_hessian.load",
     "nevpt2_hessian.write",
     "nevpt2_hessian_response.load",
