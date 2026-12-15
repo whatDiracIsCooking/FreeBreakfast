@@ -364,8 +364,19 @@ H̃. What is outside the construction is what is outside the stops of
 every `pcg` here: the recurrence's drift from the true residual, at
 rounding. The device tests' gate on every column's unreduced residual
 under τ, at one root, at every state average's (the unequal weights'
-with Θ included) and on columns scaled thirty times, checks it. The same stops serve one root. With dynamic weights, the
-Woodbury correction is outside this bound.
+with Θ included) and on columns scaled thirty times, checks it. The same stops serve one root.
+
+**With dynamic weights the roots' Z-vectors' residual is refined away.**
+Woodbury's λ = λ₀ − Y W′ b is exact only for exact Y, and the roots'
+residual E_Z = A Z + G, held to their own tolerance, reaches a column's
+as E_Z W′ b, which no stop of λ₀'s reaches. So the block solve solves a
+column above τ again for its unreduced residual and adds the correction,
+at most three times (`fb_mcscf::zvector`, "The block solve", 6.), each
+pass shrinking the roots' share by about ‖E_Z‖ times W′'s and G's order.
+At the skew H₂CO's default τ, the roots at it (residuals 2.4e-11 to
+8.3e-11), the columns stood at 4.9e-11 at β = 3 and at β = 10 with no
+refinement (#3775), so it refines nothing there; at roots of 1e-7, on
+the water's SA3 at β = 3, a column stood at 7.1e-9 before it.
 
 ### The dipole derivative
 

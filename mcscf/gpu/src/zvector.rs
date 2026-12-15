@@ -110,19 +110,21 @@
 //!    it is a `Divergence` naming the column: an inner CI solve can stop
 //!    on a direction `H₀ − E_r` is not positive along, and the rows are
 //!    what nothing else checks.
-//! 6. **Refinement**, the gradient's orientation alone: Woodbury's λ is
-//!    exact only for exact z_r, and the roots' residual E_Z = A Z + G,
-//!    held to the caller's tolerance for them, reaches λ's as E_Z W′ᵀ a,
-//!    past any tolerance of λ₀'s (#3768: skew H₂CO's SA3 at β = 10,
-//!    3.1e-11 against a coupling's gap-scaled 1.7e-11). A batch with a
+//! 6. **Refinement**, with dynamic weights in either orientation:
+//!    Woodbury's λ is exact only for exact z_r, and the roots' residual
+//!    E_Z = A Z + G, held to the caller's tolerance for them, reaches λ's
+//!    as E_Z W′ᵀ a (E_Z W′ β in [`BlockTenants::solve`]'s), past any
+//!    tolerance of λ₀'s (#3768: skew H₂CO's SA3 at β = 10, 3.1e-11 against
+//!    a coupling's gap-scaled 1.7e-11; #3775: the water's SA3 at β = 3 with
+//!    the roots at 1e-7, 7.1e-9 against the CP solve's 1e-10). A batch with a
 //!    column above `tolerance` is solved again, steps 3 to 5, for its
 //!    unreduced residual r as the right-hand side (r_o, r_c and r_Θ in the
 //!    solve's coordinates), and `λ += Δ`: Δ's own residual is its λ₀'s,
 //!    under `tolerance` by step 3, plus E_Z W′ᵀ a_Δ, a_Δ of r's order, so
 //!    each refinement shrinks the roots' share by about ‖E_Z‖ times W′'s
 //!    and G's order. At most three, the products counted with the first
-//!    pass's; the residual left is the caller's to judge.
-//!    [`BlockTenants::solve`]'s orientation takes none.
+//!    pass's; the residual left is the caller's to judge. A batch whose
+//!    columns all meet `tolerance` on the first pass takes none.
 //!
 //! Its scratch is laid out by [`BlockSpans::new`] and carved once a body;
 //! w's solve runs in H̃'s own tenants.
@@ -508,10 +510,11 @@ const INNER_SHARE: f64 = 0.366_025_403_784_438_6;
 /// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
 /// singular H̃").
 const PROBE_BAR: f64 = 1e-8;
-/// The refinements of the gradient's orientation past its first pass
-/// (the module's "The block solve", 6.): each is the solve again for the
-/// unreduced residual r, `λ += Δ`, and shrinks the roots' Z-vectors' share
-/// of λ's residual by `‖E_Z W′ᵀ (1 + M W′ᵀ)⁻¹ Gᵀ A⁻¹‖`, about ‖E_Z‖ times
+/// The refinements of the Woodbury path past its first pass, in either
+/// orientation (the module's "The block solve", 6.): each is the solve
+/// again for the unreduced residual r, `λ += Δ`, and shrinks the roots'
+/// Z-vectors' share of λ's residual by `‖E_Z W′ᵀ (1 + M W′ᵀ)⁻¹ Gᵀ A⁻¹‖`
+/// (W′ in W′ᵀ's place in the CP orientation), about ‖E_Z‖ times
 /// W′'s and G's order (7.0e-9 to 8.6e-12 in one, #3768's water with the
 /// roots at 1e-7); the rest are for a residual the first leaves above the
 /// tolerance.
@@ -861,8 +864,11 @@ impl BlockTenants<'_> {
     /// root's CI rows `2 w_r Q H^x c_r` off every root in the full layout
     /// (`R L`), and `2 (w_r − w_s) H^x_rs` a rotating pair ([`rotating_pairs`]); the
     /// solve's rows are those over `2 w_r` and `2 (w_r − w_s)`. With
-    /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury. Into
-    /// `into`'s stacks; the probe column's Rayleigh quotient ρ back.
+    /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury, and a column
+    /// whose unreduced residual is above `tolerance` is refined on it, at
+    /// most three times (the module's "The block solve", 6.), so the roots'
+    /// Z-vectors may stand above `tolerance`. Into `into`'s stacks; the
+    /// probe column's Rayleigh quotient ρ back.
     ///
     /// # Errors
     /// `Divergence` for a singular H̃ (the probe's ρ at or under 1e-8 of
@@ -1056,7 +1062,7 @@ impl BlockTenants<'_> {
             (s, h_io),
         )?;
 
-        let refining = matches!(dynamic, Some((_, true)));
+        let refining = dynamic.is_some();
         for start in (0..columns).step_by(k) {
             let kb = k.min(columns - start);
             let (nk, lk, pb) = (n * kb, l * kb, p * kb);

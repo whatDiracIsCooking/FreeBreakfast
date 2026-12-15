@@ -1,26 +1,39 @@
-//! `fb_mcscf::zvector::BlockTenants::solve_transposed` (tier 4) at a
-//! coupling's gap-scaled tolerance past the roots' Z-vectors' (#3768):
-//! on `common::water`'s state-averaged point converged at its own dynamic
-//! weights ([`Sa::dynamic`]) at β = 3 Eh⁻¹, `casscf_fock.json`'s water,
-//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), all-electron, three roots, every
-//! pair rotating. G is the roots' own orbital gradients there
-//! ([`water::QdMoved::cas_gradient`] at each root's mix e_r), and the
-//! roots' Z-vectors are `fb_mcscf::dynamic_response`'s to
-//! [`ROOTS_TOLERANCE`].
+//! `fb_mcscf::zvector::BlockTenants`' Woodbury path (tier 4) past the
+//! roots' Z-vectors, in both orientations: `solve_transposed` at a
+//! coupling's gap-scaled tolerance (#3768) and `solve` with `Some(dynamic)`
+//! at the CP solve's own (#3775). On `common::water`'s state-averaged point
+//! converged at its own dynamic weights ([`Sa::dynamic`]) at β = 3 Eh⁻¹,
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
+//! all-electron, three roots, every pair rotating. G is the roots' own
+//! orbital gradients there ([`water::QdMoved::cas_gradient`] at each root's
+//! mix e_r), and the roots' Z-vectors are `fb_mcscf::dynamic_response`'s
+//! to [`ROOTS_TOLERANCE`].
 //!
-//! **The check** (`reaches_the_gap_scaled_bar_past_the_roots_z_vectors`):
-//! for the orbital right-hand sides g_0 and g_1, one column each, the
-//! solve's true unreduced residual over every row is at or under its
-//! tolerance, `fb_mcscf::nac::tolerance(1e-10, E_1 − E_0)`, the coupling
-//! ⟨0|d1⟩'s (`docs/nevpt2_gradient.md`, "Dynamic weights"), about 2.9e-11.
-//! Woodbury's λ = λ₀ + Z W′ᵀ a carries the roots' residual E_Z = A Z + G
-//! into λ's as E_Z W′ᵀ a, which no tolerance of λ₀'s reaches: with the
-//! roots at 1e-7 it was 7.0e-9 before the solve refined on the unreduced
-//! residual, 240 bars. The coupling's step holds the roots to 1e-10, and
-//! skew H₂CO's SA3 at β = 10 put that share at 3.1e-11 against its bar of
-//! 1.7e-11; the water point at β = 10 is no such case, its weights
-//! (1 − 7e-9, 6e-9, 1e-9) and W′ about 1e-8, so the check takes the floor's
-//! cause at a β the point has weight in every root.
+//! Woodbury's λ = λ₀ + Z W′ᵀ a (transposed) or λ₀ + Z W′ β carries the
+//! roots' residual E_Z = A Z + G into λ's as E_Z W′ᵀ a or E_Z W′ β, which
+//! no tolerance of λ₀'s reaches; the solve refines on the unreduced
+//! residual (`fb_mcscf::zvector`, "The block solve", 6.).
+//!
+//! **The checks**, for the orbital right-hand sides g_0 and g_1, one column
+//! each:
+//!
+//! - `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`: the
+//!   transposed solve's true unreduced residual over every row is at or
+//!   under its tolerance, `fb_mcscf::nac::tolerance(1e-10, E_1 − E_0)`, the
+//!   coupling ⟨0|d1⟩'s (`docs/nevpt2_gradient.md`, "Dynamic weights"),
+//!   about 2.9e-11. With the roots at 1e-7 it was 7.0e-9 before the solve
+//!   refined, 240 bars. The coupling's step holds the roots to 1e-10, and
+//!   skew H₂CO's SA3 at β = 10 put that share at 3.1e-11 against its bar
+//!   of 1.7e-11; the water point at β = 10 is no such case, its weights
+//!   (1 − 7e-9, 6e-9, 1e-9) and W′ about 1e-8, so the check takes the
+//!   floor's cause at a β the point has weight in every root.
+//! - `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`: the CP
+//!   orientation's, `A + G W′ Gᵀ`, the dynamically weighted Hessian's
+//!   columns' (`docs/casscf_hessian.md`, "The bound on the response
+//!   tolerance"), at or under [`TOLERANCE`], `[casscf]
+//!   response_tolerance`'s default, the τ that bound holds the Hessian to
+//!   its bar by. With the roots at 1e-7 it was 7.1e-9 before the solve
+//!   refined, 71 bars.
 
 #![allow(
     clippy::disallowed_macros,
@@ -51,12 +64,14 @@ const ROOTS_TOLERANCE: f64 = 1e-7;
 /// The right-hand sides: the orbital gradients of these roots.
 const COLUMNS: [usize; 2] = [0, 1];
 
-/// Each column's unreduced residual and products, and the tolerance.
+/// Each column's unreduced residual and products, and the tolerance, of
+/// the transposed solve and then of the CP orientation's.
 #[derive(Default)]
 struct Got {
     residuals: Vec<f64>,
     products: Vec<usize>,
     tolerance: f64,
+    cp: (Vec<f64>, Vec<usize>),
 }
 
 /// The probe's own buffers on gpu0.
@@ -230,10 +245,28 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     residuals: &mut residuals,
                 },
             )?;
+            // The CP orientation's, at the Hessian's τ.
+            let (mut cp_residuals, mut cp_products) = (vec![0.0; k], vec![0; k]);
+            block.solve(
+                held,
+                &mut *p.relaxed,
+                (&b_o, &b_c, &b_theta),
+                &p.diagonal,
+                TOLERANCE,
+                Some(&dynamic),
+                &mut Lambda {
+                    orbital: &mut l_o,
+                    ci: &mut l_c,
+                    theta: &mut l_theta,
+                    products: &mut cp_products,
+                    residuals: &mut cp_residuals,
+                },
+            )?;
             *got = Got {
                 residuals,
                 products,
                 tolerance,
+                cp: (cp_residuals, cp_products),
             };
             Ok(())
         })
@@ -279,6 +312,24 @@ fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {
             *residual <= got.tolerance,
             "g_{root}: the unreduced residual {residual:e} is above the tolerance {:e}",
             got.tolerance
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors() {
+    let (residuals, products) = &plan().output(Probe).got.cp;
+    assert_eq!(residuals.len(), COLUMNS.len());
+    for ((root, residual), products) in COLUMNS.iter().zip(residuals).zip(products) {
+        println!(
+            "g_{root}, A + G W′ Gᵀ: the unreduced residual {residual:.3e} after {products} \
+             products, the bar {TOLERANCE:.3e}"
+        );
+        assert!(
+            *residual <= TOLERANCE,
+            "g_{root}: the CP orientation's unreduced residual {residual:e} is above the \
+             tolerance {TOLERANCE:e}"
         );
     }
 }
