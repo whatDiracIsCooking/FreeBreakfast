@@ -120,14 +120,19 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     }
 
     /// The parts on the heap; its scratch on gpu0 (the `tenants` module's
-    /// layout), the explicit pass's on every other GPU, the manager's lock
+    /// layout, the product's batch at
+    /// [`directions`](Nevpt2HessianResponseOutput::directions), SC's
+    /// partners two sets of it, and the rotation terms' four `k n_mo²`
+    /// stacks), the explicit pass's on every other GPU, the manager's lock
     /// and every GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
-    /// extent, and the calls' `fits` (a basis past the derivative kernels,
-    /// a set `[eri] mem_per_gpu` under a call's least); `InvalidConfig`
-    /// with no `[eri]` and the layout's.
+    /// extent, where not one direction of the product and its partner fit
+    /// `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`), and the calls'
+    /// `fits` (a basis past the derivative kernels, a set `[eri]
+    /// mem_per_gpu` under a call's least); `InvalidConfig` with no `[eri]`
+    /// and the layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
@@ -151,6 +156,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         Ok(Nevpt2HessianResponseOutput {
             parts: budget.heap(PARTS.len() * x * x),
             report: Report::default(),
+            directions: t.directions,
         })
     }
 
@@ -211,13 +217,14 @@ impl Entry for Nevpt2HessianResponseStep {
             .collect();
         Vec::from([format!(
             "{}: max |part| {}; max |κ_oo| {:.3e}, t_mix {:?} bohr, {} partnered pairs, defect \
-             {:.1e}",
+             {:.1e}; the product {} directions a chunk",
             Self::NAME,
             parts.join(", "),
             r.max_kappa_oo,
             r.mix_step,
             r.pairs,
-            r.defect
+            r.defect,
+            out.directions
         )])
     }
 }

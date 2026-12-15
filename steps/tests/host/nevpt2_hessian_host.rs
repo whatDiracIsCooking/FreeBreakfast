@@ -19,14 +19,20 @@
 //!   chain's sum and no `nevpt2` energy step or
 //!   `casscf_hessian` (its run is `nevpt2_hessian_device`'s), and the
 //!   generic miss names `nevpt2` among the Hessian's implementers.
+//! - The product's charge: its batch of directions the widest whose
+//!   scratch `[eri] mem_per_gpu` holds (unset, `DEFAULT_MEM_PER_GPU`),
+//!   from one direction and its partner to every coordinate's, each
+//!   dropped direction one set fewer on gpu0; under the least
+//!   `Unsupported`.
 
 use std::path::Path;
 
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Run, run};
+use fb_core_gpu::budget::{Backing, Kind};
+use fb_core_gpu::flow::Bus;
+use fb_steps::{Config, Nevpt2HessianResponseStep, Run, run};
 
 /// One root's CAS(4,4) of water.
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
@@ -277,4 +283,73 @@ fn the_one_root_chain_plans_and_a_qd_states_is_refused_as_not_built() {
             .contains("[hessian]: ccsd has no Hessian (implemented by: scf, mp2, casscf, nevpt2)"),
         "{error}"
     );
+}
+
+/// The product's charge (`docs/nevpt2_hessian.md`, "What it holds"):
+/// water's SC Hessian of a CAS(4,4) over its 9 coordinates, dry. Each
+/// limit's directions a chunk and `nevpt2_hessian_response`'s gpu0
+/// device and pinned regions.
+fn product_charge(limit: Option<u64>) -> Result<(usize, u64, u64)> {
+    let key = limit.map(|l| format!("mem_per_gpu = {l}\n"));
+    let tables = format!("{}{CASSCF}{SC}[hessian]\n", key.unwrap_or_default());
+    let config = text_of("h2o.xyz", "cc-pvdz", &tables);
+    let ran = dry_in(&common::geometry(""), &config)?;
+    let directions = ran.plan.output(Nevpt2HessianResponseStep).directions();
+    let regions = ran.plan.bus().ledger().regions();
+    let region = |kind: Kind| -> u64 {
+        (regions.iter())
+            .filter(|r| r.step == "nevpt2_hessian_response" && r.gpu == 0 && r.kind == kind)
+            .map(|r| r.bytes)
+            .sum()
+    };
+    Ok((directions, region(Kind::Device), region(Kind::Pinned)))
+}
+
+/// The product's batch of directions is the widest whose scratch the
+/// limit holds, from one direction and its SC partner, two sets, to every
+/// coordinate's at the default; each direction it drops is one set fewer
+/// charged on gpu0, nothing else moving; and under the least, `[eri]
+/// mem_per_gpu` refuses the step `Unsupported`, naming the key, its value
+/// and the least's bytes. Water's 9 coordinates in cc-pVDZ, dry: a set is
+/// about 320 kB, the least about 4.6 MB.
+#[test]
+fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
+    let (every, top, pinned) = product_charge(None).expect("the default budgets");
+    assert_eq!(every, 9, "every coordinate's in one chunk at the default");
+    let charges: Vec<(usize, u64, u64)> = [4_700_000, 5_242_880, 6_000_000]
+        .into_iter()
+        .map(|limit| product_charge(Some(limit)).expect("the limit holds a chunk"))
+        .collect();
+    let directions: Vec<usize> = charges.iter().map(|c| c.0).collect();
+    println!("directions {directions:?} beside {every}");
+    assert_eq!(directions[0], 2, "one direction and its partner");
+    assert!(
+        directions.is_sorted_by(|a, b| a < b) && directions[2] < every,
+        "{directions:?}"
+    );
+    let set = (charges[1].1 - charges[0].1) / (directions[1] - directions[0]) as u64;
+    assert!(set > 0, "a direction's set is charged");
+    for &(d, device, held) in charges.iter().chain([&(every, top, pinned)]) {
+        assert_eq!(
+            device,
+            charges[0].1 + set * (d - 2) as u64,
+            "{d} directions"
+        );
+        assert_eq!(
+            held, pinned,
+            "the pinned staging does not move with the width"
+        );
+    }
+    let Err(error) = product_charge(Some(4_194_304)) else {
+        panic!("4 MiB holds no chunk");
+    };
+    println!("{error}");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    for name in [
+        "nevpt2_hessian_response",
+        "one direction and its partner",
+        "[eri] mem_per_gpu = 4194304",
+    ] {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
 }

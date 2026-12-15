@@ -428,6 +428,34 @@ pub fn sc_product_terms_scratch(
     Ok((terms_held(f, n_det, k) + device, pinned.max(k * k), work))
 }
 
+/// The device doubles one direction of the product's chunk adds to
+/// [`sc_product_terms_scratch`]: its set of [`sc_hessian_product`]'s held
+/// head, its tangent and its projected u. [`sc_product_terms_scratch`]
+/// holds the more of k and four of them; a caller charging the product at
+/// a chunk of w directions takes the difference off, since the product
+/// takes its directions in chunks of the most its scratch holds.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::hessian::sc_product_terms_direction;
+/// use fb_mcscf::nevpt2::hessian_product::sc_hessian_product_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let at = |w| sc_hessian_product_scratch(&f, &sigma, w, Batch::Budget).unwrap().0;
+/// assert_eq!(at(3) - at(2), sc_product_terms_direction(&f, &sigma));
+/// ```
+#[must_use]
+pub fn sc_product_terms_direction(f: &Functional, sigma: &SigmaSpans) -> usize {
+    f.outputs_len() + sigma.dim(CiLayout::Full)
+}
+
 /// [`sc_product_terms`]'s held head.
 fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
     let (m2, bq) = (f.n_mo() * f.n_mo(), f.counts.aux * f.n_mo() * f.n_mo());
