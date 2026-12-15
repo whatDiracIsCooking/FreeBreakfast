@@ -120,7 +120,8 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BUILDS, Built, Field, From, Functional, Shape, Space, builders, cut, read, split,
+    BUILDS, Built, Field, From, Functional, Shape, Space, builders, capped, cut, read, split,
+    tile_of,
 };
 use super::intermediates::{einsum, einsum_scratch, quadratic};
 use super::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
@@ -225,15 +226,16 @@ fn held_len(s: &Shape, n_det: usize) -> usize {
 }
 
 /// The working scratch beside [`held_len`]'s at a tile of `n_det`
-/// determinants: the most of the builders', `rdm3`'s, h2e's product rule's
-/// and f's terms'.
+/// determinants: the most of the builders', `rdm3`'s at that tile capped
+/// as the builders' (`adjoint::capped`), h2e's product rule's and f's
+/// terms'.
 fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
     let s = Shape::of(f);
     let aa = s.dims(F::Aa);
     let mut work = f
         .builders_scratch(n_det)?
         .0
-        .max(rdm3_scratch_len(s.a, n_det.max(1)))
+        .max(capped(n_det, |w| rdm3_scratch_len(s.a, w)))
         .max(einsum_scratch(H2E, &[aa.s(), aa.s()], &[s.a; 4])?);
     for (space, terms) in F_BLOCKS {
         let (_, n) = s.space(space);
@@ -273,8 +275,9 @@ impl Functional {
     /// `2 n_aux n_virt²`, the RDM tangents' second triple, `3 n_act⁶`,
     /// `trans_rdm3`'s dm1 and dm2 and the moved vector, beside the most of
     /// [`Self::builders_scratch`]'s, `rdm3`'s at a tile of every
-    /// determinant, h2e's product rule's and f's terms'; and the host end,
-    /// the builders'.
+    /// determinant capped at 512 MiB but never under one determinant's,
+    /// h2e's product rule's and f's terms'; and the host end, the
+    /// builders'.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -579,13 +582,20 @@ fn dm3_tangent(
 ) -> Status {
     let (mut e1, _) = split_at_mut(&mut spare.more, a.pow(6));
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    trans_rdm3(gpu, sets, (&bra_dot, &ket), (&mut j1, &mut j2, out), work)?;
+    let mut tile = tile_of(work, ket.len(), |w| rdm3_scratch_len(a, w));
+    trans_rdm3(
+        gpu,
+        sets,
+        (&bra_dot, &ket),
+        (&mut j1, &mut j2, out),
+        &mut tile,
+    )?;
     trans_rdm3(
         gpu,
         sets,
         (&bra, &ket_dot),
         (&mut j1, &mut j2, &mut e1),
-        work,
+        &mut tile,
     )?;
     axpby(gpu, 1.0, &e1, 1.0, out)
 }
@@ -614,6 +624,7 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (moved, norm) = (&mut spare.moved, &mut spare.norm);
+    let mut tile = tile_of(work, c.len(), |w| rdm3_scratch_len(a, w));
     gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, norm)?;
     let squared = read(gpu, host, &*norm)?[0];
     if squared > 0.0 {
@@ -621,10 +632,12 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         let stream = gpu.stream();
         stream.copy_device(moved, &c)?;
         axpby(gpu, step, &cd, 1.0, moved)?;
-        rdm3(gpu, sets, &*moved, &eri, &mut e1, f3ca_t, f3ac_t, work)?;
+        rdm3(gpu, sets, &*moved, &eri, &mut e1, f3ca_t, f3ac_t, &mut tile)?;
         stream.copy_device(moved, &c)?;
         axpby(gpu, -step, &cd, 1.0, moved)?;
-        rdm3(gpu, sets, &*moved, &eri, &mut e1, &mut e2, &mut e3, work)?;
+        rdm3(
+            gpu, sets, &*moved, &eri, &mut e1, &mut e2, &mut e3, &mut tile,
+        )?;
         let half = 0.5 / step;
         axpby(gpu, -half, &e2, half, f3ca_t)?;
         axpby(gpu, -half, &e3, half, f3ac_t)?;
@@ -632,7 +645,7 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         gpu.stream().zero(f3ca_t)?;
         gpu.stream().zero(f3ac_t)?;
     }
-    rdm3(gpu, sets, &c, &eri_t, &mut e1, &mut e2, &mut e3, work)?;
+    rdm3(gpu, sets, &c, &eri_t, &mut e1, &mut e2, &mut e3, &mut tile)?;
     axpby(gpu, 1.0, &e2, 1.0, f3ca_t)?;
     axpby(gpu, 1.0, &e3, 1.0, f3ac_t)
 }
