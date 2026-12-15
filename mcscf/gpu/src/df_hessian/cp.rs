@@ -314,6 +314,28 @@ pub fn cp_response(
     cp_response_with(x, held, t, first, out, None)
 }
 
+/// The CP columns alone (`docs/nevpt2_hessian.md`, "Steps": beside
+/// `[nevpt2]` `casscf_hessian_response` solves them and stops): λ^x, Θ's
+/// among them, each column's products and residual and the block solve's
+/// ρ, from [`cp_response`]'s solve over the same layout `t`, the
+/// eliminated pairs' mixing refusal ([`root_rotation::mixing`]) after it;
+/// then nothing past it, no root's terms and no response, so `out`'s
+/// `response`, `field`, `terms` and `field_terms` are left as they came,
+/// `x.one_hot` is not read, and z only where the solve reads it (with
+/// dynamic weights, Woodbury's term and g_s·λ^x). Its columns are
+/// [`cp_response`]'s, the same calls in the same order.
+///
+/// # Errors
+/// [`cp_response`]'s through the solve.
+pub fn cp_columns(
+    x: CpInputs<'_>,
+    held: &mut Held<'_>,
+    t: (CpTenants, &Lease<'_>),
+    out: &mut CpOutput<'_>,
+) -> Status {
+    cp_pass(x, held, t, |_| {}, out, (None, true))
+}
+
 /// [`cp_response`] with `share` called at a state average's root
 /// once its parameter Hessian over Λ is taken, with the GPUs, the
 /// operator at the root's RDMs and Fock moved to its weights (H at E_I's
@@ -325,28 +347,37 @@ pub fn cp_response(
 ///
 /// # Errors
 /// [`cp_response`]'s, and `share`'s.
+pub fn cp_response_with(
+    x: CpInputs<'_>,
+    held: &mut Held<'_>,
+    t: (CpTenants, &Lease<'_>),
+    first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
+    out: &mut CpOutput<'_>,
+    share: Option<&mut Share<'_>>,
+) -> Status {
+    cp_pass(x, held, t, first, out, (share, false))
+}
+
+/// A caller's product over a state average's root's operator
+/// ([`cp_response_with`]'s `share`).
+type Share<'s> =
+    dyn FnMut(&mut Held<'_>, &mut RelaxedHessian<'_, '_>, (&[f64], &[f64], &[f64])) -> Status + 's;
+
+/// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]':
+/// the solve's pass, then of a state average its root's pass and terms
+/// unless the columns alone are asked for.
 #[allow(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
 )]
 #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
-#[allow(
-    clippy::type_complexity,
-    reason = "the caller's product: the GPUs, the operator and Λ's three parts"
-)]
-pub fn cp_response_with(
+fn cp_pass(
     x: CpInputs<'_>,
     held: &mut Held<'_>,
     (mut t, scratch): (CpTenants, &Lease<'_>),
     first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
     out: &mut CpOutput<'_>,
-    mut share: Option<
-        &mut dyn FnMut(
-            &mut Held<'_>,
-            &mut RelaxedHessian<'_, '_>,
-            (&[f64], &[f64], &[f64]),
-        ) -> Status,
-    >,
+    (mut share, columns_only): (Option<&mut Share<'_>>, bool),
 ) -> Status {
     let CpInputs {
         basis,
@@ -455,6 +486,7 @@ pub fn cp_response_with(
     let x2 = out.response.len();
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
+        _ if columns_only => 1,
         (Some(_), _) => 1 + r,
         (None, true) => 2,
         (None, false) => 1,
@@ -588,6 +620,9 @@ pub fn cp_response_with(
         }
         h_hessian = host;
         drop(pass_scope);
+    }
+    if columns_only {
+        return Ok(());
     }
 
     let Some(sa) = &mut sa else {

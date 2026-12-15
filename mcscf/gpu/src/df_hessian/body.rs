@@ -10,18 +10,21 @@
 
 use std::ops::Range;
 
+use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::le;
 use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
+use fb_integrals_host::v_potential_en::point_charges;
 
 use super::{
     FieldSpans, GPU0, HessianStacks, RootSpans, Targets, Which, combine, fold_run, matrices,
@@ -34,6 +37,7 @@ use crate::fock::{self, Matrices};
 use crate::hessian_explicit::{self, Pieces};
 use crate::orbital_pairs::Pairs;
 use crate::root_rotation;
+use crate::zeta_terms::{self, Polarized};
 
 /// The body's scratch on gpu0, one layout for `mem_budget`'s declaration
 /// and the body's carving: [`hessian_explicit::Spans`]' first (its fit's
@@ -76,6 +80,31 @@ pub struct BodySpans {
     root: Option<RootSpans>,
     /// The field's ([`FieldSpans`]).
     field: FieldSpans,
+    /// ζ's shares' ([`BodySpans::with_zeta`]); none without them.
+    zeta: Option<ZetaSpans>,
+}
+
+/// ζ's shares' tenants past the body's own: [`zeta_terms::Spans`]', and
+/// pinned the polarized halves ([`Polarized`]: γ^ζ, Γ^ζ, F^\[x\], the
+/// orbital and CI right-hand sides and H̃^x over every coordinate) and the
+/// skeleton share's pieces ([`Connection`]'s three and its D^AO and W,
+/// [`Pieces`]' four and its W_PQ).
+struct ZetaSpans {
+    share: zeta_terms::Spans,
+    polarized: [Span<f64>; 6],
+    pieces: Span<f64>,
+}
+
+/// Where ζ's shares go ([`body_with_zeta`]), on the host:
+/// [`zeta_terms::Tenants::lxy`]'s ∂²T/∂R∂R, `3 n_atom × 3 n_atom`, and
+/// [`zeta_terms::Tenants::lxl`]'s ∂²T/∂R∂λ, a column of `count + dim
+/// n_roots + n_roots (n_roots − 1) / 2` a coordinate, each in its
+/// function's convention.
+pub struct ZetaOut<'a> {
+    /// ∂²T/∂R∂R at `x · 3 n_atom + y`, hartree/bohr².
+    pub skeleton: &'a mut [f64],
+    /// ∂²T/∂R∂λ, a column a coordinate.
+    pub mixed: &'a mut [f64],
 }
 
 impl BodySpans {
@@ -174,6 +203,7 @@ impl BodySpans {
             h_vx: pinned.span(hx),
             root,
             field,
+            zeta: None,
             sigma,
             device,
             pinned,
@@ -181,6 +211,56 @@ impl BodySpans {
             connection,
             derivative,
         })
+    }
+
+    /// The spans with ζ's shares' tenants laid past the body's own
+    /// ([`body_with_zeta`]), for a state average of `n_roots` roots over
+    /// the manager `eri` and `n_atom` atoms, the core and active orbitals
+    /// `(nc, a)`, `dim` determinants a root and the derivative's runs of at
+    /// most `most` atoms, as [`Self::new`] took them: [`zeta_terms::Spans`]'
+    /// on gpu0 and pinned, then pinned the polarized halves and the
+    /// skeleton share's pieces.
+    ///
+    /// # Errors
+    /// [`zeta_terms::Spans::new`]'s.
+    #[debug_requires(
+        le!(2, n_roots) && le!(1, most) && le!(most, n_atom),
+        "a state average, and a run within the molecule"
+    )]
+    pub fn with_zeta(
+        mut self,
+        (eri, n_atom): (&EriDims, usize),
+        (nc, a): (usize, usize),
+        (dim, n_roots): (usize, usize),
+        most: usize,
+    ) -> Result<BodySpans> {
+        let (n, q) = (eri.n_ao, eri.n_aux);
+        let (device, pinned) = (&mut self.device, &mut self.pinned);
+        let share = zeta_terms::Spans::new(
+            (device, pinned),
+            eri,
+            (n, nc, a),
+            (dim, n_roots),
+            (most, n_atom),
+        )?;
+        let count = Pairs::new(n, nc, a)?.count();
+        let n3 = 3 * n_atom;
+        let polarized = [
+            a * a,
+            a.pow(4),
+            n3 * n * n,
+            n3 * count,
+            n3 * dim * n_roots,
+            n3 * n_roots * n_roots,
+        ]
+        .map(|len| pinned.span(len));
+        let pieces = pinned.span(7 * n3 * n3 + 2 * n * n + q * q);
+        self.zeta = Some(ZetaSpans {
+            share,
+            polarized,
+            pieces,
+        });
+        Ok(self)
     }
 
     /// The device and pinned bytes on gpu0.
@@ -235,7 +315,10 @@ pub struct BodyInputs<'a> {
     pub origin: [f64; 3],
     /// The metric on gpu0, `n_aux²`.
     pub metric: Part<'a, f64>,
-    /// Root I's one-hot weights.
+    /// Root I's one-hot weights, or a QD state's ρ = diag W, a mixture
+    /// (`docs/nevpt2_hessian.md`, "The QD Hessian"): the root's RDMs, F^\[x\]
+    /// and own right-hand sides are taken at them, its Θ rows over the pairs
+    /// that rotate there.
     pub one_hot: &'a [f64],
     /// Whether the weights are dynamic, as [`BodySpans::new`] took them.
     pub dynamic: bool,
@@ -282,7 +365,7 @@ pub struct BodyOut<'a> {
 /// a state average whose eliminated pairs' gaps close
 /// ([`root_rotation::gaps`]) before any device work; then the active
 /// space, the RDMs and Fock matrices at the weights (at a state average
-/// root I's one-hot set, with dynamic weights every root's), the host's
+/// root I's one-hot set or the caller's mixture `input.one_hot`, with dynamic weights every root's), the host's
 /// γ and Γ of the root, `first`'s M¹ and S^x (and at a state average
 /// every coordinate's h^x); the derivative's walk over runs of `most`
 /// atoms, one root's, or the average's and root I's one-hot, or with
@@ -294,11 +377,6 @@ pub struct BodyOut<'a> {
 ///
 /// # Errors
 /// [`root_rotation::gaps`]', the calls' failures.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the solution's pieces, then the walk and the passes, one root or a state average's"
-)]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
@@ -312,6 +390,56 @@ pub fn body(
     (pool, first): (&HostPool, &dyn FirstDerivatives),
     input: &BodyInputs<'_>,
     out: BodyOut<'_>,
+) -> Status {
+    body_with_zeta(
+        manager,
+        (eri, n_atom),
+        held,
+        (spans, scratch),
+        (pool, first),
+        input,
+        (out, None),
+    )
+}
+
+/// [`body`], and at a state average's root ζ's skeleton and mixed shares
+/// of a QD Lagrangian's T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ (`docs/nevpt2_hessian.md`,
+/// "The Z terms") from the same pass: after z's passes and the field's
+/// connection, [`zeta_terms::Tenants::lxy`] then [`zeta_terms::Tenants::lxl`]
+/// at the average's point over the body's own active space, walk, strings
+/// and explicit and connection tenants, into `zeta`'s [`ZetaOut`]. ζ is a
+/// value a pair r < s ([`zeta_terms`]' layout); `spans` laid out by
+/// [`BodySpans::with_zeta`]. With `zeta` none it is [`body`], every output
+/// the same; the body's other outputs do not see ζ.
+///
+/// # Errors
+/// [`body`]'s, and the shares'.
+///
+/// # Panics
+/// If ζ is given and `spans` were not laid out by [`BodySpans::with_zeta`].
+#[debug_requires(
+    zeta.as_ref().is_none_or(|(z, _)| input.one_hot.len() > 1
+        && z.len() == input.one_hot.len() * (input.one_hot.len() - 1) / 2),
+    "ζ only at a state average's root, a value a pair"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the solution's pieces, then the walk and the passes, one root or a state average's, then ζ's"
+)]
+#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
+              the inputs and the outputs"
+)]
+pub fn body_with_zeta(
+    manager: &EriManager,
+    (eri, n_atom): (&EriDims, usize),
+    held: &mut Held<'_>,
+    (spans, scratch): (BodySpans, &Lease<'_>),
+    (pool, first): (&HostPool, &dyn FirstDerivatives),
+    input: &BodyInputs<'_>,
+    (out, zeta): (BodyOut<'_>, Option<(&[f64], ZetaOut<'_>)>),
 ) -> Status {
     let BodyInputs {
         basis: (basis, aux),
@@ -626,5 +754,93 @@ pub fn body(
         (d, stacks.field_connection),
         &h_sx,
         (&c, n, m),
+    )?;
+    let Some((zeta, ZetaOut { skeleton, mixed })) = zeta else {
+        return Ok(());
+    };
+    // ζ's shares at the average's point, over the body's own tenants.
+    let ZetaSpans {
+        share,
+        polarized: [s_gamma, s_gamma2, s_fock, s_orbital, s_ci, s_hamiltonian],
+        pieces,
+    } = t.zeta.expect("the spans were laid out with ζ's");
+    let _zeta = scope!(info, "zeta");
+    let mut share = share.carve(scratch);
+    let [
+        mut gamma_z,
+        mut gamma2_z,
+        mut fock_z,
+        mut orbital_z,
+        mut ci_z,
+        mut hamiltonian_z,
+    ] = [s_gamma, s_gamma2, s_fock, s_orbital, s_ci, s_hamiltonian]
+        .map(|span| scratch.pinned(GPU0, span));
+    let mut polarized = Polarized {
+        gamma: &mut gamma_z,
+        gamma2: &mut gamma2_z,
+        stacks: derivative::Stacks {
+            fock: &mut fock_z,
+            rhs_orbital: &mut orbital_z,
+            rhs_ci: &mut ci_z,
+            rhs_theta: &mut [],
+            hamiltonian: &mut hamiltonian_z,
+        },
+    };
+    let mut pieces = scratch.pinned(GPU0, pieces);
+    let nn = 9 * n_atom * n_atom;
+    let (z_second, rest) = pieces.split_at_mut(nn);
+    let (z_fock, rest) = rest.split_at_mut(nn);
+    let (z_twice, rest) = rest.split_at_mut(nn);
+    let (z_density, rest) = rest.split_at_mut(n2);
+    let (z_weight, rest) = rest.split_at_mut(n2);
+    let (z_three, rest) = rest.split_at_mut(nn);
+    let (z_coulomb, rest) = rest.split_at_mut(nn);
+    let (z_exchange, rest) = rest.split_at_mut(nn);
+    let (z_active, z_w) = rest.split_at_mut(nn);
+    let charges = point_charges(input.molecule);
+    let fit = (input.metric, part(&m1, 0, 3 * q * q));
+    share.lxy(
+        manager,
+        (eri, (basis, aux)),
+        held,
+        (&mut run, &mut sigma, sets),
+        (&mut connection, &mut explicit),
+        (&h_sx, &h_hx, &charges),
+        fit,
+        &point,
+        (e_core, &into),
+        zeta,
+        (
+            &mut polarized,
+            (
+                Connection {
+                    second: z_second,
+                    fock: z_fock,
+                    twice: z_twice,
+                    density: z_density,
+                    weight: z_weight,
+                },
+                Pieces {
+                    three_center: z_three,
+                    cross_coulomb: z_coulomb,
+                    cross_exchange: z_exchange,
+                    cross_active: z_active,
+                    w: &mut z_w[..q * q],
+                },
+            ),
+        ),
+        skeleton,
+    )?;
+    share.lxl(
+        manager,
+        (eri, (basis, aux)),
+        held,
+        (&mut run, &mut sigma, sets),
+        (&h_sx, &h_hx),
+        fit.1,
+        &point,
+        zeta,
+        &polarized,
+        mixed,
     )
 }

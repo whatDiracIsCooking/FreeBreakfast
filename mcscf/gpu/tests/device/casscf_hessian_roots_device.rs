@@ -79,8 +79,8 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, FIELD_TERMS,
-    FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response_with,
-    dipole_derivative, stack_columns, total,
+    FirstDerivatives, HessianStacks, ResponseZ, ZetaOut, body, body_with_zeta, cp_columns,
+    cp_layout, cp_response_with, dipole_derivative, stack_columns, total,
 };
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::nevpt2::hessian_share::{every_pair, share};
@@ -124,6 +124,19 @@ const SHARE_BAR: f64 = 1e-9;
 /// E_ρ's share at ρ = ½ (e₀ + e₁) against the one-hot shares' average, of
 /// its largest element.
 const LINEAR_BAR: f64 = 1e-10;
+/// ζ's shares from the body against `zeta_terms.json`'s differences,
+/// hartree/bohr² absolute: `zeta_terms_device`'s bar for the standalone
+/// shares (`docs/nevpt2_hessian.md`, "The bars").
+const ZETA_BAR: f64 = 1e-7;
+/// ζ's shares at ζ = 0, absolute: `zeta_terms_device`'s line (a).
+const EXACT: f64 = 1e-12;
+/// Two plans of the same path in one process, each array of the body's
+/// and λ^x against the other's largest element: the run-to-run floor of
+/// the J/K passes' and the CP solve's summation order, measured on the
+/// gfx1200 at up to 1e-11 for the body's arrays and 7e-11 for λ^x (a solve
+/// stopped at a 1e-10 residual), with a hundredfold room under
+/// [`LAMBDA_BAR`]'s 1e-7.
+const FLOOR_BAR: f64 = 1e-9;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 /// The origin of the dipole integrals.
@@ -183,6 +196,11 @@ struct Job {
     /// E_ρ's ρ in place of the root's one-hot weights, z zero, and its
     /// share taken ([`run_at`]).
     rho: Option<Vec<f64>>,
+    /// ζ, a value a pair, which the body's shares take
+    /// ([`body_with_zeta`]); none, [`body`] alone.
+    zeta: Option<Vec<f64>>,
+    /// The CP columns alone ([`cp_columns`]).
+    columns_only: bool,
 }
 
 struct Shared {
@@ -420,6 +438,8 @@ struct Body {
     pieces: Vec<f64>,
     w_pq: Vec<f64>,
     densities: Vec<f64>,
+    /// ζ's skeleton and mixed shares, empty without ζ.
+    zeta: [Vec<f64>; 2],
     spans: Option<BodySpans>,
 }
 
@@ -455,14 +475,24 @@ impl Step<Run> for BodyS {
             n_atom,
             (&j.weights, false),
         )?;
+        let r = j.weights.len();
+        let spans = match &j.zeta {
+            Some(_) => spans.with_zeta((&s.dims, n_atom), (nc, a), (s.dim(), r), n_atom)?,
+            None => spans,
+        };
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);
-        let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, j.weights.len());
+        let (nx, n3) = (stack_columns(n_atom), 3 * n_atom);
         let (count, dim) = (s.count(), s.dim());
         let theta = rotating_pairs(&j.weights).filter(|&p| p).count();
+        let zeta = match &j.zeta {
+            Some(_) => [n3 * n3, n3 * (count + dim * r + r * (r - 1) / 2)],
+            None => [0, 0],
+        };
         Ok(Body {
+            zeta: zeta.map(|len| vec![0.0; len]),
             stacks: [
                 nx * n * n,
                 nx * count,
@@ -501,6 +531,7 @@ impl Step<Run> for BodyS {
             pieces,
             w_pq,
             densities,
+            zeta: [skeleton, mixed],
             spans,
         } = out;
         let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = stacks;
@@ -545,14 +576,25 @@ impl Step<Run> for BodyS {
             mix: None,
         };
         let spans = spans.take().expect("the spans are home");
-        body(
+        let Some(zeta) = &j.zeta else {
+            return body(
+                &eri.manager,
+                (&s.dims, n_atom),
+                held,
+                (spans, lease),
+                (&s.pool, &Built(s)),
+                &input,
+                into,
+            );
+        };
+        body_with_zeta(
             &eri.manager,
             (&s.dims, n_atom),
             held,
             (spans, lease),
             (&s.pool, &Built(s)),
             &input,
-            into,
+            (into, Some((zeta, ZetaOut { skeleton, mixed }))),
         )
     }
 
@@ -725,6 +767,9 @@ impl Step<Run> for CpS {
             });
         };
         let spans = spans.take().expect("the spans are home");
+        if j.columns_only {
+            return cp_columns(x, held, (spans, lease), &mut into);
+        }
         // E_ρ's share at the plan's ρ over the coordinates' CP columns,
         // their Θ in x's layout, the root's right-hand sides at ρ.
         let (count, rows, n3) = (s.count(), dim * r, 3 * n_atom);
@@ -867,6 +912,8 @@ fn job(doc: &serde_json::Value, order: &[usize], name: &str, root: usize) -> Job
         root,
         z: (z_o, array(ra, "z_ci"), z_theta),
         rho: None,
+        zeta: None,
+        columns_only: false,
         case,
     }
 }
@@ -878,7 +925,22 @@ fn run(job: (&str, usize)) -> Plan<Run> {
 
 /// [`run`] at E_ρ's `rho` in place of the root's one-hot weights, z zero,
 /// with its share taken, or as [`run`] with `None`.
-fn run_at((name, root): (&str, usize), rho: Option<Vec<f64>>) -> Plan<Run> {
+fn run_at(job: (&str, usize), rho: Option<Vec<f64>>) -> Plan<Run> {
+    run_with(job, |job| {
+        if rho.is_some() {
+            job.z = (
+                vec![0.0; job.z.0.len()],
+                vec![0.0; job.z.1.len()],
+                vec![0.0; job.z.2.len()],
+            );
+            job.rho = rho;
+        }
+    })
+}
+
+/// The plan of one job, `(case, root)`, as `edit` leaves it, budgeted and
+/// run.
+fn run_with((name, root): (&str, usize), edit: impl FnOnce(&mut Job)) -> Plan<Run> {
     let doc = json("casscf_hessian.json");
     let first = &doc["cases"][0];
     let atoms = (first["atoms"].as_array().expect("atoms").iter())
@@ -904,14 +966,7 @@ fn run_at((name, root): (&str, usize), rho: Option<Vec<f64>>) -> Plan<Run> {
     let electrons = floats(&first["nelecas"]);
     let orbitals = (size("nmo"), size("ncore"), size("ncas"));
     let mut job = job(&doc, &order, name, root);
-    if rho.is_some() {
-        job.z = (
-            vec![0.0; job.z.0.len()],
-            vec![0.0; job.z.1.len()],
-            vec![0.0; job.z.2.len()],
-        );
-        job.rho = rho;
-    }
+    edit(&mut job);
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
@@ -1417,5 +1472,200 @@ fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
     assert!(
         off <= LINEAR_BAR,
         "linear in ρ: {off:e} past {LINEAR_BAR:e}"
+    );
+}
+
+/// The fixture's `(x, y)` at `x + n3 y`, ours at `x n3 + y`.
+fn transposed(f: &[f64], n3: usize) -> Vec<f64> {
+    (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect()
+}
+
+/// E_xy of one plan whose CP step took the columns alone: `casscf_hessian`'s
+/// `exy` part, the body's pieces and the host's terms at its D, W and W_PQ.
+fn exy_of(plan: &Plan<Run>) -> Vec<f64> {
+    let s = &plan.bus().shared;
+    let (body, cp) = (plan.output(BodyS), plan.output(CpS));
+    let got = hessian(s, &body, &cp);
+    got.parts[..9 * s.n_atom() * s.n_atom()].to_vec()
+}
+
+/// `fb_mcscf::df_hessian::body` at a QD state's ρ in place of the root's
+/// one-hot weights (`docs/nevpt2_hessian.md`, "The QD Hessian": E_ρ's
+/// first place, E_xy at ρ, with the Z terms' L_AB folded in), on (0.5,
+/// 0.5)'s point, the CP step taking its columns alone: at z = 0 and ρ =
+/// e_0 root 0's E_xy, the fixture's `exy`, and at root 0's z and ρ = e_0
+/// its `exy + exy_z`, each within [`SA_EXY_BAR`]; and at root 0's z and ρ
+/// = (0.3, 0.7) the one-hot E_xy's ρ-weighted sum, `hessian_share`'s
+/// identity (E_xy is linear in the RDMs at fixed parameters, z's part
+/// affine in them through its base, and ρ sums to 1), within
+/// [`LINEAR_BAR`] of the one-hot ones' largest, a sum's round-off. Each
+/// one plan's, so nothing is committed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
+    let case = ("h2o_631g_sa2", 0);
+    let plan = run_with(case, |job| {
+        job.z = (
+            vec![0.0; job.z.0.len()],
+            vec![0.0; job.z.1.len()],
+            vec![0.0; job.z.2.len()],
+        );
+        job.rho = Some(vec![1.0, 0.0]);
+        job.columns_only = true;
+    });
+    let s = &plan.bus().shared;
+    let (n3, ra) = (3 * s.n_atom(), &s.job.case["roots"][0]["arrays"]);
+    let (want, got) = (transposed(&array(ra, "exy"), n3), exy_of(&plan));
+    let off = gap(&got, &want);
+    println!(
+        "ρ = e_0, z = 0: E_xy {off:.2e} off the root's `exy`, max {:.3e}",
+        largest(&want)
+    );
+    assert!(off <= SA_EXY_BAR, "ρ = e_0, z = 0: off by {off:e}");
+    let with_z: Vec<Vec<f64>> = [[1.0, 0.0], [0.0, 1.0], [0.3, 0.7]]
+        .into_iter()
+        .map(|rho| {
+            exy_of(&run_with(case, |job| {
+                job.rho = Some(rho.to_vec());
+                job.columns_only = true;
+            }))
+        })
+        .collect();
+    let want: Vec<f64> = (transposed(&array(ra, "exy"), n3).iter())
+        .zip(transposed(&array(ra, "exy_z"), n3))
+        .map(|(e, z)| e + z)
+        .collect();
+    let off = gap(&with_z[0], &want);
+    println!(
+        "ρ = e_0 at root 0's z: {off:.2e} off `exy + exy_z`, max {:.3e}",
+        largest(&want)
+    );
+    assert!(off <= SA_EXY_BAR, "ρ = e_0 at z: off by {off:e}");
+    let sum: Vec<f64> = (with_z[0].iter())
+        .zip(&with_z[1])
+        .map(|(a, b)| 0.3 * a + 0.7 * b)
+        .collect();
+    let scale = largest(&with_z[0]).max(largest(&with_z[1]));
+    let off = gap(&with_z[2], &sum) / scale;
+    println!("ρ = (0.3, 0.7) at root 0's z: {off:.2e} off the one-hot E_xy's sum, of {scale:.3e}");
+    assert!(
+        off <= LINEAR_BAR,
+        "affine in ρ: {off:e} past {LINEAR_BAR:e}"
+    );
+}
+
+/// Each array of `got` within `bar` of `want`'s largest element, by name.
+fn same(what: &str, got: &[Vec<f64>], want: &[Vec<f64>], bar: f64) {
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        let off = gap(g, w) / largest(w).max(f64::MIN_POSITIVE);
+        assert!(
+            off <= bar,
+            "{what} {i}: {off:e} of its largest past {bar:e}"
+        );
+    }
+}
+
+/// ζ's shares from `body_with_zeta`'s one pass on `h2o_631g_sa3`'s root
+/// 1 at `zeta_terms.json`'s ζ against its committed differences:
+/// ∂²T/∂R∂R, and ∂²T/∂R∂λ contracted with each of its columns, at
+/// [`ZETA_BAR`], the bar `zeta_terms_device` holds the standalone shares
+/// to. ζ enters nothing else: the body's other outputs, and the CP step's
+/// λ^x after them, against a plan of [`body`] alone within [`FLOOR_BAR`]
+/// of each array's largest (two plans in one process are not bitwise
+/// alike on every card, [`FLOOR_BAR`]'s doc); and at ζ = 0 both shares
+/// within [`EXACT`] of zero.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
+    let (name, job) = ("h2o_631g_sa3", ("h2o_631g_sa3", 1));
+    let case = json("zeta_terms.json")["cases"][name].clone();
+    let zeta = floats(&case["zeta"]);
+    let with = run_with(job, |job| job.zeta = Some(zeta));
+    let body = with.output(BodyS);
+    let [skeleton, mixed] = &body.zeta;
+    let want = flat_rows(&case["lxy"]["value"]);
+    let off = gap(skeleton, &want);
+    println!(
+        "{name}: ∂²T/∂R∂R from the body {off:.2e} off the difference, max {:.3e}",
+        largest(&want)
+    );
+    assert!(
+        largest(&want) > 0.0 && off <= ZETA_BAR,
+        "∂²T/∂R∂R: off by {off:e}"
+    );
+    let columns: Vec<Vec<f64>> = (case["columns"].as_array().expect("columns").iter())
+        .map(floats)
+        .collect();
+    let (size, k) = (columns[0].len(), columns.len());
+    let n3 = mixed.len() / size;
+    assert_eq!(n3 * size, mixed.len(), "a column a coordinate");
+    let mut got = vec![0.0; n3 * k];
+    for x in 0..n3 {
+        for (j, column) in columns.iter().enumerate() {
+            got[x * k + j] = (mixed[x * size..][..size].iter())
+                .zip(column)
+                .map(|(u, v)| u * v)
+                .sum();
+        }
+    }
+    let want = flat_rows(&case["lxl"]["value"]);
+    let off = gap(&got, &want);
+    println!(
+        "{name}: ∂²T/∂R∂λ from the body {off:.2e} off the difference, max {:.3e}",
+        largest(&want)
+    );
+    assert!(
+        largest(&want) > 0.0 && off <= ZETA_BAR,
+        "∂²T/∂R∂λ: off by {off:e}"
+    );
+    let bare = run(job);
+    let others = |o: &Body| -> Vec<Vec<f64>> {
+        let mut all = o.stacks.to_vec();
+        let more = [
+            &o.hamiltonian,
+            &o.field_connection,
+            &o.pieces,
+            &o.w_pq,
+            &o.densities,
+        ];
+        all.extend(more.map(Clone::clone));
+        all
+    };
+    let (b, w) = (others(&bare.output(BodyS)), others(&body));
+    same("the body's output", &w, &b, FLOOR_BAR);
+    let (cb, cw) = (bare.output(CpS), with.output(CpS));
+    same("λ^x", &cw.lambda, &cb.lambda, FLOOR_BAR);
+    println!("ζ: every other output within {FLOOR_BAR:e} of the bare body's");
+    let zero = run_with(job, |job| job.zeta = Some(vec![0.0; 3]));
+    for (what, share) in ["∂²T/∂R∂R", "∂²T/∂R∂λ"]
+        .iter()
+        .zip(&zero.output(BodyS).zeta)
+    {
+        println!("ζ = 0: {what} largest {:.1e}", largest(share));
+        assert!(
+            !share.is_empty() && largest(share) <= EXACT,
+            "ζ = 0: {what} not zero"
+        );
+    }
+}
+
+/// `cp_columns` at a state average, (0.5, 0.3, 0.2)'s root 2 where every
+/// pair rotates: λ^x within [`FLOOR_BAR`] of each block's largest of
+/// `cp_response_with`'s, each column's residual under the response
+/// tolerance, and its response and terms left untouched.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_cp_columns_alone_are_the_responses_columns() {
+    let job = ("h2o_631g_sa3_unequal", 2);
+    let whole = run(job);
+    let alone = run_with(job, |job| job.columns_only = true);
+    let (w, a) = (whole.output(CpS), alone.output(CpS));
+    same("λ^x", &a.lambda, &w.lambda, FLOOR_BAR);
+    let worst = a.residuals.iter().fold(0.0_f64, |l, r| l.max(*r));
+    println!("cp_columns: λ^x within {FLOOR_BAR:e} of cp_response's, worst residual {worst:.1e}");
+    assert!(worst <= RESPONSE_TOLERANCE, "a column's residual {worst:e}");
+    assert!(
+        largest(&a.response) == 0.0 && largest(&a.terms) == 0.0,
+        "the columns alone summed terms"
     );
 }
