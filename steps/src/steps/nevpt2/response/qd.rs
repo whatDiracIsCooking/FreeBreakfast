@@ -54,7 +54,9 @@ pub(super) type Coupling<'s, 'i> = (
 /// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
 /// dynamic weights the `dynamic` roots' G and Z-vectors first, after W,
 /// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
-/// [`Tenants::qd_lagrangian_dynamic`] over them), its
+/// [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into
+/// `out`'s kept terms, the roots left in `dynamic` for the caller to
+/// keep), its
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
 /// h̄ and X into `adjoint` and Λ into `out`'s, on the host, and the rest
 /// by [`set`].
@@ -88,7 +90,7 @@ pub(super) fn solve<'a>(
         &Counts,
         usize,
         Option<Coupling<'_, '_>>,
-        Option<Weighted<'_, '_>>,
+        &mut Option<Weighted<'_, '_>>,
     ),
     (edge, sigma): (Option<&mut Edge<'_>>, &Sigma<'_>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
@@ -107,7 +109,7 @@ pub(super) fn solve<'a>(
             held,
             ((c, h), integrals, (strings, vectors), (weights, energies)),
             space,
-            (pc, counts, mult_ediff, dynamic),
+            (pc, counts, mult_ediff, dynamic.take()),
             (relaxed, diagonal, tolerance),
             adjoint,
             (z_o, z_c),
@@ -136,7 +138,6 @@ pub(super) fn solve<'a>(
     let gaps = (edge.map(|e| refuse(held, e, (sigma, strings), at_k, elements.min_denominator)))
         .transpose()?;
     let (w, heff_gap) = state(&eigenvalues, &eigenvectors, k)?;
-    let mut dynamic = dynamic;
     if let Some((roots, space)) = dynamic.as_mut() {
         roots.solve(
             (manager, at),
@@ -165,6 +166,9 @@ pub(super) fn solve<'a>(
         (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
     )?;
+    if let Some(kept) = out.kept.as_mut() {
+        kept.set([&got.p, &got.a, &got.q, &got.u]);
+    }
     let spectrum = (&eigenvalues[..], heff_gap);
     set(
         out,

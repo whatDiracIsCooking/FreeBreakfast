@@ -81,7 +81,10 @@ use walks::walk_back as walk;
 /// 1e-8 Eh refused before any CP solve.
 ///
 /// Its `Output` is (Z, z), z^c, the extra MO adjoint (h̄, Λ, X), the class
-/// energies and the diagnostics; the plan holds no `nevpt2` energy step.
+/// energies and the diagnostics, and of a QD state with dynamic weights
+/// every root's own solve and the weight terms p, a, q and u
+/// ([`Nevpt2ResponseOutput::roots`], [`Nevpt2ResponseOutput::weight_terms`]);
+/// the plan holds no `nevpt2` energy step.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -128,7 +131,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// On the heap z^c, h̄, Λ, X, the class energies and the diagnostics,
+    /// On the heap z^c, h̄, Λ, X, the class energies and the diagnostics
+    /// (of a QD state with dynamic weights the roots' solves and weight
+    /// terms among them),
     /// Λ formed there, never whole on gpu0; on gpu0 Z and z. Its scratch on gpu0 (the `tenants` module's
     /// layout), the files' staging, the manager's lock and every GPU's.
     ///
@@ -166,6 +171,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             dropped: budget.heap(8),
             report: Report::default(),
             residuals: budget.heap(if t.dynamic.is_some() { r } else { 0 }),
+            kept: dynamic::kept::Kept::budget(&shared.config, budget, (r, dim, count)),
             qd,
             coupling,
         })
@@ -223,7 +229,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     mut relaxed,
                     gradient,
                     diagonal,
-                    h_b,
+                    mut h_b,
                 } = point;
                 // B on its host end alone (`layout`'s), which the builders
                 // and z^c read a batch at a time.
@@ -248,7 +254,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
                     let coupling =
                         (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, into)), mult_ediff));
-                    let dynamic =
+                    let mut dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
                     qd::solve(
@@ -257,13 +263,17 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (manager, (&dims.eri, &shared.basis)),
                         held,
                         ((c, h), integrals, (strings, vectors), (weights, energies)),
-                        (pc, &counts, k, coupling, dynamic),
+                        (pc, &counts, k, coupling, &mut dynamic),
                         (edge.as_mut(), sigma),
                         (&mut relaxed, diagonal, tolerance),
                         (&mut h_bar, &mut x),
                         (&mut h_zo[..], &mut h_zc[..]),
                         (&mut host_info, &mut info),
                     )?;
+                    // B's host end, read for the last time, stages the roots' solves.
+                    if let (Some((roots, _)), Some(kept)) = (&dynamic, out.kept.as_mut()) {
+                        h_b = roots.keep(held, h_b, kept)?;
+                    }
                 } else {
                     let got = lagrange.lagrangian_rows(
                         manager,

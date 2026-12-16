@@ -8,7 +8,7 @@
 //! q, transposed solve and u make the mix ρ + q + u the derivative pass
 //! takes; of a coupling, [`Roots::correct`]: d^CAS's and d^PT2's u at
 //! their own right-hand sides and their multipliers moved by it; in a
-//! module of its own beside the step.
+//! module of its own beside the step, and what the step keeps, [`kept`].
 
 use fb_basis::BasisSet;
 use fb_ci::rdm;
@@ -27,6 +27,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
+
+pub(super) mod kept;
 
 use super::walks::backwards;
 use crate::bus::Shared;

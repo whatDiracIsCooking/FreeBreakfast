@@ -904,7 +904,8 @@ a QD state, beside them:            nevpt2_eigenvector_response ─────�
 
 `nevpt2_response` is the gradient's ([`nevpt2_gradient.md`](nevpt2_gradient.md),
 "Steps"), with its adjoint, z^c, ζ and multipliers kept, and with dynamic
-weights every root's z_r = −Y_r and g_r, p and the mix v: it takes
+weights every root's z_r = −Y_r and g_r, laid out as `casscf_response`'s,
+and the weight terms p, a = Gᵀ Z, q and u beside the mix v: it takes
 `casscf_response`'s place for the CASSCF Hessian's steps as it does for the
 gradient's, and no `nevpt2` energy step is planned. The CASSCF Hessian's
 steps run as at a state average's root ([`casscf_hessian.md`](casscf_hessian.md),
