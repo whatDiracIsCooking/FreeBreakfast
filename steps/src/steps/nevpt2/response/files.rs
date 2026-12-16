@@ -11,7 +11,7 @@
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
-//! Of a coupling, the `coupling` module's.
+//! Of a coupling, the `coupling` module's; with dynamic weights, `kept`'s.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
 use super::coupling::{self, Coupling, CouplingRecord};
+use super::dynamic::kept::{self, Kept, WeightTerms};
 use super::nac;
 use super::qd::{self, Qd};
 use super::qd_record::{self, QdRecord};
@@ -67,6 +68,8 @@ pub struct Nevpt2ResponseOutput {
     pub(super) qd: Option<Qd>,
     /// Of a QD coupling, d^CAS's and d^PT2's beside h_PQ's in `qd`.
     pub(super) coupling: Option<Coupling>,
+    /// Of a QD state with dynamic weights, [`Kept`]; none otherwise.
+    pub(super) kept: Option<Kept>,
 }
 
 /// The run's scalars.
@@ -139,11 +142,6 @@ impl Nevpt2ResponseOutput {
     /// QD state, `[1]` at one root.
     pub(crate) fn mix(&self) -> &[f64] {
         self.qd.as_ref().map_or(&[1.0], |q| &q.mix)
-    }
-
-    /// Each root's Z-vector's true residual with dynamic weights, else empty.
-    pub(crate) fn residuals(&self) -> &[f64] {
-        &self.residuals
     }
 
     /// Of a QD state, ζ's pair matrix ([`Qd`]'s layout); none at one root.
@@ -229,6 +227,8 @@ struct Record {
     response_residuals: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coupling: Option<CouplingRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dynamic: Option<WeightTerms>,
 }
 
 /// `nevpt2_response.json` from `out`.
@@ -249,6 +249,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         quasi_degenerate: out.qd.as_ref().map(qd_record::record),
         response_residuals: out.residuals.to_vec(),
         coupling: out.coupling.as_ref().map(coupling::record),
+        dynamic: out.kept.as_ref().map(kept::record),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -256,7 +257,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
 /// `nevpt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its contraction or its
 /// frozen count is not the config's or its classes are not eight, or its
-/// QD state is not the config's over as many roots.
+/// QD state, root residuals or weight terms are not the config's.
 fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, value)?;
     let config = (out.contraction, out.frozen);
@@ -273,15 +274,7 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
         )));
     }
     qd_record::read_back(r.quasi_degenerate, out.qd.as_mut())?;
-    if r.response_residuals.len() != out.residuals.len() {
-        return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' holds {} roots' response residuals, not the config's {}",
-            Nevpt2ResponseStep::TABLE,
-            r.response_residuals.len(),
-            out.residuals.len()
-        )));
-    }
-    out.residuals.copy_from_slice(&r.response_residuals);
+    kept::read_back((r.response_residuals, r.dynamic), out)?;
     coupling::read_back(r.coupling, out.coupling.as_mut())?;
     out.report = r.report;
     for (k, class) in r.classes.iter().enumerate() {
@@ -346,6 +339,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
     if nac::states(config).is_some() {
         files.extend(coupling::files((count, dim, m)));
     }
+    files.extend(kept::files(config, (count, dim / roots.max(1), roots)));
     files
 }
 

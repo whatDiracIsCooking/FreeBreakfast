@@ -295,6 +295,12 @@ pub struct QdLagrangian<T> {
     /// The mix the derivative pass takes, at ω: ρ = diag W, plus q + u
     /// with dynamic weights.
     pub mix: Vec<f64>,
+    /// p_r = ∂(E\[W\] + Φ^SA)/∂w_r = ⟨γ̄_SA + 𝒲, γ_r⟩, the explicit
+    /// derivative in each root's weight.
+    pub p: Vec<f64>,
+    /// a = Gᵀ Z, the solve's Z against each root's orbital gradient;
+    /// empty at fixed weights.
+    pub a: Vec<f64>,
     /// q = W′ᵀ p, the explicit weights' share of the mix, summing to 0;
     /// zero at fixed weights.
     pub q: Vec<f64>,
@@ -1602,6 +1608,8 @@ impl<'a> Tenants<'a> {
             walked: qd.walked,
             epsilon: qd.epsilon,
             mix,
+            p,
+            a,
             q,
             u,
             omega,

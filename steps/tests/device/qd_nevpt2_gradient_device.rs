@@ -36,6 +36,11 @@
 //! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
 //! `h2co_skew_ccpvdz`, #3795).
 //!
+//! **What `nevpt2_response` keeps with dynamic weights**, every root's
+//! solve and the weight terms p, a, q and u, is
+//! [`dynamic_weights_keep_each_roots_solve_and_the_weight_terms`]'s, on
+//! the same case at β = 3, a slow case.
+//!
 //! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
 //! doublet's one root and SA3 are `fb-mcscf`'s
 //! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
@@ -271,6 +276,104 @@ fn a_saddle_of_the_state_average_refuses_the_qd_gradient() {
             e.message.contains("probe column"),
             "({weights}): {}",
             e.message
+        );
+    }
+}
+
+/// The largest |x| over `terms`, the scale a sum of them is held against.
+fn largest(terms: impl IntoIterator<Item = f64>) -> f64 {
+    terms.into_iter().fold(0.0, |m, t| m.max(t.abs()))
+}
+
+/// What `nevpt2_response` keeps of its dynamic weights
+/// (`docs/nevpt2_hessian.md`, "Steps"), one run of
+/// `h2co_skew_ccpvdz_sa3` at `[casscf] dynamic_weights_beta = 3` (#3310's
+/// `h2co_skew_ccpvdz_sa3_dw`), QD state 0's PC gradient, the step's files
+/// written. What the step keeps comes from two places, the roots' solves
+/// and the Lagrangian, and their one identity is rebuilt on the host, so
+/// its bar is rounding's, not a solve's:
+///
+/// - a = Gᵀ Z, from the kept g_r and the Lagrangian's Z, within 1e-10 of
+///   its largest term (a pair's |g_r,i Z_i|);
+/// - q and u each sum to 0 within 1e-12: W′'s rows sum to 0;
+/// - M = Gᵀ Y, Y_s = −z_s over the kept per-root solves, reported, not
+///   gated: its asymmetry is the per-root solves' tolerance's;
+/// - the four `nevpt2_roots_*.npy` files and the record's `dynamic`
+///   hold what the `Output` does, bit for bit.
+///
+/// q = W′ᵀ p and u = W′ᵀ a are the Lagrangian's own, `fb-mcscf`'s to hold
+/// (a step's test calls no crate); ẇ's sum is the Hessian's (#4158). A
+/// slow case, which returns at once
+/// under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and
+// what is kept is the dynamically weighted Lagrangian's, which only the
+// chain's own CASSCF at β reaches.
+fn dynamic_weights_keep_each_roots_solve_and_the_weight_terms() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let name = "h2co_skew_ccpvdz_sa3";
+    let output = common::fresh_output("qd_nevpt2_gradient_dw_kept");
+    let extra = "[gradient]\nroot = 0\n[nevpt2_response]\nwrite = true\n";
+    let mut config = config(name, extra, (None, &output));
+    config.options_mut::<CasscfStep>().dynamic_weights_beta = Some(3.0);
+    let ran = run(config, Backing::Real).expect("the gradient's run");
+    let response = ran.plan.output(Nevpt2ResponseStep);
+    let [z_o, z_c, theta, g] = response.roots();
+    let [p, a, q, u] = response.weight_terms();
+    let n = p.len();
+    let count = g.len() / n;
+    assert!(count > 0 && z_o.len() == n * count && theta.len() == n * n * (n - 1) / 2);
+    assert!(z_c.len() % (n * n) == 0 && [p, a, q, u].iter().all(|x| x.len() == n));
+    let z = common::download(0, response.multipliers().0);
+    let mut worst = 0.0_f64;
+    for r in 0..n {
+        let g_r = &g[r * count..(r + 1) * count];
+        let terms = || g_r.iter().zip(&z).map(|(g, z)| g * z);
+        worst = worst.max((terms().sum::<f64>() - a[r]).abs() / largest(terms()));
+    }
+    let sums = [q.iter().sum::<f64>(), u.iter().sum::<f64>()];
+    let m = |r: usize, s: usize| -> f64 {
+        let (g_r, z_s) = (&g[r * count..][..count], &z_o[s * count..][..count]);
+        -g_r.iter().zip(z_s).map(|(g, z)| g * z).sum::<f64>()
+    };
+    let asymmetry = largest(
+        (0..n)
+            .flat_map(|r| (0..r).map(move |s| (r, s)))
+            .map(|(r, s)| (m(r, s) - m(s, r)) / m(r, s).abs().max(m(s, r).abs())),
+    );
+    println!(
+        "dw kept: p {p:?}, a {a:?}, q {q:?}, u {u:?}; a = Gᵀ Z at {worst:.2e} of its largest \
+         term; Σ q, Σ u = {:.2e}, {:.2e}; M = Gᵀ Y's relative asymmetry {asymmetry:.2e} \
+         (reported)",
+        sums[0], sums[1]
+    );
+    assert!(worst <= 1e-10, "a = Gᵀ Z at {worst:e} of its largest term");
+    for (sum, what) in sums.iter().zip(["q", "u"]) {
+        assert!(sum.abs() <= 1e-12, "{what} sums to {sum:e}");
+    }
+    let names = [
+        "nevpt2_roots_z_orbital.npy",
+        "nevpt2_roots_z_ci.npy",
+        "nevpt2_roots_z_theta.npy",
+        "nevpt2_roots_gradient.npy",
+    ];
+    for (file, kept) in names.into_iter().zip(response.roots()) {
+        let read = fb_io::npy::read_npy(&output.join(file)).unwrap();
+        assert!(read.data == kept, "{file} is not the Output's");
+    }
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(output.join("nevpt2_response.json")).unwrap(),
+    )
+    .unwrap();
+    for (key, kept) in ["p", "a", "q", "u"].into_iter().zip([p, a, q, u]) {
+        assert!(
+            doubles(&record["dynamic"][key]) == kept,
+            "the record's {key} is not the Output's"
         );
     }
 }

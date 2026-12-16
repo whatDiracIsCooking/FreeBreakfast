@@ -1616,6 +1616,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
   `casscf_examples` (`tests/device/examples.rs`), whose `casscf_dw.toml` runs
   the dynamic weights through the binary, is its fast representative.
+- `fb-steps`' `dynamic_weights_keep_each_roots_solve_and_the_weight_terms`
+  (`tests/device/qd_nevpt2_gradient_device.rs`), the skew H₂CO SA-3's QD
+  gradient at β = 3, what `nevpt2_response` keeps of its dynamic weights
+  against the identities that built it; `qd_nevpt2_dw_gradient_example`
+  (`tests/device/examples.rs`) is its fast representative.
 - `fb-steps`' `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`
   (`tests/device/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
   the DF-ROHF of CH₂'s triplet in cc-pVDZ, the chain to the CASSCF's
