@@ -22,7 +22,8 @@
 //! 2. **The true residual**, `‖H̃ z_o + b‖`, from `pcg`'s one more product
 //!    at z_o: the recurrence's r drifts from it, H̃'s products being H̃'s
 //!    only to the CI response's tolerance, so the caller builds H̃ with its
-//!    response at [`response_tolerance_for`] the Z-vector's.
+//!    response at [`response_tolerance_for`] the Z-vector's, which each
+//!    `pcg` here relaxes as its directions shrink ("Inexact products").
 //! 3. **One restart.** A true residual above `tolerance` t but at most
 //!    1.5 t restarts once, from that residual: `H̃ Δ = −(H̃ z_o + b)` to
 //!    t / 2 within what is left of the 200 products, `z_o += Δ`, and one
@@ -88,7 +89,8 @@
 //!    batch with no CI rows); H_oc (w + Θ^w) by one coupled product at
 //!    x_o = 0; then `pcg` on H̃'s block product, preconditioned by
 //!    `1 / diag(H)` as the single solve is, to half `tolerance` per
-//!    column, each column's products counted; λ_c and Θ off the last
+//!    column, each column's products counted and at the relaxed stop
+//!    ("Inexact products") within the bound; λ_c and Θ off the last
 //!    product's δ per column ([`RelaxedHessian::delta`]). The halves are
 //!    what hold the unreduced residual, which adds the two in quadrature,
 //!    under `tolerance` at fixed weights (`UNREDUCED_SHARE`), with the
@@ -129,6 +131,38 @@
 //!    and G's order. At most three, the products counted with the first
 //!    pass's; the residual left is the caller's to judge. A batch whose
 //!    columns all meet `tolerance` on the first pass takes none.
+//!
+//! # Inexact products
+//!
+//! H̃'s product along a direction p is H̃ p + g, g the image under H_oc of
+//! the inner CI response's error, and `pcg`'s recurrence
+//! `r_(k+1) = r_k − α_k (H̃ p_k + g_k)` leaves its iterate's true residual
+//! off the recurrence's by the gap `Σ_k α_k g_k` (Simoncini and Szyld,
+//! SIAM J. Sci. Comput. 25, 454 (2003); van den Eshof and Sleijpen, SIAM
+//! J. Matrix Anal. Appl. 26, 125 (2004)). A response solved to τ of its
+//! right-hand side along the unit direction p̂ leaves `‖g_k‖ ≤ c τ ‖p_k‖`,
+//! so at a fixed τ the gap is at most `c τ Σ_k ‖α_k p_k‖`, c τ times the
+//! iterate's path; `response_tolerance_for` sets τ for that gap. The terms
+//! fall as the directions do, and the inexact-Krylov argument lets the
+//! later products be looser: `τ_k = τ ½ √(ν / ‖p_k‖)`, ν the column's
+//! first direction's norm (`RelaxedHessian::relax`), makes the k-th term
+//! `½ c τ √(ν ‖p_k‖) α_k`. With ‖p_k‖ falling as `ν q^k`, q < 1 the
+//! solve's rate per product and α_k of one size, the fixed sum is
+//! `c τ α ν / (1 − q)` and the relaxed one `c τ α ν / (2 (1 − √q))`, at
+//! most the fixed one since `(1 − q) / (2 (1 − √q)) = (1 + √q) / 2 ≤ 1`:
+//! the true residual is as near the recurrence's as at the fixed τ, while
+//! a product whose direction has fallen by 10⁸ solves its response
+//! 5·10³ times looser. The exponent ½ is what keeps the sum geometric:
+//! `τ_k ∝ ν / ‖p_k‖`, the rate the argument allows when every term may
+//! take an equal share, makes each term `c τ α ν` and the sum grow with the
+//! number of products (the water's block solve then left a column at
+//! 1.2e-10 against 1e-10). The product at the solution, pcg's last, whose
+//! δ is z_c (λ_c), takes the same rule at its own norm, and the block
+//! solve's bound still caps every stop. What holds the Z-vector to t is
+//! still its check: the single solve's true residual and restart (2., 3.),
+//! the block solve's unreduced residual from a coupled product, which
+//! solves nothing (5.). The probe column and w's solve keep their own
+//! fixed stops.
 //!
 //! Its scratch is laid out by [`BlockSpans::new`] and carved once a body;
 //! w's solve runs in H̃'s own tenants.
@@ -186,7 +220,8 @@ const RESPONSE_FLOOR: f64 = 1e-10;
 /// residual is held to `tolerance`: 1e-2 of it, at least 1e-10. Each
 /// product's error is about 0.04 ‖z‖ times the response's, and it goes
 /// into z as well as into the check (`cpp-final:src/response/zvector`, "The
-/// solve").
+/// solve"). The solves here relax it product by product as their
+/// directions shrink (the module's "Inexact products").
 ///
 /// ```
 /// use fb_mcscf::zvector::response_tolerance_for;
@@ -421,8 +456,11 @@ impl Tenants<'_> {
         gpu.geam(OP_N, OP_N, ni, 1, -1.0, &b, ni, 0.0, &b, ni, rhs, ni)?;
         precondition(held, inverse, h_pairs, &diagonal[..n])?;
 
+        // H̃'s products at the relaxed stop while a `pcg` runs, the last
+        // one's at z among them (the module's "Inexact products").
         let mut z = part_mut(z_o, 0, n);
-        let (sweeps, _) = solver.solve(
+        relaxed.relax(true);
+        let solved = solver.solve(
             held,
             "the Z-vector",
             (&*rhs, &*inverse),
@@ -430,7 +468,9 @@ impl Tenants<'_> {
             (tolerance, MAX_PRODUCTS, false),
             &mut residual,
             relaxed,
-        )?;
+        );
+        relaxed.relax(false);
+        let (sweeps, _) = solved?;
         let mut products = sweeps + 1;
 
         // The restart: H̃ Δ = −(H̃ z + b) to f t, z += Δ, and the true
@@ -442,7 +482,8 @@ impl Tenants<'_> {
             gpu.geam(
                 OP_N, OP_N, ni, 1, -1.0, &missed, ni, 0.0, &missed, ni, product, ni,
             )?;
-            let (more, _) = solver.solve(
+            relaxed.relax(true);
+            let solved = solver.solve(
                 held,
                 "the Z-vector's restart",
                 (&*product, &*inverse),
@@ -450,7 +491,9 @@ impl Tenants<'_> {
                 (RESTART * tolerance, left, false),
                 &mut residual,
                 relaxed,
-            )?;
+            );
+            relaxed.relax(false);
+            let (more, _) = solved?;
             let gpu = held.gpu(GPU0);
             gpu.geam(OP_N, OP_N, ni, 1, 1.0, &z, ni, 1.0, &*step, ni, product, ni)?;
             gpu.stream().copy_device(&mut z, &*product)?;
@@ -1178,6 +1221,7 @@ impl BlockTenants<'_> {
                 // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
                 // products bounding e_δ meanwhile (the last one's δ is λ_c's).
                 relaxed.bound = INNER_SHARE * tolerance;
+                relaxed.relax(true);
                 let products = &mut into.products[start..start + kb];
                 let mut counted = |held: &mut Held<'_>,
                                    block: &[usize],
@@ -1200,6 +1244,7 @@ impl BlockTenants<'_> {
                     &mut counted,
                 );
                 relaxed.bound = f64::INFINITY;
+                relaxed.relax(false);
                 solved?;
 
                 // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:

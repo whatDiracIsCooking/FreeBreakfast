@@ -73,7 +73,11 @@
 //! among them (`docs/casscf_gradient.md`, "The state-averaged
 //! Lagrangian"). The response's stop is 1e-8 unless the caller asks for
 //! another ([`RelaxedHessian::response_tolerance`]), as the Z-vector does
-//! for its true residual (`crate::zvector::response_tolerance_for`).
+//! for its true residual (`crate::zvector::response_tolerance_for`); while
+//! a Z-vector's `pcg` runs it is relaxed, column by column, to
+//! `½ √(ν / ‖x‖)` of that, ν the column's first norm in the solve
+//! (`crate::zvector`, "Inexact products"), still under the block solve's
+//! bound.
 //!
 //! **The coupled product** ([`RelaxedHessian::apply_coupled`]) is the
 //! operator before the elimination, on k columns of (x_o, x_c, Θ), in the
@@ -266,7 +270,7 @@ pub struct Responding<'a> {
 /// (`R² k + 2 R k`).
 fn work_len(s: &Shape) -> usize {
     let (m, a, r, k) = (s.n_mo, s.n_act, s.roots, s.k);
-    2 * m * m + a * a + 3 * a.pow(4) + k + r * k + dots_len(r, k)
+    2 * m * m + a * a + 3 * a.pow(4) + k + r * k + dots_len(r, k) + k
 }
 
 /// The dots of a block: `c_s · b_(j, r)`, then `‖b‖²` and `‖P b‖²` for
@@ -445,6 +449,10 @@ pub struct RelaxedHessian<'a, 't> {
     /// the block solve's room while it solves its columns
     /// (`crate::zvector`, "The block solve"), unbounded otherwise.
     pub(crate) bound: f64,
+    /// Whether its products take the relaxed stop
+    /// ([`RelaxedHessian::relax`]), each column's first norm since then
+    /// at the end of the host's work.
+    relaxed: bool,
     /// What its products have cost the response ([`Self::counts`]).
     counts: ResponseCounts,
     /// The tenants, borrowed for the point and kept by the caller across
@@ -552,6 +560,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             at: weights,
             tolerance: TOLERANCE,
             bound: f64::INFINITY,
+            relaxed: false,
             counts: ResponseCounts::default(),
             t,
         })
@@ -568,6 +577,19 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     #[must_use]
     pub fn response_tolerance(self, tolerance: f64) -> Self {
         RelaxedHessian { tolerance, ..self }
+    }
+
+    /// Its products from here at the relaxed stop when `on`
+    /// (`crate::zvector`, "Inexact products"), each column's relative
+    /// stop `½ √(ν / ‖x‖)` of [`Self::response_tolerance`]'s, ν the
+    /// column's norm at its first product from here on (a `pcg` from
+    /// zero: its first direction's), still at most the bound's; the fixed
+    /// stop again when not.
+    pub(crate) fn relax(&mut self, on: bool) {
+        let k = self.t.shape.k;
+        let at = work_len(&self.t.shape) - k;
+        self.t.h_work[at..at + k].fill(0.0);
+        self.relaxed = on;
     }
 
     /// What the products of its [`LinearOperator::apply`] and the solves of
@@ -1258,7 +1280,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         let (li, ri) = (l as i32, r as i32);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
-        let (tolerance, bound) = (self.tolerance, self.bound);
+        let (tolerance, bound, relaxed) = (self.tolerance, self.bound, self.relaxed);
         // The roots that take a solve, whose CI rows share the bound.
         let solving = self.at.iter().filter(|w| **w > 0.0).count() as f64;
         let Responding {
@@ -1291,6 +1313,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             ppaa,
             papa,
         };
+        let (h_work, first) = h_work.split_at_mut(work_len(&s) - s.k);
         let (kappa, rest) = h_work.split_at_mut(m * m);
         let (adjoint, rest) = rest.split_at_mut(m * m);
         let (h1, rest) = rest.split_at_mut(a2);
@@ -1419,9 +1442,26 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         // root's share of the bound over the column's norm. The right-hand
         // side is scaled so `tolerance` on it is that stop; one already
         // within it takes no solve.
+        // Relaxed, the relative stop is `½ √(ν / ‖x‖)` of `tolerance`, ν
+        // the column's first norm since `relax`.
+        let loosen: &[f64] = match relaxed {
+            true => {
+                for (j, &column) in columns.iter().enumerate() {
+                    if first[column] == 0.0 {
+                        first[column] = norms[j];
+                    }
+                }
+                first
+            }
+            false => &[],
+        };
         let scale = |j: usize, root: usize| {
             let (whole, off) = (whole[j * r + root].sqrt(), off[j * r + root].sqrt());
-            let stop = (tolerance * off)
+            let relative = match loosen.is_empty() || norms[j] == 0.0 {
+                true => tolerance,
+                false => 0.5 * (loosen[columns[j]] / norms[j]).sqrt() * tolerance,
+            };
+            let stop = (relative * off)
                 .max(ROUNDOFF * whole)
                 .min(bound / (solving.sqrt() * norms[j]));
             match off <= stop {

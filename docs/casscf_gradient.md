@@ -154,7 +154,14 @@ Z-vector:
   unscaled), from zero, to ‖r‖ ≤ `response_tolerance` in at most 200
   products; one more product for the true residual, and a true residual
   in (t, 1.5 t] restarts once from it to t / 2. H̃'s CI response is built
-  at 1e-2 of t, at least 1e-10. z_c is the last product's δ with every root
+  at τ = 1e-2 of t, at least 1e-10, and each `pcg` here relaxes it as its
+  directions shrink: a product along p stops its response at
+  `τ ½ √(ν / ‖p‖)`, ν the first direction's norm, which keeps the gap
+  between the recurrence's residual and the true one, `Σ α_k g_k` over
+  the products' errors g_k (inexact Krylov: Simoncini and Szyld 2003, van
+  den Eshof and Sleijpen 2004), at most the fixed τ's while the residual
+  falls geometrically (`fb_mcscf::zvector`, "Inexact products", has the
+  sum). The true residual is still what is checked. z_c is the last product's δ with every root
   projected out, in PySCF's `gen_g_hop` coordinates, **unweighted**: root r's
   CI row is `(H₀ − E_r) z_c,r + P H′(z_o) c_r = 0`.
 - **A saddle is refused.** Before the Z-vector, once an H̃, the probe
