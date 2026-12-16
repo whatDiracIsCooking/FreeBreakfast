@@ -724,7 +724,8 @@ modes just above the round-off cut make PC's second derivative not smooth
 at 1e-10 it is clean. A floor of 0 restores the energy's round-off cut,
 and then the kept refusal above is what guards the Hessian. A `[gradient]`
 beside it is taken at the same floor. Every walk at the base inputs reads
-the base walk's matrices, and every chunk of coordinates one store of
+the base walk's matrices, in QD each bra's transition metrics S^(J,I) and
+S₁^(J,I) among them (#4218), and every chunk of coordinates one store of
 them, so a solve's 1/kept amplification of two builds' rounding does not
 reach the Hessian's asymmetry (#1318's measurement, in
 `cpp-final:src/hessian/README.md`).
