@@ -959,6 +959,13 @@ devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one cr
   list after its counts (`tier 4 skipped N case(s) (<why>)`). With no device
   visible, every device case is in it and the gate still passes: read the
   list, not the PASS.
+- Cargo: every gate's `cargo test` runs `--no-fail-fast`, so a failing
+  test binary leaves every later binary, and every later crate, run
+  (#4317). Beside the counts per binary, tier 4 prints each crate's
+  (`crate fb-steps: N passed, F failed, I ignored`), and a crate none of
+  whose binaries started is a `crate <name>: NOT RUN` line; a failed run
+  names each failed case (`failed <crate> <target>::<case>`) before its
+  tail.
 - Python: always pass `-rs`. Without it the suite looks identical on a GPU box
   and a laptop. CI's `test` job and the nightly pass it.
 - `FREE_BREAKFAST_FAST_TESTS` makes a slow cargo case return at once
@@ -1049,7 +1056,12 @@ issue and timer the nightly's pattern ("Sanitizers", below).
    ("Slow cases", below): tiers 1 to 3, then every crate's
    tier 4 (its tests on `--preset default`'s
    card, under its lock; a held card is waited for, never shared).
-   Its counts, per test binary and in total, go to the log beside a
+   Each `cargo test` runs `--no-fail-fast`: a failing binary leaves every
+   later binary and every later crate run, so one failure hides no other
+   case (#4317; on 2026-12-16 one `fb-mcscf` failure left `fb-mp2` to
+   `fb-steps` unrun, 1,295 cases counted of about 2,250). Its counts, per
+   test binary, per crate (tier 4's, a crate with no binary started named
+   `NOT RUN`) and in total, go to the log beside a
    `slow cases run` line for each `cargo test`; its totals and the count of
    tier-4 cases that did not run go onto the summary line, those cases each
    named with its reason just above it; and every case either `cargo test`
