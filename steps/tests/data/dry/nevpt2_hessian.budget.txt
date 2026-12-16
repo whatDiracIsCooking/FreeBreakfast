@@ -43,7 +43,7 @@ scratch device 0: packed 16.33 MiB, plain sum 26.49 MiB, lower bound 16.33 MiB (
 scratch pinned 0: packed 2.74 MiB, plain sum 6.14 MiB, lower bound 2.74 MiB (nevpt2_hessian_response)
   casscf                 120.00 KiB at offset 0 B
   casscf_df_hessian        1.49 MiB at offset 0 B
-  casscf_hessian_response   118.75 KiB at offset 0 B
+  casscf_hessian_response   119.00 KiB at offset 0 B
   core_hamiltonian         1.25 KiB at offset 104.50 KiB
   eri                      7.75 KiB at offset 0 B
   guess                    1.00 KiB at offset 105.75 KiB

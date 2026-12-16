@@ -699,7 +699,14 @@ the gradient within 4.8e-11 of before. A warm start of each product's
 response from the last product's δ was measured and not kept: an outer
 CG direction carries a fresh `M H̃ p` part as large as itself, so the
 last δ saves about no sweeps and its start costs a sigma a vector (the
-water's SA-2 block solve, 14288 sigmas cold, 14831 warm).
+water's SA-2 block solve, 14288 sigmas cold, 14831 warm). With each
+`pcg` relaxing its products' CI response to `½ √(ν / ‖p‖)` of the fixed
+stop as its directions shrink (`fb_mcscf::zvector`, "Inexact products")
+the same Z-vector takes 2944 sweeps (the most 59) and 5375 sigmas, 236 s
+with 8945 host waits, its unreduced residual 6.0e-11 as before and the
+gradient within 1.4e-10 of before; the probe's 20 products keep their
+fixed stop, and the CASSCF's own response (TRAH's, `fb_mcscf::solve`) has
+its own and does not move.
 
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom
