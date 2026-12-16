@@ -750,14 +750,19 @@ geometry's SCF orbitals:
 | | | carried | 9 | 0.090 |
 | L-RSB, the MD step, `[scf]` alone | gfx1200 | SAD | 23 | 15.58 |
 | | | carried | 16 | 10.52 |
+| L-RSB, the MD energy step (SCF, CASSCF from the input, PC-QD-NEVPT2) | RTX 3080 | SAD | 23 | 16.19 |
+| | | carried | 16 | 11.06 |
 
 Each pair's energies agree to 1e-12 hartree, at the moved geometries too.
 Water's seconds are latency, about 11 ms a turn after a first pass of
 about 80 ms, and do not order the starts; L-RSB's turn is 0.66 s either
 way, so its seconds follow its iterations. The carried guess's factor has
-the occupied rank, L-RSB's 93, where SAD's has 161. The L-RSB MD step's
-row on the RTX 3080, the energy step with `[casscf] start = "input"`
-beside the carried SCF, is pending.
+the occupied rank, L-RSB's 93, where SAD's has 161. On the RTX 3080 the whole MD
+energy step, `[casscf] start = "input"` beside the SCF, took 422.9 s
+carried against 470.4 s from SAD (#4145's run against 2026-12-15's),
+its CASSCF and NEVPT2 energies and counts unchanged: the SCF saved 5 s,
+and the CASSCF's 41 s gap is the two binaries' commits, not the guess,
+since its start is the input either way.
 
 ## Where each piece is built
 
