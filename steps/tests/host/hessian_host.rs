@@ -18,6 +18,7 @@ use crate::common;
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
+use fb_integrals::df_eri::EriManager;
 use fb_steps::{Config, DEFAULT_MEM_PER_GPU, EriStep, HessianResponseStep, MainBus, plan};
 
 /// `[scf]` with `[hessian]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
@@ -163,4 +164,88 @@ fn the_logged_line_names_the_batch_and_the_key_that_widens_it() {
     let within = format!("holds within {} B ([eri] mem_per_gpu)", 12 * gib);
     assert!(whole.contains("batches of 73 of the 73 atoms"), "{whole}");
     assert!(whole.ends_with(&within), "{whole}");
+}
+
+/// Benzene's `[scf]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT through
+/// [`fb_steps::run`] dry, `[scf.response] mo_store_product` off and
+/// `explicit_orbital_hessian` as given (absent for `None`), at a host cap
+/// of `cap_mib`: the plan's host heap and the key setup left it at, or
+/// the refusal.
+fn benzene_triangle(explicit: Option<bool>, cap_mib: Option<u64>) -> Result<(u64, Option<bool>)> {
+    let text = "[scf]\n[hessian]\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
+                name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+    let mut config = Config::parse(text, &common::geometry("")).unwrap();
+    config.output = None;
+    let keys = config.options_mut::<HessianResponseStep>();
+    (keys.mo_store_product, keys.explicit_orbital_hessian) = (false, explicit);
+    config.resources.host_cap_mib = cap_mib;
+    let run = fb_steps::run(config, Backing::Dry)?;
+    let shared = run.plan.bus().shared();
+    let held = shared.config.options::<HessianResponseStep>();
+    Ok((
+        run.plan.bus().ledger().heap_total(),
+        held.explicit_orbital_hessian,
+    ))
+}
+
+/// The check of `docs/rules/scf.md`'s row of the unset key's refusal
+/// (#3586): setup turns an unset `explicit_orbital_hessian` on where the
+/// triangle and the MO store fit the whole host cap, before the plan's
+/// other host charges exist, so at a cap in the band between the two and
+/// the two with the rest of the plan, benzene's Hessian with
+/// `mo_store_product` off is refused at planning time, `Allocation`,
+/// naming the key, the triangle's bytes, the store's with its chunk and
+/// the cap, and that the key off takes the fitted passes, whose plan that
+/// cap holds. Never a budget refusal naming no key. The cap is the least
+/// whole MiB that holds the key-off plan, or the two, whichever is more,
+/// found by halving.
+#[test]
+fn the_unset_triangle_past_the_rest_of_the_plan_is_refused_by_name() {
+    let (off, held) = benzene_triangle(Some(false), None).unwrap();
+    assert_eq!(held, Some(false));
+    let (on, held) = benzene_triangle(None, None).unwrap();
+    assert_eq!(held, Some(true), "the triangle, unset and roomy");
+    let [oo, vo, vv, chunk] = EriManager::mo_store_lens(558, (21, 93)).unwrap();
+    let store = 8 * (oo + vo + vv + chunk) as u64;
+    let n_vo = 21 * 93;
+    let triangle = 8 * (n_vo * (n_vo + 1) / 2) as u64;
+    assert_eq!(on - off, triangle + store, "the key's charges");
+    // The least whole MiB that holds the key-off plan, its heap with the
+    // pinned bytes, by halving from its heap's MiB to a cap that holds it.
+    let off_fits = |mib: u64| benzene_triangle(Some(false), Some(mib)).is_ok();
+    let mut hi = 2 * off.div_ceil(1 << 20);
+    while !off_fits(hi) {
+        hi *= 2;
+    }
+    let mut lo = off.div_ceil(1 << 20);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if off_fits(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let cap = lo.max((triangle + store).div_ceil(1 << 20));
+    assert!(
+        triangle + store <= cap << 20,
+        "a cap of {cap} MiB holds the key's {triangle} + {store} B"
+    );
+    let error = benzene_triangle(None, Some(cap)).unwrap_err();
+    let text = error.to_string();
+    assert_eq!(error.kind, ErrorKind::Allocation, "{text}");
+    for named in [
+        "[scf.response] explicit_orbital_hessian = true".to_owned(),
+        format!("takes {triangle} bytes"),
+        format!("built from {store} more"),
+        format!("host cap's {} bytes", cap << 20),
+        "explicit_orbital_hessian = false takes the fitted passes".to_owned(),
+    ] {
+        assert!(text.contains(&named), "{named:?} in {text}");
+    }
+    assert_eq!(
+        benzene_triangle(Some(false), Some(cap)).unwrap(),
+        (off, Some(false)),
+        "the cap holds the key-off plan"
+    );
 }

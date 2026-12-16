@@ -56,32 +56,60 @@ pub(crate) fn product(config: &Config) -> bool {
 }
 
 /// The context [`crate::run`] puts on the host cap's refusal of a plan
-/// with the store for `[scf.response] mo_store_product`: the key, the store's
-/// bytes with its build's chunk, the host cap's, and that the key off,
-/// with `explicit_orbital_hessian` where it is on, takes the fitted
-/// passes.
-pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
-    let d = &shared.dims;
-    let (o, v) = (d.n_beta, d.n_ao.saturating_sub(d.n_beta));
-    let bytes = EriManager::mo_store_lens(d.eri.n_aux, (o, v))
-        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)))
-        .and_then(|len| len.checked_mul(size_of::<f64>()));
+/// with the store for `hessian_response`'s options, `None` where neither
+/// key holds it or the run is `[ccsd]`'s: the key that holds it,
+/// `[scf.response] mo_store_product` where on, else
+/// `explicit_orbital_hessian`, the store's bytes with its build's chunk
+/// and, with `explicit_orbital_hessian` on, the triangle's built from it,
+/// the host cap's, and the keys whose `false` take the fitted passes.
+/// Setup turns an unset `explicit_orbital_hessian` on against the whole
+/// cap, before the plan's other host charges exist
+/// ([`resolve_explicit`](crate::steps::hessian_response::options::resolve_explicit)),
+/// so a cap that holds the two but not the rest of the plan is refused
+/// here, naming the key, and never planned again (`docs/step.md`,
+/// "Planning is one pass").
+pub(crate) fn past_the_host_cap(shared: &Shared) -> Option<String> {
+    let config = &shared.config;
     let explicit = shared
         .options::<crate::HessianResponseStep>()
         .explicit_orbital_hessian
         == Some(true);
-    format!(
-        "[scf.response] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
-         orbitals takes {} bytes of the host heap with its build's chunk, in a plan past the \
-         host cap's {} bytes; {} the fitted passes, without the store",
-        bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-        shared.host_cap,
-        if explicit {
-            "mo_store_product = false and explicit_orbital_hessian = false take"
-        } else {
-            "mo_store_product = false takes"
-        }
-    )
+    if config.written::<crate::CcsdStep>() || !(product(config) || explicit) {
+        return None;
+    }
+    let d = &shared.dims;
+    let (o, v) = (d.n_beta, d.n_ao.saturating_sub(d.n_beta));
+    let [_, triangle, store] = crate::steps::hessian_response::triangle(d.eri.n_aux, (o, v));
+    let bytes =
+        |b: Option<usize>| b.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string());
+    let cap = shared.host_cap;
+    Some(match (product(config), explicit) {
+        (true, false) => format!(
+            "[scf.response] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
+             orbitals takes {} bytes of the host heap with its build's chunk, in a plan past the \
+             host cap's {cap} bytes; mo_store_product = false takes the fitted passes, without \
+             the store",
+            bytes(store)
+        ),
+        (true, true) => format!(
+            "[scf.response] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
+             orbitals takes {} bytes of the host heap with its build's chunk, and \
+             explicit_orbital_hessian's triangle built from it {} more, in a plan past the host \
+             cap's {cap} bytes; mo_store_product = false and explicit_orbital_hessian = false \
+             take the fitted passes, without the store",
+            bytes(store),
+            bytes(triangle)
+        ),
+        (false, _) => format!(
+            "[scf.response] explicit_orbital_hessian = true: the explicit orbital Hessian of {o} \
+             occupied and {v} virtual orbitals takes {} bytes of the host heap and the MO store \
+             it is built from {} more with its build's chunk, in a plan past the host cap's \
+             {cap} bytes; explicit_orbital_hessian = false takes the fitted passes, without the \
+             store",
+            bytes(triangle),
+            bytes(store)
+        ),
+    })
 }
 
 /// Whether `hessian_response`'s options request the store, which
