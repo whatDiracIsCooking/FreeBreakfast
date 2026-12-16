@@ -157,8 +157,8 @@ enum Mode {
 /// The case's config at `[eri]`'s further keys `eri`, meeting the first
 /// run's directory `output` by `mode`; the CASSCF's start the fixture's
 /// orbitals, in the tree's AO order, and CI.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the reference took.
 fn config(case: &serde_json::Value, eri: &str, (output, mode): (&Path, Mode)) -> Config {
     let reference = serde_json::json!({
         "name": CASE,
@@ -219,8 +219,8 @@ fn config(case: &serde_json::Value, eri: &str, (output, mode): (&Path, Mode)) ->
 }
 
 /// The chain to `casscf_df_hessian`, by hand, budgeted on `backing`.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the reference took.
 fn budgeted(config: Config, backing: Backing) -> Result<(Plan<MainBus>, Executor)> {
     let executor = Executor::new(config.resources.host_task_threads);
     let mut dag = Dag::new();
@@ -414,8 +414,8 @@ fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
 
 /// The rest of the module's list: `[hessian]` beside `[casscf]` against
 /// the fixture, then its round trip.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the reference took.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_waters_hessian_matches_the_fixture() {
@@ -529,8 +529,8 @@ fn formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference() {
 /// difference within twice its error estimate plus 1e-7, the root's
 /// energy against the file's and every CP column's unreduced residual
 /// under the response tolerance.
-// FULL CHAIN: the file's geometry has no committed run directory, and the
-// CASSCF's start is the file's orbitals and CI.
+// FULL CHAIN: a warm start: the CASSCF starts from the file's orbitals
+// and CI, the start the reference took.
 fn formaldehyde_along_the_direction(name: &str, root: usize) {
     let _card = common::hold_the_card();
     let path = mcscf_data("casscf_hessian_directional.json");
@@ -910,8 +910,8 @@ fn fixture_optional(arrays: &serde_json::Value, key: &str) -> Option<Vec<f64>> {
 /// The state average `case`'s config for its root `root`: the CASSCF from
 /// the fixture's orbitals and CI at its weights, `[hessian] root` the
 /// root, with its terms.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the reference took.
 fn sa_config(case: &serde_json::Value, root: usize) -> Config {
     let name = case["name"].as_str().unwrap();
     let reference = serde_json::json!({
@@ -1003,8 +1003,8 @@ const FD_BAR: f64 = 1e-6;
 /// carrying only `hessian` and `relaxed_fd` (the partly equal average):
 /// the total against both, the asymmetry, the sum rule and every CP
 /// column's unreduced residual under the response tolerance.
-// FULL CHAIN: the fixture's stretched water has no committed run directory;
-// its CASSCF starts from the fixture's orbitals and CI.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the reference took.
 fn sa_total_matches_the_fixture(name: &str, root: usize) {
     let _card = common::hold_the_card();
     let case = sa_case(name);

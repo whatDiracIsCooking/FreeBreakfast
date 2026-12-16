@@ -113,8 +113,8 @@ fn start(case: &serde_json::Value, beta: f64) -> PathBuf {
 /// `[casscf]` key's line, dynamic or fixed), with the property table
 /// `table` (`[gradient]` or `[nac]`) and its text, its files into
 /// `output` where given; the roots' energies held to the file's first.
-// FULL CHAIN: the file's geometry has no committed run directory, and the
-// CASSCF's start is the file's orbitals and CI.
+// FULL CHAIN: a warm start: the CASSCF starts from the file's orbitals
+// and CI, the start the reference took.
 fn chain(
     (file, case): (&serde_json::Value, &serde_json::Value),
     (input, output): (&Path, Option<&Path>),

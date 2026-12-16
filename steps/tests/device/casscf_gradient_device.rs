@@ -212,9 +212,9 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 /// `config`'s run at `[gradient] root = root`, its root's energy against
 /// `energy`, its Z-vector's residual against [`RESPONSE_TOLERANCE`] and
 /// each of `want` (a term's name or `total`, and its rows) at `bar`.
-// FULL CHAIN: the stretched water has no committed run directory, and its
-// CASSCF starts from the fixture's orbitals; the formaldehyde's caller
-// builds its config through `common::loaded`.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals, the start the reference took; the formaldehyde's
+// caller builds its config through `common::loaded`.
 fn state_average(
     name: &str,
     mut config: Config,
@@ -296,8 +296,8 @@ fn formaldehyde_sa2_roots_match_pyscfs_sacasscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_water_root_matches_the_fixture() {
-    // FULL CHAIN: the fixture's stretched water has no committed run
-    // directory; its CASSCF starts from the fixture's orbitals and CI.
+    // FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+    // fixture's orbitals and CI, the start the reference took.
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -368,7 +368,7 @@ fn the_stretched_water_root_matches_the_fixture() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_saddle_of_the_state_average_is_refused_naming_p_ap() {
     // FULL CHAIN: the refusal is the response's, after the run's own
-    // CASSCF reaches the saddle; no committed run directory holds one.
+    // CASSCF reaches the saddle: where the CASSCF converges is the subject.
     let mut config = common::chain_with(
         "h2o.xyz",
         "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\nnroots = 2\n\

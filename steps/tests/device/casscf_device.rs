@@ -60,8 +60,8 @@ fn case(name: &str) -> serde_json::Value {
 /// defaults) with `[casscf]` over its space, weights and `active`, and
 /// `extra` keys of `[casscf]` after them; writing into `output` when
 /// given.
-// FULL CHAIN: the fixture's geometry has no committed run directory, and
-// the SCF is the start the case names.
+// FULL CHAIN: the CASSCF is the step tested, from the SCF start the case
+// names, and its SCF is that case's alone.
 fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> Config {
     let mut reference = case.clone();
     reference["aux_basis"] = "cc-pvdz-jkfit".into();
@@ -91,8 +91,8 @@ fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> 
 
 /// `case`'s run, writing into `output`: its weighted energy, each ⟨S²⟩
 /// and ‖g‖ at the bars, and its stages its `loop`'s scopes.
-// FULL CHAIN: the fixture's geometry has no committed run directory, and
-// the SCF is the start the case names.
+// FULL CHAIN: the CASSCF is the step tested, from the SCF start the case
+// names, and its SCF is that case's alone.
 fn reaches_pyscf(case: &serde_json::Value, output: PathBuf) -> Run {
     let name = case["name"].as_str().unwrap();
     let ran = run(config_of(case, "", Some(output)), Backing::Real).expect("the chain runs");
