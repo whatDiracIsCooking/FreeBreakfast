@@ -339,6 +339,68 @@ pub(super) fn off_diagonal(n: usize) -> impl Iterator<Item = (usize, usize)> {
         .filter(|(i, j)| i != j)
 }
 
+/// One of the four passes of an `a⁶` tensor's index reversal,
+/// `out[p, q, r, s, t, u] = in[u, t, s, r, q, p]`, each a permute of rank
+/// at most four: the three pairs' order reversed, then each pair's two
+/// indices swapped, the first, the middle and the last.
+fn reversal_pass(
+    gpu: &GpuResources,
+    a: usize,
+    k: usize,
+    from: &impl DeviceSlice<f64>,
+    beta: f64,
+    to: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (a2, a4) = (a * a, a.pow(4));
+    let (dims, axes): (&[usize], &[usize]) = match k {
+        0 => (&[a2, a2, a2], &[2, 1, 0]),
+        1 => (&[a, a, a4], &[1, 0, 2]),
+        2 => (&[a2, a, a, a2], &[0, 2, 1, 3]),
+        _ => (&[a4, a, a], &[0, 2, 1]),
+    };
+    let from_block = Block::whole(dims).permuted(axes);
+    permute(
+        gpu,
+        1.0,
+        (from, &from_block),
+        beta,
+        (to, &Block::whole(dims)),
+    )
+}
+
+/// `to = R from`, R the index reversal of an `a⁶` dm3: the pair (J, I)'s
+/// transition dm3 is the pair (I, J)'s reversed, since `E_pqᵀ = E_qp` for
+/// real vectors, `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr E_qp|J⟩`. The four
+/// passes ([`reversal_pass`]) go through `tmp` and `to`, each `a⁶` long.
+fn reverse_dm3(
+    gpu: &GpuResources,
+    a: usize,
+    from: &Part<'_, f64>,
+    tmp: &mut PartMut<'_, f64>,
+    to: &mut PartMut<'_, f64>,
+) -> Status {
+    reversal_pass(gpu, a, 0, from, 0.0, tmp)?;
+    reversal_pass(gpu, a, 1, &*tmp, 0.0, to)?;
+    reversal_pass(gpu, a, 2, &*to, 0.0, tmp)?;
+    reversal_pass(gpu, a, 3, &*tmp, 0.0, to)
+}
+
+/// `to += R from`, a bar carried by [`reverse_dm3`]'s R, its own
+/// transpose: the four passes go through `tmp` and `from`, which they
+/// overwrite, each `a⁶` long.
+fn reverse_dm3_onto(
+    gpu: &GpuResources,
+    a: usize,
+    from: &mut PartMut<'_, f64>,
+    tmp: &mut PartMut<'_, f64>,
+    to: &mut PartMut<'_, f64>,
+) -> Status {
+    reversal_pass(gpu, a, 0, &*from, 0.0, tmp)?;
+    reversal_pass(gpu, a, 1, &*tmp, 0.0, from)?;
+    reversal_pass(gpu, a, 2, &*from, 0.0, tmp)?;
+    reversal_pass(gpu, a, 3, &*tmp, 1.0, to)
+}
+
 /// `onto += from`, both `from.len()` long.
 fn add(
     gpu: &GpuResources,
@@ -781,13 +843,22 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 )?;
             }
             drop(own_scope);
-            // Each ordered pair's transition RDMs.
+            // Each ordered pair's transition RDMs: a pair (J, I) with
+            // J > I its (I, J)'s dm3 reversed where the scratch holds the
+            // reversal's a⁶, else built; the traces of either.
             let _pairs = scope!("transition rdms");
+            let pair = transition_len(a);
             for (k, (bra, ket)) in off_diagonal(n).enumerate() {
-                let pair = transition_len(a);
-                let mut block = part_mut(&mut rest, n * own + k * pair, pair);
+                let (before, mut from_k) = split_at_mut(&mut rest, n * own + k * pair);
+                let mut block = part_mut(&mut from_k, 0, pair);
                 let (mut dm12, mut dm3) = split_at_mut(&mut block, n2 + a.pow(4));
-                {
+                if bra > ket && scratch.len() >= n6 {
+                    let mirror = n * own + (ket * (n - 1) + bra - 1) * pair + n2 + a.pow(4);
+                    let from = part(&before, mirror, n6);
+                    let mut tmp = part_mut(scratch, 0, n6);
+                    let mut dm3 = part_mut(&mut dm3, 0, n6);
+                    reverse_dm3(gpu, a, &from, &mut tmp, &mut dm3)?;
+                } else {
                     let (mut dm1, mut dm2) = split_at_mut(&mut dm12, n2);
                     trans_rdm3(
                         gpu,
@@ -1572,15 +1643,14 @@ impl Reverse<'_, '_, '_> {
             // into dm3's (`t2`, `t3`, copies), then dm3's by
             // `trans_rdm3_adjoint`, over `room`'s two vectors and one tile.
             let tile_len = handoff_tile(a, n_det)?;
-            let mut fold = |(bra, ket): (usize, usize),
-                            dm1_b: Part<'_, f64>,
-                            (t2, t3): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-                            room: &mut PartMut<'_, f64>|
+            // dm1's and dm2's bars into dm3's, over `room`'s tile.
+            let traced = |(bra, ket): (usize, usize),
+                          dm1_b: Part<'_, f64>,
+                          (t2, t3): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+                          room: &mut PartMut<'_, f64>|
              -> Status {
                 let [_, dm2, dm3] = qd.pair(bra, ket);
-                let (mut bra_bar, mut rest) = split_at_mut(room, n_det);
-                let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
-                let mut tile = part_mut(&mut rest, 0, tile_len);
+                let mut tile = part_mut(room, 2 * n_det, tile_len);
                 traces_adjoint(
                     gpu,
                     (a, per_electron),
@@ -1590,12 +1660,21 @@ impl Reverse<'_, '_, '_> {
                     t2,
                     t3,
                     &mut tile,
-                )?;
+                )
+            };
+            // dm3's bar by `trans_rdm3_adjoint` onto ȳ_bra and ȳ_ket.
+            let mut folded = |(bra, ket): (usize, usize),
+                              t3: &PartMut<'_, f64>,
+                              room: &mut PartMut<'_, f64>|
+             -> Status {
+                let (mut bra_bar, mut rest) = split_at_mut(room, n_det);
+                let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
+                let mut tile = part_mut(&mut rest, 0, tile_len);
                 trans_rdm3_adjoint(
                     gpu,
                     strings,
                     (&vector(bra), &vector(ket)),
-                    &*t3,
+                    t3,
                     (&mut bra_bar, &mut ket_bar),
                     &mut tile,
                 )?;
@@ -1630,7 +1709,8 @@ impl Reverse<'_, '_, '_> {
                 let (mut t3, mut room) = split_at_mut(&mut rest, n6);
                 gpu.stream().copy_device(&mut t2, &dm2_b)?;
                 gpu.stream().copy_device(&mut t3, &dm3_b)?;
-                fold((bra, ket), dm1_b, (&mut t2, &mut t3), &mut room)
+                traced((bra, ket), dm1_b, (&mut t2, &mut t3), &mut room)?;
+                folded((bra, ket), &t3, &mut room)
             };
             let walk_scope = scope!("qd walk backwards");
             let got = match (&mut stage, b_host, &mut lambda) {
@@ -1666,13 +1746,47 @@ impl Reverse<'_, '_, '_> {
                 }
             };
             drop(walk_scope);
-            // Streamed, the held pairs folded in the walk's room, in order.
+            // Streamed, the held pairs folded in the walk's room, in order:
+            // each pair's traces, then (J, I)'s dm3 bar reversed onto
+            // (I, J)'s where the room holds the reversal's a⁶, so the two
+            // take one `trans_rdm3_adjoint` ([`reverse_dm3`]).
             let _fold = scope!("hand-off");
+            let merge = work.len() >= n6;
             for (k, &pair) in handed.iter().enumerate() {
-                let mut slot = part_mut(&mut pass, k * plen, plen);
-                let (t1, mut rest) = split_at_mut(&mut slot, n2);
-                let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
-                fold(pair, part(&t1, 0, n2), (&mut t2, &mut t3), &mut work)?;
+                let partner = handed
+                    .iter()
+                    .position(|&p| p == (pair.1, pair.0))
+                    .filter(|_| merge);
+                if pair.0 > pair.1 && partner.is_some() {
+                    continue;
+                }
+                let Some(j) = partner else {
+                    let mut slot = part_mut(&mut pass, k * plen, plen);
+                    let (t1, mut rest) = split_at_mut(&mut slot, n2);
+                    let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
+                    traced(pair, part(&t1, 0, n2), (&mut t2, &mut t3), &mut work)?;
+                    folded(pair, &t3, &mut work)?;
+                    continue;
+                };
+                // The two slots apart, (I, J)'s and (J, I)'s.
+                let (lo, hi) = (k.min(j), k.max(j));
+                let (mut front, mut back) = split_at_mut(&mut pass, hi * plen);
+                let mut lo_slot = part_mut(&mut front, lo * plen, plen);
+                let mut hi_slot = part_mut(&mut back, 0, plen);
+                let (mine, theirs) = match k == lo {
+                    true => (&mut lo_slot, &mut hi_slot),
+                    false => (&mut hi_slot, &mut lo_slot),
+                };
+                let (m1, mut m_rest) = split_at_mut(mine, n2);
+                let (mut m2, mut m3) = split_at_mut(&mut m_rest, n4);
+                traced(pair, part(&m1, 0, n2), (&mut m2, &mut m3), &mut work)?;
+                let (o1, mut o_rest) = split_at_mut(theirs, n2);
+                let (mut o2, mut o3) = split_at_mut(&mut o_rest, n4);
+                let other = (pair.1, pair.0);
+                traced(other, part(&o1, 0, n2), (&mut o2, &mut o3), &mut work)?;
+                let mut tmp = part_mut(&mut work, 0, n6);
+                reverse_dm3_onto(gpu, a, &mut o3, &mut tmp, &mut m3)?;
+                folded(pair, &m3, &mut work)?;
             }
             got
         };
