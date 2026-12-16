@@ -5,8 +5,8 @@
 //! and the mix v's, on the host ([`fold_run`]). F^\[x\] and the right-hand
 //! sides are linear in the weights, so the average's are Σ_s w_s of the
 //! roots' and F^\[x\] and root I's own right-hand sides the mix's, Σ_s
-//! v_s of the roots'; each root's z·G_s^x against the mix's z is kept,
-//! the one per-root quantity of the stacks the response reads. After the
+//! v_s of the roots'; each root's z·G_s^x against the Lagrangian's z is
+//! kept, the one per-root quantity of the stacks the response reads. After the
 //! walk the orbital rows gain [`right_hand_side`]'s Σ_rs W′_rs E_s^(x) g_r
 //! at the converged energies, E_s^(x) H̃^x's diagonal, which no weight
 //! moves, plus V_nn^x ([`combine`]); the field's columns, last in each
@@ -33,10 +33,11 @@ use crate::dynamic_weights::DynamicWeights;
 /// Root `s`'s one-hot stacks over the coordinates `x`, which its run has
 /// just written into `out`'s roots at `slot` (`s`, or 0 walked), folded
 /// into `out`: the average's right-hand sides Σ_s w_s of the roots',
-/// F^\[x\] and root I's own Σ_s v_s, and z·G_s^x against the mix's z, Σ_t
-/// v_t of `z`'s per-root z_t (`casscf_response`'s orbital, CI and Θ parts),
-/// summed in the order the mix forms z. Root 0's fold sets the sums, the
-/// others' add to them, so the walk's runs go root 0 first.
+/// F^\[x\] and root I's own Σ_s v_s, and z·G_s^x against the Lagrangian's
+/// z, its orbital, CI and Θ parts `z` on the host (`casscf_response`'s, Σ_t
+/// v_t of its roots' z_t; beside a QD `[nevpt2]` `nevpt2_response`'s).
+/// Root 0's fold sets the sums, the others' add to them, so the walk's
+/// runs go root 0 first.
 fn fold(
     out: &mut HessianStacks<'_>,
     (s, slot): (usize, usize),
@@ -55,14 +56,7 @@ fn fold(
     // (p, q) order; root s's `at`th row is pair (at, s) or (s, at + 1).
     let pair = |low: usize, high: usize| low * (2 * r - low - 1) / 2 + (high - low - 1);
     let of = |at: usize| if at < s { pair(at, s) } else { pair(s, at + 1) };
-    // The mix's z at `k` of a part `len` long a root.
-    let z =
-        |part: &[f64], len: usize, k: usize| (0..r).map(|t| v[t] * part[t * len + k]).sum::<f64>();
-    let dot = |part: &[f64], len: usize, g: &[f64]| {
-        (g.iter().enumerate())
-            .map(|(k, g)| z(part, len, k) * g)
-            .sum::<f64>()
-    };
+    let dot = |part: &[f64], g: &[f64]| part.iter().zip(g).map(|(z, g)| z * g).sum::<f64>();
     let add = |into: &mut [f64], from: &[f64], c: f64| {
         if s == 0 {
             into.fill(0.0);
@@ -105,18 +99,18 @@ fn fold(
             }
         }
         let rotations: f64 = (t.iter().enumerate())
-            .map(|(k, theta)| z(z_theta, pairs, of(k)) * theta)
+            .map(|(k, theta)| z_theta[of(k)] * theta)
             .sum();
-        z_g_x[s + r * x] = dot(z_o, count, o) + dot(z_c, block, c) + rotations;
+        z_g_x[s + r * x] = dot(z_o, o) + dot(z_c, c) + rotations;
     }
 }
 
 /// Root `s`'s run over the columns `x` folded into `out` (the module
 /// doc's fold: the average's right-hand sides Σ_s w_s of the roots' at
 /// `weights`, F^\[x\] and root I's own Σ_s v_s, and z·G_s^x against the
-/// mix's z), from its slot (0 where the walk takes the roots one at a
-/// time), where `folds` holds the mix v and `casscf_response`'s roots' z;
-/// nothing at fixed weights, where it holds none.
+/// Lagrangian's z), from its slot (0 where the walk takes the roots one at
+/// a time), where `folds` holds the mix v and that z's orbital, CI and Θ
+/// parts on the host; nothing at fixed weights, where it holds none.
 pub fn fold_run(
     out: &mut HessianStacks<'_>,
     s: usize,

@@ -128,6 +128,9 @@ pub struct Gradient {
     /// guard dropped (|N| ≤ 1e-14, its amplitude 0), `Class::ALL`'s
     /// order; zeros under PC and for a QD state.
     pub guarded: [usize; 8],
+    /// Of a QD state at dynamic weights its Lagrangian's weight terms p,
+    /// a = Gᵀ Z, q = W′ᵀ p and u = W′ᵀ a, a root each; empty otherwise.
+    pub weight_terms: [Vec<f64>; 4],
 }
 
 /// `ask`'s nuclear gradient on gpu0: its one variant's, over a one-root
@@ -1216,6 +1219,7 @@ fn lagrangian(
             eigenvalues: Vec::new(),
             guarded: (got.energies.classes.each_ref())
                 .map(|c| c.amplitudes.iter().filter(|&&a| a == 0.0).count()),
+            weight_terms: Default::default(),
         },
     })
 }
@@ -1644,6 +1648,10 @@ fn qd_multipliers(
             roots: Vec::new(),
             eigenvalues: Vec::new(),
             guarded: [0; 8],
+            weight_terms: match dynamic {
+                Some(_) => [&got.p, &got.a, &got.q, &got.u].map(Clone::clone),
+                None => Default::default(),
+            },
         },
     })
 }

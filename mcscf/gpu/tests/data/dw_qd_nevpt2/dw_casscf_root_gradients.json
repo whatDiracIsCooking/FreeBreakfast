@@ -1,0 +1,151 @@
+{
+  "description": "Each dynamically weighted CASSCF root's d . grad E_s, the five-point central difference at h of dw_qd_nevpt2.json's converged root energies along its displacement, with its three-point value, its five-point value at 2h and the error estimate |five(h) - five(2h)| + noise / h. Hartree, bohr",
+  "name": "h2co_skew_ccpvdz_sa3_dw",
+  "atoms": [
+    {
+      "symbol": "C",
+      "coord": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "symbol": "O",
+      "coord": [
+        0.12,
+        -0.08,
+        2.29
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        0.45,
+        1.74,
+        -1.13
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        -0.31,
+        -1.81,
+        -1.02
+      ]
+    }
+  ],
+  "charge": 0,
+  "multiplicity": 1,
+  "basis": "cc-pvdz",
+  "aux_basis": "cc-pvdz-jkfit",
+  "ncas": 3,
+  "nelecas": 4,
+  "nroots": 3,
+  "direction": [
+    [
+      0.2131086538719,
+      -0.13314784080414244,
+      0.27187588261902346
+    ],
+    [
+      -0.13711082869509514,
+      -0.28509774585153447,
+      0.42564950915369215
+    ],
+    [
+      -0.08076770438343446,
+      0.03377294824983708,
+      -0.6511741856542551
+    ],
+    [
+      0.004769879206629636,
+      0.3844726384058395,
+      -0.04635120611846028
+    ]
+  ],
+  "step": 0.00025,
+  "noise": 1e-10,
+  "error_bar": 1e-06,
+  "source": "mcscf/gpu/tests/data/dw_qd_nevpt2/dw_qd_nevpt2.json",
+  "cases": [
+    {
+      "beta": 3.0,
+      "casscf_energies": [
+        -113.9026780780532,
+        -113.75655697422579,
+        -113.43656911253966
+      ],
+      "weights": [
+        0.4885643750141826,
+        0.4055179738092293,
+        0.10591765117658805
+      ],
+      "root_match": 0.9999918114150161,
+      "gradient": [
+        {
+          "root": 0,
+          "directional": 0.004613390170031077,
+          "three_point": 0.004613388739471702,
+          "five_point_2h": 0.004613390127398513,
+          "error_estimate": 4.000426325641456e-07
+        },
+        {
+          "root": 1,
+          "directional": -0.0011909747191414983,
+          "three_point": -0.0011909760644357448,
+          "five_point_2h": -0.0011909746930882648,
+          "error_estimate": 4.0002605323357224e-07
+        },
+        {
+          "root": 2,
+          "directional": -0.04142800755838986,
+          "three_point": -0.0414280090410557,
+          "five_point_2h": -0.04142800753233663,
+          "error_estimate": 4.000260532290186e-07
+        }
+      ]
+    },
+    {
+      "beta": 10.0,
+      "casscf_energies": [
+        -113.90801670757037,
+        -113.74391558614482,
+        -113.3964575092634
+      ],
+      "weights": [
+        0.8774417845143601,
+        0.1224317708922088,
+        0.0001264445934311304
+      ],
+      "root_match": 0.9999917880455207,
+      "gradient": [
+        {
+          "root": 0,
+          "directional": 0.0048845812064731335,
+          "three_point": 0.004884580107500369,
+          "five_point_2h": 0.004884582653611839,
+          "error_estimate": 4.0144713870574296e-07
+        },
+        {
+          "root": 1,
+          "directional": -0.003914310904444089,
+          "three_point": -0.003914311804464887,
+          "five_point_2h": -0.003914309267827321,
+          "error_estimate": 4.016366167683232e-07
+        },
+        {
+          "root": 2,
+          "directional": -0.04258136767987253,
+          "three_point": -0.042581368035143896,
+          "five_point_2h": -0.0425813660100971,
+          "error_estimate": 4.016697754290362e-07
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "command": "uv run --frozen --group tools python tools/emit/dw_casscf_root_gradient_reference.py",
+    "source_revision": "6f3c9e75f"
+  }
+}

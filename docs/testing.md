@@ -1867,6 +1867,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient`
   (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10;
   `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-steps`' `beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference`
+  (`tests/device/casscf_dw_hessian_device.rs`), the CASSCF Hessian's
+  steps by hand to `casscf_hessian_response` beside a QD `[nevpt2]` on
+  the skew H₂CO SA-3 at β = 3, each root's d · dE_s/dx through the
+  Woodbury columns against `dw_casscf_root_gradients.json`'s difference
+  of the roots' energies (#4229); `fb-mcscf`'s
+  `a_state_averages_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`) is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
   (`tests/device/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
   resident and walked a root at a time under a cap on the derivative

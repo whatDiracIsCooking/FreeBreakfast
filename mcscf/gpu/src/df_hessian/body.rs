@@ -47,8 +47,10 @@ use crate::zeta_terms::{self, Polarized};
 /// Γ, the four Fock matrices, the Fock's and the RDMs' scratch, M¹, both
 /// strings, the derivative's sigma and the active-space call's scratch;
 /// pinned, the strings' staging, the half-transform's slab, the energy's
-/// two sums, the host ends of γ, Γ and M¹, S^x of every coordinate, and
-/// a run's h^x and V^x, which h^x sums; the field's ([`FieldSpans`]).
+/// two sums, the host ends of γ, Γ and M¹, S^x of every coordinate, a
+/// run's h^x and V^x, which h^x sums, and with dynamic weights z's orbital
+/// and CI parts, which each root's fold reads; the field's
+/// ([`FieldSpans`]).
 pub struct BodySpans {
     device: Layout,
     pinned: Layout,
@@ -76,6 +78,8 @@ pub struct BodySpans {
     h_sx: Span<f64>,
     h_hx: Span<f64>,
     h_vx: Span<f64>,
+    /// With dynamic weights z_o and z_c's host ends, empty otherwise.
+    h_z: [Span<f64>; 2],
     /// A state average's root's own ([`RootSpans`]); none for one root.
     root: Option<RootSpans>,
     /// The field's ([`FieldSpans`]).
@@ -180,6 +184,8 @@ impl BodySpans {
             None
         };
         let field = FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged));
+        let folds = averaged && dynamic;
+        let h_z = [count, roots * dim].map(|len| pinned.span(if folds { len } else { 0 }));
         Ok(BodySpans {
             h_eff: device.span(a * a),
             eri: device.span(a4),
@@ -201,6 +207,7 @@ impl BodySpans {
             h_sx: pinned.span(3 * n_atom * n * n),
             h_hx: pinned.span(hx),
             h_vx: pinned.span(hx),
+            h_z,
             root,
             field,
             zeta: None,
@@ -329,16 +336,15 @@ pub struct BodyInputs<'a> {
     pub mix: Option<(&'a [f64], Option<DynamicWeights>)>,
 }
 
-/// `casscf_response`'s z, which a state average's root reads.
+/// `casscf_response`'s z (beside a QD `[nevpt2]` `nevpt2_response`'s),
+/// which a state average's root reads, and with dynamic weights each
+/// root's fold, its z·G_s^x.
 #[derive(Clone, Copy)]
 pub struct ResponseZ<'a> {
     /// z_o and z_c on gpu0.
     pub device: (&'a DeviceBuf<f64>, &'a DeviceBuf<f64>),
-    /// Θ.
+    /// Θ, every pair r < s with dynamic weights.
     pub theta: &'a [f64],
-    /// Each root's z_o, z_c and z_Θ on the host, which the dynamic weights'
-    /// fold reads.
-    pub roots: [&'a [f64]; 3],
 }
 
 /// Where [`body`] writes: the derivative's stacks, the seven pieces, W_PQ,
@@ -459,8 +465,23 @@ pub fn body_with_zeta(
     let dim = input.sets.0.count() * input.sets.1.count();
     let count = Pairs::new(m, nc, a)?.count();
     let mix = input.mix.map(|(v, _)| v);
-    // A root's fold reads the mix's z from casscf_response's roots' z_s.
-    let folds = input.z.zip(mix).map(|(z, v)| (v, z.roots));
+    // A root's fold reads z on the host: its device parts come down once.
+    let [h_z_o, h_z_c] = t.h_z.map(|span| scratch.pinned(GPU0, span));
+    let (h_z_o, h_z_c) = match (input.z, mix) {
+        (Some(z), Some(_)) => {
+            let on = held.gpu(GPU0).stream();
+            let (o, c) = (h_z_o.len(), h_z_c.len());
+            let reads = on
+                .download(h_z_o, &part(z.device.0, 0, o))?
+                .join(on.download(h_z_c, &part(z.device.1, 0, c))?)?;
+            turn_read!(reads)?
+        }
+        _ => (h_z_o, h_z_c),
+    };
+    let folds = input
+        .z
+        .zip(mix)
+        .map(|(z, v)| (v, [&h_z_o[..], &h_z_c[..], z.theta]));
 
     let integrals = scope!(info, "integrals");
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), input.sets, scratch)?;

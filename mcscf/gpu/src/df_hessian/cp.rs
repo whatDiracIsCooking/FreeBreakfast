@@ -137,6 +137,10 @@ pub struct CpOutput<'a> {
     pub residuals: &'a mut [f64],
     /// With dynamic weights g_s·λ^x.
     pub g_lambda: &'a mut [f64],
+    /// Beside a QD `[nevpt2]` with dynamic weights ([`cp_columns`]) each
+    /// root's D_x a_r = z·g_r^(x) + z·H_r·λ^x, `nroots × n_x` like
+    /// `g_lambda`; empty otherwise, and not written.
+    pub d_a: &'a mut [f64],
     /// The block solve's ρ.
     pub rho: &'a mut f64,
     /// The CP batch's columns.
@@ -319,11 +323,14 @@ pub fn cp_response(
 /// among them, each column's products and residual and the block solve's
 /// ρ, from [`cp_response`]'s solve over the same layout `t`, the
 /// eliminated pairs' mixing refusal ([`root_rotation::mixing`]) after it;
-/// then nothing past it, no root's terms and no response, so `out`'s
-/// `response`, `field`, `terms` and `field_terms` are left as they came,
-/// `x.one_hot` is not read, and z only where the solve reads it (with
-/// dynamic weights, Woodbury's term and g_s·λ^x). Its columns are
-/// [`cp_response`]'s, the same calls in the same order.
+/// then no root's terms and no response, so `out`'s `response`, `field`,
+/// `terms` and `field_terms` are left as they came and `x.one_hot` is not
+/// read. With dynamic weights z is read by Woodbury's term, g_s·λ^x, and
+/// each root's one-hot product over Λ and z (`docs/nevpt2_hessian.md`,
+/// "Dynamic weights": z NEVPT2's), whose z·H_r·λ^x with
+/// `casscf_df_hessian`'s z·g_r^(x) gives each root's D_x a_r into
+/// `out.d_a`. Its columns are [`cp_response`]'s, the same calls in the
+/// same order.
 ///
 /// # Errors
 /// [`cp_response`]'s through the solve.
@@ -486,7 +493,7 @@ fn cp_pass(
     let x2 = out.response.len();
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
-        _ if columns_only => 1,
+        (None, _) if columns_only => 1,
         (Some(_), _) => 1 + r,
         (None, true) => 2,
         (None, false) => 1,
@@ -594,7 +601,7 @@ fn cp_pass(
                 // Root s's ∇²E_s over Λ and z, weighted into the mix's.
                 if pass == 1 {
                     into.fill(0.0);
-                    mix.fill(&columns, (z.mix, z.roots));
+                    mix.fill(held, &columns, ((&z.z_o, &z.z_c), z.theta))?;
                 }
                 let (both, product) = mix.split();
                 sa.root_hessian(
@@ -622,6 +629,9 @@ fn cp_pass(
         drop(pass_scope);
     }
     if columns_only {
+        if let Some(mix) = &mix {
+            mix.moved(stacks.z_g_x, out.d_a);
+        }
         return Ok(());
     }
 

@@ -26,7 +26,8 @@
 //! terms, `4 × 3 n_atom × 3 n_atom` in C order, six with dynamic weights;
 //! with dynamic weights
 //! (every pair rotating) also `casscf_g_lambda.npy`, each root's g_s·λ^x,
-//! `nroots × n_x`, Fortran. A load
+//! `nroots × n_x`, Fortran, and beside a QD `[nevpt2]` each root's D_x a_r
+//! past it, `nroots × n_x × 2`. A load
 //! needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: λ is in that run's CI phases and orbitals, which
 //! another CASSCF need not share.
@@ -58,6 +59,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `casscf_hessian_response` step: on gpu0 under the manager's lock
@@ -75,6 +77,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         CasscfDfHessianStep,
         HessianShellStep,
         Option<CasscfResponseStep>,
+        Option<Nevpt2ResponseStep>,
     );
     type Request = ();
 
@@ -182,7 +185,11 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             terms: budget.heap(terms * n3 * n3),
             products: budget.heap(nx),
             residuals: budget.heap(nx),
-            g_lambda: budget.heap(if dynamic { r * nx } else { 0 }),
+            g_lambda: budget.heap(match (dynamic, super::beside_qd(&shared.config)) {
+                (false, _) => 0,
+                (true, false) => r * nx,
+                (true, true) => 2 * r * nx,
+            }),
             rho: f64::NAN,
             columns,
             sets,

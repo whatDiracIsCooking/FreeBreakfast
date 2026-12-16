@@ -117,7 +117,8 @@
 //! at β = 3 and β = 10, every QD state, SC and PC, over the harness's
 //! dynamic arm (the roots' G and Z-vectors, then `qd_lagrangian_dynamic`):
 //! the CASSCF's roots and each state's energy the reference's at 1e-7
-//! hartree, d · ∇E_K against the reference's five-point value within
+//! hartree, each state's q = W′ᵀ p and u = W′ᵀ a at 1e-10 of their
+//! largest products (#4229), d · ∇E_K against the reference's five-point value within
 //! max(1e-6, twice its error estimate) (each energy converged to about
 //! 1e-10 over h = 2.5e-4, its estimate at most 4.1e-7), the rigid sums,
 //! the Z-vector and the gate as above. **The control**, at β = 10: each
@@ -160,6 +161,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, fast_tests, part, syevd_lwork};
 use fb_io::npy::read_npy;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
@@ -1350,6 +1352,7 @@ fn dw_states_reach_the_differences(name: &str, beta: f64) {
                     assert!(miss <= ENERGY_BAR, "{name}: a root at {g}, not {w}");
                 }
             }
+            weight_terms_hold(&label, got, beta);
             let at = (&direction[..], &positions[..]);
             state_holds(
                 &label,
@@ -1363,6 +1366,39 @@ fn dw_states_reach_the_differences(name: &str, beta: f64) {
     }
     println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
 }
+
+/// The state's Lagrangian's weight terms at `beta` (#4228, #4229): q =
+/// W′ᵀ p and u = W′ᵀ a, W′ the weights' Jacobian at the run's roots, each
+/// within [`WEIGHT_TERMS_BAR`] of its largest product, the same sums of
+/// the same doubles but for their order.
+fn weight_terms_hold(label: &str, got: &gradient::Gradient, beta: f64) {
+    let [p, a, q, u] = &got.weight_terms;
+    let r = got.roots.len();
+    assert!(
+        [p, a, q, u].iter().all(|x| x.len() == r),
+        "{label}: a weight term a root"
+    );
+    let w = DynamicWeights::new(beta).unwrap().jacobian(&got.roots);
+    let mut worst = 0.0_f64;
+    for (of, want) in [(p, q), (a, u)] {
+        for s in 0..r {
+            let terms = || (0..r).map(|t| w[t + r * s] * of[t]);
+            let largest = terms()
+                .fold(0.0_f64, |l, x| l.max(x.abs()))
+                .max(f64::MIN_POSITIVE);
+            worst = worst.max((terms().sum::<f64>() - want[s]).abs() / largest);
+        }
+    }
+    println!("{label}: q = W′ᵀ p and u = W′ᵀ a at {worst:.2e} of their largest products");
+    assert!(
+        worst <= WEIGHT_TERMS_BAR,
+        "{label}: q or u off W′ᵀ p, W′ᵀ a by {worst:e}"
+    );
+}
+
+/// q = W′ᵀ p and u = W′ᵀ a against their sums here, of the largest
+/// product: rounding alone.
+const WEIGHT_TERMS_BAR: f64 = 1e-10;
 
 /// #3310's skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
 ///

@@ -16,14 +16,21 @@
 //!   z·H_r·λ^x; then H′ and H″, the terms [`DYNAMIC_TERMS`], by
 //!   [`crate::dynamic_hessian::corrections`] at the converged energies.
 //!
-//! z on the host is Σ_s v_s of `casscf_response`'s roots' z_s, as the
-//! response mixes it. Moved from `fb-steps`' `casscf/hessian/mix.rs`
+//! z on the host is the Lagrangian's, read down from gpu0:
+//! `casscf_response`'s, Σ_s v_s of its roots' z_s, or beside a QD
+//! `[nevpt2]` `nevpt2_response`'s, which no sum of the roots' forms. Beside
+//! a QD `[nevpt2]` the columns alone keep each root's D_x a_r = z·g_r^(x) +
+//! z·H_r·λ^x ([`Mix::moved`]), the corrections' being NEVPT2's (`docs/nevpt2_hessian.md`,
+//! "Dynamic weights"). Moved from `fb-steps`' `casscf/hessian/mix.rs`
 //! (#3790): the step lays out [`MixSpans`] in its `mem_budget`, carves
 //! them, and hands [`Mix`] the response's mix and roots, the stacks'
 //! scalars and the terms it writes.
 
+use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::scope;
+use fb_core_gpu::device::{Part, part};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
 
 use super::GPU0;
 use crate::dynamic_hessian::{self, Roots};
@@ -38,13 +45,14 @@ pub const DYNAMIC_TERMS: [&str; 2] = ["dynamic_first", "dynamic_second"];
 /// The mix's tenants of the step's pinned scratch: Λ and z, `n_x + 1`
 /// columns in Λ's layout ([`Columns`]), `n_x` the coordinates' and the
 /// field's; one root's product over them, `(n_x + 1)²`; the roots' one-hot
-/// weights, `nroots²`; and the per-root scalars, a_r, `nroots`, then
-/// z·H_r·λ^x, `nroots × n_x`.
+/// weights, `nroots²`; the per-root scalars, a_r, `nroots`, then
+/// z·H_r·λ^x, `nroots × n_x`; and z_o's and z_c's host ends.
 pub struct MixSpans {
     columns: Span<f64>,
     product: Span<f64>,
     one_hot: Span<f64>,
     scalars: Span<f64>,
+    z: [Span<f64>; 2],
 }
 
 /// [`MixSpans`] carved but the one-hot weights, then filled
@@ -54,6 +62,8 @@ pub struct Mix<'a> {
     /// One root's Λ and z against Λ and z, `(n_x + 1)²`.
     product: PinnedScratch<'a, f64>,
     scalars: PinnedScratch<'a, f64>,
+    /// z_o's and z_c's host ends, home between reads.
+    z: [Option<PinnedScratch<'a, f64>>; 2],
     roots: usize,
     /// A column's parts: the packed pairs, the CI rows (`nroots · dim`)
     /// and every pair's rotation.
@@ -76,6 +86,7 @@ impl MixSpans {
             product: pinned.span((nx + 1) * (nx + 1)),
             one_hot: pinned.span(roots * roots),
             scalars: pinned.span(roots * (1 + nx)),
+            z: [count, rows].map(|len| pinned.span(len)),
         }
     }
 
@@ -95,6 +106,7 @@ impl MixSpans {
             columns: scratch.pinned(GPU0, self.columns),
             product: scratch.pinned(GPU0, self.product),
             scalars: scratch.pinned(GPU0, self.scalars),
+            z: self.z.map(|span| Some(scratch.pinned(GPU0, span))),
             parts: (0, 0, 0),
             nx: 0,
             roots: r,
@@ -104,27 +116,54 @@ impl MixSpans {
 }
 
 impl Mix<'_> {
-    /// Λ's columns `lambda` and the mix's z, Σ_s v_s of the roots' z_s
-    /// (`casscf_response`'s mix `v` and its roots' `[z_o, z_c, z_θ, g]`,
-    /// root s's at `s len`, g unread), the column past Λ's, written in.
-    pub fn fill(&mut self, lambda: &Columns<'_>, (v, roots): (&[f64], [&[f64]; 4])) {
+    /// Λ's columns `lambda` and the Lagrangian's z, its orbital and CI
+    /// parts `(z_o, z_c)` read down from gpu0 and every pair's Θ `theta`,
+    /// the column past Λ's, written in.
+    ///
+    /// # Errors
+    /// A read's.
+    ///
+    /// # Panics
+    /// If a host end is not home: an earlier call's read failed.
+    pub fn fill(
+        &mut self,
+        held: &mut Held<'_>,
+        lambda: &Columns<'_>,
+        ((z_o, z_c), theta): ((&Part<'_, f64>, &Part<'_, f64>), &[f64]),
+    ) -> Status {
         let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
         let nx = lambda.orbital.len() / o;
         (self.parts, self.nx) = ((o, c, p), nx);
-        let r = self.roots;
+        let [h_o, h_c] = &mut self.z;
+        let homes = h_o.take().zip(h_c.take()).expect("z's host ends are home");
+        let on = held.gpu(GPU0).stream();
+        let reads = on
+            .download(homes.0, &part(z_o, 0, o))?
+            .join(on.download(homes.1, &part(z_c, 0, c))?)?;
+        let (got_o, got_c) = turn_read!(reads)?;
         let (orbital, rest) = self.columns.split_at_mut((nx + 1) * o);
-        let (ci, theta) = rest.split_at_mut((nx + 1) * c);
-        let [z_o, z_c, z_theta, _] = roots;
-        for (to, from, part, len) in [
-            (orbital, lambda.orbital, z_o, o),
-            (ci, lambda.ci, z_c, c),
-            (theta, lambda.theta, z_theta, p),
+        let (ci, rotations) = rest.split_at_mut((nx + 1) * c);
+        for (to, from, z, len) in [
+            (orbital, lambda.orbital, &got_o[..o], o),
+            (ci, lambda.ci, &got_c[..c], c),
+            (rotations, lambda.theta, &theta[..p], p),
         ] {
             to[..nx * len].copy_from_slice(from);
-            let z = &mut to[nx * len..(nx + 1) * len];
-            for (k, e) in z.iter_mut().enumerate() {
-                *e = (0..r).map(|s| v[s] * part[s * len + k]).sum();
-            }
+            to[nx * len..(nx + 1) * len].copy_from_slice(z);
+        }
+        (*h_o, *h_c) = (Some(got_o), Some(got_c));
+        Ok(())
+    }
+
+    /// Each root's D_x a_r = z·g_r^(x) + z·H_r·λ^x into `into`, `nroots ×
+    /// n_x` at `r + nroots x` (`docs/nevpt2_hessian.md`, "Dynamic
+    /// weights"), from `casscf_df_hessian`'s z·g_r^(x) `z_g_x` and the kept
+    /// z·H_r·λ^x of every root's product ([`Self::add`]).
+    pub fn moved(&self, z_g_x: &[f64], into: &mut [f64]) {
+        let r = self.roots;
+        let z_h_lambda = &self.scalars[r..r * (1 + self.nx)];
+        for ((to, g), h) in into.iter_mut().zip(z_g_x).zip(z_h_lambda) {
+            *to = g + h;
         }
     }
 

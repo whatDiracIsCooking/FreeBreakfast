@@ -358,12 +358,12 @@ pub(super) fn response_files(
         if dynamic {
             let g_lambda: HostArray<CasscfHessianResponseOutput> =
                 (|o| &o.g_lambda, |o| &mut o.g_lambda);
-            files.push(File::host(
-                "casscf_g_lambda.npy",
-                Vec::from([r, nx]),
-                false,
-                g_lambda,
-            ));
+            // Beside a QD [nevpt2] each root's D_x a_r past g_s·λ^x.
+            let shape = match beside_qd(config) {
+                true => Vec::from([r, nx, 2]),
+                false => Vec::from([r, nx]),
+            };
+            files.push(File::host("casscf_g_lambda.npy", shape, false, g_lambda));
         }
     }
     files
