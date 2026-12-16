@@ -6,6 +6,7 @@
 mod common;
 
 mod dynamic_hessian;
+mod exy_spans;
 mod nevpt2_divisions;
 mod nevpt2_dynamic_weights;
 mod nevpt2_eigenvector_response;
