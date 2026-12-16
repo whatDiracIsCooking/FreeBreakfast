@@ -58,7 +58,9 @@
 //! [`SHRINK`] of its length, no Davidson again; an accepted one updates h
 //! by the ratio `r` of the actual to the predicted change ([`updated`]),
 //! [`SHRINK`] of the step under `POOR`, `GROW` above `GOOD` to at most
-//! `MAX_RADIUS`, and is the next reference.
+//! `MAX_RADIUS`, and is the next reference. A caller leaves h where the
+//! predicted change is within the energy's rounding, its ratio noise (the
+//! SCF's #3750, the CASSCF's #3744).
 //!
 //! **Host reads**: a Davidson's one an iteration (its own); and one after
 //! it, of the projected problem the step is searched in

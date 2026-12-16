@@ -309,7 +309,9 @@ stays in its module's crate.
   above the reference by more than the pass's rounding is rejected and
   the step searched again in the same subspace at 0.7 of its length; an
   accepted one moves h by the ratio of the actual to the predicted change (0.7 of the step under 0.25, 1.2
-  times above 0.75, at most 1 rad; 0.4 at first) and is the next
+  times above 0.75, at most 1 rad; 0.4 at first), except where the
+  predicted change is within the pass's rounding, whose ratio is noise
+  and leaves h (#3750), and is the next
   reference. Its constants are constants, not keys. A trial keeps the
   turn's one host read; a macro-iteration adds the Davidson's one an
   iteration (two in one whose every correction lies in its subspace,

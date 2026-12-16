@@ -202,7 +202,9 @@
 //! pass a trial. A trial whose energy rises above the reference's by more
 //! than the pass's rounding is rejected and the same step shortened; an
 //! accepted one sets the radius by the ratio of the actual to the model's
-//! energy change, `4 q` of TRAH's model q, and is the next reference. The convergence tests are the loop's, and the
+//! energy change, `4 q` of TRAH's model q, unless `4 q` is within the
+//! pass's rounding, where the ratio is noise and the radius stays (#3750),
+//! and is the next reference. The convergence tests are the loop's, and the
 //! converged orbitals are published as GDM's. Its macro-iterations are
 //! kept in [`Outcome::macro_iterations`], and every run's J/K passes in
 //! [`Outcome::jk_passes`]. fp64, RHF only; its tenants, GDM's and the
