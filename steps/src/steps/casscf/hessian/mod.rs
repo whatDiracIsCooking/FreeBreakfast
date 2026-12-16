@@ -86,7 +86,10 @@ pub(crate) fn beside_qd(config: &Config) -> bool {
 /// weights: `casscf_response`'s u zero, so v = e_I and z root I's own;
 /// `casscf_df_hessian`'s average's right-hand sides without the W′ term;
 /// `casscf_hessian_response`'s CP solve without the Woodbury step and
-/// `dynamic_first` and `dynamic_second` zero. It misses the reference by
+/// `dynamic_first` and `dynamic_second` zero; beside a QD `[nevpt2]`,
+/// `nevpt2_response`'s and term (ii)'s Lagrangians at W′ = 0, q and u
+/// zero and their Z-vectors the fixed-weight solve's, and the NEVPT2
+/// Hessian's ẇ and corrections zero. It misses the reference by
 /// more than ten times its bar, which shows the corrections are what the
 /// case tests (`docs/casscf_hessian.md`, "The bars"). Without the feature
 /// it does not exist and the corrections are always on.

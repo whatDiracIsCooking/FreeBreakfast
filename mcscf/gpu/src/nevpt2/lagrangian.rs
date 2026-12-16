@@ -423,12 +423,13 @@ pub struct Tenants<'a> {
     /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
     stage: Option<Stage<'a>>,
-    /// A control for the steps' tests, false when carved: true drops q
-    /// and u from [`Tenants::qd_lagrangian_dynamic`] (zero each, the
-    /// solve's `Dynamic` term kept), the fixed-weight formula's mix ρ at
-    /// the converged weights, which misses a dynamically weighted
-    /// reference (`docs/nevpt2_gradient.md`, "The bars"); that Lagrangian
-    /// is not stationary, so the gate's blocks are returned, not refused.
+    /// A control for the steps' tests, false when carved: true takes
+    /// W′ = 0 in [`Tenants::qd_lagrangian_dynamic`], q and u zero and the
+    /// Z-vector the fixed-weight solve's (no `Dynamic` term in H̃; p and a
+    /// still reported), the fixed-weight Lagrangian at the converged
+    /// weights, which misses a dynamically weighted reference
+    /// (`docs/nevpt2_gradient.md`, "The bars"); its gate's blocks are
+    /// returned, not refused.
     #[doc(hidden)]
     pub without_q_and_u: bool,
 }
@@ -1541,7 +1542,9 @@ impl<'a> Tenants<'a> {
             residuals: &mut residuals,
         };
         let rhs = (&b_o[..], &b_c[..], &b_theta[..rotations]);
-        match dynamic {
+        // The control solves the fixed-weight system: W′ = 0 drops the
+        // weights' term from H̃.
+        match dynamic.filter(|_| !self.without_q_and_u) {
             Some(d) => self
                 .block
                 .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, &mut into)?,

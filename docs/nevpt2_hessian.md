@@ -618,7 +618,8 @@ weight is unchanged; v may have negative entries, so E_ρ's places take
 Σ_s v_s of the roots' one-hot pieces, as the CASSCF Hessian takes its mix.
 With W′ = W″ = 0, q, u, ẇ and both corrections vanish and this is the
 fixed-weight Hessian at the converged weights (checked through the chain
-by #4251).
+by `nevpt2_dw_hessian_device.rs`'s
+`without_the_corrections_it_is_the_fixed_weight_hessian`, #4251).
 
 **What it refuses beyond the fixed-weight Hessian's**: a root whose weight
 is under **1e-6** (`hessian_tangents::WEIGHT_FLOOR`, refused by
@@ -1117,7 +1118,7 @@ column by column), each element with the ladder's error estimate (#3343,
 | On `nh3_cs_sto3g`, the A″ coordinates' populations: Sijr, Srsi and Sir | the golden's `sc_empty_perturbers`; none in the A′ coordinates | exact counts; 1e-10 of the largest population scale | the empty rule's floor; Sij and Srs are one-function classes there, kept with no guard ([`nevpt2.md`](nevpt2.md), "SC and PC") |
 | ½ ⟨t, HVP t⟩ along one A″ coordinate's physical t, its empty perturbers at the ray's limit | the committed seven-point second difference of E_corr over (h + s ḣ, B + s Ḃ, ĉ) | 1e-7 of the largest class energy | the difference's truncation and rounding; at two roots through the couplings (#4063: `h2co_ccpvdz_sa2` unmoved along a random B direction at W = v vᵀ, against the nine-point second difference of E[W] at k = 2⁻⁷), measured 4.1e-10 against 1e-8, the couplings' share 7.7e2 bars (gfx1200) |
 | q, u and ẇ | their sums | 1e-12 | W′'s rows and columns |
-| At W′ = W″ = 0 | the fixed-weight Hessian at the converged weights (the step's, #4251) | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
+| At W′ = W″ = 0 | the fixed-weight Hessian at the converged weights (the step's: `nevpt2_dw_hessian_device.rs`'s `without_the_corrections_it_is_the_fixed_weight_hessian`, SC state 0 at β = 3, each part; #4251) | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
 | With dynamic weights and W′ = W″ = 0, or ẇ dropped from the product | the dynamic reference | misses by more than ten times the bar | the correction is what the case tests |
 | A degenerate pair's case without its terms | its reference | misses by more than ten times the bar | the terms are what the case tests |
 

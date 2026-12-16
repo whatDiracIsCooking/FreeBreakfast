@@ -1976,6 +1976,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `nevpt2_hessian_device.rs`'
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `without_the_corrections_it_is_the_fixed_weight_hessian`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same control against a
+  chain at `[casscf] weights` its converged weights (#4251);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `without_the_weight_slot_it_misses`
   (`tests/device/nevpt2_dw_hessian_device.rs`), the same chain at state 0 with
   `WEIGHT_SLOT_OFF` (#4158);

@@ -295,7 +295,7 @@ impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
 /// [`Tenants::qd_lagrangian`], or with `dynamic` the weights' term
 /// [`Tenants::qd_lagrangian_dynamic`], each with Λ on gpu0, or
 /// [`Tenants::qd_lagrangian_rows`] with Λ on the host ([`LambdaEnd`]), the steps' tests' control
-/// (`DYNAMIC_CORRECTIONS_OFF`) dropping q and u there; `qd::solve`'s call,
+/// (`DYNAMIC_CORRECTIONS_OFF`) taking W′ = 0 there; `qd::solve`'s call,
 /// its arguments as those take them.
 ///
 /// # Errors
