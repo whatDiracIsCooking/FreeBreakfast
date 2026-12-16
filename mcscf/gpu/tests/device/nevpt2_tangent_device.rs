@@ -69,9 +69,10 @@
 //!   difference is exact in arithmetic, no approximation, and is taken in
 //!   the test; γ_SA's, ε_SA's and f^SA's are not empty.
 //! - **At one root of weight 1** the shared outputs are `builders_tangent`'s
-//!   and the root's own RDMs its dm1, dm2, dm3, f3ca and f3ac, the value's
-//!   and along the first two directions, within 1e-12 of the largest
-//!   element (the same calls, so bitwise in fact).
+//!   but the shared dm2, dm3, f3ca and f3ac, which a state average leaves
+//!   zero and no walk reads, and the root's own RDMs its dm1, dm2, dm3,
+//!   f3ca and f3ac, the value's and along the first two directions, within
+//!   1e-12 of the largest element (the same calls, so bitwise in fact).
 
 #![allow(
     clippy::disallowed_macros,
@@ -1484,7 +1485,13 @@ fn at_one_root_the_state_averages_tangent_is_the_single_states() {
             0 => "the value".to_owned(),
             _ => format!("direction {}", u - 1),
         };
-        for (k, name) in NAMES.iter().enumerate() {
+        // The shared dm2, dm3, f3ca and f3ac (6 to 9) are zero over a state
+        // average; the root's own stand for them below.
+        for (k, name) in NAMES
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| !(6..=9).contains(k))
+        {
             close(&format!("{what}: {name}"), &shared[k], &single[k]);
         }
         for (k, name) in ["dm1", "dm2", "dm3", "f3ca", "f3ac"].iter().enumerate() {
