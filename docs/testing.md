@@ -1770,6 +1770,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   88 s on the gfx1200 in debug;
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
   fast representative.
+- `fb-steps`' `a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped`
+  (`tests/device/nevpt2_pc_qd_floor_device.rs`), QD state 0's PC-QD
+  Hessian on `h4_631g_sa2` at the default `pc_floor`, 1e-10, against its
+  run at `pc_floor = 0`, where the floor drops nothing (#4214), two
+  chains, 39 s on the gfx1200 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
 - `fb-steps`' `a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate`
   (`tests/device/nevpt2_hessian_device.rs`), the one-root PC Hessian on
   `hcn_sto3g`'s geometry at CAS(6,6) and `pc_floor = 0` refused for

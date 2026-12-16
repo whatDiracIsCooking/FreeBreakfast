@@ -257,13 +257,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     let mut dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
+                    let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
                     qd::solve(
                         out,
                         &mut lagrange,
                         (manager, (&dims.eri, &shared.basis)),
                         held,
                         ((c, h), integrals, (strings, vectors), (weights, energies)),
-                        (pc, &counts, k, coupling, &mut dynamic),
+                        (floor, &counts, k, coupling, &mut dynamic),
                         (edge.as_mut(), sigma),
                         (&mut relaxed, diagonal, tolerance),
                         (&mut h_bar, &mut x),

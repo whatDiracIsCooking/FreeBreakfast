@@ -796,11 +796,13 @@ below.
 At a QD state `nevpt2_hessian_response` takes `qd_pc_hessian_product`
 along every coordinate's t_i with no partners, at W and the run's floor,
 paired with the stacks as at one root
-(`steps/src/steps/nevpt2/hessian/pc_qd.rs`). That floor is the energy's
-cut, 0, for now: `nevpt2_response`'s QD walk backwards and term (ii)'s
-couplings run there, so `HessianTable::floor` is 0 at a QD state, the
-product's ket kept refusal guards it, and a written `pc_floor` other than
-0 is refused `Unsupported`, not built (#4214). A chunk the product refuses
+(`steps/src/steps/nevpt2/hessian/pc_qd.rs`). `HessianTable::floor` is
+that floor at a QD state too, and `nevpt2_response`'s QD walks forward
+and backwards and its coupling's D^PT2, the Lagrangian's and term (ii)'s
+couplings' (`nevpt2_eigenvector_response`'s, through
+`steps/src/steps/nevpt2/response/walks.rs`), take it, so H_eff, its W,
+the Lagrangian, the couplings and the product are one floor's (#4214); at
+0 the product's ket kept refusal guards it. A chunk the product refuses
 for a block is taken again a direction at a time, then each pair of the
 coordinates refused alone with one as the other's partner, every refused
 pair named in one `Numerical` with its blocks; past the product, a
@@ -973,8 +975,7 @@ same (#4124): each pair r < s rotates or not by `rotating_pairs`
 pair's Θ a CP parameter of `casscf_hessian_response`'s solve and of x, an
 equal pair's θ Eq. `qd-theta`'s and its ζ a multiplier; E_ρ's rotation
 rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian runs at
-the energy's cut, 0, a written `pc_floor` other than 0 refused
-`Unsupported`, not built (#4214) (#3370).
+`[hessian] pc_floor`, as one root's (#3370, #4214).
 `examples/qd_nevpt2_hessian.toml` is a QD state's at unequal weights.
 
 | Step | What it does | Its `Output` | Built by |

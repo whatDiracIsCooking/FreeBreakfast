@@ -316,7 +316,7 @@ pub(super) fn lagrangian<'a>(
     (strings, vectors): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
     (weights, energies, w): (&[f64], &[f64], &[f64]),
     (pc, counts, host_info, info): (
-        bool,
+        Option<f64>,
         &Counts,
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,

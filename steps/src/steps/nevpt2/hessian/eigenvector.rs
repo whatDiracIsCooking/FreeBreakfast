@@ -49,7 +49,8 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    dynamic_weights_beta`, G and every root's Z-vector, once;
 /// 2. for each pair P < Q of the n QD states in row order, h_PQ's
 ///    Z-vector at W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ) at the gap-scaled
-///    tolerance (`numerator`), with dynamic weights the dynamically
+///    tolerance (`numerator`), PC's walks at `[hessian] pc_floor`
+///    ([`HessianTable::floor`](crate::HessianTable::floor)), with dynamic weights the dynamically
 ///    weighted coupling's (its q and u, the mix ρ + q + u), the core-off derivative pass at its
 ///    multipliers and the Lagrangian's extra MO adjoint
 ///    ([`gradient::Tenants::with_adjoint`]) and h_PQ on the host
