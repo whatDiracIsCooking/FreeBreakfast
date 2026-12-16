@@ -228,7 +228,10 @@ product of H̃ is H's plus, per column:
 - **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
   (tu|vw)′), applied to the roots.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
-  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand
+  root (the projector 1 − Σ_s c_s c_sᵀ), preconditioned by
+  1 / max(|diag(H₀) − E_r|, 1e-3), every root of weight in one solve over
+  the product's columns (#4188: a diagonal and a shift a root, so a
+  sweep's two host reads are the product's, not a root's), to 1e-8 of the right-hand
   side, the loop's unless it is given a share of ‖g‖ ("The response's
   stop"); the Z-vector builds H̃ at its own, 1e-2 of its tolerance
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
