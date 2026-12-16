@@ -275,9 +275,17 @@ fn the_default_screen_keeps_the_gradient() {
 /// `convergence_error` at its own final commutator (at most 1e-7 and
 /// 1e-10) through the tight run's U; the energy tolerance, 1e-10 between
 /// builds, binds the orbitals less than the commutator does.
+///
+/// Slow (#4250, `docs/testing.md`, "Slow cases"): two dimer runs and a
+/// Hessian, 1.7 s on the gfx1200; `the_default_screen_keeps_the_gradient`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_scf_tolerances_keep_the_gradient() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let tight = at_defaults(None, true, true);
     let default = at_defaults(None, false, false);
     let u = tight.u;

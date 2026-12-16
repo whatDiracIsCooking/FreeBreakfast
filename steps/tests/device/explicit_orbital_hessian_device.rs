@@ -179,9 +179,18 @@ struct Found {
 /// total and the dipole derivative within 1e-10 of each one's largest
 /// element; the CPHF's sweeps make no J/K pass, so the key's runs make
 /// fewer. Needs a GPU.
+///
+/// Slow (#4250, `docs/testing.md`, "Slow cases"): four Hessians, 1.8 s on
+/// the gfx1200; `mp2_df_hessian_device.rs`'
+/// `waters_explicit_part_matches_the_dense_script` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plain = skew_water(false, &[0], false, 2);
     let (largest, dipole) = (max_abs(&plain.total), max_abs(&plain.dipole));
     let mut report = format!(

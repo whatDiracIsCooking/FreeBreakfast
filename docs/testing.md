@@ -2828,6 +2828,31 @@ item's case its first name after the crate, which `fb-doc-check`'s
   U's sum over the atoms (#2830); `gradient_device.rs`'
   `the_default_screen_keeps_the_gradient`, which runs the same two
   Hessians (`common::dimer::at_defaults`), is its representative.
+- `fb-steps`' `the_waters_e1_fit_terms_match_the_reference`
+  (`tests/device/df_cubic_device.rs`), the fit's E1 terms against the
+  reference and again at the least width found by bisection, several runs
+  (#4250, the push gate's trim);
+  `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
+  is its family's representative.
+- `fb-steps`' `carbon_monoxides_gradient_matches_the_reference`
+  (`tests/device/ccsd_gradient_device.rs`), the CCSD gradient of carbon
+  monoxide in cc-pVTZ, f shells reached, both cores frozen (#4250);
+  `waters_gradient_matches_the_reference` is its family's representative.
+- `fb-steps`' `the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced`
+  (`tests/device/explicit_orbital_hessian_device.rs`), the MP2 Hessian's
+  key on one GPU, two logical GPUs and at the forced limit against the key
+  off, four Hessians (#4250); `mp2_df_hessian_device.rs`'
+  `waters_explicit_part_matches_the_dense_script` is its family's
+  representative.
+- `fb-steps`' `two_logical_gpus_give_one_gpus_energy`
+  (`tests/device/ccsd_device.rs`), water's CCSD on two logical GPUs of one
+  card against one, at the widest and the least grant, four CCSDs (#4250);
+  `water_with_all_electrons_matches_pyscf` is its family's representative.
+- `fb-steps`' `the_default_scf_tolerances_keep_the_gradient`
+  (`tests/device/gradient_device.rs`), the stretched water dimer's
+  gradient at the default `[scf]` tolerances against the tight ones, two
+  runs and a Hessian (#4250); `the_default_screen_keeps_the_gradient` is
+  its family's representative.
 - `fb-steps`' `waters_loaded_one_electron_cubic_gives_the_same_cubic`
   (`tests/device/cubic_files_device.rs`), `one_electron_cubic`'s round trip
   (#2830); `waters_cubic_round_trips_through_its_files` is its family's
