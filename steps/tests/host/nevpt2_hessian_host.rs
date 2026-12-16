@@ -24,6 +24,9 @@
 //!   chain's sum. Neither plans a `nevpt2` energy step or `casscf_hessian`
 //!   (their runs are `nevpt2_hessian_device`'s), and the generic miss
 //!   names `nevpt2` among the Hessian's implementers.
+//! - An open shell beside `[nevpt2]` taken: a doublet's one-root SC and
+//!   PC Hessians and its SA-3's QD states plan the sum; beside `[casscf]`
+//!   alone it is refused `Unsupported` (#3372).
 //! - The product's charge: its batch of directions the widest whose
 //!   scratch `[eri] mem_per_gpu` holds (unset, `DEFAULT_MEM_PER_GPU`),
 //!   from one direction and its partner to every coordinate's, each
@@ -337,6 +340,46 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         error
             .message
             .contains("[hessian]: ccsd has no Hessian (implemented by: scf, mp2, casscf, nevpt2)"),
+        "{error}"
+    );
+}
+
+/// An open shell beside `[nevpt2]` is taken (`docs/nevpt2_hessian.md`,
+/// "Open shells", #3372): the water cation's doublet, CAS(5,4) at
+/// N_α = 3, N_β = 2, plans the chain's sum at one root, SC and PC, and a
+/// QD state's of its SA-3; beside `[casscf]` alone the same doublet is
+/// still refused `Unsupported` at `[molecule]`'s spin line.
+#[test]
+fn a_doublet_beside_nevpt2_plans_its_sum_and_beside_casscf_is_refused() {
+    let text = |tables: &str| {
+        format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\ncharge = 1\nmultiplicity = 2\n\
+             [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
+        )
+    };
+    let one = "[casscf]\nncas = 4\nnelecas = 5\n";
+    let sa3 = "[casscf]\nncas = 4\nnelecas = 5\nnroots = 3\n";
+    for tables in [
+        format!("{one}{SC}[hessian]\n"),
+        format!("{one}[nevpt2]\n[hessian]\n"),
+        format!("{sa3}{QD}[hessian]\nroot = 1\n"),
+        format!("{sa3}[nevpt2]\nquasi_degenerate = true\n[hessian]\nroot = 2\n"),
+    ] {
+        let ran = dry_in(&common::geometry(""), &(text(&tables), 0))
+            .unwrap_or_else(|e| panic!("{tables}: the doublet plans: {e}"));
+        let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
+        assert!(steps.contains(&"nevpt2_hessian"), "{steps:?}");
+    }
+    let Err(error) = dry_in(
+        &common::geometry(""),
+        &(text(&format!("{one}[hessian]\n")), 0),
+    ) else {
+        panic!("a doublet's CASSCF Hessian is refused");
+    };
+    println!("{error}");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(
+        (error.message).starts_with("config:4: [hessian]: casscf at multiplicity = 2 has no"),
         "{error}"
     );
 }

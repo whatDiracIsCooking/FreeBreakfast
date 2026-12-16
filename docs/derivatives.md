@@ -163,9 +163,9 @@ issue folds it, the CASSCF's Hessian alone (#3939); the methods listed are
 every method whose row or map entry there is. The gradient's open-shell
 refusal is `[gradient]`'s table check under a method of `Gradient<M>`,
 after that method's own check of the reference, whose refusal comes
-first. The Hessian's is `[hessian]`'s table check under every method,
-after that method's own check of the reference, in the same shape (built,
-#3937). The cubic's is `[cubic]`'s table check under a method of
+first. The Hessian's is `[hessian]`'s table check under every method but
+`[nevpt2]`, which takes an open shell (#3372), after that method's own
+check of the reference, in the same shape (built, #3937). The cubic's is `[cubic]`'s table check under a method of
 `Cubic<M>`, after that method's own check of the reference, in the same
 shape (built, #3964).
 

@@ -1927,6 +1927,30 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `nevpt2_hessian_device.rs`'
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `the_doublets_sc_hessian_matches_the_differences`
+  (`tests/device/nevpt2_open_shell_hessian_device.rs`), the skew water
+  cation's one-root SC-NEVPT2 Hessian, CAS(5,4) at N_α = 3, N_β = 2, every
+  element against #4157's differences (#3372), about 9 s on the RTX 3080;
+  `nevpt2_hessian_device.rs`'
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
+- `fb-steps`' `the_doublets_pc_hessian_matches_the_differences`
+  (`tests/device/nevpt2_open_shell_hessian_device.rs`), the same at PC, the
+  Schur lift not refused on the quintet modes (#3372);
+  `nevpt2_hessian_device.rs`'
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
+  representative.
+- `fb-steps`' `the_doublets_sc_qd_states_match_the_differences`
+  (`tests/device/nevpt2_open_shell_hessian_device.rs`), the cation's SA-3,
+  each SC-QD state's H·v along six directions (#3372);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_doublets_pc_qd_states_match_the_differences`
+  (`tests/device/nevpt2_open_shell_hessian_device.rs`), the same at PC
+  (#3372); `nevpt2_hessian_device.rs`'
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
   (`tests/device/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
   resident and walked a root at a time under a cap on the derivative

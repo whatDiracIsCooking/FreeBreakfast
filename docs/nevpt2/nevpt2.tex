@@ -551,7 +551,13 @@ transition density (\S\ref{sec:pt2}) contracts the same amplitudes.
 
 \code{pipeline/nevpt2} (\code{[nevpt2]}) runs only over DF integrals and a
 closed-shell singlet, and refuses integral-direct ERIs and open shells before
-anything is queued.
+anything is queued. The Rust steps (\code{docs/nevpt2.md}, ``Steps'') take
+an open shell: every root has the molecule's spin, each the $M_S = S$
+component of its multiplet, over the spin-summed RDMs of one
+$(N_\alpha, N_\beta)$ sector, and \code{[nevpt2]}, \code{[gradient]},
+\code{[nac]} and \code{[hessian]} beside it take $N_\alpha \neq N_\beta$ as
+they take a closed shell (\#3335, \#3337, \#3372); they refuse the
+conventional ERI, Unsupported.
 
 \paragraph{Per root} (state-specific, SC and PC from the same inputs):
 $\gamma_r$, $\Gamma_r$ of the root's CI vector alone; the root's own Fock
@@ -1375,8 +1381,9 @@ eigenvalues rise as $\tfrac12t^2\,\mathrm{eig}(L)$,
   L = \mathcal P\,(S'' - 2S'S^+S')\,\mathcal P,
 \end{equation}
 $\mathcal P$ the null projector, $L \succeq 0$. Structural null modes never
-lift ($L = 0$), spin ones not along singlet directions, and symmetry ones
-do along a singlet that breaks the symmetry. A lifted mode crosses the cut
+lift ($L = 0$), spin ones not along a path of the reference's spin (the
+open-shell paragraph below), and symmetry ones do along a direction that
+breaks the symmetry. A lifted mode crosses the cut
 at $t^* = \sqrt{2\,\mathrm{cut}\,\sigma_{\max}/\ell}$, $\ell = \mathrm{eig}(L)$,
 beyond which the energy carries its share. The product stays the exact
 derivative of the dropped branch and reports $t^*$ per direction and class.
@@ -1385,6 +1392,32 @@ coordinate and class with $t^* < 10^{-3}$\,bohr is refused. HCN's CAS(6,6)
 with its $\sigma$ pair active lifts Sir's modes at $2$--$5\times10^{-4}$\,bohr
 on every bend; at $f = 10^{-10}$, $t^*$ grows to $5\times10^{-3}$--$10^{-2}$
 and nothing is refused.
+
+\paragraph{Open shells: the spin null modes never lift.} Nothing above
+assumes a closed shell. Every RDM is spin-summed and every operator
+spin-free, so the equations hold for any $(N_\alpha, N_\beta)$, with the
+reference the $M_S = S$ component of its multiplet. What an open shell
+changes is which null modes are spin ones. The internal functions of
+$S_r$ and $S_i$ are three active operators on $|\Psi_0\rangle$, coupled to
+one external electron. Their internal spin $S_{\mathrm{int}}$ is reached
+from $S$ by a tensor of rank at most $\tfrac32$, and the external electron
+couples it back to $S$ only when $|S_{\mathrm{int}} - S| = \tfrac12$. So
+the spin null modes are those of $S_{\mathrm{int}} = S \pm \tfrac32$: the
+quartet modes for a singlet, the quintet modes for a doublet
+($S_{\mathrm{int}} = 1$ is reachable there and is not null), and $S -
+\tfrac32$ too from a quartet up. The other classes have none. These modes
+stay null along any path of states of spin $S$, and the CP responses are
+such a path: their right-hand sides are a spin-free $H^x$ on a state of
+spin $S$, and $H - E$ commutes with $\hat S^2$. So $L = 0$ on them, up to
+the solve's residual, and the lift's refusal does not fire on them at any
+$S$; the check reads the null modes by their eigenvalue, not by their
+kind. SC has the same case: a perturber whose row the RDMs annihilate for
+every state of spin $S$ is empty by spin. No direction of that spin
+populates it, so it is never populated, takes no partner and is not
+refused. The skew water cation's doublet, CAS(5,4) at $N_\alpha = 3$,
+$N_\beta = 2$, holds it: its one-root SC and PC Hessians and its SA-3's QD
+states run through the steps unrefused and match differences of the
+analytic gradient (\#3372).
 
 \paragraph{PC: thin kept spectra and degenerate pairs.} A class whose
 \code{kept} is below $10^{-10}$ of its $\sigma_{\max}$ is refused, naming
@@ -1871,7 +1904,11 @@ its eigenpairs $\Heff R_P = E_PR_P$ are the QD states $P, Q$ ($R_P$ is
 Eq.~\eqref{eq:EW}, $E_P = \mathcal E[W^P]$ with $W^P = R_PR_P^\T$, and its
 Lagrangian $\Lag[W]$ is Eq.~\eqref{eq:qdL}, with multipliers $\lambda[W] =
 (Z, \{z_r\}, \Theta, \zeta, z^c)$ and, at unequal weights, the rotation
-unknowns $t$ inside $Z$'s solve. In this section and the next two
+unknowns $t$ inside $Z$'s solve. The roots are all of one spin $S$, closed
+or open shell, each the $M_S = S$ component of its multiplet; an effective
+Hamiltonian over roots of different spins is the energy's own refusal, and
+\S\ref{sec:hess-refusals}'s open-shell paragraph holds root by root. In
+this section and the next two
 $N_{\mathrm{at}}$ counts atoms, because $N$ is a root; $A, B$ are nuclear
 coordinates.
 
@@ -2709,6 +2746,7 @@ term (ii) alone: Eq.~\eqref{eq:qd-dR} against differences of $R_P$, phase-aligne
 a C$_{2v}$ SA2 with $A_1$/$B_2$ roots: ladders of $C_{MN}$ along two $b_2$ coordinates and their sum, and the per-root refusals & \S\ref{sec:qd-sym}'s off-diagonal failure, SC and PC; that the refusal fires where the ladder is not bilinear & \code{h2nb\_sto3g\_sa2} (\#1058): SC's ladder bilinear, nothing refused by the product, the Hessian (\code{CoupledA1B2RefusesNothing}, $\mathbf h_{01}$ against the ladders) or the pipeline; PC's product and Hessian refuse exactly the expected B$_2\times$B$_2$ blocks, and the analytic \code{[hessian]} returns that refusal naming them (\code{PipelineQdNevpt2-} \code{AnalyticHessian}, \code{PcCoupledA1B2-} \code{RefusalNamesTheB2Blocks}). Whole-Hessian references, \#1093, not yet landed \\
 Eq.~\eqref{eq:qd-pair} at the ethylene MECI against differences of $E_0 + E_1$'s gradient & the pair-mean Hessian at a cone & references in the tree (\#1059: SC and PC, pair sum, seam $W$, third state); the analytic side (\#967): term (i) at the seam $W$, the pair sum at the MECI and away from a crossing, the outside-state sum, the seam $2\times2$ and a third state refused, SC and PC (\code{HessianDfQd-} \code{Nevpt2Crossing}) \\
 \code{h2co\_skew\_ccpvdz\_sa3} (C$_1$), equal and unequal weights & $\theta$ in and out of the solve, Eq.~\eqref{eq:qd-curv} & SC: states 1 and 2 at equal weights and state 1 at 0.4/0.2/0.4, every element within $2\times$ bar (worst 0.010--0.030 bars), every part and $\theta$'s $\theta\theta$ block above 10 bars (\code{HessianDfQdScNevpt2}); PC the same three, within $2\times$ bar (\code{HessianDfQdPcNevpt2}); the analytic \code{[hessian]} at state 1 against a direct call, $10^{-10}$, SC and PC (\code{PipelineQdNevpt2AnalyticHessian}) \\
+a doublet, the skew water cation's CAS(5,4) at $N_\alpha = 3$, $N_\beta = 2$: the one-root SC and PC Hessians whole, and each QD state's $H\cdot d$ over its SA-3, against differences of the analytic open-shell gradient; the lift's report on the quintet modes & open shells: the spin-summed path at $N_\alpha \neq N_\beta$, and that the spin null modes do not lift & the Rust steps from the config (\#3372, against \#4157's committed differences), every element and direction within twice its estimate plus $10^{-7}$, the asymmetry and the sum rule under the page's bars, PC's Sr and Si reporting lift steps far past the refusal's millibohr \\
 semi-numerical QD Hessian (Algorithm~\ref{alg:semi} over the QD gradient, roots tracked by $R_P$'s overlap) & the whole thing & the references (\#953, \#1060; \code{tools/qd\_nevpt2\_hessian}) and the pipeline's numerical method against them (\code{PipelineQdNevpt2Hessian}) \\
 \bottomrule
 \end{tabularx}

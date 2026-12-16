@@ -882,7 +882,11 @@ and f, ε and γ_SA are the spin-summed Fock's and densities. Each root is
 the M_S = S component of its multiplet, all of one spin. **Nothing in the
 equations changes.** What the C++ path assumed and this one does not: its
 step refused N_α ≠ N_β, and every footprint and string count there was
-over one string set.
+over one string set. Here the only closed-shell assumption the chain
+carried was `[hessian]`'s own config check, which refused N_α ≠ N_β
+beside every method; it now refuses it beside every method but
+`[nevpt2]` (#3372), and no step, footprint or string count of the chain
+changed.
 
 **The Schur lift's spin null modes.** Sr's and Si's internal functions,
 three active operators on |Ψ⟩ coupled to one external electron, carry an
@@ -903,7 +907,10 @@ check reads the null modes by σ, not by kind.
 Hamiltonian). The open-shell references, a doublet's one-root SC and PC
 Hessians whole and its QD states' H·v over its doublet roots, are
 differences of this tree's own analytic gradient, the only check the
-open-shell path has (#3372): the skew water cation of the gradient's
+open-shell path has, held from the config by
+`steps/tests/device/nevpt2_open_shell_hessian_device.rs` (#3372), PC's
+run among them the check that the lift's refusal does not fire on the
+quintet modes: the skew water cation of the gradient's
 references in STO-3G, each displaced CASSCF gated at a minimum of the
 coupled orbital-CI Hessian (`mcscf/gpu/tests/data/nevpt2_hessian_open_shell/`,
 #4157). Its QD is the SA-3 of the three lowest doublets, not of two: a

@@ -108,6 +108,10 @@ const STAYS: &[(&str, &str)] = &[
          the chain's with a correction off (#4158)",
     ),
     (
+        "nevpt2_open_shell_hessian_device",
+        "its number is a doublet's NEVPT2 Hessian chain's sum, from the config (#3372)",
+    ),
+    (
         "scf_limits_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
