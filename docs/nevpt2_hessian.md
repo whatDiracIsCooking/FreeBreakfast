@@ -490,7 +490,12 @@ naming the pair, as the CASSCF Hessian refuses them
 eigenvectors need nothing new: Eq. `qd-hess` holds for any smooth
 symmetric H_eff(R), and **term (ii)'s h_PQ are the dynamically weighted
 couplings** ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The coupling":
-the W form at W^PQ with q and u). What follows is term (i) at fixed W.
+the W form at W^PQ with q and u): `nevpt2_eigenvector_response` solves G
+and every root's Z-vector once, then takes each pair's Lagrangian at its
+q and u and the pass at its mix ρ + q + u (#4230). Until the rest is
+built the Hessian past term (ii) is refused when the plan is budgeted,
+`Unsupported` naming #4158, so a plan that reaches only that step runs.
+What follows is term (i) at fixed W.
 
 **The weights as parameters.** Write Ẽ = E[W] + Φ^SA, Φ^SA =
 ⟨z^c, f^SA⟩, which reads the weights explicitly through
@@ -958,7 +963,7 @@ the energy's cut, 0, a written `pc_floor` other than 0 refused
 | `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks and E_s^(x) | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks | #3107, #3363, #4126, #3368, #3371 |
 | `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` | λ^x, the residuals, with dynamic weights g_s·λ^x | #3099, #3411, #3363, #4126 |
 | `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms' and the κ_oo rows' brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #3371 |
-| `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #3371 |
+| `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #4230, #3371 |
 | `nevpt2_hessian_skeleton` | On gpu0 under the manager's lock: the skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint through `adjoint_xy` and `EriManager::hessian`, the host's four integrals at its forms | The skeleton, k × k | #3363 |
 | `nevpt2_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, all Cartesian, its asymmetry and symmetrized form, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
 
@@ -1043,6 +1048,7 @@ estimate (#3343, #3372).
 | The SC and PC one-root Hessians, each fixed-weight QD state's, every element | the carried reference | its recorded bar (`h2co_neardeg_sto3g` and the degenerate-pair cases twice it: the 1/gap² cancellation spends digits) | the reference's own error |
 | A dynamically weighted QD state's H·d; a doublet's | #3343's; #3372's | twice the recorded error estimate plus 1e-7 | the difference's error and the solves |
 | A QD state's term (ii) along the carried couplings' direction on `h2co_skew_ccpvdz_sa3` (#4039) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the CASSCF started from the centre's, the roots' signs read off H_eff on the host | 1e-6 hartree/bohr² | the difference's truncation and the displaced runs' stopping points, about 2e-7 |
+| A QD state's term (ii) at dynamic weights, β = 3, along the same direction on `h2co_skew_ccpvdz_sa3_dw` (#4230) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the weights following them, at h = 2⁻¹¹ bohr (the couplings bend on about 0.01 bohr), f(0) taken as its exact 0 | 1e-6 hartree/bohr² | the stencil's rounding, about 1e-7, and its truncation, about 3e-9 |
 | The Hessian's asymmetry before symmetrizing | zero | 1e-9 of max \|H\| | the CP and Z-vector residuals through the first-order form |
 | Its sum over atoms per axis | zero | 1e-7 hartree/bohr² | translational invariance at the device bar |
 | In symmetry-adapted coordinates (`nh3_cs_sto3g`), the blocks of different irreps | zero | 1e-9 | the symmetry; SC's refused pairs hold the reference's failing pairs and lie in its A″ × A″ off-diagonal block, the kink at the symmetric geometry (`cpp-final:src/hessian/README.md`'s `RefusesTheSymmetricFixturesKinkBlock`, #816's amended acceptance) |

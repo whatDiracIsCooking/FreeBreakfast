@@ -175,7 +175,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's).
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
+    /// `Unsupported` beside `[eri] mode = "conventional"`, beside a
+    /// dynamically weighted QD state (#4158), past a 32-bit
     /// extent, where not one direction of the product (under SC and its
     /// partner) fit
     /// `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`), and the calls'
@@ -184,6 +185,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// and the layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
+        super::dynamic_qd_unbuilt(&shared.config)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
         let (d, limit) = (&shared.dims.eri, shared.options::<EriStep>().mem_per_gpu);

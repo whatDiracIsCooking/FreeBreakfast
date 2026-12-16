@@ -136,7 +136,7 @@ pub(in crate::steps) struct Tenants {
     /// Of a QD coupling, d^CAS's and d^PT2's.
     pub(super) coupling: Option<super::nac::Spans>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
-    pub(super) dynamic: Option<super::dynamic::Spans>,
+    pub(in crate::steps::nevpt2) dynamic: Option<super::dynamic::Spans>,
     /// In a QD Hessian's run, [`layout`]'s alone, the edge's solve.
     pub(super) edge: Option<super::edge::Spans>,
     /// Each group of tenants by name, its `(device, pinned)` bytes, in

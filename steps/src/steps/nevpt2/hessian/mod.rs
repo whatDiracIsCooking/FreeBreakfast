@@ -129,22 +129,19 @@ impl crate::HessianTable {
 }
 
 /// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
-/// `[hessian]`'s line, each `Unsupported` naming its issue: with dynamic
-/// weights a QD state's (#3371); and a PC-QD state's at a written
-/// `[hessian] pc_floor` other than 0 (#4214), whose Lagrangian and term
-/// (ii) couplings run at the energy's cut.
+/// `[hessian]`'s line, each `Unsupported` naming its issue: a PC-QD
+/// state's at a written `[hessian] pc_floor` other than 0 (#4214), whose
+/// Lagrangian and term (ii) couplings run at the energy's cut. A
+/// dynamically weighted QD state's is [`dynamic_qd_unbuilt`]'s, refused
+/// when the plan is budgeted, so a plan that reaches only
+/// `nevpt2_eigenvector_response` runs.
 pub(crate) fn nevpt2_unbuilt(
     _: &crate::HessianTable,
     c: &crate::Config,
     at: &str,
 ) -> fb_core::error_handling::Result<()> {
     let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
-    let casscf = c.options::<crate::CasscfStep>();
     let unbuilt = match () {
-        () if qd && casscf.dynamic_weights_beta.is_some() => {
-            "beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: the \
-             dynamically weighted QD Hessian is not built (#3371)"
-        }
         () if qd
             && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc
             && (c.options::<Hessian<crate::Scf>>().pc_floor).is_some_and(|f| f != 0.0) =>
@@ -157,6 +154,31 @@ pub(crate) fn nevpt2_unbuilt(
     };
     Err(fb_core::error_handling::Error::unsupported(format!(
         "{at}: [hessian] {unbuilt}"
+    )))
+}
+
+/// The dynamically weighted QD Hessian, not built past term (ii): beside
+/// `[nevpt2] quasi_degenerate` with `[casscf] dynamic_weights_beta`,
+/// `Unsupported` naming #4158, from `nevpt2_hessian_response`'s
+/// `mem_budget`, so the whole Hessian is refused before anything runs and
+/// `nevpt2_eigenvector_response`, which it reads, is built at dynamic
+/// weights (#4230).
+pub(super) fn dynamic_qd_unbuilt(c: &crate::Config) -> fb_core::error_handling::Result<()> {
+    let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
+    if !(qd
+        && c.options::<crate::CasscfStep>()
+            .dynamic_weights_beta
+            .is_some())
+    {
+        return Ok(());
+    }
+    let at = c
+        .tables
+        .at(<Hessian<crate::Scf> as crate::steps::Entry>::TABLE)
+        .unwrap_or_default();
+    Err(fb_core::error_handling::Error::unsupported(format!(
+        "{at}: [hessian] beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: \
+         the dynamically weighted QD Hessian is not built past its term (ii) (#4158)"
     )))
 }
 
