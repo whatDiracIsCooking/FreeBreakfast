@@ -33,7 +33,7 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// where nothing lifts, in `Class::ALL`'s order; under SC each root W weighs its largest
 /// rounding bound ([`rounding`]), none under PC; and ṗ, the tangent of
 /// the weights' explicit derivative p along each coordinate's t_j
-/// (`p_dot`, `k × n` at `j n + r`, SC's; empty under PC), each pair's
+/// (`p_dot`, `k × n` at `j n + r`, empty at fixed weights), each pair's
 /// partnered one beside it (`pair_p_dot`, ṗ(t_j) with t_i its partner for
 /// the element (i, j)).
 pub(super) struct QdTerms {

@@ -32,8 +32,8 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 /// A QD state's product (the step's doc, stage 4): SC's [`qd_product`]
 /// where `pc` is none, else [`qd_pc_product`], over `tenants`' spans and
 /// the pair's, `lease`'s, and `pool`'s slabs, its arguments the two's;
-/// the stacks' fourth entry the coordinates' weight slot ẇ, SC's alone
-/// (a PC-QD state at dynamic weights is refused at its budget, #3371).
+/// the stacks' fourth entry the coordinates' weight slot ẇ, `None` at
+/// fixed weights.
 ///
 /// # Errors
 /// `Unsupported` under PC where the tangents recorded `records` > 0
@@ -66,7 +66,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
             held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,
         );
     };
-    let stacks = (h_dot, b_dot, c_dot);
+    let stacks = (h_dot, b_dot, c_dot, w_dot);
     if records > 0 {
         return Err(Error::unsupported(format!(
             "nevpt2_hessian_response: a PC-QD state's Hessian at a degenerate inactive pair \
@@ -99,7 +99,11 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
 /// point `(h_mo, b_mo)`, the roots `vectors` at `weights`, W and z^c `z`,
 /// into `products`, paired with the coordinates' `stacks` (ḣ, Ḃ and
 /// every root's ċ) by three gemms into `paired`, read into `h_hvp`; each
-/// ket's kept and smallest t* over the coordinates beside it. A chunk the
+/// ket's kept and smallest t* over the coordinates beside it. The
+/// stacks' fourth entry is the coordinates' weight slot ẇ (`k × n` at
+/// `j n + r`, `None` at fixed weights), each direction's its
+/// coordinate's, answered by ṗ; a partner is the Schur lift's alone and
+/// takes none. A chunk the
 /// product refuses for a block (`docs/nevpt2_hessian.md`, "PC") is taken
 /// again a direction at a time, then each pair of the coordinates refused
 /// alone with one as the other's partner, every refused block named in
@@ -131,7 +135,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     ([products, paired], (info, h_info), h_hvp, (lease, pool)): (
         [Span<f64>; 2],
         (Span<i32>, Span<i32>),
@@ -144,6 +148,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
     let mut info = lease.device(GPU0, info);
     let mut host_info = Some(lease.pinned(GPU0, h_info));
+    let stacks = (h_dot, b_dot, c_dot);
     let (m2, rd, n) = (f.n_mo() * f.n_mo(), vectors.len(), weights.len());
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
@@ -155,10 +160,15 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             part(&stacks.2, i * rd, rd),
         )
     };
+    // Direction i's weight slot, or every direction's.
+    let slot = |i: Option<usize>| w_dot.map(|w| i.map_or(w, |i| &w[i * n..(i + 1) * n]));
     let none = part(&stacks.0, 0, 0);
     // The product along `d` with the partners `p` into the products from
     // `at`, `count` directions.
-    let mut call = |d: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    let mut call = |(d, d_w): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        Option<&[f64]>,
+    ),
                     p: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
                     (at, count): (usize, usize)| {
         qd_pc_hessian_product(
@@ -169,7 +179,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             (weights, vectors),
             (w, z),
             (BATCH, pc.floor, pc.lwork),
-            (d.0, d.1, d.2, None),
+            (d.0, d.1, d.2, d_w),
             p,
             &mut part_mut(&mut products, at, count * len),
             (&mut *end, &mut host_info, &mut *h_work, pool),
@@ -177,7 +187,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             &mut info,
         )
     };
-    let got = match call(stacks, (none, none, none), (0, k)) {
+    let got = match call((stacks, slot(None)), (none, none, none), (0, k)) {
         Ok(got) => got,
         Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
             // Each direction alone, then each pair of the refused as each
@@ -185,7 +195,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             let mut refused = Vec::new();
             let mut named = Vec::new();
             for i in 0..k {
-                match call(one(i), (none, none, none), (k, 1)) {
+                match call((one(i), slot(Some(i))), (none, none, none), (k, 1)) {
                     Ok(_) => {}
                     Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                         refused.push(i);
@@ -196,7 +206,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             }
             for (a, &i) in refused.iter().enumerate() {
                 for &j in &refused[a + 1..] {
-                    match call(one(i), one(j), (k, 1)) {
+                    match call((one(i), slot(Some(i))), one(j), (k, 1)) {
                         Ok(_) => {}
                         Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                             named.push(((i, j), e.message));
@@ -268,7 +278,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
         kept: Some(kept),
         lift_step: Some(lift_step),
         rounding: None,
-        p_dot: Vec::new(),
+        p_dot: got.p_dot,
         pair_p_dot: Vec::new(),
     })
 }

@@ -492,10 +492,12 @@ symmetric H_eff(R), and **term (ii)'s h_PQ are the dynamically weighted
 couplings** ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The coupling":
 the W form at W^PQ with q and u): `nevpt2_eigenvector_response` solves G
 and every root's Z-vector once, then takes each pair's Lagrangian at its
-q and u and the pass at its mix ρ + q + u (#4230). SC's whole Hessian
-is built (#4158); a PC-QD state's is refused when the plan is budgeted,
-`Unsupported` naming #3371, so a plan that reaches only that step runs.
-What follows is term (i) at fixed W.
+q and u and the pass at its mix ρ + q + u (#4230). The whole Hessian is
+built under SC (#4158) and PC (#3371): `nevpt2_hessian_response` takes
+the same steps under both, the product its contraction's QD one with the
+weight slot, and under PC the Schur lift's refusal on every model state
+at the converged weights, as at fixed ones ("PC"). What follows is term
+(i) at fixed W.
 
 **The weights as parameters.** Write Ẽ = E[W] + Φ^SA, Φ^SA =
 ⟨z^c, f^SA⟩, which reads the weights explicitly through
@@ -535,8 +537,9 @@ constraints at the solution.
 - **t_A gains the slot ẇ^A**, which the QD product takes through γ̇_SA
   into the builders' tangent and Φ^SA's, and which it answers with **the
   tangent of p**, ṗ_r = d p_r along t_A, beside h̄'s, Λ's and y's
-  (`qd_sc_hessian_product`'s weight slot and `p_dot`, "The Hessian-vector
-  product").
+  (`qd_sc_hessian_product`'s and `qd_pc_hessian_product`'s weight slot
+  and `p_dot`, "The Hessian-vector product"; a PC partner, the lift's
+  alone, takes none).
 
 **The second derivative**, term by term of L, along (y_A, A) and (y_B, B):
 

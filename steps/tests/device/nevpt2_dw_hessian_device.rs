@@ -1,19 +1,24 @@
-//! The dynamically weighted SC-QD-NEVPT2 Hessian's chain on a card (tier
-//! 4, `docs/nevpt2_hessian.md`, "Dynamic weights", "The bars"; #4158), on
-//! **`h2co_skew_ccpvdz_sa3_dw`**: the skew H₂CO SA-3, CAS(4,3), cc-pVDZ /
-//! cc-pVDZ-JKFIT, at `[casscf] dynamic_weights_beta = 3`, `[hessian]`
-//! beside `[nevpt2] quasi_degenerate` at `contraction = "sc"`, the CASSCF
-//! converged from its SCF as the reference's was.
+//! The dynamically weighted SC- and PC-QD-NEVPT2 Hessians' chains on a
+//! card (tier 4, `docs/nevpt2_hessian.md`, "Dynamic weights", "The bars";
+//! #4158, #3371), on **`h2co_skew_ccpvdz_sa3_dw`**: the skew H₂CO SA-3,
+//! CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT, at `[casscf] dynamic_weights_beta =
+//! 3`, `[hessian]` beside `[nevpt2] quasi_degenerate` at `contraction =
+//! "sc"` or `"pc"`, the CASSCF converged from its SCF as the reference's
+//! was.
 //!
 //! **The reference** is #3343's, committed and never recomputed:
 //! `fb-mcscf`'s `tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json`,
-//! each SC state's H·d along six seeded unit directions d, a fourth-order
-//! central stencil of this tree's analytic dynamically weighted gradient at
-//! h, h/2 and h/4, each element with the ladder's error estimate.
+//! its `dw` case each SC and PC state's H·d along six seeded unit
+//! directions d, its `full` case PC state 0's along every Cartesian, a
+//! fourth-order central stencil of this tree's analytic dynamically
+//! weighted gradient at h, h/2 and h/4, each element with the ladder's
+//! error estimate; the `full` case's Hessian symmetrized, each element's
+//! estimate the larger of its two.
 //!
 //! **The bars, by analysis, one run** (the page's):
-//! - **Each element of H·d within twice its recorded estimate plus 1e-7
-//!   Eh/bohr²**, the difference's error and the solves'; the 2n+1 form is
+//! - **Each element of H·d, and of PC state 0's whole Hessian, within
+//!   twice its recorded estimate plus 1e-7 Eh/bohr²**, the difference's
+//!   error and the solves'; the 2n+1 form is
 //!   first order in the solves' residuals, at `response_tolerance` 3e-12
 //!   far under it.
 //! - **The asymmetry before symmetrizing under 1e-9 of max |H|, the sum
@@ -22,7 +27,7 @@
 //!   guard that the run's stationary point is the reference's (a state
 //!   average has more than one).
 //! - **The two corrections and the weight slot are what the case tests**:
-//!   state 0 again with `fb_steps::DYNAMIC_CORRECTIONS_OFF` (W′ = W″ = 0
+//!   SC's state 0 again with `fb_steps::DYNAMIC_CORRECTIONS_OFF` (W′ = W″ = 0
 //!   through the chain: q, u, the Woodbury term, ẇ, H′ and H″ all zero,
 //!   both corrections' parts exactly zero), and with
 //!   `fb_steps::WEIGHT_SLOT_OFF` (ẇ dropped from the product's directions
@@ -89,9 +94,9 @@ fn doubles(v: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// The reference's chain at `state`, `[casscf]` at β or, given, at fixed
-/// `weights`, `[hessian] terms` on.
-fn config(file: &serde_json::Value, state: usize, weights: Option<&[f64]>) -> Config {
+/// The reference's chain at `state` under `contraction`, `"sc"` or
+/// `"pc"`, `[casscf]` at β, `[hessian] terms` on.
+fn config(file: &serde_json::Value, state: usize, contraction: &str) -> Config {
     let atoms: Vec<serde_json::Value> = (file["atoms"].as_array().unwrap().iter())
         .map(|a| serde_json::json!({"symbol": a[0], "coord": a[1]}))
         .collect();
@@ -113,12 +118,8 @@ fn config(file: &serde_json::Value, state: usize, weights: Option<&[f64]>) -> Co
         "scf",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
-    let at = match weights {
-        Some(w) => format!("weights = {w:?}\n"),
-        None => format!("dynamic_weights_beta = {BETA:?}\n"),
-    };
     let casscf = format!(
-        "ncas = {}\nnelecas = {}\nnroots = {}\n{at}conv_tol = 1e-13\nconv_tol_grad = 1e-11\n\
+        "ncas = {}\nnelecas = {}\nnroots = {}\ndynamic_weights_beta = {BETA:?}\nconv_tol = 1e-13\nconv_tol_grad = 1e-11\n\
          response_tolerance = 3e-12\nmax_cycle = 200\n",
         file["ncas"], file["nelecas"], file["nroots"]
     );
@@ -126,7 +127,7 @@ fn config(file: &serde_json::Value, state: usize, weights: Option<&[f64]>) -> Co
     set(
         &mut config,
         "nevpt2",
-        "quasi_degenerate = true\ncontraction = \"sc\"\n",
+        &format!("quasi_degenerate = true\ncontraction = \"{contraction}\"\n"),
     );
     set(
         &mut config,
@@ -153,11 +154,11 @@ impl Drop for Control {
     }
 }
 
-/// One chain at `state` (`weights` as [`config`]'s), its roots guarded
-/// against the reference's.
-fn chain(state: usize, weights: Option<&[f64]>, output: &str) -> (Run, PathBuf) {
+/// One chain at `state` under `contraction` (as [`config`]'s), its roots
+/// guarded against the reference's.
+fn chain(state: usize, contraction: &str, output: &str) -> (Run, PathBuf) {
     let file = reference();
-    let mut config = config(&file, state, weights);
+    let mut config = config(&file, state, contraction);
     let dir = common::fresh_output(output);
     config.output = Some(dir.clone());
     let started = std::time::Instant::now();
@@ -177,13 +178,13 @@ fn chain(state: usize, weights: Option<&[f64]>, output: &str) -> (Run, PathBuf) 
     (ran, dir)
 }
 
-/// The largest ratio of |H·d − the reference's| to its bar over `state`'s
-/// six directions, with where.
-fn worst_ratio(total: &[f64], state: usize) -> (f64, String) {
+/// The largest ratio of |H·d − the reference's| to its bar over
+/// `scheme`'s (`"sc"` or `"pc"`) `state`'s six directions, with where.
+fn worst_ratio(total: &[f64], scheme: &str, state: usize) -> (f64, String) {
     let file = reference();
     let case = dw(&file);
     let quantity = (case["quantities"].as_array().unwrap().iter())
-        .find(|q| q["scheme"] == "sc" && q["state"].as_u64() == Some(state as u64))
+        .find(|q| q["scheme"] == scheme && q["state"].as_u64() == Some(state as u64))
         .expect("the state's quantity");
     let k = total.len().isqrt();
     let mut worst = (0.0_f64, String::new());
@@ -212,25 +213,29 @@ fn worst_ratio(total: &[f64], state: usize) -> (f64, String) {
     worst
 }
 
-/// State `state`'s H·d along its six directions within the bars, its
-/// asymmetry and sum rule, and `hessian.json`'s dynamic keys.
-fn the_state_matches(state: usize) {
-    let output = format!("nevpt2_dw_hessian_{state}");
-    let (ran, path) = chain(state, None, &output);
+/// `contraction`'s state `state`'s H·d along its six directions within
+/// the bars, its asymmetry and sum rule, and `hessian.json`'s dynamic
+/// keys; the run, for more checks.
+fn the_state_matches(contraction: &str, state: usize) -> Run {
+    let output = format!("nevpt2_dw_hessian_{contraction}_{state}");
+    let (ran, path) = chain(state, contraction, &output);
     let out = ran.plan.output(Nevpt2HessianStep);
     for (name, part) in out.terms() {
         println!("{name}: max |part| {:.6e}", common::max_abs(part));
     }
-    let (ratio, at) = worst_ratio(out.total(), state);
+    let (ratio, at) = worst_ratio(out.total(), contraction, state);
     let top = common::max_abs(out.total());
     println!(
-        "state {state}: worst {ratio:.3} of its bar at {at}; asymmetry {:.2e} ({:.2e} of max \
+        "{contraction} state {state}: worst {ratio:.3} of its bar at {at}; asymmetry {:.2e} ({:.2e} of max \
          |H|), sum rule {:.2e}",
         out.asymmetry(),
         out.asymmetry() / top,
         out.sum_rule()
     );
-    assert!(ratio <= 1.0, "state {state}: {at}, {ratio} of its bar");
+    assert!(
+        ratio <= 1.0,
+        "{contraction} state {state}: {at}, {ratio} of its bar"
+    );
     assert!(
         out.asymmetry() <= ASYMMETRY * top,
         "asymmetry {:e}",
@@ -245,9 +250,43 @@ fn the_state_matches(state: usize) {
     let mix = doubles(&record["mix"]);
     println!("hessian.json: weights {}, mix {mix:?}", record["weights"]);
     assert_eq!(mix.len(), casscf.weights().len(), "the mix");
+    assert_eq!(record["contraction"], contraction, "the contraction");
     for key in ["dynamic_first", "dynamic_second"] {
         assert!(record["terms"].get(key).is_some(), "terms holds {key}");
     }
+    drop((out, casscf));
+    ran
+}
+
+/// The largest ratio of |H_ij − the `full` case's symmetrized H_ij| to
+/// twice its estimate plus 1e-7 over PC state 0's whole Hessian `total`,
+/// with where.
+fn worst_full_ratio(total: &[f64]) -> (f64, String) {
+    let file = reference();
+    let case = (file["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"] == "full")
+        .expect("the full case");
+    let (want, estimate) = (&case["checks"]["hessian"], &case["checks"]["bar"]);
+    let k = total.len().isqrt();
+    let mut worst = (0.0_f64, String::new());
+    for i in 0..k {
+        let (want, estimate) = (doubles(&want[i]), doubles(&estimate[i]));
+        for j in 0..k {
+            let bar = 2.0 * estimate[j] + 1e-7;
+            let ratio = (total[i * k + j] - want[j]).abs() / bar;
+            if ratio > worst.0 {
+                worst = (
+                    ratio,
+                    format!(
+                        "({i}, {j}): {:.10} against {:.10}, bar {bar:.2e}",
+                        total[i * k + j],
+                        want[j]
+                    ),
+                );
+            }
+        }
+    }
+    worst
 }
 
 /// The module's doc: state 0's H·d against the reference.
@@ -264,7 +303,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_zero() {
         return;
     }
     let _card = common::hold_the_card();
-    the_state_matches(0);
+    let _ = the_state_matches("sc", 0);
 }
 
 /// The module's doc: state 1's.
@@ -278,7 +317,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_one() {
         return;
     }
     let _card = common::hold_the_card();
-    the_state_matches(1);
+    let _ = the_state_matches("sc", 1);
 }
 
 /// The module's doc: state 2's.
@@ -292,7 +331,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
         return;
     }
     let _card = common::hold_the_card();
-    the_state_matches(2);
+    let _ = the_state_matches("sc", 2);
 }
 
 /// The module's doc: without the corrections (W′ = W″ = 0) state 0
@@ -308,14 +347,14 @@ fn without_the_corrections_it_misses() {
     }
     let _card = common::hold_the_card();
     let _off = Control::on(&DYNAMIC_CORRECTIONS_OFF);
-    let (ran, _) = chain(0, None, "nevpt2_dw_hessian_corrections_off");
+    let (ran, _) = chain(0, "sc", "nevpt2_dw_hessian_corrections_off");
     let out = ran.plan.output(Nevpt2HessianStep);
     for (name, part) in out.terms() {
         if name.starts_with("dynamic_") {
             assert_eq!(common::max_abs(part), 0.0, "{name} is zero in the control");
         }
     }
-    let (ratio, at) = worst_ratio(out.total(), 0);
+    let (ratio, at) = worst_ratio(out.total(), "sc", 0);
     println!("corrections off: worst {ratio:.3e} bars at {at}");
     assert!(
         ratio > TEN,
@@ -336,11 +375,61 @@ fn without_the_weight_slot_it_misses() {
     }
     let _card = common::hold_the_card();
     let _off = Control::on(&WEIGHT_SLOT_OFF);
-    let (ran, _) = chain(0, None, "nevpt2_dw_hessian_slot_off");
-    let (ratio, at) = worst_ratio(ran.plan.output(Nevpt2HessianStep).total(), 0);
+    let (ran, _) = chain(0, "sc", "nevpt2_dw_hessian_slot_off");
+    let (ratio, at) = worst_ratio(ran.plan.output(Nevpt2HessianStep).total(), "sc", 0);
     println!("weight slot off: worst {ratio:.3e} bars at {at}");
     assert!(
         ratio > TEN,
         "the weight slot off misses by {ratio} bars alone"
     );
+}
+
+/// The module's doc: PC's state 0, its H·d along its six directions and,
+/// from the same chain (the `full` case's config is the `dw` case's), its
+/// whole Hessian per element against the `full` case.
+///
+/// Slow (#3371): one cc-pVDZ chain to the dynamically weighted PC-QD
+/// Hessian; `nevpt2_hessian_device.rs`'s
+/// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let ran = the_state_matches("pc", 0);
+    let (ratio, at) = worst_full_ratio(ran.plan.output(Nevpt2HessianStep).total());
+    println!("pc state 0's whole Hessian: worst {ratio:.3} of its bar at {at}");
+    assert!(ratio <= 1.0, "the full case: {at}, {ratio} of its bar");
+}
+
+/// The module's doc: PC's state 1.
+///
+/// Slow (#3371): as PC's state 0's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_dw_pc_qd_hessian_matches_the_differences_at_state_one() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let _ = the_state_matches("pc", 1);
+}
+
+/// The module's doc: PC's state 2.
+///
+/// Slow (#3371): as PC's state 0's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_dw_pc_qd_hessian_matches_the_differences_at_state_two() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let _ = the_state_matches("pc", 2);
 }

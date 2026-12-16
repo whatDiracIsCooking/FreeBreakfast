@@ -135,33 +135,6 @@ impl crate::HessianTable {
     }
 }
 
-/// A PC-QD state's Hessian at dynamic weights, not built: beside
-/// `[nevpt2] quasi_degenerate` at `contraction = "pc"` with `[casscf]
-/// dynamic_weights_beta`, `Unsupported` naming #3371, from
-/// `nevpt2_hessian_response`'s `mem_budget`, so the whole Hessian is
-/// refused before anything runs and `nevpt2_eigenvector_response`, which
-/// it reads, is built at dynamic weights (#4230). SC's is built (#4158).
-pub(super) fn dynamic_pc_unbuilt(c: &crate::Config) -> fb_core::error_handling::Result<()> {
-    let nevpt2 = c.options::<crate::Nevpt2Step>();
-    if !(nevpt2.quasi_degenerate
-        && nevpt2.contraction == crate::Contraction::Pc
-        && c.options::<crate::CasscfStep>()
-            .dynamic_weights_beta
-            .is_some())
-    {
-        return Ok(());
-    }
-    let at = c
-        .tables
-        .at(<Hessian<crate::Scf> as crate::steps::Entry>::TABLE)
-        .unwrap_or_default();
-    Err(fb_core::error_handling::Error::unsupported(format!(
-        "{at}: [hessian] beside [nevpt2] quasi_degenerate at contraction = \"pc\" with \
-         [casscf] dynamic_weights_beta: the dynamically weighted PC-QD Hessian is not built \
-         (#3371)"
-    )))
-}
-
 /// The dynamically weighted QD Hessian's weight-slot control, for the
 /// crate's own tests alone (feature `test-support`): set, the product
 /// takes its directions and partners without their weight slot ẇ, its
