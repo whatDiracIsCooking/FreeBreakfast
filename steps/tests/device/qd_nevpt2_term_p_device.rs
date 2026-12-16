@@ -24,8 +24,8 @@
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_hessian.md`, "The
 //! bars": term_P at 1e-6 Eh/bohr²):
-//! - **The step**, h = 2⁻⁸ bohr, five points, f(0) = 0 to rounding and
-//!   f'(0) = 0. One H_eff evaluation takes about 0.3 s on the RTX 3080 in
+//! - **The step**, h = 2⁻⁸ bohr, five points, f(0) = 0 by construction
+//!   (taken so, not computed) and f'(0) = 0. One H_eff evaluation takes about 0.3 s on the RTX 3080 in
 //!   release, so the generator also takes ±4h and the five-point value at
 //!   2h, and asserts the two within half the bar: their gap is the
 //!   truncation's (h⁴ f⁽⁶⁾/90, sixteen times larger at 2h) plus the
@@ -69,25 +69,30 @@ use common::{ANGSTROM_PER_BOHR, fast_tests, fd};
 const TEST: &str = "qd_nevpt2_term_p_device";
 /// The step the reference was taken at; no random Γ and no seeded
 /// direction (0s): the direction is [`direction`]'s, from committed data.
-const TAKEN: fd::Taken = fd::Taken {
+pub(super) const TAKEN: fd::Taken = fd::Taken {
     h: 0.003_906_25,
     seed: 0,
     directions: [0, 0],
 };
 /// term_P along the direction against the difference, hartree/bohr².
-const BAR: f64 = 1e-6;
+pub(super) const BAR: f64 = 1e-6;
 /// H_eff's eigenvalues at the centre against the reference's, hartree.
-const GUARD: f64 = 1e-8;
+pub(super) const GUARD: f64 = 1e-8;
 /// The case.
 const CASE: &str = "h2co_skew_ccpvdz_sa3";
 /// The QD state, `[hessian] root`.
-const STATE: usize = 0;
+pub(super) const STATE: usize = 0;
 
 /// The case's config at SC with `extra` appended, the geometry `xyz`'s
 /// where one is given, `input` the run whose CASSCF starts this one's.
 // FULL CHAIN: the case's geometry has no committed run directory, and each
 // displaced geometry's is the difference itself.
-fn config(extra: &str, xyz: Option<&Path>, input: Option<&Path>, output: &Path) -> Config {
+pub(super) fn config(
+    extra: &str,
+    xyz: Option<&Path>,
+    input: Option<&Path>,
+    output: &Path,
+) -> Config {
     let dir = common::data("nevpt2_gradient");
     let text = std::fs::read_to_string(dir.join(format!("{CASE}.toml"))).unwrap();
     let mut config = Config::parse(&format!("{text}contraction = \"sc\"\n{extra}"), &dir).unwrap();
@@ -105,7 +110,7 @@ fn config(extra: &str, xyz: Option<&Path>, input: Option<&Path>, output: &Path) 
 
 /// The case's geometry moved by `by` bohr along `v`, written as an XYZ
 /// under `dir`.
-fn displaced(by: f64, v: &[f64], dir: &Path, label: &str) -> PathBuf {
+pub(super) fn displaced(by: f64, v: &[f64], dir: &Path, label: &str) -> PathBuf {
     let path = common::data("nevpt2_gradient").join(format!("{CASE}.xyz"));
     let text = std::fs::read_to_string(path).unwrap();
     let mut lines = text.lines();
@@ -133,7 +138,7 @@ fn displaced(by: f64, v: &[f64], dir: &Path, label: &str) -> PathBuf {
 /// rests on no run of this tree. Beside it, term_P along v from the same
 /// couplings' closed form, 2 Σ_Q (h_PQ · v)² / (E_P − E_Q) at the file's
 /// SC energies, the generator's independent estimate.
-fn direction() -> (Vec<f64>, f64) {
+pub(super) fn direction() -> (Vec<f64>, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/qd_nevpt2_nac/coupling")
         .join(format!("{CASE}.json"));
@@ -174,7 +179,7 @@ fn direction() -> (Vec<f64>, f64) {
 
 /// H_eff (`n × n` row-major) and its eigenvalues and eigenvectors (column
 /// k at `k n`) of the QD-NEVPT2 energy at `config`.
-fn effective_hamiltonian(label: &str, config: Config) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+pub(super) fn effective_hamiltonian(label: &str, config: Config) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).expect("the QD-NEVPT2 energy's run");
     println!("{label}: ran in {:.1} s", started.elapsed().as_secs_f64());
@@ -190,7 +195,7 @@ fn effective_hamiltonian(label: &str, config: Config) -> (Vec<f64>, Vec<f64>, Ve
 /// (both `n × n`): D_0 = +1, then repeatedly the root joined to a signed
 /// one by the centre's largest |off-diagonal|, signed so that element
 /// keeps its sign. Each tree edge, `(P, Q)`, is returned beside D.
-fn signs(h: &[f64], centre: &[f64], n: usize) -> (Vec<f64>, Vec<(usize, usize)>) {
+pub(super) fn signs(h: &[f64], centre: &[f64], n: usize) -> (Vec<f64>, Vec<(usize, usize)>) {
     let mut d = vec![0.0; n];
     d[0] = 1.0;
     let mut edges = Vec::new();
@@ -233,7 +238,12 @@ fn term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w() {
     println!("{CASE}: ran in {:.1} s", started.elapsed().as_secs_f64());
     let out = ran.plan.output(Nevpt2EigenvectorResponseStep);
     let moved_by = fd::guard(TEST, &reference, out.spectrum().0, GUARD);
-    let term = out.term();
+    compare(CASE, out.term(), &reference, moved_by);
+}
+
+/// vᵀ `term` v along [`direction`]'s v against `reference`'s difference
+/// within [`BAR`], printed with the guard's `moved_by`, of `case`.
+pub(super) fn compare(case: &str, term: &[f64], reference: &fd::Case, moved_by: f64) {
     let k = term.len().isqrt();
     let (v, _) = direction();
     assert_eq!(v.len(), k, "the direction is over the case's Cartesians");
@@ -244,7 +254,7 @@ fn term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w() {
     let want = reference.difference[0][0];
     let miss = (got - want).abs();
     let report = format!(
-        "{CASE} QD state {STATE}: vᵀ term_P v = {got:.10} against the difference {want:.10}, \
+        "{case} QD state {STATE}: vᵀ term_P v = {got:.10} against the difference {want:.10}, \
          |d| {miss:.1e} (bar {BAR:e}); the guard moved {moved_by:.1e} of {GUARD:e}; \
          max |term_P| {:.3e}",
         common::max_abs(term)
@@ -270,8 +280,19 @@ fn writes_the_difference_references() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
         return;
     }
-    let h = TAKEN.h;
-    let base = common::fresh_output(&format!("{TEST}_generator"));
+    differences((TEST, &TAKEN), config);
+}
+
+/// [`writes_the_difference_references`]' body for the reference of
+/// `test` at `taken`'s step, each run's config `config`'s (as [`config`] takes its
+/// arguments): f at the centre and ±h, ±2h, ±4h, their five-point second
+/// differences at h and 2h held within half the bar, and the file.
+pub(super) fn differences(
+    (test, taken): (&str, &fd::Taken),
+    config: impl Fn(&str, Option<&Path>, Option<&Path>, &Path) -> Config,
+) {
+    let h = taken.h;
+    let base = common::fresh_output(&format!("{test}_generator"));
     let centre = base.join("centre");
     let (h0, eigenvalues, vectors) =
         effective_hamiltonian("centre", config("", None, None, &centre));
@@ -283,8 +304,11 @@ fn writes_the_difference_references() {
         .flat_map(|i| (0..n).map(move |j| (i, j)))
         .map(|(i, j)| r[i] * h0[i * n + j] * r[j])
         .sum();
-    let mut f = BTreeMap::from([(0, eigenvalues[STATE] - at_centre)]);
-    println!("centre: f {:e}", f[&0]);
+    // f(0) is 0 by construction, R_P being H_eff(0)'s eigenvector: the
+    // computed value is rounding at the eigenvalue's size, which the
+    // stencil's largest weight, 30, would carry, so 0 is taken.
+    let mut f = BTreeMap::from([(0, 0.0)]);
+    println!("centre: f {:e}, taken as 0", eigenvalues[STATE] - at_centre);
     for step in [-4_i32, -2, -1, 1, 2, 4] {
         let t = f64::from(step) * h;
         let label = format!("t{step:+}");
@@ -321,7 +345,7 @@ fn writes_the_difference_references() {
     let apart = (at_2h - at_h).abs();
     println!(
         "five-point at h {at_h:.12} Eh/bohr², at 2h {at_2h:.12}, {apart:.1e} apart (bar \
-         {BAR:e}); the carried couplings' closed form {closed:.12}, {:.1e} from it",
+         {BAR:e}); the carried fixed-weight couplings' closed form {closed:.12}, {:.1e} from it",
         (at_h - closed).abs()
     );
     assert!(
@@ -335,5 +359,5 @@ fn writes_the_difference_references() {
             difference: vec![vec![at_h]],
         },
     )]);
-    fd::write(TEST, &TAKEN, &cases);
+    fd::write(test, taken, &cases);
 }

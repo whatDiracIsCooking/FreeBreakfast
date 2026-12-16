@@ -84,8 +84,10 @@ pub(super) fn layout(
 }
 
 /// Every pair P < Q's h_PQ into `out` (the step's doc): the QD point and
-/// `df_gradient`'s prelude once, then a pair at a time [`numerator`] at
-/// (P, Q), Z and z up, h̄, Λ and X down, ζ and Θ as the pass takes them
+/// `df_gradient`'s prelude once, with `[casscf] dynamic_weights_beta` G
+/// and every root's Z-vector once (`nevpt2_response`'s `Roots::solve`),
+/// then a pair at a time [`numerator`] at (P, Q), with dynamic weights
+/// its Lagrangian's q and u over them and the pass at its mix ρ + q + u, Z and z up, h̄, Λ and X down, ζ and Θ as the pass takes them
 /// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
 /// and D and W down ([`passes::download`]), and h_PQ on the host pool
 /// ([`fb_mcscf::nac::numerator`]), signed against the first pair's R;
@@ -135,6 +137,7 @@ pub(super) fn couplings(
                 h_walk_info,
                 h_zo,
                 h_zc,
+                dynamic,
                 ..
             },
         z,
@@ -149,6 +152,8 @@ pub(super) fn couplings(
         |held, point| {
             let Point {
                 strings,
+                e_core,
+                into,
                 integrals,
                 mut relaxed,
                 diagonal,
@@ -193,6 +198,24 @@ pub(super) fn couplings(
             let (mut zc, mut h_bar, mut x, mut pairs, mut theta) = (zc, h_bar, x, pairs, theta);
             let (mut three_center, mut w_pq, mut densities) = (three_center, w_pq, densities);
             let (mut store, mut partner, mut lambda) = (store, partner, h_b);
+            // With dynamic weights G and the roots' Z-vectors, once: every
+            // pair's Lagrangian takes its q and u over them.
+            let mut roots = dynamic.map(|spans| spans.carve(scratch));
+            if let Some(roots) = roots.as_mut() {
+                let _solve = scope!(info, "the roots' Z-vectors");
+                let mut residuals: Vec<f64> = (0..r).map(|_| 0.0).collect();
+                let space = ((nc, a), (e_core, into));
+                roots.solve(
+                    (manager, at),
+                    held,
+                    ((c, h), (strings, &vectors()), space),
+                    &mut relaxed,
+                    (diagonal, tolerance),
+                    &mut residuals,
+                )?;
+                let worst = residuals.iter().fold(0.0_f64, |m, v| m.max(*v));
+                log::info!("the roots' Z-vectors' largest residual {worst:.1e}");
+            }
             let every = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
             for (at_pair, (p, q_state)) in every.enumerate() {
                 let label = scope!(info, "h_PQ");
@@ -210,7 +233,7 @@ pub(super) fn couplings(
                     held,
                     ((c, h), integrals, (strings, vectors()), (weights, energies)),
                     (pc, &counts, false),
-                    None,
+                    roots.as_ref().map(|roots| roots.dynamic(energies)).as_ref(),
                     (&mut relaxed, diagonal, tolerance),
                     (&mut h_bar_d, &mut lambda_d, &mut x_d),
                     (&mut zc[..], &mut h_zo[..], &mut h_zc[..]),

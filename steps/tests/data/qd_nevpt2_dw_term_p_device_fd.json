@@ -1,0 +1,27 @@
+{
+  "cases": {
+    "sc": {
+      "difference": [
+        [
+          -0.013582577308019003
+        ]
+      ],
+      "value": [
+        -114.19559582238121,
+        -114.03955065240459,
+        -113.84480735553733
+      ]
+    }
+  },
+  "directions": [
+    0,
+    0
+  ],
+  "h": 0.00048828125,
+  "provenance": {
+    "card": "NVIDIA GeForce RTX 3080",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-steps --test device -- --include-ignored --exact qd_nevpt2_dw_term_p_device::writes_the_difference_references --test-threads=1",
+    "revision": "8233ff404194"
+  },
+  "seed": 0
+}

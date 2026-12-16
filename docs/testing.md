@@ -1675,6 +1675,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` there, a
   6-31G H4's in 25 s on the RTX 3080 in debug, is every QD case's fast
   representative (#4124).
+- `fb-steps`' `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`
+  (`tests/device/qd_nevpt2_dw_term_p_device.rs`), QD state 0's term (ii)
+  on `h2co_skew_ccpvdz_sa3_dw` at β = 3 against the committed
+  displaced-geometry difference of H_eff (#4230), one chain to
+  `nevpt2_eigenvector_response` planned by hand, past its dry refusal of
+  the whole Hessian, which the gate runs;
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`
   (`tests/device/qd_nevpt2_eigenvector_device.rs`), QD state 0's every
   coupling h_PQ on `h2co_skew_ccpvdz_sa3` against the carried

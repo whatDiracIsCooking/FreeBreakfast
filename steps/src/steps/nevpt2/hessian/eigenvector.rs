@@ -45,10 +45,12 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// manager's lock and every GPU's, at the CASSCF's canonical C and roots,
 ///
 /// 1. `nevpt2_response`'s point (`prelude::prelude`) and `df_gradient`'s
-///    prelude (`passes::prelude`), once;
+///    prelude (`passes::prelude`), once; with `[casscf]
+///    dynamic_weights_beta`, G and every root's Z-vector, once;
 /// 2. for each pair P < Q of the n QD states in row order, h_PQ's
 ///    Z-vector at W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ) at the gap-scaled
-///    tolerance (`numerator`), the core-off derivative pass at its
+///    tolerance (`numerator`), with dynamic weights the dynamically
+///    weighted coupling's (its q and u, the mix ρ + q + u), the core-off derivative pass at its
 ///    multipliers and the Lagrangian's extra MO adjoint
 ///    ([`gradient::Tenants::with_adjoint`]) and h_PQ on the host
 ///    ([`fb_mcscf::nac::numerator`]), every h_PQ kept on the host in the
@@ -157,7 +159,8 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     }
 
     /// The class doc's stages; its scopes `point`, `the pass's prelude`,
-    /// `h_PQ` a pair and `term (ii)`.
+    /// with dynamic weights `the roots' Z-vectors`, `h_PQ` a pair and
+    /// `term (ii)`.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the preludes', each pair's solve's

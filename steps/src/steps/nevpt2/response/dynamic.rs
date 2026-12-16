@@ -41,7 +41,7 @@ use crate::steps::casscf::CasscfStep;
 /// dots'), the roots' z_o (`count` a root) and z_c (`nroots · dim` a
 /// root); pinned the build's energy end and the roots' Θ, a rotation a
 /// pair of roots a root.
-pub(super) struct Spans {
+pub(in crate::steps::nevpt2) struct Spans {
     spans: dynamic_response::Spans,
     weights: DynamicWeights,
     gamma: (Span<f64>, Span<f64>),
@@ -90,7 +90,7 @@ impl Spans {
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
-    pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Roots<'a> {
+    pub(in crate::steps::nevpt2) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Roots<'a> {
         let dev = |span| scratch.device(GPU0, span);
         Roots {
             tenants: self.spans.carve(scratch),
@@ -110,7 +110,7 @@ impl Spans {
 
 /// The roots' side of the dynamic weights, carved: G and the roots'
 /// Z-vectors, which [`Roots::solve`] leaves, and the tenants it takes G on.
-pub(super) struct Roots<'a> {
+pub(in crate::steps::nevpt2) struct Roots<'a> {
     tenants: dynamic_response::Tenants<'a>,
     weights: DynamicWeights,
     gamma: (DeviceScratch<'a, f64>, DeviceScratch<'a, f64>),
@@ -156,7 +156,7 @@ impl Roots<'_> {
         clippy::type_complexity,
         reason = "the point's fields, as the calls take them"
     )]
-    pub(super) fn solve(
+    pub(in crate::steps::nevpt2) fn solve(
         &mut self,
         (manager, (dims, basis)): (&EriManager, (&EriDims, &BasisSet)),
         held: &mut Held<'_>,
@@ -230,7 +230,7 @@ impl Roots<'_> {
 
     /// The weights' term over the roots at `energies`, the CASSCF's, as
     /// the QD Lagrangian takes it: W′ there, G and the roots' Z-vectors.
-    pub(super) fn dynamic<'d>(&'d self, energies: &'d [f64]) -> Dynamic<'d> {
+    pub(in crate::steps::nevpt2) fn dynamic<'d>(&'d self, energies: &'d [f64]) -> Dynamic<'d> {
         Dynamic {
             weights: (self.weights, energies),
             gradients: part(&self.gradients, 0, self.gradients.len()),

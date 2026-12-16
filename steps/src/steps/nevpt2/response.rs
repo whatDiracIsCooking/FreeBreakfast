@@ -7,7 +7,7 @@
 //! for this header; the spec is on [`Nevpt2ResponseStep`]'s page.
 
 mod coupling;
-mod dynamic;
+pub(in crate::steps::nevpt2) mod dynamic;
 mod edge;
 mod files;
 pub(in crate::steps::nevpt2) mod nac;
