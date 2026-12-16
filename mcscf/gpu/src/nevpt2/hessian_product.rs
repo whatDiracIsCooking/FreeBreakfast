@@ -885,6 +885,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         let f3 = (
             part(&*f3ca_b, 0, f3ca_b.len()),
             part(&*f3ac_b, 0, f3ac_b.len()),
+            None,
         );
         rdm3_adjoint(
             gpu,
@@ -897,7 +898,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             eri_b,
             &mut tile_of(work, vector.len(), len),
         )?;
-        let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac)));
+        let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac), None));
         let Spares {
             zero_dm3,
             y: [y0, y1],
@@ -953,7 +954,7 @@ fn polarized(
     (eri, dm3, f3): (
         &Part<'_, f64>,
         &Part<'_, f64>,
-        Option<(Part<'_, f64>, Part<'_, f64>)>,
+        Option<(Part<'_, f64>, Part<'_, f64>, Option<Part<'_, f64>>)>,
     ),
     ([y0, y1], [eri0, eri1], moved): (
         [&mut PartMut<'_, f64>; 2],
@@ -1921,7 +1922,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                     &c(r),
                     &x.built.get(F::Eri),
                     &part(dm3_b, 0, a6),
-                    Some((part(f3ca_b, 0, a6), part(f3ac_b, 0, a6))),
+                    Some((part(f3ca_b, 0, a6), part(f3ac_b, 0, a6), None)),
                     &mut *y0,
                     &mut *eri0,
                     &mut tile_of(work, n_det, len),
@@ -1929,7 +1930,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                 add_onto(gpu, &*y0, &mut y_r)?;
                 add_onto(gpu, &*eri0, &mut shared[Field::Eri as usize])?;
                 let fixed_at = |k: usize| part(&fixed_own, r * own + a2 + a4 + k * a6, a6);
-                let fixed_f3 = || Some((fixed_at(1), fixed_at(2)));
+                let fixed_f3 = || Some((fixed_at(1), fixed_at(2), None));
                 rdm3_adjoint(
                     gpu,
                     strings,

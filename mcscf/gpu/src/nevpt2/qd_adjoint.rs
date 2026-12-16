@@ -1862,7 +1862,8 @@ impl Reverse<'_, '_, '_> {
                 &vector(r),
                 &built.get(Field::Eri),
                 &part(dm3_b, 0, n6),
-                Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6))),
+                // The root's own dm3, the forward's: read, not summed again.
+                Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6), Some(qd.own(r, 2)))),
                 &mut y_r,
                 &mut eri_r,
                 &mut tile_of(&mut tile, n_det, |w| rdm3_adjoint_scratch_len(a, w, true)),

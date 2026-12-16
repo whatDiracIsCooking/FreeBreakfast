@@ -3024,9 +3024,12 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             f3ac_b,
             ..,
         ] = &mut runs;
+        // The builders' dm3 is this vector's: the adjoint reads it in
+        // place of summing it again.
         let f3 = (
             part(&*f3ca_b, 0, f3ca_b.len()),
             part(&*f3ac_b, 0, f3ac_b.len()),
+            Some(built.get(F::Dm3)),
         );
         rdm3_adjoint(
             gpu,
