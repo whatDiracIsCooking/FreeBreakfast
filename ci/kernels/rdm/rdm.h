@@ -174,30 +174,31 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
 
 /// fb_ci_rdm3_gather transposed, on stream, in doubles: from r_bar
 /// (n^2 x width) and l2_bar (n^4 x width), the bars on the R and L2 of
-/// determinants begin to begin + width - 1 in the gather's layout, added into
-/// y, n_alpha n_beta doubles: for every determinant J, y(J) gains the sums
-/// over the tile's K of r_bar[tu, K] <K| E_tu |J> and of l2_bar[pqrs, K]
-/// <J| E_pq E_rs |K>, by J's own links and, for L2, the intermediate
-/// string's after them. A null r_bar or l2_bar adds nothing of its own: one
-/// vector's bar takes both, and between two vectors the ket's takes r_bar
-/// and the bra's l2_bar. One thread a determinant of every one, writing its
-/// own element alone; a link outside its set or the orbitals is skipped.
-/// alpha_links holds n_alpha alpha_per words and beta_links n_beta
-/// beta_per; every pointer is a device pointer, and y overlaps none of the
-/// others.
+/// determinants begin to begin + width - 1 in the gather's layout, r_bar
+/// added into r_y and l2_bar into l2_y, n_alpha n_beta doubles each: for
+/// every determinant M, r_y(M) gains the sum over the tile's K of
+/// r_bar[tu, K] <K| E_tu |M>, and l2_y(M) of l2_bar[pqrs, K]
+/// <M| E_pq E_rs |K>. One vector's bar passes its vector as both targets;
+/// between two vectors r_y is the ket's bar and l2_y the bra's. One thread a
+/// link of a tile determinant K's own and, for L2, the intermediate
+/// string's links after it, an alpha launch then a beta one, every add an
+/// fp64 atomic, so the sum's order follows the schedule; a link outside its
+/// set or the orbitals is skipped. alpha_links holds n_alpha alpha_per
+/// words and beta_links n_beta beta_per; every pointer is a device pointer,
+/// and r_y and l2_y, the same or apart, overlap none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
-/// begin or width, determinants that end past the vector's, or a null
-/// alpha_links, beta_links or y; nothing for no width or both bars null;
-/// otherwise the launch's status. Launch
-/// errors only: a fault inside the kernel surfaces at the next
-/// synchronization.
+/// begin or width, determinants that end past the vectors', or a null
+/// pointer; nothing for no width; otherwise the first failing launch's
+/// status. Launch errors only: a fault inside the kernel surfaces at the
+/// next synchronization.
 fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, int32_t n, int32_t n_alpha,
                                            int32_t n_beta, const uint64_t *alpha_links,
                                            int32_t alpha_per, const uint64_t *beta_links,
                                            int32_t beta_per, int32_t begin, int32_t width,
-                                           const double *r_bar, const double *l2_bar, double *y);
+                                           const double *r_bar, const double *l2_bar, double *r_y,
+                                           double *l2_y);
 
 #ifdef __cplusplus
 }

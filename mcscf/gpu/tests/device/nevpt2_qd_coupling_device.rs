@@ -57,9 +57,16 @@
 //!
 //! **One code path**, in the same test at the same point: at P = Q = 0
 //! [`nac::pair`]'s W is `lagrangian::state`'s at 1e-10, and
-//! [`nac::numerator`] there leaves the multipliers and the sums
-//! `Tenants::qd_lagrangian` leaves at the state's W, each at 1e-10 of its
-//! norm.
+//! [`nac::numerator`] there leaves the outputs `Tenants::qd_lagrangian`
+//! leaves at the state's W before its Z-vector, z^c, ζ and the sums h̄, Λ
+//! and X, each at 1e-10 of its norm. The Z-vector's (Z, z) of the two
+//! calls are not compared with each other: each solve stops anywhere
+//! under its tolerance, so two agree only to that stop through H̃'s
+//! conditioning (1.2–1.8e-8 relative once `rdm3_adjoint`'s sums took
+//! their order from a schedule, #4233). Each is checked against its own
+//! equations instead: its unreduced residual, from a coupled product of
+//! the solve's own, at or under the solve's stopping tolerance,
+//! [`Pair::tolerance`]'s, `[casscf] response_tolerance`'s 1e-10 at P = Q.
 //!
 //! PC's case (`_pc`) is the gate's; the `_sc_and_pc` case runs SC beside
 //! it, the point's SA solve again, and is the nightly's (#3895;
@@ -108,7 +115,8 @@ const GUARD: f64 = 2e-7;
 /// The SA solve's gradient tolerance: SA3 at equal weights stalls near
 /// `water`'s 1e-8 (7.9e-9, 1.0e-8 and 1.3e-8 in three runs).
 const SA_TOLERANCE: f64 = 2e-8;
-/// h_PP's outputs against the state form's, of each one's norm.
+/// h_PP's W and its outputs left before the Z-vector against the state
+/// form's, of each one's norm.
 const SAME: f64 = 1e-10;
 
 /// SA3 at equal weights.
@@ -137,9 +145,13 @@ struct Got {
     /// PC's dropped counts at the point, then at every point of every
     /// stencil; empty for SC.
     dropped: Vec<Vec<usize>>,
-    /// h_PP's largest relative difference from the state form's, over its
-    /// outputs, and W^PP's from the state's W.
+    /// h_PP's largest relative difference from the state form's, over the
+    /// outputs left before the Z-vector, and W^PP's from the state's W.
     same: (f64, f64),
+    /// h_PP's Z-vector's unreduced residual and the state form's, each
+    /// against its own equations, and the solves' stopping tolerance,
+    /// [`Pair::tolerance`]'s at P = Q.
+    residuals: ([f64; 2], f64),
 }
 
 /// The probe's own buffers on gpu0.
@@ -297,10 +309,14 @@ impl Along {
 
 /// One Lagrangian's outputs: z^c, Z, z, ζ, then h̄, Λ and X read back.
 type Outputs = [Vec<f64>; 7];
+/// [`Outputs`]' places of the Z-vector's (Z, z): every other one is left
+/// before the solve.
+const SOLVED: [usize; 2] = [1, 2];
 
 /// The QD Lagrangian at `w` over the point, through [`nac::numerator`]
 /// when `pair` is given (its W in `w`'s place), else
-/// `Tenants::qd_lagrangian` itself; its outputs.
+/// `Tenants::qd_lagrangian` itself; its outputs and its Z-vector's
+/// unreduced residual.
 #[allow(
     clippy::too_many_arguments,
     reason = "the point, W or the pair, the walk and the buffers"
@@ -314,7 +330,7 @@ fn call(
     (w, pair): (&[f64], Option<&Pair>),
     contraction: Contraction,
     b: &mut Bufs,
-) -> Result<Outputs> {
+) -> Result<(Outputs, f64)> {
     let f = s.functional();
     let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
     let (mm, nr) = (m * m, p.weights.len());
@@ -325,6 +341,7 @@ fn call(
         Vec::new(),
         vec![0.0; nr * (nr - 1) / 2],
     );
+    let residual;
     {
         let (host_info, info) = (&mut b.host_info, &mut b.info);
         // The QD walk at W, inline at each call so the closure takes the
@@ -362,7 +379,7 @@ fn call(
             &mut zeta[..],
         );
         let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
-        if let Some(pair) = pair {
+        residual = if let Some(pair) = pair {
             let got = nac::numerator(
                 tenants,
                 manager,
@@ -382,22 +399,25 @@ fn call(
                  products at {:.3e}, the gate {:?}",
                 pair.states, l.omega, l.mix, got.max_zeta, l.products, l.residual, l.asymmetry
             );
+            l.residual
         } else {
-            tenants.qd_lagrangian(
-                manager,
-                (&s.dims, &s.basis),
-                held,
-                point,
-                (p.sets, p.roots),
-                (p.weights, &p.energies, w),
-                walk!(),
-                (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                sums,
-                outputs,
-            )?;
-        }
+            tenants
+                .qd_lagrangian(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    point,
+                    (p.sets, p.roots),
+                    (p.weights, &p.energies, w),
+                    walk!(),
+                    (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                    sums,
+                    outputs,
+                )?
+                .residual
+        };
     }
-    Ok([
+    let outputs = [
         zc,
         z_o,
         z_c,
@@ -405,14 +425,19 @@ fn call(
         download(held, &b.h_bar, mm, &mut b.host)?,
         download(held, &b.lambda, q * mm, &mut b.host)?,
         download(held, &b.x, mm, &mut b.host)?,
-    ])
+    ];
+    Ok((outputs, residual))
 }
 
-/// The largest of `a`'s and `b`'s outputs' differences, each of its norm.
+/// The largest of `a`'s and `b`'s differences over the outputs left
+/// before the Z-vector, each of its norm: two solves are not compared
+/// ([`SOLVED`]).
 fn relative(a: &Outputs, b: &Outputs) -> f64 {
     a.iter()
         .zip(b)
-        .map(|(x, y)| {
+        .enumerate()
+        .filter(|(k, _)| !SOLVED.contains(k))
+        .map(|(_, (x, y))| {
             let norm = x
                 .iter()
                 .map(|v| v * v)
@@ -572,7 +597,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     .iter()
                     .zip(&w_state)
                     .fold(0.0_f64, |d, (a, b)| d.max((a - b).abs()));
-                let at_pair = call(
+                let (at_pair, pair_residual) = call(
                     &mut tenants,
                     s,
                     manager,
@@ -582,7 +607,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     contraction,
                     bufs,
                 )?;
-                let at_state = call(
+                let (at_state, state_residual) = call(
                     &mut tenants,
                     s,
                     manager,
@@ -593,6 +618,10 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     bufs,
                 )?;
                 let same = (relative(&at_pair, &at_state), w_same);
+                let residuals = (
+                    [pair_residual, state_residual],
+                    own.tolerance(TOLERANCE),
+                );
 
                 for (bra, ket) in PAIRS {
                     let pair = nac::pair(&eigenvalues, &r, (bra, ket), false)?;
@@ -605,7 +634,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     );
 
                     // h_PQ's multipliers at the point.
-                    let [zc, z_o, z_c, zeta, ..] = call(
+                    let ([zc, z_o, z_c, zeta, ..], _) = call(
                         &mut tenants,
                         s,
                         manager,
@@ -731,6 +760,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                         stencil,
                         dropped: counts,
                         same,
+                        residuals,
                     });
                 }
             }
@@ -772,6 +802,18 @@ fn stationary(contractions: &'static [(Contraction, &'static str)]) {
         assert!(
             w <= SAME && outputs <= SAME,
             "{}: h_PP is off the state form's by {outputs:.3e} (W by {w:.3e}), past {SAME:e}",
+            g.key
+        );
+        let ([pair, state], tolerance) = g.residuals;
+        println!(
+            "{}: the Z-vector's unreduced residual, h_PP's {pair:.3e} and the state form's \
+             {state:.3e}, at the stop {tolerance:e}",
+            g.key
+        );
+        assert!(
+            pair <= tolerance && state <= tolerance,
+            "{}: a Z-vector's unreduced residual, h_PP's {pair:.3e} or the state form's \
+             {state:.3e}, is past its stop {tolerance:e}",
             g.key
         );
         let reference = fd::read(TEST, &TAKEN, &g.key);

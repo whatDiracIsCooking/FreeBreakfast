@@ -435,10 +435,11 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 /// digest `acc += L2 Bᵀ` transposes to two gemms, `L2̄ += acc̄ B` and
 /// `B̄ = acc̄ᵀ L2`, and each consume `W = (tu|vw) · L2` to two loops of
 /// gemms, onto L2̄ and onto the consume's own bar; then
-/// [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint) adds
-/// R̄ and L2̄ onto `vector_bar`, one thread a determinant over every
-/// determinant, so nothing is atomic and the result does not depend on
-/// scheduling. After the last tile
+/// [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint), the
+/// gather run backwards over the tile's own links, adds R̄ and L2̄ onto
+/// `vector_bar` by fp64 atomics, so `vector_bar`'s sums are in the
+/// schedule's order, the same to roundoff from run to run. After the last
+/// tile
 /// [`fb_ci_rdm3_eri_adjoint`](crate::fb_ci_rdm3_eri_adjoint) writes
 /// `eri_bar` from the fdm2 bars and the consume's, over the vector's dm3:
 /// `built`, the dm3 [`rdm3`] built of this vector, when the caller holds
@@ -641,9 +642,9 @@ pub fn rdm3_adjoint(
             n,
             (alpha, beta),
             (begin, count),
-            Some(&r_bar_t),
-            Some(&l2_bar_t),
+            (&r_bar_t, &l2_bar_t),
             vector_bar,
+            None,
         )?;
         tiles += 1;
     }
@@ -675,7 +676,9 @@ pub fn rdm3_adjoint(
 /// bra are gathered as [`trans_rdm3`] gathers them; dm3's digest
 /// `dm3 += L2 Rᵀ` transposes to two gemms, `L2̄ = dm3̄ R` and
 /// `R̄ = dm3̄ᵀ L2`; and [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint)
-/// runs twice, R̄ alone onto `ket_bar` and L2̄ alone onto `bra_bar`.
+/// adds R̄ onto `ket_bar` and L2̄ onto `bra_bar` in one pass over the
+/// tile's own links, by fp64 atomics, so both bars' sums are in the
+/// schedule's order, the same to roundoff from run to run.
 /// dm3 is bilinear in (bra, ket), so each bar is dm3's derivative along
 /// its vector contracted with `dm3_bar`; at one vector for both, their sum
 /// is [`rdm3_adjoint`]'s `vector_bar` without the f3 bars, to roundoff.
@@ -744,6 +747,7 @@ pub fn trans_rdm3_adjoint(
     let stream = gpu.stream();
     stream.zero(bra_bar)?;
     stream.zero(ket_bar)?;
+    let (bra_len, ket_len) = (bra_bar.len(), ket_bar.len());
     let mut tiles = 0;
     for begin in (0..n_det).step_by(width) {
         let count = width.min(n_det - begin);
@@ -775,18 +779,9 @@ pub fn trans_rdm3_adjoint(
             n,
             (alpha, beta),
             (begin, count),
-            Some(&r_bar_t),
-            None,
-            ket_bar,
-        )?;
-        launch::gather_adjoint(
-            gpu,
-            n,
-            (alpha, beta),
-            (begin, count),
-            None,
-            Some(&l2_bar_t),
-            bra_bar,
+            (&r_bar_t, &l2_bar_t),
+            &mut part_mut(ket_bar, 0, ket_len),
+            Some(&mut part_mut(bra_bar, 0, bra_len)),
         )?;
         tiles += 1;
     }

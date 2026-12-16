@@ -27,8 +27,9 @@
 // One vector's adjoint is those four transposed (forked from the same file's
 // *_adjoint kernels): the wedge's onto f3 before it and onto fdm2, the
 // fdm2s' onto dm3, the bar on (tu|vw) from the fdm2s' and the consume's, and
-// the gather's, one thread a determinant J over J's own lists adding only
-// the K of the tile, so every tile walks every J and nothing is atomic.
+// the gather's, the gather run backwards over the tile's own links (#4233,
+// the port of experimental/rdm3_digests' adjoint_gather.cu), adding by fp64
+// atomics, so its sum's order follows the schedule.
 //
 // It comes in the two layouts, as a template on Symmetric: in the symmetric
 // one a row is a triangle element (a, b), a >= b, and a link to a determinant
@@ -503,118 +504,75 @@ __global__ void __launch_bounds__(kFourWarps)
   eri_bar[at] = acc;
 }
 
-// The gather's transpose: one thread a determinant J of every one, walking
-// J's own lists as the gather walks K's. A link (p, q, M, s) of J is
-// <M| E_pq |J> = s, R's element [pq, M]; and it is also <J| E_qp |M> = s, so
-// two links in a row, J to M by (p, q) and M to K by (p', q'), are
-// <J| E_qp E_q'p' |K> = s s', L2's element [(q, p, q', p'), K]. Only the K in
-// the tile add, so every tile walks every J and nothing is atomic. Between
-// two vectors R's bar goes onto the ket's and L2's onto the bra's, one
-// launch each with the other bar null.
+// The gather's transpose, rdm3_gather_kernel<Alpha> run backwards over the
+// same pairs (link e of K's own, tile determinant K), K fastest: where the
+// forward read ket[M] into R[tu, K] and bra[J] into L2[pqrs, K], this adds
+// R's bar at [tu, K] onto r_y[M] and L2's at [pqrs, K] onto l2_y[J]. So a
+// tile walks its own determinants' links alone, not every determinant's,
+// and a warp reads the bars' column k where the forward wrote it,
+// coalesced. Threads share targets, so every add is an fp64 atomicAdd: the
+// sum's order follows the schedule, a reordering of the few hundred terms
+// an element gains at most, roundoff alone. That is few terms an address
+// spread over a vector, not many lanes on one (docs/style.md, "Atomics").
+// One vector's bar passes its vector as both targets; between two vectors
+// r_y is the ket's bar and l2_y the bra's, one pass for both.
+template <bool Alpha>
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_gather_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                                const uint64_t *const alpha_links, const int32_t alpha_per,
                                const uint64_t *const beta_links, const int32_t beta_per,
                                const int32_t begin, const int32_t width, const double *const r_bar,
-                               const double *const l2_bar, double *const y) {
-  const int64_t det = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
-  if (det >= static_cast<int64_t>(n_alpha) * n_beta) {
-    return;
-  }
-  const auto ja = static_cast<int32_t>(det / n_beta);
-  const auto jb = static_cast<int32_t>(det % n_beta);
-  const int64_t ld = width;
-  // The tile's column of the determinant (a, b), or -1 outside it.
-  const auto column = [n_beta, begin, width](const uint32_t a, const uint32_t b) {
-    const int64_t k = (static_cast<int64_t>(a) * n_beta) + b - begin;
-    return k >= 0 && k < width ? k : int64_t{-1};
+                               const double *const l2_bar, double *const r_y, double *const l2_y) {
+  const int64_t items = static_cast<int64_t>(width) * (Alpha ? alpha_per : beta_per);
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  const auto at = [n_beta](const uint32_t a, const uint32_t b) {
+    return (static_cast<size_t>(a) * static_cast<size_t>(n_beta)) + static_cast<size_t>(b);
   };
   const auto pair = [n](const uint64_t word) {
     return (static_cast<int64_t>(link_p(word)) * n) + link_q(word);
   };
-  const auto reversed = [n](const uint64_t word) {
+  const auto swapped = [n](const uint64_t word) {
     return (static_cast<int64_t>(link_q(word)) * n) + link_p(word);
   };
   const auto sign = [](const uint64_t word) { return static_cast<double>(link_sign(word)); };
   const int64_t nn = static_cast<int64_t>(n) * n;
-  const uint64_t *const a = alpha_links + (static_cast<size_t>(ja) * alpha_per);
-  const uint64_t *const b = beta_links + (static_cast<size_t>(jb) * beta_per);
-  double acc = 0.0;
-
-  // R: one link of J, to K. A null r_bar adds nothing.
-  if (r_bar != nullptr) {
-    for (int32_t e = 0; e < alpha_per; ++e) {
-      const uint64_t l = a[e];
-      if (link_inside(l, n_alpha, n)) {
-        if (const int64_t k = column(link_target(l), jb); k >= 0) {
-          acc += sign(l) * r_bar[(pair(l) * ld) + k];
-        }
+  const int64_t ld = width;
+  for (int64_t item = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; item < items;
+       item += stride) {
+    const int64_t k = item % width;
+    const auto e = static_cast<int32_t>(item / width);
+    const int32_t det = begin + static_cast<int32_t>(k);
+    const int32_t ka = det / n_beta;
+    const int32_t kb = det % n_beta;
+    const uint64_t l = Alpha ? alpha_links[(static_cast<size_t>(ka) * alpha_per) + e]
+                             : beta_links[(static_cast<size_t>(kb) * beta_per) + e];
+    if (!link_inside(l, Alpha ? n_alpha : n_beta, n)) {
+      continue;
+    }
+    // M, the link's target: (ma, kb) by an alpha link, (ka, mb) by a beta.
+    const uint32_t ma = Alpha ? link_target(l) : static_cast<uint32_t>(ka);
+    const uint32_t mb = Alpha ? static_cast<uint32_t>(kb) : link_target(l);
+    // R[tu, K] += s ket[M], so ket_bar[M] += s R_bar[tu, K].
+    atomicAdd(r_y + at(ma, mb), sign(l) * r_bar[(swapped(l) * ld) + k]);
+    // L2[pq rs, K] += s s' bra[J] over M's links (p, q) to J, so
+    // bra_bar[J] += s s' L2_bar[pq rs, K]: M's alpha string's links, then
+    // its beta string's.
+    const double *const col = l2_bar + (pair(l) * ld) + k;
+    const uint64_t *const m_alpha = alpha_links + (static_cast<size_t>(ma) * alpha_per);
+    for (int32_t f = 0; f < alpha_per; ++f) {
+      const uint64_t o = m_alpha[f];
+      if (link_inside(o, n_alpha, n)) {
+        atomicAdd(l2_y + at(link_target(o), mb), sign(l) * sign(o) * col[pair(o) * nn * ld]);
       }
     }
-    for (int32_t e = 0; e < beta_per; ++e) {
-      const uint64_t l = b[e];
-      if (link_inside(l, n_beta, n)) {
-        if (const int64_t k = column(ja, link_target(l)); k >= 0) {
-          acc += sign(l) * r_bar[(pair(l) * ld) + k];
-        }
-      }
-    }
-  }
-
-  // L2: J to M by l, then M to K by o. A null l2_bar adds nothing.
-  if (l2_bar != nullptr) {
-    for (int32_t e = 0; e < alpha_per; ++e) {
-      const uint64_t l = a[e];
-      if (!link_inside(l, n_alpha, n)) {
-        continue;
-      }
-      const int64_t pq = reversed(l) * nn;
-      const uint32_t ma = link_target(l);
-      const uint64_t *const m = alpha_links + (static_cast<size_t>(ma) * alpha_per);
-      for (int32_t f = 0; f < alpha_per; ++f) {
-        const uint64_t o = m[f];
-        if (link_inside(o, n_alpha, n)) {
-          if (const int64_t k = column(link_target(o), jb); k >= 0) {
-            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
-          }
-        }
-      }
-      for (int32_t f = 0; f < beta_per; ++f) {
-        const uint64_t o = b[f];
-        if (link_inside(o, n_beta, n)) {
-          if (const int64_t k = column(ma, link_target(o)); k >= 0) {
-            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
-          }
-        }
-      }
-    }
-    for (int32_t e = 0; e < beta_per; ++e) {
-      const uint64_t l = b[e];
-      if (!link_inside(l, n_beta, n)) {
-        continue;
-      }
-      const int64_t pq = reversed(l) * nn;
-      const uint32_t mb = link_target(l);
-      for (int32_t f = 0; f < alpha_per; ++f) {
-        const uint64_t o = a[f];
-        if (link_inside(o, n_alpha, n)) {
-          if (const int64_t k = column(link_target(o), mb); k >= 0) {
-            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
-          }
-        }
-      }
-      const uint64_t *const m = beta_links + (static_cast<size_t>(mb) * beta_per);
-      for (int32_t f = 0; f < beta_per; ++f) {
-        const uint64_t o = m[f];
-        if (link_inside(o, n_beta, n)) {
-          if (const int64_t k = column(ja, link_target(o)); k >= 0) {
-            acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
-          }
-        }
+    const uint64_t *const m_beta = beta_links + (static_cast<size_t>(mb) * beta_per);
+    for (int32_t f = 0; f < beta_per; ++f) {
+      const uint64_t o = m_beta[f];
+      if (link_inside(o, n_beta, n)) {
+        atomicAdd(l2_y + at(ma, link_target(o)), sign(l) * sign(o) * col[pair(o) * nn * ld]);
       }
     }
   }
-  y[det] += acc;
 }
 
 // The blocks of a one-thread-per-item launch over items, at most 2^29 for
@@ -816,25 +774,33 @@ fb_ci_rdm3_eri_adjoint(const wwr_stream stream, const int32_t n, const double *c
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status
-fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
-                          const int32_t n_beta, const uint64_t *const alpha_links,
-                          const int32_t alpha_per, const uint64_t *const beta_links,
-                          const int32_t beta_per, const int32_t begin, const int32_t width,
-                          const double *const r_bar, const double *const l2_bar, double *const y) {
+extern "C" fb_launch_status fb_ci_rdm3_gather_adjoint(
+    const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+    const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
+    const int32_t beta_per, const int32_t begin, const int32_t width, const double *const r_bar,
+    const double *const l2_bar, double *const r_y, double *const l2_y) {
   using namespace free_breakfast::ci::device;
-  const int64_t n_det = vector_rows(false, n_alpha, n_beta);
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
-      begin < 0 || width < 0 || int64_t{begin} + width > n_det || alpha_links == nullptr ||
-      beta_links == nullptr || y == nullptr) {
+      begin < 0 || width < 0 || int64_t{begin} + width > vector_rows(false, n_alpha, n_beta) ||
+      alpha_links == nullptr || beta_links == nullptr || r_bar == nullptr || l2_bar == nullptr ||
+      r_y == nullptr || l2_y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  if (width == 0 || (r_bar == nullptr && l2_bar == nullptr)) {
+  if (width == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  rdm3_gather_adjoint_kernel<<<blocks(n_det), free_breakfast::kFourWarps, 0,
-                               static_cast<::wwr::wwrStream_t>(stream)>>>(
-      n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar, l2_bar,
-      y);
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  rdm3_gather_adjoint_kernel<true>
+      <<<capped(int64_t{width} * alpha_per), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+          l2_bar, r_y, l2_y);
+  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
+      status != FB_LAUNCH_SUCCESS) {
+    return status;
+  }
+  rdm3_gather_adjoint_kernel<false>
+      <<<capped(int64_t{width} * beta_per), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+          l2_bar, r_y, l2_y);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

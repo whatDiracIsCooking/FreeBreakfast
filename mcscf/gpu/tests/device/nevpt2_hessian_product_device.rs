@@ -867,10 +867,11 @@ fn writes_the_difference_references() {
 /// truncation `h⁶ E⁽⁸⁾ / 560`: the generator's ladder against
 /// `ENERGY_H / 2` measures its error.
 const ENERGY_H: f64 = 0.000_976_562_5;
-/// The product in chunks of one direction against the whole run, of each
-/// field's largest element: the same operations in the same order but for
-/// the base point's adjoint and Φ, rebuilt each chunk by the same calls,
-/// so equal to rounding of a regrouped sum at worst.
+/// The product in chunks of one direction, and with partners and no empty
+/// perturber, against the whole run, of each field's largest element: the
+/// same operations in the same order but for the base point's adjoint and
+/// Φ, rebuilt each chunk by the same calls, and the RDM adjoints' atomic
+/// sums, so equal to rounding of a regrouped sum at worst.
 const CHUNKED: f64 = 1e-13;
 /// The product's symmetry, relative to the pairings' term scale.
 const SYMMETRIC: f64 = 1e-9;
@@ -1375,8 +1376,9 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
     }
     // #4013: in chunks of one direction, the whole run's within 1e-13 of
     // each field's largest element; with partners and no empty perturber,
-    // the same bit for bit, each partner's defect 0; one partner for three
-    // directions refused.
+    // the same within that bar (the RDM adjoints add by atomics, so two
+    // calls agree to roundoff, not bit for bit: #4233), each partner's
+    // defect 0; one partner for three directions refused.
     let fields = [
         ("h̄", SPHERE_K * m2),
         ("Λ", SPHERE_K * qm2),
@@ -1394,12 +1396,22 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
             "{what}: chunks of one are {off:e} off the whole run, past {:e}",
             CHUNKED * scale
         );
+        let partnered = &got.partnered[at..at + len];
+        let moved = worst(whole, partnered);
+        println!("{what}: partnered off the whole run by {moved:.1e} of {scale:.3e}");
+        assert!(
+            moved <= CHUNKED * scale,
+            "{what}: a partner moved the product by {moved:e} with no empty perturber \
+             populated, past {:e}",
+            CHUNKED * scale
+        );
         at += len;
     }
     assert_eq!(at, got.whole.len(), "the fields cover the product");
-    assert!(
-        got.partnered == got.whole,
-        "a partner moved the product with no empty perturber populated"
+    assert_eq!(
+        got.partnered.len(),
+        got.whole.len(),
+        "the partnered product's fields"
     );
     for (k, report) in got.partner_reports.iter().enumerate() {
         assert_eq!(
