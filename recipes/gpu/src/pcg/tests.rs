@@ -709,3 +709,43 @@ fn a_grouped_solve_is_each_groups_solve_column_by_column() {
         "the grouped solve runs its slowest group's sweeps"
     );
 }
+
+/// [`ritz_values`] from a host conjugate gradient's α and β on a
+/// diagonal A of order 6, M the identity, b all ones: after 6 sweeps the
+/// Krylov space is the whole space, so the Ritz values are A's
+/// eigenvalues, to rounding over a condition of 32 (1e-12 of the largest).
+#[test]
+fn ritz_values_of_a_whole_krylov_space_are_the_eigenvalues() {
+    let a = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
+    let (mut x, mut r) = ([0.0; 6], [1.0; 6]);
+    let mut p = r;
+    let dot = |u: &[f64; 6], v: &[f64; 6]| u.iter().zip(v).map(|(s, t)| s * t).sum::<f64>();
+    let mut rs = dot(&r, &r);
+    let (mut alphas, mut betas) = (Vec::new(), Vec::new());
+    for sweep in 0..6 {
+        let ap: [f64; 6] = std::array::from_fn(|i| a[i] * p[i]);
+        let alpha = rs / dot(&p, &ap);
+        alphas.push(alpha);
+        for i in 0..6 {
+            x[i] += alpha * p[i];
+            r[i] -= alpha * ap[i];
+        }
+        if sweep == 5 {
+            break;
+        }
+        let next = dot(&r, &r);
+        betas.push(next / rs);
+        for i in 0..6 {
+            p[i] = r[i] + (next / rs) * p[i];
+        }
+        rs = next;
+    }
+    let values = ritz_values(&alphas, &betas);
+    assert_eq!(values.len(), 6);
+    for (value, want) in values.iter().zip(a) {
+        assert!(
+            (value - want).abs() <= 1e-12 * 32.0,
+            "{value} against {want}"
+        );
+    }
+}
