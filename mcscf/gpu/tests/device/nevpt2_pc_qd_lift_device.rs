@@ -1147,3 +1147,37 @@ fn a_block_is_refused_exactly_when_both_directions_pass() {
     let (u, _) = reports(below, 0.0);
     assert!(u.refused(&u).is_empty());
 }
+
+/// A block past the bar in several classes and both couplings names one,
+/// the first ket-major, then bra, then class: `cpp-final`'s product stops
+/// at it (#4216; h2nb's ket 1 lifts Sijr, Srs and Sir past the bar, and
+/// `cpp-final` names Sijr). Host only.
+#[test]
+fn a_block_past_the_bar_in_several_classes_names_the_first() {
+    let none = Lift {
+        null: 0,
+        lift: 0.0,
+        step: f64::INFINITY,
+    };
+    let mut l = PcQdLifts {
+        lifts: vec![[none; 8]; 3],
+        overlaps: vec![vec![[0.0; 8]; 3]; 3],
+    };
+    let above = 2.0 * LIFT_OVERLAP;
+    let (sijr, srs) = (3, 5);
+    for (ket, bra, class) in [
+        (1, 0, SIR),
+        (1, 0, srs),
+        (1, 0, sijr),
+        (1, 2, sijr),
+        (2, 0, sijr),
+    ] {
+        l.overlaps[ket][bra][class] = above;
+    }
+    l.lifts[1][sijr].step = 1.5e-5;
+    let blocks = l.refused(&l);
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    let b = blocks[0];
+    assert_eq!((b.bra, b.ket, b.class), (0, 1, Class::Sijr));
+    assert_eq!(b.steps, [1.5e-5, 1.5e-5]);
+}

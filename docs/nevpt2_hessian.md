@@ -750,13 +750,18 @@ its second RDM derivative Γ(K u_N, c_N) + Γ(c_N, K u_N) + 2 Γ(u_N, u_N),
 for every model state whatever W weighs it, with N's null modes'
 first-order overlap with each bra M ≠ N, ρ = Eᵀ [V_nᵀ A′ − W Uᵀ A],
 W = V_nᵀ S′ U, in units of ε √d / kept over the modes that reach the cut
-within 1e-3 (`pc_lift::LIFT_STEP`). `PcQdLifts::refused` gives the blocks
-whose overlap is past 100 units (`pc_lift::LIFT_OVERLAP`) along a direction
-and its partner (the direction itself without one), each with both t*.
+within 1e-3 (`pc_lift::LIFT_STEP`). `PcQdLifts::refused` gives the first
+block whose overlap is past 100 units (`pc_lift::LIFT_OVERLAP`) along a
+direction and its partner (the direction itself without one), ket-major,
+then bra, then class, with both t*: one class past the bar is the block's
+refusal, as `cpp-final`'s product stops at it, and the other classes'
+overlaps stay in the lifts (#4216; on `h2nb_sto3g_sa2` ket 1's Sijr, Srs
+and Sir each pass it, 5.6e12, 1.9e12 and 3.9e10 units along B2 1, and the
+block names Sijr).
 `fb_mcscf::nevpt2::hessian_product`'s `qd_pc_hessian_product` (#3362) is
 SC-QD's product with this pair walk in its place, every pair at the floor:
 per direction the lifts before the walk, a direction whose blocks refuse
-`Numerical` naming every block with its coupling, class and both t*, and
+`Numerical` naming the block with its coupling, class and both t*, and
 each direction's lifts returned; its partners pair directions for that
 refusal alone. Taking a refused chunk again a direction at a time and
 pairing such coordinates is its caller's (#3370). At one root, with no bra,
