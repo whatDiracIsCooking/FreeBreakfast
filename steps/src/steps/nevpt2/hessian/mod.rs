@@ -63,6 +63,7 @@ pub mod sum;
 
 mod body;
 mod coordinates;
+mod degenerate;
 mod dynamic;
 mod e_rho;
 mod pc_qd;

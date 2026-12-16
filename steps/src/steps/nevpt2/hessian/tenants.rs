@@ -269,8 +269,11 @@ pub(super) fn layout(
     };
     let (pc_len, degenerate) = match pc {
         // Every direction's product and a refused pair's two, and the
-        // pairing; a QD state's degenerate pairs are not built (#4215).
-        Some(_) if quasi => ([(x + 2) * product_len(f, rd), x * x], (0, 0)),
+        // pairing; the degenerate pairs' readings over every root.
+        Some(_) if quasi => (
+            [(x + 2) * product_len(f, rd), x * x],
+            degenerate_scratch(f, rd, x),
+        ),
         Some(_) => (
             [x * product_len(f, dim), x * x],
             degenerate_scratch(f, dim, x),

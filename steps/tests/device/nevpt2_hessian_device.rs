@@ -32,7 +32,12 @@
 //! coordinates, each refused on exactly #953's blocks (#4216), and, slow,
 //! the same two states in the ten coordinates off those blocks and state 0
 //! in its three A1 vibrations, subsets of `[hessian] coordinates` (#4217),
-//! each within twice the ladder's bar. Each
+//! each within twice the ladder's bar; and, slow, at the golden's
+//! `pc_floor` of 1e-10, the degenerate inactive pairs (#4215):
+//! `qd_nh3_c3v_631g_sa2`'s and `qd_nh3_near_631g_sa2`'s state 1
+//! (SA(2)-CAS(8,7), the virtual e pairs (9, 8) and (11, 10)) within twice
+//! their ladders' bars, and `ne3_h2_d3h_sto3g_sa2`'s state 1, its neon
+//! shells' copies taken as clusters, the sets as recorded. Each
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
@@ -2280,4 +2285,220 @@ fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
         &["A1 1", "A1 2", "A1 3"],
         "nevpt2_hessian_pc_qd_h2nb_a1",
     );
+}
+
+/// A PC-QD state's run of `[hessian] root = state` from `text` (a QD
+/// `[nevpt2]` config with no contraction) under PC at `[hessian] pc_floor
+/// = floor`, into `output`: the run's `Output`s and `hessian.json`, its
+/// `pc_floor` that floor, and its `rotation_shift` under its bar.
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the CASSCF they read is the reference's, which none holds.
+fn pc_qd_degenerate_run(
+    text: &str,
+    (state, floor): (usize, f64),
+    output: &str,
+) -> (Run, serde_json::Value) {
+    let dir = common::data("nevpt2_hessian");
+    let text = format!(
+        "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = {floor:e}\nterms = true\n"
+    );
+    let mut config = Config::parse(&text, &dir).unwrap();
+    let output = common::fresh_output(output);
+    config.output = Some(output.clone());
+    let started = std::time::Instant::now();
+    let ran = run(config, Backing::Real).expect("the PC-QD state's run");
+    println!(
+        "QD state {state}'s chain ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    for line in ran.report() {
+        println!("{line}");
+    }
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("hessian.json")).unwrap()).unwrap();
+    let shift = record["rotation_shift"].as_f64().unwrap();
+    println!(
+        "pc_floor {}, degenerate_pairs {}, degenerate_clusters {}, rotation_shift {shift:.2e}, \
+         ket_kept {}",
+        record["pc_floor"],
+        record["degenerate_pairs"],
+        record["degenerate_clusters"],
+        record["ket_kept"]
+    );
+    assert_eq!(record["pc_floor"].as_f64(), Some(floor), "pc_floor");
+    assert!(shift <= ROTATION_SHIFT, "rotation_shift {shift:e}");
+    (ran, record)
+}
+
+/// A PC-QD state's degenerate-pair case (`cpp-final`'s
+/// `expect_degenerate_matches_ladder`, #4215): the carried
+/// `pc_nevpt2_degenerate` ladder `name`'s state from `text` at its
+/// `pc_floor`, Cartesian, the recorded pairs `pairs`; every element within
+/// twice its bar (the page's degenerate-pair cases), the asymmetry under
+/// 1e-9 of max |H| and the sum over atoms under 1e-7, each also under the
+/// largest bar; and the pairs' part more than ten bars somewhere (the
+/// page's row: the part is what the case tests).
+fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]], output: &str) {
+    let want = reference(name);
+    let state = usize::try_from(want["state"].as_u64().unwrap()).unwrap();
+    let floor = want["pc_floor"].as_f64().unwrap();
+    let (ran, record) = pc_qd_degenerate_run(text, (state, floor), output);
+    let got: Vec<[usize; 2]> = serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
+    assert_eq!(got, pairs, "the recorded pairs");
+    let out = ran.plan.output(Nevpt2HessianStep);
+    let (hessian, bar) = (square(&want["pc"]["hessian"]), square(&want["pc"]["bar"]));
+    let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
+    let total = out.total();
+    let n = hessian.len().isqrt();
+    let (mut worst, mut at) = (0.0_f64, 0);
+    for (i, ((got, want), bar)) in total.iter().zip(&hessian).zip(&bar).enumerate() {
+        let ratio = (got - want).abs() / bar;
+        if ratio > worst {
+            (worst, at) = (ratio, i);
+        }
+    }
+    let mut part = 0.0_f64;
+    for (name, p) in out.terms() {
+        println!("{name}: max |part| {:.6e}", common::max_abs(p));
+        if name == "degenerate" {
+            part = (p.iter().zip(&bar)).fold(0.0, |m, (v, b)| m.max(v.abs() / b));
+        }
+    }
+    let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
+    let top = common::max_abs(total);
+    println!(
+        "{name} state {state}: worst element ({}, {}): {:.10} against {:.10}, {worst:.3} of its \
+         bar {:.2e} (allowed 2); the pairs' part {part:.1} bars; asymmetry {asymmetry:.2e} \
+         ({:.2e} of max |H| {top:.3e}), sum rule {sum_rule:.2e}",
+        at / n,
+        at % n,
+        total[at],
+        hessian[at],
+        bar[at],
+        asymmetry / top
+    );
+    assert!(worst <= 2.0, "element {at} at {worst} of its bar");
+    assert!(part > 10.0, "the pairs' part {part} bars");
+    assert!(
+        asymmetry <= ASYMMETRY * top && asymmetry <= largest,
+        "asymmetry {asymmetry:e}"
+    );
+    assert!(
+        sum_rule <= SUM_RULE && sum_rule <= largest,
+        "sum rule {sum_rule:e}"
+    );
+}
+
+/// `cpp-final`'s `ExactlyDegeneratePairsMatchTheLadder` (#4215): PC-QD
+/// state 1 of `qd_nh3_c3v_631g_sa2` (C3v ammonia, 6-31G /
+/// cc-pVDZ-JKFIT, SA(2)-CAS(8,7), both roots A1), its two virtual e pairs
+/// (9, 8) and (11, 10) exactly degenerate at f^SA, taken through the QD
+/// product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's bar
+/// 4.1e-7 hartree/bohr²).
+/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("nh3_c3v_631g_sa2.toml")).unwrap();
+    the_pc_qd_degenerate_pairs_match(
+        "qd_nh3_c3v_631g_sa2",
+        &text,
+        &[[9, 8], [11, 10]],
+        "nevpt2_hessian_pc_qd_nh3_c3v",
+    );
+}
+
+/// `cpp-final`'s `NearDegeneratePairsMatchTheLadder` (#4215): PC-QD
+/// state 1 of `qd_nh3_near_631g_sa2` (the C3v ammonia with H1 2e-6 bohr
+/// off along x, 6-31G / cc-pVDZ-JKFIT, SA(2)-CAS(8,7)), its virtual e
+/// pairs split at f^SA, near-degenerate, no symmetry left, taken through
+/// the QD product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's
+/// bar 4.1e-7 hartree/bohr²).
+/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("nh3_near_631g_sa2.toml")).unwrap();
+    the_pc_qd_degenerate_pairs_match(
+        "qd_nh3_near_631g_sa2",
+        &text,
+        &[[9, 8], [11, 10]],
+        "nevpt2_hessian_pc_qd_nh3_near",
+    );
+}
+
+/// `cpp-final`'s `DegenerateClusterIsTaken` (#4215): PC-QD state 1 of
+/// `ne3_h2_d3h_sto3g_sa2` (three neon atoms 8 bohr from a central H₂,
+/// D3h, STO-3G / cc-pVDZ-JKFIT, SA(2)-CAS(2,2) over the H₂'s σ_g and σ_u,
+/// both roots Σ, the QD gap open), each neon shell's copies degenerate at
+/// f^SA. The taken sets as recorded: the 1s copies (0, 1, 2) and the 2s
+/// copies (3, 4, 5) each a cluster taken whole, three pairs; the nine 2p
+/// copies (6 to 14) a run past six orbitals, so its pairs under the 1e-6
+/// Eh floor, three triples, beside the fallback's disjoint pair (12, 9),
+/// the clusters (6, 7, 8) and (9 to 14); the asymmetry under 1e-9 of max
+/// |H| and the sum over atoms under 1e-7. No elements: the neons are so
+/// far off that the pairs' part is about 1e-2 of a ladder's bar, and no
+/// ladder settles at their elements.
+/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// chain reads the CASSCF's solution, which none holds.
+fn the_pc_qd_hessian_takes_a_degenerate_cluster_whole() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("ne3_h2_d3h_sto3g_sa2.toml")).unwrap();
+    let (ran, record) = pc_qd_degenerate_run(&text, (1, 1e-10), "nevpt2_hessian_pc_qd_ne3_h2");
+    let pairs: Vec<[usize; 2]> =
+        serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
+    let clusters: Vec<Vec<usize>> =
+        serde_json::from_value(record["degenerate_clusters"].clone()).unwrap();
+    let out = ran.plan.output(Nevpt2HessianStep);
+    let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
+    let top = common::max_abs(out.total());
+    let part = (out.terms().find(|(name, _)| *name == "degenerate"))
+        .map_or(0.0, |(_, p)| common::max_abs(p));
+    println!(
+        "{} pairs, clusters {clusters:?}; the pairs' part {part:.3e}; asymmetry {asymmetry:.2e} \
+         ({:.2e} of max |H| {top:.3e}), sum rule {sum_rule:.2e}",
+        pairs.len(),
+        asymmetry / top
+    );
+    let triple = |a: usize| [[a + 1, a], [a + 2, a], [a + 2, a + 1]];
+    let want: Vec<[usize; 2]> = [triple(0), triple(3), triple(6), triple(9)]
+        .concat()
+        .into_iter()
+        .chain([[12, 9]])
+        .chain(triple(12))
+        .collect();
+    assert_eq!(pairs, want, "the recorded pairs");
+    let want: Vec<Vec<usize>> = vec![
+        vec![0, 1, 2],
+        vec![3, 4, 5],
+        vec![6, 7, 8],
+        (9..15).collect(),
+    ];
+    assert_eq!(clusters, want, "the recorded clusters");
+    assert!(asymmetry <= ASYMMETRY * top, "asymmetry {asymmetry:e}");
+    assert!(sum_rule <= SUM_RULE, "sum rule {sum_rule:e}");
 }

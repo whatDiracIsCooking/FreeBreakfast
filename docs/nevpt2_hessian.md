@@ -625,7 +625,8 @@ is under **1e-6** (`hessian_tangents::WEIGHT_FLOOR`, refused by
 `weight_tangents` and `dynamic_second`), naming β, the CASSCF Hessian's
 floor (a CP column's CI error grows as τ / w_r); a pivot of `1 + M W′` or `1 + M W′ᵀ` at or under
 1e-12 of the largest, `Numerical` naming β; two converged weights that
-agree, above.
+agree, above; under PC a degenerate inactive pair, `Unsupported`, not
+built ("A degenerate inactive pair").
 
 ## Where there is no Hessian
 
@@ -835,7 +836,7 @@ coordinate whose t* is under `LIFT_BOUND` on any ket is refused as at one
 root, naming the state. The report and `hessian.json` add `ket_kept` and
 `ket_lift_step`, each ket's in turn, `kept` and `lift_step` each class's
 least over them. A degenerate pair the tangents record at a QD state is
-refused `Unsupported`, not built (#4215).
+taken by "A degenerate inactive pair" below, over the QD product at W.
 
 ### A degenerate inactive pair
 
@@ -896,7 +897,19 @@ by three gemvs at U · Uᵀ of h̄'s and each Λ_Q's change. It is
 the coordinates and brought back as Qᵀ P Q like the product's; the
 report and `hessian.json` gain `degenerate_pairs`, `degenerate_clusters`
 and `rotation_shift` (empty, empty and 0 with no pair, where the path is
-not entered and the part is +0.0). The QD form is #4215's.
+not entered and the part is +0.0). At a QD state `degenerate_terms`
+takes the roots' weights and term (i)'s W beside every root's CI vector,
+and each reading is one `qd_pc_hessian_product` at z = 0 along the
+turned basis's diagonal, no partners and no weight slot, the shift taken
+on E_corr[W] = Σ W_rs H_eff,rs; `pc_qd.rs` takes the recorded pairs
+through the same path as one root, after the product. **At dynamic
+weights a recorded pair is refused**, `Unsupported` naming the pairs,
+not built: t_j there carries the weight slot ẇ^j, and K^P_j =
+∂_t_j (∂Ẽ/∂δ_P) gains ⟨ẇ^j, ∂p/∂δ_P⟩, which a reading with no weight
+slot paired with t_j's ḣ, Ḃ and ċ alone misses ("Dynamic weights":
+the product's ω slots are Ẽ's whole weight dependence). The refusal is
+`nevpt2_hessian_response`'s, after the tangents record the pairs and
+before the product.
 
 ## Open shells
 

@@ -111,7 +111,9 @@
 //! [`super::hessian_tangents::CLUSTER`] orbitals, which only pairs under
 //! the 1e-6 Eh floor still join after the fallback to disjoint pairs, is
 //! refused. Each turned basis's E_corr against the canonical one is
-//! reported, round-off where PC is invariant.
+//! reported, round-off where PC is invariant. At a QD state every H_eff
+//! element is such a resolvent in f^SA's blocks, so the same readings of
+//! the QD product at term (i)'s W take the pair in tr(W H_eff) (#4215).
 //!
 //! # Dynamic weights
 //!
@@ -188,7 +190,8 @@ use fb_core_gpu::turn_read;
 
 use super::adjoint::{Functional, read};
 use super::hessian_product::{
-    pc_hessian_product, product_len, sc_hessian_product, sc_hessian_product_scratch,
+    pc_hessian_product, product_len, qd_pc_hessian_product, sc_hessian_product,
+    sc_hessian_product_scratch,
 };
 use super::hessian_tangents::{CLUSTER, Degenerate, weight_floor};
 use super::pc_adjoint::HeldPool;
@@ -1171,11 +1174,20 @@ fn identity(m: usize) -> Vec<f64> {
 /// its pinned ones and the product's. Three products a pair, one a group
 /// of disjoint partners, one a pair sharing an orbital with it.
 ///
+/// **At a QD state** `qd` is the roots' weights and W (`n × n`,
+/// symmetric, term (i)'s), `vector` every root's CI vector, root after
+/// root, `stacks`' ċ every root's, and `energy` E_corr\[W\] = Σ W_rs
+/// H_eff,rs at the point: each reading is one [`qd_pc_hessian_product`]
+/// at z = 0 along (diag, 0, 0) with no partners and no weight slot, the
+/// same terms of tr(W H_eff), every element a resolvent in f^SA's blocks
+/// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"); its scratch
+/// is that product's, `n_det` in [`degenerate_scratch`] every root's.
+///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under
 /// [`degenerate_scratch`]'s or an extent past the BLAS's 32-bit dispatch;
-/// [`pc_hessian_product`]'s; a gemm's, a copy's, a zero's or a read's
-/// failure.
+/// [`pc_hessian_product`]'s or [`qd_pc_hessian_product`]'s; a gemm's, a
+/// copy's, a zero's or a read's failure.
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
@@ -1186,6 +1198,11 @@ fn identity(m: usize) -> Vec<f64> {
 )]
 #[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h is n_mo²")]
 #[debug_requires(eq!(b_mo.len(), f.counts.aux * h_mo.len()), "B is n_aux n_mo²")]
+#[debug_requires(
+    qd.is_none_or(|(weights, w)| w.len() == weights.len() * weights.len()
+        && vector.len() % weights.len().max(1) == 0),
+    "W is n × n and the vectors a root each"
+)]
 #[debug_requires(
     eq!(stacks.0.len() % h_mo.len(), 0)
         && eq!(stacks.1.len() * h_mo.len(), stacks.0.len() * b_mo.len())
@@ -1210,7 +1227,7 @@ pub fn degenerate_terms<H, I>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    vector: Part<'_, f64>,
+    (vector, qd): (Part<'_, f64>, Option<(&[f64], &[f64])>),
     (batch, floor, lwork): (Batch, f64, usize),
     (pairs, phi, split, energy): (&[[usize; 2]], &[f64], &[f64], f64),
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
@@ -1328,21 +1345,50 @@ where
             mi,
         )?;
         gpu.stream().zero(&mut w)?;
-        let got = pc_hessian_product(
-            gpu,
-            f,
-            (part(&point, 0, m2), part(&point, m2, bq)),
-            (&mut *sigma, strings),
-            part(&vector, 0, n_det),
-            part(&zero, 0, m2),
-            (batch, floor, lwork),
-            (direction, part(&w, 0, bq), part(&zero, m2, n_det)),
-            &mut product,
-            (&mut *host, &mut *host_info, &mut *work, pool),
-            &mut *scratch,
-            &mut *info,
-        )?;
-        out.rotation_shift = out.rotation_shift.max((got.energies.total - energy).abs());
+        let turned = (part(&point, 0, m2), part(&point, m2, bq));
+        let along = (direction, part(&w, 0, bq), part(&zero, m2, n_det));
+        let total = match qd {
+            None => {
+                pc_hessian_product(
+                    gpu,
+                    f,
+                    turned,
+                    (&mut *sigma, strings),
+                    part(&vector, 0, n_det),
+                    part(&zero, 0, m2),
+                    (batch, floor, lwork),
+                    along,
+                    &mut product,
+                    (&mut *host, &mut *host_info, &mut *work, pool),
+                    &mut *scratch,
+                    &mut *info,
+                )?
+                .energies
+                .total
+            }
+            Some((weights, w_qd)) => {
+                let none = part(&zero, 0, 0);
+                let got = qd_pc_hessian_product(
+                    gpu,
+                    f,
+                    turned,
+                    (&mut *sigma, strings),
+                    (weights, part(&vector, 0, n_det)),
+                    (w_qd, part(&zero, 0, m2)),
+                    (batch, floor, lwork),
+                    (along.0, along.1, along.2, None),
+                    (none, none, none),
+                    &mut product,
+                    (&mut *host, &mut *host_info, &mut *work, pool),
+                    &mut *scratch,
+                    &mut *info,
+                )?;
+                (w_qd.iter().zip(&got.adjoint.walked))
+                    .map(|(w, e)| w * e.total)
+                    .sum()
+            }
+        };
+        out.rotation_shift = out.rotation_shift.max((total - energy).abs());
         let h_bar = read(gpu, host, &part(&product, 0, m2))?;
         let diagonal = (0..m).map(|r| h_bar[r * (m + 1)]).collect();
         if !paired {
