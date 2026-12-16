@@ -37,8 +37,12 @@
 //! `qd_nh3_c3v_631g_sa2`'s and `qd_nh3_near_631g_sa2`'s state 1
 //! (SA(2)-CAS(8,7), the virtual e pairs (9, 8) and (11, 10)) within twice
 //! their ladders' bars, and `ne3_h2_d3h_sto3g_sa2`'s state 1, its neon
-//! shells' copies taken as clusters, the sets as recorded. Each
-//! is a chain run of the target, its number the chain's sum, which no
+//! shells' copies taken as clusters, the sets as recorded. The equal-weight
+//! `h2co_skew_ccpvdz_sa3` cases and the `h2nb_sto3g_sa2` cases load their
+//! SCF and CASSCF from those run directories (`common::loaded`); the rest
+//! run their own, their fixtures too cheap for a directory's guard to pay
+//! (their `FULL CHAIN` reasons). Each
+//! is a run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
 //! `degenerate_pairs` and the `rotation_shift`. PC's refusals on
@@ -177,8 +181,9 @@ fn key(q: &[Vec<f64>]) -> String {
 /// one root's ρ_t under 1e-7; under PC no `rounding`, its `pc_floor` the
 /// default, its `kept` and `lift_step` each class's, and its
 /// `rotation_shift` under its bar. Hands back `hessian.json`.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_hessian_matches(
     contraction: &str,
     name: &str,
@@ -192,8 +197,9 @@ fn the_hessian_matches(
 /// bar: twice it for `h2co_neardeg_sto3g` and the degenerate-pair cases
 /// past #3367's (`docs/nevpt2_hessian.md`, "The bars": the 1/gap²
 /// cancellation spends digits).
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_hessian_within(
     contraction: &str,
     name: &str,
@@ -377,8 +383,9 @@ fn the_degenerate_pairs_within(
 /// the formaldehyde's on the gfx1200, 85 s against 14 s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -392,8 +399,9 @@ fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
 /// slow case: the push gate's chain case is the turned one's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -408,8 +416,9 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// push gate's chain case, the cheapest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference() {
     let q = quarter_turn(4);
     let _ = the_hessian_matches("sc", "h2co_skew_sto3g", Some(&q), "nevpt2_hessian_turned");
@@ -420,8 +429,9 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
 /// case, the cheapest of the three.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
     let _ = the_hessian_matches("pc", "nh3_cs_sto3g", None, "nevpt2_hessian_pc_nh3");
 }
@@ -431,8 +441,9 @@ fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
 /// total is #3365's sum. A slow case.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -452,8 +463,9 @@ fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// coordinates, the product taken along them. A slow case.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -468,8 +480,9 @@ fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
 /// the pairs' twelve products.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -488,8 +501,9 @@ fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 /// matrix of Sr and Si (#4166). A slow case: about 170 s on the gfx1200.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -510,8 +524,9 @@ fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -542,8 +557,9 @@ fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -566,8 +582,9 @@ fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -593,8 +610,9 @@ fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -622,8 +640,9 @@ fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_hexatriene_takes_its_distant_equivalent_atoms_pairs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -648,8 +667,8 @@ const REACH_OFFSETS: [f64; 2] = [2.733_55e-3, 2.733_82e-3];
 
 /// The PC Hessian, Cartesian, of `nh3_near_631g`'s family at H1's offset
 /// `s` along x, into `output`, and its `hessian.json`.
-// FULL CHAIN: the family's geometries have no committed run directory,
-// and the chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: a scan: each geometry of `nh3_near_631g`'s family is the
+// case's own, at offsets 2.7e-7 bohr apart.
 fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Value) {
     let atoms = reference("nh3_c3v_631g")["atoms"].clone();
     let bohr = 0.529_177_210_903;
@@ -688,8 +707,8 @@ fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Valu
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the family's geometries have no committed run directory,
-// and the chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: a scan: each geometry of `nh3_near_631g`'s family is the
+// case's own, at offsets 2.7e-7 bohr apart.
 fn the_pc_hessian_is_continuous_across_the_reach() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -729,8 +748,9 @@ fn the_pc_hessian_is_continuous_across_the_reach() {
 /// The error of `[hessian]` beside PC-NEVPT2 at `pc_floor = 0` on the
 /// fragment `text` (over `tests/data/nevpt2_hessian/`), into `output`:
 /// refused `Numerical`, its message printed.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn pc_refused(text: &str, output: &str) -> fb_core::error_handling::Error {
     let dir = common::data("nevpt2_hessian");
     let text = format!("{text}[hessian]\npc_floor = 0.0\n");
@@ -768,8 +788,8 @@ fn after(message: &str, named: &str) -> Option<f64> {
 /// lifts it reads.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: the case edits `hcn_sto3g`'s active space to CAS(6,6), a
+// shape its one reader would need a run directory of its own for.
 fn a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -809,8 +829,9 @@ fn a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate() {
 /// at the walk, 1.5 s on the gfx1200.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn a_class_kept_under_1e_10_is_refused_before_the_lagrangian() {
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
@@ -846,8 +867,8 @@ fn qd_c2v_text() -> String {
 /// `energies` replaced by `edit`'s of them; the QD Hessian of state 0 over
 /// it with `[casscf] load`: its error, `Numerical`, its message and
 /// seconds printed.
-// FULL CHAIN: the case's geometry has no committed run directory; the
-// CASSCF is loaded, from the case's own run, its energies edited.
+// FULL CHAIN: the CASSCF is loaded from the case's own first run, its
+// energies edited.
 fn refused_with(
     from: &Path,
     name: &str,
@@ -911,8 +932,8 @@ fn refused_with(
 /// reads, every gap finite and above its floor.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: the case's first run writes the SCF-QD energy and the
+// CASSCF that its CASCI and its edited runs load.
 fn the_qd_divisions_are_refused_before_anything_runs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -970,8 +991,7 @@ fn the_qd_divisions_are_refused_before_anything_runs() {
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]
 /// parses it, with `[hessian]` and `tables` after it.
-// FULL CHAIN: the committed run directories hold the SCF alone, and the
-// steps read the CASSCF's solution, which none holds.
+// FULL CHAIN: a round trip, its first run writing what the second reads.
 fn round_trip_text(tables: &str) -> String {
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_skew_sto3g.toml")).unwrap();
@@ -1001,8 +1021,7 @@ fn same_hessian(what: &str, (a, b): (&Run, &Run)) {
 /// and `nevpt2_hessian` (the module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the committed run directories hold the SCF alone, and the
-// steps read the CASSCF's solution, which none holds.
+// FULL CHAIN: a round trip, its first run writing what the second reads.
 fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1088,12 +1107,15 @@ fn quarter_turn(n_atom: usize) -> Vec<Vec<f64>> {
 
 /// A QD case of `fb-mcscf`'s carried references: `name`'s golden, its
 /// config `<dir>/<toml>.toml` of `tests/data/`, and the `weights` line
-/// `[casscf]` takes beside its own (empty at the config's equal weights).
+/// `[casscf]` takes beside its own (empty at the config's equal weights),
+/// and `run`, the run directory whose SCF and CASSCF it loads, where one
+/// holds its shape.
 struct QdCase<'a> {
     name: &'a str,
     dir: &'a str,
     toml: &'a str,
     weights: &'a str,
+    run: Option<&'a str>,
 }
 
 /// `h2co_skew_ccpvdz_sa3`, three equal weights.
@@ -1102,6 +1124,7 @@ const SKEW: QdCase = QdCase {
     dir: "nevpt2_gradient",
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "",
+    run: Some("h2co_skew_ccpvdz_sa3"),
 };
 
 /// `h2co_skew_ccpvdz_sa3_w424`, the same at 0.4/0.2/0.4: a zeta pair
@@ -1111,6 +1134,7 @@ const SKEW_W424: QdCase = QdCase {
     dir: "nevpt2_gradient",
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "weights = [0.4, 0.2, 0.4]\n",
+    run: None,
 };
 
 /// `h2co_skew_ccpvdz_sa3_weighted`, the same at 0.4/0.4/0.2: (0, 1) an
@@ -1120,6 +1144,7 @@ const SKEW_WEIGHTED: QdCase = QdCase {
     dir: "nevpt2_gradient",
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "weights = [0.4, 0.4, 0.2]\n",
+    run: None,
 };
 
 /// `h4_631g_sa2`, two equal weights.
@@ -1128,10 +1153,12 @@ const H4: QdCase = QdCase {
     dir: "nevpt2_hessian",
     toml: "h4_631g_sa2",
     weights: "",
+    run: None,
 };
 
 /// QD state `state` of `case` under `contraction` (PC at `pc_floor = 0`)
-/// from the config, in the coordinates `q` when given, into `output`
+/// from the config, its SCF and CASSCF loaded where `case.run` holds them,
+/// in the coordinates `q` when given, into `output`
 /// (#3368, #4124, #3370): the CASSCF's roots the
 /// golden's within 1e-8 hartree each; every element of the Cartesian
 /// Hessian within its golden's recorded bar (`sc.states[state].bar`),
@@ -1144,8 +1171,10 @@ const H4: QdCase = QdCase {
 /// largest share it sums (each is symmetric to its solves' residuals,
 /// times what they multiply), ζ's the report's `zeta_shares`. Prints
 /// the run's seconds and the worst element over `block`'s Cartesians.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the CASSCF they read is the reference's, which none holds.
+// FULL CHAIN: the cases without a `run`: `h4_631g_sa2`'s SCF and CASSCF
+// take 0.14 s a run (gfx1200, release), under its directory's guard of
+// about 0.6 s for its two push cases, and the skew formaldehyde at unequal
+// weights is another shape than its run directory's.
 fn the_qd_state_matches(
     (case, contraction): (&QdCase, &str),
     state: usize,
@@ -1173,11 +1202,20 @@ fn the_qd_state_matches(
         "{text}contraction = \"{contraction}\"\n[hessian]\nroot = {state}\nterms = true\n\
          {floor}{coordinates}"
     );
-    let mut config = Config::parse(&text, &dir).unwrap();
+    let mut config = match case.run {
+        Some(run) => common::loaded(run, common::from_casscf(&text)),
+        None => Config::parse(&text, &dir).unwrap(),
+    };
     let output = common::fresh_output(output);
     config.output = Some(output.clone());
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).expect("the QD state's run");
+    if case.run.is_some() {
+        assert!(
+            ran.loaded("scf") && ran.loaded("casscf"),
+            "the SCF and the CASSCF loaded"
+        );
+    }
     println!(
         "{} QD state {state}'s chain ran in {:.1} s",
         case.name,
@@ -1345,8 +1383,6 @@ fn the_qd_state_matches(
 /// term (ii)'s three couplings.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1365,8 +1401,6 @@ fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// ([`the_qd_state_matches`]). A slow case, as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1379,8 +1413,6 @@ fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// ([`the_qd_state_matches`]). A slow case, as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1398,8 +1430,8 @@ fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: the skew formaldehyde at 0.4/0.2/0.4 is another shape than
+// its run directory's, and this slow case is its one reader.
 fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1421,8 +1453,9 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
 /// case, the cheapest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
     the_qd_state_matches(
         (&H4, "sc"),
@@ -1439,8 +1472,9 @@ fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_qd_hessian_of_h4_matches_the_reference_at_state_one() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1510,8 +1544,9 @@ fn pc_qd_record(record: &serde_json::Value, roots: usize) {
 /// cheapest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
     the_qd_state_matches(
         (&H4, "pc"),
@@ -1529,8 +1564,9 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1552,8 +1588,6 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1573,8 +1607,8 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: the skew formaldehyde at 0.4/0.4/0.2 is another shape than
+// its run directory's, and this slow case is its one reader.
 fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1595,8 +1629,9 @@ fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_referen
 /// walks refuse it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1654,8 +1689,6 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
 /// above.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1664,7 +1697,7 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
     let dir = common::data("nevpt2_gradient");
     let text = std::fs::read_to_string(dir.join("h2co_skew_ccpvdz_sa3.toml")).unwrap();
     let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 0\n");
-    let mut config = Config::parse(&text, &dir).unwrap();
+    let mut config = common::loaded("h2co_skew_ccpvdz_sa3", common::from_casscf(&text));
     let output = common::fresh_output("nevpt2_hessian_qd_casscf_steps");
     config.output = Some(output.clone());
     for table in ["casscf_df_hessian", "casscf_hessian_response"] {
@@ -1764,8 +1797,6 @@ const ROUNDING: f64 = 1e-7;
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1798,7 +1829,7 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
         "{text}contraction = \"sc\"\n[hessian]\nroot = 0\nterms = true\n{}",
         key(&q)
     );
-    let mut config = Config::parse(&text, &dir).unwrap();
+    let mut config = common::loaded(name, common::from_casscf(&text));
     let output = common::fresh_output("nevpt2_hessian_qd_h2nb_state0");
     config.output = Some(output.clone());
     let started = std::time::Instant::now();
@@ -1914,8 +1945,9 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
 /// that refuses here.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1965,8 +1997,6 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -1980,7 +2010,7 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
         "{text}contraction = \"sc\"\n[hessian]\nroot = 1\n{}",
         key(&q)
     );
-    let mut config = Config::parse(&text, &dir).unwrap();
+    let mut config = common::loaded(name, common::from_casscf(&text));
     config.output = Some(common::fresh_output("nevpt2_hessian_qd_h2nb_state1"));
     let Err(error) = run(config, Backing::Real) else {
         panic!("state 1 is refused");
@@ -2021,8 +2051,6 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2056,7 +2084,7 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
             "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}",
             key(&q)
         );
-        let mut config = Config::parse(&text, &dir).unwrap();
+        let mut config = common::loaded(name, common::from_casscf(&text));
         config.output = Some(common::fresh_output(&format!(
             "nevpt2_hessian_pc_qd_h2nb_state{state}"
         )));
@@ -2124,8 +2152,6 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
 /// (`H2NB_BARS`), the asymmetry under 1e-9 of max |H|, and
 /// `hessian.json`'s `coordinates` the key's rows; `cpp-final`'s
 /// `expect_a1b2_off_the_refused`.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
     states: &[usize],
     only: &[&str],
@@ -2174,7 +2200,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
             "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}",
             key(&q)
         );
-        let mut config = Config::parse(&text, &dir).unwrap();
+        let mut config = common::loaded(name, common::from_casscf(&text));
         let output = common::fresh_output(&format!("{output}_state{state}"));
         config.output = Some(output.clone());
         let started = std::time::Instant::now();
@@ -2250,8 +2276,6 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2273,8 +2297,6 @@ fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
 fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2291,8 +2313,9 @@ fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
 /// `[nevpt2]` config with no contraction) under PC at `[hessian] pc_floor
 /// = floor`, into `output`: the run's `Output`s and `hessian.json`, its
 /// `pc_floor` that floor, and its `rotation_shift` under its bar.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the CASSCF they read is the reference's, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn pc_qd_degenerate_run(
     text: &str,
     (state, floor): (usize, f64),
@@ -2399,8 +2422,9 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2426,8 +2450,9 @@ fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2459,8 +2484,9 @@ fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_takes_a_degenerate_cluster_whole() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

@@ -55,7 +55,10 @@ fn config(input: Option<&Path>, output: &Path) -> Config {
     let tables = format!(
         "{}contraction = \"sc\"\n[hessian]\nroot = 0\n\
          [nevpt2_eigenvector_response]\nwrite = true\n",
-        common::from_casscf(&format!("nevpt2_gradient/{CASE}.toml"))
+        common::from_casscf(
+            &std::fs::read_to_string(common::data(&format!("nevpt2_gradient/{CASE}.toml")))
+                .unwrap()
+        )
     );
     let mut config = common::loaded(CASE, &tables);
     if let Some(input) = input {

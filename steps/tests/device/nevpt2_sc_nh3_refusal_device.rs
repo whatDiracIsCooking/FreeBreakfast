@@ -85,8 +85,9 @@ fn named_pairs(message: &str) -> Vec<(usize, usize)> {
 /// The module's check, one run.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// chain reads the CASSCF's solution, which none holds.
+// FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
+// (gfx1200, release), and each has at most two push cases or three slow
+// ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_cs_ammonia_refuses_its_a2_block() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
