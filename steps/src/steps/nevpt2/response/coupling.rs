@@ -1,11 +1,16 @@
 //! `nevpt2_response`'s QD coupling's part of the `Output` ([`Coupling`])
 //! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
 //! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
-//! (the pair, `pieces`, R, d^CAS's and d^PT2's Θ, P and u, the gaps,
-//! `max_zeta` and the three solves' residuals and products), and d^CAS's
-//! then d^PT2's Z (`nevpt2_nac_z_orbital.npy`, `count × 2`), z
-//! (`nevpt2_nac_z_ci.npy`) and basis-motion matrices
-//! (`nevpt2_nac_motion.npy`, `n_ao × n_ao × 2`).
+//! (the pair, `pieces`, R, h_PQ's mix, ζ's pair matrix and Θ, d^CAS's and
+//! d^PT2's Θ, P and u, the gaps, `max_zeta` and the three solves'
+//! residuals and products); h_PQ's Z (`nevpt2_hpq_z_orbital.npy`), z
+//! (`nevpt2_hpq_z_ci.npy`), z^c (`nevpt2_hpq_inactive.npy`) and extra
+//! adjoint h̄, Λ and X (`nevpt2_hpq_adjoint_h.npy`,
+//! `nevpt2_hpq_adjoint_lambda.npy`, `nevpt2_hpq_adjoint_x.npy`), the
+//! layouts of the state's `nevpt2_z_*`, `nevpt2_inactive.npy` and
+//! `nevpt2_adjoint_*`; and d^CAS's then d^PT2's Z
+//! (`nevpt2_nac_z_orbital.npy`, `count × 2`), z (`nevpt2_nac_z_ci.npy`)
+//! and basis-motion matrices (`nevpt2_nac_motion.npy`, `n_ao × n_ao × 2`).
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
@@ -16,11 +21,11 @@ use super::files::{Nevpt2ResponseOutput, RECORD};
 use crate::files::File;
 use crate::registry::Entry;
 
-/// A coupling's part of the answer beside the QD state's [`super::qd::Qd`],
-/// which holds h_PQ's: the mix ρ^PQ, ζ's pair matrix and Θ; with `[nac]
-/// pieces = false` its multipliers, ζ and Θ are the summed functional's,
-/// h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's, and d^CAS's place
-/// here holds the one combination of their sum, d^PT2's zeros.
+/// A coupling's part of the answer, its own beside the QD state's: h_PQ's
+/// Lagrangian ([`HPq`]), and d^CAS's and d^PT2's; with `[nac] pieces =
+/// false` h_PQ's is the summed functional's, h_PQ's plus (E_Q − E_P) times
+/// d^CAS's and d^PT2's, and d^CAS's place here holds the one combination
+/// of their sum, d^PT2's zeros.
 pub(crate) struct Coupling {
     /// (P, Q), bra and ket.
     pub(crate) states: (usize, usize),
@@ -28,6 +33,8 @@ pub(crate) struct Coupling {
     pub(crate) pieces: bool,
     /// R, H_eff's eigenvectors, column k at `k n`.
     pub(crate) eigenvectors: HeapSlab<f64>,
+    /// h_PQ's Lagrangian at W^PQ, the derivative pass's first.
+    pub(crate) h_pq: HPq,
     /// d^CAS's then d^PT2's Z over the packed pairs and z every root's,
     /// on gpu0.
     pub(crate) z_o: [DeviceBuf<f64>; 2],
@@ -43,6 +50,35 @@ pub(crate) struct Coupling {
     /// host step contracts with the overlap's half derivative.
     pub(crate) motion: HeapSlab<f64>,
     pub(crate) report: CouplingReport,
+}
+
+/// h_PQ's Lagrangian as the derivative pass takes it, in the state's
+/// layouts ([`super::Nevpt2ResponseOutput`]'s and [`super::qd::Qd`]'s): Z
+/// over the packed pairs and z every root's on gpu0; on the host z^c, the
+/// extra adjoint h̄, Λ and X, the mix ρ^PQ (with dynamic weights ρ^PQ + q
+/// + u, summing to 0), ζ's pair matrix and Θ every pair r < s.
+pub(crate) struct HPq {
+    pub(crate) z_o: DeviceBuf<f64>,
+    pub(crate) z_c: DeviceBuf<f64>,
+    pub(crate) zc: HeapSlab<f64>,
+    pub(crate) h_bar: HeapSlab<f64>,
+    pub(crate) lambda: HeapSlab<f64>,
+    pub(crate) x: HeapSlab<f64>,
+    pub(crate) mix: HeapSlab<f64>,
+    pub(crate) pairs: HeapSlab<f64>,
+    pub(crate) theta: HeapSlab<f64>,
+}
+
+impl HPq {
+    /// The extra MO adjoint (h̄, Λ, X), as
+    /// [`super::Nevpt2ResponseOutput::adjoint`]'s.
+    pub(crate) fn adjoint(&self) -> fb_mcscf::gradient::MoAdjoint<'_> {
+        fb_mcscf::gradient::MoAdjoint {
+            h_bar: &self.h_bar,
+            lambda: &self.lambda,
+            x: &self.x,
+        }
+    }
 }
 
 /// A coupling's scalars.
@@ -85,6 +121,8 @@ pub(super) struct CouplingRecord {
     states: [usize; 2],
     pieces: bool,
     eigenvectors: Vec<f64>,
+    /// h_PQ's mix, ζ's pair matrix and Θ.
+    numerator: [Vec<f64>; 3],
     theta: [Vec<f64>; 2],
     pairs: [Vec<f64>; 2],
     u: [Vec<f64>; 2],
@@ -98,6 +136,7 @@ pub(super) fn record(k: &Coupling) -> CouplingRecord {
         states: [k.states.0, k.states.1],
         pieces: k.pieces,
         eigenvectors: k.eigenvectors.to_vec(),
+        numerator: [&k.h_pq.mix, &k.h_pq.pairs, &k.h_pq.theta].map(|v| v.to_vec()),
         theta: k.theta.each_ref().map(|t| t.to_vec()),
         pairs: k.pairs.each_ref().map(|p| p.to_vec()),
         u: k.u.each_ref().map(|u| u.to_vec()),
@@ -117,11 +156,13 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
     let want =
         (into.as_ref()).map(|k| shape([k.states.0, k.states.1], k.pieces, k.eigenvectors.len()));
     let lengths = got.as_ref().zip(into.as_ref()).is_none_or(|(g, k)| {
-        (0..2).all(|i| {
-            g.theta[i].len() == k.theta[i].len()
-                && g.pairs[i].len() == k.pairs[i].len()
-                && g.u[i].len() == k.u[i].len()
-        })
+        let h = [&k.h_pq.mix, &k.h_pq.pairs, &k.h_pq.theta];
+        (0..3).all(|i| g.numerator[i].len() == h[i].len())
+            && (0..2).all(|i| {
+                g.theta[i].len() == k.theta[i].len()
+                    && g.pairs[i].len() == k.pairs[i].len()
+                    && g.u[i].len() == k.u[i].len()
+            })
     });
     if have != want || !lengths {
         return Err(Error::config(format!(
@@ -132,6 +173,10 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
     }
     if let (Some(g), Some(k)) = (got, into) {
         k.eigenvectors.copy_from_slice(&g.eigenvectors);
+        let h = [&mut k.h_pq.mix, &mut k.h_pq.pairs, &mut k.h_pq.theta];
+        for (to, from) in h.into_iter().zip(&g.numerator) {
+            to.copy_from_slice(from);
+        }
         for i in 0..2 {
             k.theta[i].copy_from_slice(&g.theta[i]);
             k.pairs[i].copy_from_slice(&g.pairs[i]);
@@ -163,9 +208,50 @@ pub(super) fn line(k: &Coupling) -> String {
 }
 
 /// The coupling's arrays at `count` packed pairs, CI vectors `dim` long
-/// over the roots and `n` orbitals (`files`' module doc).
-pub(super) fn files((count, dim, n): (usize, usize, usize)) -> [File<Nevpt2ResponseOutput>; 3] {
+/// over the roots, `n` orbitals and `q` aux functions (the module doc).
+pub(super) fn files(
+    (count, dim, n, q): (usize, usize, usize, usize),
+) -> [File<Nevpt2ResponseOutput>; 9] {
     [
+        File::device(
+            "nevpt2_hpq_z_orbital.npy",
+            Vec::from([count]),
+            |out| std::slice::from_ref(&of(out).h_pq.z_o),
+            |out| std::slice::from_mut(&mut of_mut(out).h_pq.z_o),
+        ),
+        File::device(
+            "nevpt2_hpq_z_ci.npy",
+            Vec::from([dim]),
+            |out| std::slice::from_ref(&of(out).h_pq.z_c),
+            |out| std::slice::from_mut(&mut of_mut(out).h_pq.z_c),
+        ),
+        File::host(
+            "nevpt2_hpq_inactive.npy",
+            Vec::from([n, n]),
+            false,
+            (|out| &of(out).h_pq.zc, |out| &mut of_mut(out).h_pq.zc),
+        ),
+        File::host(
+            "nevpt2_hpq_adjoint_h.npy",
+            Vec::from([n, n]),
+            false,
+            (|out| &of(out).h_pq.h_bar, |out| &mut of_mut(out).h_pq.h_bar),
+        ),
+        File::host(
+            "nevpt2_hpq_adjoint_lambda.npy",
+            Vec::from([q, n, n]),
+            false,
+            (
+                |out| &of(out).h_pq.lambda,
+                |out| &mut of_mut(out).h_pq.lambda,
+            ),
+        ),
+        File::host(
+            "nevpt2_hpq_adjoint_x.npy",
+            Vec::from([n, n]),
+            false,
+            (|out| &of(out).h_pq.x, |out| &mut of_mut(out).h_pq.x),
+        ),
         File::device(
             "nevpt2_nac_z_orbital.npy",
             Vec::from([count, 2]),

@@ -11,7 +11,9 @@
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
-//! Of a coupling, the `coupling` module's; with dynamic weights, `kept`'s.
+//! Of a coupling, the `coupling` module's in their place (h_PQ's own,
+//! beside d^CAS's and d^PT2's), its QD state's mix, ζ and Θ empty; with
+//! dynamic weights, `kept`'s.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
@@ -66,7 +68,8 @@ pub struct Nevpt2ResponseOutput {
     /// Of a QD state, what the pass takes beside the one root's; none at
     /// one root.
     pub(super) qd: Option<Qd>,
-    /// Of a QD coupling, d^CAS's and d^PT2's beside h_PQ's in `qd`.
+    /// Of a QD coupling, h_PQ's, d^CAS's and d^PT2's, the multipliers and
+    /// the adjoint above then empty.
     pub(super) coupling: Option<Coupling>,
     /// Of a QD state with dynamic weights, [`Kept`]; none otherwise.
     pub(super) kept: Option<Kept>,
@@ -149,7 +152,8 @@ impl Nevpt2ResponseOutput {
         self.qd.as_ref().map(|q| &q.pairs[..])
     }
 
-    /// Of a QD coupling, d^CAS's and d^PT2's part; none otherwise.
+    /// Of a QD coupling, its part, h_PQ's, d^CAS's and d^PT2's; none
+    /// otherwise.
     pub(crate) fn coupling(&self) -> Option<&Coupling> {
         self.coupling.as_ref()
     }
@@ -297,8 +301,13 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
         let set = |k: usize| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
         set(s.electrons.0) * set(s.electrons.1) * roots
     });
-    let mut files = Vec::from([
-        File::record(RECORD, record, set_record),
+    let mut files = Vec::from([File::record(RECORD, record, set_record)]);
+    // A coupling's h_PQ holds its multipliers and adjoint, the state none.
+    if nac::states(config).is_some() {
+        files.extend(coupling::files((count, dim, m, q)));
+        return files;
+    }
+    files.extend::<[File<Nevpt2ResponseOutput>; 6]>([
         File::device(
             "nevpt2_z_orbital.npy",
             Vec::from([count]),
@@ -336,9 +345,6 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
             (|out| &out.x, |out| &mut out.x),
         ),
     ]);
-    if nac::states(config).is_some() {
-        files.extend(coupling::files((count, dim, m)));
-    }
     files.extend(kept::files(config, (count, dim / roots.max(1), roots)));
     files
 }

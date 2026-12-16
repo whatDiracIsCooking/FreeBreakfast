@@ -16,13 +16,12 @@ use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::{Pair, pair};
-use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::dynamic::{LambdaEnd, lagrangian};
-use super::super::walks::{Elements, forward, qd_forward};
-use crate::steps::GPU0;
+use super::super::qd::spectrum;
+use super::super::walks::Elements;
 
 /// What [`numerator`] answers: the pair, H_eff's spectrum, E\[W\]'s
 /// elements and h_PQ's Lagrangian with its Θ (the rotating pairs') and ζ
@@ -39,7 +38,7 @@ pub(in crate::steps::nevpt2) struct Numerator {
 
 /// h_PQ's Z-vector at QD states `states`, bra and ket, read from no
 /// config (`docs/nevpt2_gradient.md`, "The coupling"): E\[W\]'s elements
-/// [`forward`], H_eff's eigenpairs ([`heff`]), the pair ([`pair`],
+/// forward and H_eff's eigenpairs ([`spectrum`], a QD state's), the pair ([`pair`],
 /// refused under `mult_ediff`'s gap and within 1e-8 of another state) and
 /// the Lagrangian at W^PQ and its
 /// [`Pair::tolerance`] ([`lagrangian`]), z^c into `zc` and the
@@ -84,24 +83,13 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     ),
 ) -> Result<Numerator> {
     let n = weights.len();
-    let forward_scope = scope!(info, "qd forward");
-    let elements = qd_forward!(
+    let (elements, eigenvalues, eigenvectors) = spectrum(
         lagrange,
-        held.gpu(GPU0),
-        integrals,
-        (strings, vectors),
-        weights,
-        |gpu, built, blocks, host, scratch| {
-            forward(
-                pc,
-                (gpu, counts, built, blocks),
-                (host, scratch),
-                (&mut *host_info, &mut *info),
-            )
-        }
+        held,
+        (integrals, (strings, vectors), (weights, energies)),
+        (pc, counts),
+        (&mut *host_info, &mut *info),
     )?;
-    drop(forward_scope);
-    let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
     let pq = pair(&eigenvalues, &eigenvectors, states, mult_ediff)?;
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
