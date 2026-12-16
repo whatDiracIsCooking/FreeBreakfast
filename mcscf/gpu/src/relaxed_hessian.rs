@@ -573,7 +573,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
         t.h_io = Some(io);
         precondition(gpu, sigma, (alpha, beta), energies, t)?;
-        sigma.apply(
+        sigma.apply_shifted(
             gpu,
             alpha,
             beta,
@@ -581,6 +581,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             &t.c,
             &mut t.drift,
             &mut t.sigma_scratch,
+            energies,
         )?;
         off_roots(
             gpu,
@@ -806,7 +807,6 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             rhs,
             x,
             projection,
-            ones,
             precondition,
             drift,
             sigma_scratch,
@@ -880,7 +880,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 &*b,
                 &mut *rhs,
                 &mut *x,
-                (&*c, &*drift, &*ones, &*precondition),
+                (&*c, &*drift, &*precondition),
                 (&mut *projection, &mut *sigma_scratch),
                 &mut *solver,
             );
@@ -1078,22 +1078,17 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .copy_device(&mut xc, &part(x_c, 0, l * vectors))?,
         }
         let mut y = part_mut(b, 0, l * vectors);
-        sigma.apply(gpu, alpha, beta, layout, &xc, &mut y, sigma_scratch)?;
+        // E_r inside the sigma's constant, a vector at a time (#4286).
         for v in 0..vectors {
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                li,
-                1,
-                1,
-                -energies[v % r],
+            sigma.apply_shifted(
+                gpu,
+                alpha,
+                beta,
+                layout,
                 &part(&xc, v * l, l),
-                li,
-                &*ones,
-                1,
-                1.0,
                 &mut part_mut(&mut y, v * l, l),
-                li,
+                sigma_scratch,
+                &[energies[v % r]],
             )?;
         }
         // Θ's part along the roots, X_r += Σ_s Θ_sr c_s, and its exact
@@ -1558,7 +1553,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 &*b,
                 &mut *rhs,
                 &mut *x,
-                (&*c, &*drift, &*ones, &*precondition),
+                (&*c, &*drift, &*precondition),
                 (&mut *projection, &mut *sigma_scratch),
                 &mut *solver,
             );
@@ -1606,7 +1601,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                                 gpu,
                                 (sigma, alpha, beta, layout),
                                 (&*c, &*drift),
-                                (&*ones, &mut *projection, &mut *sigma_scratch),
+                                (&mut *projection, &mut *sigma_scratch),
                                 (self.energies, &|_| root),
                                 (l, r, 1),
                                 &part(w, place, l),
@@ -1776,7 +1771,7 @@ struct Solve<'s> {
 }
 
 /// The tenants [`Solve::run`] takes: b, the right-hand sides and
-/// solutions, the roots with their residuals off them, the ones and the
+/// solutions, the roots with their residuals off them, the
 /// preconditioners, the projections and the sigma's scratch, and the
 /// solver.
 type SolveTenants<'t, 'a> = (
@@ -1784,7 +1779,6 @@ type SolveTenants<'t, 'a> = (
     &'t mut DeviceScratch<'a, f64>,
     &'t mut DeviceScratch<'a, f64>,
     (
-        &'t DeviceScratch<'a, f64>,
         &'t DeviceScratch<'a, f64>,
         &'t DeviceScratch<'a, f64>,
         &'t DeviceScratch<'a, f64>,
@@ -1810,7 +1804,7 @@ impl Solve<'_> {
         held: &mut Held<'_>,
         vectors: &[(usize, usize, f64)],
         (l, r): (usize, usize),
-        (b, rhs, x, (c, drift, ones, precondition), (projection, sigma_scratch), solver): SolveTenants<
+        (b, rhs, x, (c, drift, precondition), (projection, sigma_scratch), solver): SolveTenants<
             '_,
             '_,
         >,
@@ -1849,7 +1843,7 @@ impl Solve<'_> {
                       _: bool|
          -> Status {
             solve_sigmas += block.len();
-            let shift = (ones, &mut *projection, &mut *sigma_scratch);
+            let shift = (&mut *projection, &mut *sigma_scratch);
             shifted(
                 held.gpu(GPU0),
                 self.sigma,
@@ -1895,8 +1889,10 @@ impl Solve<'_> {
 /// over `sigma`'s H₀ on `alpha` and `beta`. The roots
 /// are taken as exact, their residuals off them, `drift`, subtracted
 /// along the input's part on them, so that the preconditioner's steps
-/// along the roots leave the product as it is. `ones` is a vector of ones
-/// and `projection` the roots' overlaps' place.
+/// along the roots leave the product as it is. E_r joins the sigma's
+/// constant ([`Sigma::apply_shifted`]), so the product rounds at the
+/// shifted operator's size, not the total energy's. `projection` is the
+/// roots' overlaps' place.
 #[allow(
     clippy::too_many_arguments,
     reason = "H₀, its tenants, E_r and the extents"
@@ -1910,11 +1906,7 @@ fn shifted(
         CiLayout,
     ),
     (c, drift): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
-    (ones, projection, scratch): (
-        &DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
+    (projection, scratch): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (energies, root): (&[f64], &dyn Fn(usize) -> usize),
     (l, r, n): (usize, usize, usize),
     input: &Part<'_, f64>,
@@ -1923,32 +1915,18 @@ fn shifted(
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
     let (li, ri, ni) = (l as i32, r as i32, n as i32);
-    sigma.apply(gpu, alpha, beta, layout, input, output, scratch)?;
-    // −E_r over each run of neighbours of one root.
-    let mut begin = 0;
-    while begin < n {
-        let e = energies[root(begin)];
-        let end = (begin + 1..n)
-            .find(|&i| root(i) != root(begin))
-            .unwrap_or(n);
-        let (at, len) = (begin * l, (end - begin) * l);
-        let run = len as i32;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            run,
-            1,
-            1,
-            -e,
-            &part(input, at, len),
-            run,
-            ones,
-            1,
-            1.0,
-            &mut part_mut(output, at, len),
-            run,
+    // E_r inside the sigma's constant, a vector at a time (#4286).
+    for i in 0..n {
+        sigma.apply_shifted(
+            gpu,
+            alpha,
+            beta,
+            layout,
+            &part(input, i * l, l),
+            &mut part_mut(output, i * l, l),
+            scratch,
+            &[energies[root(i)]],
         )?;
-        begin = end;
     }
     // The input's part along the roots, whose image is taken as zero.
     gpu.gemm(
