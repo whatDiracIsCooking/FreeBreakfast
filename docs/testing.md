@@ -1819,33 +1819,47 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
   chain on `nh3_near_631g`, its two near-degenerate e pairs' terms twelve
   products more (#3369), one chain, about 50 s on the gfx1200 in debug;
-  `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair` is its
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its
   fast representative.
 - `fb-steps`' `the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor`
   (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
   chain on `nh3_split_631g`, its two e pairs past the 1e-6 Eh floor taken
   (#3369), one chain, about 45 s on the gfx1200 in debug;
-  `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair` is its
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its
   fast representative.
 - `fb-steps`' `the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster`
   (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
   chain on `ch4_split_631g` at n_act = 8, a near-degenerate triple taken
   whole beside a pair (#3369), one chain, about 120 s on the gfx1200 in
   debug;
-  `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair` is its
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its
   fast representative.
 - `fb-steps`' `the_pc_hessian_of_hexatriene_takes_its_distant_equivalent_atoms_pairs`
   (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2
   Hessian's chain on `hexatriene_sto3g`, 42 coordinates and two core
   pairs (#3369), one chain, about 140 s on the gfx1200 in debug;
-  `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair` is its
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its
   fast representative.
 - `fb-steps`' `the_pc_hessian_is_continuous_across_the_reach`
   (`tests/device/nevpt2_hessian_device.rs`), two PC-NEVPT2 Hessian chains on
   `nh3_near_631g`'s family, a pair just under and just over the 1e-4 Eh
   reach (#3369), about 65 s on the gfx1200 in debug;
-  `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair` is its
+  `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its
   fast representative.
+- `fb-steps`' `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+  (`tests/device/nevpt2_hessian_device.rs`), the PC-NEVPT2 Hessian's
+  chain on `h2co_neardeg_sto3g`, a virtual pair 6.0e-3 Eh apart, outside
+  the reach, divided (#3369), one chain, 13 s on the RTX 3080 in debug
+  (#4245); `the_pc_hessian_of_cs_ammonia_matches_the_reference`, the PC
+  chain with the tangents' rule, is its fast representative.
+- `fb-steps`' `the_qd_divisions_are_refused_before_anything_runs`
+  (`tests/device/nevpt2_hessian_device.rs`), SC-QD on `h2co_c2v_sto3g`
+  over two roots refused for a QD gap, two CASSCF roots and the
+  ensemble's edge under 1e-8 Eh (#4181), a CASSCF, a CASCI and three
+  refused chains, each planning the whole Hessian, 4.5 s on the RTX 3080
+  in debug (#4245);
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`, whose
+  table of divisions it reads, is its fast representative.
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_3_matches_the_difference`
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run
