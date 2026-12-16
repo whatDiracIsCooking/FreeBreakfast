@@ -30,7 +30,7 @@ def flat(x) -> list[float]:
 
 
 def test_every_case_met_its_bars():
-    assert TERMS["generator"] == "steps/tests/data/eom_ccsd_dense.py"
+    assert TERMS["generator"] == "cc/gpu/tests/data/eom_ccsd_dense.py"
     assert [c["name"] for c in TERMS["cases"]] == [
         "h2o_ccpvdz",
         "h2o_ccpvdz_fc",
