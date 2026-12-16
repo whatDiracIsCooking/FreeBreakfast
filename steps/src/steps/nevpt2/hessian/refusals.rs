@@ -117,7 +117,7 @@ pub(super) fn dynamic_pairs(dynamic: bool, records: &[Degenerate]) -> Status {
     Err(Error::unsupported(format!(
         "nevpt2_hessian_response: a PC-QD state's Hessian at dynamic weights \
          ([casscf] dynamic_weights_beta) at a degenerate inactive pair (under PC's 1e-4 Eh \
-         reach: {}) is not built (#4215's follow-up: the pairs' terms along the weight slot)",
+         reach: {}) is not built (#4275: the pairs' terms along the weight slot)",
         named.join(", ")
     )))
 }

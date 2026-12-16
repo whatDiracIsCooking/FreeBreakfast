@@ -904,7 +904,7 @@ turned basis's diagonal, no partners and no weight slot, the shift taken
 on E_corr[W] = Σ W_rs H_eff,rs; `pc_qd.rs` takes the recorded pairs
 through the same path as one root, after the product. **At dynamic
 weights a recorded pair is refused**, `Unsupported` naming the pairs,
-not built: t_j there carries the weight slot ẇ^j, and K^P_j =
+not built (#4275): t_j there carries the weight slot ẇ^j, and K^P_j =
 ∂_t_j (∂Ẽ/∂δ_P) gains ⟨ẇ^j, ∂p/∂δ_P⟩, which a reading with no weight
 slot paired with t_j's ḣ, Ḃ and ċ alone misses ("Dynamic weights":
 the product's ω slots are Ẽ's whole weight dependence). The refusal is
