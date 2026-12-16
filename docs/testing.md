@@ -2223,6 +2223,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against its fixtures, about 19 s of gradient and Hessian in the gate's
   debug build; `the_skew_water_in_cc_pvdz_holds` is its family's
   representative.
+- `fb-steps`' `a_planted_stale_fixture_is_found`
+  (`tests/device/runs_device.rs`), a copy of `h2o_skew_ccpvdz`'s directory
+  with one orbital coefficient moved, found stale by the SCF's guard: the
+  guard's machinery, not a fixture; `the_skew_water_in_cc_pvdz_holds` is
+  its fast representative.
+- `fb-steps`' `a_planted_stale_ccsd_is_found`
+  (`tests/device/runs_device.rs`), a copy of `h2o_ccpvdz`'s directory with
+  one amplitude moved, found stale by the CCSD's guard: the guard's
+  machinery, not a fixture; `water_in_cc_pvdz_holds` is its fast
+  representative.
 - `fb-integrals-host`' `the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz`
   (`tests/host/one_electron_hessian.rs`), V's second derivative in cc-pVTZ
   against its gradient's committed difference;

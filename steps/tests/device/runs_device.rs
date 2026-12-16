@@ -177,9 +177,16 @@ fn triplet_methylene_holds() {
 /// The skew water's fixture with one orbital coefficient moved by 1e-3,
 /// copied into a directory of its own: the check finds it stale and says
 /// how to write it again.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): it checks the guard's machinery,
+/// not a fixture, so the nightly runs it;
+/// `the_skew_water_in_cc_pvdz_holds` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_fixture_is_found() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let case = "h2o_skew_ccpvdz";
     let from = common::runs().join(case);
@@ -204,9 +211,16 @@ fn a_planted_stale_fixture_is_found() {
 /// Water's CCSD fixture with t2's largest element moved by 1e-3, copied
 /// into a directory of its own with the SCF's files: the check finds it
 /// stale and says how to write it again.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): it checks the guard's machinery,
+/// not a fixture, so the nightly runs it; `water_in_cc_pvdz_holds` is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_ccsd_is_found() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let case = "h2o_ccpvdz";
     let from = common::runs().join(case);
