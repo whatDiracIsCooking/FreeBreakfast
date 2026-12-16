@@ -1,12 +1,14 @@
 //! The committed run directories under `tests/data/runs` against the tree
 //! that loads them (tier 4): one case per fixture, each an SCF over the
 //! fixture's config seeded from its `orbitals.npy`
-//! ([`common::stale`]), and a planted stale fixture that the same check
-//! refuses. A downstream step's device cases load their SCF from these
-//! (`docs/testing.md`, "The steps' tests"), so a change to the basis sets,
-//! the integrals or the SCF that moves a fixture's orbitals fails here,
-//! naming the command that writes it again, before it moves a reference
-//! case's numbers through a load.
+//! ([`common::stale`]) and, where the directory holds the CCSD's
+//! amplitudes, the CCSD iterated afresh from the loaded SCF
+//! ([`common::stale_ccsd`]); and a planted stale fixture of each kind
+//! that the same checks refuse. A downstream step's device cases load
+//! their upstream from these (`docs/testing.md`, "The steps' tests"), so a
+//! change to the basis sets, the integrals, the SCF or the CCSD that moves
+//! a fixture's files fails here, naming the command that writes it again,
+//! before it moves a reference case's numbers through a load.
 //!
 //! **The bars, one run, by analysis.** At most
 //! [`common::SEEDED_ITERATIONS`], 2: the fixtures' SCF converged to a
@@ -18,6 +20,14 @@
 //! `scf.json` it read: two converged energies of one config. A stale
 //! fixture's orbitals are not this tree's stationary point, and the loop
 //! needs more builds to reach it.
+//!
+//! **The CCSD's bars.** Within [`common::ENERGY_BAR`] of `ccsd.json`'s
+//! energy and [`common::AMPLITUDE_BAR`], 1e-8, of its amplitudes in each
+//! element: the fresh CCSD runs the fixture's own `[ccsd]` table, the
+//! update stopped at 1e-10 in 2-norm, from the same SCF's bytes, so two
+//! runs of it meet the fixed point within a few times that. The CCSD
+//! takes no seed, so the guard iterates from the MP2 start: a CCSD's
+//! card time per fixture, against one per case that loads it.
 //!
 //! The planted fixture is the skew water's, one orbital coefficient moved
 //! by 1e-3: its density is then off the stationary point at first order,
@@ -34,19 +44,35 @@
 
 use crate::common;
 
-/// The fixture `case` holds against the tree.
+/// The fixture `case` holds against the tree: its SCF, and its CCSD where
+/// the directory holds the amplitudes.
 fn holds(case: &str) {
     let _card = common::hold_the_card();
-    if let Some(why) = common::stale(case, &common::runs().join(case)) {
+    let dir = common::runs().join(case);
+    if let Some(why) = common::stale(case, &dir) {
+        panic!("{why}");
+    }
+    if dir.join("ccsd_t1.npy").is_file()
+        && let Some(why) = common::stale_ccsd(case, &dir)
+    {
         panic!("{why}");
     }
 }
 
-/// Water in cc-pVDZ / cc-pVDZ-JKFIT, `gradient.json`'s.
+/// Water in cc-pVDZ / cc-pVDZ-JKFIT, `gradient.json`'s, and its CCSD
+/// with every electron, `ccsd.json`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvdz_holds() {
     holds("h2o_ccpvdz");
+}
+
+/// The same water's SCF and its CCSD with oxygen's 1s frozen,
+/// `ccsd_gradient.json`'s `h2o_ccpvdz_fc`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pvdz_with_its_core_frozen_holds() {
+    holds("h2o_ccpvdz_fc");
 }
 
 /// The ammonium cation, `gradient.json`'s.
@@ -171,6 +197,40 @@ fn a_planted_stale_fixture_is_found() {
     c.data[at] += 1e-3;
     fb_io::npy::write_npy(&dir.join("orbitals.npy"), &c.shape, &c.data).unwrap();
     let why = common::stale(case, &dir).expect("a moved coefficient is stale");
+    println!("{why}");
+    assert!(why.contains(&common::rewrite_command(case)), "{why}");
+}
+
+/// Water's CCSD fixture with t2's largest element moved by 1e-3, copied
+/// into a directory of its own with the SCF's files: the check finds it
+/// stale and says how to write it again.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_planted_stale_ccsd_is_found() {
+    let _card = common::hold_the_card();
+    let case = "h2o_ccpvdz";
+    let from = common::runs().join(case);
+    let dir = common::fresh_output("runs_planted_stale_ccsd");
+    std::fs::create_dir(&dir).unwrap();
+    for file in [
+        "scf.json",
+        "orbitals.npy",
+        "orbital_energies.npy",
+        "ccsd.json",
+        "ccsd_t1.npy",
+    ] {
+        std::fs::copy(from.join(file), dir.join(file)).unwrap();
+    }
+    let path = from.join("ccsd_t2.npy");
+    let shape = fb_io::npy::read_npy_shape(&path).unwrap();
+    let mut t2 = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_c_into(&path, &shape, &mut t2).unwrap();
+    let at = (0..t2.len())
+        .max_by(|&a, &b| t2[a].abs().total_cmp(&t2[b].abs()))
+        .unwrap();
+    t2[at] += 1e-3;
+    fb_io::npy::write_npy_c(&dir.join("ccsd_t2.npy"), &shape, &t2).unwrap();
+    let why = common::stale_ccsd(case, &dir).expect("a moved amplitude is stale");
     println!("{why}");
     assert!(why.contains(&common::rewrite_command(case)), "{why}");
 }

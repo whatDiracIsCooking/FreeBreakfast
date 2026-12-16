@@ -1,0 +1,13 @@
+{
+  "active_occupied_orbitals": 5,
+  "correlation_energy": -0.21339647070286252,
+  "energy": -76.24014798923204,
+  "energy_change": 5.660749646807517e-13,
+  "frozen_orbitals": 0,
+  "iterations": 17,
+  "mp2_correlation_energy": -0.20395998807025484,
+  "scf_energy": -76.02675151852918,
+  "t1_diagnostic": 0.005257438637454495,
+  "update_norm": 1.697896532535375e-11,
+  "virtual_orbitals": 19
+}

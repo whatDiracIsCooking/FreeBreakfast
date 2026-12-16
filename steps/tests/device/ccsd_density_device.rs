@@ -3,11 +3,12 @@
 //! over cc-pVDZ-JKFIT with every electron, the chain's one run (the
 //! frozen-core water's and the ammonium cation's cases are `fb-cc`'s
 //! `tests/density_device.rs`, over the densities themselves, #3678), and
-//! the two-GPU and round-trip cases, each from its committed SCF run directory
-//! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10,
-//! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
-//! `amplitude_tolerance` 1e-9, `ccsd_lambda` at its default `tolerance`,
-//! 1e-9, and `ccsd_density`.
+//! the two-GPU and round-trip cases, each from its committed run directory
+//! (`common::loaded`): the SCF converged to 1e-12 Eh and a commutator of
+//! 1e-10 and the CCSD, its update stopped at 1e-10, tighter than the
+//! cases' `amplitude_tolerance` 1e-9, each loaded (the two-GPU case's
+//! frozen-core water from `h2o_ccpvdz_fc`); then `mo_store`,
+//! `ccsd_lambda` at its default `tolerance`, 1e-9, and `ccsd_density`.
 //!
 //! **The reference** is `fb-cc`'s `tests/data/ccsd_gradient.json`'s `unrelaxed`, PySCF's
 //! `make_rdm1(with_mf=False)` over the same fitted integrals at those run
@@ -47,7 +48,7 @@
 use crate::common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CcsdDensityStep, CcsdStep, Config, Run, ScfStep, run};
+use fb_steps::{CcsdDensityStep, Config, Run, ScfStep, run};
 use serde_json::Value;
 
 /// The bar on D against PySCF's and between placements, and on the
@@ -72,15 +73,10 @@ fn case(name: &str) -> Value {
         .clone()
 }
 
-/// The chain to `ccsd_density` over the run directory `dir`, its SCF
-/// loaded, `frozen` orbitals frozen, at the cases' tolerances.
+/// The chain to `ccsd_density` over the run directory `dir`, its SCF and
+/// its CCSD loaded, `frozen` orbitals frozen, at the cases' tolerances.
 fn density(dir: &str, frozen: usize) -> Config {
-    let mut config = common::loaded(dir, "[ccsd]\n[gradient]\n");
-    let options = config.options_mut::<CcsdStep>();
-    options.frozen_core = Some(frozen);
-    options.energy_tolerance = 1e-11;
-    options.amplitude_tolerance = 1e-9;
-    config
+    common::ccsd_gradient(dir, frozen)
 }
 
 /// `config` run on the card, timed, its report printed.
@@ -133,6 +129,7 @@ fn check(name: &str, dir: &str) {
     let n_occ = frozen + case["nocc"].as_u64().unwrap() as usize;
     let n = case["nao"].as_u64().unwrap() as usize;
     let run = ran(density(dir, frozen));
+    assert!(run.loaded("ccsd"), "the CCSD is the run directory's");
     let out = run.plan.output(CcsdDensityStep);
     let found = correction_ao(run.plan.output(ScfStep).c(), out.d(), n, n_occ);
     let want: Vec<f64> = (case["unrelaxed"].as_array().unwrap().iter())
@@ -171,7 +168,7 @@ fn water_with_all_electrons_matches_pyscfs_density() {
 fn two_logical_gpus_give_the_plain_runs_densities() {
     let _card = common::hold_the_card();
     let at = |devices: &[i32]| {
-        let mut config = density("h2o_ccpvdz", 1);
+        let mut config = density("h2o_ccpvdz_fc", 1);
         config.resources.devices = devices.to_vec();
         let run = ran(config);
         let out = run.plan.output(CcsdDensityStep);

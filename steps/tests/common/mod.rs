@@ -43,7 +43,8 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep, plan, run,
+    CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep,
+    plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -202,40 +203,131 @@ pub fn runs() -> PathBuf {
     data("runs")
 }
 
-/// The fixture `case`'s config, `runs/<case>.toml`, read with `top`
-/// (top-level keys) before its tables and `tables` after them: its
-/// `output` unset, NaN-filled.
-fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
+/// The tables a fixture's config may hold before its first downstream
+/// one: the SCF's chain. A table past them (`[ccsd]`) is a downstream
+/// step the run directory holds the files of too.
+const UPSTREAM_TABLES: [&str; 6] = ["molecule", "basis", "eri", "scf", "guess", "resources"];
+
+/// The fixture `case`'s config text, `runs/<case>.toml`, cut at its first
+/// downstream table: the SCF's part, then the downstream steps' tables
+/// (empty for a fixture that holds the SCF's files alone).
+fn fixture_text(case: &str) -> (String, String) {
     let path = runs().join(format!("{case}.toml"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let downstream = |line: &str| {
+        line.trim_start().strip_prefix('[').is_some_and(|rest| {
+            let name = rest.split([']', '.']).next().unwrap_or_default();
+            !UPSTREAM_TABLES.contains(&name)
+        })
+    };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut first = lines
+        .iter()
+        .position(|l| downstream(l))
+        .unwrap_or(lines.len());
+    // The comment lines directly above the first downstream table are its.
+    while first > 0 && first < lines.len() && lines[first - 1].trim_start().starts_with('#') {
+        first -= 1;
+    }
+    let at: usize = lines[..first].iter().map(|l| l.len()).sum();
+    (text[..at].to_owned(), text[at..].to_owned())
+}
+
+/// The fixture `case`'s config, its SCF's part of `runs/<case>.toml`
+/// ([`fixture_text`]) read with `top` (top-level keys) before its tables
+/// and `tables` after them: its `output` unset, NaN-filled.
+fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
+    let (text, _) = fixture_text(case);
     let mut config = Config::parse(&format!("{top}{text}{tables}"), &runs()).unwrap();
     config.output = None;
     config.resources.nan_fill = true;
     config
 }
 
+/// The fixture `case`'s whole config, the downstream tables its run
+/// directory holds the files of included, as its writer reads it.
+fn fixture_whole(case: &str) -> Config {
+    let (upstream, downstream) = fixture_text(case);
+    Config::parse(&format!("{upstream}{downstream}"), &runs()).unwrap()
+}
+
+/// Whether `config`, built over the fixture `case`, loads the CCSD from
+/// `case`'s run directory: the directory holds the amplitudes, the config
+/// plans a step that reads them (`ccsd_lambda` and the rest of the
+/// gradient's chain under `[gradient]`, or `[eom]`), so the CCSD is not
+/// the step tested; its `[ccsd] frozen_core` is then the fixture's, so
+/// the files are of its shape.
+///
+/// # Panics
+/// Where the directory holds the amplitudes and the config plans a step
+/// that reads them at another `frozen_core`: the case would iterate a
+/// CCSD whose files a fixture can hold, so it takes the fixture of its
+/// frozen count (`h2o_ccpvdz_fc`'s beside `h2o_ccpvdz`'s), spelled in
+/// `tables`, or runs the chain under a `FULL CHAIN` reason.
+fn loads_ccsd(case: &str, config: &Config) -> bool {
+    let reads = config.written::<fb_steps::Gradient<fb_steps::Scf>>()
+        || config.written::<fb_steps::EomStep>();
+    if !(config.written::<CcsdStep>() && reads && runs().join(case).join("ccsd_t1.npy").is_file()) {
+        return false;
+    }
+    let (held, asked) = (
+        fixture_whole(case).options::<CcsdStep>().frozen_core,
+        config.options::<CcsdStep>().frozen_core,
+    );
+    assert!(
+        held == asked,
+        "{case}: the run directory holds the CCSD at frozen_core {held:?} and the case asks \
+         {asked:?}: load the fixture of its frozen count, spelling frozen_core in the tables \
+         (docs/testing.md, \"The steps' tests\")"
+    );
+    true
+}
+
 /// The config of the run the TOML tables `tables` request over the
-/// reference case `case` (`"[gradient]\n"`), every step upstream of it with files loaded from the case's committed run
-/// directory, `runs/<case>` (`docs/testing.md`, "The steps' tests"): its
+/// reference case `case` (`"[gradient]\n"`), every step upstream of the
+/// one tested whose files the case's committed run directory, `runs/<case>`,
+/// holds loaded from it (`docs/testing.md`, "The steps' tests"): its
 /// geometry, charge, multiplicity, sets and `[eri]` the fixture's, `input`
-/// the directory and `[scf] load = true`; a Hessian's CPHF at
-/// [`TIGHT_CPHF`]; `output` unset, NaN-filled. The
-/// fixtures hold the SCF's files, so the SCF is the step loaded; the
-/// steps before it run, and so does the ERI, whose `b.npy` is not
-/// committed (`docs/step_files.md`, "B's layout"). A downstream step's
-/// device case builds its config here, or says why it runs the chain
+/// the directory and `[scf] load = true`; `[ccsd] load = true` where the
+/// directory holds the CCSD's amplitudes and `tables` plan a step
+/// downstream of it at the fixture's `frozen_core`, which `tables` then
+/// spell (a key set on the returned config is not seen); a Hessian's
+/// CPHF at [`TIGHT_CPHF`]; `output` unset, NaN-filled. The steps between
+/// run, and so does the ERI, whose `b.npy` is not committed
+/// (`docs/step_files.md`, "B's layout"). A downstream step's device case
+/// builds its config here, or says why it runs the chain
 /// (`// FULL CHAIN: <reason>`), which `fb-doc-check`'s
 /// `tests/full_chain.rs` holds.
 ///
 /// # Panics
-/// If the fixture's config cannot be read or parsed with `tables`.
+/// If the fixture's config cannot be read or parsed with `tables`, or the
+/// directory holds the CCSD at another `frozen_core` than `tables` ask of
+/// a step that reads it.
 pub fn loaded(case: &str, tables: &str) -> Config {
     let mut config = fixture_config(case, &format!("input = \"{case}\"\n"), tables);
     config.options_mut::<ScfStep>().load = true;
+    if loads_ccsd(case, &config) {
+        config.options_mut::<CcsdStep>().load = true;
+    }
     if config.written::<fb_steps::Hessian<fb_steps::Scf>>() {
         config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     }
     config
+}
+
+/// The CCSD gradient's chain, `[ccsd]` with `[gradient]`, over the
+/// fixture `case` through [`loaded`], `frozen` orbitals frozen, at the
+/// CCSD cases' tolerances, `energy_tolerance` 1e-11 and
+/// `amplitude_tolerance` 1e-9: the CCSD loaded where the fixture holds it
+/// at `frozen`, converged tighter than these.
+pub fn ccsd_gradient(case: &str, frozen: usize) -> Config {
+    loaded(
+        case,
+        &format!(
+            "[ccsd]\nfrozen_core = {frozen}\nenergy_tolerance = 1e-11\n\
+             amplitude_tolerance = 1e-9\n[gradient]\n"
+        ),
+    )
 }
 
 /// The regeneration command of the fixture `case`.
@@ -275,6 +367,67 @@ pub fn stale(case: &str, dir: &Path) -> Option<String> {
              iterations (at most {SEEDED_ITERATIONS}) and ended {off:.1e} Eh off its energy \
              (at most {ENERGY_BAR:e}); regenerate it with `{}` and record the card and the \
              revision in runs/provenance.json",
+            dir.display(),
+            rewrite_command(case)
+        )
+    })
+}
+
+/// The bar on a fixture's CCSD amplitudes against the tree's, each
+/// element: both runs stop at an update of 1e-10 in 2-norm
+/// ([`stale_ccsd`]'s config is the fixture's), so each is within a few
+/// times that of the fixed point at the same SCF; ten times that leaves
+/// rounding and the two paths' stopping points room, and a planted 1e-3
+/// none.
+pub const AMPLITUDE_BAR: f64 = 1e-8;
+
+/// Why the CCSD files of the run directory `dir`, `case`'s or a copy of
+/// it, are stale against the tree, or `None` when they are not: the
+/// fixture's whole config ([`fixture_text`]) with its SCF loaded from
+/// `dir`, the CCSD iterated afresh, ends off `dir`'s `ccsd.json` energy
+/// by more than [`ENERGY_BAR`] or off its `ccsd_t1.npy` or `ccsd_t2.npy`
+/// by more than [`AMPLITUDE_BAR`] in an element. A change to the CCSD, or
+/// to anything upstream that keeps the SCF's guard, moves one or the
+/// other; the message names the regeneration command.
+///
+/// # Panics
+/// If the fixture's config cannot be parsed, the run fails, or a file of
+/// `dir` cannot be read.
+pub fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
+    let (upstream, downstream) = fixture_text(case);
+    let top = format!("input = \"{}\"\n", dir.display());
+    let mut config = Config::parse(&format!("{top}{upstream}{downstream}"), &runs()).unwrap();
+    config.output = None;
+    config.resources.nan_fill = true;
+    config.options_mut::<ScfStep>().load = true;
+    let fresh = run(config, Backing::Real).expect("the fixture's CCSD runs");
+    let out = fresh.plan.output(CcsdStep);
+    let recorded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("ccsd.json")).unwrap()).unwrap();
+    let off = (out.energy() - recorded["energy"].as_f64().unwrap()).abs();
+    let amplitude = |file: &str, held: &[f64]| {
+        let path = dir.join(file);
+        let shape = fb_io::npy::read_npy_shape(&path).unwrap();
+        let mut read = vec![0.0; shape.iter().product()];
+        assert_eq!(read.len(), held.len(), "{file}'s length");
+        fb_io::npy::read_npy_c_into(&path, &shape, &mut read).unwrap();
+        max_abs_difference(&read, held)
+    };
+    let (t1, t2) = (
+        amplitude("ccsd_t1.npy", out.t1()),
+        amplitude("ccsd_t2.npy", out.t2()),
+    );
+    println!(
+        "{case}: the CCSD afresh, {} iterations, {off:.1e} Eh off the recorded energy, \
+         amplitudes off by {t1:.1e} (t1) and {t2:.1e} (t2)",
+        out.iterations()
+    );
+    (off > ENERGY_BAR || t1 > AMPLITUDE_BAR || t2 > AMPLITUDE_BAR).then(|| {
+        format!(
+            "{}: the fixture's CCSD is stale: iterated afresh from its SCF it ended {off:.1e} \
+             Eh off its energy (at most {ENERGY_BAR:e}) and its amplitudes {t1:.1e} (t1) and \
+             {t2:.1e} (t2) off its files' (at most {AMPLITUDE_BAR:e}); regenerate it with \
+             `{}` and record the card and the revision in runs/provenance.json",
             dir.display(),
             rewrite_command(case)
         )

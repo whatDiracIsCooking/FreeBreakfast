@@ -468,8 +468,11 @@ downstream step has a run directory committed under
 `steps/tests/data/runs/<case>/`, the output of the `free-breakfast` binary
 on `<case>.toml` beside it, written whole as a run writes it: the record
 (`budget.txt`, `config.toml`, the xyz file, `timing.json`) and the files of
-every step that writes by default, today the SCF's. `provenance.json`
-there names the command, the card and the revision. Each config is the
+every step that writes by default, the SCF's, and of a downstream step
+whose table the config spells past the SCF's with `write = true`, the
+CCSD's amplitudes (`h2o_ccpvdz`, and `h2o_ccpvdz_fc` with oxygen's 1s
+frozen, the same SCF). `provenance.json` there names the command, the
+card and the revision. Each config is the
 reference's geometry, charge, multiplicity and sets, the SCF at the tight
 tolerances the references take; PySCF's orbitals are no source, its
 built-in contractions differing from the tree's documents.
@@ -479,7 +482,10 @@ step upstream of the one tested whose files it holds. A load reads sizes
 alone ("Loading"), so the directory is guarded: an SCF over its config
 seeded from its `orbitals.npy` (`[guess] type = "orbitals"`) converges
 within 2 iterations to the energy in its `scf.json`, at 1e-9 Eh, or the
-guard fails naming the command. The ERI writes nothing there: `b.npy` is
+guard fails naming the command; where it holds the CCSD's amplitudes,
+the CCSD iterated afresh from that SCF ends within 1e-9 Eh of
+`ccsd.json`'s energy and 1e-8 of each amplitude, or the guard fails the
+same way. The ERI writes nothing there: `b.npy` is
 the largest file of a run and its load changes the host slab's budget
 ("B's layout").
 

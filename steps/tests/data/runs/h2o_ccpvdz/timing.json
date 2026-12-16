@@ -1,107 +1,313 @@
 {
-  "budget": 2695359,
-  "execute": 276349281,
+  "budget": 109203003,
+  "execute": 397821331,
   "profile": "release",
-  "setup": 164594361,
+  "setup": 445746126,
   "steps": [
     {
-      "began": 22740,
-      "ended": 189878162,
-      "held": 27650,
+      "began": 27411,
+      "ended": 6564720,
+      "held": 38391,
       "loaded": false,
       "locks": [],
       "name": "overlap",
-      "released": 189876822,
-      "run": 189842612,
+      "released": 6564300,
+      "run": 6487768,
       "scopes": [],
-      "sync": 6430,
-      "waited": false
+      "sync": 29181,
+      "write": 0
     },
     {
-      "began": 22750,
-      "ended": 189907092,
-      "held": 27650,
+      "began": 23071,
+      "ended": 6834424,
+      "held": 33911,
       "loaded": false,
       "locks": [],
       "name": "core_hamiltonian",
-      "released": 189906142,
-      "run": 189873592,
+      "released": 6834064,
+      "run": 6477838,
       "scopes": [],
-      "sync": 4950,
-      "waited": false
+      "sync": 305285,
+      "write": 0
     },
     {
-      "began": 16970,
-      "ended": 95241,
-      "held": 19470,
+      "began": 23061,
+      "ended": 228444,
+      "held": 37151,
       "loaded": false,
       "locks": [],
       "name": "guess",
-      "released": 94731,
-      "run": 69031,
+      "released": 227974,
+      "run": 122182,
       "scopes": [],
-      "sync": 6190,
-      "waited": false
+      "sync": 53781,
+      "write": 0
     },
     {
-      "began": 189881732,
-      "ended": 232364688,
-      "held": 189889532,
+      "began": 6566440,
+      "ended": 101009839,
+      "held": 12478179,
       "loaded": false,
       "locks": [
         "Gpu(0)"
       ],
       "name": "orthogonalizer",
-      "released": 232359558,
-      "run": 42461426,
+      "released": 101009289,
+      "run": 88474439,
       "scopes": [],
-      "sync": 12730,
-      "waited": false
+      "sync": 48191,
+      "write": 0
     },
     {
-      "began": 23870,
-      "ended": 189883162,
-      "held": 32410,
+      "began": 201283,
+      "ended": 12329947,
+      "held": 203463,
       "loaded": false,
       "locks": [],
       "name": "metric",
-      "released": 189882512,
-      "run": 189845892,
+      "released": 12329357,
+      "run": 12093363,
       "scopes": [],
-      "sync": 4130,
-      "waited": false
+      "sync": 28410,
+      "write": 0
     },
     {
-      "began": 189885112,
-      "ended": 246092022,
-      "held": 232370788,
+      "began": 101018099,
+      "ended": 274193570,
+      "held": 101020909,
       "loaded": false,
       "locks": [
         "Manager(Eri)",
         "Gpu(0)"
       ],
       "name": "eri",
-      "released": 246089602,
-      "run": 13713814,
+      "released": 274192680,
+      "run": 173100560,
       "scopes": [],
-      "sync": 6430,
-      "waited": true
+      "sync": 64081,
+      "write": 0
     },
     {
-      "began": 246095213,
-      "ended": 276314261,
-      "held": 246098253,
-      "loaded": false,
+      "began": 274197380,
+      "ended": 274649597,
+      "held": 274199990,
+      "loaded": true,
       "locks": [
         "Manager(Eri)",
         "Gpu(0)"
       ],
       "name": "scf",
-      "released": 276312021,
-      "run": 30204938,
+      "released": 274649167,
+      "run": 157203,
       "scopes": [],
-      "sync": 9420,
-      "waited": false
+      "sync": 44891,
+      "write": 243483
+    },
+    {
+      "began": 274650817,
+      "ended": 278540146,
+      "held": 274651907,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "mo_store",
+      "released": 278539756,
+      "run": 3826268,
+      "scopes": [],
+      "sync": 57791,
+      "write": 0
+    },
+    {
+      "began": 278541166,
+      "ended": 397778201,
+      "held": 278542246,
+      "loaded": false,
+      "locks": [
+        "Gpu(0)"
+      ],
+      "name": "ccsd",
+      "released": 397777371,
+      "run": 118809208,
+      "scopes": [
+        {
+          "blocked": 926794,
+          "count": 1,
+          "level": "debug",
+          "name": "start",
+          "scopes": [
+            {
+              "blocked": 521548,
+              "count": 1,
+              "level": "debug",
+              "name": "dress",
+              "scopes": [],
+              "syncs": 3,
+              "total": 3673436
+            }
+          ],
+          "syncs": 5,
+          "total": 59884627
+        },
+        {
+          "blocked": 9615634,
+          "count": 17,
+          "level": "debug",
+          "name": "turn",
+          "scopes": [
+            {
+              "blocked": 0,
+              "count": 17,
+              "gpu": 0,
+              "level": "debug",
+              "name": "upload",
+              "scopes": [],
+              "syncs": 0,
+              "total": 161301
+            },
+            {
+              "blocked": 0,
+              "count": 17,
+              "gpu": 0,
+              "level": "debug",
+              "name": "ladder",
+              "scopes": [
+                {
+                  "blocked": 0,
+                  "count": 170,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "rows",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 5740
+                },
+                {
+                  "blocked": 0,
+                  "count": 170,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "tile",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 1009675
+                },
+                {
+                  "blocked": 0,
+                  "count": 340,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "ladder",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 1891529
+                },
+                {
+                  "blocked": 0,
+                  "count": 17,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "download",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 841
+                }
+              ],
+              "syncs": 0,
+              "total": 2973206
+            },
+            {
+              "blocked": 0,
+              "count": 17,
+              "gpu": 0,
+              "level": "debug",
+              "name": "residual",
+              "scopes": [],
+              "syncs": 0,
+              "total": 3533051
+            },
+            {
+              "blocked": 11040,
+              "count": 17,
+              "gpu": 0,
+              "level": "debug",
+              "name": "download",
+              "scopes": [],
+              "syncs": 17,
+              "total": 23190
+            },
+            {
+              "blocked": 0,
+              "count": 17,
+              "level": "debug",
+              "name": "sum",
+              "scopes": [],
+              "syncs": 0,
+              "total": 91206
+            },
+            {
+              "blocked": 9604594,
+              "count": 16,
+              "level": "debug",
+              "name": "dress",
+              "scopes": [],
+              "syncs": 48,
+              "total": 12315908
+            }
+          ],
+          "syncs": 65,
+          "total": 19152333
+        },
+        {
+          "blocked": 36917888,
+          "count": 17,
+          "level": "debug",
+          "name": "update",
+          "scopes": [
+            {
+              "blocked": 0,
+              "count": 17,
+              "level": "debug",
+              "name": "jacobi",
+              "scopes": [],
+              "syncs": 0,
+              "total": 171492
+            },
+            {
+              "blocked": 0,
+              "count": 17,
+              "level": "debug",
+              "name": "diis",
+              "scopes": [],
+              "syncs": 0,
+              "total": 1476081
+            },
+            {
+              "blocked": 0,
+              "count": 17,
+              "level": "debug",
+              "name": "energy",
+              "scopes": [],
+              "syncs": 0,
+              "total": 766704
+            },
+            {
+              "blocked": 36917888,
+              "count": 17,
+              "level": "debug",
+              "name": "download",
+              "scopes": [],
+              "syncs": 17,
+              "total": 37169369
+            }
+          ],
+          "syncs": 17,
+          "total": 39680627
+        }
+      ],
+      "sync": 40321,
+      "write": 380616
     }
   ]
 }
