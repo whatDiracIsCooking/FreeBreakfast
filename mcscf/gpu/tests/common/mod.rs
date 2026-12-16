@@ -30,6 +30,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 pub mod fd;
 pub mod nevpt2_hessian;
 pub mod pass;
+pub mod point_lagrangian;
 pub mod qd_point;
 pub mod reference_point;
 pub mod water;
