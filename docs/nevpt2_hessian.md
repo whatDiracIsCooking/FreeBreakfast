@@ -1231,29 +1231,33 @@ Memory is in MiB. The device peak is the process's `used_memory` from
 run (H₂ in STO-3G, RHF). The host peak is the child's `ru_maxrss` from
 `getrusage`. This host has no `/usr/bin/time`, which reads the same
 field. The idle run's peak was 374 MiB, most of it the CUDA libraries.
-`budget.txt`'s "heap, unbudgeted" row reads "not measured" in every run:
-the binary installs no allocation record ([`memory.md`](memory.md), "The
-budget"), only the steps' test binaries do. Every measured peak is above
-its charge, and #4290 holds what each excess is:
+`budget.txt`'s "heap, unbudgeted" row reads "not measured" in these
+runs: the binary at 8ba4c8f8c installed no allocation record. Since
+#4290 it installs one, report-only ([`memory.md`](memory.md), "The
+budget"). Every measured peak is above its charge, and #4290 measured
+what each excess is, rerunning S1's SC, S2's SC and S2's QD-PC at fixed
+weights:
 
-- **Device.** The peak less the context is 1.25 GiB past the charge at S1
-  and 1.62 to 1.65 GiB past it at S2. The largest single rise, 0.6 to
-  1.0 GiB, comes when the derivative kernels first run (`skeleton`,
-  `casscf_df_hessian`). The whole excess is 12.3 KB a lane at S1 and 16.4 KB at S2
-  over 104,448 resident lanes (68 SMs × 1536), under the stack of the
-  largest second-derivative three-centre kernel the basis reaches
-  (`ssd2eri3_d6`, 15.8 and 20.4 KB, `cuobjdump -res-usage`): CUDA's
-  kernel stack, held once per context for the largest kernel run, and
-  not measured directly. The stack is outside the budget by decision,
-  and the device margin covers it ([`memory.md`](memory.md), "Caps and
-  margins").
-- **Host.** The resident set's anonymous part (`RssAnon`, sampled
-  every 100 ms in a second run of the same config) rises 122 MiB above
-  the empty run's at S1's SC (charge 19 MiB), 192 MiB at S2's SC (87)
-  and 255 MiB at S2's QD-PC (90). That is past the pinned and heap
-  charge, and the binary cannot say whose it is: the driver's own (lazy
-  module loads from the 360 MB integrals kernel library) or the Rust
-  heap past the small-scratch policy.
+- **Device: the kernel stack.** The peak less the context is 1258 MiB
+  past the charge at S1 and 1665 to 1670 MiB past it at S2. The
+  context's stack limit (`cuCtxGetLimit`, polled every 50 ms) rises from
+  1024 B to 13,280 B at S1 and 17,152 B at S2 as the derivative kernels
+  first run, and setting those limits in a fresh context takes 1222 and
+  1606 MiB, the rise times 104,448 resident lanes (68 SMs × 1536). That
+  is 97 % of the excess at S1 and 96 % at S2. The 36 to 64 MiB left is
+  under the 560 MiB the kernel libraries' modules take loaded eagerly, so
+  it is the modules the run loads lazily. Both are outside the budget by
+  decision (#1854), and the device margin covers them
+  ([`memory.md`](memory.md), "Caps and margins").
+- **Host: the driver's.** The resident set's anonymous part (`RssAnon`,
+  sampled every 100 ms) rises 140 MiB above the empty run's at S1's SC
+  (charge 19 MiB), 205 MiB at S2's SC (87) and 269 MiB at S2's QD-PC
+  (90). Of the 121, 117 and 179 MiB past the charge, the unbudgeted heap
+  row is 2.6, 10.8 and 52.3 MiB. The process's whole Rust heap, its heap
+  slabs included, never passes 9.4, 38.4 and 79.7 MiB, so at least 106
+  to 126 MiB a run is no Rust allocation: it is the driver's and the
+  CUDA libraries' own, which an eager module load raises to 1.9 GiB on
+  the empty run.
 
 Where the time goes:
 
