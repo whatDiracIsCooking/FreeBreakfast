@@ -16,7 +16,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   786.55 KiB
 scratch (packed)           9.41 MiB     2.60 MiB            -
-  plain sum               17.77 MiB     5.39 MiB            -
+  plain sum               17.77 MiB     5.40 MiB            -
   lower bound              9.41 MiB     2.60 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -36,7 +36,7 @@ scratch device 0: packed 9.41 MiB, plain sum 17.77 MiB, lower bound 9.41 MiB (ca
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 2.60 MiB, plain sum 5.39 MiB, lower bound 2.60 MiB (casscf_df_hessian)
+scratch pinned 0: packed 2.60 MiB, plain sum 5.40 MiB, lower bound 2.60 MiB (casscf_df_hessian)
   casscf                 287.75 KiB at offset 0 B
   casscf_df_hessian        2.60 MiB at offset 0 B
   casscf_hessian           2.25 KiB at offset 0 B

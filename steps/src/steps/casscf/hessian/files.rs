@@ -43,7 +43,9 @@ pub struct CasscfHessianResponseOutput {
     pub(super) terms: HeapSlab<f64>,
     pub(super) products: HeapSlab<usize>,
     pub(super) residuals: HeapSlab<f64>,
-    /// With dynamic weights g_s·λ^x at `s + nroots x`; empty at fixed.
+    /// With dynamic weights g_s·λ^x at `s + nroots x`, and beside a QD
+    /// `[nevpt2]` each root's D_x a_r past it, laid out the same; empty at
+    /// fixed.
     pub(super) g_lambda: HeapSlab<f64>,
     pub(super) rho: f64,
     /// The columns a batch of the solve takes.
@@ -125,7 +127,27 @@ impl CasscfHessianResponseOutput {
     /// dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x. Empty at fixed weights.
     #[must_use]
     pub fn g_lambda(&self) -> &[f64] {
-        &self.g_lambda
+        self.g_lambda_and_d_a().0
+    }
+
+    /// Beside a QD `[nevpt2]` with dynamic weights, each root's D_x a_r =
+    /// z·g_r^(x) + z·H_r·λ^x at `r + nroots x`, a_r = z·g_r against NEVPT2's
+    /// z, the total derivative `dynamic_first` takes
+    /// (`docs/nevpt2_hessian.md`, "Dynamic weights"): z·g_r^(x)
+    /// `casscf_df_hessian`'s and z·H_r·λ^x a one-hot product a root over Λ
+    /// and z. Empty otherwise.
+    #[must_use]
+    pub fn d_a(&self) -> &[f64] {
+        self.g_lambda_and_d_a().1
+    }
+
+    /// [`Self::g_lambda`] and [`Self::d_a`]: the slab's halves beside a
+    /// QD `[nevpt2]`, its whole and nothing elsewhere, `nroots × n_x` each,
+    /// which λ_c's `dim × nroots × n_x` gives.
+    fn g_lambda_and_d_a(&self) -> (&[f64], &[f64]) {
+        let dim = self.sets.0.count() * self.sets.1.count();
+        let half = self.lambda_ci.len() / dim.max(1);
+        self.g_lambda.split_at(half.min(self.g_lambda.len()))
     }
 
     /// The probe column's Rayleigh quotient, a bound above H̃'s least

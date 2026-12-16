@@ -3,7 +3,8 @@
 //! and its host first derivatives from `hessian_shell`'s store, around
 //! [`fb_mcscf::df_hessian::body`] (#3886); beside a QD `[nevpt2]` its
 //! weights, multipliers and ζ `nevpt2_response`'s, around
-//! [`fb_mcscf::df_hessian::body_with_zeta`] (#4126).
+//! [`fb_mcscf::df_hessian::body_with_zeta`] (#4126), and with dynamic
+//! weights its mix v, the walk one-hot on every root (#4229).
 
 use std::ops::Range;
 
@@ -106,7 +107,14 @@ pub(super) fn compute(
             CasscfDfHessianStep::NAME
         )));
     }
-    let mix = response.as_ref().filter(|_| dynamic).map(|r| r.mix());
+    // With dynamic weights the mix v: casscf_response's, or beside a QD
+    // [nevpt2] nevpt2_response's ρ + q + u.
+    let mix = match (&lagrangian, &response) {
+        _ if !dynamic => None,
+        (Some(l), _) => Some(l.mix()),
+        (None, Some(r)) => Some(r.mix()),
+        (None, None) => None,
+    };
     // The converged dynamic weights' refusals, before any device work.
     if let (Some(_), Some(beta)) = (mix, shared.options::<CasscfStep>().dynamic_weights_beta) {
         dynamic::refused(weights, beta)?;
@@ -126,16 +134,11 @@ pub(super) fn compute(
         (Some(l), _) => Some(ResponseZ {
             device: l.multipliers(),
             theta: l.theta(),
-            roots: [&[]; 3],
         }),
-        (None, Some(z)) => {
-            let [z_o, z_c, z_theta, _] = z.roots();
-            Some(ResponseZ {
-                device: z.z(),
-                theta: z.theta(),
-                roots: [z_o, z_c, z_theta],
-            })
-        }
+        (None, Some(z)) => Some(ResponseZ {
+            device: z.z(),
+            theta: z.theta(),
+        }),
         (None, None) => None,
     };
     let zeta = lagrangian

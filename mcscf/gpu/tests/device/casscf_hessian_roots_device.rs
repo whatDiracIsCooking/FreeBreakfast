@@ -571,7 +571,6 @@ impl Step<Run> for BodyS {
             z: Some(ResponseZ {
                 device: (&eri.z[0], &eri.z[1]),
                 theta: &j.z.2,
-                roots: [&[], &[], &[]],
             }),
             mix: None,
         };
@@ -756,6 +755,7 @@ impl Step<Run> for CpS {
             products,
             residuals,
             g_lambda: &mut [],
+            d_a: &mut [],
             rho,
             columns: stack_columns(n_atom),
         };

@@ -32,8 +32,9 @@
 //! (1 + M W′) Gᵀλ^x by Woodbury's own identity (Gᵀλ = b, (1 + M W′) b =
 //! Gᵀλ₀, M = −Gᵀ Z_o over `casscf_response`'s roots), misses by more than
 //! ten times the bar at β = 10. The columns' unreduced residuals, with
-//! `G W′ Gᵀ λ_o`, are printed, not gated: the Woodbury correction is
-//! outside the bound the block solve's stops hold (#3403).
+//! `G W′ Gᵀ λ_o`, are each under [`RESPONSE_TOLERANCE`]: the block solve
+//! refines a column for the roots' own residual (#3775,
+//! `docs/casscf_hessian.md`, "The bound on the response tolerance").
 //!
 //! **The Hessian, one run a root and β.** H_I·d along each of the file's
 //! two directions against its `hessian_direction`, within twice its
@@ -63,8 +64,24 @@
 //! and the Hessian equals the all-resident run's within [`WALKED_BAR`] of
 //! its largest element.
 //!
-//! Each β, and the walk, is a slow case, which returns at once under
-//! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
+//! **Beside a QD `[nevpt2]`, at β = 3** (#4229, `docs/nevpt2_hessian.md`,
+//! "Dynamic weights"): `dw_qd_nevpt2.json`'s skew H₂CO SA-3, CAS(4,3),
+//! `[nevpt2] quasi_degenerate` SC, the chain by hand to
+//! `casscf_hessian_response` (the config refuses `[hessian]` there until
+//! #4158), the CASSCF converged from its SCF as the reference's was: each
+//! root's d · dE_s/dx = d · (E_s^(x) + V_nn^x + g_s·λ^x), λ^x by Woodbury
+//! over `nevpt2_response`'s roots' solves, against
+//! `dw_qd_nevpt2/dw_casscf_root_gradients.json`'s five-point difference of
+//! the converged roots' energies along its displacement d, within twice
+//! its recorded estimate (each near 4e-7, the energies' 1e-10 over h) plus
+//! [`LOOP_BAR`], what the loop's convergence leaves in the analytic side;
+//! every CP column's unreduced residual under [`RESPONSE_TOLERANCE`]; and
+//! each root's D_x a_r, `nroots × n_x`, there and finite. **The control**:
+//! the same at λ₀, the fixed-weight solve, misses by more than ten bars
+//! for at least one root.
+//!
+//! Each β, the walk and the QD case are slow cases, which return at once
+//! under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -80,11 +97,13 @@ use std::sync::atomic::Ordering;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_core_gpu::flow::{Bus, Plan};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_steps::{
     CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
-    CasscfStep, Config, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, MainBus,
+    CasscfStep, Config, CoreHamiltonianStep, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF,
+    EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -446,12 +465,16 @@ fn each_root_through_lambda(plan: &Plan<MainBus>, case: &serde_json::Value, beta
     let energies = casscf.energies();
     let nr = energies.len();
     let n3 = 3 * plan.bus().shared().dims.n_atom;
+    let largest = cp.residuals().iter().fold(0.0_f64, |l, r| l.max(*r));
     println!(
-        "beta {beta}: the CP columns' unreduced residuals, G W′ Gᵀ λ_o in, largest {:.2e} \
-         (not gated, #3403), products {}, ρ = {:.3e}",
-        cp.residuals().iter().fold(0.0_f64, |l, r| l.max(*r)),
+        "beta {beta}: the CP columns' unreduced residuals, G W′ Gᵀ λ_o in, largest {largest:.2e} \
+         (bar {RESPONSE_TOLERANCE:.0e}), products {}, ρ = {:.3e}",
         cp.products().iter().sum::<usize>(),
         cp.rho()
+    );
+    assert!(
+        largest <= RESPONSE_TOLERANCE,
+        "beta {beta}: a CP column's unreduced residual {largest:e}"
     );
     // M = GᵀY = −Gᵀ Z_o, W′ at the converged energies, column-major.
     let [z_o, _, _, g] = response.roots();
@@ -719,5 +742,153 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
     assert!(
         miss <= WALKED_BAR * largest,
         "the walked Hessian off the resident by {miss:e}"
+    );
+}
+
+/// `dw_qd_nevpt2/dw_casscf_root_gradients.json`, the QD case's reference
+/// (the module doc's "Beside a QD `[nevpt2]`").
+const QD_REFERENCE: &str = "dw_qd_nevpt2/dw_casscf_root_gradients.json";
+
+/// Beside a QD `[nevpt2]` at β = 3: each root's d · dE_s/dx through the CP
+/// columns against the reference's difference of the converged roots'
+/// energies, the columns' residuals and each root's D_x a_r (the module
+/// doc's). Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the reference's geometry has no committed run directory, and
+// the CASSCF is converged from its SCF as the reference's was.
+fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data().join(QD_REFERENCE)).unwrap()).unwrap();
+    let beta = 3.0;
+    let case = (file["cases"].as_array().unwrap().iter())
+        .find(|c| c["beta"].as_f64() == Some(beta))
+        .expect("the case at beta");
+    let mut config: Config = common::reference_config(&file, "casscf_dw_hessian_qd_");
+    config
+        .set_table(
+            "eri",
+            "aux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n",
+        )
+        .unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    let casscf = format!(
+        "ncas = {}\nnelecas = {}\nnroots = {}\ndynamic_weights_beta = {beta:?}\n\
+         conv_tol = 1e-12\nconv_tol_grad = 1e-10\nmax_cycle = 200\n",
+        file["ncas"], file["nelecas"], file["nroots"]
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table("nevpt2", "quasi_degenerate = true\ncontraction = \"sc\"\n")
+        .unwrap();
+    config.set_table("gradient", "root = 0\n").unwrap();
+    let _card = common::hold_the_card();
+    let executor = Executor::new(config.resources.host_task_threads + 1);
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
+        .add(HessianShellStep)
+        .add(CasscfDfHessianStep)
+        .add(CasscfHessianResponseStep);
+    let plan = dag
+        .build(MainBus::setup(config, Backing::Real).expect("setup"))
+        .expect("the plan");
+    plan.budget(&executor).expect("the budget");
+    plan.execute(&executor).expect("the run");
+
+    let casscf = plan.output(CasscfStep);
+    let energies = casscf.energies();
+    let nr = energies.len();
+    for (r, e) in energies.iter().enumerate() {
+        let miss = (e - case["casscf_energies"][r].as_f64().unwrap()).abs();
+        assert!(miss <= ENERGY_BAR, "root {r}'s |dE| = {miss:e}");
+    }
+    let response = plan.output(Nevpt2ResponseStep);
+    let [z_o, _, _, g] = response.roots();
+    assert!(!g.is_empty(), "nevpt2_response keeps the roots' solves");
+    let (cp, stacks) = (
+        plan.output(CasscfHessianResponseStep),
+        plan.output(CasscfDfHessianStep),
+    );
+    let n3 = 3 * plan.bus().shared().dims.n_atom;
+    let nx = n3 + 3;
+    let largest = cp.residuals().iter().fold(0.0_f64, |l, r| l.max(*r));
+    println!(
+        "qd beta {beta}: weights {:?}, v = {:?}; the CP columns' unreduced residuals \
+         largest {largest:.2e} (bar {RESPONSE_TOLERANCE:.0e}), products {}",
+        casscf.weights(),
+        stacks.one_hot(),
+        cp.products().iter().sum::<usize>()
+    );
+    assert!(
+        largest <= RESPONSE_TOLERANCE,
+        "a CP column's unreduced residual {largest:e}"
+    );
+    let (g_lambda, d_a) = (cp.g_lambda(), cp.d_a());
+    assert_eq!(
+        (g_lambda.len(), d_a.len()),
+        (nr * nx, nr * nx),
+        "g_s·λ^x and D_x a_r a root and column"
+    );
+    assert!(d_a.iter().all(|x| x.is_finite()), "D_x a_r is finite");
+    // The control at λ₀ (`each_root_through_lambda`'s): M = −Gᵀ Z_o.
+    let count = g.len() / nr;
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let m: Vec<f64> = (0..nr * nr)
+        .map(|at| {
+            let (row, col) = (at % nr, at / nr);
+            -dot(&g[row * count..][..count], &z_o[col * count..][..count])
+        })
+        .collect();
+    let w_prime = DynamicWeights::new(beta).unwrap().jacobian(energies);
+    let direction = rows(&file["direction"]);
+    let (mut worst, mut control_bars) = (0.0_f64, 0.0_f64);
+    for s in 0..nr {
+        let (mut got, mut control) = (0.0, 0.0);
+        for x in 0..n3 {
+            let b = &g_lambda[x * nr..(x + 1) * nr];
+            let wb: Vec<f64> = (0..nr)
+                .map(|q| (0..nr).map(|t| w_prime[q + nr * t] * b[t]).sum())
+                .collect();
+            let b0 = b[s] + (0..nr).map(|q| m[s + nr * q] * wb[q]).sum::<f64>();
+            let e = stacks.energy_x()[s + nr * x];
+            got += direction[x] * (e + b[s]);
+            control += direction[x] * (e + b0);
+        }
+        let want = &case["gradient"][s];
+        let bar = 2.0 * want["error_estimate"].as_f64().unwrap() + LOOP_BAR;
+        let reference = want["directional"].as_f64().unwrap();
+        let (miss, off) = ((got - reference).abs(), (control - reference).abs());
+        (worst, control_bars) = (worst.max(miss / bar), control_bars.max(off / bar));
+        println!(
+            "qd beta {beta} root {s}: d·dE_s/dx {got:.10e} against {reference:.10e}, off \
+             {miss:.2e} (bar {bar:.2e}); through λ₀ off {off:.2e}"
+        );
+        assert!(miss <= bar, "root {s}: d·dE_s/dx off by {miss:e}");
+    }
+    let moved = d_a.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+    println!(
+        "qd beta {beta}: worst {worst:.3} bars, through λ₀ {control_bars:.1} bars; max \
+         |D_x a_r| {moved:.3e}"
+    );
+    assert!(
+        control_bars > 10.0,
+        "the control at λ₀ meets the reference within ten bars"
     );
 }

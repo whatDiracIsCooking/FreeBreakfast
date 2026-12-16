@@ -2,7 +2,9 @@
 //! `fb_mcscf::df_hessian::cp_response` over them and the step's lease
 //! (#3888), a state average's M¹, S^x and h^x filled from
 //! `hessian_shell`'s store ([`every_first`]); beside a QD `[nevpt2]`
-//! [`cp_columns`](fb_mcscf::df_hessian::cp_columns) alone (#4126).
+//! [`cp_columns`](fb_mcscf::df_hessian::cp_columns) alone (#4126), with
+//! dynamic weights at `nevpt2_response`'s z, mix and roots' solves, its
+//! Woodbury term, g_s·λ^x and each root's D_x a_r (#4229).
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::Lease;
@@ -24,6 +26,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// The step's `compute` (its doc).
 pub(super) fn compute(
@@ -38,6 +41,11 @@ pub(super) fn compute(
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
     let (eri, stacks) = (view.read(EriStep), view.read(CasscfDfHessianStep));
     let z = view.read_optional(CasscfResponseStep);
+    // Beside a QD [nevpt2] with dynamic weights its Lagrangian's z, mix
+    // and roots' solves in casscf_response's place.
+    let qd = view
+        .read_optional(Nevpt2ResponseStep)
+        .filter(|l| !l.roots()[0].is_empty());
     let store = view.read(HessianShellStep);
     let averaged = stacks.one_hot().len() > 1;
     let single = [1.0];
@@ -81,17 +89,33 @@ pub(super) fn compute(
             energy_x: stacks.energy_x(),
             z_g_x: stacks.z_g_x(),
         },
-        z: z.as_ref().map(|z| {
-            let (z_o, z_c) = z.z();
-            CpZ {
-                z_o: part(z_o, 0, z_o.len()),
-                z_c: part(z_c, 0, z_c.len()),
-                theta: z.theta(),
-                mix: z.mix(),
-                roots: z.roots(),
+        z: match (&qd, &z) {
+            (Some(l), _) => {
+                let (z_o, z_c) = l.multipliers();
+                Some(CpZ {
+                    z_o: part(z_o, 0, z_o.len()),
+                    z_c: part(z_c, 0, z_c.len()),
+                    theta: l.theta(),
+                    mix: l.mix(),
+                    roots: l.roots(),
+                })
             }
-        }),
+            (None, Some(z)) => {
+                let (z_o, z_c) = z.z();
+                Some(CpZ {
+                    z_o: part(z_o, 0, z_o.len()),
+                    z_c: part(z_c, 0, z_c.len()),
+                    theta: z.theta(),
+                    mix: z.mix(),
+                    roots: z.roots(),
+                })
+            }
+            (None, None) => None,
+        },
     };
+    // g_s·λ^x, and beside a QD [nevpt2] each root's D_x a_r past it.
+    let half = out.g_lambda.len() / if qd.is_some() { 2 } else { 1 };
+    let (g_lambda, d_a) = out.g_lambda.split_at_mut(half);
     let mut into = CpOutput {
         lambda_orbital: &mut out.lambda_orbital,
         lambda_ci: &mut out.lambda_ci,
@@ -102,7 +126,8 @@ pub(super) fn compute(
         terms: &mut out.terms,
         products: &mut out.products,
         residuals: &mut out.residuals,
-        g_lambda: &mut out.g_lambda,
+        g_lambda,
+        d_a,
         rho: &mut out.rho,
         columns: out.columns,
     };
