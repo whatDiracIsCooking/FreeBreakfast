@@ -1,5 +1,5 @@
 //! `fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product`'s weight
-//! slots with partners in play (tier 4, #4231; `docs/nevpt2_hessian.md`,
+//! slot with partners in play (tier 4, #4231; `docs/nevpt2_hessian.md`,
 //! "The Hessian-vector product", "SC", "Dynamic weights"), at a symmetric
 //! point: `common::water`'s SA2 (0.5, 0.5) water (`Sa`), C2v, at its
 //! canonical orbitals, **unmixed** (where `nevpt2_qd_hessian_product_device.rs`
@@ -13,10 +13,12 @@
 //! its weighted defect 1.1e-8 (measured), accepted under 1e-6. So the
 //! partner's tables are read, unlike off the symmetric point.
 //!
-//! Three directions, each partnered by v with the partners' weight slot
-//! ẇ_b: (b, ẇ_a), (b, 0) and (0, ẇ_a), ẇ_a and ẇ_b unit vectors of two
-//! weights summing to 0 (`TAKEN.directions`' seeds), as a dynamic
-//! weights' ẇ = W′ ė; and the same three with the partners' slot 0.
+//! Three directions, each partnered by v: (b, ẇ_a), (b, 0) and (0, ẇ_a),
+//! ẇ_a a unit vector of two weights summing to 0 (`TAKEN.directions`'
+//! first seed), as a dynamic weights' ẇ = W′ ė. A partner takes no weight
+//! slot (#4258): its ẇ would move γ_SA alone, which reaches the walk only
+//! through ε, and so only Δ and the line's step, which no table the walk
+//! scores reads (`hessian_product`'s "The QD product").
 //!
 //! - **The weight slot against the difference, partners in play**:
 //!   (b, ẇ_a) less (b, 0), and (0, ẇ_a), each's ḣ̄, ẏ, Λ̇ (at the samples
@@ -33,25 +35,12 @@
 //!   energies, Φ^SA, N and Λ's contraction at the point, within 1e-9.
 //!   Written on the gfx1200: the ladder from h to h / 2 moved by at most
 //!   6.6e-10 of an output's largest element (A's).
-//! - **The partner's ẇ moves nothing**: with the partners' slot ẇ_b and
-//!   with it 0, every field and ṗ of every direction within `SAME` = 1e-10
-//!   of its largest, and every ket's weighted defect and every coupling
-//!   defect within 1e-10 of their own (measured: equal to the bit). This
-//!   is what the functional says, not a slot left unread: ẇ keeps the
-//!   point symmetric, so along the partner's ẇ the empty tuple's
-//!   perturber function stays zero, and γ_SA, the one thing ẇ moves, enters
-//!   the builders only through ε (G, then ε_core and ε_virt), which reaches
-//!   the walk's Δ at the point and no second table: N^vv, H^vv, N^uv and
-//!   H^uv, hence η_v, the mean η, ρ_τ and its weight, are the second
-//!   derivatives of N and H along (ḣ_b, Ḃ_b), whose mixed terms with ẇ_b
-//!   vanish (∂N/∂b and ∂H/∂b are 0 at every symmetric weight). At a tuple
-//!   empty by symmetry, ρ_τ does not move with the partner's ẇ.
 //! - **Partners in play**: root 0's report along each of (b, ·) names the
 //!   populated Sijr tuple, and its weighted defect against v is above
 //!   1e-12 and under the refusal's 1e-6; along (0, ẇ_a) nothing is
 //!   populated.
 //!
-//! Slow: the SA solve and two partnered products, each direction's walk
+//! Slow: the SA solve and a partnered product, each direction's walk
 //! with its partner's twelve shifted passes a class.
 
 #![allow(
@@ -84,12 +73,13 @@ use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
 
 use super::nevpt2_qd_hessian_product_device::{
     Bufs, Fields, GAUGE, Held3, SA2, SEED, W, adjoint, direction, dot, download, fields, held3,
-    largest, multipliers, projected, relative, samples, upload, weight_direction, worst,
+    largest, multipliers, projected, samples, upload, weight_direction, worst,
 };
 
 const TEST: &str = "nevpt2_qd_partner_weight_device";
 /// The difference's step, Λ's samples' seed (`nevpt2_qd_hessian_product_device`'s,
-/// which `Held3` and `samples` read) and ẇ_a's and ẇ_b's seeds.
+/// which `Held3` and `samples` read) and ẇ_a's seed beside a second, unread
+/// since #4258, kept so the committed reference's `TAKEN` still matches.
 const TAKEN: fd::Taken = fd::Taken {
     h: 0.000_244_140_625,
     seed: 40_880,
@@ -104,14 +94,12 @@ const V_SEED: u64 = SEED + 51;
 const DIFFERENCE: f64 = 1e-7;
 /// The guard, absolute.
 const GUARD: f64 = 1e-9;
-/// The partner's ẇ against none, of each field's largest.
-const SAME: f64 = 1e-10;
 /// A weighted defect above this reads the partner's tables; the walk
 /// refuses one past 1e-6.
 const SCORED: f64 = 1e-12;
 const REFUSED: f64 = 1e-6;
 
-/// One partnered call's product over the `K` directions, ṗ and reports.
+/// The partnered call's product over the `K` directions, ṗ and reports.
 struct Run1 {
     fields: Fields,
     p_dot: Vec<f64>,
@@ -120,8 +108,7 @@ struct Run1 {
 
 #[derive(Default)]
 struct Got {
-    /// With the partners' slot ẇ_b, then 0.
-    runs: Vec<Run1>,
+    run: Option<Run1>,
     guard: Vec<f64>,
     roots: Vec<f64>,
     base: Held3,
@@ -245,7 +232,6 @@ impl Step<Run<Output, bool>> for Probe {
             let integrals = (part(&*h_mo, 0, m2), part(&*b_mo, 0, qm2));
 
             let w_a = weight_direction(TAKEN.directions[0], n);
-            let w_b = weight_direction(TAKEN.directions[1], n);
             let (ha, ba) = direction(B_SEED, m, q);
             let (hb, bb) = direction(V_SEED, m, q);
             let zero = |len: usize| vec![0.0; len];
@@ -310,8 +296,7 @@ impl Step<Run<Output, bool>> for Probe {
                 }
             }
 
-            // Each call: every direction partnered by v = (ḣ_b, Ḃ_b) with
-            // the partners' weight slot ẇ_b, then 0.
+            // Every direction partnered by v = (ḣ_b, Ḃ_b).
             let (mut ph_all, mut pb_all) = (Vec::new(), Vec::new());
             for _ in 0..K {
                 ph_all.extend(&hb);
@@ -320,8 +305,7 @@ impl Step<Run<Output, bool>> for Probe {
             upload(gpu, &ph_all, ph, &mut bufs.host)?;
             upload(gpu, &pb_all, pb, &mut bufs.host)?;
             let len = K * product_len(&f, ny);
-            for slot in [w_b.clone(), zero(n)] {
-                let slots: Vec<f64> = (0..K).flat_map(|_| slot.clone()).collect();
+            {
                 let result = qd_sc_hessian_product(
                     gpu,
                     &f,
@@ -340,13 +324,12 @@ impl Step<Run<Output, bool>> for Probe {
                         part(&*ph, 0, K * m2),
                         part(&*pb, 0, K * qm2),
                         part(&*pc, 0, K * ny),
-                        Some(&slots),
                     ),
                     &mut part_mut(&mut bufs.product, 0, len),
                     (&mut bufs.host, &mut bufs.work),
                     &mut scratch,
                 )?;
-                got.runs.push(Run1 {
+                got.run = Some(Run1 {
                     fields: fields(gpu, (&bufs.product, K), (m2, qm2, ny), &mut bufs.host)?,
                     p_dot: result.p_dot,
                     reports: result.reports,
@@ -387,7 +370,7 @@ impl Step<Run<Output, bool>> for Probe {
     clippy::too_many_lines,
     reason = "the checks, in the module doc's order"
 )]
-fn at_the_symmetric_point_the_weight_slot_is_the_difference_and_the_partners_moves_nothing() {
+fn at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play() {
     if fb_core_gpu::device::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -398,9 +381,7 @@ fn at_the_symmetric_point_the_weight_slot_is_the_difference_and_the_partners_mov
     let f = s.functional();
     let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
     let (n, ny) = (SA2.len(), SA2.len() * dim);
-    let [with, without] = &got.runs[..] else {
-        unreachable!("two calls")
-    };
+    let with = got.run.as_ref().expect("the partnered call ran");
 
     // Partners in play: root 0's Sijr tuple, populated along b and v.
     let sijr = Class::ALL.iter().position(|c| *c == Class::Sijr).unwrap();
@@ -426,39 +407,6 @@ fn at_the_symmetric_point_the_weight_slot_is_the_difference_and_the_partners_mov
             );
         } else {
             assert_eq!(populated, 0, "along ẇ alone nothing is populated");
-        }
-    }
-
-    // The partner's ẇ moves nothing.
-    for (name, x, y) in [
-        ("ḣ̄", &with.fields.h, &without.fields.h),
-        ("Λ̇", &with.fields.lambda, &without.fields.lambda),
-        ("ẏ", &with.fields.y, &without.fields.y),
-        ("Ẋ", &with.fields.x, &without.fields.x),
-        ("Ȧ", &with.fields.a, &without.fields.a),
-        ("ṗ", &with.p_dot, &without.p_dot),
-    ] {
-        let off = relative(x, y);
-        println!("the partner's ẇ_b against none: {name} off by {off:.1e} of its largest");
-        assert!(
-            off <= SAME,
-            "the partner's ẇ moves {name} by {off:.1e} of its largest"
-        );
-    }
-    for (k, (a, b)) in with.reports.iter().zip(&without.reports).enumerate() {
-        let pairs = a
-            .kets
-            .iter()
-            .zip(&b.kets)
-            .flat_map(|(x, y)| x.defects.iter().zip(&y.defects))
-            .chain(a.coupling_defects.iter().zip(&b.coupling_defects));
-        for (x, y) in pairs {
-            let off = (x - y).abs();
-            println!("direction {k}: a defect {x:.6e} with ẇ_b, {y:.6e} without, off by {off:.1e}");
-            assert!(
-                off <= SAME * y.abs(),
-                "direction {k}: the partner's ẇ moves a defect from {y:e} to {x:e}"
-            );
         }
     }
 

@@ -43,8 +43,8 @@
 //!   most 8.2e-10 of an output's largest element (A's), and the product
 //!   met the difference within 3.7e-10 at worst (ḣ̄).
 //! - **Along ẇ alone with a partner** (#4170, the same case): direction 3
-//!   again, direction 4 its partner with ẇ_b in the partner's weight slot,
-//!   against the same committed difference at the same bar, and against
+//!   again, direction 4's (ḣ, Ḃ, {ċ_r}) its partner (a partner takes no
+//!   weight slot, #4258), against the same committed difference at the same bar, and against
 //!   the unpartnered product's direction 3 within 1e-10 of each field's
 //!   largest element: off the symmetric point no tuple is empty, so the
 //!   walk reads no partner's table and the partner moves nothing.
@@ -918,7 +918,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                     part(&bufs.c_dot, 0, K * ny),
                     None,
                 ),
-                (none, none, none, None),
+                (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
                 (&mut bufs.host, &mut bufs.work),
                 &mut scratch,
@@ -941,7 +941,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                     part(&bufs.c_dot, 0, K * ny),
                     Some(&wd),
                 ),
-                (none, none, none, None),
+                (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
                 (&mut bufs.host, &mut bufs.work),
                 &mut scratch,
@@ -950,15 +950,15 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             got.p_dot = result.p_dot;
             got.sa = fields(gpu, (&bufs.product, K), (m2, qm2, ny), &mut bufs.host)?;
 
-            // Along ẇ alone, direction 4 (ẇ_b in its slot) its partner.
+            // Along ẇ alone, direction 4's (ḣ, Ḃ, {ċ_r}) its partner.
             let one = |k: usize| {
                 (
                     part(&bufs.h_dot, k * m2, m2),
                     part(&bufs.b_dot, k * qm2, qm2),
                     part(&bufs.c_dot, k * ny, ny),
-                    Some(&wd[k * n..(k + 1) * n]),
                 )
             };
+            let (h3, b3, c3) = one(ALONG_W);
             let result = qd_sc_hessian_product(
                 gpu,
                 &f,
@@ -967,7 +967,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (&SA2, part(&bufs.vectors, 0, ny)),
                 (&W, part(&bufs.z, 0, m2)),
                 BATCH,
-                one(ALONG_W),
+                (h3, b3, c3, Some(&wd[ALONG_W * n..(ALONG_W + 1) * n])),
                 one(4),
                 &mut part_mut(&mut bufs.product, 0, product_len(&f, ny)),
                 (&mut bufs.host, &mut bufs.work),
@@ -1002,7 +1002,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (&[1.0], part(&bufs.z, 0, m2)),
                 BATCH,
                 (directions.0, directions.1, directions.2, None),
-                (none, none, none, None),
+                (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
                 (&mut bufs.host, &mut bufs.work),
                 &mut scratch,

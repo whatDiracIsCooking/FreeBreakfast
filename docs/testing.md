@@ -2595,9 +2595,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.
 - `fb-mcscf`'s
-  `at_the_symmetric_point_the_weight_slot_is_the_difference_and_the_partners_moves_nothing`
+  `at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play`
   (`tests/device/nevpt2_qd_partner_weight_device.rs`),
-  `qd_sc_hessian_product`'s weight slots on the unmixed, symmetric water
+  `qd_sc_hessian_product`'s weight slot on the unmixed, symmetric water
   SA2, partners in play at an empty tuple, against the five-point
   difference along ẇ (#4231); `nevpt2_qd_hessian_product_device.rs`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
