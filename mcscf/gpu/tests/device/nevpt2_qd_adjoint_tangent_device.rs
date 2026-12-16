@@ -599,9 +599,16 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 }
 
 /// The module's doc.
+///
+/// Slow (#4242): `nevpt2_qd_hessian_product_device.rs`'s
+/// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = water::run(Probe, ());
     let got = &plan.output(Probe).got;
 
