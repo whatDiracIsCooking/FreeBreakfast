@@ -162,8 +162,9 @@ Z-vector:
   (`fb_mcscf::zvector::Tenants::probe`; [`casscf_hessian.md`](casscf_hessian.md),
   "Config"): H̃ u = −s for a fixed unit s by the same `pcg` to its own
   stop, a residual of 1e-2 / √n over the n pairs (the looser of that and
-  the Z-vector's tolerance; `fb_mcscf::zvector`, "The block solve", 2.,
-  has the argument). A direction with `p·Ap ≤ 0` met on the way, or the
+  the Z-vector's tolerance), each product's CI response at 1e-8 of its
+  right-hand side, the bar's own resolution, or H̃'s stop if looser
+  (`fb_mcscf::zvector`, "The block solve", 2., has both arguments). A direction with `p·Ap ≤ 0` met on the way, or the
   Rayleigh quotient −u·s / u·u at or under 1e-8 of max diag(H), is a
   `Divergence` naming it: the CASSCF stopped at a saddle point of the
   averaged energy, or a singular one, where the gradient is still that

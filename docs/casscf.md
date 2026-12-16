@@ -691,7 +691,15 @@ a root, the same sigmas); its QD-NEVPT2 S1 gradient's Z-vector takes 43
 products, 64 block solves of 55 sweeps (the most 57) and 6451 sigmas,
 256 s with 10117 host waits (15831 a solve a root, 254 s). The seconds
 do not move: a host wait there is the sigmas queued in front of the
-read, not idle latency, so the sigmas are what is left to cut.
+read, not idle latency, so the sigmas are what is left to cut. With
+the probe column's products at a CI response of 1e-8 (its bar's own
+resolution, `fb_mcscf::zvector`, "The block solve", 2.) the same
+Z-vector takes 3340 sweeps and 6102 sigmas, 253 s with 9737 host waits,
+the gradient within 4.8e-11 of before. A warm start of each product's
+response from the last product's δ was measured and not kept: an outer
+CG direction carries a fresh `M H̃ p` part as large as itself, so the
+last δ saves about no sweeps and its start costs a sigma a vector (the
+water's SA-2 block solve, 14288 sigmas cold, 14831 warm).
 
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom

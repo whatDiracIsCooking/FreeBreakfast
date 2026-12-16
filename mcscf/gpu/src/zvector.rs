@@ -76,8 +76,12 @@
 //!    (`PROBE_RESIDUAL`). ρ at or under 1e-8 max diag(H), what each
 //!    product's CI response resolves, or its solve meeting a direction H̃
 //!    is not positive along or the cap, is a `Divergence` calling H̃
-//!    singular. ρ is returned and its products said at debug; the column
-//!    is in no result.
+//!    singular. Its products' CI response is solved to 1e-8 of each
+//!    right-hand side, that resolution, or H̃'s own stop where looser
+//!    (`PROBE_RESPONSE`): a tighter one resolves ρ past what its bar
+//!    reads. ρ is returned and its products said at debug; the column
+//!    is in no result, and H̃'s products keep no state, so the solves
+//!    after it are what they are without it.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
 //!    x_o = 0 solved with no J/K pass, to half `tolerance` (skipped for a
@@ -308,7 +312,9 @@ impl Tenants<'_> {
     /// ([`BlockTenants::solve`], the module's "The block solve", 2.), on
     /// `relaxed` with `diagonal` H's diagonal over the pairs, to
     /// its own stop, the looser of 1e-2 / √n over the n pairs and
-    /// `tolerance`: H̃ u = −s for a fixed unit s, its Rayleigh quotient
+    /// `tolerance`, each product's CI response at 1e-8 of its right-hand
+    /// side or `relaxed`'s own stop if looser, the bar's resolution:
+    /// H̃ u = −s for a fixed unit s, its Rayleigh quotient
     /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back. A Z-vector on H̃ is
     /// [`Tenants::solve`]'s after it, the caller's to run once an H̃: a
     /// state average's saddle point has an H̃ with a negative direction
@@ -532,6 +538,17 @@ const PROBE_SEED: u64 = 978;
 /// within about that share of the converged one, ample against a bar at
 /// 1e-8 of max diag(H).
 const PROBE_RESIDUAL: f64 = 1e-2;
+/// The probe column's CI response inside each product of H̃, relative to
+/// each right-hand side ([`RelaxedHessian::response_tolerance`]'s
+/// sense), where H̃'s own is tighter. A response solved to τ of its
+/// right-hand side leaves each product H̃'s within about τ ‖H‖, so ρ, a
+/// Rayleigh quotient of the products, within about τ ‖H‖ of H̃'s; the bar
+/// is 1e-8 of max diag(H) ≤ ‖H‖ because that is what the default
+/// response, 1e-8, resolves ([`PROBE_BAR`]). At τ = 1e-8 ρ is known to
+/// the bar's own resolution, and a tighter τ (the Z-vector's 1e-2 of its
+/// tolerance, 1e-10 at the floor) buys digits of ρ no decision reads.
+/// The solve's own stop, 1e-2 / √n of a unit s, is far above that error.
+const PROBE_RESPONSE: f64 = 1e-8;
 
 /// The probe's fixed unit right-hand side over `n` pairs, into `into`:
 /// splitmix64's uniform numbers in [−1, 1), normalized.
@@ -556,7 +573,8 @@ fn probe(into: &mut [f64]) {
 /// of H̃'s curvature both solves run: H̃ u = −s for [`probe`]'s s over
 /// the `s.len()` pairs, by `solver` on `relaxed` from zero, preconditioned
 /// by `inverse`, to the looser of [`PROBE_RESIDUAL`] over `√n` and
-/// `tolerance`, −s in `minus` and u in `u`, the reads through `h_io`;
+/// `tolerance`, each product's CI response at [`PROBE_RESPONSE`] or
+/// H̃'s own stop if looser, −s in `minus` and u in `u`, the reads through `h_io`;
 /// ρ = −u·s / u·u back, over `diagonal` H's over the pairs, and its
 /// products said at debug.
 ///
@@ -599,17 +617,20 @@ fn probe_column(
         _ => e,
     };
     let stop = (PROBE_RESIDUAL / (n as f64).sqrt()).max(tolerance);
-    let (sweeps, _) = solver
-        .solve(
-            held,
-            "H̃'s probe column",
-            (&part(minus, 0, n), inverse),
-            &mut part_mut(u, 0, n),
-            (stop, MAX_PRODUCTS, false),
-            &mut [0.0],
-            relaxed,
-        )
-        .map_err(singular)?;
+    // The products' CI response at the bar's resolution, H̃'s own back after.
+    let response = relaxed.tolerance;
+    relaxed.tolerance = response.max(PROBE_RESPONSE);
+    let solved = solver.solve(
+        held,
+        "H̃'s probe column",
+        (&part(minus, 0, n), inverse),
+        &mut part_mut(u, 0, n),
+        (stop, MAX_PRODUCTS, false),
+        &mut [0.0],
+        relaxed,
+    );
+    relaxed.tolerance = response;
+    let (sweeps, _) = solved.map_err(singular)?;
     let gpu = held.gpu(GPU0);
     let host = home(h_io, "probe column's reads");
     let host = turn_read!(gpu.stream().download(host, &part(u, 0, n))?)?;

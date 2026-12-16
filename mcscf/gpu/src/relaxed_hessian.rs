@@ -436,8 +436,10 @@ pub struct RelaxedHessian<'a, 't> {
     /// The weights its products are at ([`RelaxedHessian::at_weights`]),
     /// `weights` unless the caller asks for others.
     at: &'a [f64],
-    /// The CI response's stop ([`RelaxedHessian::response_tolerance`]).
-    tolerance: f64,
+    /// The CI response's stop ([`RelaxedHessian::response_tolerance`]);
+    /// the probe column's products take a looser one of their own
+    /// (`crate::zvector`, "The block solve", 2.).
+    pub(crate) tolerance: f64,
     /// The most a column's CI rows may be left off by its response,
     /// absolute and over every root of weight, at the column's own size:
     /// the block solve's room while it solves its columns
