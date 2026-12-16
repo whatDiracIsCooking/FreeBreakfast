@@ -2,7 +2,8 @@
 //! from the config on `h2o_skew_ccpvdz` (`tests/data/nevpt2_gradient/`'s
 //! fragment, `fb-mcscf`'s `nevpt2_gradient.json` case: skewed water,
 //! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC,
-//! the one chain run of the target; and the step's files' round trip
+//! the SCF and the CASSCF loaded from the `h2o_skew_ccpvdz` run
+//! directory; and the step's files' round trip
 //! (`docs/step_files.md`, "The round-trip tests"). The gradients against
 //! the Richardson values, the water's, formaldehyde's and the frozen-core
 //! water's, are `fb-mcscf`'s `nevpt2_gradient_device` (#3663, #3792).
@@ -32,7 +33,7 @@ use crate::common;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
+use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, ScfStep, run};
 
 /// The gate's bar.
 const GATE: f64 = 1e-8;
@@ -40,18 +41,20 @@ const GATE: f64 = 1e-8;
 const ENERGY_BAR: f64 = 1e-10;
 
 /// The fragment `h2o_skew_ccpvdz.toml` with `extra` after its `[nevpt2]`
-/// line; writing into `output`, and with `input` the CASSCF loaded from
-/// it.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the step's reference, which none holds.
+/// line, the SCF and the CASSCF loaded from the `h2o_skew_ccpvdz` run
+/// directory (`common::loaded`) and written into `output`; with `input`,
+/// both loaded from that run instead.
 fn config(extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
-    let dir = common::data("nevpt2_gradient");
-    let text = std::fs::read_to_string(dir.join("h2o_skew_ccpvdz.toml")).unwrap();
-    let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
-    if input.is_some() {
-        config.options_mut::<CasscfStep>().load = true;
+    let tables = format!(
+        "{}{extra}",
+        common::from_casscf("nevpt2_gradient/h2o_skew_ccpvdz.toml")
+    );
+    let mut config = common::loaded("h2o_skew_ccpvdz", &tables);
+    if let Some(input) = input {
+        config.input = Some(input.to_path_buf());
     }
-    config.input = input.map(Path::to_path_buf);
+    config.options_mut::<ScfStep>().write = Some(true);
+    config.options_mut::<CasscfStep>().write = Some(true);
     config.output = Some(output.to_path_buf());
     config
 }
@@ -61,8 +64,6 @@ fn config(extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
 /// same CASSCF.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the step's reference, which none holds.
 fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
     for contraction in ["sc", "pc"] {
         let base = common::fresh_output(&format!("nevpt2_gradient_{contraction}"));
@@ -71,6 +72,10 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
         let first = config(&format!("{keys}[gradient]\n"), (None, &gradient));
         let tolerance = first.options::<CasscfStep>().response_tolerance;
         let ran = run(first, Backing::Real).expect("the gradient's run");
+        assert!(
+            ran.loaded("scf") && ran.loaded("casscf"),
+            "the SCF and the CASSCF loaded"
+        );
         let out = ran.plan.output(Nevpt2ResponseStep);
         let (residual, products) = out.residual();
         println!(
@@ -108,8 +113,7 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
 /// writing run's, bitwise, read from its record.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the committed run directories hold the SCF alone, and the
-// step reads the CASSCF's solution, which none holds.
+// FULL CHAIN: a round trip, its first run writing what the second reads.
 fn nevpt2_response_files_round_trip() {
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\

@@ -84,8 +84,9 @@ fn config(extra: &str, xyz: Option<&Path>, input: Option<&Path>, output: &Path) 
 /// The chain to `nevpt2_eigenvector_response` of `config`, planned by
 /// hand and run in its output directory, made as `run` makes it: the
 /// SCF's, the CASSCF's and the step.
-// FULL CHAIN: the case's geometry has no committed run directory, and
-// the CASSCF it reads is the reference's, which none holds.
+// FULL CHAIN: the CASSCF at β = 3 is dynamically weighted, another shape
+// than `h2co_skew_ccpvdz_sa3`'s run directory holds, and this slow case is
+// its one reader.
 fn to_term_ii(config: Config) -> Plan<MainBus> {
     let threads = config.resources.host_task_threads + config.resources.devices.len();
     let executor = Executor::new(threads);
@@ -133,8 +134,8 @@ fn dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w()
         return;
     }
     let reference = fd::read(TEST, &TAKEN, "sc");
-    // FULL CHAIN: the case's geometry has no committed run directory, and
-    // the CASSCF it reads is the reference's, which none holds.
+    // FULL CHAIN: the CASSCF at β = 3 is another shape than the run
+    // directory's, and this slow case is its one reader.
     let started = std::time::Instant::now();
     let plan = to_term_ii(config(&extra, None, None, &base));
     let out = plan.output(Nevpt2EigenvectorResponseStep);

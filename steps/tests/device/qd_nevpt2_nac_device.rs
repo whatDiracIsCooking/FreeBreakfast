@@ -42,10 +42,10 @@
 use crate::common;
 
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nac, Nevpt2, run};
+use fb_steps::{CasscfStep, Config, Nac, Nevpt2, ScfStep, run};
 
 /// A compared value's least bar (the module's "The bars").
 const BAR: f64 = 1e-6;
@@ -73,16 +73,20 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 }
 
 /// `case`'s fragment with `extra` after its `[nevpt2]` table, writing
-/// into `output`, and with `input` the CASSCF loaded from it.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+/// into `output` the SCF's and the CASSCF's files beside the step's: those
+/// two loaded from `case`'s run directory (`common::loaded`), or with
+/// `input` both loaded from that run.
 fn config(case: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
-    let dir = common::data("nevpt2_gradient");
-    let text = std::fs::read_to_string(dir.join(format!("{case}.toml"))).unwrap();
-    let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
-    config.options_mut::<CasscfStep>().load = input.is_some();
+    let tables = format!(
+        "{}{extra}",
+        common::from_casscf(&format!("nevpt2_gradient/{case}.toml"))
+    );
+    let mut config = common::loaded(case, &tables);
+    if let Some(input) = input {
+        config.input = Some(input.to_path_buf());
+    }
+    config.options_mut::<ScfStep>().write = Some(true);
     config.options_mut::<CasscfStep>().write = Some(true);
-    config.input = input.map(Path::to_path_buf);
     config.output = Some(output.to_path_buf());
     config
 }
@@ -218,10 +222,8 @@ fn against_the_differences(
 }
 
 /// Every pair of `case` at `contraction`, `pieces = true`, against the
-/// oracles it carries, and the first pair's `nac.json` loaded back. The first run's CASSCF roots are held to
-/// the reference's.
-// FULL CHAIN: the case's geometry has no committed run directory; the
-// first run converges the CASSCF and every other loads it.
+/// oracles it carries, and the first pair's `nac.json` loaded back. The
+/// loaded CASSCF's roots are held to the reference's.
 fn every_pair(case: &str, contraction: &str) {
     let (brute, zeroth) = (reference(case, "brute_force"), reference(case, "coupling"));
     let some = zeroth
@@ -233,16 +235,14 @@ fn every_pair(case: &str, contraction: &str) {
         None => doubles(&some["reference"]["casci_energies"]),
     };
     let base = common::fresh_output(&format!("qd_nevpt2_nac_{case}_{contraction}"));
-    let mut casscf: Option<PathBuf> = None;
     for (at, pair) in some["pairs"].as_array().unwrap().iter().enumerate() {
         let (p, q) = (pair[0].as_u64().unwrap(), pair[1].as_u64().unwrap());
         let label = format!("{case} {contraction} <{p}|d{q}>");
         let output = base.join(format!("{p}{q}"));
         let text = nac(contraction, (p, q), true);
-        let got = coupling(&label, config(case, &text, (casscf.as_deref(), &output)));
-        if casscf.is_none() {
+        let got = coupling(&label, config(case, &text, (None, &output)));
+        if at == 0 {
             roots_are(case, &got.roots, &want_roots);
-            casscf = Some(output.clone());
         }
         let [h, cas, pt2] = got.pieces.clone().expect("pieces = true");
 

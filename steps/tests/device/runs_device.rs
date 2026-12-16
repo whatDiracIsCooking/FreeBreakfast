@@ -115,6 +115,15 @@ fn the_skew_formaldehyde_with_its_sa3_casscf_holds() {
     holds("h2co_skew_ccpvdz_sa3");
 }
 
+/// The H₈ ring's SA-3 CAS(6e,4o) in STO-3G at equal weights,
+/// `qd_nevpt2_gradient/`'s `h8_ring_sto3g_sa3` and `qd_nevpt2.json`'s
+/// `h8_ring_sto3g_sa3_polished`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_h8_ring_with_its_sa3_casscf_holds() {
+    holds("h8_ring_sto3g_sa3");
+}
+
 /// The ammonium cation, `gradient.json`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -157,7 +166,8 @@ fn water_in_cc_pcvdz_holds() {
     holds("h2o_ccpcvdz_accd");
 }
 
-/// The skew water in cc-pVDZ, `hessian.json`'s `h2o`.
+/// The skew water in cc-pVDZ, `hessian.json`'s `h2o`, and its CAS(4,4),
+/// `nevpt2_gradient.json`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_water_in_cc_pvdz_holds() {
