@@ -175,7 +175,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, MoBlocks};
@@ -1056,6 +1056,7 @@ pub(super) fn rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target 
             };
             let e_core = moved(inputs.e_core, along, t, |d| d.e_core);
             let e_virt = moved(inputs.e_virt, along, t, |d| d.e_virt);
+            let shifted = scope!(trace, "rung shift");
             let (at_inputs, at_blocks) = shift(
                 gpu,
                 &lens,
@@ -1065,6 +1066,8 @@ pub(super) fn rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target 
                 &mut held,
                 (&e_core, &e_virt),
             )?;
+            drop(shifted);
+            let _walk = scope!(trace, "rung walk");
             out.push(fixed(
                 gpu,
                 class,

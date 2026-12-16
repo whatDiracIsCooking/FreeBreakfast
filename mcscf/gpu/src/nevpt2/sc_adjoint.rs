@@ -1397,6 +1397,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         let (mut mult_whole, mut region) = split_at_mut(&mut rest, 2 * whole);
 
         // The intermediates, as the forward builds them.
+        let intermediates = scope!(trace, "intermediates");
         let mut at = 0;
         for (k, &which) in built.iter().enumerate() {
             let (done, mut tail) = split_at_mut(&mut made, at);
@@ -1408,6 +1409,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             }
             at += lens[k];
         }
+        drop(intermediates);
         let made = part(&made, 0, made_len);
         gpu.stream().zero(&mut made_bar)?;
         let offsets = offsets(&lens);
@@ -1507,6 +1509,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                         gpu.stream().zero(&mut tables_step)?;
                         (0, count, part_mut(&mut tables_step, 0, 2 * count))
                     };
+                    let _tables = scope!(trace, "tables");
                     let (_, mut from) = split_at_mut(&mut tab, norm_at);
                     let (mut t_norm, mut t_h) = split_at_mut(&mut from, h_at - norm_at);
                     for (terms, table) in [(&norm_terms[..], &mut t_norm), (h_terms, &mut t_h)] {
@@ -1536,6 +1539,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                     } else {
                         (part(&mult_step, 0, count), part(&mult_step, count, count))
                     };
+                    let _terms = scope!(trace, "terms backwards");
                     gpu.stream().zero(&mut xb)?;
                     gpu.stream().zero(&mut yb)?;
                     gpu.stream().zero(&mut h1e_bar)?;
@@ -1612,6 +1616,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         }
 
         // η's bar onto its blocks, then the intermediates backwards.
+        let _backwards = scope!(trace, "intermediates backwards");
         if let (Some((metric, dyall)), Some((eta, s))) = (one_function(class), eta) {
             let (m, d) = (index(metric), index(dyall));
             let (Some(m), Some(d)) = (m, d) else {
