@@ -179,7 +179,7 @@ impl Golden {
 }
 
 /// The first derivatives of S and of `T + V` over every atom.
-fn one_electron<E>(s: &Shared<E>) -> (Vec<f64>, Vec<f64>) {
+pub fn one_electron<E>(s: &Shared<E>) -> (Vec<f64>, Vec<f64>) {
     let n = s.dims.n_ao;
     let atoms = 0..s.water.molecule.natoms() as usize;
     let len = 3 * atoms.len() * n * n;
