@@ -79,7 +79,10 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 fn config(case: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
     let tables = format!(
         "{}{extra}",
-        common::from_casscf(&format!("nevpt2_gradient/{case}.toml"))
+        common::from_casscf(
+            &std::fs::read_to_string(common::data(&format!("nevpt2_gradient/{case}.toml")))
+                .unwrap()
+        )
     );
     let mut config = common::loaded(case, &tables);
     if let Some(input) = input {

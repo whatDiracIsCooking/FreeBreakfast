@@ -47,7 +47,9 @@ const ENERGY_BAR: f64 = 1e-10;
 fn config(extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
     let tables = format!(
         "{}{extra}",
-        common::from_casscf("nevpt2_gradient/h2o_skew_ccpvdz.toml")
+        common::from_casscf(
+            &std::fs::read_to_string(common::data("nevpt2_gradient/h2o_skew_ccpvdz.toml")).unwrap()
+        )
     );
     let mut config = common::loaded("h2o_skew_ccpvdz", &tables);
     if let Some(input) = input {

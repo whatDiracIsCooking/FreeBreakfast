@@ -14,5 +14,6 @@
   "h2co_ccpvdz_sa2": "casscf_gradient.json's h2co_ccpvdz_sa2, its SCF and SA-2 CASSCF, by the same command on its config alone: AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at b0b6c4fe",
   "h2co_skew_ccpvdz_sa3": "casscf_nac.json's h2co_skew_ccpvdz_sa3, its SCF and SA-3 CASSCF, by the same command on its config alone: AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at b0b6c4fe",
   "h2o_skew_ccpvdz": "nevpt2_gradient.json's CAS(4,4) added by the same config with input the committed directory (moved aside to h2o_skew_ccpvdz.old) and [scf] load = true, so the SCF's orbitals.npy and orbital_energies.npy keep their bytes (scf.json gained the writer's newer keys, its numbers the same): AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at e28c9744",
-  "h8_ring_sto3g_sa3": "qd_nevpt2_gradient/h8_ring_sto3g_sa3.json's H8 ring (qd_nevpt2.json's h8_ring_sto3g_sa3_polished), its SCF and SA-3 CASSCF, by the same command on its config alone: AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at e28c9744"
+  "h8_ring_sto3g_sa3": "qd_nevpt2_gradient/h8_ring_sto3g_sa3.json's H8 ring (qd_nevpt2.json's h8_ring_sto3g_sa3_polished), its SCF and SA-3 CASSCF, by the same command on its config alone: AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at e28c9744",
+  "h2nb_sto3g_sa2": "fb-mcscf's nevpt2_hessian/h2nb_sto3g_sa2.json's H2N-B, its SCF and SA-2 CASSCF, by the same command on its config alone: AMD Radeon RX 9060 XT (gfx1200), HIP, release, 2026-12-16, at 492e13c4"
 }

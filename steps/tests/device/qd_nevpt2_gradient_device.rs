@@ -197,7 +197,10 @@ fn every_state_reaches_the_richardson_values(name: &str) {
             let extra = format!("contraction = \"{contraction}\"\n[gradient]\nroot = {k}\n");
             let tables = format!(
                 "{}{extra}",
-                common::from_casscf(&format!("nevpt2_gradient/{name}.toml"))
+                common::from_casscf(
+                    &std::fs::read_to_string(common::data(&format!("nevpt2_gradient/{name}.toml")))
+                        .unwrap()
+                )
             );
             let mut config = common::loaded(name, &tables);
             config.output = Some(output);
