@@ -475,6 +475,76 @@ impl Sigma<'_> {
         y: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        self.shifted_by(gpu, (alpha, beta), layout, (x, y), scratch, |_| 0.0)
+    }
+
+    /// [`Sigma::apply`] less a constant a vector, `Y_j = (H − shifts[j])
+    /// X_j`: the shift joins `e_core` in the one term the kernel scales
+    /// each `c_I` by, `(e_core − shifts[j]) c_I`, so a shift near H's
+    /// eigenvalues takes the constant out before the product rounds. `H
+    /// X − E X` from [`Sigma::apply`] then a gemm rounds at about ε |E|
+    /// ‖X‖, the total energy's size, past the difference's own (#4286:
+    /// 3e-11 at E ≈ −113 hartree on a vector of norm 1.3e3).
+    ///
+    /// # Errors
+    /// [`Sigma::apply`]'s.
+    #[debug_requires(self.ready, "set_integrals before")]
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
+            && eq!((alpha.strings().len(), alpha.replacements().len()), self.shape[0])
+            && eq!((beta.strings().len(), beta.replacements().len()), self.shape[1]),
+        "the sets this sigma was made for"
+    )]
+    #[debug_requires(
+        self.space.is_none() || alpha.dimensions() == self.space,
+        "alpha carries the tables of this sigma's space"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.shape[0] == self.shape[1],
+        "the symmetric layout is over one set for both spins"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
+    #[debug_requires(
+        eq!(x.len() % self.dim(layout), 0) && eq!(y.len(), x.len()),
+        "x and y are blocks of whole vectors"
+    )]
+    #[debug_requires(
+        eq!(shifts.len() * self.dim(layout), x.len()),
+        "a shift a vector"
+    )]
+    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds G and D")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the two sets, the blocks, the scratch and the shifts"
+    )]
+    pub fn apply_shifted(
+        &self,
+        gpu: &GpuResources,
+        alpha: &DeviceStringSet,
+        beta: &DeviceStringSet,
+        layout: Layout,
+        x: &impl DeviceSlice<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        shifts: &[f64],
+    ) -> Status {
+        self.shifted_by(gpu, (alpha, beta), layout, (x, y), scratch, |j| shifts[j])
+    }
+
+    /// [`Sigma::apply`]'s and [`Sigma::apply_shifted`]'s body, vector j
+    /// less `shift(j)`.
+    fn shifted_by(
+        &self,
+        gpu: &GpuResources,
+        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+        layout: Layout,
+        (x, y): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        scratch: &mut impl DeviceSliceMut<f64>,
+        shift: impl Fn(usize) -> f64,
+    ) -> Status {
         let symmetric = layout == Layout::Symmetric;
         let (n, p) = (self.n, pairs(self.n));
         // The vector's rows, and G's and D's: the extended space's over a
@@ -526,7 +596,7 @@ impl Sigma<'_> {
                 (alpha, beta),
                 symmetric,
                 self.over(0, 1),
-                self.e_core,
+                self.e_core - shift(j),
                 &xj,
                 &g,
                 &mut yj,
