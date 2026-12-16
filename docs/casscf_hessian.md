@@ -321,8 +321,13 @@ Its four parts:
   δ as H̃'s product.
 - **e_w**, the CI rows' own solve's, w's.
 - **e_δ**, the inner CI responses' error left in λ_c = δ + w.
-- **r_Θ**, the rotation rows', exact up to rounding: Θ is read off δ's
-  part along the roots.
+- **r_Θ**, the rotation rows': Θ is read off δ's part along the roots,
+  which cancels the rows but for `(P H₀ c_s) · λ_c,r`, the roots' own
+  residual against λ_c. λ_c,r carries y_r / 2 w_r, so at a root of small
+  weight that term is past what the stops hold (#4251: 2.1e-10 against
+  τ = 1e-10 at a weight of 1.3e-4), and a column above τ is refined on
+  its unreduced residual, at fixed weights as with dynamic ones
+  (`fb_mcscf::zvector`, "The block solve", 6.).
 
 Two solves each stopped at τ would let ‖r‖ reach √2 τ, and at a state
 average's root the CI rows' share sits near τ. Each stops at τ/2, so
