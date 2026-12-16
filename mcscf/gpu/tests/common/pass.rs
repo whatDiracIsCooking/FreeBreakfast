@@ -341,7 +341,7 @@ impl Pass {
 }
 
 /// `host` into the head of `device` through `staging`.
-fn upload(
+pub fn upload(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,
     host: &[f64],
@@ -359,7 +359,7 @@ fn upload(
 }
 
 /// The head `len` of `device` down through `staging`.
-fn download(
+pub fn download(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,
     device: &DeviceBuf<f64>,

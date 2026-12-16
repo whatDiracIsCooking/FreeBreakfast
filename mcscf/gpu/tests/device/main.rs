@@ -53,6 +53,7 @@ mod nevpt2_pc_lift_device;
 mod nevpt2_pc_qd_hvp_device;
 mod nevpt2_pc_qd_lift_device;
 mod nevpt2_pc_qd_product_symmetry_device;
+mod nevpt2_point_lagrangian_device;
 mod nevpt2_qd_adjoint_device;
 mod nevpt2_qd_adjoint_tangent_device;
 mod nevpt2_qd_coupling_device;

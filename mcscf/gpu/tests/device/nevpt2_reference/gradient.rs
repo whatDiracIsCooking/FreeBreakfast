@@ -20,10 +20,12 @@
 //!    frozen. It leaves the [`Multipliers`] the pass takes: the mix, ζ's
 //!    pairs, Z, z and Θ, and the extra MO adjoint (h̄, Λ, X).
 //! 4. **The pass** ([`pass`]), `gradient::Tenants::with_adjoint` at the
-//!    multipliers: D, W, the three-center term and the metric weight.
-//! 5. **The sum** ([`sum`]), `fb_integrals_host::df_gradient`'s
-//!    one-electron terms at D and W, its two-electron term at the pass's
-//!    W_PQ, and their total, as the CASSCF's `gradient` sums them.
+//!    multipliers (`common::point_lagrangian::pass`): D, W, the
+//!    three-center term and the metric weight.
+//! 5. **The sum** (`common::point_lagrangian::sum`),
+//!    `fb_integrals_host::df_gradient`'s one-electron terms at D and W,
+//!    its two-electron term at the pass's W_PQ, and their total, as the
+//!    CASSCF's `gradient` sums them.
 //!
 //! **A QD state** at fixed weights ([`qd`], #3684) runs the same stages
 //! but the third, which is [`qd_lagrangians`]: over a state average's
@@ -82,7 +84,6 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
-use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
@@ -102,6 +103,7 @@ use fb_mcscf::solve;
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
+use crate::common::point_lagrangian::{self, Passed};
 use crate::common::water::{self, BATCH, Contraction, TOLERANCE};
 use crate::common::{Carved, Tables};
 
@@ -384,15 +386,6 @@ struct Multipliers {
     lambda: Vec<f64>,
     x: Vec<f64>,
     report: Gradient,
-}
-
-/// The pass's results on the host: D and W (`n_ao²`), the three-center
-/// term (`n_atom × 3`) and W_PQ (`n_aux²`).
-struct Passed {
-    d: Vec<f64>,
-    w: Vec<f64>,
-    three_center: Vec<f64>,
-    w_pq: Vec<f64>,
 }
 
 /// The layouts `mem_budget` makes and the body carves.
@@ -873,7 +866,8 @@ fn body(
                 &mut out.staging,
             )?;
             let mut answer = multipliers.report;
-            answer.total = sum(s, &passed);
+            answer.total =
+                point_lagrangian::sum((&s.basis, &s.aux, &s.ask.system.molecule), &passed);
             answer.roots.clone_from(&energies);
             out.states.push(answer);
         }
@@ -919,7 +913,7 @@ fn body(
         &mut out.staging,
     )?;
     let mut answer = multipliers.report;
-    answer.total = sum(s, &passed);
+    answer.total = point_lagrangian::sum((&s.basis, &s.aux, &s.ask.system.molecule), &passed);
     answer.roots = energies;
     out.answer = Some(answer);
     Ok(())
@@ -2087,8 +2081,8 @@ fn piece_pass(
 
 /// Stage 4, the derivative pass at the multipliers `mult` over the
 /// orbitals `c` and the roots `vectors` at `weights` on `sets`, the Fock
-/// the point's (`b`): `with_adjoint`, Z and z up through `staging` into
-/// `z_o` and `z_c`, D and W into `d` and `w` and down.
+/// the point's (`b`): `common::point_lagrangian::pass`, Z and z up through
+/// `staging` into `z_o` and `z_c`, D and W into `d` and `w` and down.
 #[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
 #[allow(
     clippy::type_complexity,
@@ -2096,7 +2090,7 @@ fn piece_pass(
 )]
 fn pass(
     s: &Shared,
-    (manager, held): (&EriManager, &mut Held<'_>),
+    at: (&EriManager, &mut Held<'_>),
     tenants: &mut gradient::Tenants<'_>,
     ((c, vectors, weights), sets): (
         (Part<'_, f64>, Part<'_, f64>, &[f64]),
@@ -2113,68 +2107,28 @@ fn pass(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Passed> {
     let y = &s.ask.system;
-    let (n, q, nc, a) = (s.dims.n_ao, s.dims.n_aux, y.n_core, y.n_act);
-    let m = n;
-    upload(held, staging, &mult.z_o, z_o)?;
-    upload(held, staging, &mult.z_c, z_c)?;
-    let (mut store, mut partner) = (vec![f64::NAN; q * m * m], vec![f64::NAN; q * m * m]);
-    let mut three_center = vec![f64::NAN; 3 * s.basis.natoms() as usize];
-    let mut w_pq = vec![f64::NAN; q * q];
-    tenants.with_adjoint(
-        manager,
-        (&s.dims, (&s.basis, &s.aux)),
-        held,
-        (c, m),
-        (nc, a),
+    let (m, nc, a) = (s.dims.n_ao, y.n_core, y.n_act);
+    point_lagrangian::pass(
+        at,
+        tenants,
+        (&s.dims, &s.basis, &s.aux),
+        ((c, m), (nc, a)),
         (sets, vectors, weights),
-        (&mult.mix, mult.pairs.as_deref()),
-        (
-            part(z_o, 0, mult.z_o.len()),
-            part(z_c, 0, mult.z_c.len()),
-            &mult.theta,
-        ),
         (
             part(&b.matrices[0], 0, m * m),
             part(&b.integrals[2], 0, m * m * a * a),
             part(&b.integrals[3], 0, m * m * a * a),
         ),
-        &MoAdjoint {
-            h_bar: &mult.h_bar,
-            lambda: &mult.lambda,
-            x: &mult.x,
-        },
-        (&mut store, &mut partner),
-        (&mut part_mut(d, 0, n * n), &mut part_mut(w, 0, n * n)),
-        GradientInto {
-            three_center: &mut three_center,
-            w: &mut w_pq,
-            exchange: None,
-        },
-    )?;
-    Ok(Passed {
-        d: download(held, staging, d, n * n)?,
-        w: download(held, staging, w, n * n)?,
-        three_center,
-        w_pq,
-    })
-}
-
-/// Stage 5, the sum: `fb_integrals_host::df_gradient`'s one-electron
-/// terms at D and W, its two-electron term at the pass's three-center
-/// term and W_PQ, and the total of the five, as the CASSCF's `gradient` takes
-/// it.
-fn sum(s: &Shared, p: &Passed) -> Vec<f64> {
-    let molecule = &s.ask.system.molecule;
-    let [kinetic, potential, overlap, nuclear] = one_electron_terms(&s.basis, molecule, &p.d, &p.w);
-    let two_electron = two_electron_term(&s.aux, None, &p.three_center, &p.w_pq);
-    let terms = [
-        Some(kinetic.as_slice()),
-        Some(&potential),
-        Some(&overlap),
-        Some(&two_electron),
-        Some(&nuclear),
-    ];
-    let mut total = vec![0.0; kinetic.len()];
-    sum_terms(&terms, &mut total, None);
-    total
+        (
+            (&mult.mix, mult.pairs.as_deref()),
+            (&mult.z_o, &mult.z_c, &mult.theta),
+            &MoAdjoint {
+                h_bar: &mult.h_bar,
+                lambda: &mult.lambda,
+                x: &mult.x,
+            },
+        ),
+        [z_o, z_c, d, w],
+        staging,
+    )
 }
