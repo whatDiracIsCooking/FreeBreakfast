@@ -898,7 +898,9 @@ def cargo_half(
     steps = (
         (
             "cargo test",
-            cargo_cmd("test", *jflag)
+            # --no-fail-fast: a failing binary leaves the rest run, so
+            # every failure is reported (#4317).
+            cargo_cmd("test", *jflag, "--no-fail-fast")
             + ([CARGO_RECORD_FLAG] if cases is not None else [])
             + [a for c in tested for a in ("-p", c)],
             # The slow cases return at once (docs/testing.md, "Slow
@@ -1264,6 +1266,33 @@ def crate_counts(lines: list[str], crates: list[str]) -> dict[str, list[int]] | 
     return counts
 
 
+def crate_rows(lines: list[str], crates: list[str]) -> list[str]:
+    """A recorded cargo test run's counts, one line per crate of `crates`
+    over every test binary of it (crate_counts), and for a crate none of
+    whose binaries started, a line saying so: a crate the run never
+    reached is named, never a silent nothing (#4317). Empty when a
+    binary's package cannot be told (a run not recorded)."""
+    counts = crate_counts(lines, crates)
+    if counts is None:
+        return []
+    packages = cargo_messages(lines)[0]
+    started = {
+        recorded_binary(m, packages).split(" ")[1].replace("-", "_")
+        for line in lines
+        if (m := CARGO_RUNNING.match(line))
+    }
+    rows = []
+    for crate in crates:
+        if crate.replace("-", "_") not in started:
+            rows.append(f"crate {crate}: NOT RUN, no test binary of it started")
+            continue
+        passed, failed, ignored = counts[crate]
+        rows.append(
+            f"crate {crate}: {passed} passed, {failed} failed, {ignored} ignored"
+        )
+    return rows
+
+
 def device_probe(build: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
     """How many devices wwr sees from this environment (`env`, else the
     caller's), and a line saying so, or 0 and why not."""
@@ -1516,7 +1545,10 @@ def cargo_tier4(
     `preset`'s backend names, held whole. Builds the root CMake project
     for that backend first (build-<backend>), and builds the crates in
     target/<backend>. Before the card is taken, the test binaries are
-    built (`cargo test --no-run`); a failure runs no test. Their clippy
+    built (`cargo test --no-run`); a failure runs no test. The run is
+    `--no-fail-fast`: a failing binary leaves every later one run, and
+    each crate's counts are printed, a crate with no binary started named
+    (crate_rows; #4317). Their clippy
     and rustdoc are CI's, under FB_RUST_DOC_ONLY=1 (cmd_cargo_lint,
     cargo_half); with that switch set here nothing would link, so tier 4
     refuses, exit 2. A device case runs only
@@ -1651,11 +1683,13 @@ def cargo_tier4(
         stats["build"] = build_facts(
             cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], proc.stdout.splitlines()
         )
+    # --no-fail-fast: cargo stops at the first failing test binary without
+    # it, and every crate after it goes unrun and uncounted (#4317).
     run = tier4_tests(
         tag,
         cfg,
         backend,
-        cargo_cmd("test", *jflag, *record, *selected),
+        cargo_cmd("test", *jflag, "--no-fail-fast", *record, *selected),
         cargo_cmd("test", *jflag, *selected),
         env,
         log,
@@ -1663,7 +1697,7 @@ def cargo_tier4(
     )
     lines, ignored_cases, seen = run.lines, run.ignored, run.seen
     rows, totals = cargo_counts(lines)
-    for row in rows:
+    for row in [*rows, *crate_rows(lines, crates)]:
         say(f"{tag}:   {row}", log=log)
     passed, failed, ignored = totals
     say(f"{tag}:   {slow_line(fast)}", log=log)
@@ -1696,7 +1730,16 @@ def cargo_tier4(
     else:
         say(f"{tag}: tier 4 skipped: none", log=log)
     if run.rc != 0:
-        say(f"{tag}: tier 4 FAILED: cargo test exited {run.rc}", err=True)
+        say(f"{tag}: tier 4 FAILED: cargo test exited {run.rc}", err=True, log=log)
+        # Every failed case by name: past --no-fail-fast, the later crates'
+        # output follows a failure, so the tail need not carry it.
+        failures = (
+            [c["name"] for c in cargo_cases(lines) if c["status"] == "fail"]
+            if recorded
+            else cargo_failed(lines)
+        )
+        for name in failures:
+            say(f"{tag}:   failed {name}", err=True, log=log)
         for line in lines[-25:]:
             say(f"{tag}:   {line}", err=True)
         return run.rc
@@ -3028,7 +3071,9 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         "2. cargo half: tiers 1 to 3 (cargo test over the"
         " link-free crates, cargo doc over every member), then tier 4 of every"
         f" crate (the tests under the {backend} card lock); slow cases"
-        " included; each test binary under devtools/case_runner.py (case"
+        " included; each cargo test --no-fail-fast, so a failing binary"
+        " leaves every later crate run, and tier 4's counts per crate;"
+        " each test binary under devtools/case_runner.py (case"
         " times, peak RSS, a deadline naming the cases a hung binary still"
         " runs), the cards' memory sampled while tier 4's tests run",
         f"3. cross-backend: devtools/cross-backend-check.sh for"

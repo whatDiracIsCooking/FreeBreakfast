@@ -773,7 +773,7 @@ def test_link_free_runs_tiers_1_to_3_and_prints_its_counts(
     assert "test.py link-free PASS" in out
     calls = fake_cargo.read_text().splitlines()
     test = _run(calls)
-    assert test == "test --locked -p fb-core"
+    assert test == "test --locked --no-fail-fast -p fb-core"
     # The slow cases return at once, whatever the caller's shell exported.
     assert "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)" in out
     assert Path(f"{fake_cargo}.fast").read_text() == "1\n"
@@ -1245,7 +1245,7 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     out = capsys.readouterr().out
     test = _run(calls)
     assert (
-        test == "test --locked -j 4 --target-dir target/hip "
+        test == "test --locked -j 4 --target-dir target/hip --no-fail-fast "
         "-p fb-core-wwr -- --test-threads=1"
     )
     # No clippy and no rustdoc: they are CI's (#3616).
@@ -1392,7 +1392,9 @@ def test_tier4_with_stats_records_its_build_and_run(
     calls = fake_cargo.read_text().splitlines()
     flag = "--target-dir target/hip --message-format=json-render-diagnostics"
     assert f"test --locked -j 4 {flag} --timings --no-run -p fb-core-wwr" in calls
-    assert _run(calls).startswith(f"test --locked -j 4 {flag} -p fb-core-wwr --")
+    run = "test --locked -j 4 --target-dir target/hip --no-fail-fast"
+    run += " --message-format=json-render-diagnostics"
+    assert _run(calls).startswith(f"{run} -p fb-core-wwr --")
     build = stats["build"]
     assert list(build) == list(gates.load_metrics().BUILD_FIELDS)
     assert build["mode"] == "incremental"
@@ -1655,11 +1657,12 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     tests = [c for c in calls if c.startswith("test")]
     # Each recorded, so its cases reach the night's record.
     assert tests == [
-        "test --locked -j 4 --message-format=json-render-diagnostics -p fb-core",
+        "test --locked -j 4 --no-fail-fast"
+        " --message-format=json-render-diagnostics -p fb-core",
         # Every crate's tier 4, as `pr --all`, built before the card.
         "test --locked -j 4 --target-dir target/hip"
         " --message-format=json-render-diagnostics --timings --no-run -p fb-core-wwr",
-        "test --locked -j 4 --target-dir target/hip"
+        "test --locked -j 4 --target-dir target/hip --no-fail-fast"
         " --message-format=json-render-diagnostics"
         " -p fb-core-wwr -- --test-threads=1 --include-ignored",
     ]
