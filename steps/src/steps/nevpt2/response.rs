@@ -157,16 +157,19 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
         let (r, qd) = qd::budget(shared, budget);
-        let coupling = nac::budget(shared, budget, (r, dim, count));
+        let coupling = nac::budget(shared, budget, (r, dim, count, q));
+        // A coupling's multipliers and adjoint are h_PQ's, its own; the
+        // state's are then empty.
+        let state = usize::from(coupling.is_none());
         Ok(Nevpt2ResponseOutput {
             contraction,
             frozen: functional(shared, &space).frozen,
-            z_o: budget.device(GPU0, count),
-            z_c: budget.device(GPU0, r * dim),
-            zc: budget.heap(n * n),
-            h_bar: budget.heap(n * n),
-            lambda: budget.heap(q * n * n),
-            x: budget.heap(n * n),
+            z_o: budget.device(GPU0, state * count),
+            z_c: budget.device(GPU0, state * r * dim),
+            zc: budget.heap(state * n * n),
+            h_bar: budget.heap(state * n * n),
+            lambda: budget.heap(state * q * n * n),
+            x: budget.heap(state * n * n),
             classes: budget.heap(8),
             dropped: budget.heap(8),
             report: Report::default(),
@@ -336,8 +339,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
 }
 
 /// The Lagrangian's Z and z up into `out` from their host ends, and the
-/// sums' h̄ and X down into it through `end`, each read waited on; Λ is
-/// already there, formed on the host.
+/// sums' h̄ and X down into it through `end`, each read waited on, the
+/// state's or of a coupling h_PQ's ([`Coupling::h_pq`]); Λ is already
+/// there, formed on the host.
 ///
 /// # Errors
 /// A copy's or a read's failure.
@@ -352,11 +356,18 @@ fn keep(
     ),
 ) -> fb_core::error_handling::Status {
     let on = held.gpu(crate::steps::GPU0).stream();
+    let (to_o, to_c, h_bar, x) = match out.coupling.as_mut() {
+        Some(k) => {
+            let h = &mut k.h_pq;
+            (&mut h.z_o, &mut h.z_c, &mut h.h_bar, &mut h.x)
+        }
+        None => (&mut out.z_o, &mut out.z_c, &mut out.h_bar, &mut out.x),
+    };
     // Dropped: each host end is a tenant of the lease, and what reads
     // the copy is on the same stream or past the step-end sync.
-    drop(on.upload(&mut out.z_o, z_o)?);
-    drop(on.upload(&mut out.z_c, z_c)?);
-    for (from, to) in adjoint.into_iter().zip([&mut out.h_bar, &mut out.x]) {
+    drop(on.upload(to_o, z_o)?);
+    drop(on.upload(to_c, z_c)?);
+    for (from, to) in adjoint.into_iter().zip([h_bar, x]) {
         let len = to.len();
         end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
         to.copy_from_slice(&end[..len]);

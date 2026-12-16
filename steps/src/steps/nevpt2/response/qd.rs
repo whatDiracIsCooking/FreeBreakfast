@@ -1,8 +1,8 @@
 //! `nevpt2_response`'s QD state (`docs/nevpt2_gradient.md`, "The QD
-//! functional and its Lagrangian"): [`solve`], the QD walks forward
-//! ([`forward`]) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
-//! run's floor, H_eff's eigenpairs from the forward's elements
-//! (`fb_mcscf::nevpt2::qd::heff`), in a Hessian's run the divisions
+//! functional and its Lagrangian"): [`solve`], the QD walks forward and
+//! H_eff's eigenpairs from the forward's elements ([`spectrum`], which a
+//! coupling's shares) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
+//! run's floor, in a Hessian's run the divisions
 //! refused ([`super::edge`]), the state's part of the `Output` ([`set`]),
 //! its record [`super::qd_record`]'s.
 
@@ -14,6 +14,7 @@ use fb_core_gpu::budget::Lease;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -47,8 +48,8 @@ pub(super) type Coupling<'s, 'i> = (
 
 /// QD state `k`'s Lagrangian into `out`; of a QD coupling, `nac::solve`'s
 /// three Z-vectors in its place, the weights its (`docs/nevpt2_gradient.md`,
-/// "Steps"): E\[W\]'s elements [`forward`] on the Lagrangian's tenants,
-/// H_eff's eigenpairs (`fb_mcscf::nevpt2::qd::heff`), with an `edge` (a
+/// "Steps"): E\[W\]'s elements forward on the Lagrangian's tenants and
+/// H_eff's eigenpairs ([`spectrum`]), with an `edge` (a
 /// Hessian's run) the divisions refused over H₀'s `sigma` ([`refuse`]), and W =
 /// u_k u_kᵀ ([`state`]), then
 /// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
@@ -58,8 +59,9 @@ pub(super) type Coupling<'s, 'i> = (
 /// `out`'s kept terms, the roots left in `dynamic` for the caller to
 /// keep), its
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
-/// h̄ and X into `adjoint` and Λ into `out`'s, on the host, and the rest
-/// by [`set`].
+/// h̄ and X into `adjoint` and Λ into `out`'s, on the host, the mix, ζ's
+/// pair matrix and Θ into the state's ([`multipliers`]), and the rest by
+/// [`set`].
 ///
 /// # Errors
 /// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
@@ -116,22 +118,13 @@ pub(super) fn solve<'a>(
             (host_info, info),
         );
     }
-    let elements = qd_forward!(
+    let (elements, eigenvalues, eigenvectors) = spectrum(
         lagrange,
-        held.gpu(GPU0),
-        integrals,
-        (strings, vectors),
-        weights,
-        |gpu, built, blocks, host, scratch| {
-            forward(
-                pc,
-                (gpu, counts, built, blocks),
-                (host, scratch),
-                (&mut *host_info, &mut *info),
-            )
-        }
+        held,
+        (integrals, (strings, vectors), (weights, energies)),
+        (pc, counts),
+        (&mut *host_info, &mut *info),
     )?;
-    let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
     // In a Hessian's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
@@ -169,39 +162,79 @@ pub(super) fn solve<'a>(
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);
     }
-    let spectrum = (&eigenvalues[..], heff_gap);
-    set(
-        out,
-        &got,
-        (&w, weights, energies),
-        (&zeta, &theta),
-        spectrum,
-        &elements,
-    );
-    if let (Some(q), Some(g)) = (out.qd.as_mut(), gaps) {
-        q.report.qd_gap = Some(g.qd_gap);
-        q.report.edge_gap = g.edge_gap.is_finite().then_some(g.edge_gap);
+    let h_eff = (&eigenvalues[..], heff_gap);
+    set(out, &got, (&w, weights, energies), &zeta, h_eff, &elements);
+    if let Some(q) = out.qd.as_mut() {
+        q.mix.copy_from_slice(&got.mix);
+        multipliers(weights, &zeta, &theta, (&mut q.pairs, &mut q.theta));
+        if let Some(g) = gaps {
+            q.report.qd_gap = Some(g.qd_gap);
+            q.report.edge_gap = g.edge_gap.is_finite().then_some(g.edge_gap);
+        }
     }
     Ok(())
 }
 
-/// The state's part of `out` and its report from the Lagrangian's answer
-/// `got` at `w`: ρ, ζ's pair matrix from every pair's `zeta`, Θ every
-/// pair from the rotating ones' `theta` over `weights`, the CASSCF roots'
-/// `energies` (their smallest gap), H_eff's `eigenvalues`, its gap
-/// `heff_gap`, the `elements` (the state's classes Σ_MN W_MN C^k_MN,
-/// each class's most dropped modes over the elements and their smallest
-/// perturber denominator), Σ_M ρ_M E_M as
-/// `e_casscf` and the classes' sum as `e_corr`.
+/// The QD point every QD functional shares (`docs/nevpt2_gradient.md`,
+/// "The QD functional and its Lagrangian"): E\[W\]'s elements [`forward`]
+/// on the tenants `lagrange`, SC's or PC's at the floor `pc`, and H_eff's
+/// eigenpairs ([`heff`]), ascending, eigenvector k at `k n`; a state's
+/// [`solve`] and a coupling's `nac::numerator` each run it first.
+///
+/// # Errors
+/// The walk's.
 #[allow(
-    clippy::too_many_arguments,
-    reason = "the Lagrangian's answer, the multipliers and the spectrum"
+    clippy::type_complexity,
+    reason = "the point's fields, as the walk takes them"
 )]
+pub(in crate::steps::nevpt2) fn spectrum<'b>(
+    lagrange: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    (integrals, (strings, vectors), (weights, energies)): (
+        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (&[f64], &[f64]),
+    ),
+    (pc, counts): (Option<f64>, &Counts),
+    (host_info, info): (
+        &mut Option<PinnedScratch<'_, i32>>,
+        &mut DeviceScratch<'_, i32>,
+    ),
+) -> Result<(Elements, Vec<f64>, Vec<f64>)> {
+    let forward_scope = scope!(info, "qd forward");
+    let elements = qd_forward!(
+        lagrange,
+        held.gpu(GPU0),
+        integrals,
+        (strings, vectors),
+        weights,
+        |gpu, built, blocks, host, scratch| {
+            forward(
+                pc,
+                (gpu, counts, built, blocks),
+                (host, scratch),
+                (&mut *host_info, &mut *info),
+            )
+        }
+    )?;
+    drop(forward_scope);
+    let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
+    Ok((elements, eigenvalues, eigenvectors))
+}
+
+/// The run's report and the QD state's spectrum from the Lagrangian's
+/// answer `got` at `w` over `weights`: every pair's `zeta` (its largest),
+/// the CASSCF roots' `energies` (their smallest gap), H_eff's
+/// `eigenvalues`, its gap `heff_gap`, the `elements` (the state's classes
+/// Σ_MN W_MN C^k_MN, each class's most dropped modes over the elements and
+/// their smallest perturber denominator), Σ_M ρ_M E_M as `e_casscf` and
+/// the classes' sum as `e_corr`. The mix, ζ's pair matrix and Θ are the
+/// caller's to place, the state's or h_PQ's ([`multipliers`]).
 pub(super) fn set<T>(
     out: &mut Nevpt2ResponseOutput,
     got: &QdLagrangian<T>,
     (w, weights, energies): (&[f64], &[f64], &[f64]),
-    (zeta, theta): (&[f64], &[f64]),
+    zeta: &[f64],
     (eigenvalues, heff_gap): (&[f64], f64),
     elements: &Elements,
 ) {
@@ -240,8 +273,6 @@ pub(super) fn set<T>(
         return;
     };
     q.eigenvalues.copy_from_slice(eigenvalues);
-    q.mix.copy_from_slice(&got.mix);
-    multipliers(weights, zeta, theta, (&mut q.pairs, &mut q.theta));
     q.report = QdReport {
         max_zeta: zeta.iter().fold(0.0, |m, z| m.max(z.abs())),
         root_gap,
@@ -326,18 +357,21 @@ pub(crate) struct QdReport {
 /// `Output` on the heap, the state `[nac] states`' bra, else `[gradient]
 /// root`, else `[hessian] root` (the eigenvector step's state), else 0:
 /// H_eff's eigenvalues, the mix and Θ a root or pair each, ζ's pair matrix
-/// `nroots²`.
+/// `nroots²`, the last three empty of a coupling (h_PQ's are its own).
 pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> (usize, Option<Qd>) {
     let r = shared.options::<CasscfStep>().nroots;
     let root = (shared.options::<Gradient<Scf>>().root)
         .or(shared.options::<Hessian<Scf>>().root)
         .unwrap_or(0);
+    let pair = super::nac::states(&shared.config);
+    // A coupling's mix, ζ and Θ are h_PQ's, its own.
+    let state = usize::from(pair.is_none());
     let qd = (r > 1).then(|| Qd {
-        state: super::nac::states(&shared.config).map_or(root, |s| s.0),
+        state: pair.map_or(root, |s| s.0),
         eigenvalues: budget.heap(r),
-        mix: budget.heap(r),
-        pairs: budget.heap(r * r),
-        theta: budget.heap(r * (r - 1) / 2),
+        mix: budget.heap(state * r),
+        pairs: budget.heap(state * r * r),
+        theta: budget.heap(state * r * (r - 1) / 2),
         report: QdReport::default(),
     });
     (r, qd)

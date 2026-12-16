@@ -228,7 +228,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
         if !n.weights.is_empty() {
             n.weights.copy_from_slice(casscf.weights());
             let mixes = n.mix.chunks_mut(n.weights.len());
-            (mixes.zip([response.mix(), &k.u[0], &k.u[1]]))
+            (mixes.zip([&k.h_pq.mix[..], &k.u[0], &k.u[1]]))
                 .for_each(|(to, u)| to.copy_from_slice(u));
         }
         let r = &k.report;

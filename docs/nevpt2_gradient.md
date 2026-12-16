@@ -692,13 +692,16 @@ or more roots, so a one-root run's is the single state's, span for span.
 runs E[W]'s elements forward, H_eff's eigenpairs and the pair
 (`fb_mcscf::nevpt2::nac::pair`), h_PQ's Lagrangian at W^PQ
 (`nac::numerator`), D^PT2 at T^PQ over a second forward walk of the
-diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); its
-`Output` holds h_PQ's (Z, z), extra adjoint, ρ^PQ, ζ and Θ where a state's
-are, and beside them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P
-and basis-motion matrices. With `pieces = false` it solves their sum
+diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); the
+forward walk and H_eff are one function, `qd::spectrum`, which a QD
+state's solve runs too. Its
+`Output` holds the coupling's in a part of its own, `Coupling`: h_PQ's
+(Z, z), z^c, extra adjoint, ρ^PQ, ζ and Θ (`Coupling::h_pq`), and beside
+them d^CAS's and d^PT2's (Z, z), Θ, pair coefficients P and basis-motion
+matrices; a coupling-only run's state multipliers and adjoint are empty. With `pieces = false` it solves their sum
 instead, one combination at T^PQ with D^X = D^PT2 in d^CAS's place,
 d^PT2's zero (#4163), and adds its multipliers, Θ and P into h_PQ's at E_Q − E_P
-(`fb_mcscf::nevpt2::nac::sum_pieces`), so the CASSCF's `df_gradient` runs the QD state's one pass unchanged, over h_PQ +
+(`fb_mcscf::nevpt2::nac::sum_pieces`), so the CASSCF's `df_gradient` runs the QD state's one pass, at h_PQ's in the state's place, over h_PQ +
 (E_Q − E_P)(d^CAS + d^PT2) without their CSF terms; with `pieces = true`
 it runs that pass at h_PQ's alone and then `fb_mcscf::gradient::Tenants::combination`
 at each piece's. `Nac<Nevpt2>` sums each pass by `Nac<Casscf>`'s host terms,

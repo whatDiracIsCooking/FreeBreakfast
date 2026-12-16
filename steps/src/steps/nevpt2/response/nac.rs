@@ -23,10 +23,10 @@ use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::sum_pieces;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
-use super::coupling::{Coupling, CouplingReport};
+use super::coupling::{Coupling, CouplingReport, HPq};
 use super::dynamic::Weighted;
 use super::files::Nevpt2ResponseOutput;
-use super::qd::set;
+use super::qd::{multipliers, set};
 use super::walks::{density, qd_forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
@@ -76,11 +76,13 @@ impl Spans {
     }
 }
 
-/// The coupling's part of the `Output` where [`states`] has a pair.
+/// The coupling's part of the `Output` where [`states`] has a pair, over
+/// `roots` roots of CI vectors `dim` long, `count` packed pairs and `q` aux
+/// functions.
 pub(super) fn budget(
     shared: &Shared,
     budget: &Budget<'_>,
-    (roots, dim, count): (usize, usize, usize),
+    (roots, dim, count, q): (usize, usize, usize, usize),
 ) -> Option<Coupling> {
     let n = shared.dims.n_ao;
     let pairs = roots * (roots - 1) / 2;
@@ -88,6 +90,17 @@ pub(super) fn budget(
         states,
         pieces: shared.options::<Nac<Nevpt2>>().pieces,
         eigenvectors: budget.heap(roots * roots),
+        h_pq: HPq {
+            z_o: budget.device(GPU0, count),
+            z_c: budget.device(GPU0, roots * dim),
+            zc: budget.heap(n * n),
+            h_bar: budget.heap(n * n),
+            lambda: budget.heap(q * n * n),
+            x: budget.heap(n * n),
+            mix: budget.heap(roots),
+            pairs: budget.heap(roots * roots),
+            theta: budget.heap(pairs),
+        },
         z_o: [(); 2].map(|()| budget.device(GPU0, count)),
         z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
         theta: [(); 2].map(|()| budget.heap(pairs)),
@@ -100,8 +113,10 @@ pub(super) fn budget(
 
 /// QD states P and Q's Z-vectors into `out` (`docs/nevpt2_gradient.md`,
 /// "The coupling", "Steps"): h_PQ's by [`numerator`] at the coupling's
-/// pair, its multipliers into the host ends `z_o`, `z_c` and
-/// the QD state's part by [`set`]; D^PT2 at T^PQ ([`density`]); then, with
+/// pair, its Z and z into the host ends `z_o` and `z_c`, its z^c, Λ, mix,
+/// ζ's pair matrix and Θ into the coupling's [`HPq`] (h̄ and X into
+/// `adjoint`, for the caller to keep there), the report and the QD state's
+/// spectrum by [`set`]; D^PT2 at T^PQ ([`density`]); then, with
 /// `[nac] pieces`, d^CAS's combination at T^PQ and d^PT2's at T = 0 and
 /// D^X = D^PT2, each at `fb_mcscf::nac::tolerance` of the root gap, into
 /// the coupling's own; without, their sum, the one combination at T^PQ and
@@ -147,9 +162,15 @@ pub(super) fn solve<'a>(
         &mut DeviceScratch<'_, i32>,
     ),
 ) -> Status {
-    let Some(states) = out.coupling.as_ref().map(|k| k.states) else {
+    let Nevpt2ResponseOutput {
+        qd: Some(_),
+        coupling: Some(k),
+        residuals,
+        ..
+    } = out
+    else {
         return Err(Error::config(
-            "nevpt2_response: a coupling's solve without the coupling's part",
+            "nevpt2_response: a coupling's solve without the QD state's or the coupling's part",
         ));
     };
     let mut dynamic = dynamic;
@@ -160,7 +181,7 @@ pub(super) fn solve<'a>(
             ((c, h), (strings, &vectors), *space),
             relaxed,
             (diagonal, tolerance),
-            &mut out.residuals,
+            residuals,
         )?;
     }
     let mut roots = dynamic.map(|(roots, _)| roots);
@@ -173,7 +194,7 @@ pub(super) fn solve<'a>(
         theta,
         zeta,
     } = numerator(
-        states,
+        k.states,
         lagrange,
         (manager, at),
         held,
@@ -181,15 +202,18 @@ pub(super) fn solve<'a>(
         (pc, counts, mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
         (&mut *relaxed, diagonal, tolerance),
-        (adjoint.0, &mut out.lambda[..], adjoint.1),
-        (&mut out.zc[..], &mut *z_o, &mut *z_c),
+        (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),
+        (&mut k.h_pq.zc[..], &mut *z_o, &mut *z_c),
         (&mut *host_info, &mut *info),
     )?;
+    k.h_pq.mix.copy_from_slice(&got.mix);
+    let terms = (&mut k.h_pq.pairs[..], &mut k.h_pq.theta[..]);
+    multipliers(weights, &zeta, &theta, terms);
     set(
         out,
         &got,
         (&pq.w, weights, energies),
-        (&zeta, &theta),
+        &zeta,
         (&eigenvalues, pq.heff_gap),
         &elements,
     );
@@ -305,7 +329,8 @@ pub(super) fn solve<'a>(
     // One pass: h_PQ's plus (E_Q − E_P) times d^CAS's and d^PT2's summed.
     let device = (part(&k.z_o[0], 0, count), part(&k.z_c[0], 0, rows));
     let host = (&k.theta[0][..], &k.pairs[0][..], &k.u[0][..]);
-    let into = (&mut qd.theta[..], &mut qd.pairs[..], &mut qd.mix[..]);
+    let h_pq = &mut k.h_pq;
+    let into = (&mut h_pq.theta[..], &mut h_pq.pairs[..], &mut h_pq.mix[..]);
     sum_pieces(
         held.gpu(GPU0),
         pq.ediff,
