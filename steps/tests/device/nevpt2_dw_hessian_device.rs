@@ -26,6 +26,16 @@
 //! - **The CASSCF's roots the reference's within 1e-7 hartree**: the
 //!   guard that the run's stationary point is the reference's (a state
 //!   average has more than one).
+//! - **At W′ = W″ = 0, the fixed-weight Hessian at the converged
+//!   weights within 1e-8 Eh/bohr², each part** (the page's step bar): SC's
+//!   state 0 under `fb_steps::DYNAMIC_CORRECTIONS_OFF` against a chain at
+//!   `[casscf] weights` the control's converged weights, no β, started
+//!   from the control's CASSCF (`start = "input"`): the same point and the
+//!   same arithmetic but for one solve against another, each to
+//!   `response_tolerance`. Started from the SCF instead, the two CASSCFs
+//!   stop at points apart within their tolerance, which moves the large
+//!   parts (`hvp`, `skeleton`, `rotation_kappa`, a few hundred Eh/bohr²)
+//!   by up to 1.1e-8 against each other while the total holds to 2e-11.
 //! - **The two corrections and the weight slot are what the case tests**:
 //!   SC's state 0 again with `fb_steps::DYNAMIC_CORRECTIONS_OFF` (W′ = W″ = 0
 //!   through the chain: q, u, the Woodbury term, ẇ, H′ and H″ all zero,
@@ -37,10 +47,7 @@
 //! The page refuses two converged weights within the rotation tolerance
 //! (`docs/nevpt2_hessian.md`, "Dynamic weights"), so the reference's
 //! β = 1e-9 `zero` case, whose weights are equal to 1e-16, is refused by
-//! `casscf_df_hessian` and is not run. The page's W′ = W″ = 0 identity
-//! with the fixed-weight Hessian is #4251's to check: the control does
-//! not yet reach `nevpt2_response`'s multipliers nor term (ii)'s
-//! couplings.
+//! `casscf_df_hessian` and is not run.
 //!
 //! Every case is a cc-pVDZ chain to the Hessian, slow
 //! (`docs/testing.md`, "Slow cases").
@@ -73,6 +80,8 @@ const ASYMMETRY: f64 = 1e-9;
 const SUM_RULE: f64 = 1e-7;
 /// A control misses by more than this many bars.
 const TEN: f64 = 10.0;
+/// The control against the fixed-weight chain, each part, Eh/bohr².
+const FIXED_WEIGHT: f64 = 1e-8;
 
 fn reference() -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE);
@@ -95,8 +104,14 @@ fn doubles(v: &serde_json::Value) -> Vec<f64> {
 }
 
 /// The reference's chain at `state` under `contraction`, `"sc"` or
-/// `"pc"`, `[casscf]` at β, `[hessian] terms` on.
-fn config(file: &serde_json::Value, state: usize, contraction: &str) -> Config {
+/// `"pc"`, `[casscf]` at β, or where `fixed` is given at its weights and
+/// started from its directory's CASSCF (`start = "input"`), `[hessian]
+/// terms` on.
+fn config(
+    file: &serde_json::Value,
+    (state, contraction): (usize, &str),
+    fixed: Option<(&[f64], &Path)>,
+) -> Config {
     let atoms: Vec<serde_json::Value> = (file["atoms"].as_array().unwrap().iter())
         .map(|a| serde_json::json!({"symbol": a[0], "coord": a[1]}))
         .collect();
@@ -118,8 +133,15 @@ fn config(file: &serde_json::Value, state: usize, contraction: &str) -> Config {
         "scf",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
+    let average = match fixed {
+        Some((w, start)) => {
+            config.input = Some(start.to_path_buf());
+            format!("weights = {w:?}\nstart = \"input\"")
+        }
+        None => format!("dynamic_weights_beta = {BETA:?}"),
+    };
     let casscf = format!(
-        "ncas = {}\nnelecas = {}\nnroots = {}\ndynamic_weights_beta = {BETA:?}\nconv_tol = 1e-13\nconv_tol_grad = 1e-11\n\
+        "ncas = {}\nnelecas = {}\nnroots = {}\n{average}\nconv_tol = 1e-13\nconv_tol_grad = 1e-11\n\
          response_tolerance = 3e-12\nmax_cycle = 200\n",
         file["ncas"], file["nelecas"], file["nroots"]
     );
@@ -154,11 +176,21 @@ impl Drop for Control {
     }
 }
 
-/// One chain at `state` under `contraction` (as [`config`]'s), its roots
-/// guarded against the reference's.
+/// One chain at `state` under `contraction` (as [`config`]'s), its
+/// roots guarded against the reference's.
 fn chain(state: usize, contraction: &str, output: &str) -> (Run, PathBuf) {
+    chain_at(state, contraction, None, output)
+}
+
+/// [`chain`], at `fixed`'s weights and start where given ([`config`]).
+fn chain_at(
+    state: usize,
+    contraction: &str,
+    fixed: Option<(&[f64], &Path)>,
+    output: &str,
+) -> (Run, PathBuf) {
     let file = reference();
-    let mut config = config(&file, state, contraction);
+    let mut config = config(&file, (state, contraction), fixed);
     let dir = common::fresh_output(output);
     config.output = Some(dir.clone());
     let started = std::time::Instant::now();
@@ -359,6 +391,69 @@ fn without_the_corrections_it_misses() {
     assert!(
         ratio > TEN,
         "the corrections off miss by {ratio} bars alone"
+    );
+}
+
+/// The module's doc: without the corrections (W′ = W″ = 0) state 0 is
+/// the fixed-weight Hessian at the control's converged weights, started
+/// from the control's CASSCF, within 1e-8, each part and the total; the
+/// corrections' parts, which the fixed-weight chain does not have, zero.
+///
+/// Slow (#4251): two cc-pVDZ chains to the Hessian;
+/// `nevpt2_hessian_device.rs`'s
+/// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn without_the_corrections_it_is_the_fixed_weight_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let (control, weights, dir) = {
+        let _off = Control::on(&DYNAMIC_CORRECTIONS_OFF);
+        let (ran, dir) = chain(0, "sc", "nevpt2_dw_hessian_control");
+        let weights = ran.plan.output(CasscfStep).weights().to_vec();
+        (ran, weights, dir)
+    };
+    let fixed = Some((&weights[..], dir.as_path()));
+    let (fixed, _) = chain_at(0, "sc", fixed, "nevpt2_dw_hessian_fixed");
+    let (control, fixed) = (
+        control.plan.output(Nevpt2HessianStep),
+        fixed.plan.output(Nevpt2HessianStep),
+    );
+    let parts: Vec<(&str, &[f64])> = fixed.terms().collect();
+    let mut worst = (0.0_f64, "");
+    for (name, part) in control.terms() {
+        let difference = match parts.iter().find(|(n, _)| *n == name) {
+            Some((_, want)) => {
+                assert_eq!(part.len(), want.len(), "{name}: the parts' lengths");
+                assert!(part.iter().all(|v| v.is_finite()), "{name}: finite");
+                common::max_abs_difference(part, want)
+            }
+            None if name.starts_with("dynamic_") => common::max_abs(part),
+            None => panic!("{name}: no part of the fixed-weight chain's"),
+        };
+        println!(
+            "{name}: max |part| {:.3e}, max |control − fixed| {difference:.3e}",
+            common::max_abs(part)
+        );
+        if difference > worst.0 {
+            worst = (difference, name);
+        }
+    }
+    let total = common::max_abs_difference(control.total(), fixed.total());
+    println!("total: max |control − fixed| {total:.3e}; worst part {worst:?}");
+    assert!(
+        worst.0 <= FIXED_WEIGHT,
+        "{}: the control is {:e} from the fixed-weight Hessian",
+        worst.1,
+        worst.0
+    );
+    assert!(
+        total <= FIXED_WEIGHT,
+        "the total: the control is {total:e} from the fixed-weight Hessian"
     );
 }
 

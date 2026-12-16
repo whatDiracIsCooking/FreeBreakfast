@@ -73,9 +73,10 @@ impl Weights {
     }
 
     /// The product's weight slot, ẇ along the coordinates whose rows are
-    /// `rows`; none in the test build's control that drops it.
+    /// `rows`; none in the test builds' controls that drop it or W′, so
+    /// the control at W′ = 0 is the fixed-weight product.
     pub(super) fn slot(&self, rows: &[f64]) -> Option<Vec<f64>> {
-        (!weight_slot_off()).then(|| self.w_dot_along(rows))
+        (!weight_slot_off() && self.weights.is_some()).then(|| self.w_dot_along(rows))
     }
 
     /// The weight terms at `[casscf] dynamic_weights_beta` (`dw`, none

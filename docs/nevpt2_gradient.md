@@ -724,9 +724,12 @@ solve's, and `gradient.json` holds `dynamic_weights_beta`, the converged
 `weights`, that `mix` and the same `response_residuals`. G is taken on
 the `dynamic` module's own γ, Γ and Fock tenants inside `qd::solve`, since
 H holds the step's weighted ones. The steps' tests'
-control drops q and u by the layer's doc-hidden switch
+control takes W′ = 0 by the layer's doc-hidden switch
 (`lagrangian::Tenants::without_q_and_u`, set from
-`fb_steps::DYNAMIC_CORRECTIONS_OFF`), its gate reported, not refused.
+`fb_steps::DYNAMIC_CORRECTIONS_OFF`): q and u dropped and the Z-vector
+the fixed-weight solve's, the weights' term out of H̃ (#4251), so the
+Lagrangian is the fixed-weight one at the converged weights; its gate
+reported, not refused.
 
 Each miss in hartree/bohr against the bar max(1e-6, twice the reference's
 error estimate), 1e-6 on every row; `mcscf/gpu/tests/device/nevpt2_qd_device.rs`'s
@@ -734,7 +737,9 @@ error estimate), 1e-6 on every row; `mcscf/gpu/tests/device/nevpt2_qd_device.rs`
 `dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses`,
 one CUDA run on an RTX A6000. The fixed-weight formula's own
 miss, the control's column, is what the reference cannot record: it needs
-the analytic gradient.
+the analytic gradient. That column was measured before #4251, when the
+control kept the weights' term in the Z-vector's H̃; the case still holds
+each miss past its bar.
 
 | #3310's case, β | Contraction | State | d · ∇E_K against the reference | q and u dropped |
 |---|---|---|---|---|

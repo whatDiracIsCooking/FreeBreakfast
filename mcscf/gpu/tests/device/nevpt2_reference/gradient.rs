@@ -52,7 +52,8 @@
 //! `fock::build`), then `dynamic_response::Tenants::solve` on H̃ at G; and
 //! each state's Lagrangian is `qd_lagrangian_dynamic` over them, its mix
 //! ρ + q + u. [`qd_without_q_and_u`] is the steps' control: the same with
-//! `Tenants::without_q_and_u` set, q and u dropped.
+//! `Tenants::without_q_and_u` set, W′ = 0: q and u dropped and the
+//! Z-vector the fixed-weight solve's.
 //!
 //! **A coupling** at fixed weights ([`couplings`], #3754) is the QD
 //! state's stages as `nevpt2_response`, the CASSCF's `df_gradient` and
@@ -172,9 +173,10 @@ pub fn qd(ask: Ask) -> Vec<Gradient> {
     qd_states::<false>(ask)
 }
 
-/// [`qd`] at dynamic weights with q and u dropped
-/// (`Tenants::without_q_and_u`, the steps' control): the fixed-weight
-/// formula's mix at the converged weights, its gate reported, not refused.
+/// [`qd`] at dynamic weights with W′ = 0 (`Tenants::without_q_and_u`,
+/// the steps' control): q and u dropped and the Z-vector the fixed-weight
+/// solve's, the fixed-weight Lagrangian at the converged weights, its gate
+/// reported, not refused.
 ///
 /// # Panics
 /// As [`qd`]'s, and if `ask`'s reference is at fixed weights.
