@@ -1750,6 +1750,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   bars (#3370), two chains, 193 s on the gfx1200 in debug;
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
   fast representative.
+- `fb-steps`' `the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 1's PC-QD Hessian
+  on `h2co_skew_ccpvdz_sa3_weighted` (0.4/0.4/0.2) against its golden's
+  recorded PC bar, its asymmetry under 1e-9 of max ∣H∣ (#4218), one
+  chain, 97 s on the gfx1200 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
 - `fb-steps`' `a_pc_qd_ket_kept_under_1e_10_is_refused`
   (`tests/device/nevpt2_hessian_device.rs`), `h2co_c2v_sto3g` over two
   roots under PC-QD refused for a ket kept under 1e-10 (#3370), one chain
@@ -2515,6 +2522,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `every_qd_chunk_reads_one_store`
   (`tests/device/nevpt2_pc_hessian_product_chunks_device.rs`),
   `qd_pc_hessian_product` the same on the water SA2 (#4201);
+  `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
+- `fb-mcscf`'s
+  `the_qd_pc_product_is_symmetric_at_unequal_weights_and_a_thin_kept`
+  (`tests/device/nevpt2_pc_qd_product_symmetry_device.rs`),
+  `qd_pc_hessian_product` on the water SA3 at (0.5, 0.3, 0.2) and a floor
+  of 3e-7 symmetric within 1e-12 of its largest pairing (#4218);
   `nevpt2_qd_hessian_product_device.rs`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.

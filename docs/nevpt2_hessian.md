@@ -728,7 +728,15 @@ the base walk's matrices, in QD each bra's transition metrics S^(J,I) and
 S₁^(J,I) among them (#4218), and every chunk of coordinates one store of
 them, so a solve's 1/kept amplification of two builds' rounding does not
 reach the Hessian's asymmetry (#1318's measurement, in
-`cpp-final:src/hessian/README.md`).
+`cpp-final:src/hessian/README.md`). Nor do the derivatives' own rounding:
+the product takes Ṡ and K̇, which Uᵀ · U carries into the solve's
+1/kept, by the class metrics' central polarization at the power of two
+nearest the smallest ‖x‖ / ‖ẋ‖ over the integrals and RDMs, exact for
+their degree two, as `cpp-final`'s `pc_solve_tangent` does; the line's
+six rungs at a 64th of that ratio, which the bars still take, put about a
+hundred times the rounding there and left
+`h2co_skew_ccpvdz_sa3_weighted`'s state 1, kept 1.5e-8, asymmetric by
+6e-9 of its largest element against the 1e-9 below (#4218).
 
 **In QD** each ket's class product carries its bras in the one-root
 product's own body (`fb_mcscf::nevpt2::pc_hvp`'s "PC-QD", the port of

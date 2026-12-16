@@ -1576,12 +1576,62 @@ where
 #[track_caller]
 pub(super) fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    along: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
     b_only: bool,
     host: &mut Option<H>,
     work: &mut PartMut<'_, f64>,
 ) -> Result<Option<f64>> {
+    let pairs = group_squares(gpu, point, along, host, work)?;
+    Ok(nearest(
+        &pairs[..if b_only { 1 } else { pairs.len() }],
+        64.0,
+    ))
+}
+
+/// The step PC's class metrics S and K are differenced at, by their central
+/// polarization (`pc_hvp`'s "Exact by degree"): the power of two nearest
+/// the smallest ‖x‖ / ‖ẋ‖ over the integrals and the RDMs the direction
+/// moves, which they read, or none when it moves neither.
+#[track_caller]
+pub(super) fn metric_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    along: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<Option<f64>> {
+    let pairs = group_squares(gpu, point, along, host, work)?;
+    Ok(nearest(&pairs[1..3], 1.0))
+}
+
+/// The power of two nearest a `divisor`-th of the smallest ‖x‖ / ‖ẋ‖ over
+/// `pairs`' (Σ x², Σ ẋ²), those ẋ moves; none when it moves none.
+fn nearest(pairs: &[(f64, f64)], divisor: f64) -> Option<f64> {
+    let ratio = pairs
+        .iter()
+        .filter(|(_, d)| *d > 0.0)
+        .map(|&(x, d)| {
+            let x = if x > 0.0 { x } else { 1.0 };
+            (x / d).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min);
+    ratio
+        .is_finite()
+        .then(|| (ratio / divisor).log2().round().exp2())
+}
+
+/// Per group (B, the integrals, the RDMs, the orbital energies), the point's
+/// Σ x² and the direction's Σ ẋ², summed on the device into `work`'s head
+/// and read through the host end.
+#[track_caller]
+fn group_squares<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    host: &mut Option<H>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<[(f64, f64); 4]> {
     let (mut acc, _) = split_at_mut(work, 6);
     gpu.stream().zero(&mut acc)?;
     // [v][g]: v = 0 the point, 1 the direction; g = 0 B, 1 the integrals,
@@ -1623,23 +1673,12 @@ pub(super) fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let host_sq = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
     sq[6] = host_sq(inputs.e_core) + host_sq(inputs.e_virt);
     sq[7] = host_sq(dot_inputs.e_core) + host_sq(dot_inputs.e_virt);
-    let pairs = [
+    Ok([
         (sq[0], sq[3]),
         (sq[1], sq[4]),
         (sq[2], sq[5]),
         (sq[6], sq[7]),
-    ];
-    let ratio = pairs[..if b_only { 1 } else { pairs.len() }]
-        .iter()
-        .filter(|(_, d)| *d > 0.0)
-        .map(|&(x, d)| {
-            let x = if x > 0.0 { x } else { 1.0 };
-            (x / d).sqrt()
-        })
-        .fold(f64::INFINITY, f64::min);
-    Ok(ratio
-        .is_finite()
-        .then(|| (ratio / 64.0).log2().round().exp2()))
+    ])
 }
 
 #[cfg(test)]
