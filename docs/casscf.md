@@ -432,7 +432,9 @@ the conjugate gradients' slow start being most of a solve. The win
 condition was fewer sigmas and fewer J/K passes on the carried-start
 L-RSB, so the default stays; a preconditioned response or a coupled
 orbital and CI step, which can change the micro-iterations, is what is
-left of #3998.
+left of #3998. These counts are the unpreconditioned response's; the
+preconditioned one (#4192) takes about 46 sweeps a solve on the same
+carried L-RSB at the fixed stop (below, "The step's response").
 
 ## Where it runs and what it holds
 
@@ -675,6 +677,21 @@ linear convergence the tests' mixed start shows (`tests/common/water.rs`,
 tolerance tied to ‖g‖ saves sigmas and no J/K pass ("The response's
 stop"); a preconditioned response or a coupled orbital and CI step is
 what is left of #3998.
+
+The table and the paragraph above are the response before its
+preconditioner. Since #4192 it is preconditioned by
+1 / max(|diag(H₀) − E_r|, 1e-3), and since #4188 every root of weight
+is one `pcg` over the product's vectors, so its block solves are one a
+H̃ product and a sweep's two host reads are the product's. On the
+carried L-RSB (one 0.5 fs MD step from the converged orbitals, cap 8000
+MiB, the RTX 3080, the release binary) the CASSCF takes 6 macro
+iterations and 38 products of H̃, 32 block solves of 46 sweeps (the most
+47) and 2685 sigmas in them, 227 s with 22770 host waits (25014 a solve
+a root, the same sigmas); its QD-NEVPT2 S1 gradient's Z-vector takes 43
+products, 64 block solves of 55 sweeps (the most 57) and 6451 sigmas,
+256 s with 10117 host waits (15831 a solve a root, 254 s). The seconds
+do not move: a host wait there is the sigmas queued in front of the
+read, not idle latency, so the sigmas are what is left to cut.
 
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom
