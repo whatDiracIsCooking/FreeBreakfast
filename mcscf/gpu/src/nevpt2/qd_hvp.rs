@@ -231,7 +231,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
 use super::integrals::{Counts, MoBlocks};
-use super::pc_adjoint::{Held, HeldField, matrices_len};
+use super::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
 use super::qd::{eight, states};
@@ -1175,8 +1175,10 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// of ket J at `W_JJ` with its bras, the pairs (J, I) at `W_IJ` in the
 /// states' order, at `floor` and `pairs`' point (Sijrs's and a class with
 /// no perturber's unread, [`Held::default`] say), and `store` the S, K and
-/// S₁ each walk kept, ket after ket and class after class,
-/// [`matrices_len`] doubles each but Sijrs's. `scratch` and `host` hold
+/// S₁ each walk kept with its n − 1 bras' S^(J,I) and S₁^(J,I) after
+/// them, ket after ket and class after class, [`matrices_len`] and n − 1
+/// [`transition_matrices_len`] doubles each but Sijrs's: every walk at the
+/// base inputs reads them (#4218). `scratch` and `host` hold
 /// [`pc_effective_hamiltonian_hvp_scratch`]'s doubles at syevd's work over
 /// the classes' orders, `info` and `host_info` one `i32` each.
 ///
@@ -1316,7 +1318,7 @@ where
             if c == Class::Sijrs {
                 0
             } else {
-                matrices_len(c, counts)
+                matrices_len(c, counts) + (n - 1) * transition_matrices_len(c, counts)
             }
         })
         .collect();

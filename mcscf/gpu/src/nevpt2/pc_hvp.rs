@@ -207,7 +207,7 @@ use super::integrals::{Counts, MoBlocks};
 use super::pc::{dispatch, relative_cut, shares, sizes, tuples};
 use super::pc_adjoint::{
     Held, HeldField, adjoint_scratch, class_matrices, class_matrices_scratch, couplings_walk,
-    matrices_len, pc_effective_hamiltonian_adjoint_scratch,
+    matrices_len, pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
@@ -507,7 +507,9 @@ where
 /// each bra's transition dm1, dm2 and dm3 bars' onto its set of
 /// `pair_bars`, laid as that walk lays them. `base` is that walk's own
 /// walk at `inputs` and `bras` at `floor`, its report on, and the S, K and
-/// S₁ it kept. A bra's shared fields (the integrals, the `h1e_v` and the
+/// S₁ it kept with each bra's S^(J,I) and S₁^(J,I) after them
+/// ([`transition_matrices_len`] each), which every walk at the base inputs
+/// reads (#4218). A bra's shared fields (the integrals, the `h1e_v` and the
 /// orbital energies) are its entry's own, each moved along its own
 /// direction, so a caller gives every entry the same shared tangent.
 /// `scratch` and `host` hold [`couplings_hvp_scratch`]'s doubles at the
@@ -516,7 +518,8 @@ where
 ///
 /// # Errors
 /// [`class_energy_hvp_at`]'s; `InvalidConfig` for a direction count that
-/// is not the bras', a `base` without each bra's `y_{I←J}` and `ȳ`, or
+/// is not the bras', a `base` without each bra's `y_{I←J}` and `ȳ`, base
+/// matrices not the ket's and every bra's, or
 /// [`Rotation::Out`] beside a bra (PC-QD always takes the kept span's
 /// rotation).
 ///
@@ -676,6 +679,16 @@ where
     let ket_len: usize = lens.iter().sum();
     let shifted_len = ket_len + nbra * entry_len;
     let mats_len = matrices_len(class, counts);
+    // The base walk's S, K and S₁ and every bra's S^(J,I) and S₁^(J,I),
+    // which each walk at the base inputs reads (#4218).
+    let base_len = mats_len + nbra * transition_matrices_len(class, counts);
+    if base_matrices.len() != base_len {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?} Hessian-vector product: its base walk's matrices are {} \
+             doubles, not the ket's {mats_len} and {nbra} bras' transition metrics, {base_len}",
+            base_matrices.len()
+        )));
+    }
     let alg_len = algebra_len(d);
     let host_len = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < shifted_len + mats_len + alg_len + 8 || host_len < mats_len.max(8) {
@@ -952,7 +965,7 @@ where
             (inputs, weight),
             bras,
             (batch, 0.0),
-            Some((&probe, Some(part(&base_matrices, 0, mats_len)))),
+            Some((&probe, Some(part(&base_matrices, 0, base_len)))),
             bars,
             pair_bars,
             (&mut *lambda, frozen),
@@ -1052,7 +1065,7 @@ where
         (inputs, weight),
         bras,
         (batch, 0.0),
-        Some((&tangent, Some(part(&base_matrices, 0, mats_len)))),
+        Some((&tangent, Some(part(&base_matrices, 0, base_len)))),
         bars,
         pair_bars,
         (&mut *lambda, frozen),
@@ -1113,7 +1126,7 @@ where
                 (inputs, weight),
                 bras,
                 (batch, 0.0),
-                Some((&at, Some(part(&base_matrices, 0, mats_len)))),
+                Some((&at, Some(part(&base_matrices, 0, base_len)))),
                 bars,
                 pair_bars,
                 (&mut *lambda, frozen),

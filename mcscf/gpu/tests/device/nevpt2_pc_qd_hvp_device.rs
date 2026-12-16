@@ -65,7 +65,7 @@ use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc::ClassEnergies;
 use fb_mcscf::nevpt2::pc_adjoint::{
     Held, class_couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint,
-    pc_effective_hamiltonian_adjoint_scratch,
+    pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
 use fb_mcscf::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, couplings_hvp_scratch};
 use fb_mcscf::nevpt2::qd_hvp::{
@@ -319,7 +319,7 @@ fn bases(
             if k == Class::Sijrs {
                 0
             } else {
-                matrices_len(k, c)
+                matrices_len(k, c) + (n - 1) * transition_matrices_len(k, c)
             }
         })
         .collect();

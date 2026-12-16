@@ -57,7 +57,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc::ClassEnergy;
-use fb_mcscf::nevpt2::pc_adjoint::{Held, class_couplings_walk, matrices_len};
+use fb_mcscf::nevpt2::pc_adjoint::{
+    Held, class_couplings_walk, matrices_len, transition_matrices_len,
+};
 use fb_mcscf::nevpt2::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -249,7 +251,7 @@ impl Setup<'_> {
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
         let mut info = budget.device::<i32>(0, 1);
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
-        let len = matrices_len(class, c);
+        let len = matrices_len(class, c) + (n - 1) * transition_matrices_len(class, c);
         let mut mats = budget.device::<f64>(0, len.max(1));
         let ((own, held), bars) = with_bars(budget, gpu, &self.lens, |bars, pair, lambda| {
             let (own, _, held) = class_couplings_walk(
@@ -301,7 +303,7 @@ impl Setup<'_> {
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
         let mut info = budget.device::<i32>(0, 1);
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
-        let len = matrices_len(class, c);
+        let len = matrices_len(class, c) + (n - 1) * transition_matrices_len(class, c);
         let (status, bars) = with_bars(budget, gpu, &self.lens, |bars, pair, lambda| {
             class_couplings_hvp_at(
                 gpu,

@@ -62,7 +62,9 @@ use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::{Functional, builders};
 use fb_mcscf::nevpt2::integrals::MoBlocks;
-use fb_mcscf::nevpt2::pc_adjoint::{Held as Base, class_couplings_walk, matrices_len};
+use fb_mcscf::nevpt2::pc_adjoint::{
+    Held as Base, class_couplings_walk, matrices_len, transition_matrices_len,
+};
 use fb_mcscf::nevpt2::pc_hvp::couplings_hvp_scratch;
 use fb_mcscf::nevpt2::pc_lift::{LIFT_OVERLAP, Lift, class_lift, schur_overlap};
 use fb_mcscf::nevpt2::qd_hvp::{
@@ -535,7 +537,8 @@ fn model(
                 bases.push(Base::default());
                 continue;
             }
-            let len = matrices_len(class, &counts);
+            let len = matrices_len(class, &counts)
+                + (states - 1) * transition_matrices_len(class, &counts);
             let (bra, weight) = if states == 2 {
                 (
                     vec![(&entries[j * 2 + (1 - j)], W[(1 - j) * 2 + j])],
@@ -771,7 +774,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             let (ad, ap) = couplings_hvp_scratch(class, c, BATCH, s.lwork, 1)?;
             scratch = scratch.max(ad);
             host = host.max(ap);
-            per_ket += matrices_len(class, c);
+            per_ket += matrices_len(class, c) + transition_matrices_len(class, c);
         }
         let dev = |len: usize| budget.device::<f64>(0, len.max(1));
         let (n2, n4, n6) = (n * n, n.pow(4), n.pow(6));

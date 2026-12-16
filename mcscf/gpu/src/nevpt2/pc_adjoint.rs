@@ -607,9 +607,19 @@ impl<B: Default> Held<B> {
 impl<B: HeldField> Held<B> {
     /// `InvalidConfig` unless every field a fixed walk reads is its
     /// length for `class` over `counts`, and `mats`, the held matrices'
-    /// length, [`matrices_len`].
-    fn fits(&self, class: Class, counts: &Counts, mats: Option<usize>) -> Status {
+    /// length, [`matrices_len`], or that and `bras` bras'
+    /// [`transition_matrices_len`].
+    fn fits(&self, class: Class, counts: &Counts, mats: Option<usize>, bras: usize) -> Status {
         let (d, extent) = sizes(class, counts);
+        // The ket's matrices, or the ket's and every bra's.
+        let own = matrices_len(class, counts);
+        let mats = mats.map(|l| {
+            if l == own + bras * transition_matrices_len(class, counts) {
+                own
+            } else {
+                l
+            }
+        });
         let m = self.lambda.len();
         let rows = shares(class) * tuples(class, counts, extent) * m;
         let want = [
@@ -893,6 +903,27 @@ pub fn matrices_len(class: Class, counts: &Counts) -> usize {
     2 * d * d + d * n1(class, counts.act)
 }
 
+/// The doubles of one bra's transition metrics a walk with bras keeps
+/// after the ket's [`matrices_len`]: S^(J,I), `d²` unsymmetrized, then
+/// S₁^(J,I), row-major `d × n1`; none for Sijrs. A walk at the base inputs
+/// reads them as it reads the ket's (#4218): a build's atomics differ by
+/// their rounding, which the solve amplifies by 1 / kept.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_adjoint::{matrices_len, transition_matrices_len};
+/// use fb_mcscf::nevpt2::sc::Class;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(transition_matrices_len(Class::Sijr, &counts), 9);
+/// assert_eq!(matrices_len(Class::Sr, &counts) - transition_matrices_len(Class::Sr, &counts), 27 * 27);
+/// ```
+#[must_use]
+pub fn transition_matrices_len(class: Class, counts: &Counts) -> usize {
+    let d = sizes(class, counts).0;
+    d * d + d * n1(class, counts.act)
+}
+
 /// [`class_energy_adjoint`] of `class` but Sijrs, through the walk the
 /// fixed walk shares (the module's "The fixed walk"). With `held` none it
 /// is [`class_energy_adjoint`]'s walk at its own solve, and its S, K and
@@ -964,8 +995,12 @@ where
 /// [`pc_effective_hamiltonian_adjoint`], its own solve's, and with `held`
 /// the fixed walk at the held set, each bra's `ȳ` on `y_{I←J}` the held
 /// [`Held::ys_bar`] (the bras' weights then unread). Either way each bra's
-/// T and t1 are built from its own entry's transition metrics,
-/// unsymmetrized, at the held or solved U, the bras' rows join Ū for the
+/// T and t1 are formed from its own entry's transition metrics,
+/// unsymmetrized, at the held or solved U: a fixed walk reads them from
+/// held matrices of [`matrices_len`] and a [`transition_matrices_len`] a
+/// bra, the ket's and then each bra's in `bras`' order, as an own walk
+/// keeps them in a `keep` that long (a walk at the base inputs reads the
+/// base walk's, #4218), and else builds them, the bras' rows join Ū for the
 /// kept span's rotation, and each bra's transition dm1, dm2 and dm3 bars
 /// are added onto its set of `pair_bars`, `transition_len` doubles a bra
 /// laid dm1, dm2, dm3, the rest onto `bars` and Λ. It returns the ket's
@@ -1313,7 +1348,7 @@ fn walk_back<B, R, H, I>(
     (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
     mut lambda: impl LambdaTarget,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
-    (keep, rep): (Option<&mut PartMut<'_, f64>>, R),
+    (mut keep, rep): (Option<&mut PartMut<'_, f64>>, R),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(ClassEnergy, Vec<f64>, Held<R::Buf>)>
@@ -1332,7 +1367,7 @@ where
         return Ok((none(), vec![0.0; nbra], Held::empty()));
     }
     if let Some((h, mats)) = &fixed {
-        h.fits(class, counts, mats.as_ref().map(DeviceSlice::len))?;
+        h.fits(class, counts, mats.as_ref().map(DeviceSlice::len), nbra)?;
         let rows = tuples(class, counts, extent) * h.lambda.len();
         if nbra > 0 && h.ys_bar.len() != nbra * rows {
             return Err(Error::config(format!(
@@ -1448,7 +1483,7 @@ where
             // The solve's S, K and S₁, V and σ, where `solve_class` left
             // them in its region: S and K symmetrized at 0 and d², V at
             // 2d², σ at 7d², S₁ at 7d² + 3d.
-            if let Some(keep) = keep {
+            if let Some(keep) = keep.as_deref_mut() {
                 let on = gpu.stream();
                 let s1_at = 7 * d2 + 3 * d;
                 for (to, from, len) in [(0, 0, d2), (d2, d2, d2), (2 * d2, s1_at, d * n1)] {
@@ -1549,6 +1584,18 @@ where
     on.zero(&mut b_made_bar)?;
     on.zero(&mut b_t_bar)?;
     on.zero(&mut b_t1_bar)?;
+    // Each bra's S^(J,I) and S₁^(J,I) after the ket's matrices: read from
+    // the held matrices when they hold them (a walk at the base inputs),
+    // else built and, into `keep` when it holds them, kept (#4218).
+    let (own_len, bra_len) = (
+        matrices_len(class, counts),
+        transition_matrices_len(class, counts),
+    );
+    let held_bras = match &fixed {
+        Some((_, Some(x))) if x.len() == own_len + nbra * bra_len => Some(x),
+        _ => None,
+    };
+    let mut keep_bras = keep.filter(|k| fixed.is_none() && k.len() >= own_len + nbra * bra_len);
     for (b, bra) in ket.bras.iter().enumerate() {
         let mut tmade = part_mut(&mut b_made, b * tmade_len, tmade_len);
         build(
@@ -1575,14 +1622,26 @@ where
             host: &mut *walk.host,
             host_info: &mut *walk.host_info,
         };
-        of_bra.regroup(
-            class,
-            &tget,
-            false,
-            (&mut s, &mut no_k, &mut s1),
-            &mut tmp,
-            &mut work,
-        )?;
+        let at = own_len + b * bra_len;
+        let (s, s1) = match held_bras {
+            Some(x) => (part(x, at, d * d), part(x, at + d * d, d * n1)),
+            None => {
+                of_bra.regroup(
+                    class,
+                    &tget,
+                    false,
+                    (&mut s, &mut no_k, &mut s1),
+                    &mut tmp,
+                    &mut work,
+                )?;
+                if let Some(k) = keep_bras.as_deref_mut() {
+                    let on = gpu.stream();
+                    on.copy_device(&mut part_mut(k, at, d * d), &part(&s, 0, d * d))?;
+                    on.copy_device(&mut part_mut(k, at + d * d, d * n1), &part(&s1, 0, d * n1))?;
+                }
+                (part(&s, 0, d * d), part(&s1, 0, d * n1))
+            }
+        };
         let mut tb = part_mut(&mut b_t, b * d * d, d * m);
         gpu.gemm(
             OP_T, OP_T, mi, di, di, 1.0, &u, di, &s, di, 0.0, &mut tb, mi,
@@ -1929,14 +1988,21 @@ where
                 host: &mut *walk.host,
                 host_info: &mut *walk.host_info,
             };
-            of_bra.regroup(
-                class,
-                &tget,
-                false,
-                (&mut s, &mut no_k, &mut s1),
-                &mut tmp,
-                &mut work,
-            )?;
+            let at = own_len + b * bra_len;
+            let (s, s1) = match held_bras {
+                Some(x) => (part(x, at, d * d), part(x, at + d * d, d * n1)),
+                None => {
+                    of_bra.regroup(
+                        class,
+                        &tget,
+                        false,
+                        (&mut s, &mut no_k, &mut s1),
+                        &mut tmp,
+                        &mut work,
+                    )?;
+                    (part(&s, 0, d * d), part(&s1, 0, d * n1))
+                }
+            };
             let beta = if b == 0 { 0.0 } else { 1.0 };
             let tb_bar = part(&b_t_bar, b * d * d, d * m);
             gpu.gemm(

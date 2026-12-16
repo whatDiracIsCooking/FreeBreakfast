@@ -335,7 +335,7 @@ use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::pc::sizes;
 use super::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
-    pc_effective_hamiltonian_adjoint_scratch,
+    pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_lift, lift_scratch};
@@ -3651,8 +3651,8 @@ fn qd_pc_product_work(
 /// `lwork` syevd's work at every order up to the largest basis: a
 /// direction one set and a partnered one two, as
 /// [`qd_sc_hessian_product_scratch`]'s; the held head that one's, every
-/// root's base walks' S, K and S₁ beside it (one store of them, ket after
-/// ket), and the more of [`qd_adjoint_tangent_scratch`]'s at PC's pair
+/// root's base walks' S, K and S₁ and its bras' transition metrics beside
+/// it (one store of them, ket after ket), and the more of [`qd_adjoint_tangent_scratch`]'s at PC's pair
 /// walks and lifts and Φ^SA's. The caller adds one `i32` on the device and
 /// one pinned.
 ///
@@ -3690,7 +3690,7 @@ pub fn qd_pc_hessian_product_scratch(
     let (work, pinned) = qd_pc_product_work(f, roots, n_det, (batch, lwork), zc)?;
     Ok((
         qd_product_fixed(f, roots, n_det)
-            + roots * store_len(&f.counts)
+            + roots * store_len(&f.counts, roots)
             + count * qd_product_set(f, roots, n_det)
             + work,
         pinned,
@@ -3714,7 +3714,8 @@ struct PcQdWalks<'s, I> {
 /// transition bars, as `pc_adjoint`'s `pc_effective_hamiltonian_adjoint`
 /// runs it, but each ket's classes with a solve through
 /// `class_couplings_walk` with its report on `pool` and its S, K and S₁
-/// kept in `store`, ket after ket: it returns the n² elements and the base
+/// and its bras' S^(J,I) and S₁^(J,I) kept in `store`, ket after ket: it
+/// returns the n² elements and the base
 /// walks, per ket and class (Sijrs's empty), as
 /// [`pc_effective_hamiltonian_hvp`] takes them. With `held` an earlier
 /// call's base walks (not empty), each ket's class is instead the fixed
@@ -3810,7 +3811,8 @@ where
                     }
                     continue;
                 }
-                let len = matrices_len(class, counts);
+                let len =
+                    matrices_len(class, counts) + (n - 1) * transition_matrices_len(class, counts);
                 let ket = (&pairs[at(j, j)], w[at(j, j)]);
                 let (own, couplings) = if fill {
                     let (energy, couplings, base) = class_couplings_walk_pooled(
@@ -4076,7 +4078,7 @@ where
         ),
     );
     let (need, _) = qd_pc_product_work(f, n, n_det, (batch, lwork), zc)?;
-    let held = n * store_len(&f.counts);
+    let held = n * store_len(&f.counts, n);
     let (fixed, per) = (
         qd_product_fixed(f, n, n_det) + held,
         (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
@@ -4294,13 +4296,17 @@ const NO_LIFT: Lift = Lift {
     step: f64::INFINITY,
 };
 
-/// PC's base walks' S, K and S₁ held one class after another, every class
-/// with a solve in [`Class::ALL`]'s order ([`matrices_len`] each).
-fn store_len(counts: &Counts) -> usize {
+/// A ket's base walks' S, K and S₁ over `roots` roots held one class after
+/// another, every class with a solve in [`Class::ALL`]'s order
+/// ([`matrices_len`] each), each with its `roots − 1` bras' S^(J,I) and
+/// S₁^(J,I) after it ([`transition_matrices_len`] each, #4218).
+fn store_len(counts: &Counts, roots: usize) -> usize {
     Class::ALL
         .iter()
         .filter(|&&c| c != Class::Sijrs)
-        .map(|&c| matrices_len(c, counts))
+        .map(|&c| {
+            matrices_len(c, counts) + roots.saturating_sub(1) * transition_matrices_len(c, counts)
+        })
         .sum()
 }
 
@@ -4385,7 +4391,7 @@ pub fn pc_hessian_product_scratch(
     let zc = zc::adjoint_scratch(f, 1, sigma);
     let (work, pinned) = pc_product_work(f, n_det, (batch, lwork), zc)?;
     Ok((
-        product_fixed(f, n_det) + store_len(&f.counts) + count * product_set(f, n_det) + work,
+        product_fixed(f, n_det) + store_len(&f.counts, 1) + count * product_set(f, n_det) + work,
         pinned,
         zc.2,
     ))
@@ -4526,7 +4532,7 @@ where
         ),
     );
     let (need, _) = pc_product_work(f, n_det, (batch, lwork), zc)?;
-    let held = store_len(&f.counts);
+    let held = store_len(&f.counts, 1);
     let (fixed, per) = (product_fixed(f, n_det) + held, product_set(f, n_det));
     let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
     if (count > 0 && width == 0) || scratch.len() < fixed + need {
