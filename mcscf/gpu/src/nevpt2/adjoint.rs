@@ -188,7 +188,8 @@ use super::sc_adjoint::{
 use crate::{OP_N, OP_T};
 
 /// The most bytes of a tile a declared scratch holds: of determinants for
-/// `rdm3`, its adjoint or the transition one's, and of aux rows or
+/// `rdm3`, its adjoint or the transition one's (the energy step's `rdm3`
+/// and `trans_rdm3` among them, `state`'s), and of aux rows or
 /// orbital columns for an `n_aux n_mo²` tensor's batch, Λ's copy for its
 /// symmetrization, Λ on its way down to the orbital source term, and z^c's
 /// two products: the whole where it is under this, else the widest tile
