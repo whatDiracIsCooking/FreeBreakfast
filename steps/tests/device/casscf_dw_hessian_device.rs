@@ -177,8 +177,8 @@ fn start(beta: f64) -> PathBuf {
 /// beside the dynamically weighted `[casscf]`, `casscf_response`'s files
 /// written to `output`, and with `files` the Hessian's steps' too; with
 /// `load` the CASSCF loaded from `output` in place of the start.
-// FULL CHAIN: the file's geometry has no committed run directory, and the
-// CASSCF's start is the file's orbitals and CI.
+// FULL CHAIN: a warm start: the CASSCF starts from the file's orbitals
+// and CI, the start the reference took.
 fn config_of(beta: f64, root: usize, output: &Path, (files, load): (bool, bool)) -> Config {
     let (file, _) = case_of("dw_casscf_hessian.json", beta);
     let reference = serde_json::json!({
@@ -229,8 +229,8 @@ fn config_of(beta: f64, root: usize, output: &Path, (files, load): (bool, bool))
 /// through z against the file's, element by element, then its Hessian
 /// along the file's directions; root 0's at β = 3 then its files' round
 /// trip.
-// FULL CHAIN: the file's geometry has no committed run directory, and the
-// CASSCF's start is the file's orbitals and CI.
+// FULL CHAIN: a warm start: the CASSCF starts from the file's orbitals
+// and CI, the start the reference took.
 fn root_matches_the_reference(beta: f64, root: usize) {
     let (_, case) = case_of("dw_casscf_hessian.json", beta);
     let output = common::fresh_output(&format!("casscf_dw_hessian_{beta}_{root}"));
@@ -755,8 +755,8 @@ const QD_REFERENCE: &str = "dw_qd_nevpt2/dw_casscf_root_gradients.json";
 /// doc's). Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the reference's geometry has no committed run directory, and
-// the CASSCF is converged from its SCF as the reference's was.
+// FULL CHAIN: the CASSCF at β = 3 is converged from its SCF as the
+// reference's was, and this slow case is its one reader.
 fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference() {
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

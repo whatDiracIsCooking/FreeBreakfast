@@ -343,10 +343,14 @@ slab's budget ([`step_files.md`](step_files.md), "B's layout"), so the B
 build runs in every case. What runs the chain says why, with a
 `// FULL CHAIN: <reason>` comment: one representative a family, the
 finite-difference cases (displaced geometries no directory holds), the
-round trips, the cases whose subject is the SCF itself (its screen, its
-tolerances, its GPUs, its host waits) and the examples.
+round trips, the warm starts from a reference's own orbitals, the cases
+whose subject is the SCF itself (its screen, its tolerances, its GPUs, its
+host waits) and the examples, and a fixture whose guard would cost more
+than its cases' loads save, with the seconds. A missing directory is no
+reason: the case gets one and loads, or names what it really is.
 `doc_check/tests/full_chain.rs` fails a downstream step's device case that
-plans the step with neither. A new step with files ships its run
+plans the step with neither, and a reason that says a geometry, fixture
+or case has no run directory. A new step with files ships its run
 directories and their guards in the PR that adds it; a change to the basis
 sets, the integrals or the SCF that moves a directory's orbitals fails its
 guard, whose message is the command that writes it again

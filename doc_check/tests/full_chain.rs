@@ -39,6 +39,12 @@
 //! and a body that calls `loaded` on one path and
 //! runs the chain on another passes, so its `FULL CHAIN` comment is the
 //! reader's, not this check's.
+//!
+//! **No missing directory as a reason.** A `FULL CHAIN` reason that says a
+//! geometry, fixture or case has no run directory ([`MISSING`]) fails
+//! (`no_full_chain_reason_says_a_run_directory_is_missing`, held by the
+//! planted reason of `a_planted_missing_directory_reason_is_refused`):
+//! the case gets a directory and loads, or names its real reason.
 
 #![forbid(unsafe_code)]
 
@@ -97,6 +103,20 @@ const MARKERS: [&str; 46] = [
     "[eom]\\n",
     "set_table(\"ccsd\"",
     "set_table(\"eom\"",
+];
+
+/// What a `FULL CHAIN` reason may not say, lowercased: that the case's
+/// geometry, fixture or case has no run directory. That is a missing
+/// directory, not a reason: the case gets one under
+/// `steps/tests/data/runs/` and loads through `common::loaded`, or says
+/// what it really is (a warm start, a round trip, a scan, a finite
+/// difference, the upstream step as the subject, or a cost a guard would
+/// not repay).
+const MISSING: [&str; 4] = [
+    "no committed run directory",
+    "has no run directory",
+    "have no run directory",
+    "hold the scf alone",
 ];
 
 /// The downstream property steps [`MARKERS`] names, each a generic
@@ -254,6 +274,38 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
     failures
 }
 
+/// The `FULL CHAIN` reasons of `source` that say a run directory is
+/// missing ([`MISSING`]), each as `path:line: …`: a reason is the
+/// marker's line and the `//` lines that continue it.
+fn missing_directory(path: &str, source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut failures = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(first) = line.trim_start().strip_prefix(FULL_CHAIN) else {
+            continue;
+        };
+        let rest = lines[i + 1..]
+            .iter()
+            .map(|l| l.trim_start())
+            .take_while(|l| l.starts_with("//") && !l.starts_with(FULL_CHAIN))
+            .map(|l| l.trim_start_matches('/').trim());
+        let reason = std::iter::once(first.trim())
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if let Some(said) = MISSING.iter().find(|m| reason.contains(*m)) {
+            failures.push(format!(
+                "{path}:{}: the reason says \"{said}\": give the case a run directory \
+                 under steps/tests/data/runs/ and load it with common::loaded, or name what \
+                 it really is",
+                i + 1
+            ));
+        }
+    }
+    failures
+}
+
 /// `fb-steps`' test sources the rule reads: each that holds a device case,
 /// and `tests/common/`.
 fn sources() -> Vec<(String, String)> {
@@ -302,6 +354,37 @@ fn a_downstream_steps_device_case_loads_or_says_why_it_runs_the_chain() {
          (docs/testing.md, \"The steps' tests\"):\n{}",
         failures.join("\n")
     );
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
+fn no_full_chain_reason_says_a_run_directory_is_missing() {
+    let failures: Vec<String> = sources()
+        .iter()
+        .flat_map(|(path, text)| missing_directory(path, text))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "a missing run directory is no FULL CHAIN reason (docs/testing.md, \"The steps' \
+         tests\"):\n{}",
+        failures.join("\n")
+    );
+}
+
+/// A planted reason that says its geometry has no run directory, over two
+/// lines, is refused; a real reason that names a run directory is not.
+#[test]
+fn a_planted_missing_directory_reason_is_refused() {
+    let planted = "// FULL CHAIN: the case's geometry has no committed run\n\
+                   // directory, and the CASSCF it reads is the reference's.\n\
+                   fn config() {}\n";
+    assert_eq!(missing_directory("planted.rs", planted).len(), 1);
+    let real = "// FULL CHAIN: a displaced geometry, which no run directory holds.\n\
+                fn config() {}\n";
+    assert!(missing_directory("real.rs", real).is_empty());
 }
 
 #[test]

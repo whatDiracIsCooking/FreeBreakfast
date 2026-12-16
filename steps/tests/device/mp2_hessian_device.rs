@@ -170,7 +170,7 @@ fn loaded(fixture: &str, frozen: usize) -> Config {
 
 /// The skew ammonium's config, its SCF run at the fixtures' tolerances,
 /// unscreened, every electron correlated.
-// FULL CHAIN: the references' skew ammonium has no run directory; its SCF runs at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
+// FULL CHAIN: the references' skew ammonium is another geometry than `nh4_ccpvdz`'s run directory, and its one reader is a slow case, whose guard would iterate the SCF again; its SCF runs at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
 fn ammonium() -> Config {
     let mut reference = case("nh4_ccpvdz");
     reference["multiplicity"] = 1.into();
@@ -334,7 +334,7 @@ fn waters_hessian_with_its_core_frozen_matches_the_reference() {
 /// Slow (`docs/testing.md`, "Slow cases"): the chain over five atoms from
 /// the SCF; `waters_hessian_matches_the_reference` is its family's
 /// representative.
-// FULL CHAIN: the references' skew ammonium has no run directory; its SCF runs here at the fixtures' tolerances.
+// FULL CHAIN: the references' skew ammonium is another geometry than `nh4_ccpvdz`'s run directory, and this slow case is its one reader; its SCF runs here at the fixtures' tolerances.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ammoniums_hessian_matches_the_reference() {
