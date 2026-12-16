@@ -233,6 +233,14 @@ fn fixture_text(case: &str) -> (String, String) {
     (text[..at].to_owned(), text[at..].to_owned())
 }
 
+/// The SCF's part of the fixture `case`'s config, `runs/<case>.toml` cut
+/// at its first downstream table ([`fixture_text`]): the text a case that
+/// builds its own config over the fixture reads, the downstream tables
+/// (`[ccsd]`) the fixture's writer's alone.
+pub fn fixture_scf(case: &str) -> String {
+    fixture_text(case).0
+}
+
 /// The fixture `case`'s config, its SCF's part of `runs/<case>.toml`
 /// ([`fixture_text`]) read with `top` (top-level keys) before its tables
 /// and `tables` after them: its `output` unset, NaN-filled.
