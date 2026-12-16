@@ -3,7 +3,8 @@
 //! cap with it: SC's [`sc_product_terms`] with its partners, or every
 //! coordinate's [`pc_hessian_product`] at the run's floor, paired with the
 //! coordinates' stacks by three gemms, what PC reports of it, and the
-//! terms of the degenerate pairs PC's rule recorded ([`degenerate_terms`]).
+//! terms of the degenerate pairs PC's rule recorded
+//! ([`super::degenerate`]).
 
 use std::ops::DerefMut;
 
@@ -14,17 +15,15 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::scope;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{
-    Coordinates, ProductTerms, degenerate_pairs, degenerate_terms, sc_product_terms,
-};
+use fb_mcscf::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
     qd_sc_hessian_product_scratch, sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
 
+use super::degenerate::degenerate;
 use super::pc_qd::lift_refusal;
 use super::qd_product::QdTerms;
 use super::refusals::rounding;
@@ -143,10 +142,12 @@ impl Product<'_> {
         }
     }
 
-    /// PC's degenerate pairs' part, `k × k` column-major; empty under SC.
+    /// PC's degenerate pairs' part, `k × k` column-major, a PC-QD
+    /// state's too; empty under SC.
     pub(super) fn degenerate(&self) -> &[f64] {
         match self {
-            Product::Sc(_) | Product::Qd(_) => &[],
+            Product::Sc(_) => &[],
+            Product::Qd(qd) => &qd.degenerate,
             Product::Pc(pc) => &pc.degenerate,
         }
     }
@@ -213,41 +214,19 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
         (&mut *work, &mut info, pool),
         lease.pinned(GPU0, t.h_hvp),
     )?;
-    terms.pairs = degenerate_pairs(records)?;
-    if terms.pairs.is_empty() {
-        return Ok(Product::Pc(terms));
-    }
-    let _stage = scope!(info, "degenerate pairs");
-    // φ^P_i and d^P_i, `i + k P`, from the Cartesian records: Σ_x Q_ix of
-    // each, Q's row i at `i n_x`.
-    let (k, np) = (q.k(), terms.pairs.len());
-    let n_x = q.rows().len() / k.max(1);
-    #[allow(clippy::disallowed_macros, reason = "two np k doubles on the host")]
-    let (mut phi, mut split) = (vec![0.0; np * k], vec![0.0; np * k]);
-    for d in records {
-        let at = (terms.pairs.iter()).position(|p| *p == [d.p, d.q]);
-        let at = at.unwrap_or_default();
-        for i in 0..k {
-            let q_ix = q.rows()[i * n_x + d.coordinate];
-            phi[at * k + i] += q_ix * d.f;
-            split[at * k + i] += q_ix * d.split;
-        }
-    }
-    let got = degenerate_terms(
-        held.gpu(GPU0),
-        f,
+    if let Some(got) = degenerate(
+        held,
+        (f, pc),
         point_mo,
         (sigma, strings),
-        vector,
-        (BATCH, pc.floor, pc.lwork),
-        (&terms.pairs, &phi, &split, terms.energy),
-        stacks,
-        &mut lease.device(GPU0, t.degenerate),
+        (vector, None, terms.energy),
+        (stacks, (records, q)),
+        (&mut lease.device(GPU0, t.degenerate), &mut info),
         (end, &mut host_info, h_work, pool),
         work,
-        &mut info,
-    )?;
-    (terms.degenerate, terms.rotation_shift) = (got.part, got.rotation_shift);
+    )? {
+        (terms.pairs, terms.degenerate, terms.rotation_shift) = got;
+    }
     Ok(Product::Pc(terms))
 }
 

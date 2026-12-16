@@ -35,7 +35,9 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// the weights' explicit derivative p along each coordinate's t_j
 /// (`p_dot`, `k × n` at `j n + r`, empty at fixed weights), each pair's
 /// partnered one beside it (`pair_p_dot`, ṗ(t_j) with t_i its partner for
-/// the element (i, j)).
+/// the element (i, j)); under PC the degenerate pairs, their part (`k ×
+/// k` column-major, zero where there are none) and the largest shift of
+/// E_corr\[W\] in a turned basis, none, empty and 0 under SC.
 pub(super) struct QdTerms {
     pub(super) hvp: Vec<f64>,
     pub(super) pairs: Vec<(usize, usize)>,
@@ -45,6 +47,9 @@ pub(super) struct QdTerms {
     pub(super) rounding: Option<Vec<Rounding>>,
     pub(super) p_dot: Vec<f64>,
     pub(super) pair_p_dot: Vec<((usize, usize), Vec<f64>)>,
+    pub(super) degenerate_pairs: Option<Vec<[usize; 2]>>,
+    pub(super) degenerate: Vec<f64>,
+    pub(super) rotation_shift: f64,
 }
 
 /// Σ ⟨t_i, product(t_j)⟩ of a QD state (the step's doc, stage 4): every
@@ -286,6 +291,9 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         rounding: Some(rounding),
         p_dot,
         pair_p_dot,
+        degenerate_pairs: None,
+        degenerate: Vec::new(),
+        rotation_shift: 0.0,
     })
 }
 
@@ -313,6 +321,11 @@ pub(super) fn report(
         Product::Pc(pc) => Some(pc),
         _ => None,
     };
+    // A PC-QD state's degenerate pairs and rotation shift.
+    let pc_qd = match product {
+        Product::Qd(qd) => (qd.degenerate_pairs.as_ref()).map(|p| (p, qd.rotation_shift)),
+        _ => None,
+    };
     // A PC-QD state's per ket, and each class's least over its kets.
     let kets = match product {
         Product::Qd(qd) => qd.kept.as_ref().zip(qd.lift_step.as_ref()),
@@ -335,9 +348,13 @@ pub(super) fn report(
         lift_step: pc.map(|pc| pc.lift_step).or(least.map(|l| l.1)),
         ket_kept: kets.map(|k| k.0.clone()),
         ket_lift_step: kets.map(|k| k.1.clone()),
-        degenerate_pairs: pc.map(|pc| pc.pairs.clone()),
-        degenerate_clusters: pc.map(|pc| clusters(&pc.pairs)),
-        rotation_shift: pc.map(|pc| pc.rotation_shift),
+        degenerate_pairs: pc
+            .map(|pc| pc.pairs.clone())
+            .or(pc_qd.map(|qd| qd.0.clone())),
+        degenerate_clusters: pc
+            .map(|pc| clusters(&pc.pairs))
+            .or(pc_qd.map(|qd| clusters(qd.0))),
+        rotation_shift: pc.map(|pc| pc.rotation_shift).or(pc_qd.map(|qd| qd.1)),
         max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
         zeta_shares,
     }

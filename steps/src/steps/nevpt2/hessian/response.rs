@@ -244,7 +244,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
     /// coordinates' (`InvalidConfig` for rows not orthonormal), the
     /// tangents' (`Numerical` for a degenerate inactive pair SC refuses),
-    /// PC's degenerate pair (`Unsupported`, #3367), the mixing refusal's
+    /// a PC-QD state's degenerate pair at dynamic weights (`Unsupported`,
+    /// not built), the mixing refusal's
     /// (`Numerical`, "use PC-NEVPT2"), and the product's (SC's
     /// `Numerical` naming every refused pair; PC's as `pc_hessian_product`
     /// raises them, a pole `Numerical` unchanged, and a Schur lift within

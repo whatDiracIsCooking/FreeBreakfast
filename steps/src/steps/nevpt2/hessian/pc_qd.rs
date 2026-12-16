@@ -3,9 +3,12 @@
 //! and one-root products, which would pass their length's cap with it:
 //! every coordinate's [`qd_pc_hessian_product`] paired with the stacks,
 //! a refused chunk taken again a direction at a time and the refused
-//! coordinates in pairs as each other's partners, and the Schur lift's
+//! coordinates in pairs as each other's partners, the Schur lift's
 //! refusal of a coordinate on every model state ([`lift_refusal`], the
-//! one-root product's too).
+//! one-root product's too), and the terms of the degenerate inactive
+//! pairs PC's rule recorded at f^SA, read over the QD product at W
+//! ([`degenerate`], `docs/nevpt2_hessian.md`, "A degenerate inactive
+//! pair").
 
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
@@ -14,12 +17,15 @@ use fb_core_gpu::budget::{Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::hessian::Coordinates;
 use fb_mcscf::nevpt2::hessian_product::{product_len, qd_pc_hessian_product};
+use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::pc_lift::Lift;
 use fb_mcscf::nevpt2::sc::Class;
 
 use super::LIFT_BOUND;
+use super::degenerate::degenerate;
 use super::product::Pc;
 use super::qd_product::{QdTerms, qd_product};
 use super::tenants::{BATCH, PcTenants, down};
@@ -30,15 +36,15 @@ use crate::steps::{GPU0, OP_N, OP_T};
 const BLOCKS: &str = "Eq. qd-pcfail";
 
 /// A QD state's product (the step's doc, stage 4): SC's [`qd_product`]
-/// where `pc` is none, else [`qd_pc_product`], over `tenants`' spans and
-/// the pair's, `lease`'s, and `pool`'s slabs, its arguments the two's;
-/// the stacks' fourth entry the coordinates' weight slot ẇ, `None` at
-/// fixed weights.
+/// where `pc` is none, else [`qd_pc_product`] and then the terms of the
+/// degenerate pairs PC's rule recorded, `records` along the Cartesians,
+/// in the coordinates `q` ([`degenerate`] at W, every root's vector and
+/// ċ), over `tenants`' spans and the pair's, `lease`'s, and `pool`'s
+/// slabs, its arguments the two's; the stacks' fourth entry the
+/// coordinates' weight slot ẇ, `None` at fixed weights.
 ///
 /// # Errors
-/// `Unsupported` under PC where the tangents recorded `records` > 0
-/// degenerate inactive pairs, which a QD state's product does not take
-/// yet (#4215); [`qd_product`]'s or [`qd_pc_product`]'s.
+/// [`qd_product`]'s, [`qd_pc_product`]'s or [`degenerate`]'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "qd_product's, with PC's floor and its spans"
@@ -49,7 +55,7 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 )]
 pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc, records): (&Functional, Option<Pc>, usize),
+    (f, pc, (records, q)): (&Functional, Option<Pc>, (&[Degenerate], &Coordinates)),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
     sigma: (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     roots: (&[f64], Part<'_, f64>),
@@ -66,32 +72,47 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
             held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,
         );
     };
-    let stacks = (h_dot, b_dot, c_dot, w_dot);
-    if records > 0 {
-        return Err(Error::unsupported(format!(
-            "nevpt2_hessian_response: a PC-QD state's Hessian at a degenerate inactive pair \
-             (under PC's 1e-4 Eh reach, {records} recorded along the coordinates) is not \
-             built (#4215)"
-        )));
-    }
+    let stacks = (h_dot, b_dot, c_dot);
+    let mut info = lease.device(GPU0, tenants.info);
+    let mut host_info = Some(lease.pinned(GPU0, tenants.h_info));
     let spans = (
         tenants.products,
-        (tenants.info, tenants.h_info),
+        (&mut info, &mut host_info),
         tenants.h_hvp,
         (lease, pool),
     );
-    qd_pc_product(
+    let (sigma, strings) = sigma;
+    let (end, h_work) = ends;
+    let (mut terms, energy) = qd_pc_product(
         held,
         (f, pc),
         point_mo,
-        sigma,
+        (&mut *sigma, strings),
         roots,
         wz,
-        stacks,
+        (stacks.0, stacks.1, stacks.2, w_dot),
         spans,
-        ends,
+        (&mut *end, &mut *h_work),
+        &mut *work,
+    )?;
+    if let Some(got) = degenerate(
+        held,
+        (f, pc),
+        point_mo,
+        (sigma, strings),
+        (roots.1, Some((roots.0, wz.0)), energy),
+        (stacks, (records, q)),
+        (&mut lease.device(GPU0, tenants.degenerate), &mut info),
+        (end, &mut host_info, h_work, pool),
         work,
-    )
+    )? {
+        (
+            terms.degenerate_pairs,
+            terms.degenerate,
+            terms.rotation_shift,
+        ) = (Some(got.0), got.1, got.2);
+    }
+    Ok(terms)
 }
 
 /// Σ ⟨t_i, product(t_j)⟩ of a PC-QD state (the step's doc, stage 4):
@@ -109,7 +130,8 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
 /// alone with one as the other's partner, every refused block named in
 /// one error. The spans are the layout's, carved from `lease` here;
 /// `end`, `h_work`, `pool` and `work` its host end, host work, the base
-/// walks' slabs and device scratch.
+/// walks' slabs and device scratch. Beside the terms, E_corr\[W\] = Σ
+/// W_rs H_eff,rs at the point, the degenerate pairs' canonical energy.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
@@ -136,18 +158,19 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    ([products, paired], (info, h_info), h_hvp, (lease, pool)): (
+    ([products, paired], (info, host_info), h_hvp, (lease, pool)): (
         [Span<f64>; 2],
-        (Span<i32>, Span<i32>),
+        (
+            &mut impl DeviceSliceMut<i32>,
+            &mut Option<PinnedScratch<'_, i32>>,
+        ),
         Span<f64>,
         (&Lease<'_>, &HeldPool),
     ),
     (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
-) -> Result<QdTerms> {
+) -> Result<(QdTerms, f64)> {
     let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
-    let mut info = lease.device(GPU0, info);
-    let mut host_info = Some(lease.pinned(GPU0, h_info));
     let stacks = (h_dot, b_dot, c_dot);
     let (m2, rd, n) = (f.n_mo() * f.n_mo(), vectors.len(), weights.len());
     let bq = f.counts.aux * m2;
@@ -182,9 +205,9 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             (d.0, d.1, d.2, d_w),
             p,
             &mut part_mut(&mut products, at, count * len),
-            (&mut *end, &mut host_info, &mut *h_work, pool),
+            (&mut *end, &mut *host_info, &mut *h_work, pool),
             &mut *work,
-            &mut info,
+            &mut *info,
         )
     };
     let got = match call((stacks, slot(None)), (none, none, none), (0, k)) {
@@ -271,7 +294,12 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             })
         })
         .collect();
-    Ok(QdTerms {
+    let energy = (w.iter().zip(&got.adjoint.walked))
+        .map(|(w, e)| w * e.total)
+        .sum();
+    #[allow(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
+    let degenerate = vec![0.0; k * k];
+    let terms = QdTerms {
         hvp: h_hvp[..k * k].to_vec(),
         pairs: Vec::new(),
         defect: 0.0,
@@ -280,7 +308,11 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
         rounding: None,
         p_dot: got.p_dot,
         pair_p_dot: Vec::new(),
-    })
+        degenerate_pairs: Some(Vec::new()),
+        degenerate,
+        rotation_shift: 0.0,
+    };
+    Ok((terms, energy))
 }
 
 /// The PC Hessian's refusal of a Schur lift within [`LIFT_BOUND`]

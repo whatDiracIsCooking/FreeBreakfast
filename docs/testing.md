@@ -1757,6 +1757,25 @@ item's case its first name after the crate, which `fb-doc-check`'s
   chain, 97 s on the gfx1200 in debug;
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
   fast representative.
+- `fb-steps`' `the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 1's PC-QD Hessian
+  on `qd_nh3_c3v_631g_sa2`, its two exactly degenerate virtual e pairs
+  taken, against its ladder's bar (#4215), one chain, 84 s on the gfx1200
+  in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
+- `fb-steps`' `the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs`
+  (`tests/device/nevpt2_hessian_device.rs`), the same on
+  `qd_nh3_near_631g_sa2`, its pairs near-degenerate (#4215), one chain,
+  82 s on the gfx1200 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
+- `fb-steps`' `the_pc_qd_hessian_takes_a_degenerate_cluster_whole`
+  (`tests/device/nevpt2_hessian_device.rs`), QD state 1's PC-QD Hessian
+  on `ne3_h2_d3h_sto3g_sa2`, its neon shells' clusters taken as recorded
+  (#4215), one chain, 95 s on the gfx1200 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
 - `fb-steps`' `a_pc_qd_ket_kept_under_1e_10_is_refused`
   (`tests/device/nevpt2_hessian_device.rs`), `h2co_c2v_sto3g` over two
   roots under PC-QD refused for a ket kept under 1e-10 (#3370), one chain

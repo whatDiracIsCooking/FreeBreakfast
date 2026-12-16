@@ -1,0 +1,25 @@
+# ne3_h2_d3h_sto3g_sa2, cpp-final's DegenerateClusterIsTaken input (#4215):
+# three neon atoms 8 bohr from a central H2 (D3h, H2 along the C3 axis),
+# STO-3G, SA-2 CAS(2,2) over the H2's sigma_g and sigma_u (orbitals 6 and
+# 16), equal weights; each neon shell's copies a degenerate cluster at
+# f^SA. A test adds the contraction and [hessian].
+[molecule]
+xyz = "ne3_h2_d3h_sto3g_sa2.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 2
+nelecas = 2
+active = [6, 16]
+nroots = 2
+conv_tol_grad = 1e-10
+[nevpt2]
+quasi_degenerate = true
