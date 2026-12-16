@@ -6,8 +6,9 @@
 //! step's device tables ([`Tables`]), the NEVPT2 Lagrangian's water
 //! point with its H̃ ([`water`]), a carried golden's reference point with
 //! its physical tangents ([`reference_point`]), one derivative pass over its
-//! state-averaged point ([`pass`]), and the QD-NEVPT2 couplings' points
-//! ([`qd_point`]).
+//! state-averaged point ([`pass`]), E_cas's one-root Hessian at the
+//! reference point ([`point_casscf_hessian`]), and the QD-NEVPT2
+//! couplings' points ([`qd_point`]).
 
 #![allow(
     dead_code,
@@ -30,6 +31,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 pub mod fd;
 pub mod nevpt2_hessian;
 pub mod pass;
+pub mod point_casscf_hessian;
 pub mod point_lagrangian;
 pub mod qd_point;
 pub mod reference_point;
