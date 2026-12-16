@@ -2427,6 +2427,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.
 - `fb-mcscf`'s
+  `the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states`
+  (`tests/device/nevpt2_qd_adjoint_tangent_device.rs`), `qd_adjoint_tangent`
+  on the water SA2 linear in W, and at one root of weight 1 the one-state
+  `adjoint_tangent` (#4242); `qd_sc_hessian_product` takes its tangent
+  through the same call, and `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
+- `fb-mcscf`'s
   `the_dynamic_qd_lagrangian_is_stationary_with_the_weights_moving_sc_and_pc`
   (`tests/device/nevpt2_qd_lagrangian_dynamic_stationarity_device.rs`),
   the dynamically weighted QD Lagrangian stationary with the weights
