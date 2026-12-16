@@ -395,7 +395,7 @@ analysis").
 | Held | Bar | From | Issue |
 |---|---|---|---|
 | The dense right sigma against `[Ω(t + hR) − Ω(t − hR)] / 2h` of `ccsd_dense.residuals`, h = 1e-4, unit R | 1e-8 relative | truncation `h²`, rounding `ε / h` | this page's script |
-| The dense left sigma: `⟨L, A R⟩ = ⟨L A, R⟩` | 1e-12 relative | the dense einsums' rounding | this page's script |
+| The dense left sigma: `⟨L, A R⟩ = ⟨L A, R⟩` | 1e-11 of `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖` | the dense einsums' rounding, `γ_n τ`: n ≤ 2e4 the pairing's `o v + o² v²` products over the sigma's longest chain, τ ≤ 4 the terms' summed norms over the sigma's; of the scale, since the probes' pairing cancels to some 1e-3 of it (#3700) | this page's script |
 | The dense A's lowest four eigenvalues against PySCF's `EOMEESinglet` on the same fitted integrals, its Davidson at 1e-10 | 1e-8 Eh | the two codes' stopping points, the amplitudes' 1e-10 and the Davidson's, times ten | this page's script, #3481 |
 | H2 in cc-pVDZ: ω and the strengths of a degenerate group against the FCI | 1e-9 Eh; 1e-8 | both exact; the amplitudes' 1e-11 through ω and the eigenvectors | this page's script, #3482 |
 | The first-order blocks and F̃ˣ against the script's | 1e-10 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/device/chain_device.rs::waters_b_matches_pyscf`) | #3484 |
@@ -423,19 +423,21 @@ cc-pVDZ over cc-pVDZ-JKFIT with every electron (5 occupied, 19 virtual,
 same sets (1 occupied, 9 virtual); A dense, column by column over the
 symmetric doubles' coordinates, its right and left eigenvectors by
 LAPACK's `dgeev`, and the ground state's λ by a dense solve of `λ A = −η`.
-Its output is `cc/gpu/tests/data/eom_ccsd_terms.json`. PySCF 2.14.0, one
-run each:
+Its output is `cc/gpu/tests/data/eom_ccsd_terms.json`. Each orbital's and
+each root's phase is pinned, the largest coefficient positive, so another
+thread count moves the record by rounding alone (#3700). PySCF 2.14.0, one
+run each, on 8 threads:
 
 | Checked | Water, every electron | Water, core frozen | H2 |
 |---|---|---|---|
 | A's dimension, the symmetric coordinates | 4655 | 3002 | 54 |
-| The right sigma against the residual's central difference, unit probe R, h = 1e-4, relative | 9.2e-13 | 4.6e-12 | 4.5e-11 |
-| The first-order blocks against `[B̃(t1 + x) − B̃(t1 − x)] / 2`, relative | 8.8e-16 | 8.6e-16 | 3.2e-16 |
-| `⟨L, A R⟩ = ⟨L A, R⟩`, unit probes, relative | 1.2e-14 | 6.3e-14 | 5.1e-16 |
+| The right sigma against the residual's central difference, unit probe R, h = 1e-4, relative | 9.9e-13 | 4.5e-12 | 4.8e-11 |
+| The first-order blocks against `[B̃(t1 + x) − B̃(t1 − x)] / 2`, relative | 9.2e-16 | 8.1e-16 | 2.8e-16 |
+| `⟨L, A R⟩ = ⟨L A, R⟩`, unit probes, of `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖` | 5.4e-18 | 1.6e-17 | 2.5e-17 |
 | The lowest four ω against PySCF's `EOMEESinglet` | 9.9e-10 Eh | 9.8e-10 Eh | — |
 | λ from `λ A = −η` against `solve_lambda`, mapped, largest element | 3.1e-11 | 3.5e-11 | — |
 | ω against the FCI; the strengths against the FCI's | — | — | 1.7e-12 Eh; 2.0e-12 |
-| The largest `\|tr D^{0k}\|`, `\|tr D^{k0}\|` of the four roots | 2.8e-14 | 1.3e-14 | 1.3e-16 |
+| The largest `\|tr D^{0k}\|`, `\|tr D^{k0}\|` of the four roots | 7.2e-14 | 9.1e-15 | 5.0e-16 |
 | ω, Eh | 0.300619, 0.375970, 0.397743, 0.474793 | 0.300569, 0.375922, 0.397746, 0.474805 | 0.511313, 0.786258, 1.079071, 1.138964 |
 | f | 0.02696, 2e-29, 0.09612, 0.07541 | 0.02695, 2e-29, 0.09617, 0.07554 | 0.52185, 1e-30, 4e-31, 0.13133 |
 
@@ -451,7 +453,7 @@ H2 roots' strengths test every term of `D^{0k}` but the degenerate
 groups', which H2's lowest four have none of; the second root, Σg, and
 the third, doubles-dominated (a singles weight of 0.005), are dark, and
 r0 is nonzero on those alone, the singles-dominated Σu roots having
-`η·R = 0` by symmetry. The run took 159 s on 12 threads, the waters'
+`η·R = 0` by symmetry. The run took 147 s on 8 threads, the waters'
 dense Jacobians and their `dgeev` most of it.
 
 Not checked by it: anything about batches, blocks, layouts or GPUs, which

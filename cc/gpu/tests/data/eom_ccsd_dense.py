@@ -26,7 +26,11 @@ cc-pVDZ over cc-pVDZ-JKFIT from this tree's documents, with every electron
 and with its core frozen; and H2 at 1.4 bohr in the same sets, where
 EOM-CCSD is FCI. The SCF and the amplitudes are `ccsd_dense`'s (`converge`,
 `solve`: 1e-12 Eh and 1e-10 on the SCF, 1e-11 Eh and 1e-10 on the
-amplitudes).
+amplitudes). Each orbital's phase is pinned (`pinned`): its largest
+coefficient positive, a tie between symmetry-equivalent atoms going to the
+lowest AO index. LAPACK leaves the sign free, and which sign it returns
+varies with the thread count, which moved every record below and the
+probes' pairing with it (#3700).
 
 Checked, one run a case, before anything is written (the page's "What the
 equations were checked against" and "The bars"):
@@ -35,8 +39,9 @@ equations were checked against" and "The bars"):
   `ccsd_dense.residuals`, h = 1e-4, within 1e-8 relative in the 2-norm;
 - the first-order blocks against `[B̃(t1 + x) − B̃(t1 − x)] / 2`, exact for
   the dressing, quadratic in t1, within 1e-12 relative;
-- the left sigma by the adjoint identity `⟨L|A R⟩ = ⟨L A|R⟩` within 1e-12
-  relative;
+- the left sigma by the adjoint identity `⟨L|A R⟩ = ⟨L A|R⟩` within 1e-11
+  of `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖`, the two pairings' Cauchy–Schwarz scale
+  (`ADJOINT_BAR` has the analysis);
 - the lowest four eigenvalues of A against PySCF's `EOMEESinglet` on the
   same fitted integrals (its Davidson at 1e-10) within 1e-8 Eh;
 - λ from `λ A = −η` against PySCF's `solve_lambda`, mapped by
@@ -67,13 +72,17 @@ with (j, b); each pair then scaled to a unit 2-norm over [R1, R2].
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
-    OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
+    OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         cc/gpu/tests/data/eom_ccsd_dense.py
+
+The record names the thread count it was made with (`threads`); with the
+phases pinned, another count moves it by rounding alone.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import time
@@ -107,7 +116,17 @@ STEP = 1e-4  # the central difference's h
 # The bars (the page's "The bars").
 DIFFERENCE_BAR = 1e-8  # relative: truncation h², rounding ε / h
 DRESS_BAR = 1e-12  # relative: the dressing is quadratic, its difference exact
-ADJOINT_BAR = 1e-12  # relative: the dense einsums' rounding
+# Of the scale `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖`, not of the pairing: the probes'
+# pairing is a cancelling sum (4e-3 against a scale near 10 on the frozen-core
+# water), so a bar relative to it sits below the rounding. Each side is one
+# nested sum of the pairing's n = o v + o² v² ≤ 9120 products over the
+# sigma's own longest chain (the Λ ladder's ij, b, d ≤ 9025 then n_aux):
+# n ≤ 2e4 in all. Its rounding is at most γ_n Σ_k ⟨|L|, |T_k|⟩ ≤ γ_n τ ‖L‖ ‖σ‖
+# (Higham, "Accuracy and Stability of Numerical Algorithms", 2nd ed., §3.1),
+# γ_n = n u / (1 − n u) = 2.2e-12, τ = Σ_k ‖T_k‖ / ‖σ‖ the terms' size over
+# the sigma's: 0.9 to 1.5 for the right sigma at the probes, 1.3 for the left
+# sigma's difference g(L) − g(0); taking τ ≤ 4 gives 8.9e-12.
+ADJOINT_BAR = 1e-11
 EIGENVALUE_BAR = 1e-8  # Eh, against PySCF's Davidson at 1e-10
 LAMBDA_BAR = 1e-8  # the two solves' stopping points
 TRACE_BAR = 1e-10  # the dense eigenvectors' rounding times the trace's 2 n_occ
@@ -125,12 +144,28 @@ def water() -> list:
     return [(s, tuple(float(x) for x in xyz)) for s, *xyz in map(str.split, lines)]
 
 
+def pinned(c: np.ndarray) -> np.ndarray:
+    """`c` with each column's largest coefficient positive, a tie (within
+    1e-8 of the largest: symmetry-equivalent atoms' agree to rounding) going
+    to the lowest AO index. No coefficient may sit between 1e-8 and 1e-3
+    below the largest, where the tie would be rounding's to call."""
+    size = np.abs(c)
+    largest = size.max(axis=0)
+    gap = 1 - size / largest
+    assert not np.any((gap > 1e-8) & (gap < 1e-3)), "an ambiguous phase"
+    first = np.argmax(gap <= 1e-8, axis=0)
+    sign = np.sign(c[first, np.arange(c.shape[1])])
+    assert np.all(sign != 0)
+    return c * sign
+
+
 class Case:
     """The SCF's fitted B, ε, h = ε − G in its orbitals, the converged t,
     and the dressed blocks and Fock matrix at t."""
 
     def __init__(self, atoms, frozen):
         self.mf = cd.converge(atoms)
+        self.mf.mo_coeff = pinned(self.mf.mo_coeff)
         self.b, self.eps, self.n_occ = cd.fitted(self.mf)
         self.nf = frozen
         self.n_mo = self.eps.size
@@ -386,13 +421,14 @@ def jacobian(cs: Case, sigma: RightSigma, co: Coordinates) -> np.ndarray:
 
 def roots(a: np.ndarray, co: Coordinates, k: int):
     """The k right and left eigenpairs of smallest real part, each a real
-    pair; each L scaled to `L·R = 1`."""
+    pair, R's phase pinned as an orbital's (`pinned`); each L scaled to
+    `L·R = 1`."""
     w, vl, vr = scipy.linalg.eig(a, left=True, right=True)
     order = np.argsort(w.real)[:k]
     out = []
     for n in order:
         assert abs(w[n].imag) <= 1e-10 * abs(w[n].real), ("complex root", w[n])
-        r = co.vector(vr[:, n].real)
+        r = co.vector(pinned(vr[:, n : n + 1].real)[:, 0])
         # A left eigenvector of the coordinate matrix is W L in the pairing.
         l_c = vl[:, n].real / co.w
         lv = co.vector(l_c)
@@ -614,7 +650,9 @@ def run(name: str, atoms, frozen: int, arrays: bool, log=print) -> dict:
     g1, g2 = left_sigma(cs, *lp)
     lar = pairing(*lp, s1, s2)
     lar_ = pairing(g1, g2, *rp)
-    found["adjoint"] = abs(lar - lar_) / abs(lar)
+    norm = lambda *x: float(np.sqrt(pairing(*x, *x)))  # noqa: E731
+    scale = norm(*lp) * norm(s1, s2) + norm(g1, g2) * norm(*rp)
+    found["adjoint"] = abs(lar - lar_) / scale
 
     # The dense eigenproblem.
     co = Coordinates(o, v)
@@ -748,6 +786,7 @@ def main():
     record = {
         "generator": "cc/gpu/tests/data/eom_ccsd_dense.py",
         "pyscf": pyscf.__version__,
+        "threads": os.environ.get("OMP_NUM_THREADS"),
         "geometry": (
             "steps/tests/data/runs/h2o_ccpvdz/h2o_ccpvdz.xyz, Angstrom; H2 at 1.4 bohr"
         ),

@@ -54,6 +54,9 @@ Usage (from the checkout root, with the CMake project built):
     CUDA_VISIBLE_DEVICES=<k> uv run --frozen \\
         python cc/gpu/tests/data/eom_mo_store_reference.py [--row NAME ...]
 
+On the HIP card, `FB_RUST_BUILD_DIR=build-hip HIP_VISIBLE_DEVICES=<k>` in
+the place of `CUDA_VISIBLE_DEVICES=<k>`; the manifest records the backend.
+
 `--row` writes only the rows named (every row without it).
 """
 
@@ -62,6 +65,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -95,12 +99,13 @@ def config(
     source: Path, output: Path, run: str = "h2o_ccpvdz", core: bool = False
 ) -> str:
     """The run directory `run`'s config, reading `source` and writing
-    `output`: its own `output` line dropped, the geometry absolute, the SCF
-    loaded, `[ccsd]` and the store's files, and with `core` the core
-    Hamiltonian's file too."""
+    `output`: its own `input` and `output` lines dropped, and its tables from
+    its own `[ccsd]` on, the geometry absolute, the SCF loaded, `[ccsd]` and
+    the store's files, and with `core` the core Hamiltonian's file too."""
+    text = (RUNS / f"{run}.toml").read_text().split("\n[ccsd]")[0]
     lines = []
-    for line in (RUNS / f"{run}.toml").read_text().splitlines():
-        if line.startswith("output") or line.startswith("#"):
+    for line in text.splitlines():
+        if line.startswith(("input", "output", "#", "load")):
             continue
         if line.startswith("xyz"):
             line = f'xyz = "{RUNS / f"{run}.xyz"}"'
@@ -114,8 +119,10 @@ def config(
     return head + "\n".join(lines) + tail
 
 
-def card_and_rev() -> tuple[str, str]:
-    """The checkout's revision and the card the binary ran on."""
+def card_and_rev() -> tuple[str, str, str]:
+    """The card the binary ran on, its backend and the checkout's revision:
+    HIP when `FB_RUST_BUILD_DIR` names the HIP build (`build-hip`), the card
+    then `rocm-smi`'s, else CUDA and `nvidia-smi`'s."""
     rev = subprocess.run(
         ["git", "rev-parse", "--short=8", "HEAD"],
         cwd=ROOT,
@@ -123,13 +130,26 @@ def card_and_rev() -> tuple[str, str]:
         text=True,
         check=True,
     ).stdout.strip()
+    if "hip" in Path(os.environ.get("FB_RUST_BUILD_DIR", "")).name:
+        listing = subprocess.run(
+            ["rocm-smi", "--showproductname"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        (card, *_) = [
+            line.split(":")[-1].strip()
+            for line in listing.splitlines()
+            if "Card Series" in line
+        ]
+        return card, "HIP", rev
     card = subprocess.run(
         ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()[0]
-    return card, rev
+    return card, "CUDA", rev
 
 
 def ccsd_row(row: str) -> dict:
@@ -198,13 +218,13 @@ def ccsd_rows(rows: list[str]) -> None:
     manifest.setdefault("rows", {})
     for row in rows:
         manifest["rows"][row] = ccsd_row(row)
-    card, rev = card_and_rev()
+    card, backend, rev = card_and_rev()
     manifest.update(
         {
             "command": COMMAND,
             "binary": " ".join(BINARY) + " <config>",
             "card": card,
-            "backend": "CUDA",
+            "backend": backend,
             "rev": rev,
             "profile": "dev",
             "date": datetime.date.today().isoformat(),
@@ -259,7 +279,7 @@ def eom_row() -> None:
             assert got.shape == shape, (block, got.shape, shape)
             written = output / f"mo_store_{block}.npy"
             shutil.copyfile(written, HERE / f"{PREFIX}_{block}.npy")
-    card, rev = card_and_rev()
+    card, backend, rev = card_and_rev()
     manifest = {
         "command": COMMAND,
         "binary": " ".join(BINARY) + " <config>",
@@ -268,7 +288,7 @@ def eom_row() -> None:
         ),
         "source": f"steps/tests/data/runs/h2o_ccpvdz at {TERMS.name}'s {CASE} orbitals",
         "card": card,
-        "backend": "CUDA",
+        "backend": backend,
         "rev": rev,
         "profile": "dev",
         "date": datetime.date.today().isoformat(),
