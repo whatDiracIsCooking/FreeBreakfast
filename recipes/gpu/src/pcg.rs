@@ -216,7 +216,7 @@ impl Solver<'_> {
             (b, diagonal, &|_| 0),
             x,
             (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
-            residuals,
+            (residuals, false),
             |held, columns, input, output, fp32| {
                 fp32_sweeps += usize::from(fp32);
                 op.apply(held, columns, input, output, fp32)
@@ -233,7 +233,10 @@ impl Solver<'_> {
     /// all of them. Every product is fp64. Each column's recurrence is its
     /// own, as in [`Solver::solve`]: a column solved here takes the
     /// arithmetic it takes in a solve of its group alone, but for the
-    /// operator's. It returns the sweeps run with.
+    /// operator's. It returns the sweeps run with. At the debug level it
+    /// says each column's Ritz values of `M A` at the end, from the α
+    /// and β it read (#4288: whether a deflation would cut the sweeps),
+    /// which costs no product and moves nothing.
     ///
     /// # Errors
     /// [`Solver::solve`]'s.
@@ -276,14 +279,16 @@ impl Solver<'_> {
             (b, diagonals, of),
             x,
             (tolerance, max_iterations, None),
-            residuals,
+            (residuals, true),
             |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
         )
     }
 
     /// [`Solver::solve`]'s recurrence, the fp32 phase's bound `ρ` given
     /// (`fp32_until`), column `j`'s diagonal at `of(j) n` of `diagonal`,
-    /// `op` the operator; its contracts are the entries'.
+    /// `op` the operator; its contracts are the entries'. With `ritz` and
+    /// the debug level on, each column's Ritz values are said at the end
+    /// ([`ritz_values`]).
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
@@ -300,7 +305,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
-        residuals: &mut [f64],
+        (residuals, ritz): (&mut [f64], bool),
         mut op: impl FnMut(
             &mut Held<'_>,
             &[usize],
@@ -342,6 +347,15 @@ impl Solver<'_> {
         let mut active = Vec::with_capacity(k);
         active.extend(0..k);
         let m_of = (diagonal, of);
+        // Each column's α and β, host scalars the recurrence already
+        // reads, kept for its Ritz values when they are said.
+        let ritz = ritz && log::log_enabled!(log::Level::Debug);
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "debug only: per column, its α and β, two per sweep"
+        )]
+        let mut lanczos: Vec<(Vec<f64>, Vec<f64>)> =
+            vec![(Vec::new(), Vec::new()); if ritz { k } else { 0 }];
 
         // x = 0, r = b, p = s = M r, and the device 1.0.
         let gpu = held.gpu(GPU0);
@@ -482,6 +496,9 @@ impl Solver<'_> {
             }
             for (i, &j) in active.iter().enumerate() {
                 let alpha = rs[j] / h[i];
+                if let Some((alphas, _)) = lanczos.get_mut(j) {
+                    alphas.push(alpha);
+                }
                 axpy(
                     gpu,
                     n,
@@ -528,6 +545,9 @@ impl Solver<'_> {
                     continue;
                 }
                 let beta = h[m + i] / rs[j];
+                if let Some((_, betas)) = lanczos.get_mut(j) {
+                    betas.push(beta);
+                }
                 axpy(
                     gpu,
                     n,
@@ -537,6 +557,22 @@ impl Solver<'_> {
                     (beta, &mut part_mut(p, j * n, n)),
                 )?;
                 rs[j] = h[m + i];
+            }
+        }
+
+        for (j, (alphas, betas)) in lanczos.iter().enumerate() {
+            let values = ritz_values(alphas, betas);
+            if let (Some(&least), Some(&most)) = (values.first(), values.last()) {
+                let shown: Vec<String> =
+                    values.iter().take(20).map(|v| format!("{v:.4e}")).collect();
+                log::debug!(
+                    "{step}: column {j}'s Ritz values of M A over its {} sweeps, |r| {:.3e}: \
+                     the largest {most:.4e}, the ratio {:.3e}, the smallest [{}]",
+                    alphas.len(),
+                    norm[j],
+                    most / least,
+                    shown.join(", ")
+                );
             }
         }
 
@@ -589,6 +625,36 @@ impl Solver<'_> {
     pub fn residual(&self, columns: usize) -> Part<'_, f64> {
         part(&self.gathered, 0, self.n * columns)
     }
+}
+
+/// The Ritz values of the preconditioned operator `M A` from one
+/// column's conjugate gradient, ascending: the eigenvalues of the Lanczos
+/// tridiagonal its steps `alphas` and direction updates `betas` make
+/// (Saad, *Iterative Methods for Sparse Linear Systems*, 2nd ed., §6.7.3),
+/// `T_00 = 1 / α_0`, `T_ii = 1 / α_i + β_(i−1) / α_(i−1)` and
+/// `T_(i−1)i = √β_(i−1) / α_(i−1)`, over as many sweeps as both cover.
+/// Its extremes approach `M A`'s first, which is what the module's
+/// convergence rests on. Host scalars alone: no product.
+fn ritz_values(alphas: &[f64], betas: &[f64]) -> Vec<f64> {
+    let s = alphas.len().min(betas.len() + 1);
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "debug only: the s × s tridiagonal and its rotations"
+    )]
+    let (mut t, mut vectors) = (vec![0.0; s * s], vec![0.0; s * s]);
+    for i in 0..s {
+        t[i + s * i] = 1.0 / alphas[i];
+        if i > 0 {
+            t[i + s * i] += betas[i - 1] / alphas[i - 1];
+            let off = betas[i - 1].sqrt() / alphas[i - 1];
+            t[(i - 1) + s * i] = off;
+            t[i + s * (i - 1)] = off;
+        }
+    }
+    crate::davidson::jacobi(&mut t, &mut vectors, s);
+    let mut values: Vec<f64> = (0..s).map(|i| t[i + s * i]).collect();
+    values.sort_by(f64::total_cmp);
+    values
 }
 
 /// `into[i] = u_i · v_i` for the `m` columns of order `n` of `u` and `v`,
