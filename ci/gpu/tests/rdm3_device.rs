@@ -792,11 +792,12 @@ fn random_tensor(len: usize, state: &mut u64) -> Vec<f64> {
 type AdjointRun = (Result<usize, ErrorKind>, Vec<f64>, Vec<f64>);
 
 /// [`rdm3_adjoint`] of `c` over `alpha` and `beta` with `eri`, from
-/// `dm3_bar` and, when given, the f3 bars, at a scratch of `scratch`
-/// doubles, the outputs filled with NaN's bytes first, so a refusal shows
-/// them untouched.
+/// `dm3_bar` and, when given, the f3 bars with or without the built dm3,
+/// at a scratch of `scratch` doubles, the outputs filled with NaN's bytes
+/// first, so a refusal shows them untouched.
 #[allow(
     clippy::too_many_arguments,
+    clippy::type_complexity,
     reason = "the call's own arguments, on the host"
 )]
 fn run_adjoint(
@@ -806,7 +807,7 @@ fn run_adjoint(
     c: &[f64],
     eri: &[f64],
     dm3_bar: &[f64],
-    f3_bars: Option<(&[f64], &[f64])>,
+    f3_bars: Option<(&[f64], &[f64], Option<&[f64]>)>,
     scratch: usize,
 ) -> AdjointRun {
     let stream = gpu.stream();
@@ -821,7 +822,13 @@ fn run_adjoint(
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
     let dm3_bar = device(budget, stream, dm3_bar);
-    let f3 = f3_bars.map(|(ca, ac)| (device(budget, stream, ca), device(budget, stream, ac)));
+    let f3 = f3_bars.map(|(ca, ac, built)| {
+        (
+            device(budget, stream, ca),
+            device(budget, stream, ac),
+            built.map(|d| device(budget, stream, d)),
+        )
+    });
     let mut vector_bar = budget.device::<f64>(0, c.len().max(1));
     let mut vector_bar = part_mut(&mut vector_bar, 0, c.len());
     let mut eri_bar = budget.device::<f64>(0, eri.len());
@@ -835,8 +842,13 @@ fn run_adjoint(
         &cd,
         &eri_d,
         &dm3_bar,
-        f3.as_ref()
-            .map(|(ca, ac)| (part(ca, 0, ca.len()), part(ac, 0, ac.len()))),
+        f3.as_ref().map(|(ca, ac, built)| {
+            (
+                part(ca, 0, ca.len()),
+                part(ac, 0, ac.len()),
+                built.as_ref().map(|d| part(d, 0, d.len())),
+            )
+        }),
         &mut vector_bar,
         &mut eri_bar,
         &mut work,
@@ -918,7 +930,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
                 &c,
                 &eri,
                 &bars[0],
-                f3.then(|| (&bars[1][..], &bars[2][..])),
+                f3.then(|| (&bars[1][..], &bars[2][..], None)),
                 rdm3_adjoint_scratch_len(n, n_det, f3),
             );
             let what = format!("n {n}, ({na}, {nb}), f3 {f3}");
@@ -943,7 +955,8 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
 /// Along `(tu|vw)`, by duality: from the same kind of inputs, with all
 /// three bars, `⟨eri_bar, δ⟩` along a random δ with no symmetry against
 /// the bars on `(rdm3(eri + δ) − rdm3(eri − δ)) / 2`, on a closed shell
-/// and a doublet, in one tile. f3ca and f3ac are linear in `(tu|vw)` and
+/// and a doublet, in one tile, with dm3 summed again over the tiles and
+/// with the built dm3 given. f3ca and f3ac are linear in `(tu|vw)` and
 /// dm3 does not read it, so the difference is exact in arithmetic and the
 /// bar is rounding alone: 1e-12 of `Σ |bar| |difference|`.
 #[test]
@@ -978,24 +991,29 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
             .map(|(p, m)| p.iter().zip(m).map(|(p, m)| (p - m) / 2.0).collect())
             .collect();
         let (want, scale) = contract(&bars, &difference);
-        let (tiles, _, eri_bar) = run_adjoint(
-            &budget,
-            &gpu,
-            sets,
-            &c,
-            &eri,
-            &bars[0],
-            Some((&bars[1], &bars[2])),
-            rdm3_adjoint_scratch_len(n, n_det, true),
-        );
-        let what = format!("n {n}, ({na}, {nb})");
-        assert_eq!(tiles, Ok(1), "{what}");
-        let got: f64 = eri_bar.iter().zip(&delta).map(|(b, d)| b * d).sum();
-        let err = (got - want).abs() / scale;
-        assert!(
-            err < 1e-12,
-            "{what}: ⟨eri_bar, δ⟩ {got:e} against the difference's {want:e}, {err:e} of {scale:e}"
-        );
+        // dm3 summed again over the tiles, and the built one read.
+        let built = &plus[0];
+        for given in [None, Some(&built[..])] {
+            let (tiles, _, eri_bar) = run_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                &c,
+                &eri,
+                &bars[0],
+                Some((&bars[1], &bars[2], given)),
+                rdm3_adjoint_scratch_len(n, n_det, true),
+            );
+            let what = format!("n {n}, ({na}, {nb}), built dm3 {}", given.is_some());
+            assert_eq!(tiles, Ok(1), "{what}");
+            let got: f64 = eri_bar.iter().zip(&delta).map(|(b, d)| b * d).sum();
+            let err = (got - want).abs() / scale;
+            assert!(
+                err < 1e-12,
+                "{what}: ⟨eri_bar, δ⟩ {got:e} against the difference's {want:e}, {err:e} of \
+                 {scale:e}"
+            );
+        }
     }
 }
 
@@ -1027,7 +1045,7 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
             .map(|_| random_tensor(n.pow(6), &mut state))
             .collect();
         for f3 in [false, true] {
-            let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..]));
+            let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
             let whole = rdm3_adjoint_scratch_len(n, n_det, f3);
             let (_, v_one, e_one) =
                 run_adjoint(&budget, &gpu, sets, &c, &eri, &bars[0], f3_bars, whole);
@@ -1074,7 +1092,7 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         .map(|_| random_tensor(n.pow(6), &mut state))
         .collect();
     for f3 in [false, true] {
-        let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..]));
+        let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
         let least = rdm3_adjoint_scratch_len(n, 1, f3);
         for (v, scratch, kind) in [
             (&c[..], least - 1, ErrorKind::Unsupported),

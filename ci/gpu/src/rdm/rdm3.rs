@@ -402,8 +402,8 @@ pub fn trans_rdm3(
 /// The doubles of scratch [`rdm3_adjoint`] takes over `n` orbitals at a
 /// tile of `width` determinants, with the f3 bars (`f3`) or without. With
 /// them: the consume's `(tu|vw)` copy and its bar and the two fdm2 bars,
-/// `n⁴` each; the two bars on f3 before the wedge, dm3's whole bar and dm3,
-/// `n⁶` each; and the tile's R, L2 and W and their bars, `4 n² + 2 n⁴` a
+/// `n⁴` each; the two bars on f3 before the wedge, dm3's whole bar and dm3
+/// (unread when the caller gives the built dm3), `n⁶` each; and the tile's R, L2 and W and their bars, `4 n² + 2 n⁴` a
 /// determinant. Without them, R, L2 and their bars alone, `2 n² + 2 n⁴` a
 /// determinant. A caller budgets `rdm3_adjoint_scratch_len(n, 1, f3)` at
 /// least, and `rdm3_adjoint_scratch_len(n, n_det, f3)` for one tile.
@@ -418,7 +418,7 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 }
 
 /// The adjoint of [`rdm3`]: with `dm3_bar` and, when given, the f3 bars
-/// `(f3ca_bar, f3ac_bar)`, each `n⁶` in its tensor's layout, the bars of
+/// `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its tensor's layout, the bars of
 /// E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the vector into
 /// `vector_bar`, `n_α n_β`, and on `(tu|vw)` into `eri_bar`, `n⁴` in
 /// `eri`'s layout, both overwritten, on `gpu`'s stream with its BLAS.
@@ -438,9 +438,13 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 /// [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint) adds
 /// R̄ and L2̄ onto `vector_bar`, one thread a determinant over every
 /// determinant, so nothing is atomic and the result does not depend on
-/// scheduling. dm3 is summed over the tiles as [`rdm3`] sums it, and after
-/// the last [`fb_ci_rdm3_eri_adjoint`](crate::fb_ci_rdm3_eri_adjoint)
-/// writes `eri_bar` from the fdm2 bars and the consume's.
+/// scheduling. After the last tile
+/// [`fb_ci_rdm3_eri_adjoint`](crate::fb_ci_rdm3_eri_adjoint) writes
+/// `eri_bar` from the fdm2 bars and the consume's, over the vector's dm3:
+/// `built`, the dm3 [`rdm3`] built of this vector, when the caller holds
+/// it, and otherwise dm3 summed again over the tiles as [`rdm3`] sums it,
+/// one more `n² × n⁴ × width` gemm a tile, a seventh of the tile's gemm
+/// work. The two differ by roundoff alone, the tiles' widths.
 ///
 /// **`eri_bar` is by each stored element, with no symmetry imposed**: the
 /// build reads `(tu|vw)` as it is given, so a caller whose integrals carry
@@ -469,10 +473,12 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 )]
 #[debug_requires(eq!(dm3_bar.len(), alpha.n_orbitals().pow(6)), "dm3_bar is n⁶")]
 #[debug_requires(
-    f3_bars.as_ref().is_none_or(|(ca, ac)| {
-        ca.len() == alpha.n_orbitals().pow(6) && ac.len() == alpha.n_orbitals().pow(6)
+    f3_bars.as_ref().is_none_or(|(ca, ac, built)| {
+        ca.len() == alpha.n_orbitals().pow(6)
+            && ac.len() == alpha.n_orbitals().pow(6)
+            && built.as_ref().is_none_or(|d| d.len() == alpha.n_orbitals().pow(6))
     }),
-    "the f3 bars are n⁶"
+    "the f3 bars and the built dm3 are n⁶"
 )]
 #[debug_requires(eq!(vector_bar.len(), vector.len()), "vector_bar is the vector's")]
 #[allow(
@@ -480,13 +486,17 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
     reason = "the two sets, the vector and the integrals, the three bars, the two outputs and \
               the scratch"
 )]
+#[allow(
+    clippy::type_complexity,
+    reason = "the f3 bars with the built dm3 the integrals' bar reads"
+)]
 pub fn rdm3_adjoint(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vector: &impl DeviceSlice<f64>,
     eri: &impl DeviceSlice<f64>,
     dm3_bar: &impl DeviceSlice<f64>,
-    f3_bars: Option<(Part<'_, f64>, Part<'_, f64>)>,
+    f3_bars: Option<(Part<'_, f64>, Part<'_, f64>, Option<Part<'_, f64>>)>,
     vector_bar: &mut impl DeviceSliceMut<f64>,
     eri_bar: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -498,6 +508,8 @@ pub fn rdm3_adjoint(
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
     let f3 = f3_bars.is_some();
+    // dm3 summed again over the tiles, where the caller holds none.
+    let resum = matches!(f3_bars, Some((_, _, None)));
     if vector.len() != n_det {
         return Err(Error::config(format!(
             "rdm3_adjoint: the vector holds {} doubles, but {n_alpha} × {n_beta} determinants \
@@ -538,9 +550,11 @@ pub fn rdm3_adjoint(
 
     let stream = gpu.stream();
     stream.zero(vector_bar)?;
-    if let Some((ca_bar, ac_bar)) = &f3_bars {
+    if let Some((ca_bar, ac_bar, _)) = &f3_bars {
         stream.zero(&mut consume_bar)?;
-        stream.zero(&mut dm3)?;
+        if resum {
+            stream.zero(&mut dm3)?;
+        }
         launch::consume_eri(gpu, n, eri, &mut consume)?;
         // The wedge and fdm2, transposed first: they ran last.
         launch::wedge_adjoint(gpu, n, ca_bar, &mut raw_ca_bar, &mut fdm2_ca_bar)?;
@@ -578,7 +592,7 @@ pub fn rdm3_adjoint(
             &mut rt,
             &mut l2t,
         )?;
-        if f3 {
+        if resum {
             // dm3 as rdm3 sums it, for the fdm2s' (tu|vw) bar after the
             // last tile. As in rdm3, every dimension fits the BLAS's i32.
             let (nn32, n4_32, c32) = (nn as i32, n4 as i32, count as i32);
@@ -633,7 +647,10 @@ pub fn rdm3_adjoint(
         )?;
         tiles += 1;
     }
-    if f3 {
+    if let Some((_, _, built)) = &f3_bars {
+        let dm3 = built
+            .as_ref()
+            .map_or_else(|| part(&dm3, 0, n6), |d| part(d, 0, n6));
         launch::eri_adjoint(
             gpu,
             n,

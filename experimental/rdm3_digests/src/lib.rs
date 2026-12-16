@@ -447,6 +447,7 @@ pub mod reference {
         let f3 = Some((
             part(&bars[1], 0, bars[1].len()),
             part(&bars[2], 0, bars[2].len()),
+            None,
         ));
         let (tiles, seconds) = card.timed(|| {
             rdm::rdm3_adjoint(
