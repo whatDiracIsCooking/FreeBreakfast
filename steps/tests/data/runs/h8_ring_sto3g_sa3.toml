@@ -1,0 +1,28 @@
+# The SCF of qd_nevpt2_gradient/h8_ring_sto3g_sa3.json's H8 ring (qd_nevpt2.json's
+# h8_ring_sto3g_sa3_polished) and its SA-3 CASSCF(6e,4o) at equal weights,
+# frontier, written into h8_ring_sto3g_sa3/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h8_ring_sto3g_sa3.toml
+# (provenance.json beside it has the card and the revision).
+output = "h8_ring_sto3g_sa3"
+[molecule]
+xyz = "h8_ring_sto3g_sa3.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+# The CASSCF its downstream cases load (the QD-NEVPT2 energy's, gradient's
+# and coupling's), written, converged tighter than any case's tolerances.
+[casscf]
+ncas = 4
+nelecas = 6
+nroots = 3
+conv_tol = 1e-12
+conv_tol_grad = 1e-10
+write = true

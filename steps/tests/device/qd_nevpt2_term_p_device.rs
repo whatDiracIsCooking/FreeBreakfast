@@ -85,8 +85,10 @@ pub(super) const STATE: usize = 0;
 
 /// The case's config at SC with `extra` appended, the geometry `xyz`'s
 /// where one is given, `input` the run whose CASSCF starts this one's.
-// FULL CHAIN: the case's geometry has no committed run directory, and each
-// displaced geometry's is the difference itself.
+// FULL CHAIN: the generator's and the dynamically weighted case's: each
+// displaced geometry's CASSCF is the difference's own, started from the
+// centre's, and at β = 3 the CASSCF is another shape than the run
+// directory's.
 pub(super) fn config(
     extra: &str,
     xyz: Option<&Path>,
@@ -229,12 +231,14 @@ fn term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w() {
     }
     let reference = fd::read(TEST, &TAKEN, "sc");
     let base = common::fresh_output(TEST);
-    // FULL CHAIN: the case's geometry has no committed run directory, and
-    // the CASSCF it reads is the reference's, which none holds.
-    let extra = format!("[hessian]\nroot = {STATE}\n");
+    let tables = format!(
+        "{}contraction = \"sc\"\n[hessian]\nroot = {STATE}\n",
+        common::from_casscf(&format!("nevpt2_gradient/{CASE}.toml"))
+    );
+    let mut config = common::loaded(CASE, &tables);
+    config.output = Some(base);
     let started = std::time::Instant::now();
-    let ran = run(config(&extra, None, None, &base), Backing::Real)
-        .expect("the eigenvector response's run");
+    let ran = run(config, Backing::Real).expect("the eigenvector response's run");
     println!("{CASE}: ran in {:.1} s", started.elapsed().as_secs_f64());
     let out = ran.plan.output(Nevpt2EigenvectorResponseStep);
     let moved_by = fd::guard(TEST, &reference, out.spectrum().0, GUARD);

@@ -38,7 +38,7 @@ use crate::common;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2EigenvectorResponseStep, run};
+use fb_steps::{CasscfStep, Config, Nevpt2EigenvectorResponseStep, ScfStep, run};
 
 /// A compared value's least bar, hartree/bohr.
 const BAR: f64 = 1e-6;
@@ -48,20 +48,22 @@ const ENERGY_BAR: f64 = 1e-7;
 const CASE: &str = "h2co_skew_ccpvdz_sa3";
 
 /// The case's fragment, QD state 0's Hessian at SC with the step's files
-/// written into `output`, and with `input` the CASSCF and the step loaded
-/// from it.
-// FULL CHAIN: the case's geometry has no committed run directory, and the
-// CASSCF it reads is the reference's, which none holds.
+/// written into `output` beside the SCF's and the CASSCF's: those two
+/// loaded from the case's run directory (`common::loaded`), or with
+/// `input` all three loaded from that run.
 fn config(input: Option<&Path>, output: &Path) -> Config {
-    let dir = common::data("nevpt2_gradient");
-    let text = std::fs::read_to_string(dir.join(format!("{CASE}.toml"))).unwrap();
-    let extra = "contraction = \"sc\"\n[hessian]\nroot = 0\n\
-                 [nevpt2_eigenvector_response]\nwrite = true\n";
-    let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
-    config.options_mut::<CasscfStep>().load = input.is_some();
+    let tables = format!(
+        "{}contraction = \"sc\"\n[hessian]\nroot = 0\n\
+         [nevpt2_eigenvector_response]\nwrite = true\n",
+        common::from_casscf(&format!("nevpt2_gradient/{CASE}.toml"))
+    );
+    let mut config = common::loaded(CASE, &tables);
+    if let Some(input) = input {
+        config.options_mut::<Nevpt2EigenvectorResponseStep>().load = true;
+        config.input = Some(input.to_path_buf());
+    }
+    config.options_mut::<ScfStep>().write = Some(true);
     config.options_mut::<CasscfStep>().write = Some(true);
-    config.options_mut::<Nevpt2EigenvectorResponseStep>().load = input.is_some();
-    config.input = input.map(Path::to_path_buf);
     config.output = Some(output.to_path_buf());
     config
 }

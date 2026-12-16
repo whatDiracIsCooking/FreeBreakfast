@@ -61,8 +61,9 @@ fn golden(name: &str) -> Vec<f64> {
 /// The case's config: its geometry, cc-pVDZ and cc-pVDZ-JKFIT, the
 /// frontier CAS(4,4) as `[casci]` over a DF-RHF at `commutator_tolerance
 /// = 1e-11` (the module's "The bar"), and `[nevpt2]` at `contraction`.
-// FULL CHAIN: the case's N2 has no committed run directory, and the
-// CASCI it reads is the step's reference, which none holds.
+// FULL CHAIN: the N2's SCF is this one push case's, under 0.1 s a run; a
+// run directory's guard would set up and iterate it again, costing the
+// push gate more than the load saves.
 fn config(contraction: &str) -> Config {
     let text = std::fs::read_to_string(data().join("nevpt2_cases.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -147,8 +148,9 @@ const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 /// [`BAR`], the CASSCF energy at [`CASSCF_BAR`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the committed run directories hold no open-shell CASSCF,
-// whose solution the step reads.
+// FULL CHAIN: the open shell's ROHF and CASSCF are this one push case's;
+// a run directory's guard would set up and iterate them again, costing the
+// push gate about what the load saves.
 fn an_open_shells_pc_over_the_casscf_is_block2s() {
     let text = std::fs::read_to_string(data().join("nevpt2_open_shell.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -199,8 +201,7 @@ fn an_open_shells_pc_over_the_casscf_is_block2s() {
 /// record holds each in its shortest round-trip form.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the committed run directories hold the SCF alone, and the
-// step reads the CASSCF's solution, which none holds.
+// FULL CHAIN: a round trip, its first run writing what the second reads.
 fn nevpt2_json_round_trips() {
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\

@@ -4,8 +4,8 @@
 //! from the config, SC and PC at fixed weights, every QD state of
 //! `fb-mcscf`'s carried `qd_nevpt2_gradient/` case (the data README's
 //! "`qd_nevpt2_gradient/`") `h8_ring_sto3g_sa3` (three roots, equal, one
-//! core orbital) against its directional Richardson values: the fixed
-//! weights' one chain run. `h6_631g_sa2`, `h2co_ccpvdz_sa2_weighted` and
+//! core orbital) against its directional Richardson values, the SCF and
+//! the CASSCF loaded from its run directory. `h6_631g_sa2`, `h2co_ccpvdz_sa2_weighted` and
 //! `h2co_skew_ccpvdz_sa3`, and this ring's numbers, are `fb-mcscf`'s
 //! (`tests/device/nevpt2_qd_device.rs`, from the crate's functions over
 //! committed SCF orbitals, #3684).
@@ -60,7 +60,7 @@
 use crate::common;
 
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
@@ -94,17 +94,13 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 }
 
 /// The case `name`'s fragment with `extra` after its `[nevpt2]` table,
-/// writing into `output`, and with `input` the CASSCF loaded from it.
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the CASSCF each reads is the gradient's reference, which none holds.
-fn config(name: &str, extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
+/// writing into `output`, its SCF and CASSCF its own.
+// FULL CHAIN: the dynamically weighted case's, whose CASSCF at β = 3 is
+// another shape than its run directory's.
+fn config(name: &str, extra: &str, output: &Path) -> Config {
     let dir = common::data("nevpt2_gradient");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
     let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
-    if input.is_some() {
-        config.options_mut::<CasscfStep>().load = true;
-    }
-    config.input = input.map(Path::to_path_buf);
     config.output = Some(output.to_path_buf());
     config
 }
@@ -177,14 +173,11 @@ fn directional(label: &str, (got, want, bar): (f64, f64, f64), worst: &mut (f64,
 }
 
 /// Every QD state of case `name`, at each of its contractions: the run
-/// from the config
-/// ([`state_gradient`]), the CASSCF's roots and the state's energy
+/// with the SCF and the CASSCF loaded from `name`'s run directory
+/// (`common::loaded`, [`state_gradient`]), the CASSCF's roots and the state's energy
 /// against the reference's at [`ENERGY_BAR`], each directional value
 /// against the case's Richardson value at max([`GRADIENT_BAR`], twice its
 /// error bar), and the gradient's rigid sums ([`rigid`]).
-// FULL CHAIN: the cases' geometries have no committed run directory, and
-// the CASSCF each reads is the gradient's reference, which none holds; the
-// first state's run converges it and every other loads it.
 fn every_state_reaches_the_richardson_values(name: &str) {
     let json = case(name);
     let directions: Vec<Vec<f64>> = (json["directions"].as_array().unwrap().iter())
@@ -193,7 +186,7 @@ fn every_state_reaches_the_richardson_values(name: &str) {
     let roots = json["weights"].as_array().unwrap().len();
     let positions = positions(name);
     let base = common::fresh_output(&format!("qd_nevpt2_gradient_{name}"));
-    let mut casscf: Option<PathBuf> = None;
+    let mut first = true;
     let mut worst = (0.0_f64, String::new());
     for scheme in json["schemes"].as_array().unwrap() {
         let contraction = scheme.as_str().unwrap();
@@ -202,10 +195,14 @@ fn every_state_reaches_the_richardson_values(name: &str) {
             let label = format!("{name} {contraction} state {k}");
             let output = base.join(format!("{contraction}_{k}"));
             let extra = format!("contraction = \"{contraction}\"\n[gradient]\nroot = {k}\n");
-            let mut config = config(name, &extra, (casscf.as_deref(), &output));
-            config.options_mut::<CasscfStep>().write = Some(true);
+            let tables = format!(
+                "{}{extra}",
+                common::from_casscf(&format!("nevpt2_gradient/{name}.toml"))
+            );
+            let mut config = common::loaded(name, &tables);
+            config.output = Some(output);
             let (got, energy, g) = state_gradient(&label, config);
-            if casscf.is_none() {
+            if first {
                 let want = doubles(&json["reference"]["casscf_energies"]);
                 println!("{name}: the CASSCF's roots {got:?} against {want:?}");
                 for (g, w) in got.iter().zip(&want) {
@@ -214,7 +211,7 @@ fn every_state_reaches_the_richardson_values(name: &str) {
                         "{name}: a CASSCF root at {g}, not {w}"
                     );
                 }
-                casscf = Some(output);
+                first = false;
             }
             let miss = (energy - eigenvalues[k]).abs();
             println!(
@@ -239,8 +236,6 @@ fn every_state_reaches_the_richardson_values(name: &str) {
 /// The H₈ ring in STO-3G, three roots at equal weights, one core orbital.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the fixed-weight QD gradient's one chain run (#3684); its
-// numbers are `fb-mcscf`'s.
 fn h8_ring_sa3_states_are_the_richardson_values() {
     every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3");
 }
@@ -256,7 +251,7 @@ fn h8_ring_sa3_states_are_the_richardson_values() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the refusal is the response's, after the run's own CASSCF
-// reaches the saddle; no committed run directory holds one.
+// reaches the saddle: where the CASSCF converges is the case's subject.
 fn a_saddle_of_the_state_average_refuses_the_qd_gradient() {
     for weights in ["0.5, 0.5", "0.7, 0.3"] {
         let config = common::chain_with(
@@ -307,9 +302,9 @@ fn largest(terms: impl IntoIterator<Item = f64>) -> f64 {
 /// under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the case's geometry has no committed run directory, and
-// what is kept is the dynamically weighted Lagrangian's, which only the
-// chain's own CASSCF at β reaches.
+// FULL CHAIN: what is kept is the dynamically weighted Lagrangian's,
+// which only the chain's own CASSCF at β reaches, another shape than the
+// run directory's.
 fn dynamic_weights_keep_each_roots_solve_and_the_weight_terms() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -319,7 +314,7 @@ fn dynamic_weights_keep_each_roots_solve_and_the_weight_terms() {
     let name = "h2co_skew_ccpvdz_sa3";
     let output = common::fresh_output("qd_nevpt2_gradient_dw_kept");
     let extra = "[gradient]\nroot = 0\n[nevpt2_response]\nwrite = true\n";
-    let mut config = config(name, extra, (None, &output));
+    let mut config = config(name, extra, &output);
     config.options_mut::<CasscfStep>().dynamic_weights_beta = Some(3.0);
     let ran = run(config, Backing::Real).expect("the gradient's run");
     let response = ran.plan.output(Nevpt2ResponseStep);
