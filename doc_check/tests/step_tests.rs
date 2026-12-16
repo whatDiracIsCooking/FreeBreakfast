@@ -112,6 +112,10 @@ const STAYS: &[(&str, &str)] = &[
         "its number is a doublet's NEVPT2 Hessian chain's sum, from the config (#3372)",
     ),
     (
+        "nevpt2_sc_nh3_refusal_device",
+        "its subject is the NEVPT2 Hessian chain's refusal, from the config (#4049)",
+    ),
+    (
         "scf_limits_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),
