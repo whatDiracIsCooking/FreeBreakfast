@@ -37,7 +37,10 @@
 //!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`
 //!    (#4188: the C++ tree's loops were unpreconditioned and took ~95
 //!    sweeps a solve at CAS(12,12)), x projected off the roots after,
-//!    where the preconditioner moves it and the operator is null; each
+//!    where the preconditioner moves it and the operator is null;
+//!    deflated for a Z-vector's products from its first on, in
+//!    [`Response::deflating`]'s tenants (`RelaxedHessian::deflate`,
+//!    `crate::zvector`, "Deflation"); each
 //!    right-hand side
 //!    `P b_r` scaled to `1 / max(‖P b_r‖, 1e-4 ‖b_r‖)` so that one
 //!    tolerance of 1e-8 is the C++ tree's stop, 1e-8 of `‖P b_r‖` or
@@ -138,7 +141,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
-use fb_recipes::pcg::{Pcg, Solver};
+use fb_recipes::pcg::{Deflation, Pcg, Solver};
 
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
@@ -154,6 +157,12 @@ const GPU0: usize = 0;
 const TOLERANCE: f64 = 1e-8;
 /// Its stop at rounding, relative to the whole right-hand side.
 const ROUNDOFF: f64 = 1e-12;
+/// The vectors a root a deflated response harvests and deflates by
+/// ([`Response::deflating`]): a round bound, the few lowest of `M A`'s
+/// graded low spectrum (#4288: L-RSB's root 1, 0.0595 0.0991 0.127 0.149
+/// 0.166 under a largest 2.56), at most a third of the space off the
+/// roots, which the harvest's window of 3m needs.
+const DEFLATION: usize = 4;
 /// The most sweeps of one root's solve: the C++ tree's cap.
 const MAX_SWEEPS: usize = 200;
 /// The least gap, in hartree, between two roots whose mixing is carried.
@@ -219,6 +228,8 @@ pub struct Response {
     sigma_scratch: Span<f64>,
     rdm_scratch: Span<f64>,
     pcg: Pcg,
+    /// A deflated response's m, W and AW ([`Response::deflating`]).
+    deflation: Option<(usize, Span<f64>, Span<f64>)>,
     h_integrals: [Span<f64>; 3],
     h_io: Span<f64>,
     h_columns: Span<f64>,
@@ -250,6 +261,9 @@ pub struct Responding<'a> {
     sigma_scratch: DeviceScratch<'a, f64>,
     rdm_scratch: DeviceScratch<'a, f64>,
     solver: Solver<'a>,
+    /// A deflated response's m, W and AW, L m a root each, and the
+    /// harvest's counts, a root each.
+    deflation: Option<Deflated<'a>>,
     /// F^I, ppaa and papa's host ends, which [`RelaxedHessian::new`]
     /// reads them into and keeps.
     h_integrals: Option<[PinnedScratch<'a, f64>; 3]>,
@@ -356,12 +370,32 @@ impl Response {
             sigma_scratch: device.span(sigma.scratch_len(layout)),
             rdm_scratch: device.span(rdm::scratch_len(a, length)),
             pcg: Pcg::new(device, pinned, length, r * k),
+            deflation: None,
             h_integrals: [m * m, m * m * a2, m * m * a2].map(|len| pinned.span(len)),
             h_io: pinned.span(io),
             h_columns: pinned.span(count * k),
             h_work: pinned.span(work_len(&shape)),
             h_diagonal: pinned.span(shape.full()),
         }
+    }
+
+    /// These tenants and a deflated response's, after what `device` and
+    /// `pinned` already hold, for a Z-vector's products (`crate::zvector`,
+    /// "Deflation"): m = 4 vectors a root, at most a third of `L − R`
+    /// (none when that is zero, and then the response as it was), W and
+    /// AW (`L m R` each) and [`Pcg::deflating`]'s at m and R groups.
+    #[must_use]
+    pub fn deflating(mut self, device: &mut Layout, pinned: &mut Layout) -> Response {
+        let s = self.shape;
+        let m = DEFLATION.min(s.length.saturating_sub(s.roots) / 3);
+        if m == 0 {
+            return self;
+        }
+        self.pcg = self.pcg.deflating(device, pinned, m, s.roots);
+        let w = device.span(s.length * m * s.roots);
+        let aw = device.span(s.length * m * s.roots);
+        self.deflation = Some((m, w, aw));
+        self
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
@@ -372,6 +406,7 @@ impl Response {
     #[must_use]
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Responding<'a> {
         let dev = |span| scratch.device(GPU0, span);
+        let roots = self.shape.roots;
         Responding {
             shape: self.shape,
             c: dev(self.c),
@@ -390,6 +425,13 @@ impl Response {
             sigma_scratch: dev(self.sigma_scratch),
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
+            #[allow(
+                clippy::disallowed_macros,
+                reason = "the harvest's counts, a root each"
+            )]
+            deflation: self
+                .deflation
+                .map(|(m, w, aw)| (m, dev(w), dev(aw), vec![0; roots])),
             h_integrals: Some(self.h_integrals.map(|span| scratch.pinned(GPU0, span))),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             h_columns: Some(scratch.pinned(GPU0, self.h_columns)),
@@ -455,6 +497,8 @@ pub struct RelaxedHessian<'a, 't> {
     relaxed: bool,
     /// What its products have cost the response ([`Self::counts`]).
     counts: ResponseCounts,
+    /// Where its response's deflation is ([`RelaxedHessian::deflate`]).
+    deflation: Deflating,
     /// The tenants, borrowed for the point and kept by the caller across
     /// points (a loop's macro iterations): F^I, ppaa and papa on their
     /// host ends, which [`RelaxedHessian::new`] reads them into.
@@ -562,6 +606,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             bound: f64::INFINITY,
             relaxed: false,
             counts: ResponseCounts::default(),
+            deflation: Deflating::Off,
             t,
         })
     }
@@ -590,6 +635,18 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let at = work_len(&self.t.shape) - k;
         self.t.h_work[at..at + k].fill(0.0);
         self.relaxed = on;
+    }
+
+    /// Its response deflated from here (`crate::zvector`, "Deflation"),
+    /// when its tenants are [`Response::deflating`]'s and it has not
+    /// tried yet: the next product's solve harvests W, AW follows by m
+    /// sigmas a root of weight, and every later solve, a product's or
+    /// [`Self::respond`]'s, is deflated by them. A harvest short of m
+    /// for a root of weight leaves the response as it was.
+    pub(crate) fn deflate(&mut self) {
+        if self.t.deflation.is_some() && self.deflation == Deflating::Off {
+            self.deflation = Deflating::Armed;
+        }
     }
 
     /// What the products of its [`LinearOperator::apply`] and the solves of
@@ -755,6 +812,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             sigma_scratch,
             solver,
             h_work,
+            deflation: deflated,
             ..
         } = &mut *self.t;
         // The residuals' place past the norms', as the product's.
@@ -826,12 +884,19 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 (&mut *projection, &mut *sigma_scratch),
                 &mut *solver,
             );
+            let spaces = deflated
+                .as_ref()
+                .filter(|_| self.deflation == Deflating::Ready)
+                .map(|(m, w, aw, _)| (part(w, 0, l * m * r), part(aw, 0, l * m * r)));
             solve.run(
                 held,
                 &solved,
                 (l, r),
                 tenants,
-                &mut residuals[..solved.len()],
+                (
+                    &mut residuals[..solved.len()],
+                    spaces.as_ref().map(|(w, aw)| Deflation::By(w, aw)),
+                ),
                 &mut self.counts,
             )?;
         }
@@ -1304,6 +1369,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             h_io,
             h_columns,
             h_work,
+            deflation: deflated,
             ..
         } = &mut *self.t;
         let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
@@ -1496,14 +1562,72 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 (&mut *projection, &mut *sigma_scratch),
                 &mut *solver,
             );
+            let state = self.deflation;
+            let (mut w_out, w_in, aw_in);
+            let deflation = match (state, deflated.as_mut()) {
+                (Deflating::Armed, Some((m, w, _, harvested))) => {
+                    w_out = part_mut(w, 0, l * *m * r);
+                    Some(Deflation::Harvest(&mut w_out, &mut harvested[..]))
+                }
+                (Deflating::Ready, Some((m, w, aw, _))) => {
+                    (w_in, aw_in) = (part(w, 0, l * *m * r), part(aw, 0, l * *m * r));
+                    Some(Deflation::By(&w_in, &aw_in))
+                }
+                _ => None,
+            };
             solve.run(
                 held,
                 &solved,
                 (l, r),
                 tenants,
-                &mut residuals[..solved.len()],
+                (&mut residuals[..solved.len()], deflation),
                 &mut self.counts,
             )?;
+            if state == Deflating::Armed
+                && let Some((m, w, aw, harvested)) = deflated.as_mut()
+            {
+                // AW by the operator on each harvested vector off the
+                // roots, or no deflation when a root of weight harvested
+                // short.
+                let at = self.at;
+                let every = (0..r).all(|root| at[root] <= 0.0 || harvested[root] == *m);
+                self.deflation = if every {
+                    let gpu = held.gpu(GPU0);
+                    for root in (0..r).filter(|&root| at[root] > 0.0) {
+                        for i in 0..*m {
+                            let place = (root * *m + i) * l;
+                            off_roots(
+                                gpu,
+                                (&*c, &mut *projection),
+                                (l, r, 1),
+                                &mut part_mut(w, place, l),
+                            )?;
+                            shifted(
+                                gpu,
+                                (sigma, alpha, beta, layout),
+                                (&*c, &*drift),
+                                (&*ones, &mut *projection, &mut *sigma_scratch),
+                                (self.energies, &|_| root),
+                                (l, r, 1),
+                                &part(w, place, l),
+                                &mut part_mut(aw, place, l),
+                            )?;
+                            self.counts.solve_sigmas += 1;
+                        }
+                    }
+                    log::debug!(
+                        "the CI-relaxed Hessian's response: deflated from here by {m} harvested \
+                         vectors a root of weight"
+                    );
+                    Deflating::Ready
+                } else {
+                    log::debug!(
+                        "the CI-relaxed Hessian's response: a root of weight harvested fewer \
+                         than {m} ({harvested:?}); not deflated"
+                    );
+                    Deflating::Spent
+                };
+            }
         }
         let gpu = held.gpu(GPU0);
         for (at, &(j, root, scale)) in solved.iter().enumerate() {
@@ -1609,6 +1733,29 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
     }
 }
 
+/// A deflated response's carved tenants: m, W and AW, and the harvest's
+/// counts.
+type Deflated<'a> = (
+    usize,
+    DeviceScratch<'a, f64>,
+    DeviceScratch<'a, f64>,
+    Vec<usize>,
+);
+
+/// Where a [`RelaxedHessian`]'s response deflation is
+/// ([`RelaxedHessian::deflate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Deflating {
+    /// Not asked, or its tenants have none.
+    Off,
+    /// The next product's solve harvests.
+    Armed,
+    /// W and AW are built; every solve is deflated by them.
+    Ready,
+    /// A harvest came short; never deflated.
+    Spent,
+}
+
 /// The response's one solve over a block's vectors (the module's step
 /// 3): each listed `(j, r, scale)`, column j's root-r vector of `b` (at
 /// `(j R + r) L`) scaled by `scale`, is the right-hand side of `P (H₀ −
@@ -1667,7 +1814,7 @@ impl Solve<'_> {
             '_,
             '_,
         >,
-        residuals: &mut [f64],
+        (residuals, deflation): (&mut [f64], Option<Deflation<'_, '_>>),
         counts: &mut ResponseCounts,
     ) -> Status {
         let n = vectors.len();
@@ -1724,7 +1871,7 @@ impl Solve<'_> {
             ),
             &mut part_mut(x, 0, l * n),
             (self.tolerance, MAX_SWEEPS),
-            (residuals, None),
+            (residuals, deflation),
             &mut op,
         )?;
         counts.solves += 1;

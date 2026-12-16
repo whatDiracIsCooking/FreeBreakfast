@@ -258,8 +258,7 @@ fn lay(
     let papa = device.span(m2a2);
     let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
     parts.mark("the active-space integrals", &device, &pinned);
-    let gamma = device.span(a * a);
-    let gamma2 = device.span(a4);
+    let (gamma, gamma2) = (device.span(a * a), device.span(a4));
     let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
     let fock = device.span(fock::scratch_len(n, m, a));
     let rdm = device.span(rdm::scratch_len(a, dim));
@@ -273,7 +272,8 @@ fn lay(
         (&sets.0, &sets.1),
         (m, nc, a),
         (roots, 1),
-    );
+    )
+    .deflating(&mut device, &mut pinned);
     parts.mark("H̃'s response", &device, &pinned);
     let t = device.span(n * m);
     let h_mo = device.span(m * m);

@@ -227,7 +227,8 @@ pub(super) fn response_layout(
         (&sets.0, &sets.1),
         (m, nc, a),
         (roots, 1),
-    );
+    )
+    .deflating(&mut device, &mut pinned);
     let solves = match weights {
         Some(weights) => Solves::Dynamic(dynamic::Spans::new(
             &mut device,

@@ -172,6 +172,27 @@
 //! solves nothing (5.). The probe column and w's solve keep their own
 //! fixed stops.
 //!
+//! # Deflation
+//!
+//! Every product of a Z-vector solves its CI response on one operator a
+//! root, `P (H₀ − E_r) P` preconditioned by its diagonal, whose low
+//! spectrum is graded with no gap (#4288: L-RSB's root 1, 0.0595 0.0991
+//! 0.127 0.149 0.166 under a largest 2.56, κ 43, 46 sweeps a solve), so
+//! vectors found once pay at every later product. When the caller's
+//! tenants are [`Response::deflating`](crate::relaxed_hessian::Response::deflating)'s,
+//! the solve asks H̃ to deflate (`RelaxedHessian::deflate`) before its
+//! first product, the single solve's first or the block solve's probe
+//! column's: that product's response harvests, from each root's first
+//! vector and with no sigma, the root's m = 4 smallest Ritz vectors of
+//! `M A` (`fb_recipes::pcg`, "Harvest"), AW follows by m sigmas a root,
+//! counted with the solves', and every later response, a product's or
+//! [`RelaxedHessian::respond`]'s, is deflated by them (`fb_recipes::pcg`,
+//! "Deflation"), at the condition of `M A` without them. The stops, the
+//! relaxed ones among them, and every check of the solve are as they
+//! were: deflation changes the iterates on the way, not what a product
+//! is held to. A root of weight that harvests fewer than m, its solve
+//! shorter than m sweeps, leaves the response undeflated.
+//!
 //! Its scratch is laid out by [`BlockSpans::new`] and carved once a body;
 //! w's solve runs in H̃'s own tenants.
 //!
@@ -465,8 +486,10 @@ impl Tenants<'_> {
         precondition(held, inverse, h_pairs, &diagonal[..n])?;
 
         // H̃'s products at the relaxed stop while a `pcg` runs, the last
-        // one's at z among them (the module's "Inexact products").
+        // one's at z among them (the module's "Inexact products"), its
+        // response deflated after the first ("Deflation").
         let mut z = part_mut(z_o, 0, n);
+        relaxed.deflate();
         relaxed.relax(true);
         let solved = solver.solve(
             held,
@@ -657,6 +680,9 @@ fn probe_column(
 ) -> Result<f64> {
     let n = s.len();
     probe(s);
+    // The probe's first product harvests the response's deflation
+    // ("Deflation").
+    relaxed.deflate();
     let gpu = held.gpu(GPU0);
     let mut host = home(h_io, "probe column's reads");
     for (to, v) in host.iter_mut().zip(s.iter()) {

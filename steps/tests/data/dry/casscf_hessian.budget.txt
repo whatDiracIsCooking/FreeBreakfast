@@ -27,7 +27,7 @@ scratch device 0: packed 5.03 MiB, plain sum 7.06 MiB, lower bound 5.03 MiB (cas
   casscf                 625.00 KiB at offset 0 B
   casscf_df_hessian        5.03 MiB at offset 0 B
   casscf_hessian           3.00 KiB at offset 0 B
-  casscf_hessian_response   871.50 KiB at offset 0 B
+  casscf_hessian_response   877.00 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
@@ -38,7 +38,7 @@ scratch pinned 0: packed 1.94 MiB, plain sum 2.61 MiB, lower bound 1.94 MiB (cas
   casscf                 285.75 KiB at offset 0 B
   casscf_df_hessian        1.94 MiB at offset 0 B
   casscf_hessian           2.25 KiB at offset 0 B
-  casscf_hessian_response   305.00 KiB at offset 0 B
+  casscf_hessian_response   305.75 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB

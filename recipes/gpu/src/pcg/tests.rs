@@ -90,6 +90,8 @@ struct Solved {
     x: DeviceBuf<f64>,
     /// The deflation's W and AW, one double each when there is none.
     w: DeviceBuf<f64>,
+    /// A harvest's counts, a group each.
+    harvested: Vec<usize>,
     aw: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     /// The sweeps and the fp32 sweeps, or the solve's error.
@@ -151,6 +153,7 @@ impl Step<Run> for Probe {
             diagonal: budget.device(GPU0, case.diagonal.len()),
             x: budget.device(GPU0, case.n * case.k),
             w: budget.device(GPU0, spaces),
+            harvested: vec![0; case.k],
             aw: budget.device(GPU0, spaces),
             staging: Some(budget.pinned(GPU0, case.a.len().max(spaces))),
             result: None,
@@ -200,7 +203,7 @@ impl Step<Run> for Probe {
             None => None,
             Some(_) if harvesting => {
                 w_out = part_mut(&mut out.w, 0, w.len());
-                Some(Deflation::Harvest(&mut w_out))
+                Some(Deflation::Harvest(&mut w_out, &mut out.harvested))
             }
             Some(_) => {
                 (w_all, aw_all) = (part(&out.w, 0, w.len()), part(&out.aw, 0, aw.len()));
@@ -265,6 +268,8 @@ impl Step<Run> for Probe {
             if harvesting {
                 staging = held.gpu(GPU0).stream().download(staging, &out.w)?.sync()?;
                 out.x_host.extend_from_slice(&staging[..w.len()]);
+                // The counts after W, as doubles.
+                out.x_host.extend(out.harvested.iter().map(|&c| c as f64));
             }
             out.staging = Some(staging);
             return Ok(());
@@ -979,8 +984,12 @@ fn a_harvested_space_deflates_the_next_solve() {
     let (plain, x, _, plain_trace, _) =
         solve(case(Some((vec![0.0; N * M * GROUPS], Vec::new(), M))));
     plain.unwrap();
-    let w = x[N * GROUPS * WIDTH..].to_vec();
-    assert_eq!(w.len(), N * M * GROUPS);
+    let w = x[N * GROUPS * WIDTH..][..N * M * GROUPS].to_vec();
+    let counts = &x[N * GROUPS * WIDTH + N * M * GROUPS..][..GROUPS];
+    assert!(
+        counts.iter().all(|&c| c == M as f64),
+        "each group harvests {M}: {counts:?}"
+    );
     let mut aw = Vec::new();
     for g in 0..GROUPS {
         let a_g = &a[g * N * N..][..N * N];
