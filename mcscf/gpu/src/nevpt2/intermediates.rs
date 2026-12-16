@@ -63,15 +63,20 @@
 //!
 //! Each call is then `contract` (or `permute`, for one operand), summed
 //! into the output at the call's scale. A string that needs anything else
-//! is refused as `InvalidConfig`. What a lowering takes of the scratch is
-//! a pure function of its string and extents, so each thread keeps what it
-//! measured: a walk's planning asks the same few strings at every width
-//! it tries, every call, and the lowering's bookkeeping, not the device,
-//! was most of a Hessian product's time (#4250). `quadratic` is the classes' one batch
+//! is refused as `InvalidConfig`. A lowering, what it takes of the
+//! scratch and its calls, is a pure function of its string and extents,
+//! so each thread keeps the lowerings it made and replays one at each
+//! call: a walk's planning asks the same few strings at every width it
+//! tries, every call, and the lowering's bookkeeping, not the device, was
+//! most of a Hessian product's time (#4250). A call is kept as its axes
+//! and the letters it loops over, never its blocks, so what is kept does
+//! not grow with the extents; each looped call's blocks are formed again
+//! as it is replayed. `quadratic` is the classes' one batch
 //! index: `"rpji,raji,pa->rji"`, a contraction and a batched dot.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -87,16 +92,18 @@ use crate::OP_N;
 /// The rank of every block `fb_recipes::einsum` takes.
 const MAX_RANK: usize = 4;
 
-/// The most lowerings [`MEASURED`] keeps on a thread before it starts
-/// again: a bound on its few hundred kilobytes, never a tuning, since a
-/// run's contractions are a few hundred strings at a few widths each.
-const MEASURED_KEPT: usize = 1 << 10;
+/// The most lowerings [`LOWERED`] keeps on a thread before it starts
+/// again: a bound on its megabyte or so, never a tuning, since a run's
+/// contractions are a few hundred strings at a few widths each.
+const LOWERED_KEPT: usize = 1 << 10;
 
 thread_local! {
-    /// What each lowering measured on this thread takes of the scratch,
-    /// keyed by its string and its operands' and output's extents, each
-    /// list led by its rank (the module's "The einsum").
-    static MEASURED: RefCell<HashMap<(String, Vec<usize>), Need>> = RefCell::new(HashMap::new());
+    /// Each lowering made on this thread, its need and its calls, keyed
+    /// by its string and its operands' and output's extents, each list led
+    /// by its rank (the module's "The einsum").
+    #[allow(clippy::type_complexity, reason = "the key, the string and its extents, and the shared lowering")]
+    static LOWERED: RefCell<HashMap<(String, Vec<usize>), Rc<Lowered>>> =
+        RefCell::new(HashMap::new());
 }
 
 /// One of the classes' RDM-only intermediates, each `n_act^rank` doubles
@@ -635,6 +642,32 @@ struct Need {
     work: usize,
 }
 
+/// One pairwise `contract` or `permute` of a lowering (the module's step
+/// 3), kept to be replayed: the intermediate it zeroes first, its terms'
+/// slots (the target last) and each term's axes (each its first letter and
+/// extent), the letters looped over and their extents, the pair's string
+/// (none for a permute), a permute's axes, and whether it is the last,
+/// the one at the caller's scale. Its size is its letters', never its
+/// extents'.
+#[derive(Debug)]
+struct Call {
+    zero: Option<(usize, usize)>,
+    slots: Vec<Slot>,
+    grouped: Vec<Vec<(u8, usize)>>,
+    looped: Vec<u8>,
+    loop_extents: Vec<usize>,
+    pair: Option<String>,
+    axes: Vec<usize>,
+    last: bool,
+}
+
+/// A lowering: what it takes of the scratch, and its calls in order.
+#[derive(Debug)]
+struct Lowered {
+    need: Need,
+    calls: Vec<Call>,
+}
+
 /// `out += alpha · spec(operands)` on `gpu`'s stream: numpy's einsum over
 /// dense row-major tensors, each operand its slice and its extents, the
 /// output likewise, lowered onto `fb_recipes::einsum`'s pairwise
@@ -665,7 +698,8 @@ pub(super) fn einsum(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let dims: Vec<&[usize]> = operands.iter().map(|o| o.1).collect();
-    let need = measured(spec, &dims, out.1)?;
+    let lowered = lowering(spec, &dims, out.1)?;
+    let need = lowered.need;
     if scratch.len() < need.tmp + need.work {
         return Err(Error::config(format!(
             "einsum {spec}: its scratch is {} doubles, under the {} it takes",
@@ -684,7 +718,7 @@ pub(super) fn einsum(
         tmp,
         work,
     };
-    lower(spec, &dims, out.1, alpha, Some(&mut device)).map(|_| ())
+    replay(&lowered, alpha, &mut device)
 }
 
 /// The doubles of scratch `einsum` takes for `spec` over operands and
@@ -693,46 +727,100 @@ pub(super) fn einsum(
 /// # Errors
 /// `InvalidConfig` for a string the lowering refuses.
 pub(super) fn einsum_scratch(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<usize> {
-    let need = measured(spec, dims, out)?;
+    let need = lowering(spec, dims, out)?.need;
     Ok(need.tmp + need.work)
 }
 
-/// The lowering of `spec` over these extents measured, from [`MEASURED`]
-/// when this thread measured it before; a refusal is measured again each
-/// time, never kept.
-fn measured(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<Need> {
+/// The lowering of `spec` over these extents, from [`LOWERED`] when this
+/// thread lowered it before; a refusal is lowered again each time, never
+/// kept.
+fn lowering(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<Rc<Lowered>> {
     let extents = dims
         .iter()
         .chain([&out])
         .flat_map(|d| std::iter::once(d.len()).chain(d.iter().copied()))
         .collect();
     let key = (spec.to_owned(), extents);
-    if let Some(need) = MEASURED.with_borrow(|kept| kept.get(&key).copied()) {
-        return Ok(need);
+    if let Some(lowered) = LOWERED.with_borrow(|kept| kept.get(&key).cloned()) {
+        return Ok(lowered);
     }
-    let need = lower(spec, dims, out, 1.0, None)?;
-    MEASURED.with_borrow_mut(|kept| {
-        if kept.len() >= MEASURED_KEPT {
+    let lowered = Rc::new(lower(spec, dims, out)?);
+    LOWERED.with_borrow_mut(|kept| {
+        if kept.len() >= LOWERED_KEPT {
             kept.clear();
         }
-        kept.insert(key, need);
+        kept.insert(key, Rc::clone(&lowered));
     });
-    Ok(need)
+    Ok(lowered)
 }
 
-/// The lowering, enqueued on `device` or, without it, measured.
+/// `lowered`'s calls enqueued on `device` in order, the last at `alpha`
+/// and the others at 1, each looped call once at every point of its
+/// looped letters, its blocks formed there; each intermediate zeroed
+/// before the call that writes it.
+#[track_caller]
+fn replay(lowered: &Lowered, alpha: f64, device: &mut Device<'_, '_>) -> Status {
+    for call in &lowered.calls {
+        if let Some((at, len)) = call.zero {
+            let mut fresh = part_mut(&mut device.tmp, at, len);
+            device.gpu.stream().zero(&mut fresh)?;
+        }
+        let scale = if call.last { alpha } else { 1.0 };
+        let total: usize = call.loop_extents.iter().product();
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "a looped letter's index, a few a call"
+        )]
+        let mut at = vec![0; call.looped.len()];
+        for _ in 0..total {
+            let blocks: Vec<Block> = (call.grouped.iter())
+                .map(|g| block_at(g, &call.looped, &at))
+                .collect();
+            device.step(
+                &call.slots,
+                &blocks,
+                call.pair.as_deref(),
+                &call.axes,
+                scale,
+            )?;
+            for k in (0..at.len()).rev() {
+                at[k] += 1;
+                if at[k] < call.loop_extents[k] {
+                    break;
+                }
+                at[k] = 0;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A term's block, its axes `g`, with the letters `looped` at `at`: each
+/// folded into the free axis after it as an offset.
+fn block_at(g: &[(u8, usize)], looped: &[u8], at: &[usize]) -> Block {
+    let (mut whole, mut first, mut dims) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut pending_extent, mut pending_at) = (1usize, 0usize);
+    for &(c, e) in g {
+        if let Some(k) = looped.iter().position(|&x| x == c) {
+            pending_at = pending_at * e + at[k];
+            pending_extent *= e;
+        } else {
+            whole.push(pending_extent * e);
+            first.push(pending_at * e);
+            dims.push(e);
+            (pending_extent, pending_at) = (1, 0);
+        }
+    }
+    Block::of(&whole, &first, &dims)
+}
+
+/// The lowering, its need and its calls.
 #[allow(
     clippy::disallowed_macros,
     reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
 )]
 #[track_caller]
-fn lower(
-    spec: &str,
-    dims: &[&[usize]],
-    out_dims: &[usize],
-    alpha: f64,
-    mut device: Option<&mut Device<'_, '_>>,
-) -> Result<Need> {
+fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
     let fail = |why: String| Error::config(format!("einsum {spec}: {why}"));
     let (ins, out) = terms(spec)?;
     if ins.len() != dims.len() {
@@ -793,6 +881,7 @@ fn lower(
 
     // 2. Two operands at a time, the least product first.
     let mut need = Need::default();
+    let mut calls = Vec::new();
     let out_term = Term {
         slot: Slot::Out,
         letters: out,
@@ -829,24 +918,23 @@ fn lower(
             dims: kept.iter().map(|&c| extent_of(&list, c)).collect(),
             letters: kept,
         };
-        if let Some(dev) = device.as_deref_mut() {
-            let mut fresh = part_mut(&mut dev.tmp, need.tmp, len);
-            dev.gpu.stream().zero(&mut fresh)?;
-        }
+        let zero = Some((need.tmp, len));
         need.tmp += len;
         let b = list.remove(j);
         let a = list.remove(i);
-        let work = binary(spec, [&a, &b, &tmp], 1.0, device.as_deref_mut())?;
+        let (call, work) = binary(spec, [&a, &b, &tmp])?;
         need.work = need.work.max(work);
+        calls.push(Call { zero, ..call });
         list.insert(i, tmp);
     }
-    let work = match list.as_slice() {
-        [a] => binary(spec, [a, &out_term], alpha, device)?,
-        [a, b] => binary(spec, [a, b, &out_term], alpha, device)?,
+    let (call, work) = match list.as_slice() {
+        [a] => binary(spec, [a, &out_term])?,
+        [a, b] => binary(spec, [a, b, &out_term])?,
         _ => return Err(fail("no operand".into())),
     };
     need.work = need.work.max(work);
-    Ok(need)
+    calls.push(Call { last: true, ..call });
+    Ok(Lowered { need, calls })
 }
 
 /// A letter's extent among the terms.
@@ -856,21 +944,17 @@ fn extent_of(list: &[Term], c: u8) -> usize {
         .unwrap_or(1)
 }
 
-/// The target, the last of `all`, `+= alpha` times the product of the
-/// others (one or two), each letter in exactly two terms, as one or more
-/// `contract` or `permute` calls (the module's step 3); the doubles of
-/// scratch one contraction takes.
+/// The target, the last of `all`, `+=` the product of the others (one or
+/// two), each letter in exactly two terms, as one [`Call`] looped over
+/// as many `contract` or `permute` calls as its looped letters' points
+/// (the module's step 3), its intermediate unzeroed and not the last; and
+/// the doubles of scratch one contraction takes.
 #[allow(
     clippy::disallowed_macros,
     reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
 )]
 #[track_caller]
-fn binary<const N: usize>(
-    spec: &str,
-    all: [&Term; N],
-    alpha: f64,
-    device: Option<&mut Device<'_, '_>>,
-) -> Result<usize> {
+fn binary<const N: usize>(spec: &str, all: [&Term; N]) -> Result<(Call, usize)> {
     let fail = |why: String| Error::config(format!("einsum {spec}: {why}"));
     let holders =
         |c: u8| -> Vec<usize> { (0..N).filter(|&t| all[t].letters.contains(&c)).collect() };
@@ -948,26 +1032,8 @@ fn binary<const N: usize>(
                 .collect()
         })
         .collect();
-    // A term's block with the looped axes at `at`: each folded into the
-    // free axis after it as an offset.
-    let block_at = |g: &[(u8, usize)], at: &[usize]| -> Block {
-        let (mut whole, mut first, mut dims) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut pending_extent, mut pending_at) = (1usize, 0usize);
-        for &(c, e) in g {
-            if let Some(k) = looped.iter().position(|&x| x == c) {
-                pending_at = pending_at * e + at[k];
-                pending_extent *= e;
-            } else {
-                whole.push(pending_extent * e);
-                first.push(pending_at * e);
-                dims.push(e);
-                (pending_extent, pending_at) = (1, 0);
-            }
-        }
-        Block::of(&whole, &first, &dims)
-    };
-    let blocks = |at: &[usize]| -> Vec<Block> { grouped.iter().map(|g| block_at(g, at)).collect() };
-    let first = blocks(&vec![0; looped.len()]);
+    let at = vec![0; looped.len()];
+    let first: Vec<Block> = grouped.iter().map(|g| block_at(g, &looped, &at)).collect();
     let pair = (N == 3).then(|| format!("{},{}->{}", reduced[0], reduced[1], reduced[2]));
     let work = match &pair {
         Some(s) => contract_bytes(s, &first[0], &first[1], &first[2])? / size_of::<f64>(),
@@ -978,32 +1044,26 @@ fn binary<const N: usize>(
         .chars()
         .map(|c| reduced[0].chars().position(|x| x == c).unwrap_or(0))
         .collect();
-    let Some(dev) = device else {
-        return Ok(work);
+    let call = Call {
+        zero: None,
+        slots: all.iter().map(|t| t.slot).collect(),
+        grouped,
+        looped,
+        loop_extents,
+        pair,
+        axes,
+        last: false,
     };
-    let total: usize = loop_extents.iter().product();
-    let mut at = vec![0; looped.len()];
-    for _ in 0..total {
-        let bl = blocks(&at);
-        dev.step(&all.map(|t| t.slot), &bl, pair.as_deref(), &axes, alpha)?;
-        for k in (0..at.len()).rev() {
-            at[k] += 1;
-            if at[k] < loop_extents[k] {
-                break;
-            }
-            at[k] = 0;
-        }
-    }
-    Ok(work)
+    Ok((call, work))
 }
 
 impl Device<'_, '_> {
     /// One `contract` (two sources) or `permute` (one) over the blocks of
     /// the slots, the last the target.
     #[track_caller]
-    fn step<const N: usize>(
+    fn step(
         &mut self,
-        slots: &[Slot; N],
+        slots: &[Slot],
         blocks: &[Block],
         pair: Option<&str>,
         axes: &[usize],
@@ -1017,9 +1077,10 @@ impl Device<'_, '_> {
             tmp,
             work,
         } = self;
+        let n = slots.len();
         // The target is the output, or the intermediate atop the stack,
         // every source below it.
-        let (low, mut target) = match slots[N - 1] {
+        let (low, mut target) = match slots[n - 1] {
             // A target longer than its block is written within it.
             Slot::Tmp { at, .. } => split_at_mut(tmp, at),
             _ => {
@@ -1035,7 +1096,7 @@ impl Device<'_, '_> {
                 Slot::Out => Err(Error::config("einsum: the output read as an operand")),
             }
         };
-        let to = &blocks[N - 1];
+        let to = &blocks[n - 1];
         let a = read(slots[0])?;
         match pair {
             Some(spec) => {
