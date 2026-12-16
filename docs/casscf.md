@@ -708,6 +708,24 @@ gradient within 1.4e-10 of before; the probe's 20 products keep their
 fixed stop, and the CASSCF's own response (TRAH's, `fb_mcscf::solve`) has
 its own and does not move.
 
+The preconditioned response's spectrum (#4288, `fb_recipes::pcg`'s Ritz
+values at the debug level) is graded at its low end with no gap: root
+1's `M A` 0.0595, 0.0991, 0.127, 0.149, 0.166, … under a largest 2.56
+(κ 43), root 0's 0.131, 0.163, … under 2.44 (κ 19), the same in every
+solve of the Z-vector, whose operator is one a root. Since #4293 a
+Z-vector deflates it (`fb_mcscf::zvector`, "Deflation"): its first
+product's response harvests four Ritz vectors a root (a window of 8
+and 9 vectors at the end, their values 0.0595 to 0.150 for root 1),
+AW takes eight sigmas, and every later response is deflated. On the
+gfx1200, the same carried L-RSB S1 gradient, one run each side on one
+binary but the change: 2900 sweeps (mean 46.0, the most 59) and 5301
+sigmas in the solves become 2407 (mean 38.2, the most 49) and 4549, the
+AW's among them; the deflated solves' smallest Ritz value is 0.139 for
+root 1 and 0.194 for root 0, so the harvested fourth vector is not yet
+the exact one and λ₅ lies under the 0.166 the undeflated Lanczos showed.
+The Z-vector's residual is 5.6e-11 (6.0e-11 before), the gradient
+within 3.5e-11 of before, and the seconds 254 against 258.
+
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom
 moved), against the same geometry's run from its own start, on the RTX
