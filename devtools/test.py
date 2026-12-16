@@ -3577,6 +3577,12 @@ def nightly_issue_body(
 # --error-exitcode=1 is load-bearing: the tool exits 0 with errors reported.
 # --require-cuda-init=no: a binary that never calls the runtime (a test that
 # reads cargo's graph) is not an error.
+# --force-synchronization-limit: memcheck holds each launch's record, on the
+# host and the device, until its stream synchronizes, and a case that queues
+# its whole pipeline on one stream grew it by 4.6 GiB in two minutes until
+# the tool could track no launch (#3943); a sync every 1024 launches bounds
+# it, a bound and no tuning (docs/testing.md, "The weekly run").
+MEMCHECK_SYNC_LIMIT = 1024
 MEMCHECK_FLAGS = (
     "--tool",
     "memcheck",
@@ -3584,9 +3590,16 @@ MEMCHECK_FLAGS = (
     "--require-cuda-init=no",
     "--print-limit",
     "100",
+    "--force-synchronization-limit",
+    str(MEMCHECK_SYNC_LIMIT),
 )
 MEMCHECK_TOOL = "/usr/local/cuda/bin/compute-sanitizer"
 MEMCHECK_SUMMARY = re.compile(r"^=+ ERROR SUMMARY: (\d+) errors?$")
+# The sanitizer's own failure, which its ERROR SUMMARY counts beside the
+# memory errors: a launch it did not track, so its coverage is lost, and no
+# error in the binary's code (#3943). Matched anywhere in a line, since it
+# can land mid-line after a case's name.
+MEMCHECK_INTERNAL = "Internal Sanitizer Error"
 # The leg's self-check: one out-of-bounds device write, in a case only its
 # feature builds, which no gate passes (recipes/gpu/tests/planted_oob.rs).
 PLANTED_CRATE = "fb-recipes"
@@ -3616,6 +3629,9 @@ class WeeklyLeg(NamedTuple):
     errors: list[str]
     # Every tier-4 case the leg did not wrap, as `<binary>: <case> -- why`.
     unwrapped: list[str]
+    # One `<binary>: N launch(es) memcheck did not track` per binary whose
+    # coverage the sanitizer's own failures lost.
+    lost: list[str]
 
 
 def memcheck_tool() -> str | None:
@@ -3650,17 +3666,40 @@ def runner_env(tool: str, triple: str) -> dict[str, str]:
     return {runner_var(triple): shlex.join([tool, *MEMCHECK_FLAGS])}
 
 
-def memcheck_errors(lines: list[str]) -> list[str]:
-    """One `<binary>: N memcheck error(s)` for each test binary whose
-    ERROR SUMMARY counts any, the binary named as cargo_counts names it."""
-    found = []
+def memcheck_findings(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Each test binary's memory errors and its lost coverage, apart: one
+    `<binary>: N memcheck error(s)` for each whose ERROR SUMMARY counts
+    more than its Internal Sanitizer Errors, and one `<binary>: N
+    launch(es) memcheck did not track (Internal Sanitizer Error): its
+    coverage is lost` for each that printed any, the binary named as
+    cargo_counts names it. The summary counts both kinds; the internal
+    ones are each printed, whatever --print-limit says."""
+    errors: list[str] = []
+    lost: list[str] = []
     name = "?"
+    internal = 0
     for line in lines:
         if m := CARGO_RUNNING.match(line):
             name = cargo_binary(m)
-        elif (m := MEMCHECK_SUMMARY.match(line.strip())) and int(m.group(1)):
-            found.append(f"{name}: {m.group(1)} memcheck error(s)")
-    return found
+            internal = 0
+        elif MEMCHECK_INTERNAL in line:
+            internal += 1
+        elif m := MEMCHECK_SUMMARY.match(line.strip()):
+            if (count := int(m.group(1)) - internal) > 0:
+                errors.append(f"{name}: {count} memcheck error(s)")
+            if internal:
+                lost.append(
+                    f"{name}: {internal} launch(es) memcheck did not track"
+                    f" ({MEMCHECK_INTERNAL}): its coverage is lost"
+                )
+            internal = 0
+    return errors, lost
+
+
+def memcheck_errors(lines: list[str]) -> list[str]:
+    """One `<binary>: N memcheck error(s)` for each test binary whose
+    ERROR SUMMARY counts any memory error (memcheck_findings)."""
+    return memcheck_findings(lines)[0]
 
 
 def planted_verdict(rc: int, lines: list[str]) -> str | None:
@@ -3712,7 +3751,7 @@ def weekly_memcheck(
     the planted case (PLANTED_TEST) must fail under the same runner by
     memcheck's count alone, or the leg is refused. Every tier-4 case not
     wrapped is listed with its reason."""
-    fail = WeeklyLeg(1, [0, 0, 0], [], [])
+    fail = WeeklyLeg(1, [0, 0, 0], [], [], [])
     if backend_of_preset(preset, cfg) != "cuda":
         say(f"{tag}: memcheck is CUDA only; preset {preset} is not", err=True)
         return fail._replace(rc=2)
@@ -3783,7 +3822,7 @@ def weekly_memcheck(
     for row in rows:
         say(f"{tag}:   {row}", log=log)
     say(f"{tag}:   {slow_line(True)}", log=log)
-    errors = memcheck_errors(lines)
+    errors, lost = memcheck_findings(lines)
     unwrapped = cargo_skips(lines)
     listings = [
         (
@@ -3805,16 +3844,18 @@ def weekly_memcheck(
         lrc, listed = cargo_listing(sel, args, env, log)
         if lrc != 0:
             say(f"{tag}: memcheck: FAILED to list the unwrapped cases", err=True)
-            return WeeklyLeg(lrc, counts, errors, unwrapped)
+            return WeeklyLeg(lrc, counts, errors, unwrapped, lost)
         unwrapped += cargo_listed(listed, why)
     say(
         f"{tag}:   memcheck: {counts[0]} passed, {counts[1]} failed,"
-        f" {counts[2]} ignored, {len(errors)} binary(ies) with errors"
-        f" ({time.monotonic() - start:.0f}s)",
+        f" {counts[2]} ignored, {len(errors)} binary(ies) with errors,"
+        f" {len(lost)} with lost coverage ({time.monotonic() - start:.0f}s)",
         log=log,
     )
     for e in errors:
         say(f"{tag}:   {e}", log=log)
+    for e in lost:
+        say(f"{tag}: memcheck FAILED: lost coverage: {e}", err=True, log=log)
     if unwrapped:
         say(f"{tag}: memcheck did not wrap {len(unwrapped)} case(s):", log=log)
         for u in unwrapped:
@@ -3823,7 +3864,9 @@ def weekly_memcheck(
         say(f"{tag}: memcheck did not wrap: none", log=log)
     if rc:
         say(f"{tag}: memcheck FAILED: cargo test exited {rc}", err=True)
-    return WeeklyLeg(rc, counts, errors, unwrapped)
+    # A launch the sanitizer did not track is a case it did not check:
+    # the leg fails on it whatever cargo's exit says.
+    return WeeklyLeg(rc or (1 if lost else 0), counts, errors, unwrapped, lost)
 
 
 # The weekly's ASan leg (docs/testing.md, "Sanitizers"): tier 4's test
@@ -4854,7 +4897,8 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
         f"  stamp={stamp}{run_fields(args)}"
         f"  memcheck={'/'.join(map(str, leg.counts))}"
-        f"  memcheck-errors={len(leg.errors)}  unwrapped={len(leg.unwrapped)}"
+        f"  memcheck-errors={len(leg.errors)}  memcheck-lost={len(leg.lost)}"
+        f"  unwrapped={len(leg.unwrapped)}"
         f"  asan={'/'.join(map(str, asan.counts))}"
         f"  asan-findings={len(asan.findings)}  asan-unrun={len(asan.unrun)}"
         f"  props={'/'.join(map(str, props.counts))}"
@@ -4879,7 +4923,8 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         ni = load_nightly_issue()
         text = log.read_text(errors="replace") if log.is_file() else ""
         cases = [
-            {"name": e, "binary": "memcheck", "status": "fail"} for e in leg.errors
+            {"name": e, "binary": "memcheck", "status": "fail"}
+            for e in [*leg.errors, *leg.lost]
         ]
         cases += [
             {"name": f, "binary": "asan", "status": "fail"} for f in asan.findings

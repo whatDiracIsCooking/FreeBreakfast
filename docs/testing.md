@@ -3983,11 +3983,28 @@ the card lock is the gates', so the two runs take the card in turn.
 3. **The memcheck leg**: the test binaries (libraries', binaries' and
    `tests/` targets') of every tier-4 crate, `fb-steps` included, under
    `CARGO_TARGET_<triple>_RUNNER` set to `compute-sanitizer --tool memcheck
-   --error-exitcode=1 --require-cuda-init=no`, device cases included, one
+   --error-exitcode=1 --require-cuda-init=no --print-limit 100
+   --force-synchronization-limit 1024`, device cases included, one
    test thread, `--no-fail-fast`, with `FREE_BREAKFAST_FAST_TESTS` set so
    the slow cases return at once. `--require-cuda-init=no` because a
    binary that never calls the runtime (one that reads cargo's graph)
-   is otherwise an error. Then the same crates' doc-tests, under the
+   is otherwise an error. `--force-synchronization-limit 1024` because
+   memcheck holds each launch's record, in host and device memory both,
+   until its stream synchronizes, and a step queues its whole pipeline
+   on its stream: unbounded, `fb-mcscf`'s
+   `nevpt2_qd_hessian_product_device::the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
+   grew the tool's device memory from 0.7 to 4.6 GiB and its host memory
+   to 10 GiB in its 139 s alone, against 0.5 GiB for the case without the
+   tool; run 184th in its binary, beside the 3 GiB the cases before it
+   had left, it took the card past 9 GiB and memcheck tracked none of
+   the binary's launches from then on (#3943; 38,820 internal errors in
+   that case's first minute). With a sync forced every 1024 launches the
+   case holds 0.6 GiB of device memory and 0.6 GiB of host memory
+   throughout, in 110 s, and the whole binary's 298 cases ran in
+   1,429 s, at most 2.3 GiB on the device and 0.9 GiB on the host, with
+   no internal error (the 3080, 2026-12-16). It is a bound, not a
+   tuning: 64 measured the same, and a sync costs a queued pipeline its
+   overlap with the host, never a result. Then the same crates' doc-tests, under the
    same runner (cargo hands rustdoc its runner, and rustdoc runs the
    merged doc-test binary under it), with `RUSTDOC_DOCTEST_BIN_PATH` set
    to `/proc/self/exe`: rustdoc sets that variable only for a merged
@@ -3996,6 +4013,15 @@ the card lock is the gates', so the two runs take the card in turn.
    `devtools/case_runner.py` sets it for the same reason); with it the
    binary runs each doc-test as a child of its own, which memcheck
    follows. A binary whose `ERROR SUMMARY` counts any error is named.
+   The summary counts the sanitizer's own failures with the memory
+   errors: an `Internal Sanitizer Error` is a launch it did not track
+   (#3943: out of its own memory, it tracked none of a binary's launches
+   past one case), so the cases after it ran unchecked. The leg counts
+   them apart, per binary, from the memory errors (the summary's count
+   less the internal ones, each of which is printed whatever
+   `--print-limit` says), and fails on any with a `memcheck FAILED: lost
+   coverage: <binary>: N launch(es) memcheck did not track` line: lost
+   coverage is no pass, and no error in the tree's code either.
 4. **Every tier-4 case it did not wrap is listed**, with why: the
    `tier5_` cases (one card), and each case of a crate in
    `MEMCHECK_LEFT_OUT` or filtered by `MEMCHECK_SKIPS`, both empty
@@ -4087,7 +4113,7 @@ the card lock is the gates', so the two runs take the card in turn.
 9. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
-   binary with memcheck errors, each ASan or LSan report, each failing
+   binary with memcheck errors or lost coverage, each ASan or LSan report, each failing
    property, each Miri finding, and what each leg past its deadline was
    still running, is a failing case in its body.
 
@@ -4142,7 +4168,7 @@ It is CUDA only (`--preset default`, the 3080): HIP has no memcheck, and
 the ASan leg follows the week's card. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
-memcheck=P/F/I  memcheck-errors=N  unwrapped=N  asan=P/F/I  asan-findings=N
+memcheck=P/F/I  memcheck-errors=N  memcheck-lost=N  unwrapped=N  asan=P/F/I  asan-findings=N
 asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and

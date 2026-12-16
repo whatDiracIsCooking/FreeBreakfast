@@ -112,6 +112,17 @@ def test_the_runner_is_cargos_for_the_host_triple_with_the_exit_code() -> None:
     assert "--error-exitcode=1" in cmd
 
 
+def test_the_runner_bounds_the_launches_memcheck_holds_unsynchronized() -> None:
+    # Unbounded, memcheck's records of a stream's unsynchronized launches
+    # outgrew the card and it stopped tracking launches (#3943).
+    env = gates.runner_env("/cs", "x86_64-unknown-linux-gnu")
+    cmd = env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"].split()
+    at = cmd.index("--force-synchronization-limit")
+    assert int(cmd[at + 1]) == gates.MEMCHECK_SYNC_LIMIT
+    # 0 is no limit, 1 a blocking launch: a bound, not either end.
+    assert 1 < gates.MEMCHECK_SYNC_LIMIT <= 4096
+
+
 _PLANTED_OK = [
     "     Running tests/planted_oob.rs (/t/deps/planted_oob-0123abcd)",
     "========= Invalid __global__ write of size 8 bytes",
@@ -205,11 +216,19 @@ if "--doc" in args:
     print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
     print("========= ERROR SUMMARY: 0 errors")
     sys.exit(0)
+internal = int(os.environ.get("FAKE_MEMCHECK_INTERNAL", "0"))
 print("     Running unittests src/lib.rs (/t/deps/fb_core_gpu-0123abcd)")
-print("test device::tests::copies ... ok")
+sys.stdout.write("test device::tests::copies ... ")
+for _ in range(internal):
+    print("========= Internal Sanitizer Error: The Sanitizer encountered an error"
+          " while launching scal_kernel and didn't track the launch. Errors might"
+          " go undetected. (Unable to allocate enough memory to perform the"
+          " requested operation)")
+    print("========= ")
+print("ok")
 print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
-print(f"========= ERROR SUMMARY: {errors} errors")
-sys.exit(1 if errors else 0)
+print(f"========= ERROR SUMMARY: {errors + internal} errors")
+sys.exit(1 if errors + internal else 0)
 """
 
 
@@ -299,6 +318,58 @@ def test_a_memcheck_error_fails_the_leg_and_is_named(
     got = gates.weekly_memcheck("weekly", _CFG, "default", "4", tmp_path / "w.log")
     assert got.rc == 1
     assert got.errors == ["fb_core_gpu unittests src/lib.rs: 2 memcheck error(s)"]
+
+
+def test_lost_coverage_fails_the_leg_apart_from_memory_errors(
+    leg: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A binary that prints one Internal Sanitizer Error and no memory error:
+    # the sanitizer's ERROR SUMMARY counts it, the leg reports it as lost
+    # coverage and fails, and names no memory error (#3943).
+    monkeypatch.setenv("FAKE_MEMCHECK_INTERNAL", "1")
+    got = gates.weekly_memcheck("weekly", _CFG, "default", "4", tmp_path / "w.log")
+    assert got.rc == 1
+    assert got.errors == []
+    assert got.lost == [
+        "fb_core_gpu unittests src/lib.rs: 1 launch(es) memcheck did not track"
+        " (Internal Sanitizer Error): its coverage is lost"
+    ]
+    err = capsys.readouterr().err
+    assert "memcheck FAILED: lost coverage: fb_core_gpu unittests src/lib.rs" in err
+
+
+def test_memory_errors_and_lost_coverage_are_counted_apart() -> None:
+    running = "     Running tests/device/main.rs (/t/deps/device-0123abcd)"
+    internal = (
+        "========= Internal Sanitizer Error: The Sanitizer encountered an error"
+        " while launching k and didn't track the launch."
+    )
+    lines = [
+        running,
+        # The first one lands after a case's name, mid-line.
+        f"test zvectors_device::stretched_water ... {internal}",
+        "=========",
+        internal,
+        "========= Invalid __global__ write of size 8 bytes",
+        "========= ERROR SUMMARY: 5 errors",
+        "     Running tests/host/main.rs (/t/deps/host-0123abcd)",
+        "========= ERROR SUMMARY: 0 errors",
+        "     Running tests/ci.rs (/t/deps/ci-0123abcd)",
+        internal,
+        "========= ERROR SUMMARY: 1 error",
+    ]
+    errors, lost = gates.memcheck_findings(lines)
+    assert errors == ["device tests/device/main.rs: 3 memcheck error(s)"]
+    assert lost == [
+        "device tests/device/main.rs: 2 launch(es) memcheck did not track"
+        " (Internal Sanitizer Error): its coverage is lost",
+        "ci tests/ci.rs: 1 launch(es) memcheck did not track"
+        " (Internal Sanitizer Error): its coverage is lost",
+    ]
+    assert gates.memcheck_errors(lines) == errors
 
 
 @pytest.mark.parametrize(
@@ -1124,7 +1195,7 @@ def test_a_failed_week_files_its_issue_with_the_errors(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     error = "fb_x unittests src/lib.rs: 2 memcheck error(s)"
-    leg = gates.WeeklyLeg(1, [3, 0, 0], [error], [])
+    leg = gates.WeeklyLeg(1, [3, 0, 0], [error], [], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg)
     assert rc == 1
     assert ["issue", "create"] == gh.calls[-1][:2] and "[t]" in gh.calls[-1]
@@ -1136,10 +1207,24 @@ def test_a_failed_week_files_its_issue_with_the_errors(
     )
 
 
+def test_a_week_that_lost_memcheck_coverage_fails_and_names_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lost = (
+        "device tests/device/main.rs: 9 launch(es) memcheck did not track"
+        " (Internal Sanitizer Error): its coverage is lost"
+    )
+    leg = gates.WeeklyLeg(1, [3, 0, 0], [], [], [lost])
+    rc, gh, summary = _week(monkeypatch, tmp_path, leg)
+    assert rc == 1
+    assert lost in gh.bodies[-1]
+    assert "memcheck-errors=0  memcheck-lost=1" in summary
+
+
 def test_a_green_week_with_no_open_issue_files_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], ["a: b -- c"])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], ["a: b -- c"], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg)
     assert rc == 0
     assert not [
@@ -1156,7 +1241,7 @@ def test_a_green_week_with_no_open_issue_files_nothing(
 def test_a_mutant_round_that_could_not_run_fails_the_week(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     round_ = gates.MutantsLeg(1, [0, 0, 0, 0], [], None)
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, round_)
     assert rc == 1
@@ -1167,7 +1252,7 @@ def test_a_mutant_round_that_could_not_run_fails_the_week(
 def test_a_miri_finding_fails_the_week_and_is_named_in_its_issue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     finding = "fb_x unittests src/lib.rs: error: Undefined Behavior: reading"
     miri = gates.MiriLeg(1, [4, 1, 0], [finding], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, miri_result=miri)
@@ -1179,7 +1264,7 @@ def test_a_miri_finding_fails_the_week_and_is_named_in_its_issue(
 def test_an_asan_finding_fails_the_week_and_is_named_in_its_issue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     finding = "fb_x unittests src/lib.rs: 64 byte(s) leaked in 1 allocation(s)."
     asan_leg = gates.AsanLeg(101, [4, 0, 0], [finding], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, asan_result=asan_leg)
@@ -1191,7 +1276,7 @@ def test_an_asan_finding_fails_the_week_and_is_named_in_its_issue(
 def test_a_failing_property_fails_the_week_and_is_named_in_its_issue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     failed = "pack_properties tests/pack_properties.rs: a_packing_keeps_apart"
     props_leg = gates.PropsLeg(101, [5, 1, 0], [failed])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, props_result=props_leg)
@@ -1407,7 +1492,7 @@ def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(
         return gates.MiriLeg(1 if rc else 0, [0, 0, 0], [], [])
 
     monkeypatch.setitem(gates.WEEKLY_DEADLINES, "miri", 2.0)
-    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [])
+    leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, legs={"weekly_miri": miri})
     assert rc == gates.DEADLINE_RC
     assert "test.py weekly FAIL(rc=124)" in summary and "deadline=miri" in summary
