@@ -519,7 +519,8 @@ fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
 pub struct Run {
     /// The plan; `plan.output(ScfStep)` reads the energy.
     pub plan: Plan<MainBus>,
-    /// The memory budget's table.
+    /// The memory budget's table: budget mode's, and after each execute
+    /// mode the same with the execute's heap growth as its unbudgeted row.
     pub table: String,
     /// Setup's wall time.
     pub setup: Duration,
@@ -556,6 +557,9 @@ impl Run {
         shared.executed.store(true, Ordering::Relaxed);
         self.steps = steps?;
         self.execute = start.elapsed();
+        // The table again, its unbudgeted row the execute's heap growth
+        // where the binary installs the allocation record.
+        self.table = self.plan.bus().ledger().table();
         Ok(())
     }
 

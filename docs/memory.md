@@ -169,6 +169,17 @@ allocations; and a second execute's start does not reset it: an execute
 that starts during another leaves the rise the other reads alone, so
 several executes may share one binary.
 
+**The `free-breakfast` binary installs the record to measure, not to
+fail.** It makes the record report-only first thing
+(`AllocationRecord::report_only`): no step past the 1 MiB threshold
+fails a run, as one fails a test binary's execute, and the run writes
+`budget.txt` again after execute with the execute's heap growth as its
+unbudgeted row. The record sees Rust's heap alone, so a run's host
+memory past its pinned and heap charge and that row is the driver's and
+the GPU libraries' own (their module loads, their `malloc`), which
+nothing in the budget counts; the host margin covers it ("Caps and
+margins").
+
 **Host-visible bytes are plain data.** A pinned buffer, a heap slab and
 every tenant of a lease are read as a `Plain` type, sealed to the
 primitives every bit pattern of which is a value, so a NaN-filled or
@@ -207,8 +218,9 @@ sync, and an owned buffer is never freed.
 - **The margins are judgment, not measurement.** They cover what the
   budget leaves out: the device context, the handles' own memory, loaded
   modules, the kernels' stack, the collectives library's own buffers on a
-  run with a clique and small host allocations such as the geometry and
-  the basis. An explicit cap leaves those to the user.
+  run with a clique, the driver's and the GPU libraries' own host memory,
+  and small host allocations such as the geometry and the basis. An
+  explicit cap leaves those to the user.
 - **The clique's device memory is measured, and a twentieth of the margin.**
   A run makes one clique, in a fresh process, and pays 126 MiB a rank
   when the clique is made, with the handles and before the cap is read,
