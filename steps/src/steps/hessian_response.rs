@@ -346,7 +346,7 @@ impl HessianResponseOutput {
 /// over `n_aux` aux functions: its doubles, `n_vo (n_vo + 1) / 2` at `n_vo
 /// = n_vir n_occ`, its bytes and the bytes of the MO store it is built
 /// from ([`EriManager::mo_store_lens`]), each `None` past a `usize`.
-fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
+pub(crate) fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
     let n_vo = o * v;
     let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
     let mo_store = EriManager::mo_store_lens(n_aux, (o, v))

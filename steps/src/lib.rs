@@ -607,8 +607,9 @@ impl Run {
 /// is returned, never planned again (`docs/step.md`, "Planning is one
 /// pass"). Two of them say on their context what fits. The host cap's
 /// refusal of a plan with the MO store for `[scf.response] mo_store_product`
-/// names the key, the store's bytes and the cap (`docs/hessian.md`, "The
-/// CPHF's product from the MO store"). A device cap's under `[mp2]` with
+/// or `explicit_orbital_hessian` names the key, the store's bytes, the
+/// triangle's with the second, and the cap (`docs/hessian.md`, "The
+/// CPHF's product from the MO store", "The explicit orbital Hessian"). A device cap's under `[mp2]` with
 /// `[hessian]`, with `[mp2] mem_per_gpu` unset, names the key and
 /// the most to set it to, the MP2 phases' grant lowered by the bytes the
 /// plan is over, where that holds each phase's least; a plan at that
@@ -652,10 +653,9 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     plan.budget(&executor).map_err(|mut error| {
         let bus = plan.bus();
         let store = plan.edges().iter().any(|(n, _)| *n == MoStoreStep::NAME);
-        let config = &bus.shared().config;
-        let hessians = steps::mo_store::product(config) && !config.written::<CcsdStep>();
-        if bus.ledger().over_host() && store && hessians {
-            error = error.with_context(steps::mo_store::past_the_host_cap(bus.shared()));
+        let keyed = steps::mo_store::past_the_host_cap(bus.shared());
+        if let Some(keyed) = keyed.filter(|_| bus.ledger().over_host() && store) {
+            error = error.with_context(keyed);
         }
         let over_a_cap = error.kind == ErrorKind::Allocation;
         let fits = steps::mp2::hessian::fitting_mem_per_gpu(bus.shared(), bus.ledger());

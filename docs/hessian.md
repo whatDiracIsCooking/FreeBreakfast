@@ -551,7 +551,13 @@ paths a run takes.
   the products then the store's; under `[cubic]` alone it stays off. A
   plan the host cap refuses with it on is refused, naming the two keys
   that take the fitted passes off, as the store's is ("The CPHF's
-  product from the MO store"). gly5's run before and after is in "What
+  product from the MO store"), or, with `mo_store_product` off, naming
+  this key alone, the triangle's bytes and the store's (#3586). Setup
+  reads the whole cap, not what the rest of the plan leaves: it decides
+  before the plan, whose other host charges exist only at the budget,
+  and a refusal is never planned again ([`step.md`](step.md), "Planning
+  is one pass"), so a cap that holds the two but not the rest is that
+  refusal. gly5's run before and after is in "What
   a run measured", gly3's `cphf` scope in
   [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
 - **What the plan refuses and reports.** With the key set, the triangle

@@ -175,7 +175,11 @@ impl Table for HessianResponseTable {
 /// store contracts every aux row, `n_aux (1/n_occ + 3/n_vir)` times a
 /// sweep over the triangle's multiply-adds, and the triangle's build is
 /// `1.5 n_aux` such columns, once. A key set, and any other run's, is
-/// left as it is: unset is off there.
+/// left as it is: unset is off there. The cap is the whole host cap, not
+/// what the rest of the plan leaves, which setup cannot know: the other
+/// host charges are the budget's, made after it, once. A cap that holds
+/// the two and not the rest is refused at planning time, naming the key
+/// (`docs/hessian.md`, "The explicit orbital Hessian").
 pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
     let method = config.method().map(|m| m.name);
     if !(config.written::<crate::Hessian<crate::Scf>>()
