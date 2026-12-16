@@ -359,10 +359,14 @@ solve solves its columns, each root's stop is therefore also at most
 solve's one tolerance is that stop. Then each root's rows are off by at
 most ε / √R₊ and ‖e_δ‖ ≤ ε whatever ‖x‖; the last product is at λ_o
 itself, and its δ is λ_c's. A column small enough keeps the relative
-stop, and the cost is inner sweeps on the large ones, not products of
-H̃. What is outside the construction is what is outside the stops of
-every `pcg` here: the recurrence's drift from the true residual, at
-rounding. The device tests' gate on every column's unreduced residual
+stop, relaxed as the column's `pcg` directions shrink to `½ √(ν / ‖p‖)`
+of it, ν the first direction's norm, and still under the cap (#4188);
+the cost is inner sweeps on the large ones, not products of H̃. What is
+outside the construction is what is outside the stops of every `pcg`
+here: the recurrence's drift from the true residual, at rounding at a
+fixed stop and, under the relaxed one, the inexact products' gap
+`Σ α_k g_k` beside it, at most the fixed stop's while the residual falls
+geometrically (`fb_mcscf::zvector`, "Inexact products"). The device tests' gate on every column's unreduced residual
 under τ, at one root, at every state average's (the unequal weights'
 with Θ included) and on columns scaled thirty times, checks it. The same stops serve one root.
 

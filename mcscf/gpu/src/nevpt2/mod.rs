@@ -46,25 +46,35 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
-//! - **SC-QD-NEVPT2's second order** ([`qd_hvp`]): the couplings'
-//!   Hessian-vector product, the tangent of the QD reverse pass's bars
-//!   along directions of every pair's inputs, forward over it at fixed
-//!   multipliers, for the QD Hessian.
+//! - **Partially contracted NEVPT2's second order** ([`pc_hvp`]): a
+//!   class energy's Hessian-vector product through the class solve's
+//!   tangent, for every class with a solve, forward over [`pc_adjoint`]'s
+//!   reverse pass at fixed multipliers, for the Hessian.
+//! - **PC's Schur lift** ([`pc_lift`]): how a class metric's null modes
+//!   rise at second order along a path of the CI vector, and a ket's
+//!   null modes' overlap with each bra, for the Hessian's refusal.
+//! - **QD-NEVPT2's second order** ([`qd_hvp`]): the couplings'
+//!   Hessian-vector product, SC's and PC's, the tangent of the QD reverse
+//!   pass's bars along directions of every pair's inputs, forward over it
+//!   at fixed multipliers, for the QD Hessian.
 //! - **The QD Hessian's divisions** ([`divisions`]): two CASSCF roots and
 //!   the ensemble's edge under 1e-8 Eh refused, the QD gap, the smallest
 //!   inactive gap and the smallest denominator reported, on the host
 //!   before anything runs.
-//! - **The single-state Hessian's parts** ([`hessian`]): the coordinates,
+//! - **The Hessian's own parts** ([`hessian`]): the coordinates,
 //!   Σ ⟨t, product t⟩ with SC's partnered pairs, the rotation cross terms
-//!   and κ_oo rows, and SC's mixing refusal, for the steps to assemble.
-//! - **The adjoint's tangent** ([`hessian_product`]): the tangent of
-//!   [`adjoint::sc_adjoint`]'s h̄, Λ and y along directions of (h, B),
-//!   forward over the reverse pass, the class walk's second order passed
-//!   in, for the Hessian.
+//!   and κ_oo rows, SC's mixing refusal, PC's degenerate inactive pairs,
+//!   a QD state's term (ii) in closed form, and the dynamic weights' two
+//!   corrections, for the steps to assemble.
+//! - **The Hessian-vector product** ([`hessian_product`]): the tangent of
+//!   [`adjoint::sc_adjoint`]'s h̄, Λ and y and of Φ's along directions of
+//!   (h, B, c), forward over the reverse pass, SC's and PC's, of one root
+//!   and of a QD state at W with its weight slot, for the Hessian.
 //! - **The parameter response and total tangent** ([`hessian_tangents`]):
 //!   κ_oo by one division a core or virtual pair from the builders'
 //!   tangent of f, under the degenerate-pair rule, and t_x of (h, B, c)
-//!   from the derivative integrals and the CP-CASSCF columns, for the
+//!   from the derivative integrals and the CP-CASSCF columns, of one root
+//!   and over a state average with Θ, and the dynamic weights' ẇ, for the
 //!   Hessian.
 //! - **E_ρ's share of the QD Hessian** ([`hessian_share`]): the CP
 //!   right-hand side at ρ against x and x's coupled product at ρ, x with
@@ -84,6 +94,11 @@
 //!   functional's adjoints and Φ's summed field by field, the Z-vector's
 //!   right-hand sides, its block solve on the caller's H̃ and the
 //!   symmetry gate, for the gradient and the coupling's numerator.
+//!
+//! The Hessian's skeleton and a QD state's ζ term are the crate's
+//! [`crate::adjoint_xy`] and [`crate::zeta_terms`], and its CASSCF parts
+//! the CASSCF Hessian's (`docs/nevpt2_hessian.md`, "The module and its
+//! edges").
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
