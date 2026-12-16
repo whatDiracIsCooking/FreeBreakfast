@@ -114,6 +114,9 @@
 //! reported, round-off where PC is invariant. At a QD state every H_eff
 //! element is such a resolvent in f^SA's blocks, so the same readings of
 //! the QD product at term (i)'s W take the pair in tr(W H_eff) (#4215).
+//! At dynamic weights t_j carries the weight slot ẇ^j, whose share of
+//! f^SA's tangent φ^P_j and d^P_j already hold, so each π/4 reading's
+//! G^P_j gains ⟨ẇ^j, ṗ⟩, ṗ = ∂p/∂δ_P the reading's own weight row (#4275).
 //!
 //! # Dynamic weights
 //!
@@ -1182,6 +1185,10 @@ fn identity(m: usize) -> Vec<f64> {
 /// same terms of tr(W H_eff), every element a resolvent in f^SA's blocks
 /// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"); its scratch
 /// is that product's, `n_det` in [`degenerate_scratch`] every root's.
+/// At dynamic weights `qd`'s third entry is the coordinates' weight slot,
+/// ẇ^j_r at `r + n j` (the stacks' ẇ, whose share of f^SA's tangent
+/// `phi` and `split` hold), and each π/4 reading's pairing gains
+/// ⟨ẇ^j, ṗ⟩ over the reading's ṗ = ∂p/∂δ_P; `None` at fixed weights.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under
@@ -1199,9 +1206,15 @@ fn identity(m: usize) -> Vec<f64> {
 #[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h is n_mo²")]
 #[debug_requires(eq!(b_mo.len(), f.counts.aux * h_mo.len()), "B is n_aux n_mo²")]
 #[debug_requires(
-    qd.is_none_or(|(weights, w)| w.len() == weights.len() * weights.len()
+    qd.is_none_or(|(weights, w, _)| w.len() == weights.len() * weights.len()
         && vector.len() % weights.len().max(1) == 0),
     "W is n × n and the vectors a root each"
+)]
+#[debug_requires(
+    qd.and_then(|(_, _, w_dot)| w_dot).is_none_or(|w_dot| qd.is_some_and(|(weights, _, _)| {
+        w_dot.len() * h_mo.len() == weights.len() * stacks.0.len()
+    })),
+    "ẇ is one number a root and coordinate"
 )]
 #[debug_requires(
     eq!(stacks.0.len() % h_mo.len(), 0)
@@ -1227,7 +1240,7 @@ pub fn degenerate_terms<H, I>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, qd): (Part<'_, f64>, Option<(&[f64], &[f64])>),
+    (vector, qd): (Part<'_, f64>, Option<(&[f64], &[f64], Option<&[f64]>)>),
     (batch, floor, lwork): (Batch, f64, usize),
     (pairs, phi, split, energy): (&[[usize; 2]], &[f64], &[f64], f64),
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
@@ -1347,8 +1360,8 @@ where
         gpu.stream().zero(&mut w)?;
         let turned = (part(&point, 0, m2), part(&point, m2, bq));
         let along = (direction, part(&w, 0, bq), part(&zero, m2, n_det));
-        let total = match qd {
-            None => {
+        let (total, p_dot) = match qd {
+            None => (
                 pc_hessian_product(
                     gpu,
                     f,
@@ -1364,9 +1377,10 @@ where
                     &mut *info,
                 )?
                 .energies
-                .total
-            }
-            Some((weights, w_qd)) => {
+                .total,
+                Vec::new(),
+            ),
+            Some((weights, w_qd, _)) => {
                 let none = part(&zero, 0, 0);
                 let got = qd_pc_hessian_product(
                     gpu,
@@ -1383,9 +1397,10 @@ where
                     &mut *scratch,
                     &mut *info,
                 )?;
-                (w_qd.iter().zip(&got.adjoint.walked))
+                let total = (w_qd.iter().zip(&got.adjoint.walked))
                     .map(|(w, e)| w * e.total)
-                    .sum()
+                    .sum();
+                (total, got.p_dot)
             }
         };
         out.rotation_shift = out.rotation_shift.max((total - energy).abs());
@@ -1444,7 +1459,17 @@ where
             .copy_device(&mut part_mut(&mut point, m2 + bq, n_det), &y)?;
         let back = part(&point, 0, m2 + bq + n_det);
         pair_with(gpu, &stacks, dims, (&back, (0, 1)), &mut column)?;
-        Ok((diagonal, read(gpu, host, &part(&column, 0, k))?))
+        let mut paired = read(gpu, host, &part(&column, 0, k))?;
+        // The weight slot's share, ⟨ẇ^j, ṗ⟩, ṗ the reading's ∂p/∂δ_P.
+        if let Some(w_dot) = qd.and_then(|(_, _, w_dot)| w_dot) {
+            let n = p_dot.len();
+            for (j, g) in paired.iter_mut().enumerate() {
+                *g += (w_dot[j * n..(j + 1) * n].iter().zip(&p_dot))
+                    .map(|(w, p)| w * p)
+                    .sum::<f64>();
+            }
+        }
+        Ok((diagonal, paired))
     };
     let split_in = |diagonal: &[f64], [p, q]: [usize; 2]| diagonal[p] - diagonal[q];
     let split_of = |[p, q]: [usize; 2]| {

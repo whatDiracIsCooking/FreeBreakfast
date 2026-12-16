@@ -26,7 +26,6 @@ use super::pc_qd::qd_state;
 use super::product::{Product, product};
 use super::qd;
 use super::qd_product::{report, w_of};
-use super::refusals::dynamic_pairs;
 use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{copy_up, down, layout, up};
 use super::terms::{l_ab, mix, pair, rotation, third};
@@ -226,7 +225,6 @@ pub(super) fn compute(
         &mut work,
     )?;
     let records = std::mem::take(&mut found.degenerate);
-    dynamic_pairs(dynamic.is_some() && t.pc.is_some(), &records)?;
     let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, k * m2)?;
     let home = io.take().expect("the copies' host end is home");
     let h_total = down(held, home, &kappa, k * m2)?;

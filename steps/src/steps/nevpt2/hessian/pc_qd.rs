@@ -39,7 +39,7 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 /// where `pc` is none, else [`qd_pc_product`] and then the terms of the
 /// degenerate pairs PC's rule recorded, `records` along the Cartesians,
 /// in the coordinates `q` ([`degenerate`] at W, every root's vector and
-/// ċ), over `tenants`' spans and the pair's, `lease`'s, and `pool`'s
+/// ċ, and the weight slot), over `tenants`' spans and the pair's, `lease`'s, and `pool`'s
 /// slabs, its arguments the two's; the stacks' fourth entry the
 /// coordinates' weight slot ẇ, `None` at fixed weights.
 ///
@@ -100,7 +100,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
         (f, pc),
         point_mo,
         (sigma, strings),
-        (roots.1, Some((roots.0, wz.0)), energy),
+        (roots.1, Some((roots.0, wz.0, w_dot)), energy),
         (stacks, (records, q)),
         (&mut lease.device(GPU0, tenants.degenerate), &mut info),
         (end, &mut host_info, h_work, pool),
