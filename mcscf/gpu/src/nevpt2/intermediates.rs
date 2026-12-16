@@ -63,8 +63,15 @@
 //!
 //! Each call is then `contract` (or `permute`, for one operand), summed
 //! into the output at the call's scale. A string that needs anything else
-//! is refused as `InvalidConfig`. `quadratic` is the classes' one batch
+//! is refused as `InvalidConfig`. What a lowering takes of the scratch is
+//! a pure function of its string and extents, so each thread keeps what it
+//! measured: a walk's planning asks the same few strings at every width
+//! it tries, every call, and the lowering's bookkeeping, not the device,
+//! was most of a Hessian product's time (#4250). `quadratic` is the classes' one batch
 //! index: `"rpji,raji,pa->rji"`, a contraction and a batched dot.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -79,6 +86,18 @@ use crate::OP_N;
 
 /// The rank of every block `fb_recipes::einsum` takes.
 const MAX_RANK: usize = 4;
+
+/// The most lowerings [`MEASURED`] keeps on a thread before it starts
+/// again: a bound on its few hundred kilobytes, never a tuning, since a
+/// run's contractions are a few hundred strings at a few widths each.
+const MEASURED_KEPT: usize = 1 << 10;
+
+thread_local! {
+    /// What each lowering measured on this thread takes of the scratch,
+    /// keyed by its string and its operands' and output's extents, each
+    /// list led by its rank (the module's "The einsum").
+    static MEASURED: RefCell<HashMap<(String, Vec<usize>), Need>> = RefCell::new(HashMap::new());
+}
 
 /// One of the classes' RDM-only intermediates, each `n_act^rank` doubles
 /// dense row-major ([`Intermediate::rank`]); the module's table has each
@@ -646,7 +665,7 @@ pub(super) fn einsum(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let dims: Vec<&[usize]> = operands.iter().map(|o| o.1).collect();
-    let need = lower(spec, &dims, out.1, alpha, None)?;
+    let need = measured(spec, &dims, out.1)?;
     if scratch.len() < need.tmp + need.work {
         return Err(Error::config(format!(
             "einsum {spec}: its scratch is {} doubles, under the {} it takes",
@@ -674,8 +693,31 @@ pub(super) fn einsum(
 /// # Errors
 /// `InvalidConfig` for a string the lowering refuses.
 pub(super) fn einsum_scratch(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<usize> {
-    let need = lower(spec, dims, out, 1.0, None)?;
+    let need = measured(spec, dims, out)?;
     Ok(need.tmp + need.work)
+}
+
+/// The lowering of `spec` over these extents measured, from [`MEASURED`]
+/// when this thread measured it before; a refusal is measured again each
+/// time, never kept.
+fn measured(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<Need> {
+    let extents = dims
+        .iter()
+        .chain([&out])
+        .flat_map(|d| std::iter::once(d.len()).chain(d.iter().copied()))
+        .collect();
+    let key = (spec.to_owned(), extents);
+    if let Some(need) = MEASURED.with_borrow(|kept| kept.get(&key).copied()) {
+        return Ok(need);
+    }
+    let need = lower(spec, dims, out, 1.0, None)?;
+    MEASURED.with_borrow_mut(|kept| {
+        if kept.len() >= MEASURED_KEPT {
+            kept.clear();
+        }
+        kept.insert(key, need);
+    });
+    Ok(need)
 }
 
 /// The lowering, enqueued on `device` or, without it, measured.
