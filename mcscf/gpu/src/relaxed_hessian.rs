@@ -1724,7 +1724,7 @@ impl Solve<'_> {
             ),
             &mut part_mut(x, 0, l * n),
             (self.tolerance, MAX_SWEEPS),
-            residuals,
+            (residuals, None),
             &mut op,
         )?;
         counts.solves += 1;
