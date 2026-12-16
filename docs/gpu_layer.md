@@ -132,7 +132,7 @@ then as the nonsymmetric eigensolve and its workspace query joined,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 9, the sigma's, then as the solver's joined,
+`FB_CI_ABI_VERSION` is 10, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
 as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
@@ -143,7 +143,9 @@ joined, `fb_ci_rdm3_wedge_adjoint`, `fb_ci_rdm3_fdm2_adjoint`,
 `fb_ci_rdm3_gather_adjoint` took either bar null for the transition
 3-RDM's adjoint, then as `fb_ci_gather_d`, `fb_ci_sigma_from_g` and
 `fb_ci_diagonal` took a restricted space's tables, an `fb_ci_space`, then
-as `fb_ci_spin_square` and `fb_ci_spin_diagonal` took one too;
+as `fb_ci_spin_square` and `fb_ci_spin_diagonal` took one too, then as
+`fb_ci_rdm3_gather_adjoint` became the gather run backwards over the
+tile's own links, both bars given and a target for each;
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and

@@ -396,48 +396,51 @@ pub(crate) fn eri_adjoint(
 
 /// [`gather_r_l2`] transposed: from `r_bar`, `n² × width`, and `l2_bar`,
 /// `n⁴ × width`, the bars on the R and L2 of determinants
-/// `[begin, begin + width)` in its layout, added into `y`
-/// (`fb_ci_rdm3_gather_adjoint`). One vector's bar takes both; between two
-/// vectors the ket's takes `r_bar` alone and the bra's `l2_bar` alone, the
-/// other `None`. Enqueue-only.
+/// `[begin, begin + width)` in its layout, `r_bar` added into `r_y` and
+/// `l2_bar` into `l2_y`, or into `r_y` too when `l2_y` is `None`
+/// (`fb_ci_rdm3_gather_adjoint`). One vector's bar is `r_y` alone; between
+/// two vectors `r_y` is the ket's and `l2_y` the bra's. The adds are
+/// atomic, so their order follows the schedule. Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure, or its refusal (determinants past the vector's);
+/// The launch's failure, or its refusal (determinants past the vectors');
 /// a fault inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(begin.checked_add(width)),
     "the determinants' end fits a 32-bit index"
 )]
-#[requires(le!(rows(false, alpha, beta), y.len()), "y holds the vector")]
 #[requires(
-    le!(width * n * n, r_bar.map_or(usize::MAX, DeviceSlice::len))
-        && le!(width * n.pow(4), l2_bar.map_or(usize::MAX, DeviceSlice::len)),
-    "r_bar and l2_bar, when given, hold the tile's bars"
+    le!(rows(false, alpha, beta), r_y.len())
+        && le!(rows(false, alpha, beta), l2_y.as_ref().map_or(usize::MAX, |y| y.len())),
+    "r_y and l2_y, when given, hold the vector"
+)]
+#[requires(
+    le!(width * n * n, r_bar.len()) && le!(width * n.pow(4), l2_bar.len()),
+    "r_bar and l2_bar hold the tile's bars"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
-pub(crate) fn gather_adjoint<B: DeviceSlice<f64>>(
+pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
-    r_bar: Option<&B>,
-    l2_bar: Option<&B>,
-    y: &mut impl DeviceSliceMut<f64>,
+    (r_bar, l2_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    r_y: &mut Y,
+    l2_y: Option<&mut Y>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let r_y = write_address(r_y);
+    let l2_y = l2_y.map_or(r_y, |y| write_address(y));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let r_bar = r_bar.map_or(std::ptr::null(), DeviceSlice::as_ptr);
-    let l2_bar = l2_bar.map_or(std::ptr::null(), DeviceSlice::as_ptr);
-    // SAFETY: `y` holds the vector over the two sets' counts and `r_bar`
-    // and `l2_bar`, each null or the tile's bar (the contracts); each table
-    // holds its count's lists, and the kernel skips a null bar, a link
-    // outside its set or the n orbitals and a determinant outside the tile,
-    // so no index passes those counts. `y` has no other user until the work
-    // enqueued here finishes (DeviceSliceMut's promise), so it is apart
-    // from what the kernel reads.
+    // SAFETY: `r_y` and `l2_y` hold the vector over the two sets' counts
+    // and `r_bar` and `l2_bar` the tile's bars (the contracts); each table
+    // holds its count's lists, and the kernel skips a link outside its set
+    // or the n orbitals, so no index passes those counts. `r_y` and `l2_y`,
+    // one buffer or two, have no other user until the work enqueued here
+    // finishes (DeviceSliceMut's promise), so they are apart from what the
+    // kernel reads, and it adds to them by atomics alone.
     let launch = || unsafe {
         fb_ci_rdm3_gather_adjoint(
             gpu.stream().raw(),
@@ -450,9 +453,10 @@ pub(crate) fn gather_adjoint<B: DeviceSlice<f64>>(
             per(beta),
             begin as i32,
             width as i32,
-            r_bar,
-            l2_bar,
-            y,
+            r_bar.as_ptr(),
+            l2_bar.as_ptr(),
+            r_y,
+            l2_y,
         )
     };
     launch_status("fb_ci_rdm3_gather_adjoint", launch)
