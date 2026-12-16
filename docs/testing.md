@@ -286,7 +286,10 @@ packing is tier 3. A unit test of the J kernel is tier 4.
 under `examples/`, and one case runs each example config through the binary,
 as `cpp-final:test/examples/` does for the C++ tree. An example that stops running is
 then a failed test, not a stale document, and the end-to-end level needs no
-configs of its own.
+configs of its own. The push gate runs one of them, `rhf_example`, the
+binary end to end through the DF-RHF's chain; every other example is a slow
+case, run by the nightly, each naming the device case on the gate that holds
+its chain's numbers ("Slow cases", #4250).
 
 Two rules keep the levels apart. They answer where the C++ tree's tests spend
 most of their card time:
@@ -1633,14 +1636,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `h2o_631g_reaches_pyscfs_df_casscf` is its fast representative.
 - `fb-mcscf`'s `h2co_dynamic_weights_reach_the_reference`
   (`tests/device/dw_solve_device.rs`), the dynamically weighted loop on H₂CO at
-  β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
-  `casscf_examples` (`tests/device/examples.rs`), whose `casscf_dw.toml` runs
-  the dynamic weights through the binary, is its fast representative.
+  β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`;
+  `an_open_shell_triplet_under_dynamic_weights_reaches_the_reference`,
+  the same loop on a triplet, is its fast representative (#4250).
 - `fb-steps`' `dynamic_weights_keep_each_roots_solve_and_the_weight_terms`
   (`tests/device/qd_nevpt2_gradient_device.rs`), the skew H₂CO SA-3's QD
   gradient at β = 3, what `nevpt2_response` keeps of its dynamic weights
-  against the identities that built it; `qd_nevpt2_dw_gradient_example`
-  (`tests/device/examples.rs`) is its fast representative.
+  against the identities that built it; `fb-mcscf`'s
+  `q_and_u_each_sum_to_zero_at_beta_3_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the dynamic
+  weights' QD Lagrangian both the gradient and the coupling take, is its
+  fast representative (#4250).
 - `fb-steps`' `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`
   (`tests/device/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
   the DF-ROHF of CH₂'s triplet in cc-pVDZ, the chain to the CASSCF's
@@ -1667,12 +1673,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[gradient]` over the skew H₂CO's two roots, each root a run
   from `dw_casscf_derivatives.json`'s orbitals and CI, against its outer
-  loop's difference; `examples.rs`' `casscf_dw_gradient_example` is its
-  fast representative.
+  loop's difference; `fb-mcscf`'s
+  `stretched_water_dynamic_weights_correction`
+  (`tests/device/dynamic_response_device.rs`), the dynamic weights'
+  correction both the gradient and the coupling take, is its fast
+  representative (#4250).
 - `fb-steps`' `skew_formaldehyde_at_beta_10_matches_the_difference_and_u_matters`
   (`tests/device/casscf_dw_gradient_device.rs`), the same at β = 10, beside each
-  root's u = 0 control; `examples.rs`' `casscf_dw_gradient_example` is its
-  fast representative.
+  root's u = 0 control; `stretched_water_dynamic_weights_correction` is
+  its fast representative.
 - `fb-steps`' `the_nevpt2_hessians_steps_round_trip_through_their_files`
   (`tests/device/nevpt2_hessian_device.rs`), the round trips of
   `nevpt2_hessian_response`, `nevpt2_hessian_skeleton` and
@@ -1854,6 +1863,175 @@ item's case its first name after the crate, which `fb-doc-check`'s
   debug;
   `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
   is its fast representative.
+- `fb-steps`' `overlap_example` (`tests/device/examples.rs`),
+  `overlap.toml`, water's S against the same record through the binary
+  (#4250); `recorded_device.rs`'
+  `waters_s_h_and_metric_match_the_old_paths` is its fast representative.
+- `fb-steps`' `guess_example` (`tests/device/examples.rs`), `guess.toml`,
+  the SAD density and its load through the binary (#4250);
+  `guess_device.rs`' `waters_loaded_guess_gives_the_same_energy` is its
+  fast representative.
+- `fb-steps`' `mixed_example` (`tests/device/examples.rs`), `mixed.toml`,
+  the mixed-precision loop through the binary (#4250); `chain_device.rs`'
+  `the_mixed_loop_gives_the_fp64_loops_energy` is its fast representative.
+- `fb-steps`' `resources_example` (`tests/device/examples.rs`),
+  `resources.toml`, every `[resources]` key set through the binary
+  (#4250); `chain_device.rs`'
+  `the_worker_count_does_not_move_waters_energy` is its fast
+  representative.
+- `fb-steps`' `rohf_example` (`tests/device/examples.rs`), `rohf.toml`,
+  the water cation's DF-ROHF through the binary (#4250); `rohf_device.rs`'
+  `the_water_cations_doublet_matches_pyscfs` is its fast representative.
+- `fb-steps`' `conventional_rhf_example` (`tests/device/examples.rs`),
+  `conventional_rhf.toml` through the binary (#4250);
+  `conventional_device.rs`' `water_rhf_is_pyscfs_exact_rhf` is its fast
+  representative.
+- `fb-steps`' `conventional_rohf_example` (`tests/device/examples.rs`),
+  `conventional_rohf.toml` through the binary (#4250);
+  `conventional_device.rs`' `the_water_cations_rohf_is_pyscfs_exact_rohf`
+  is its fast representative.
+- `fb-steps`' `localization_example` (`tests/device/examples.rs`),
+  `localization.toml` through the binary (#4250);
+  `localization_device.rs`'
+  `waters_localized_orbitals_are_written_in_fock_order` is its fast
+  representative.
+- `fb-steps`' `stability_example` (`tests/device/examples.rs`),
+  `stability.toml` through the binary (#4250); `stability_device.rs`'
+  `waters_lowest_eigenvalues_match_pyscf` is its fast representative.
+- `fb-steps`' `multipoles_example` (`tests/device/examples.rs`),
+  `multipoles.toml` through the binary (#4250); `multipoles_device.rs`'
+  `waters_moments_match_pyscfs_df_rhf` is its fast representative.
+- `fb-steps`' `gradient_example` (`tests/device/examples.rs`),
+  `gradient.toml` through the binary (#4250); `gradient_device.rs`'
+  `water_in_cc_pvdz_matches_pyscf` is its fast representative.
+- `fb-steps`' `mp2_example` (`tests/device/examples.rs`), `mp2.toml`
+  through the binary (#4250); `mp2_device.rs`'
+  `the_steps_round_trip_through_their_files` is its fast representative.
+- `fb-steps`' `ccsd_example` (`tests/device/examples.rs`), `ccsd.toml`
+  through the binary (#4250); `ccsd_device.rs`'
+  `water_with_all_electrons_matches_pyscf` is its fast representative.
+- `fb-steps`' `eom_ccsd_example` (`tests/device/examples.rs`),
+  `eom_ccsd.toml` through the binary (#4250); `eom_device.rs`'
+  `water_with_all_electrons_matches_pyscf` is its fast representative.
+- `fb-steps`' `ccsd_gradient_example` (`tests/device/examples.rs`),
+  `ccsd_gradient.toml` through the binary (#4250);
+  `ccsd_gradient_device.rs`' `waters_gradient_matches_the_reference` is
+  its fast representative.
+- `fb-steps`' `casci_example` (`tests/device/examples.rs`), `casci.toml`
+  through the binary (#4250); `casci_device.rs`'
+  `a_start_from_a_casscf_runs_orbitals_gives_its_roots` is its fast
+  representative.
+- `fb-steps`' `casscf_examples` (`tests/device/examples.rs`),
+  `casscf.toml`, `casscf_sa.toml` and `casscf_dw.toml` through the binary
+  (#4250); `casscf_device.rs`'
+  `a_start_from_its_own_files_reaches_its_energy` is its fast
+  representative.
+- `fb-steps`' `nevpt2_example` (`tests/device/examples.rs`), `nevpt2.toml`
+  through the binary (#4250); `nevpt2_device.rs`'
+  `over_the_casci_sc_is_pyscfs_and_pc_block2s` is its fast representative.
+- `fb-steps`' `nevpt2_open_shell_example` (`tests/device/examples.rs`),
+  `nevpt2_open_shell.toml` through the binary (#4250); `fb-mcscf`'s
+  `the_doublets_sc_and_pc_are_pyscfs_and_block2s`
+  (`tests/device/nevpt2_open_shell_device.rs`) is its fast representative.
+- `fb-steps`' `nevpt2_casci_example` (`tests/device/examples.rs`),
+  `nevpt2_casci.toml` through the binary (#4250); `nevpt2_device.rs`'
+  `over_the_casci_sc_is_pyscfs_and_pc_block2s` is its fast representative.
+- `fb-steps`' `qd_nevpt2_examples` (`tests/device/examples.rs`),
+  `qd_nevpt2.toml` and `qd_nevpt2_dw.toml` through the binary (#4250);
+  `fb-mcscf`'s
+  `the_skew_formaldehydes_qd_energies_and_states_are_the_goldens`
+  (`tests/device/nevpt2_qd_device.rs`) is its fast representative.
+- `fb-steps`' `nevpt2_gradient_example` (`tests/device/examples.rs`),
+  `nevpt2_gradient.toml` through the binary (#4250);
+  `nevpt2_gradient_device.rs`'
+  `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its
+  fast representative.
+- `fb-steps`' `qd_nevpt2_gradient_example` (`tests/device/examples.rs`),
+  `qd_nevpt2_gradient.toml` through the binary (#4250);
+  `qd_nevpt2_gradient_device.rs`'
+  `h8_ring_sa3_states_are_the_richardson_values` is its fast
+  representative.
+- `fb-steps`' `qd_nevpt2_nac_example` (`tests/device/examples.rs`),
+  `qd_nevpt2_nac.toml` through the binary (#4250); `fb-mcscf`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`
+  (`tests/device/nevpt2_coupling_device.rs`) is its fast representative.
+- `fb-steps`' `qd_nevpt2_dw_gradient_example`
+  (`tests/device/examples.rs`), `qd_nevpt2_dw_gradient.toml` through the
+  binary (#4250); `fb-mcscf`'s `q_and_u_each_sum_to_zero_at_beta_3_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`) is its fast
+  representative.
+- `fb-steps`' `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`),
+  `qd_nevpt2_dw_nac.toml` through the binary (#4250); `fb-mcscf`'s
+  `q_and_u_each_sum_to_zero_at_beta_3_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`) is its fast
+  representative.
+- `fb-steps`' `casscf_gradient_example` (`tests/device/examples.rs`),
+  `casscf_gradient.toml` through the binary (#4250);
+  `casscf_gradient_device.rs`' `h2o_gradient_matches_pyscfs_df_casscf` is
+  its fast representative.
+- `fb-steps`' `casscf_sa_gradient_example` (`tests/device/examples.rs`),
+  `casscf_sa_gradient.toml` through the binary (#4250);
+  `casscf_gradient_device.rs`'
+  `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast
+  representative.
+- `fb-steps`' `casscf_hessian_example` (`tests/device/examples.rs`),
+  `casscf_hessian.toml` through the binary (#4250);
+  `casscf_hessian_device.rs`'
+  `the_stretched_waters_hessian_matches_the_fixture` is its fast
+  representative.
+- `fb-steps`' `casscf_dw_hessian_example` (`tests/device/examples.rs`),
+  `casscf_dw_hessian.toml` through the binary (#4250); `fb-mcscf`'s
+  `a_state_averages_root_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`) is its fast
+  representative.
+- `fb-steps`' `casscf_dw_gradient_example` (`tests/device/examples.rs`),
+  `casscf_dw_gradient.toml` through the binary (#4250); `fb-mcscf`'s
+  `stretched_water_dynamic_weights_correction`
+  (`tests/device/dynamic_response_device.rs`) is its fast representative.
+- `fb-steps`' `casscf_dw_nac_example` (`tests/device/examples.rs`),
+  `casscf_dw_nac.toml` through the binary (#4250); `fb-mcscf`'s
+  `stretched_water_dynamic_weights_correction`
+  (`tests/device/dynamic_response_device.rs`) is its fast representative.
+- `fb-steps`' `casscf_nac_example` (`tests/device/examples.rs`),
+  `casscf_nac.toml` through the binary (#4250); `casscf_nac_device.rs`'
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its
+  fast representative.
+- `fb-steps`' `mp2_gradient_example` (`tests/device/examples.rs`),
+  `mp2_gradient.toml` through the binary (#4250);
+  `mp2_gradient_device.rs`' `waters_gradient_matches_the_reference` is its
+  fast representative.
+- `fb-steps`' `cubic_example` (`tests/device/examples.rs`), `cubic.toml`
+  through the binary (#4250); `cubic_device.rs`'
+  `the_skew_water_matches_the_hessians_difference` is its fast
+  representative.
+- `fb-steps`' `mp2_hessian_example` (`tests/device/examples.rs`),
+  `mp2_hessian.toml` through the binary (#4250); `mp2_hessian_device.rs`'
+  `waters_hessian_matches_the_reference` is its fast representative.
+- `fb-steps`' `hessian_example` (`tests/device/examples.rs`),
+  `hessian.toml` through the binary (#4250); `hessian_device.rs`'
+  `the_skew_water_in_cc_pvdz_matches_pyscf` is its fast representative.
+- `fb-steps`' `waters_hessian_with_its_core_frozen_matches_the_reference`
+  (`tests/device/mp2_hessian_device.rs`), the MP2 Hessian of water with
+  oxygen's 1s frozen against its reference, its dense script and its
+  polarizability (#4250); `the_three_parts_sum_to_the_total`, which runs
+  the same frozen-core chain and holds its total to the same reference,
+  is its family's representative.
+- `fb-steps`' `the_skew_formaldehyde_in_cc_pvdz_matches_pyscf`
+  (`tests/device/hessian_device.rs`), the DF-RHF Hessian of the skew
+  formaldehyde against PySCF's (#4250);
+  `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
+  representative.
+- `fb-steps`' `the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives`
+  (`tests/device/hessian_device.rs`), the quadrupole's and the octupole's
+  derivatives at the CPHF's default against a tight solve, two runs
+  (#4250);
+  `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`,
+  the same two runs' dipole order, is its family's representative.
+- `fb-steps`' `waters_cubic_writes_its_groups_apart`
+  (`tests/device/cubic_files_device.rs`), water's cubic under `[cubic]
+  terms`, its groups' files against `cubic.json`, the chain again
+  (#4250); `waters_cubic_round_trips_through_its_files`, the cubic's
+  files written and read back, is its family's representative.
 - `fb-steps`' `qd_nevpt2_hessian_example` (`tests/device/examples.rs`),
   `examples/qd_nevpt2_hessian.toml` through the binary, QD state 1 of H4
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;
@@ -1949,12 +2127,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[nac] states = [0, 1]` over the skew H₂CO's two roots, a run
   from `dw_casscf_derivatives.json`'s orbitals and CI, against its overlap
-  difference; `examples.rs`' `casscf_dw_nac_example` is its fast
-  representative.
+  difference; `fb-mcscf`'s `stretched_water_dynamic_weights_correction`
+  (`tests/device/dynamic_response_device.rs`), the dynamic weights'
+  correction both the gradient and the coupling take, is its fast
+  representative (#4250).
 - `fb-steps`' `skew_formaldehyde_coupling_at_beta_10_matches_the_difference_and_u_matters`
   (`tests/device/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
-  u = 0 control; `examples.rs`' `casscf_dw_nac_example` is its fast
-  representative.
+  u = 0 control; `stretched_water_dynamic_weights_correction` is its
+  fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient`
   (`tests/device/casscf_dw_hessian_device.rs`), `casscf_df_hessian` at
   `[casscf] dynamic_weights_beta = 3` over the skew H₂CO's two roots, each
@@ -2170,9 +2350,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   formaldehyde in cc-pVTZ / cc-pVTZ-JKFIT against #2796's Richardson
   difference of the Hessian along three directions, the whole chain over
   f orbital and g aux shells; `the_skew_water_matches_the_hessians_difference`
-  is its family's representative, and `examples.rs`' `cubic_example`, the
-  example's chain through the binary, its end-to-end level's
-  representative.
+  is its family's representative.
 - `fb-steps`' `the_default_screen_keeps_the_cubic` (`tests/device/cubic_device.rs`),
   the stretched water dimer's cubic at the default `[eri]
   schwarz_threshold` against the unscreened one, two cubics and two
@@ -2325,9 +2503,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `ammoniums_hessian_matches_the_reference`
   (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over the
   skew ammonium from its SCF; `waters_hessian_matches_the_reference` is
-  its family's representative, and `examples.rs`' `mp2_hessian_example`,
-  the example's chain through the binary, its end-to-end level's
-  representative.
+  its family's representative.
 - `fb-steps`' `carbon_monoxides_hessian_matches_the_reference`
   (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over
   carbon monoxide in cc-pVTZ, its f shells through every derivative call;
@@ -2365,10 +2541,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-integrals`' `localized_cross_terms_hold_to_the_canonical_ones`
   (`tests/device/df_hessian_device.rs`), the cross terms over localized pairs of
   a water dimer, rotated, dropped, shuffled and with U held, against the
-  plain ones, seven plans at five-column batches (#2693); `examples.rs`'
-  `hessian_example`, whose `[hessian] cross_pair_threshold` takes the
-  localized cross terms through the binary, is its family's
-  representative.
+  plain ones, seven plans at five-column batches (#2693);
+  `the_held_u_matches_it_formed_every_walk`, the cross terms with U held
+  against U formed every walk, is its family's representative (#4250).
 - `fb-integrals`' `two_gpus_of_one_card_give_one_gpus_derivative_jk_at_every_other_placement`
   (`tests/device/jk_derivative_device.rs`), the derivative J/K on two logical
   GPUs of one card against one, streamed, every row resident, and at two
@@ -2470,15 +2645,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_10_are_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
   QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 10, every pair, SC and
-  PC, against #3310's differences (#3911); `fb-steps`'
-  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the
-  dynamically weighted coupling through the binary, is its fast
-  representative (β = 3's is slow too, #4148).
+  PC, against #3310's differences (#3911);
+  `q_and_u_each_sum_to_zero_at_beta_3_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the dynamic weights' QD Lagrangian the coupling takes, is its fast
+  representative (β = 3's is slow too, #4148; #4250).
 - `fb-mcscf`'s `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`
   (`tests/device/nevpt2_coupling_device.rs`), the same coupling at
   β = 1e-6 against the fixed weights', SC, two CASSCF solves (#3911);
-  `fb-steps`' `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`) is
-  its fast representative (#4148).
+  `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative
+  (#4148, #4250).
 - `fb-mcscf`'s `doublet_sa3_pairs_are_the_differences_and_antisymmetric`
   (`tests/device/nevpt2_coupling_device.rs`), the open-shell doublet's
   coupling, every pair and its reverse, SC beside PC (#3911);
@@ -2489,9 +2664,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_qd_device.rs`), every dynamically weighted QD
   state of the skew H₂CO SA3 at β = 10, SC and PC, then again with q and
   u dropped, past its bar (#3911);
-  `fb-steps`' `qd_nevpt2_dw_gradient_example` (`tests/device/examples.rs`),
-  the dynamically weighted QD gradient through the binary, is its fast
-  representative (β = 3's is slow too, #4148).
+  `q_and_u_each_sum_to_zero_at_beta_3_pc`
+  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the dynamic weights' QD Lagrangian the gradient takes, is its
+  fast representative (β = 3's is slow too, #4148; #4250).
 - `fb-mcscf`'s `skew_formaldehyde_sa3_states_are_the_richardson_values`
   (`tests/device/nevpt2_qd_device.rs`), every QD state's gradient of the
   skew H₂CO cc-pVDZ SA3 at equal weights, SC and PC (#3911);
@@ -2510,9 +2685,8 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_states_at_beta_3_are_the_differences`
   (`tests/device/nevpt2_qd_device.rs`), every dynamically weighted QD
   state of the skew H₂CO SA3 at β = 3, SC and PC, against #3310's
-  differences (#4148); `fb-steps`' `qd_nevpt2_dw_gradient_example`
-  (`tests/device/examples.rs`), the dynamically weighted QD gradient's
-  example through the binary, is its fast representative.
+  differences (#4148); `q_and_u_each_sum_to_zero_at_beta_3_pc` is its
+  fast representative (#4250).
 - `fb-mcscf`'s
   `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`
   (`tests/device/zeta_terms_device.rs`), ζ's L_xy on `h2o_631g_sa3`
@@ -2757,10 +2931,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_3_are_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
   QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 3, every pair, SC and PC,
-  against #3310's differences (#4148); `fb-steps`'
-  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the dynamically
-  weighted coupling's example through the binary, is its fast
-  representative.
+  against #3310's differences (#4148);
+  `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative
+  (#4250).
 - `fb-mcscf`'s `each_class_in_batches_of_three_is_itself_whole`
   (`tests/device/nevpt2_pc_adjoint_device.rs`,
   `tests/device/nevpt2_sc_adjoint_device.rs`), each PC and SC class's
@@ -2822,8 +2995,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `h8_ring_sc_coupling_is_the_brute_force_and_the_differences`
   (`tests/device/qd_nevpt2_nac_device.rs`), the QD-NEVPT2 coupling's chain
   run over the H₈ ring's every pair at SC against both oracles (#2830);
-  its numbers are `fb-mcscf`'s, and `examples.rs`' `qd_nevpt2_nac_example`,
-  the coupling's chain through the binary, is its representative.
+  its numbers are `fb-mcscf`'s, and `fb-mcscf`'s
+  `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`
+  (`tests/device/nevpt2_coupling_device.rs`), the same ring at PC, is its
+  representative (#4250).
 - `fb-steps`' `casscf_sa_hessian_example` (`tests/device/examples.rs`),
   `casscf_sa_hessian.toml` through the binary, a root of water's (0.7,
   0.3) average (#2830); `casscf_hessian_device.rs`'
