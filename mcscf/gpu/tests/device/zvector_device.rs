@@ -727,7 +727,8 @@ impl Step<Run> for Probe {
                 (&s.alpha, &s.beta),
                 (m, r.n_core, a),
                 (roots, 1),
-            );
+            )
+            .deflating(&mut device, &mut pinned);
             let zvector = zvector::Spans::new(&mut device, &mut pinned, count, roots);
             layouts.push(Some(Layouts {
                 casscf,

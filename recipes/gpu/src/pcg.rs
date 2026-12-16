@@ -72,8 +72,8 @@
 //! direction under 1e-10 after the others dropped), V ← V Q and
 //! T ← Qᵀ T Q, the next vector coupled to the kept ones by the old
 //! newest vector's row of Q. At the end the m smallest Ritz vectors of
-//! the window are the group's W; a window under m vectors is
-//! `Numerical`.
+//! the window are the group's W; a group with no column, or a window
+//! under m vectors, harvests none, and the counts say so.
 //!
 //! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
 //! in `mem_budget` and again in the body: on gpu0, `r` and `p`, `n × k` each,
@@ -167,8 +167,11 @@ const WINDOW: usize = 3;
 /// ([`Solver::solve_grouped`], the module's "Deflation" and "Harvest").
 pub enum Deflation<'s, 'p> {
     /// Harvest each group's m smallest Ritz vectors of `M A`, from the
-    /// group's first column, into group g's `n m` at `g n m` of the slice.
-    Harvest(&'s mut PartMut<'p, f64>),
+    /// group's first column, into group g's `n m` at `g n m` of the slice,
+    /// and how many it wrote into the group's place of the counts: m, or 0
+    /// for a group with no column or a window of fewer than m vectors,
+    /// whose place is left as it was.
+    Harvest(&'s mut PartMut<'p, f64>, &'s mut [usize]),
     /// Deflate by W and AW, every group's m vectors at `g n m` of each.
     By(&'s Part<'p, f64>, &'s Part<'p, f64>),
 }
@@ -359,10 +362,9 @@ impl Solver<'_> {
     /// the slice at `g n m` when it ends (the module's "Harvest").
     ///
     /// # Errors
-    /// [`Solver::solve`]'s; a `Divergence` naming `step` and the group
-    /// when a group's `WᵀAW` is not positive definite; a `Numerical`
-    /// naming them when a harvesting column ends with fewer than m
-    /// vectors in its window.
+    /// [`Solver::solve`]'s, and a `Divergence` naming `step` and the
+    /// group when the `WᵀAW` of a group with a column is not positive
+    /// definite.
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
@@ -383,15 +385,13 @@ impl Solver<'_> {
             let whole = self.n * d.m * d.groups;
             let held = match &deflation {
                 Some(Deflation::By(w, aw)) => whole <= w.len() && whole <= aw.len(),
-                Some(Deflation::Harvest(w)) => {
-                    whole <= w.len() && (0..d.groups).all(|g| (0..residuals.len()).any(|j| of(j) == g))
-                }
+                Some(Deflation::Harvest(w, counts)) => whole <= w.len() && d.groups <= counts.len(),
                 None => true,
             };
             held && (0..residuals.len()).all(|j| of(j) < d.groups)
         }),
-        "a deflation takes the layout's, its spaces hold every group's, each column's group is \
-         one, and a harvest has a column of each group"
+        "a deflation takes the layout's, its spaces hold every group's, a harvest's counts every \
+         group's, and each column's group is one"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -505,16 +505,24 @@ impl Solver<'_> {
             .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
         let (mut deflation, mut harvest) = match (deflation, tenants.as_mut()) {
             (Some(Deflation::By(w, aw)), Some(d)) => (Some(((w, aw), d)), None),
-            (Some(Deflation::Harvest(into)), Some(d)) => {
+            (Some(Deflation::Harvest(into, counts)), Some(d)) => {
                 let windows = (0..d.groups)
                     .map(|g| Window::new((0..k).find(|&j| of(j) == g).unwrap_or(k), d.m))
                     .collect();
-                (None, Some(Harvest { into, d, windows }))
+                (
+                    None,
+                    Some(Harvest {
+                        into,
+                        counts,
+                        d,
+                        windows,
+                    }),
+                )
             }
             _ => (None, None),
         };
         if let Some((spaces, d)) = deflation.as_mut() {
-            if let Err(error) = invert(gpu, step, n, *spaces, d) {
+            if let Err(error) = invert(gpu, step, n, *spaces, d, &|g| (0..k).any(|j| of(j) == g)) {
                 *home = Some(h);
                 *home_one = Some(h_one);
                 return Err(error);
@@ -558,6 +566,9 @@ impl Solver<'_> {
         if let Some(harvest) = harvest.as_mut() {
             for g in 0..harvest.windows.len() {
                 let j = harvest.windows[g].column;
+                if j == k {
+                    continue;
+                }
                 harvest.append(gpu, n, g, &part(&*p, j * n, n), (rs[j], None))?;
             }
         }
@@ -883,6 +894,7 @@ impl Window {
 /// A harvest over the layout's windows, into the caller's slice.
 struct Harvest<'h, 'p, 'a> {
     into: &'h mut PartMut<'p, f64>,
+    counts: &'h mut [usize],
     d: &'h mut Deflated<'a>,
     windows: Vec<Window>,
 }
@@ -1021,16 +1033,24 @@ impl Harvest<'_, '_, '_> {
     /// A `Numerical` naming `step` and the group when its window holds
     /// fewer than m vectors; an enqueue's or a launch's failure.
     fn finish(self, gpu: &GpuResources, step: &str, n: usize) -> Status {
-        let Harvest { into, d, windows } = self;
+        let Harvest {
+            into,
+            counts,
+            d,
+            windows,
+        } = self;
         let m = d.m;
         let order = WINDOW * m;
         for (g, window) in windows.iter().enumerate() {
+            counts[g] = 0;
             if window.size < m {
-                return Err(Error::numerical(format!(
-                    "{step}: the harvest of group {g} holds {} vectors, fewer than its {m}",
+                log::debug!(
+                    "{step}: group {g}'s harvest holds {} vectors, fewer than its {m}: none",
                     window.size
-                )));
+                );
+                continue;
             }
+            counts[g] = m;
             let (vectors, values) = smallest(&window.t, order, window.size, m);
             log::debug!(
                 "{step}: group {g}'s harvest, {m} Ritz values of M A over a window of {}: {}",
@@ -1115,7 +1135,8 @@ fn smallest(t: &[f64], order: usize, size: usize, count: usize) -> (Vec<Vec<f64>
 }
 
 /// Each group's `(WᵀAW)⁻¹` into `d`'s device tenant, by one read of
-/// `WᵀAW` and a host Cholesky ([`spd_inverse`]).
+/// `WᵀAW` and a host Cholesky ([`spd_inverse`]), for the groups
+/// `present` says have a column.
 ///
 /// # Errors
 /// A `Divergence` naming `step` and the group when its `WᵀAW` is not
@@ -1126,6 +1147,7 @@ fn invert(
     n: usize,
     (w, aw): Spaces<'_, '_>,
     d: &mut Deflated<'_>,
+    present: &dyn Fn(usize) -> bool,
 ) -> Status {
     let (m, mm) = (d.m, d.m * d.m);
     // In range: `deflating` refused an n m past i32.
@@ -1154,7 +1176,8 @@ fn invert(
         gpu.stream()
             .download(home, &part(&d.inverse, 0, mm * d.groups))?
     )?;
-    if let Some(g) = (0..d.groups).find(|&g| !spd_inverse(&mut e[g * mm..][..mm], m)) {
+    if let Some(g) = (0..d.groups).find(|&g| present(g) && !spd_inverse(&mut e[g * mm..][..mm], m))
+    {
         d.h = Some(e);
         return Err(Error::divergence(format!(
             "{step}: the deflation's WᵀAW of group {g} is not positive definite"

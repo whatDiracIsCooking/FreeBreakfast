@@ -76,7 +76,8 @@ pub(super) fn layout(
         (&sets.0, &sets.1),
         (m, nc, a),
         (r, COLUMNS),
-    );
+    )
+    .deflating(device, pinned);
     let fock = device.span(fock::scratch_len(n, m, a));
     let column = COLUMNS * (count + r * dim);
     Ok(ERhoTenants {

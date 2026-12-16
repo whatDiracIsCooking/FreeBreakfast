@@ -243,7 +243,8 @@ pub fn cp_layout(
         (&sets.0, &sets.1),
         (m, nc, a),
         (roots, k),
-    );
+    )
+    .deflating(&mut device, &mut pinned);
     let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
     let mix = dynamic.then(|| {
         let pairs = rotating_pairs(weights).filter(|&p| p).count();

@@ -647,7 +647,8 @@ impl Step<Run> for Probe {
                 (&s.alpha, &s.beta),
                 (m, r.n_core, a),
                 (roots, K),
-            );
+            )
+            .deflating(&mut device, &mut pinned);
             let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), K);
             layouts.push(Some(Layouts {
                 casscf,

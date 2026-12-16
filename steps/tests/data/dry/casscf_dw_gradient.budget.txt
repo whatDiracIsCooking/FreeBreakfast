@@ -26,7 +26,7 @@ cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 818.75 KiB, plain sum 2.52 MiB, lower bound 818.75 KiB (df_gradient)
   casscf                 634.75 KiB at offset 0 B
-  casscf_response        541.75 KiB at offset 0 B
+  casscf_response        550.50 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_gradient            818.75 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
@@ -36,7 +36,7 @@ scratch device 0: packed 818.75 KiB, plain sum 2.52 MiB, lower bound 818.75 KiB 
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 479.50 KiB, plain sum 1.12 MiB, lower bound 479.50 KiB (df_gradient)
   casscf                 287.75 KiB at offset 0 B
-  casscf_response        275.75 KiB at offset 0 B
+  casscf_response        276.50 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 0 B
   df_gradient            479.50 KiB at offset 0 B

@@ -15,21 +15,21 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   631.50 KiB
-scratch (packed)           9.40 MiB     2.60 MiB            -
-  plain sum               17.74 MiB     5.36 MiB            -
-  lower bound              9.40 MiB     2.60 MiB            -
+scratch (packed)           9.41 MiB     2.60 MiB            -
+  plain sum               17.76 MiB     5.36 MiB            -
+  lower bound              9.41 MiB     2.60 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    140.64 MiB     3.98 MiB   631.50 KiB
+total                    140.65 MiB     3.98 MiB   631.50 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 9.40 MiB, plain sum 17.74 MiB, lower bound 9.40 MiB (casscf_hessian_response)
+scratch device 0: packed 9.41 MiB, plain sum 17.76 MiB, lower bound 9.41 MiB (casscf_hessian_response)
   casscf                 634.75 KiB at offset 0 B
   casscf_df_hessian        6.63 MiB at offset 0 B
   casscf_hessian           3.00 KiB at offset 0 B
-  casscf_hessian_response     9.40 MiB at offset 0 B
-  casscf_response        537.50 KiB at offset 0 B
+  casscf_hessian_response     9.41 MiB at offset 0 B
+  casscf_response        546.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
@@ -41,7 +41,7 @@ scratch pinned 0: packed 2.60 MiB, plain sum 5.36 MiB, lower bound 2.60 MiB (cas
   casscf_df_hessian        2.60 MiB at offset 0 B
   casscf_hessian           2.25 KiB at offset 0 B
   casscf_hessian_response     2.12 MiB at offset 0 B
-  casscf_response        273.50 KiB at offset 0 B
+  casscf_response        274.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
