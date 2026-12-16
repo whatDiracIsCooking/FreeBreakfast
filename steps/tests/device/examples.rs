@@ -1644,7 +1644,11 @@ fn nevpt2_hessian_example() {
     let frequencies = json["frequencies"].as_array().unwrap();
     assert_eq!(frequencies.len(), 4, "the linear molecule's modes: {text}");
     let parts = fb_io::npy::read_npy(&dir.join("nevpt2_hessian_parts.npy")).unwrap();
-    assert_eq!(parts.shape, [11, 9, 9], "the parts");
+    assert_eq!(
+        parts.shape,
+        [13, 9, 9],
+        "the parts: PARTS, dynamic_first and dynamic_second included (#4158)"
+    );
     let skeleton = fb_io::npy::read_npy(&dir.join("nevpt2_hessian_skeleton.npy")).unwrap();
     assert_eq!(skeleton.shape, [9, 9], "the skeleton");
     assert!(dir.join("nevpt2_hessian_response.json").is_file());
