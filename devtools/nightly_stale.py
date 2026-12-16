@@ -12,9 +12,10 @@ passed over.
 - **ok**: that line is a PASS, and newer than NIGHTLY_STALE_HOURS.
 - **warn**: it is older, or it is a FAIL, or there is none and the timer unit
   is installed ("no nightly has run here").
-- **skip**: there is none and no timer unit is installed (or systemctl cannot
-  say: the container). A VM or a box that is not meant to run the nightly is
-  never nagged.
+- **skip**: there is none and no timer unit is installed: a VM or a box that
+  is not meant to run the nightly is never nagged. Where systemctl cannot say
+  (the container, no user manager) the skip says the timer cannot be checked
+  from here, never that there is no timer.
 
 `--gate weekly` judges the newest `test.py weekly` line the same way, over
 WEEKLY_HOURS (eight days: a week and a day's slack), and with none on
@@ -163,14 +164,17 @@ def _show(unit: str, *props: str) -> dict[str, str] | None:
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
 
-def timer_installed(primary: Path, gate: str = "nightly") -> bool:
+def timer_installed(primary: Path, gate: str = "nightly") -> bool | None:
     """Whether this checkout's timer unit of `gate` is loaded in the user
-    manager. False where that cannot be asked (the container)."""
+    manager; None where that cannot be asked (no systemctl or systemd-escape,
+    or no user manager: the container)."""
     unit = unit_name(primary, gate)
     if unit is None:
-        return False
+        return None
     shown = _show(f"{unit}.timer", "LoadState")
-    return shown is not None and shown.get("LoadState") == "loaded"
+    if shown is None:
+        return None
+    return shown.get("LoadState") == "loaded"
 
 
 def _age(seconds: float) -> str:
@@ -187,8 +191,8 @@ def check(
     gate: str = "nightly",
 ) -> tuple[str, str]:
     """The verdict on `gate`, `(level, text)`, level one of ok, warn and
-    skip. `installed(primary, gate)` is asked only when no timer run of
-    `gate` is on record."""
+    skip. `installed(primary, gate)` (True, False, or None where it cannot
+    be asked) is asked only when no timer run of `gate` is on record."""
     now = time.time() if now is None else now
     summary = reports / "summary.log"
     try:
@@ -197,18 +201,27 @@ def check(
         text = ""
     night = newest(text, gate)
     if night is None:
-        if installed(primary, gate):
+        mine = installed(primary, gate)
+        if mine:
             return (
                 "warn",
                 f"no {gate} has run here (the timer is installed; {summary})",
             )
-        if gate == "weekly" and (
-            newest(text) is not None or installed(primary, "nightly")
-        ):
+        # The weekly's: does this box run the nightly? A night on record
+        # says so without systemd; else its timer is asked.
+        nightly: bool | None = False
+        if gate == "weekly":
+            nightly = newest(text) is not None or installed(primary, "nightly")
+        if nightly:
             return "warn", (
                 f"no weekly has run here, and the nightly does ({summary}):"
                 f" is the weekly's timer installed? devtools/systemd/"
                 f"{WEEKLY_UNIT}@.service has the commands"
+            )
+        if mine is None or nightly is None:
+            return "skip", (
+                f"none in {summary}, and its timer cannot be checked from here"
+                " (no systemd user manager: the container?); run doctor on the host"
             )
         return "skip", f"no {gate} expected here (no timer unit, none in {summary})"
     when = night.when(reports)

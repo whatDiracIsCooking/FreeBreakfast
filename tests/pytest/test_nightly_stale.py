@@ -332,7 +332,17 @@ def test_systemd_report_no_user_manager(
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     [(level, text)] = stale.systemd_report(tmp_path)
     assert level == "note" and "no systemd user manager" in text
-    assert not stale.timer_installed(tmp_path)
+    assert stale.timer_installed(tmp_path) is None
+
+
+def test_none_at_all_where_the_timer_cannot_be_asked_says_so(tmp_path: Path) -> None:
+    # The container: no line, and systemctl cannot say whether a timer is
+    # installed. The skip must not claim there is none.
+    reports = tmp_path / "reports"
+    level, text = _check(reports, installed=lambda p, g: None)
+    assert level == "skip"
+    assert "cannot be checked from here" in text
+    assert "no timer unit" not in text and "expected" not in text
 
 
 def test_the_command_line_prints_tab_separated_levels(
@@ -420,6 +430,27 @@ def test_no_week_on_a_box_that_runs_no_timer_skips(tmp_path: Path) -> None:
     reports = _reports(tmp_path, PR)
     level, text = _weekly(reports, installed=lambda p, g: False)
     assert level == "skip" and "no weekly expected here" in text
+
+
+def test_no_week_where_the_timers_cannot_be_asked_says_so(tmp_path: Path) -> None:
+    # The container, with no night on record either: neither timer can be
+    # asked, so it is neither a warning nor "not expected".
+    reports = _reports(tmp_path, PR)
+    level, text = _weekly(reports, installed=lambda p, g: None)
+    assert level == "skip" and "cannot be checked from here" in text
+    # The weekly's own timer not installed, the nightly's unaskable: the same.
+    level, text = _weekly(
+        reports, installed=lambda p, g: False if g == "weekly" else None
+    )
+    assert level == "skip" and "cannot be checked from here" in text
+
+
+def test_no_week_beside_a_night_warns_in_the_container(tmp_path: Path) -> None:
+    # summary.log is read in the container too: a night on record is the
+    # evidence, and no timer need be asked.
+    reports = _reports(tmp_path, _night("PASS", FRESH), PR)
+    level, text = _weekly(reports, installed=lambda p, g: None)
+    assert level == "warn" and "no weekly has run here, and the nightly does" in text
 
 
 def test_the_weekly_unit_is_the_shipped_one() -> None:
@@ -553,3 +584,20 @@ def test_doctor_is_quiet_of_a_fresh_week_with_both_timers(
     section = _doctor_weekly(tmp_path, stub, [_night("PASS", now), _week("PASS", now)])
     assert "[warn]" not in section, section
     assert "weekly: the last weekly passed" in section, section
+
+
+def test_doctor_cannot_check_the_weekly_from_the_container(tmp_path: Path) -> None:
+    # The container: systemctl is there, its user bus is not, and no night or
+    # week is on record. A note naming why, never a warning or an ok.
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "systemd-escape").write_text('#!/bin/sh\necho "x-y"\n')
+    (bin_ / "systemctl").write_text(
+        "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"
+    )
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    section = _doctor_weekly(tmp_path, bin_, [PR])
+    assert "[warn]" not in section and "[ ok ]" not in section, section
+    assert "weekly: none in" in section and "cannot be checked from here" in section
+    assert "no systemd user manager here" in section, section
