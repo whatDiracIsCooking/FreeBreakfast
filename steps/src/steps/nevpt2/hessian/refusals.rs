@@ -1,12 +1,9 @@
 //! SC's conditioning refusal (`docs/nevpt2_hessian.md`, "SC"), in a
 //! module of its own beside the products, which would pass their length's
 //! cap with it: each root's largest rounding bound ρ_t = σ_t / |N_t| from
-//! the reports of the tables a product walked, refused past 1e-7; and a
-//! dynamically weighted PC-QD state's refusal of a degenerate inactive
-//! pair ([`dynamic_pairs`]).
+//! the reports of the tables a product walked, refused past 1e-7.
 
-use fb_core::error_handling::{Error, Result, Status};
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
+use fb_core::error_handling::{Error, Result};
 use fb_mcscf::nevpt2::sc_hvp::{self, EmptyReport};
 use serde::{Deserialize, Serialize};
 
@@ -95,59 +92,4 @@ pub(super) fn rounding<'r>(
         )));
     }
     Ok(out)
-}
-
-/// A PC-QD state's refusal at dynamic weights (`dynamic`) of the
-/// degenerate inactive pairs PC's rule recorded, `records` along the
-/// Cartesians (`docs/nevpt2_hessian.md`, "Dynamic weights"): their terms
-/// are read along each pair's turned diagonal with no weight slot, so
-/// K^P_j misses ⟨ẇ^j, ṗ⟩ along δ_P, which nothing yet derives.
-///
-/// # Errors
-/// `Unsupported` where `dynamic` and a pair is recorded, naming each pair
-/// once.
-pub(super) fn dynamic_pairs(dynamic: bool, records: &[Degenerate]) -> Status {
-    if !dynamic || records.is_empty() {
-        return Ok(());
-    }
-    let mut pairs: Vec<(usize, usize)> = records.iter().map(|d| (d.p, d.q)).collect();
-    pairs.sort_unstable();
-    pairs.dedup();
-    let named: Vec<String> = pairs.iter().map(|(p, q)| format!("({p}, {q})")).collect();
-    Err(Error::unsupported(format!(
-        "nevpt2_hessian_response: a PC-QD state's Hessian at dynamic weights \
-         ([casscf] dynamic_weights_beta) at a degenerate inactive pair (under PC's 1e-4 Eh \
-         reach: {}) is not built (#4275: the pairs' terms along the weight slot)",
-        named.join(", ")
-    )))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fb_core::error_handling::ErrorKind;
-
-    fn record(coordinate: usize, (p, q): (usize, usize)) -> Degenerate {
-        Degenerate {
-            coordinate,
-            p,
-            q,
-            gap: 0.0,
-            f: 0.1,
-            split: 0.0,
-        }
-    }
-
-    #[test]
-    fn a_dynamically_weighted_pc_qd_state_at_a_degenerate_pair_is_refused_naming_it() {
-        let records = [record(0, (9, 8)), record(1, (9, 8)), record(0, (11, 10))];
-        let e = dynamic_pairs(true, &records).unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Unsupported, "{}", e.message);
-        assert!(e.message.contains("(9, 8), (11, 10))"), "{}", e.message);
-        assert!(e.message.contains("dynamic_weights_beta"), "{}", e.message);
-        assert!(e.message.contains("not built"), "{}", e.message);
-        // Fixed weights take the pairs; no pair recorded, nothing refused.
-        assert!(dynamic_pairs(false, &records).is_ok());
-        assert!(dynamic_pairs(true, &[]).is_ok());
-    }
 }

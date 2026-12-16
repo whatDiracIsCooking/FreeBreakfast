@@ -50,6 +50,7 @@ mod nevpt2_pc_hessian_product_device;
 mod nevpt2_pc_hvp_device;
 mod nevpt2_pc_hvp_walk_device;
 mod nevpt2_pc_lift_device;
+mod nevpt2_pc_qd_degenerate_weight_slot_device;
 mod nevpt2_pc_qd_hvp_device;
 mod nevpt2_pc_qd_lift_device;
 mod nevpt2_pc_qd_product_symmetry_device;

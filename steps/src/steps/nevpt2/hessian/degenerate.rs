@@ -25,8 +25,9 @@ use crate::steps::GPU0;
 /// part in the coordinates `q` (`k × k` column-major) and the largest
 /// rotation shift, by [`degenerate_terms`] at the point `(h_mo, b_mo,
 /// vector)`, z = 0 and `pc`'s floor, `energy` E_corr there; a QD state's
-/// with `qd` its weights and W, `vector` every root's and `stacks`' ċ
-/// every root's. `None` where no pair is recorded, the path not entered.
+/// with `qd` its weights, W and the coordinates' weight slot ẇ (`None`
+/// at fixed weights), `vector` every root's and `stacks`' ċ every
+/// root's. `None` where no pair is recorded, the path not entered.
 /// `scratch` holds [`degenerate_scratch`]'s device doubles, `info` the
 /// solver's flag; `end`, `host_info`, `h_work`, `pool` and `work` the
 /// product's host end, its flag's, host work, base walks' slabs and
@@ -49,7 +50,7 @@ pub(super) fn degenerate<'h, D: DeviceSliceMut<f64>>(
     (f, pc): (&Functional, Pc),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, qd, energy): (Part<'_, f64>, Option<(&[f64], &[f64])>, f64),
+    (vector, qd, energy): (Part<'_, f64>, Option<(&[f64], &[f64], Option<&[f64]>)>, f64),
     (stacks, (records, q)): (
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (&[Degenerate], &Coordinates),

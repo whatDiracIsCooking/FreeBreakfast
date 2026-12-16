@@ -2591,6 +2591,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `nevpt2_qd_hessian_product_device.rs`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.
+- `fb-mcscf`'s
+  `the_degenerate_pairs_weight_slot_is_the_products_other_way_round`
+  (`tests/device/nevpt2_pc_qd_degenerate_weight_slot_device.rs`),
+  `degenerate_terms`' weight slot at a QD state against the product
+  along the slot alone at the pair's turned point (#4275);
+  `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
 - `fb-mcscf`'s `the_qd_product_is_the_difference_of_the_adjoint`
   (`tests/device/nevpt2_qd_hessian_product_fd_device.rs`),
   `qd_sc_hessian_product` on the water SA2 against the five-point

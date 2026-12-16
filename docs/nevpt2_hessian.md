@@ -625,8 +625,8 @@ is under **1e-6** (`hessian_tangents::WEIGHT_FLOOR`, refused by
 `weight_tangents` and `dynamic_second`), naming β, the CASSCF Hessian's
 floor (a CP column's CI error grows as τ / w_r); a pivot of `1 + M W′` or `1 + M W′ᵀ` at or under
 1e-12 of the largest, `Numerical` naming β; two converged weights that
-agree, above; under PC a degenerate inactive pair, `Unsupported`, not
-built ("A degenerate inactive pair").
+agree, above. Under PC a degenerate inactive pair is taken, its terms
+along the weight slot too ("A degenerate inactive pair").
 
 ## Where there is no Hessian
 
@@ -902,14 +902,45 @@ takes the roots' weights and term (i)'s W beside every root's CI vector,
 and each reading is one `qd_pc_hessian_product` at z = 0 along the
 turned basis's diagonal, no partners and no weight slot, the shift taken
 on E_corr[W] = Σ W_rs H_eff,rs; `pc_qd.rs` takes the recorded pairs
-through the same path as one root, after the product. **At dynamic
-weights a recorded pair is refused**, `Unsupported` naming the pairs,
-not built (#4275): t_j there carries the weight slot ẇ^j, and K^P_j =
-∂_t_j (∂Ẽ/∂δ_P) gains ⟨ẇ^j, ∂p/∂δ_P⟩, which a reading with no weight
-slot paired with t_j's ḣ, Ḃ and ċ alone misses ("Dynamic weights":
-the product's ω slots are Ẽ's whole weight dependence). The refusal is
-`nevpt2_hessian_response`'s, after the tangents record the pairs and
-before the product.
+through the same path as one root, after the product.
+
+**At dynamic weights** (#4275) t_j carries the weight slot ẇ^j, and Ẽ
+reads the weights only through γ_SA, in ε and f^SA ("Dynamic weights":
+the product's ω slots are Ẽ's whole weight dependence). Two of the
+pair's three per-coordinate numbers already see it: φ^P_j and d^P_j are
+read from f^SA's tangent, which takes γ̇_SA += Σ_r ẇ^j_r γ_r
+(`hessian_tangents`' κ_oo at f^SA). The third does not: the π/4
+reading's pairing G^P_j = ⟨t_j, ∂(h̄, Λ, ȳ)/∂δ_P⟩ is the derivative of
+∂Ẽ/∂δ_P along t_j's ḣ, Ḃ and ċ, and K^P_j = G^P_j + M^dP d^P_j −
+M_PP φ^P_j takes t_j's own δ and d out of it on the premise that G
+was read along the whole of t_j. Along ω the derivative of ∂Ẽ/∂δ_P
+is, by the symmetry of second derivatives, ∂p_r/∂δ_P, p_r = ∂Ẽ/∂w_r,
+which is the reading's own weight row ṗ (the product along δ_P answers
+with ṗ beside h̄'s, Λ's and y's changes, "The responses"). So
+
+```text
+G^P_j = ⟨(ḣ, Ḃ, ċ)_j turned back, ∂(h̄, Λ, ȳ)/∂δ_P⟩ + Σ_r ẇ^j_r ∂p_r/∂δ_P
+```
+
+and K^P_j, M_PP', M^dP and the assembly are as at fixed weights: M and
+M^dP read δ and d alone, and the weights' second-order terms, H′ and
+H″, read no δ (their ṗ(t_y) is the product's along t_y, which sees no
+δ of the pair, so the cross term ⟨ẇ^x, ∂p/∂δ_P⟩ φ^P_y is K^P_x's and
+nowhere else). Without it K^P_j would take out ẇ's share of δ and d
+that G never put in. `degenerate_terms` adds it from each π/4 reading's
+ṗ against the coordinates' slot, the stacks' ẇ (none under the test
+build's control that drops the slot, which drops this with it).
+
+**It is zero at a pair symmetry makes.** At dynamic weights two roots
+of one energy are refused, so each root is a one-dimensional irrep of
+the point's group and γ_r, F[γ_r] and p_r are totally symmetric, while
+δ_P of two orbitals a degenerate irrep makes (or of two irreps) is not:
+∂p_r/∂δ_P is the derivative of an invariant along a non-invariant
+direction at the symmetric point, 0, and ẇ's share of φ^P and d^P is
+F[γ_r]_pq and its split, 0 too. Only a pair degenerate by accident
+within one irrep carries it, which no chain case here has, so a chain
+case at a symmetric pair checks the pairs' path at dynamic weights and
+not this term.
 
 ## Open shells
 
