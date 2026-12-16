@@ -38,8 +38,7 @@
 //! config is read, before setup). Any other argument, a second path or an
 //! unknown flag, is refused with the usage line (`InvalidConfig`).
 //!
-//! The binary installs the allocation record
-//! ([`AllocationRecord`](fb_core_gpu::budget::AllocationRecord)) to
+//! The binary installs the allocation record ([`AllocationRecord`]) to
 //! measure alone, report-only: no step past its 1 MiB threshold fails, as
 //! one does in the test tiers, and the execute's peak growth of Rust's heap
 //! is `budget.txt`'s "heap, unbudgeted" row (`docs/memory.md`, "The
