@@ -27,7 +27,9 @@
 //! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at the floor a QD state
 //! takes, 0: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
 //! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
-//! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused. Each
+//! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused; and,
+//! slow, `h2nb_sto3g_sa2`'s two coupled states in its golden's
+//! coordinates, each refused on exactly #953's blocks (#4216). Each
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
@@ -1958,4 +1960,111 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
         "N {norm:e}, ρ {rho:e}"
     );
     assert!(m.contains("root 1 Si perturber"), "root 1 reported: {m}");
+}
+
+/// `cpp-final`'s `CoupledA1B2RefusesTheExpectedBlocks` (#3370):
+/// `h2nb_sto3g_sa2` (C2v, A1/B2 coupled) under PC in its golden's
+/// symmetry-adapted coordinates, each state refused `Numerical` naming
+/// exactly #953's PC blocks (`expected_refusals.pc`: (B2 1, B2 1),
+/// (B2 1, B2 2) and (B2 2, B2 2), on both states) as the pairs of
+/// coordinates the chunk taken again a direction at a time and in pairs
+/// refuses, each block the coupling (0, 1)'s through ket 1's Sijr, one a
+/// pair (ket 1's Srs and Sir lift past the bar too, and `cpp-final`'s
+/// product names the first class, #4216), with its t* along the direction
+/// and along its partner under 1e-3 bohr, and no coordinate-wise branch
+/// switch beside them.
+/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let name = "h2nb_sto3g_sa2";
+    let golden = reference(name);
+    let labels: Vec<String> = (golden["coordinates"]["labels"].as_array().unwrap().iter())
+        .map(|s| s.as_str().unwrap().to_owned())
+        .collect();
+    let sorted = |a: &str, b: &str| {
+        let (a, b) = (a.to_owned(), b.to_owned());
+        if a <= b { (a, b) } else { (b, a) }
+    };
+    let mut expected: Vec<(String, String)> = (golden["expected_refusals"]["pc"].as_array())
+        .unwrap()
+        .iter()
+        .map(|block| {
+            assert_eq!(block["states"], serde_json::json!([0, 1]), "both states");
+            let c = block["coordinates"].as_array().unwrap();
+            sorted(c[0].as_str().unwrap(), c[1].as_str().unwrap())
+        })
+        .collect();
+    expected.sort();
+    assert!(!expected.is_empty(), "a refused block");
+    let q = rows(&golden["coordinates"]["vectors"]);
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    for state in 0..2 {
+        let text = format!(
+            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\n{}",
+            key(&q)
+        );
+        let mut config = Config::parse(&text, &dir).unwrap();
+        config.output = Some(common::fresh_output(&format!(
+            "nevpt2_hessian_pc_qd_h2nb_state{state}"
+        )));
+        let started = std::time::Instant::now();
+        let Err(error) = run(config, Backing::Real) else {
+            panic!("state {state}: the lifted blocks were differentiated");
+        };
+        let m = &error.message;
+        println!(
+            "state {state} refused in {:.1} s: {error}",
+            started.elapsed().as_secs_f64()
+        );
+        assert_eq!(
+            error.kind,
+            fb_core::error_handling::ErrorKind::Numerical,
+            "{error}"
+        );
+        assert!(!m.contains("switches branch"), "only the blocks: {m}");
+        let lead = "PC-QD-NEVPT2 has no Hessian on the coordinate pairs ";
+        let at = m
+            .find(lead)
+            .unwrap_or_else(|| panic!("no pairs named: {m}"))
+            + lead.len();
+        let named = &m[at..at + m[at..].find(':').unwrap()];
+        let mut refused: Vec<(String, String)> = named
+            .split("), (")
+            .map(|p| {
+                let p = p.trim_matches(|c| c == '(' || c == ')');
+                let (i, j) = p.split_once(", ").unwrap();
+                let at = |x: &str| labels[x.parse::<usize>().unwrap()].as_str();
+                sorted(at(i), at(j))
+            })
+            .collect();
+        refused.sort();
+        assert_eq!(refused, expected, "{m}");
+        let steps: Vec<(f64, f64)> = m
+            .split("with t* ")
+            .skip(1)
+            .map(|r| {
+                let along = after(r, "").unwrap();
+                let partner = after(r, "along the direction and ").unwrap();
+                (along, partner)
+            })
+            .collect();
+        for (along, partner) in &steps {
+            assert!(
+                *along < LIFT_STEP && *partner < LIFT_STEP,
+                "t* {along}, {partner}: {m}"
+            );
+        }
+        assert_eq!(steps.len(), expected.len(), "a block a pair: {m}");
+        let sijr = m.matches("the coupling (0, 1)'s Sijr, ket 1's").count();
+        assert_eq!(sijr, expected.len(), "ket 1's Sijr a pair: {m}");
+    }
 }

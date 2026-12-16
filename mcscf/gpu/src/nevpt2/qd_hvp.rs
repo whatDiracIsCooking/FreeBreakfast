@@ -190,9 +190,10 @@
 //! (|u_N|² at most `dim ε²` of the largest |u_r|², reported as no lift), its ℓ reported per |u_N|² and t* in the
 //! direction's own units, and its null modes' first-order overlap with
 //! every other state's rows beside it ([`PcQdLifts`]).
-//! [`PcQdLifts::refused`] gives the (bra, ket, class) blocks past
+//! [`PcQdLifts::refused`] gives the first (bra, ket, class) block past
 //! [`LIFT_OVERLAP`] along a direction and its partner, the direction itself
-//! without one; the error that names them is the caller's. The lifts are in
+//! without one, ket-major then bra then class as `cpp-final`'s product
+//! stops at it (#4216); the error that names it is the caller's. The lifts are in
 //! the point's sign gauge (#1203): within one run they repeat, and nothing
 //! committed reads them.
 //!
@@ -1458,7 +1459,7 @@ pub struct PcQdLifts {
 }
 
 /// A block a direction and its partner refuse ([`PcQdLifts::refused`]):
-/// the coupling (bra, ket)'s class, past [`LIFT_OVERLAP`] along both.
+/// the coupling (bra, ket)'s first class past [`LIFT_OVERLAP`] along both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiftBlock {
     /// The bra M.
@@ -1473,10 +1474,14 @@ pub struct LiftBlock {
 }
 
 impl PcQdLifts {
-    /// The (bra, ket, class) blocks whose overlap is past [`LIFT_OVERLAP`]
-    /// along this direction and along `partner`'s, each with both t*,
-    /// bra-major then ket then class (the gradient README's "The
-    /// refusal"). A direction with no partner is its own: pass `self`.
+    /// The block this direction and `partner`'s refuse, if any: the first
+    /// (bra, ket, class) whose overlap is past [`LIFT_OVERLAP`] along both,
+    /// ket-major, then bra, then class in [`Class::ALL`]'s order, with both
+    /// t* (the gradient README's "The refusal"; `cpp-final`'s
+    /// `qd_pc_hessian_product` stops at it). One class past the bar is the
+    /// block's refusal; the other classes' overlaps stay in the lifts, so
+    /// the refusal names one, as `cpp-final`'s does (#4216). A direction
+    /// with no partner is its own: pass `self`. At most one block.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::pc_lift::{LIFT_OVERLAP, Lift};
@@ -1486,15 +1491,16 @@ impl PcQdLifts {
     /// let none = Lift { null: 0, lift: 0.0, step: f64::INFINITY };
     /// let mut lifts = PcQdLifts { lifts: vec![[none; 8]; 2], overlaps: vec![vec![[0.0; 8]; 2]; 2] };
     /// lifts.overlaps[1][0][7] = 2.0 * LIFT_OVERLAP;
+    /// lifts.overlaps[1][0][3] = 2.0 * LIFT_OVERLAP;
     /// let blocks = lifts.refused(&lifts);
-    /// assert_eq!((blocks[0].bra, blocks[0].ket, blocks[0].class), (0, 1, Class::Sir));
+    /// assert_eq!(blocks.len(), 1);
+    /// assert_eq!((blocks[0].bra, blocks[0].ket, blocks[0].class), (0, 1, Class::Sijr));
     /// ```
     #[must_use]
     pub fn refused(&self, partner: &PcQdLifts) -> Vec<LiftBlock> {
         let n = self.overlaps.len();
-        let mut out = Vec::new();
-        for bra in 0..n {
-            for ket in (0..n).filter(|&k| k != bra) {
+        for ket in 0..n {
+            for bra in (0..n).filter(|&b| b != ket) {
                 for (x, &class) in Class::ALL.iter().enumerate() {
                     let along = |l: &PcQdLifts| {
                         l.overlaps
@@ -1505,17 +1511,17 @@ impl PcQdLifts {
                     if along(self) && along(partner) {
                         let step =
                             |l: &PcQdLifts| l.lifts.get(ket).map_or(f64::INFINITY, |s| s[x].step);
-                        out.push(LiftBlock {
+                        return Vec::from([LiftBlock {
                             bra,
                             ket,
                             class,
                             steps: [step(self), step(partner)],
-                        });
+                        }]);
                     }
                 }
             }
         }
-        out
+        Vec::new()
     }
 }
 

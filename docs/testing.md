@@ -1762,6 +1762,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   after the product (#4185), one chain, 34 s on the gfx1200 in debug;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
+- `fb-steps`' `the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks`
+  (`tests/device/nevpt2_hessian_device.rs`), `h2nb_sto3g_sa2`'s two
+  coupled states under PC-QD in its golden's coordinates, each refused on
+  exactly #953's blocks, ket 1's Sijr one a pair (#4216), two chains to
+  the product, each chunk taken again a direction at a time and in pairs,
+  88 s on the gfx1200 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
 - `fb-steps`' `a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate`
   (`tests/device/nevpt2_hessian_device.rs`), the one-root PC Hessian on
   `hcn_sto3g`'s geometry at CAS(6,6) and `pc_floor = 0` refused for
