@@ -1,7 +1,7 @@
 //! `nevpt2_response`'s QD state (`docs/nevpt2_gradient.md`, "The QD
 //! functional and its Lagrangian"): [`solve`], the QD walks forward
 //! ([`forward`]) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
-//! energy's floor, 0, H_eff's eigenpairs from the forward's elements
+//! run's floor, H_eff's eigenpairs from the forward's elements
 //! (`fb_mcscf::nevpt2::qd::heff`), in a Hessian's run the divisions
 //! refused ([`super::edge`]), the state's part of the `Output` ([`set`]),
 //! its record [`super::qd_record`]'s.
@@ -86,7 +86,7 @@ pub(super) fn solve<'a>(
         (&[f64], &[f64]),
     ),
     (pc, counts, k, coupling, dynamic): (
-        bool,
+        Option<f64>,
         &Counts,
         usize,
         Option<Coupling<'_, '_>>,

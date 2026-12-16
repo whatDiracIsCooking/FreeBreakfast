@@ -69,7 +69,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (&[f64], &[f64]),
     ),
-    (pc, counts, mult_ediff): (bool, &Counts, bool),
+    (pc, counts, mult_ediff): (Option<f64>, &Counts, bool),
     dynamic: Option<&Dynamic<'_>>,
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     (h_bar, lambda, x): (

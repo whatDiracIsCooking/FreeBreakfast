@@ -135,8 +135,7 @@ impl Table for HessianTable {
     /// refusal of the reference first; beside `[nevpt2]`, which takes an
     /// open shell (`docs/nevpt2_hessian.md`, "Open shells"), the NEVPT2's
     /// refusals (`casscf::hessian`'s `nevpt2_refused`), then the
-    /// coordinates' (`coordinates`), then what the chain does not build
-    /// yet (`nevpt2::hessian`'s `nevpt2_unbuilt`); beside any other method
+    /// coordinates' (`coordinates`); beside any other method
     /// an open shell refused, `Unsupported` at `[molecule]`'s spin line,
     /// in the one shape of `docs/derivatives.md`, "The refusal"; beside
     /// `[casscf]` alone,
@@ -155,8 +154,7 @@ impl Table for HessianTable {
         let at = config.tables.at(Hessian::<Scf>::TABLE).unwrap_or_default();
         if config.written::<crate::Nevpt2Step>() {
             crate::steps::casscf::hessian::nevpt2_refused(self, config, at)?;
-            coordinates(self, dims, at)?;
-            return crate::steps::nevpt2::hessian::nevpt2_unbuilt(self, config, at);
+            return coordinates(self, dims, at);
         }
         if dims.n_alpha != dims.n_beta {
             let method = config.method().map_or(crate::ScfStep::NAME, |row| row.name);

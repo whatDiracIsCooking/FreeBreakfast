@@ -24,8 +24,8 @@
 //! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
 //! `h2nb_sto3g_sa2_hessian`'s laddered block, and its state 1 refused by
 //! SC's conditioning rule on root 1's Si, both slow. PC-QD (#3370),
-//! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at the floor a QD state
-//! takes, 0: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
+//! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at its floor for them,
+//! `pc_floor = 0`: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
 //! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
 //! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused; and,
 //! slow, `h2nb_sto3g_sa2`'s two coupled states in its golden's
@@ -1113,8 +1113,9 @@ const H4: QdCase = QdCase {
     weights: "",
 };
 
-/// QD state `state` of `case` (SC) from the config, in the coordinates
-/// `q` when given, into `output` (#3368, #4124): the CASSCF's roots the
+/// QD state `state` of `case` under `contraction` (PC at `pc_floor = 0`)
+/// from the config, in the coordinates `q` when given, into `output`
+/// (#3368, #4124, #3370): the CASSCF's roots the
 /// golden's within 1e-8 hartree each; every element of the Cartesian
 /// Hessian within its golden's recorded bar (`sc.states[state].bar`),
 /// the asymmetry under 1e-9 of max |H| and the sum over atoms under
@@ -1145,9 +1146,15 @@ fn the_qd_state_matches(
     let text = std::fs::read_to_string(dir.join(format!("{}.toml", case.toml))).unwrap();
     let text = text.replace("[nevpt2]\n", &format!("{}[nevpt2]\n", case.weights));
     let coordinates = q.map(key).unwrap_or_default();
+    // PC at `cpp-final`'s floor for these fixtures, 0 (#4214).
+    let floor = if contraction == "pc" {
+        "pc_floor = 0\n"
+    } else {
+        ""
+    };
     let text = format!(
         "{text}contraction = \"{contraction}\"\n[hessian]\nroot = {state}\nterms = true\n\
-         {coordinates}"
+         {floor}{coordinates}"
     );
     let mut config = Config::parse(&text, &dir).unwrap();
     let output = common::fresh_output(output);
@@ -1432,7 +1439,7 @@ const KEPT: f64 = 1e-10;
 const LIFT_STEP: f64 = 1e-3;
 
 /// A PC-QD state's `hessian.json` over `roots` roots (#3370): `pc_floor`
-/// 0, the Lagrangian's and term (ii)'s floor; `ket_kept` and
+/// 0, the run's; `ket_kept` and
 /// `ket_lift_step` one entry a ket, eight classes each, `kept` and
 /// `lift_step` each class's least over them; every class with a metric
 /// kept at or above 1e-10 and every t* at or past 1e-3 bohr, `cpp-final`'s
@@ -1542,8 +1549,8 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
 }
 
 /// `cpp-final`'s `RefusesAThinKeptClass` (#3370): `h2co_c2v_sto3g` as a
-/// PC-QD state average over two roots, its state 0 at the floor a QD
-/// state takes, 0, where a ket's class keeps a mode under 1e-10 of its
+/// PC-QD state average over two roots, its state 0 at `pc_floor = 0`,
+/// where a ket's class keeps a mode under 1e-10 of its
 /// metric's largest eigenvalue: refused `Numerical` by the product, naming
 /// the state, the class, its kept, under 1e-10, and the `pc_floor` of
 /// 1e-10 that cuts it.
@@ -1569,7 +1576,8 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
         "contraction = \"pc\"",
         "contraction = \"pc\"\nquasi_degenerate = true",
     );
-    let mut config = Config::parse(&format!("{text}[hessian]\nroot = 0\n"), &dir).unwrap();
+    let text = format!("{text}[hessian]\nroot = 0\npc_floor = 0\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
     config.output = Some(common::fresh_output("nevpt2_hessian_pc_qd_kept"));
     let started = std::time::Instant::now();
     let Err(error) = run(config, Backing::Real) else {
@@ -2009,7 +2017,7 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
     for state in 0..2 {
         let text = format!(
-            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\n{}",
+            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}",
             key(&q)
         );
         let mut config = Config::parse(&text, &dir).unwrap();

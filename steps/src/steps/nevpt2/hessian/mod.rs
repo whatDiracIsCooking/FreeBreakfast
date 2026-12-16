@@ -99,11 +99,9 @@ impl crate::HessianTable {
     /// The floor PC's walks take in a run of `config`: `[hessian]
     /// pc_floor`, absent 1e-10, where `[hessian]` is written, so a
     /// `[gradient]` beside it shares it; without it 0, the energy's
-    /// round-off cut. At a QD state (`[nevpt2] quasi_degenerate` over two
-    /// or more roots) 0 too: its Lagrangian's and term (ii)'s walks run
-    /// at the energy's cut, so its product does, a ket kept under 1e-10
-    /// refused (`docs/nevpt2_hessian.md`, "PC"; the floor there is
-    /// #4214's).
+    /// round-off cut. A QD state's too: its Lagrangian's walks, term
+    /// (ii)'s couplings' and its product all take it
+    /// (`docs/nevpt2_hessian.md`, "PC").
     ///
     /// ```
     /// use std::path::Path;
@@ -118,45 +116,23 @@ impl crate::HessianTable {
     /// assert_eq!(floor("[gradient]\n"), 0.0);
     /// assert_eq!(floor("[hessian]\n"), 1e-10);
     /// assert_eq!(floor("[gradient]\n[hessian]\npc_floor = 1e-8\n"), 1e-8);
+    /// let qd = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n\
+    ///           [nevpt2]\nquasi_degenerate = true\n";
+    /// let base = base.replace("[casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\n", qd);
+    /// let floor = |tables: &str| {
+    ///     HessianTable::floor(&Config::parse(&format!("{base}{tables}"), Path::new(".")).unwrap())
+    /// };
+    /// assert_eq!(floor("[gradient]\nroot = 1\n"), 0.0);
+    /// assert_eq!(floor("[hessian]\nroot = 1\n"), 1e-10);
+    /// assert_eq!(floor("[hessian]\nroot = 1\npc_floor = 1e-12\n"), 1e-12);
     /// ```
     #[must_use]
     pub fn floor(config: &crate::Config) -> f64 {
-        let qd = config.options::<crate::Nevpt2Step>().quasi_degenerate
-            && config.options::<crate::CasscfStep>().nroots > 1;
-        match config.written::<Hessian<crate::Scf>>() && !qd {
+        match config.written::<Hessian<crate::Scf>>() {
             true => (config.options::<Hessian<crate::Scf>>().pc_floor).unwrap_or(PC_FLOOR),
             false => 0.0,
         }
     }
-}
-
-/// What `[hessian]` beside `[nevpt2]` does not build yet, at `at`,
-/// `[hessian]`'s line, each `Unsupported` naming its issue: a PC-QD
-/// state's at a written `[hessian] pc_floor` other than 0 (#4214), whose
-/// Lagrangian and term (ii) couplings run at the energy's cut. A
-/// dynamically weighted PC-QD state's is [`dynamic_pc_unbuilt`]'s, refused
-/// when the plan is budgeted, so a plan that reaches only
-/// `nevpt2_eigenvector_response` runs.
-pub(crate) fn nevpt2_unbuilt(
-    _: &crate::HessianTable,
-    c: &crate::Config,
-    at: &str,
-) -> fb_core::error_handling::Result<()> {
-    let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
-    let unbuilt = match () {
-        () if qd
-            && c.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Pc
-            && (c.options::<Hessian<crate::Scf>>().pc_floor).is_some_and(|f| f != 0.0) =>
-        {
-            "pc_floor beside [nevpt2] quasi_degenerate at contraction = \"pc\": a PC-QD \
-             state's Hessian runs at the energy's cut, 0, and at another floor is not built \
-             (#4214); leave pc_floor out"
-        }
-        () => return Ok(()),
-    };
-    Err(fb_core::error_handling::Error::unsupported(format!(
-        "{at}: [hessian] {unbuilt}"
-    )))
 }
 
 /// A PC-QD state's Hessian at dynamic weights, not built: beside

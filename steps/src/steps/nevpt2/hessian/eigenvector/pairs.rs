@@ -217,6 +217,7 @@ pub(super) fn couplings(
                 log::info!("the roots' Z-vectors' largest residual {worst:.1e}");
             }
             let every = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
+            let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
             for (at_pair, (p, q_state)) in every.enumerate() {
                 let label = scope!(info, "h_PQ");
                 let Numerator {
@@ -232,7 +233,7 @@ pub(super) fn couplings(
                     (manager, at),
                     held,
                     ((c, h), integrals, (strings, vectors()), (weights, energies)),
-                    (pc, &counts, false),
+                    (floor, &counts, false),
                     roots.as_ref().map(|roots| roots.dynamic(energies)).as_ref(),
                     (&mut relaxed, diagonal, tolerance),
                     (&mut h_bar_d, &mut lambda_d, &mut x_d),

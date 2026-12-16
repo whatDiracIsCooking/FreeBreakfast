@@ -1,8 +1,8 @@
 //! `nevpt2_response`'s class walks, each the contraction's, SC's or PC's,
 //! its widest batch the scratch holds: one root's backwards
-//! ([`walk_back`]), PC's at the run's floor, and a QD state's forward
-//! ([`forward`]) and backwards at W ([`backwards`]), PC's at the energy's
-//! floor, 0.
+//! ([`walk_back`]), and a QD state's forward ([`forward`]), backwards at
+//! W ([`backwards`]) and its coupling's D^PT2 ([`density`]), PC's each at
+//! the run's floor ([`HessianTable::floor`](crate::HessianTable::floor)).
 
 use std::ops::DerefMut;
 
@@ -174,8 +174,9 @@ pub(in crate::steps::nevpt2) struct Elements {
 }
 
 /// The QD walk forward over `built`'s pairs and the blocks `blocks`
-/// (`built`'s own, or the streamed source over B's host end), SC's or
-/// PC's (`pc`) at the floor 0, its widest batch the scratch holds.
+/// (`built`'s own, or the streamed source over B's host end), SC's
+/// (`pc` `None`) or PC's at the floor `pc` holds, its widest batch the
+/// scratch holds.
 ///
 /// # Errors
 /// The walk's: a PC refusal naming the class and the state among them.
@@ -184,7 +185,7 @@ pub(in crate::steps::nevpt2) struct Elements {
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
 pub(super) fn forward<H, I>(
-    pc: bool,
+    pc: Option<f64>,
     (gpu, counts, built, blocks): (&GpuResources, &Counts, &QdBuilt<'_>, &impl BlockSource),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
     (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
@@ -195,7 +196,7 @@ where
 {
     let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
     let energies = |e: &[f64; 8]| *e;
-    if !pc {
+    let Some(floor) = pc else {
         let (got, min_denominator) = qd::sc_effective_hamiltonian_with_denominator(
             gpu,
             counts,
@@ -215,7 +216,7 @@ where
             dropped: got.iter().map(|_| [0; 8]).collect(),
             min_denominator,
         });
-    }
+    };
     let (got, min_denominator) = qd::pc_effective_hamiltonian_with_denominator(
         gpu,
         counts,
@@ -223,7 +224,7 @@ where
         &pairs,
         &[],
         Batch::Budget,
-        0.0,
+        floor,
         host,
         host_info,
         scratch,
@@ -243,9 +244,9 @@ where
 }
 
 /// The QD walk backwards at H̄ = `w` over `built`'s pairs and the blocks
-/// `blocks` (`built`'s own, or the streamed source), SC's or PC's at the
-/// floor 0, onto the bars, the Λ target and the hand-off `qd_lagrangian`
-/// gives it.
+/// `blocks` (`built`'s own, or the streamed source), SC's (`pc` `None`)
+/// or PC's at the floor `pc` holds, onto the bars, the Λ target and the
+/// hand-off `qd_lagrangian` gives it.
 ///
 /// # Errors
 /// The walk's.
@@ -254,7 +255,7 @@ where
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
 pub(super) fn backwards<'a>(
-    pc: bool,
+    pc: Option<f64>,
     w: &[f64],
     (gpu, counts, (built, blocks), bars): (
         &GpuResources,
@@ -274,7 +275,7 @@ pub(super) fn backwards<'a>(
     ),
 ) -> Result<()> {
     let pairs = built.pairs();
-    if pc {
+    if let Some(floor) = pc {
         pc_adjoint::pc_effective_hamiltonian_adjoint(
             gpu,
             counts,
@@ -282,7 +283,7 @@ pub(super) fn backwards<'a>(
             &pairs,
             w,
             Batch::Budget,
-            0.0,
+            floor,
             bars,
             lambda,
             &mut *handoff,
@@ -313,7 +314,7 @@ pub(super) fn backwards<'a>(
 /// blocks `blocks` (`built`'s own, or the streamed source), whose
 /// first-order kets [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`]
 /// or [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] then take over
-/// every pair, SC's or PC's (`pc`) at the floor 0.
+/// every pair, SC's (`pc` `None`) or PC's at the floor `pc` holds.
 ///
 /// # Errors
 /// The walks'.
@@ -322,7 +323,7 @@ pub(super) fn backwards<'a>(
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
 pub(super) fn density<H, I>(
-    pc: bool,
+    pc: Option<f64>,
     (gpu, counts, (built, blocks), t): (
         &GpuResources,
         &Counts,
@@ -344,7 +345,7 @@ where
     let diagonal: Vec<_> = (0..n * n)
         .map(|at| (at / n == at % n).then_some(all[at]))
         .collect();
-    if !pc {
+    let Some(floor) = pc else {
         let kets: Vec<_> = qd::sc_effective_hamiltonian(
             gpu,
             counts,
@@ -370,7 +371,7 @@ where
             scratch,
             d_pt2,
         );
-    }
+    };
     let kets: Vec<_> = qd::pc_effective_hamiltonian(
         gpu,
         counts,
@@ -378,7 +379,7 @@ where
         &diagonal,
         &[],
         Batch::Budget,
-        0.0,
+        floor,
         host,
         host_info,
         scratch,

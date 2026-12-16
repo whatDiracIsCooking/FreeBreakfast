@@ -138,7 +138,7 @@ pub(super) fn solve<'a>(
         (&[f64], &[f64]),
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-    (pc, counts, mult_ediff, dynamic): (bool, &Counts, bool, Option<Weighted<'_, '_>>),
+    (pc, counts, mult_ediff, dynamic): (Option<f64>, &Counts, bool, Option<Weighted<'_, '_>>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
