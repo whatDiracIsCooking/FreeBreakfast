@@ -124,6 +124,20 @@ fn the_h8_ring_with_its_sa3_casscf_holds() {
     holds("h8_ring_sto3g_sa3");
 }
 
+/// H₂N–B's SA-2 CAS(4e,3o) in STO-3G at equal weights, `fb-mcscf`'s
+/// `nevpt2_hessian/h2nb_sto3g_sa2.json`. A slow case: only the QD
+/// Hessian's slow cases read it (`docs/testing.md`, "Slow cases");
+/// `the_h8_ring_with_its_sa3_casscf_holds` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2nb_with_its_sa2_casscf_holds() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    holds("h2nb_sto3g_sa2");
+}
+
 /// The ammonium cation, `gradient.json`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

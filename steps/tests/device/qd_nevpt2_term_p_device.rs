@@ -233,7 +233,10 @@ fn term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w() {
     let base = common::fresh_output(TEST);
     let tables = format!(
         "{}contraction = \"sc\"\n[hessian]\nroot = {STATE}\n",
-        common::from_casscf(&format!("nevpt2_gradient/{CASE}.toml"))
+        common::from_casscf(
+            &std::fs::read_to_string(common::data(&format!("nevpt2_gradient/{CASE}.toml")))
+                .unwrap()
+        )
     );
     let mut config = common::loaded(CASE, &tables);
     config.output = Some(base);
