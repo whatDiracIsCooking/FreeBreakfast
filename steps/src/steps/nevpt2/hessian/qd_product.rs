@@ -56,7 +56,7 @@ pub(super) struct QdTerms {
 /// taken again as each other's partners through `pair`'s two sets, each
 /// pair's two elements replaced. `stacks`' fourth entry is the
 /// coordinates' weight slot ẇ (`k × n` at `j n + r`), each direction's
-/// and each partner's its coordinate's, `None` at fixed weights. The spans are the layout's, carved from
+/// its coordinate's, `None` at fixed weights; a partner takes none. The spans are the layout's, carved from
 /// `lease` here: `products` and `paired`, `pair` and the pairing's read
 /// `h_hvp`; `end`, `h_work` and `work` are its host end, host work and
 /// device scratch.
@@ -131,7 +131,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         (w, z),
         BATCH,
         (stacks.0, stacks.1, stacks.2, w_dot),
-        (none, none, none, None),
+        (none, none, none),
         &mut part_mut(products, 0, k * len),
         (&mut *end, &mut *h_work),
         &mut *work,
@@ -210,20 +210,17 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
             part(&*two, 2 * m2, 2 * bq),
             part(&*two, 2 * (m2 + bq), 2 * rd),
         );
-        // Each partner's weight slot is its coordinate's, as the
-        // directions': none at fixed weights.
-        let slot = |first: usize, second: usize| {
-            w_dot.map(|w| {
-                let one = |c: usize| w[c * roots..(c + 1) * roots].iter().copied();
-                one(first).chain(one(second)).collect::<Vec<f64>>()
-            })
-        };
-        let (d_w, p_w) = (slot(j, i), slot(i, j));
+        // Each direction's weight slot is its coordinate's, none at fixed
+        // weights; a partner takes none (its ẇ reaches no table the walk
+        // reads: `fb_mcscf::nevpt2::hessian_product`'s "The QD product").
+        let d_w = w_dot.map(|w| {
+            let one = |c: usize| w[c * roots..(c + 1) * roots].iter().copied();
+            one(j).chain(one(i)).collect::<Vec<f64>>()
+        });
         let p = (
             part(&*swap, 0, 2 * m2),
             part(&*swap, 2 * m2, 2 * bq),
             part(&*swap, 2 * (m2 + bq), 2 * rd),
-            p_w.as_deref(),
         );
         let into = &mut part_mut(products, k * len, 2 * len);
         let got = qd_sc_hessian_product(

@@ -30,8 +30,8 @@
 //!   SC's state 0 again with `fb_steps::DYNAMIC_CORRECTIONS_OFF` (W′ = W″ = 0
 //!   through the chain: q, u, the Woodbury term, ẇ, H′ and H″ all zero,
 //!   both corrections' parts exactly zero), and with
-//!   `fb_steps::WEIGHT_SLOT_OFF` (ẇ dropped from the product's directions
-//!   and partners, the corrections kept), each missing the reference by
+//!   `fb_steps::WEIGHT_SLOT_OFF` (ẇ dropped from the product's directions,
+//!   the corrections kept), each missing the reference by
 //!   more than ten times its bar somewhere.
 //!
 //! The page refuses two converged weights within the rotation tolerance
