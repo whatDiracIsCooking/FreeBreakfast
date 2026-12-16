@@ -23,34 +23,68 @@ use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::hessian::sum::Hessian;
 
-/// Q, and Qᵀ's rows where `[hessian] coordinates` gives Q: at Qᵀ,
-/// [`Coordinates::to_coordinates`] is Qᵀ P Q, a part in the coordinates
-/// back in Cartesians. Without the key Q is the identity and there is no
-/// Qᵀ, the parts already Cartesian.
+/// Q from `[hessian] coordinates`, its k rows each a coordinate over the
+/// `3 n_atom` Cartesians, k at most `3 n_atom`, and whether the key gave
+/// it; without the key Q is the identity, the parts already Cartesian.
 ///
 /// # Errors
-/// [`Coordinates::new`]'s, `InvalidConfig` for rows the config's check
-/// passed and that are not orthonormal to its 1e-10 transposed.
-pub(super) fn coordinates(shared: &Shared) -> Result<(Coordinates, Option<Coordinates>)> {
+/// [`Coordinates::new`]'s: `InvalidConfig` for rows the config's check
+/// passed and that are not orthonormal to its 1e-10.
+pub(super) fn coordinates(shared: &Shared) -> Result<(Coordinates, bool)> {
     let x = 3 * shared.dims.n_atom;
     let Some(rows) = &shared.options::<Hessian<crate::Scf>>().coordinates else {
-        return Ok((Coordinates::cartesian(x), None));
+        return Ok((Coordinates::cartesian(x), false));
     };
-    // Q and Qᵀ, 3 n_atom squared doubles each on the host.
     let q: Vec<f64> = rows.iter().flatten().copied().collect();
-    let t: Vec<f64> = (0..x * x).map(|k| q[(k % x) * x + k / x]).collect();
-    Ok((Coordinates::new(q, x)?, Some(Coordinates::new(t, x)?)))
+    Ok((Coordinates::new(q, x)?, true))
 }
 
-/// The parts the coordinates' stacks give, `parts`' `x × x` row-major
-/// blocks, back in Cartesians at `back` (Qᵀ's rows, [`coordinates`]'):
-/// Qᵀ P Q each. Row-major in and out, as P read column-major is Pᵀ and Q
-/// Pᵀ Qᵀ is (Q P Qᵀ)ᵀ.
-pub(super) fn to_cartesian(back: &Coordinates, parts: &mut [f64]) {
-    let x = back.k();
-    for block in parts.chunks_exact_mut(x * x) {
-        let cartesian = back.to_coordinates(block);
-        block.copy_from_slice(&cartesian);
+/// The parts the coordinates' stacks give back in Cartesians at Q (the
+/// parent module's "The coordinates"): `parts`' `x × x` row-major slots,
+/// each holding its `k × k` part in the coordinates in its first `k²`,
+/// become Qᵀ P Q each ([`Coordinates::to_cartesian`]). Row-major in and
+/// out, as P read column-major is Pᵀ and Qᵀ Pᵀ Q is (Qᵀ P Q)ᵀ.
+pub(super) fn to_cartesian(q: &Coordinates, parts: &mut [f64]) {
+    let x = q.rows().len() / q.k().max(1);
+    let k = q.k();
+    for slot in parts.chunks_exact_mut(x * x) {
+        let cartesian = q.to_cartesian(&slot[..k * k]);
+        slot.copy_from_slice(&cartesian);
+    }
+}
+
+/// Π = QᵀQ, `x × x`, where `[hessian] coordinates` gives fewer than
+/// `x = 3 n_atom` rows: the projector onto the rows' span, which
+/// `nevpt2_hessian` takes every Cartesian part into (the parent module's
+/// "The coordinates"); `None` otherwise, where Π is the identity.
+pub(super) fn projector(shared: &Shared) -> Option<Vec<f64>> {
+    let x = 3 * shared.dims.n_atom;
+    let rows = shared
+        .options::<Hessian<crate::Scf>>()
+        .coordinates
+        .as_ref()?;
+    (rows.len() < x).then(|| {
+        (0..x * x)
+            .map(|at| rows.iter().map(|r| r[at / x] * r[at % x]).sum())
+            .collect()
+    })
+}
+
+/// Π P Π of an `x × x` part `p` at the projector `pi` ([`projector`]'s),
+/// in place: either order, as Π is symmetric.
+pub(super) fn project(pi: &[f64], p: &mut [f64]) {
+    let x = pi.len().isqrt();
+    #[allow(clippy::disallowed_macros, reason = "Π P, x × x on the host")]
+    let mut pp = vec![0.0; x * x];
+    for i in 0..x {
+        for j in 0..x {
+            pp[i * x + j] = (0..x).map(|l| pi[i * x + l] * p[l * x + j]).sum();
+        }
+    }
+    for i in 0..x {
+        for j in 0..x {
+            p[i * x + j] = (0..x).map(|l| pp[i * x + l] * pi[l * x + j]).sum();
+        }
     }
 }
 
@@ -144,14 +178,16 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     let (n_atom, m, q) = (dims.n_atom, dims.n_ao, dims.eri.n_aux);
     let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
     let (count, dim) = (pairs.count(), vector.len());
+    // The coordinates' count, k: Qᵀ is x × k.
+    let coords = q_t.len() / x;
     let (lambda_o, lambda_c) = cartesian.lambda;
     {
         let stream = held.gpu(GPU0).stream();
         for (stack, len) in [(&mut *h_dot, m2), (&mut *b_dot, qm2), (&mut *kappa, m2)] {
-            stream.zero(&mut part_mut(stack, 0, x * len))?;
+            stream.zero(&mut part_mut(stack, 0, coords * len))?;
         }
         for (stack, len) in [(&mut *c_dot, dim), (&mut *lambda_q, count)] {
-            stream.zero(&mut part_mut(stack, 0, x * len))?;
+            stream.zero(&mut part_mut(stack, 0, coords * len))?;
         }
     }
     let mut found = Found {
@@ -221,7 +257,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
             found.max_kappa_oo = found.max_kappa_oo.max(got.inactive.max_kappa_oo);
             found.max_theta = found.max_theta.max(got.max_theta);
             found.theta.extend(got.theta);
-            let into = &mut part_mut(c_dot, 0, x * dim);
+            let into = &mut part_mut(c_dot, 0, coords * dim);
             let chunk = part(&*c_chunk, 0, k * dim);
             accumulate(held.gpu(GPU0), (q_t, x), (first, k), (chunk, dim), into)?;
         } else {
@@ -251,7 +287,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
             (&*b_chunk, qm2, &mut *b_dot),
             (&*k_chunk, m2, &mut *kappa),
         ] {
-            let into = &mut part_mut(stack, 0, x * rows);
+            let into = &mut part_mut(stack, 0, coords * rows);
             accumulate(
                 gpu,
                 (q_t, x),
@@ -265,12 +301,12 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     // A QD state's ċ is the tangents' own, ξ with θ's rotations, taken in
     // the walk above.
     if qd.is_none() {
-        let into = &mut part_mut(c_dot, 0, x * dim);
+        let into = &mut part_mut(c_dot, 0, coords * dim);
         accumulate(gpu, (q_t, x), (0, x), (lambda_c, dim), into)?;
     }
-    let into = &mut part_mut(lambda_q, 0, x * count);
+    let into = &mut part_mut(lambda_q, 0, coords * count);
     accumulate(gpu, (q_t, x), (0, x), (lambda_o, count), into)?;
-    for i in 0..x {
+    for i in 0..coords {
         let column = part(&*lambda_q, i * count, count);
         pairs.unpack(gpu, &column, &mut part_mut(kappa_nr, i * m2, m2))?;
     }

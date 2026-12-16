@@ -184,18 +184,21 @@ pub(super) fn l_ab(
 
 /// The parts into `parts`, `x × x` blocks in [`PARTS`](super::files::PARTS)' order, `x 3
 /// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
-/// λ^y in both orders and λ^xᵀ Y_y, from the CP columns `lambda`, I^x Z
-/// `lxl` and Y = T(·, Λ, Z) `y`, a column of the operator's layout a
-/// coordinate each; then the product's, the three rotation terms' and
-/// PC's degenerate pairs' (0 where it is empty, as under SC), each `x ×
-/// x` column-major; a QD state's three past them zeroed.
+/// λ^y in both orders and λ^xᵀ Y_y over the `x` Cartesians, from the CP
+/// columns `lambda`, I^x Z `lxl` and Y = T(·, Λ, Z) `y`, a column of the
+/// operator's layout a Cartesian each; then the product's, the three
+/// rotation terms' and PC's degenerate pairs' (0 where it is empty, as
+/// under SC), each `k × k` column-major over the k coordinates, row-major
+/// in its block's first `k²` for `to_cartesian` to bring back; a QD
+/// state's three past them zeroed.
 ///
 pub(super) fn pair<'p>(
     parts: &'p mut [f64],
     (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
     (hvp, rotation): (&[f64], [&[f64]; 4]),
+    x: usize,
 ) -> &'p mut [f64] {
-    let x = hvp.len().isqrt();
+    let k = hvp.len().isqrt();
     let size = lxl.len() / x.max(1);
     // A QD state's own, zero until it writes them.
     parts[8 * x * x..].fill(0.0);
@@ -207,12 +210,16 @@ pub(super) fn pair<'p>(
             let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
             z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
             z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
-            product[i * x + j] = hvp[i + x * j];
+        }
+    }
+    for i in 0..k {
+        for j in 0..k {
+            product[i * k + j] = hvp[i + k * j];
             for (to, from) in [&mut *tau, &mut *kappa, &mut *koo, &mut *degenerate]
                 .into_iter()
                 .zip(rotation)
             {
-                to[i * x + j] = from.get(i + x * j).copied().unwrap_or(0.0);
+                to[i * k + j] = from.get(i + k * j).copied().unwrap_or(0.0);
             }
         }
     }

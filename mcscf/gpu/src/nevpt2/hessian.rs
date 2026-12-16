@@ -12,8 +12,10 @@
 //! # Coordinates
 //!
 //! The Hessian is in k coordinates q_i = Σ_x Q_ix R_x ([`Coordinates`]:
-//! orthonormal rows, the Cartesian ones when none), every bilinear part
-//! Q P Qᵀ ([`Coordinates::to_coordinates`]), and the product along each
+//! orthonormal rows, k at most the Cartesians', the Cartesian ones when
+//! none), every bilinear part Q P Qᵀ ([`Coordinates::to_coordinates`]),
+//! reported in Cartesians as Qᵀ H Q ([`Coordinates::to_cartesian`]: over
+//! the rows' span where they are fewer), and the product along each
 //! coordinate's own t_i = Σ_x Q_ix t_x. That is not bookkeeping: an empty
 //! SC perturber a direction populates takes the ray's limit at that
 //! direction's η, so the product is not linear in the direction there.
@@ -305,6 +307,55 @@ impl Coordinates {
                 let qjy = q[j * n + y];
                 for i in 0..k {
                     out[i + k * j] += qp[i + k * y] * qjy;
+                }
+            }
+        }
+        out
+    }
+
+    /// Qᵀ H Q of a `k × k` matrix `h` in the coordinates (column-major),
+    /// `n_x × n_x` column-major: H reported in Cartesians. At k = n_x it
+    /// undoes [`Self::to_coordinates`]; at fewer rows it is H embedded
+    /// in the rows' span, Q (Qᵀ H Q) Qᵀ = H, and zero on what they leave.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::hessian::Coordinates;
+    ///
+    /// let s = std::f64::consts::FRAC_1_SQRT_2;
+    /// // One coordinate, (x₀ + x₁) / √2, of three Cartesians.
+    /// let q = Coordinates::new(vec![s, s, 0.0], 3).unwrap();
+    /// let p = q.to_cartesian(&[2.0]);
+    /// assert!((p[0] - 1.0).abs() < 1e-15 && (p[1] - 1.0).abs() < 1e-15 && p[2] == 0.0);
+    /// assert!((q.to_coordinates(&p)[0] - 2.0).abs() < 1e-15);
+    /// ```
+    #[must_use]
+    #[debug_requires(eq!(h.len(), self.k() * self.k()), "H is k²")]
+    pub fn to_cartesian(&self, h: &[f64]) -> Vec<f64> {
+        let (k, n) = (self.k(), self.n_x);
+        let q = &self.rows;
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "two n_x-sized products on the host"
+        )]
+        let mut hq = vec![0.0; k * n];
+        for y in 0..n {
+            for j in 0..k {
+                let qjy = q[j * n + y];
+                for i in 0..k {
+                    hq[i + k * y] += h[i + k * j] * qjy;
+                }
+            }
+        }
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "two n_x-sized products on the host"
+        )]
+        let mut out = vec![0.0; n * n];
+        for y in 0..n {
+            for i in 0..k {
+                let hiy = hq[i + k * y];
+                for x in 0..n {
+                    out[x + n * y] += q[i * n + x] * hiy;
                 }
             }
         }

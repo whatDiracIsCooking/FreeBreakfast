@@ -103,12 +103,13 @@ pub struct HessianTable {
     /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
     /// line, under any other method.
     pub root: Option<usize>,
-    /// Beside `[nevpt2]`, the coordinates the Hessian is taken in, `3 n_atom`
-    /// rows of `3 n_atom`, finite and orthonormal to 1e-10, each a coordinate
-    /// over the Cartesians in the atoms' order (`docs/nevpt2_hessian.md`,
-    /// "Config"). Absent, the Cartesians; refused, `InvalidConfig` at the
-    /// table's line naming the key and what failed, past those or under any
-    /// other method.
+    /// Beside `[nevpt2]`, the coordinates the Hessian is taken in, from one
+    /// to `3 n_atom` rows of `3 n_atom`, finite and orthonormal to 1e-10,
+    /// each a coordinate over the Cartesians in the atoms' order; fewer
+    /// rows than `3 n_atom` take the Hessian over their span alone
+    /// (`docs/nevpt2_hessian.md`, "Config"). Absent, the Cartesians;
+    /// refused, `InvalidConfig` at the table's line naming the key and what
+    /// failed, past those or under any other method.
     pub coordinates: Option<Vec<Vec<f64>>>,
     /// Beside `[nevpt2]` at `contraction = "pc"`, PC's conditioning floor
     /// for every PC part ([`HessianTable::floor`]); refused, `InvalidConfig`
@@ -188,28 +189,29 @@ impl Table for HessianTable {
 }
 
 /// `[hessian] coordinates`, `table`'s, at `at`, `[hessian]`'s line:
-/// `InvalidConfig` naming the key where it is not square, its side not
-/// `3 n_atom`, an entry not finite, or an element of `Q Qᵀ − 1` past 1e-10,
-/// naming the side or the largest; absent, nothing.
+/// `InvalidConfig` naming the key where it has no rows or more than
+/// `3 n_atom`, a row not of `3 n_atom`, an entry not finite, or an element
+/// of `Q Qᵀ − 1` past 1e-10, naming the row, the count or the largest;
+/// absent, nothing.
 pub(crate) fn coordinates(table: &HessianTable, dims: &Dims, at: &str) -> Result<()> {
     let refused = |why: String| Err(Error::config(format!("{at}: [hessian] coordinates {why}")));
-    let q = table.coordinates.as_deref().unwrap_or_default();
-    let (side, n) = (q.len(), 3 * dims.n_atom);
-    if let Some((i, row)) = q.iter().enumerate().find(|(_, row)| row.len() != side) {
-        return refused(format!(
-            "is not square: {side} rows, row {i} of {}",
-            row.len()
-        ));
+    let Some(q) = table.coordinates.as_deref() else {
+        return Ok(());
+    };
+    let (k, n) = (q.len(), 3 * dims.n_atom);
+    if k == 0 || k > n {
+        return refused(format!("has {k} rows: give from 1 to 3 n_atom = {n}"));
     }
-    if table.coordinates.is_some() && side != n {
-        return refused(format!("is of side {side}, not 3 n_atom = {n}"));
+    if let Some((i, row)) = q.iter().enumerate().find(|(_, row)| row.len() != n) {
+        return refused(format!("row {i} is of {}, not 3 n_atom = {n}", row.len()));
     }
-    let pairs = (0..side).flat_map(|i| (0..side).map(move |j| (i, j)));
-    if let Some((i, j)) = pairs.clone().find(|&(i, j)| !q[i][j].is_finite()) {
+    let entries = (0..k).flat_map(|i| (0..n).map(move |j| (i, j)));
+    if let Some((i, j)) = entries.clone().find(|&(i, j)| !q[i][j].is_finite()) {
         return refused(format!("[{i}][{j}] = {}, which is not finite", q[i][j]));
     }
     let dot = |i: usize, j: usize| -> f64 { q[i].iter().zip(&q[j]).map(|(x, y)| x * y).sum() };
     let error = |(i, j): (usize, usize)| (dot(i, j) - f64::from(u8::from(i == j))).abs();
+    let pairs = (0..k).flat_map(|i| (0..k).map(move |j| (i, j)));
     if let Some((i, j)) = pairs.max_by(|&a, &b| error(a).total_cmp(&error(b)))
         && error((i, j)) > 1e-10
     {

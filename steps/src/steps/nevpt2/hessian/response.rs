@@ -119,7 +119,8 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// `nevpt2_response`'s a + p.
 ///
 /// Stages 3 to 5 and H′ and H″ are along the coordinates, and their parts
-/// come back to Cartesians as Qᵀ P Q. Its `Output` is the thirteen parts
+/// come back to Cartesians as Qᵀ P Q (with fewer than 3 n_atom rows, in the
+/// rows' span). Its `Output` is the thirteen parts
 /// by name, `3 n_atom × 3 n_atom` each in Cartesians (a QD state's three,
 /// `cp`, `root_hessian` and `zeta`, zero at one root, and the two
 /// corrections zero at fixed weights), and the report, whose coordinates
@@ -243,7 +244,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
-    /// coordinates' (`InvalidConfig` for rows not orthonormal transposed), the
+    /// coordinates' (`InvalidConfig` for rows not orthonormal), the
     /// tangents' (`Numerical` for a degenerate inactive pair SC refuses),
     /// PC's degenerate pair (`Unsupported`, #3367), the mixing refusal's
     /// (`Numerical`, "use PC-NEVPT2"), and the product's (SC's
