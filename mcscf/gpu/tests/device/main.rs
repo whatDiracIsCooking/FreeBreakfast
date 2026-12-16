@@ -45,6 +45,7 @@ mod nevpt2_pc_couplings_hvp_device;
 mod nevpt2_pc_couplings_walk_device;
 mod nevpt2_pc_device;
 mod nevpt2_pc_held_pool_device;
+mod nevpt2_pc_hessian_product_chunks_device;
 mod nevpt2_pc_hessian_product_device;
 mod nevpt2_pc_hvp_device;
 mod nevpt2_pc_hvp_walk_device;

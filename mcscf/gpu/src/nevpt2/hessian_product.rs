@@ -249,10 +249,13 @@
 //! backwards runs each class with a solve as `pc_adjoint`'s own walk with
 //! its report on the caller's [`HeldPool`] (U, V, M and M_Δ each a
 //! [`Pooled`] slab, [`pc_hessian_product_pool`]'s, back in the pool when
-//! the chunk's next walk backwards or the call's end drops them), keeping
-//! its S, K and S₁ in one store held across a chunk's directions, and
-//! Sijrs as SC's; along each direction each class's
-//! second order is `pc_hvp`'s at that base walk and its matrices, the kept
+//! the call's end drops them), keeping its S, K and S₁ in one store held
+//! across the call's directions: the first chunk's walk backwards fills
+//! the store and keeps the base walks, and every later chunk's is the
+//! fixed walk at them (`docs/nevpt2_hessian.md`, "PC"), so
+//! every chunk reads one set of matrices; and Sijrs as SC's; along each
+//! direction each class's second order is `pc_hvp`'s at that base walk
+//! and its matrices, the kept
 //! span's rotation in ([`Rotation::In`]: the derivative wherever the cut
 //! drops a mode), and Sijrs's SC's. Then each class's Schur lift
 //! ([`class_lift`]) along the direction's CI part u, the path c(t) =
@@ -271,7 +274,8 @@
 //! solve as `pc_adjoint`'s `class_couplings_walk`, its bras beside it, its
 //! report on the caller's [`HeldPool`] (every ket's,
 //! [`pc_hessian_product_pool`]'s at the roots) and its S, K and S₁ kept in
-//! one store of every ket's, and
+//! one store of every ket's, the first chunk's, every later chunk's walk
+//! backwards each ket's fixed walk at them, and
 //! Sijrs SC's at tr W; along each direction, first the Schur lift on every
 //! model state (`qd_hvp`'s `pc_effective_hamiltonian_lifts`), a block
 //! [`PcQdLifts::refused`] along the direction and its partner refused
@@ -3712,10 +3716,18 @@ struct PcQdWalks<'s, I> {
 /// `class_couplings_walk` with its report on `pool` and its S, K and S₁
 /// kept in `store`, ket after ket: it returns the n² elements and the base
 /// walks, per ket and class (Sijrs's empty), as
-/// [`pc_effective_hamiltonian_hvp`] takes them. Sijrs is SC's at tr W.
+/// [`pc_effective_hamiltonian_hvp`] takes them. With `held` an earlier
+/// call's base walks (not empty), each ket's class is instead the fixed
+/// walk at that held set and `store`'s matrices, and no base walk is
+/// returned: every chunk of directions reads one set of matrices
+/// (`docs/nevpt2_hessian.md`, "PC"). Sijrs is SC's at tr W.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the QD walk's, the floor, the store and PC's ends"
+    reason = "the QD walk's, the floor, the held walks and store, and PC's ends"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the held walks beside the store, the scratch and the flag they read"
 )]
 #[allow(
     clippy::disallowed_macros,
@@ -3731,7 +3743,8 @@ fn pc_qd_walk_back<H, I>(
     (lambda, frozen): (&mut PartMut<'_, f64>, usize),
     transition: &mut Handoff<'_>,
     (host, host_info, pool): (&mut Option<H>, &mut Option<I>, &HeldPool),
-    (store, scratch, info): (
+    (held, store, scratch, info): (
+        &[Held<Pooled>],
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, i32>,
@@ -3765,6 +3778,14 @@ where
         g: Vec::new(),
     };
     let mut elements: Vec<Vec<pc::ClassEnergy>> = vec![Vec::new(); n * n];
+    let fill = held.is_empty();
+    if !fill && held.len() != n * Class::ALL.len() {
+        return Err(Error::config(format!(
+            "{QD_PC_WHO}: {} held walks for {n} kets of {} classes",
+            held.len(),
+            Class::ALL.len()
+        )));
+    }
     let mut bases = Vec::new();
     let (first, rest) = bars.split_at_mut(1);
     let shared = &mut first[0];
@@ -3784,28 +3805,59 @@ where
                     for i in 0..n {
                         elements[at(i, j)].push(none());
                     }
-                    bases.push(Held::empty());
+                    if fill {
+                        bases.push(Held::empty());
+                    }
                     continue;
                 }
                 let len = matrices_len(class, counts);
-                let (own, couplings, base) = class_couplings_walk_pooled(
-                    gpu,
-                    class,
-                    counts,
-                    &blocks,
-                    (&pairs[at(j, j)], w[at(j, j)]),
-                    &bras,
-                    (batch, floor),
-                    None::<(&Held, _)>,
-                    &mut on,
-                    &mut pair_bars,
-                    (&mut *lambda, frozen),
-                    (Some(&mut part_mut(store, offset, len)), pool),
-                    (&mut *host, &mut *host_info),
-                    &mut work,
-                    &mut *info,
-                )
-                .map_err(of_state(j))?;
+                let ket = (&pairs[at(j, j)], w[at(j, j)]);
+                let (own, couplings) = if fill {
+                    let (energy, couplings, base) = class_couplings_walk_pooled(
+                        gpu,
+                        class,
+                        counts,
+                        &blocks,
+                        ket,
+                        &bras,
+                        (batch, floor),
+                        None::<(&Held, _)>,
+                        &mut on,
+                        &mut pair_bars,
+                        (&mut *lambda, frozen),
+                        (Some(&mut part_mut(store, offset, len)), pool),
+                        (&mut *host, &mut *host_info),
+                        &mut work,
+                        &mut *info,
+                    )
+                    .map_err(of_state(j))?;
+                    bases.push(base);
+                    (energy, couplings)
+                } else {
+                    let c = Class::ALL.iter().position(|&x| x == class).unwrap_or(0);
+                    let (energy, couplings, _) = pc_adjoint::couplings_walk(
+                        gpu,
+                        class,
+                        counts,
+                        &blocks,
+                        ket,
+                        &bras,
+                        (batch, floor),
+                        Some((
+                            &held[j * Class::ALL.len() + c],
+                            Some(part(&*store, offset, len)),
+                        )),
+                        &mut on,
+                        &mut pair_bars,
+                        (&mut *lambda, frozen),
+                        (None, false),
+                        (&mut *host, &mut *host_info),
+                        &mut work,
+                        &mut *info,
+                    )
+                    .map_err(of_state(j))?;
+                    (energy, couplings)
+                };
                 offset += len;
                 for (&i, c) in others.iter().zip(couplings) {
                     elements[at(i, j)].push(pc::ClassEnergy {
@@ -3820,7 +3872,6 @@ where
                     g: Vec::new(),
                     ..own
                 });
-                bases.push(base);
             }
         }
         for (b, &i) in others.iter().enumerate() {
@@ -4096,8 +4147,8 @@ where
                         info,
                         host_info,
                     } = &mut *held;
-                    // The last chunk's base walks back in the pool first.
-                    bases.clear();
+                    // The first chunk's base walks fill the store; every
+                    // later chunk's are the fixed walks at them.
                     let (elements, walked) = pc_qd_walk_back(
                         gpu,
                         &counts,
@@ -4107,9 +4158,11 @@ where
                         lambda,
                         transition,
                         (host, &mut **host_info, pool),
-                        (store, scratch, info),
+                        (&*bases, store, scratch, info),
                     )?;
-                    *bases = walked;
+                    if bases.is_empty() {
+                        *bases = walked;
+                    }
                     Ok(elements)
                 },
                 |x: &QdBuilt<'_>,
@@ -4536,11 +4589,13 @@ where
                         host_info,
                     } = &mut *held;
                     let (blocks, inputs) = (x.blocks(), x.inputs());
-                    bases.clear();
+                    // The first chunk's base walks fill the store; every
+                    // later chunk's are the fixed walks at them.
+                    let own = bases.is_empty();
                     #[allow(clippy::disallowed_methods, reason = "eight class energies")]
                     let mut classes = Vec::with_capacity(Class::ALL.len());
                     let mut at = 0;
-                    for &class in &Class::ALL {
+                    for (c, &class) in Class::ALL.iter().enumerate() {
                         if class == Class::Sijrs {
                             classes.push(pc_adjoint::class_energy_adjoint(
                                 gpu,
@@ -4557,31 +4612,55 @@ where
                                 scratch,
                                 info,
                             )?);
-                            bases.push(Held::empty());
+                            if own {
+                                bases.push(Held::empty());
+                            }
                             continue;
                         }
                         let len = matrices_len(class, &counts);
                         let (mut no_bras, mut scratch) = split_at_mut(scratch, 0);
-                        let (energy, _, base) = class_couplings_walk_pooled(
-                            gpu,
-                            class,
-                            &counts,
-                            &blocks,
-                            (&inputs, 1.0),
-                            &[],
-                            (batch, floor),
-                            None::<(&Held, _)>,
-                            bars,
-                            &mut no_bras,
-                            (&mut *lambda, frozen),
-                            (Some(&mut part_mut(store, at, len)), pool),
-                            (host, host_info),
-                            &mut scratch,
-                            info,
-                        )?;
+                        let energy = if own {
+                            let (energy, _, base) = class_couplings_walk_pooled(
+                                gpu,
+                                class,
+                                &counts,
+                                &blocks,
+                                (&inputs, 1.0),
+                                &[],
+                                (batch, floor),
+                                None::<(&Held, _)>,
+                                bars,
+                                &mut no_bras,
+                                (&mut *lambda, frozen),
+                                (Some(&mut part_mut(store, at, len)), pool),
+                                (host, host_info),
+                                &mut scratch,
+                                info,
+                            )?;
+                            bases.push(base);
+                            energy
+                        } else {
+                            pc_adjoint::couplings_walk(
+                                gpu,
+                                class,
+                                &counts,
+                                &blocks,
+                                (&inputs, 1.0),
+                                &[],
+                                (batch, floor),
+                                Some((&bases[c], Some(part(&*store, at, len)))),
+                                bars,
+                                &mut no_bras,
+                                (&mut *lambda, frozen),
+                                (None, false),
+                                (host, host_info),
+                                &mut scratch,
+                                info,
+                            )?
+                            .0
+                        };
                         at += len;
                         classes.push(energy);
-                        bases.push(base);
                     }
                     let total = classes.iter().map(|c| c.energy).sum();
                     let classes = <[pc::ClassEnergy; 8]>::try_from(classes)

@@ -853,15 +853,6 @@ report and `hessian.json` gain `degenerate_pairs`, `degenerate_clusters`
 and `rotation_shift` (empty, empty and 0 with no pair, where the path is
 not entered and the part is +0.0). The QD form is #4215's.
 
-**The product's floor at the cut (#1318).** Within one
-`pc_hessian_product` call every walk at the base inputs reads the base
-walk's S, K and S₁, its one store. Across the call's chunks of directions
-the store is refilled by each chunk's base walk, a departure from
-`cpp-final`'s one `PcMatrixStore` across chunks that #1318 measured at
-pc_plus (asymmetry 4.3e-9 against 1.6e-8 rebuilt). Every case here takes
-its directions in one chunk, so none shows it; the store held across the
-chunks is `hessian_product`'s (#4201).
-
 ## Open shells
 
 Every statement above is over spin-summed RDMs and spin-free operators:
