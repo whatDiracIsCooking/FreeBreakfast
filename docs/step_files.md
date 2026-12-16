@@ -481,9 +481,9 @@ on `<case>.toml` beside it, written whole as a run writes it: the record
 every step that writes by default, the SCF's, and of a downstream step
 whose table the config spells past the SCF's with `write = true`, the
 CCSD's amplitudes (`h2o_ccpvdz`, and `h2o_ccpvdz_fc` with oxygen's 1s
-frozen, the same SCF) and the CASSCF's files (`h2o_ccpvdz_cas44`, the
-same SCF, `h2co_ccpvdz_sa2` and `h2co_skew_ccpvdz_sa3`). A directory
-holds one downstream step's: a run has one correlated method. `provenance.json` there names the command, the
+frozen, the same SCF) and the CASSCF's files (`h2co_ccpvdz_sa2` and
+`h2co_skew_ccpvdz_sa3`). A directory holds one downstream step's: a run
+has one correlated method. `provenance.json` there names the command, the
 card and the revision. Each config is the
 reference's geometry, charge, multiplicity and sets, the SCF at the tight
 tolerances the references take; PySCF's orbitals are no source, its

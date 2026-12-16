@@ -99,14 +99,6 @@ fn water_in_cc_pvdz_with_its_core_frozen_holds() {
     holds("h2o_ccpvdz_fc");
 }
 
-/// The same water's SCF and its CAS(4,4) over the active orbitals
-/// [2, 3, 5, 6], `casscf_gradient.json`'s `h2o_ccpvdz`.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn water_in_cc_pvdz_with_its_cas_4_4_holds() {
-    holds("h2o_ccpvdz_cas44");
-}
-
 /// Formaldehyde's SA-2 CAS(4e,3o) at equal weights,
 /// `casscf_gradient.json`'s `h2co_ccpvdz_sa2`.
 #[test]
@@ -297,7 +289,7 @@ fn a_planted_stale_ccsd_is_found() {
     assert!(why.contains(&common::rewrite_command(case)), "{why}");
 }
 
-/// Water's CASSCF fixture with its CI vector's largest coefficient moved
+/// Formaldehyde's SA-2 CASSCF fixture with its CI's largest coefficient moved
 /// by 1e-3, copied into a directory of its own with the SCF's files: the
 /// restart re-converges the CI from it, so the check finds the file's CI
 /// off the tree's and says how to write it again.
@@ -305,7 +297,7 @@ fn a_planted_stale_ccsd_is_found() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_casscf_is_found() {
     let _card = common::hold_the_card();
-    let case = "h2o_ccpvdz_cas44";
+    let case = "h2co_ccpvdz_sa2";
     let from = common::runs().join(case);
     let dir = common::fresh_output("runs_planted_stale_casscf");
     std::fs::create_dir(&dir).unwrap();

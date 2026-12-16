@@ -6,7 +6,9 @@
 //! JSON. The SCF is loaded from the geometry's committed run directory,
 //! and the CASSCF too where it holds one at the case's active space and
 //! roots (`common::loaded`; `docs/testing.md`, "The steps' tests"), which
-//! is H₂O's and H₂CO's, converged tighter than the cases ask.
+//! is H₂CO's, converged tighter than the cases ask. H₂O's CAS(4,4) is
+//! not held: its case is the one reader, and a directory's guard costs
+//! more card time than the CASSCF it would save.
 //!
 //! **The bars, by analysis, one run** (`docs/casscf_gradient.md`, "The
 //! bars").
@@ -185,7 +187,7 @@ fn matches_pyscf(name: &str, fixture: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2o_gradient_matches_pyscfs_df_casscf() {
-    matches_pyscf("h2o_ccpvdz", "h2o_ccpvdz_cas44");
+    matches_pyscf("h2o_ccpvdz", "h2o_ccpvdz");
 }
 
 /// CH₂'s triplet CAS(6,6) cc-pVDZ from the ROHF, the multiplicity refusal
