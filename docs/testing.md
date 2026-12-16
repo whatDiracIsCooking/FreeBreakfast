@@ -1244,7 +1244,9 @@ than `NIGHTLY_STALE_HOURS` (36, `devtools/config.sh`), or is a FAIL, and says
 "no nightly has run here" when there is none but the timer is installed. Lines
 with `ref=`, or the C++ tree's old `run=reduced`, do not count. With no line
 and no timer unit, a VM or another box not meant to run the nightly, it is a
-note, not a warning. On the host, doctor also shows the timer's last and next
+note, not a warning; with no line where the timer cannot be asked (the
+container), the note says it cannot be checked from there, never that there
+is no timer. On the host, doctor also shows the timer's last and next
 trigger, and the service's last result when it is not `success`; in the
 container there is no systemd user manager, and it says so.
 
@@ -4127,7 +4129,10 @@ nightly's ("How to tell it ran", above): a FAIL, or a PASS older than
 eight days (`WEEKLY_HOURS`, a week and a day's slack), is a warning, and
 so is none at all on a box that runs the nightly, its timer installed or
 a nightly line on record (which the container reads too), whether or not
-the weekly's timer is installed. A box that runs neither is a note.
+the weekly's timer is installed. A box that runs neither is a note, and
+so is none at all where the timers cannot be asked, the container with no
+night on record: it says the timer cannot be checked from there, never
+that none is installed and never ok.
 `test.py push` and `pr` print it as one `WARNING weekly:` line, and never
 fail on it; `devtools/doctor.sh` reports it under `weekly`, and on the
 host a weekly timer missing beside an installed nightly timer is a
