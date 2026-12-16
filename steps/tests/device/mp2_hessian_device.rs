@@ -487,7 +487,7 @@ const KEPT_FILES: [&str; 7] = [
 /// each of [`KEPT_FILES`] missing is refused at a dry setup.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain twice;
-/// `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+/// `waters_hessian_matches_the_reference` is its
 /// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -578,7 +578,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
 /// 2.9e-2 τ and 0.12 τ an element; and the default's the reference's.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain twice;
-/// `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+/// `waters_hessian_matches_the_reference` is its
 /// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

@@ -2516,13 +2516,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `a_loaded_hessian_response_gives_the_same_hessian`
   (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, the second loading `hessian_response` from the first's files;
-  `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+  `waters_hessian_matches_the_reference` is its
   family's representative.
 - `fb-steps`' `the_default_triangle_gives_the_mo_store_s_hessian`
   (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, its CPHF over the explicit orbital Hessian, the default, and
   over the MO store;
-  `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+  `waters_hessian_matches_the_reference` is its
   family's representative.
 - `fb-integrals-host`' `the_metric_cubic_is_the_hessians_central_difference`
   (`tests/host/df_metric_cubic.rs`), the metric's third derivative of the skew
