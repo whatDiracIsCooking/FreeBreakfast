@@ -79,7 +79,8 @@ strongly contracted (SC) and partially contracted (PC) $n$-electron valence
 state perturbation theory (NEVPT2) energies of a CASSCF reference, their
 quasidegenerate (QD) effective Hamiltonians over a state-averaged CASSCF,
 the analytic nuclear gradient of every one of them, the analytic nuclear
-Hessian of single-state SC and PC and of an SC-QD state, the QD interstate
+Hessian of single-state SC and PC and of an SC- or PC-QD state at fixed
+or dynamic weights, the QD interstate
 coupling and derivative (nonadiabatic) coupling, and what a QD
 minimum-energy conical intersection search needs. Everything is density
 fitted and runs on the device. The organising idea is that every
@@ -93,6 +94,11 @@ The Hessian is the same idea one order up: the energy's tangent along each
 coordinate's first-order response, forward over the reverse pass, against
 $3N$ CP-CASSCF responses and the gradient's own multipliers; a QD state's
 adds one closed-form eigenvector term built from the interstate couplings.
+A dynamically weighted reference, whose weights follow the reference's
+energies, adds the weights as one more parameter block: the CP solve by a
+rank-$n$ Woodbury correction, the reference energies taken at the
+gradient's mix, and two corrections from the weight function's first and
+second derivatives.
 No derivative is written by hand beyond a few scalar finishes, and no
 finite difference appears in any production path except those that are
 exact: the Hessian-vector products' bars at fixed multipliers are
@@ -1422,8 +1428,9 @@ analytic gradient (\#3372).
 \paragraph{PC: thin kept spectra and degenerate pairs.} A class whose
 \code{kept} is below $10^{-10}$ of its $\sigma_{\max}$ is refused, naming
 the floor that would cut it (\#917; \#943 reaches it at a C$_{2v}$
-formaldehyde CAS(6,6)). A degenerate inactive pair (gap below
-$10^{-6}\,E_h$) is not refused (\#1268). $\kappa^x_{oo}$ is not a division the
+formaldehyde CAS(6,6)). A degenerate inactive pair, two core or two
+virtual orbitals under PC's reach $|\eps_p - \eps_q| < 10^{-4}\,E_h$, is
+not refused (\#1268, \#3367, \#3369). $\kappa^x_{oo}$ is not a division the
 state determines there, but PC is invariant to the pair's rotation: written
 with $f$'s whole inactive blocks its energy $\tilde E$ is a resolvent in
 them, smooth where two orbital energies meet, and the canonical evaluation
@@ -1442,8 +1449,15 @@ within the pair, where $\delta$ is a split of the diagonal: by $\pi/4$ it
 is $\delta$, by $\pi/8$ $(d + \delta)/\sqrt2$ with $d$ the pair's own split.
 No term divides by the gap; the turned basis is exact at a degenerate pair
 and $O(\mathrm{gap})$ off one (\code{cpp-final:src/hessian/README.md}, ``A
-degenerate inactive pair''). A cluster of three or more such orbitals is
-not taken (Unsupported).
+degenerate inactive pair''), and the reach sits between that bias and the
+division's rounding, whose $1/\mathrm{gap}^2$ parts cancel at the price of
+digits. A cluster, three or more orbitals such pairs chain together, is
+taken whole (\#1314): every pair within it, $M_{PP'}$ of two pairs sharing
+an orbital by polarization along $Y = \delta_P + \delta_{P'}$ in the basis
+that diagonalizes it. A cluster past six orbitals falls back to disjoint
+pairs, the closest first and the rest divided, and is refused
+(Unsupported) only where pairs under $10^{-6}\,E_h$ still join more than
+six.
 
 \paragraph{PC near a degenerate pair, measured.} \code{h2co\_neardeg\_sto3g}'s
 virtual pair is $6\times10^{-3}\,E_h$ apart, $\max|\kappa^x_{oo}| = 21.8$, and
@@ -2090,7 +2104,8 @@ at $n = 1$ (\S\ref{sec:hess-response}):
   $f^{\mathrm{SA}}$ is taken before step 2's $\theta$ is added and serves
   both. The degenerate-pair rule is the single-state one ($10^{-6}\,E_h$,
   $10^{-8}$): SC refuses, naming the pair and the coordinate, and PC
-  records it.
+  records it, with every pair and cluster within its reach of
+  $10^{-4}\,E_h$ (\S\ref{sec:hess-refusals}).
 \end{enumerate}
 Eq.~\eqref{eq:qd-theta} is a second $1/\text{gap}$, this time the CASSCF
 root gap, and it enters Eq.~\eqref{eq:qd-hessW} quadratically. Unlike in a
@@ -2320,6 +2335,284 @@ $(\gamma^\zeta, \Gamma^\zeta)$, which has no core energy
 The integrals' curvature of $\mathcal E^{\mathrm{corr}}[W]$ is the same
 forward-over-reverse pass as $\Lag_{Ax}$'s NEVPT2 part, paired with
 $(h^B, B^B)$, and is again inside the product along $t$.
+
+\subsection{A dynamically weighted reference}
+\label{sec:qd-dw}
+
+So far the weights $w_r$ were numbers. With \code{[casscf]
+dynamic\_weights\_beta = }$\beta$ in the input (in place of
+\code{weights}; the two together are refused) they are functions of the
+reference's own energies \cite{deskevich2004}:
+\begin{equation}
+  w_r(E) = \frac{\operatorname{sech}^2\beta(E_r - E_0)}{\sum_s\operatorname{sech}^2\beta(E_s - E_0)},
+  \qquad
+  W'_{rs} = \frac{\partial w_r}{\partial E_s},\qquad
+  W''_{rst} = \frac{\partial^2 w_r}{\partial E_s\,\partial E_t},
+  \label{eq:dw-w}
+\end{equation}
+with $E_0$ the lowest root's energy. The weights sum to one and do not
+change under a common shift of the energies, so every row, column and
+slab of $W'$ and $W''$ sums to zero. $W'$ is not symmetric. The converged
+reference is the fixed-weight state average at the weights it ends on,
+and the orbitals satisfy $\sum_r w_r(E)\,\mathsf g_r = 0$, with
+$\mathsf g_r = \partial E_r/\partial x_c$ the roots' own gradients over
+the CASSCF parameters $x_c = (\kappa_{\mathrm{nr}}, \{\xi_r\}, \Theta)$.
+Collect them as $\mathsf G = [\mathsf g_r]$. At eigenvectors $\mathsf G$
+has orbital rows only: $E_r$ is stationary in its own CI vector and in
+every rotation among the roots.
+
+\code{docs/nevpt2\_hessian.md}, ``Dynamic weights'', is the design of
+record, and this section derives it; it builds on the same section of
+\code{docs/casscf\_hessian.md} and of \code{docs/nevpt2\_gradient.md}.
+The whole Hessian is built in the Rust tree, under SC (\#4158) and PC
+(\#3371), with term~(ii) at the dynamically weighted couplings (\#4230).
+
+\subsubsection{What changes, and what does not}
+
+\begin{itemize}
+\item \textbf{Every pair rotates in the solve.} Two roots of distinct
+  energies have distinct weights, so every $\theta_{sr}$ is a CP
+  parameter, a $\Theta$ row of the solve. No rotation is taken in closed
+  form, $\zeta = 0$, and
+  Eq.~\eqref{eq:qd-Lxx}'s $\zeta$ term and $\Lag_{Ax}$'s are empty. Two
+  converged weights that agree are refused, since no derivation of an
+  eliminated pair at dynamic weights exists.
+\item \textbf{Term (ii) and $R$ are unchanged.}
+  Eq.~\eqref{eq:qd-hess} holds for any smooth symmetric
+  $\Heff(R)$. Its $\mathbf h_{PQ}$ are the dynamically
+  weighted couplings, which the gradient already has: one solve of $G$
+  and every root's Z-vector, then each pair's Lagrangian at its $q$ and
+  $u$ and its pass at its mix (Eq.~\eqref{eq:dw-mix} below).
+\item \textbf{Term (i) reads the weights twice.} Once through the
+  orbitals, which the condition above fixes at the weights, and once
+  explicitly, through $\gamma^{\mathrm{SA}} = \sum_r w_r\G1_r$ in $\eps$
+  and $f^{\mathrm{SA}}$. The CASSCF energies inside $\mathcal E[W]$,
+  $E_\rho = \sum_r\rho_r E_r$ with $\rho_r = W_{rr}$, read no weight.
+\end{itemize}
+
+\subsubsection{The weights as parameters}
+
+Write $\tilde{\mathcal E} = \mathcal E[W] + \Phi^{\mathrm{SA}}$,
+$\Phi^{\mathrm{SA}} = z^c\cdot f^{\mathrm{SA}}$, and make the weights
+parameters $\omega$ under the constraint $\omega = w(E(x_c, R))$, with a
+multiplier $\mu$. Write $\mathsf z = (Z, \{z_r\}, t)$ for the multipliers
+of the CASSCF conditions:
+\begin{equation}
+  \Lag = \tilde{\mathcal E}(x, R, \omega)
+    + \mathsf z^{\T}\sum_r\omega_r\,\mathsf g_r(x_c, R)
+    + \mu^{\T}\bigl(\omega - w(E(x_c, R))\bigr).
+  \label{eq:dw-lag}
+\end{equation}
+Stationarity in $\omega_r$ gives
+\begin{equation}
+  \mu_r = -(p_r + a_r),\qquad
+  p_r = \frac{\partial\tilde{\mathcal E}}{\partial w_r}
+      = \langle\bar\gamma^{\mathrm{SA}} + \mathcal W,\ \G1_r\rangle,\qquad
+  a_r = \mathsf z\cdot\mathsf g_r,
+  \label{eq:dw-mu}
+\end{equation}
+where $\bar\gamma^{\mathrm{SA}}$ is $\mathcal E[W]$'s adjoint of
+$\gamma^{\mathrm{SA}}$ and $\mathcal W = \partial\Phi^{\mathrm{SA}}/
+\partial\gamma^{\mathrm{SA}}$. Stationarity in $x_c$ then gives the
+gradient's dynamic Z-vector. With $J = \sum_r w_r\,\partial^2
+E_r/\partial x_c^2$ the fixed-weight operator of Eq.~\eqref{eq:cp} and
+$b = \partial\tilde{\mathcal E}/\partial x_c$ at fixed weights,
+\begin{equation}
+  \bigl(J + \mathsf G\,W'^{\T}\mathsf G^{\T}\bigr)\mathsf z
+    = -(b + \mathsf G\,q),\qquad
+  q = W'^{\T}p,\qquad u = W'^{\T}a,
+  \label{eq:dw-z}
+\end{equation}
+that is, $J\mathsf z = -(b + \mathsf G(q + u))$, the form
+\code{docs/nevpt2\_gradient.md} writes. $z^c$ is unchanged, because no
+$E_s$ moves under an inactive rotation. So the gradient's multipliers are
+this Lagrangian's, and Eq.~\eqref{eq:hess} holds as it stands over the
+augmented parameters $y = (x_c, \kappa_{oo}, \omega)$: its derivation used
+only $\Lag_y = 0$ and the constraints at the solution. The gradient is the
+fixed-weight Lagrangian at the converged weights with
+\begin{equation}
+  v = \rho + q + u
+  \label{eq:dw-mix}
+\end{equation}
+in $\rho$'s place, the \emph{mix}. $q$ and $u$ each sum to zero, so $v$
+sums to $\tr W = 1$ and the core's weight is unchanged. Its entries may
+be negative.
+
+\subsubsection{The responses}
+
+Linearise the constraints along $R_A$. Three of the responses of
+\S\ref{sec:qd-response} change, and one is new.
+\begin{enumerate}
+\item \textbf{The weights} (new):
+  \begin{equation}
+    \dot w^A_r = \sum_s W'_{rs}\,\frac{dE_s}{dR_A},\qquad
+    \frac{dE_s}{dR_A} = e^A_s + \mathsf g_s\cdot x^A_c,
+    \label{eq:dw-wdot}
+  \end{equation}
+  with $e^A_s$ the partial derivative at fixed parameters. These are
+  $n$ numbers per coordinate, the per-root scalars the dynamically
+  weighted CASSCF Hessian forms (\code{hessian\_tangents::weight\_tangents}).
+\item \textbf{CP-SA-CASSCF.} The condition $\sum_r\omega_r\mathsf g_r =
+  0$ gives the corrected operator, the transpose of
+  Eq.~\eqref{eq:dw-z}'s:
+  \begin{equation}
+    \bigl(J + \mathsf G\,W'\,\mathsf G^{\T}\bigr)x^A_c = -\partial_AF,\qquad
+    \partial_AF = \sum_r w_r\,\partial_A\mathsf g_r + \sum_{rs}W'_{rs}\,e^A_s\,\mathsf g_r.
+    \label{eq:dw-cp}
+  \end{equation}
+  The correction has rank $n$, so it is inverted by the Woodbury
+  identity. With $Y = J^{-1}\mathsf G$ (one fixed-weight solve per root,
+  which the gradient already did for $\mathsf z$), $M = \mathsf
+  G^{\T}Y$ and $x^A_0 = -J^{-1}\partial_AF$,
+  \begin{equation}
+    (1 + M W')\,\eta^A = \mathsf G^{\T}x^A_0,\qquad
+    x^A_c = x^A_0 - Y\,W'\eta^A,
+    \label{eq:dw-woodbury}
+  \end{equation}
+  an $n\times n$ LU per column. The columns still do not depend on $W$
+  and serve every QD state. They are the dynamically weighted CASSCF
+  Hessian's own.
+\item \textbf{Pseudocanonical.} $f^{\mathrm{SA}}$ is the Fock matrix at
+  the new weights, so its tangent is taken along $(x^A_c, \dot w^A)$.
+  Eq.~\eqref{eq:qd-gsa} gains one term,
+  \begin{equation}
+    \dot\gamma^{\mathrm{SA}}_A \mathrel{+}= \sum_r\dot w^A_r\,\G1_r,
+    \label{eq:dw-gsa}
+  \end{equation}
+  and $\kappa^A_{oo}$ is Eq.~\eqref{eq:koo} at $f^{\mathrm{SA}}$ as
+  before: $\dot w$ is one more slot of the builders' tangent.
+\item \textbf{The product gains a weight slot.} The total tangent $t_A$
+  carries $\dot w^A$, which the QD product takes in through
+  Eq.~\eqref{eq:dw-gsa}, into the builders' tangent and
+  $\Phi^{\mathrm{SA}}$'s. It answers with the tangent of $p$, $\dot p_r$
+  along $t_A$, beside $\dot{\bar h}$, $\dot\Lambda$ and $\dot y$
+  (\code{qd\_sc\_hessian\_product}'s and \code{qd\_pc\_hessian\_product}'s
+  weight slot). A partner of SC's product and PC's lift's take none
+  (\#4258).
+\end{enumerate}
+
+\subsubsection{The second derivative}
+
+Term by term of Eq.~\eqref{eq:dw-lag}, along $(y_A, A)$ and $(y_B, B)$:
+\begin{enumerate}
+\item \textbf{$\tilde{\mathcal E}$.} The fixed-weight pieces of
+  \S\ref{sec:qd-Lxx} and \S\ref{sec:qd-mixed} at the converged weights
+  (the product, the skeleton, $\tau\kappa$, $\kappa\kappa$ and the
+  $\kappa_{oo}$ rows), with the product taken along the full $t$, weight
+  slot included. Its weight slots, $\langle\dot w^A, \dot p(t_B)\rangle$
+  with $\dot w^B$ inside $t_B$, are the whole of $\tilde{\mathcal E}$'s
+  weight dependence: the weights against every other slot, and the
+  curvature in the weights, which $\gamma^{\mathrm{SA}}$ reaches at second
+  order through $\eps$ and $f^{\mathrm{SA}}$. Each is a product of $n$
+  numbers a coordinate.
+\item \textbf{$\mathsf z^{\T}\sum_r\omega_r\mathsf g_r$.} At fixed
+  $\omega$ it is the fixed-weight $Z$ and $z_r$ terms at the converged
+  weights and the dynamic $\mathsf z$: \S\ref{sec:qd-Lxx}'s
+  third-derivative term and its partners in $\Lag_{Ax}$ and $\Lag_{AB}$
+  (\S\ref{sec:qd-mixed}). It is linear in
+  $\omega$, so the weights add only a mixed term:
+  \begin{equation}
+    H'_{AB} = \sum_{rs}W'_{rs}\Bigl(\frac{dE_s}{dR_A}\,D_Ba_r + \frac{dE_s}{dR_B}\,D_Aa_r\Bigr),
+    \qquad D_Ba_r = \mathsf z\cdot\partial_B\mathsf g_r
+      + \mathsf z\cdot\frac{\partial^2E_r}{\partial x_c^2}\,x^B_c,
+    \label{eq:dw-first}
+  \end{equation}
+  the CASSCF Hessian's $H'$ at NEVPT2's $\mathsf z$.
+\item \textbf{$\mu^{\T}(\omega - w(E))$.} It is linear in
+  $\omega$. The second derivative of $-\mu^{\T}w(E)$ is
+  \[
+    \sum_r(p_r + a_r)\Bigl[\sum_sW'_{rs}\,D^2_{AB}E_s
+      + \sum_{st}W''_{rst}\,\frac{dE_s}{dR_A}\frac{dE_t}{dR_B}\Bigr],
+  \]
+  with $D^2_{AB}E_s$ the second derivative of $E_s$ along the two
+  first-order directions $(A, x^A_c)$ and $(B, x^B_c)$. No second-order
+  response is in it. The $W'$ part is $\sum_s(q_s + u_s)\,D^2_{AB}E_s$,
+  which joins $\sum_s\rho_sD^2_{AB}E_s$: $E_\rho$'s three places
+  (\S\ref{sec:qd-build}'s assembly: $E_{xy}$, the CP right-hand side
+  against $x_B$ both ways, and $x_A^{\T}\tilde H x_B$), its right-hand
+  side among them, run at the mix $v$ of Eq.~\eqref{eq:dw-mix} in place
+  of $\rho$. The $W''$ part is against two first derivatives,
+  \begin{equation}
+    H''_{AB} = \sum_{rst}W''_{rst}\,(a_r + p_r)\,\frac{dE_s}{dR_A}\frac{dE_t}{dR_B},
+    \label{eq:dw-second}
+  \end{equation}
+  the CASSCF Hessian's $H''$ with $a_r + p_r$ in $a_r$'s place.
+\end{enumerate}
+Each correction is a product of per-root numbers. Everything that runs at
+$v$ is linear in it. $v$ is not a set of weights, though: its entries may
+be negative, so the tree forms $\sum_sv_s$ of the roots' one-hot pieces,
+as the CASSCF Hessian takes its mix, and does not hand $v$ to code that
+expects an ensemble.
+
+\paragraph{The form the code takes.} In total derivatives the two
+corrections are
+\begin{equation}
+  H'_{xy} = \sum_{rs}W'_{rs}\Bigl(\frac{dE_s}{dx}\,D_ya_r + \frac{dE_s}{dy}\,D_xa_r\Bigr)
+    + \sum_r\dot w^x_r\,\dot p_r(t_y),\qquad
+  H''_{xy} = \sum_{rst}W''_{rst}\,(a_r + p_r)\,\frac{dE_s}{dx}\frac{dE_t}{dy},
+\end{equation}
+\code{fb\_mcscf::nevpt2::hessian}'s \code{dynamic\_first}, which takes
+$\dot w$, $D a$ and $\dot p$ per coordinate, and \code{dynamic\_second},
+beside \code{hessian\_tangents::weight\_tangents}' $\dot w^x = W'\,
+dE/dx$; with no $\beta$ all three are zero. The product's weight row
+$\langle\dot w^x, \dot p(t_y)\rangle$ is taken once, never with $(x
+\leftrightarrow y)$ added: the product along $t_y$, $\dot w^y$ in its
+slot, gives $\dot w^y$'s cross terms in its other rows, so $H'$ alone is
+not symmetric and the assembled Hessian is. Each other piece is the
+fixed-weight one: the CP columns the CASSCF Hessian's dynamic ones,
+$E_\rho$'s three places the fixed-weight ones at $v$, the $Z$ terms the
+fixed-weight ones at the dynamic $\mathsf z$, the product the fixed-weight
+one with its weight slot, and the $\kappa_{oo}$ rows unchanged (the
+bracket their derivation sets to zero is now the dynamic CP's orbital
+rows, $W'$ term included, zero at $x^A_c$).
+
+\paragraph{What is new to compute.} Beyond the fixed-weight Hessian:
+$W''$; each root's own derivative pass, for $e^A_s$ and $\mathsf z\cdot
+\partial_A\mathsf g_r$, where the fixed-weight Hessian needs only the
+average's; one one-hot Hessian product per root, $(\partial^2E_r/\partial
+x_c^2)\,\mathsf z$, dotted with each $x^A_c$; the dots $\mathsf g_s\cdot
+x^A_c$; the product's weight slot and $\dot p$; and an $n\times n$ LU
+per column. The per-root $Y_r$ are the gradient's.
+
+\paragraph{The reduction.} At $W' = W'' = 0$, $q$, $u$, $\dot w$, $H'$
+and $H''$ vanish and this is the fixed-weight Hessian at the converged
+weights. That is the control (\#4251): at a large $\beta$ it must miss
+the dynamically weighted reference.
+
+\paragraph{What it refuses, beyond the fixed-weight Hessian.}
+\begin{itemize}
+\item A converged weight under $10^{-6}$
+  (\code{hessian\_tangents::WEIGHT\_FLOOR}, refused by
+  \code{weight\_tangents} and \code{dynamic\_second}, naming $\beta$), the
+  CASSCF Hessian's floor. Root $r$'s CI block of $J$ carries $w_r$, so a
+  CP column's CI error grows as $1/w_r$. A large $\beta$ against an upper
+  root's excitation energy reaches this.
+\item A singular $1 + MW'$ or $1 + MW'^{\T}$, a pivot at or under
+  $10^{-12}$ of the largest, \code{Numerical} naming $\beta$.
+  $\det(J + \mathsf GW'\mathsf G^{\T}) = \det J\,\det(1 + MW')$, so this is
+  a singular Jacobian of the dynamically weighted condition itself: the
+  reference does not respond smoothly to a displacement there (a fold or a
+  branching of the self-consistent weights), and neither route has a
+  Hessian.
+\item Two converged weights within \code{ROTATION\_WEIGHT\_TOLERANCE} of
+  each other, \code{Unsupported} naming the pair, as the CASSCF Hessian
+  refuses them.
+\end{itemize}
+
+\paragraph{The reference gap.} The artefact of \S\ref{sec:qd-diff}
+stays, at the same power. $\mathsf G$ has no rotation rows, so the
+$\Theta$ row of Eq.~\eqref{eq:dw-cp} for a pair is $(w_r - w_s)$ times
+the first-order change of $\langle c_s|H|c_r\rangle$, set to zero. The
+weight difference divides out and the solve returns
+Eq.~\eqref{eq:qd-theta}'s $\theta^A_{sr}$, whatever the weights. What the
+dynamic weights change is the conditioning. The pair's diagonal entry of
+$J$ is $2(w_r - w_s)(E_s - E_r)$, and near a reference crossing the
+weight difference closes with the gap: linearly for two excited roots,
+quadratically for a pair with the lowest root, where $1 -
+\operatorname{sech}^2\beta\Delta \approx \beta^2\Delta^2$. The gradient's
+rotation multiplier $t$ grows as the inverse of that entry, so it diverges
+faster than the fixed-weight $\zeta$ does, although its product with the
+constraint does not. The agreeing-weights refusal is this limit.
 
 %======================================================================
 \section{Where the QD Hessian exists, and where it is tractable}
@@ -2746,6 +3039,7 @@ term (ii) alone: Eq.~\eqref{eq:qd-dR} against differences of $R_P$, phase-aligne
 a C$_{2v}$ SA2 with $A_1$/$B_2$ roots: ladders of $C_{MN}$ along two $b_2$ coordinates and their sum, and the per-root refusals & \S\ref{sec:qd-sym}'s off-diagonal failure, SC and PC; that the refusal fires where the ladder is not bilinear & \code{h2nb\_sto3g\_sa2} (\#1058): SC's ladder bilinear, nothing refused by the product, the Hessian (\code{CoupledA1B2RefusesNothing}, $\mathbf h_{01}$ against the ladders) or the pipeline; PC's product and Hessian refuse exactly the expected B$_2\times$B$_2$ blocks, and the analytic \code{[hessian]} returns that refusal naming them (\code{PipelineQdNevpt2-} \code{AnalyticHessian}, \code{PcCoupledA1B2-} \code{RefusalNamesTheB2Blocks}). Whole-Hessian references, \#1093, not yet landed \\
 Eq.~\eqref{eq:qd-pair} at the ethylene MECI against differences of $E_0 + E_1$'s gradient & the pair-mean Hessian at a cone & references in the tree (\#1059: SC and PC, pair sum, seam $W$, third state); the analytic side (\#967): term (i) at the seam $W$, the pair sum at the MECI and away from a crossing, the outside-state sum, the seam $2\times2$ and a third state refused, SC and PC (\code{HessianDfQd-} \code{Nevpt2Crossing}) \\
 \code{h2co\_skew\_ccpvdz\_sa3} (C$_1$), equal and unequal weights & $\theta$ in and out of the solve, Eq.~\eqref{eq:qd-curv} & SC: states 1 and 2 at equal weights and state 1 at 0.4/0.2/0.4, every element within $2\times$ bar (worst 0.010--0.030 bars), every part and $\theta$'s $\theta\theta$ block above 10 bars (\code{HessianDfQdScNevpt2}); PC the same three, within $2\times$ bar (\code{HessianDfQdPcNevpt2}); the analytic \code{[hessian]} at state 1 against a direct call, $10^{-10}$, SC and PC (\code{PipelineQdNevpt2AnalyticHessian}) \\
+dynamic weights: $H\cdot d$ against differences of the dynamically weighted gradient; again with $W' = W'' = 0$, and with $\dot w$ dropped from the product, which must miss & \S\ref{sec:qd-dw}: the mix, Eqs.~\eqref{eq:dw-first} and~\eqref{eq:dw-second}, the weight slot & the Rust steps (\#4158, \#3371) on \code{h2co\_skew\_ccpvdz\_sa3\_dw} at $\beta = 3$: SC- and PC-QD states 0, 1 and 2 along six directions and PC state~0's whole Hessian, within twice the recorded error estimate plus $10^{-7}$; without the corrections and without the weight slot each misses by more than ten times the bar; the $W' = W'' = 0$ control against the fixed-weight Hessian (\#4251) \\
 a doublet, the skew water cation's CAS(5,4) at $N_\alpha = 3$, $N_\beta = 2$: the one-root SC and PC Hessians whole, and each QD state's $H\cdot d$ over its SA-3, against differences of the analytic open-shell gradient; the lift's report on the quintet modes & open shells: the spin-summed path at $N_\alpha \neq N_\beta$, and that the spin null modes do not lift & the Rust steps from the config (\#3372, against \#4157's committed differences), every element and direction within twice its estimate plus $10^{-7}$, the asymmetry and the sum rule under the page's bars, PC's Sr and Si reporting lift steps far past the refusal's millibohr \\
 semi-numerical QD Hessian (Algorithm~\ref{alg:semi} over the QD gradient, roots tracked by $R_P$'s overlap) & the whole thing & the references (\#953, \#1060; \code{tools/qd\_nevpt2\_hessian}) and the pipeline's numerical method against them (\code{PipelineQdNevpt2Hessian}) \\
 \bottomrule
@@ -3060,6 +3354,12 @@ K.~G.~Dyall, The choice of a zeroth-order Hamiltonian for second-order
 perturbation theory with a complete active space self-consistent-field
 reference function, J.~Chem.\ Phys.\ \textbf{102}, 4909 (1995),
 \doi{10.1063/1.469539}.
+
+\bibitem{deskevich2004}
+M.~P.~Deskevich, D.~J.~Nesbitt and H.-J.~Werner, Dynamically weighted
+multiconfiguration self-consistent field: Multistate calculations for
+F + H$_2$O $\to$ HF + OH reaction paths, J.~Chem.\ Phys.\ \textbf{120},
+7281 (2004), \doi{10.1063/1.1667468}.
 
 \bibitem{zaitsevskii1995}
 A.~Zaitsevskii and J.-P.~Malrieu, Multi-partitioning quasidegenerate
