@@ -423,6 +423,9 @@ pub struct Tenants<'a> {
     /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
     stage: Option<Stage<'a>>,
+    /// What the last QD forward left in `arrays`, until a QD Lagrangian
+    /// reads it or another build writes them.
+    forward: Option<Forward>,
     /// A control for the steps' tests, false when carved: true takes
     /// W′ = 0 in [`Tenants::qd_lagrangian_dynamic`], q and u zero and the
     /// Z-vector the fixed-weight solve's (no `Dynamic` term in H̃; p and a
@@ -683,8 +686,37 @@ impl Spans {
                 ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
             }),
             without_q_and_u: false,
+            forward: None,
         }
     }
+}
+
+/// A QD forward's build in the tenants' arrays ([`Tenants::qd_forward`]):
+/// where its inputs lay, h, B, both string sets and the roots, each its
+/// address and length, its weights, and the ε_SA it came down with.
+struct Forward {
+    at: [(usize, usize); 5],
+    weights: Vec<f64>,
+    epsilon: Vec<f64>,
+}
+
+/// Where a QD build's inputs lie, [`Forward::at`]'s.
+fn inputs_at(
+    (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    roots: Part<'_, f64>,
+) -> [(usize, usize); 5] {
+    let b = match b_mo {
+        BMo::Device(b) => b.as_ptr().addr(),
+        BMo::Host(b) => b.as_ptr().addr(),
+    };
+    [
+        (h_mo.as_ptr().addr(), h_mo.len()),
+        (b, b_mo.len()),
+        (std::ptr::from_ref(strings.0).addr(), 0),
+        (std::ptr::from_ref(strings.1).addr(), 0),
+        (roots.as_ptr().addr(), roots.len()),
+    ]
 }
 
 impl<'a> Tenants<'a> {
@@ -779,7 +811,12 @@ impl<'a> Tenants<'a> {
     /// elements it returns give H_eff = E δ + ½ (C + Cᵀ), whose eigenvectors
     /// [`state`] turns into the W [`Self::qd_lagrangian`] is then called at:
     /// the same functional at the same orbitals, so H_eff is the one the
-    /// Lagrangian differentiates.
+    /// Lagrangian differentiates. The tenants keep where `h_mo`, `b_mo`,
+    /// `strings` and `roots` lie, `weights` and ε_SA, and the next QD
+    /// Lagrangian over the same places and weights reads these arrays
+    /// rather than building them again: between the two calls the caller
+    /// leaves what lies there as it is. Any other build into the arrays,
+    /// and that Lagrangian, end the note.
     ///
     /// # Errors
     /// `qd_adjoint`'s builders' and the walk's.
@@ -813,6 +850,7 @@ impl<'a> Tenants<'a> {
         ) -> Result<T>,
     ) -> Result<T> {
         let builders = scope!("builders forward");
+        self.forward = None;
         let qd = qd_adjoint::builders(
             gpu,
             &self.f,
@@ -824,6 +862,11 @@ impl<'a> Tenants<'a> {
             &mut self.host,
             &mut self.scratch,
         )?;
+        self.forward = Some(Forward {
+            at: inputs_at((h_mo, b_mo.into()), strings, roots),
+            weights: weights.to_vec(),
+            epsilon: qd.epsilon().to_vec(),
+        });
         drop(builders);
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
@@ -878,6 +921,7 @@ impl<'a> Tenants<'a> {
             return Err(not_streamed());
         };
         let builders = scope!("builders forward");
+        self.forward = None;
         let qd = qd_adjoint::builders_streamed(
             gpu,
             &self.f,
@@ -889,6 +933,11 @@ impl<'a> Tenants<'a> {
             &mut self.host,
             &mut self.scratch,
         )?;
+        self.forward = Some(Forward {
+            at: inputs_at((h_mo, BMo::Host(b_mo)), strings, roots),
+            weights: weights.to_vec(),
+            epsilon: qd.epsilon().to_vec(),
+        });
         // The source's two slots, the stage's first half.
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
@@ -920,7 +969,9 @@ impl<'a> Tenants<'a> {
     /// into `z_c` (every root's, the full layout), Θ into `theta` (a
     /// rotating pair each) and ζ into `zeta` (every pair r < s, 0 at a
     /// rotating one). The manager holds [`Self::lagrangian`]'s and
-    /// [`Self::gate`]'s leasts.
+    /// [`Self::gate`]'s leasts. E\[W\]'s builders are not run again after a
+    /// [`Self::qd_forward`] over the same inputs ([`Self::qd_forward`]'s
+    /// note).
     ///
     /// # Errors
     /// `InvalidConfig`, before anything is enqueued, for a W not n², not
@@ -1330,25 +1381,32 @@ impl<'a> Tenants<'a> {
         let omega = check_w(w, weights)?;
         let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
 
-        // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA.
+        // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA, over the
+        // forward's arrays where they are this point's.
+        let inputs = inputs_at((h_mo, b_mo.into()), strings, roots);
+        let forward = (self.forward.take())
+            .filter(|was| was.at == inputs && was.weights == weights)
+            .map(|was| was.epsilon);
         let qd = {
             let _backwards = scope!("E[W] backwards");
             let gpu: &GpuResources = held.gpu(GPU0);
             match self.stage.as_mut() {
-                None => qd_adjoint::adjoint_at(
+                None => qd_adjoint::adjoint_in(
                     gpu,
                     &f,
                     weights,
-                    (h_mo, b_mo),
+                    (h_mo, b_mo.into()),
                     strings,
                     &roots,
-                    |built, bars, onto, handoff, host, scratch| {
-                        walk(gpu, built, None, bars, onto, handoff, host, scratch)
+                    |built, source, bars, onto, handoff, host, scratch| {
+                        walk(gpu, built, source, bars, onto, handoff, host, scratch)
                     },
                     (&mut self.arrays, &mut self.bars),
                     (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, len)),
                     &mut self.host,
+                    None,
                     &mut self.scratch,
+                    forward,
                 )?,
                 Some(stage) => {
                     let (BMo::Host(b), LambdaAt::Host(at)) = (b_mo.into(), lambda.reborrow())
@@ -1356,25 +1414,29 @@ impl<'a> Tenants<'a> {
                         return Err(on_the_host());
                     };
                     let slots = stage.slots.len();
-                    qd_adjoint::qd_adjoint_streamed(
+                    qd_adjoint::adjoint_in(
                         gpu,
                         &f,
                         weights,
-                        (h_mo, b),
+                        (h_mo, BMo::Host(b)),
                         strings,
                         &roots,
-                        |built, source, bars, target, handoff, host, scratch| {
-                            let onto = WalkOnto::Streamed(target);
-                            walk(gpu, built, Some(source), bars, onto, handoff, host, scratch)
+                        |built, source, bars, onto, handoff, host, scratch| {
+                            walk(gpu, built, source, bars, onto, handoff, host, scratch)
                         },
                         (&mut self.arrays, &mut self.bars),
-                        (h_bar, at, &mut part_mut(&mut self.y, 0, len)),
-                        &mut self.host,
                         (
+                            h_bar,
+                            LambdaAt::Host(at),
+                            &mut part_mut(&mut self.y, 0, len),
+                        ),
+                        &mut self.host,
+                        Some((
                             &mut part_mut(&mut stage.slots, 0, slots),
                             stage.ends.each_mut(),
-                        ),
+                        )),
                         &mut self.scratch,
+                        forward,
                     )?
                 }
             }
@@ -1980,7 +2042,8 @@ impl<'a> Tenants<'a> {
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         let (mm, dim, count) = (m * m, self.dim, self.count);
 
-        // 1. E_corr backwards: h̄, Λ and y.
+        // 1. E_corr backwards: h̄, Λ and y, its builders over the arrays.
+        self.forward = None;
         let (energies, epsilon) = {
             let gpu: &GpuResources = held.gpu(GPU0);
             match self.stage.as_mut() {

@@ -13,8 +13,11 @@
 //!
 //! **It mirrors E(h, B, c)'s** ([`super::adjoint`], "The functional") over
 //! the shared orbitals. One set of shared arrays, [`super::adjoint`]'s
-//! builders over root 0's vector, serves every pair: the blocks, B_cc,
-//! B_vv's diagonal, h2e, `(tu|vw)`, F^I and the `h1e_v_*`. Then:
+//! builders over no state, serves every pair: the blocks, B_cc, B_vv's
+//! diagonal, h2e, `(tu|vw)`, F^I and the `h1e_v_*`. Their dm3, f3ca and
+//! f3ac are zeroed rather than built, since no QD reader takes them: a
+//! state's entry reads its own, a transition's its own dm1–dm3 and no f3,
+//! and the builders backwards skip the traces. Then:
 //!
 //! - **Each root r's own RDMs**: dm3, f3ca and f3ac by `fb_ci::rdm::rdm3`
 //!   over the shared `(tu|vw)`, dm2 and dm1 dm3's traces `/ N`.
@@ -29,9 +32,9 @@
 //!
 //! The walk's pair inputs are n × n row-major: entry `(I, I)` root I's own
 //! RDMs, entry `(I, J)` the pair's transition dm1, dm2 and dm3 with the
-//! shared arrays' f3ca and f3ac (n⁶ long, not read), each over the shared
-//! fields and ε_SA. At one root of weight 1 every input is
-//! [`super::adjoint`]'s through the same operations (γ_SA is 1 · γ).
+//! shared arrays' zeroed f3ca and f3ac (n⁶ long, not read), each over the
+//! shared fields and ε_SA. At one root of weight 1 every input a walk reads
+//! is [`super::adjoint`]'s through the same operations (γ_SA is 1 · γ).
 //!
 //! # The reverse pass
 //!
@@ -464,7 +467,7 @@ impl QdBuilt<'_> {
 
     /// The walk's inputs, n × n row-major (the module's "The functional"):
     /// entry `(I, I)` root I's own RDMs, entry `(I, J)` the transition
-    /// ⟨I|…|J⟩'s dm1, dm2 and dm3 beside the shared f3s, which no
+    /// ⟨I|…|J⟩'s dm1, dm2 and dm3 beside the shared f3s, zeroed, which no
     /// transition entry reads; every entry over the shared fields and
     /// ε_SA, as `sc_effective_hamiltonian` and `pc_effective_hamiltonian`
     /// take them.
@@ -621,7 +624,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// (`docs/nevpt2_gradient.md`, "What it holds"), as
 /// [`super::adjoint::builders_streamed`] is [`super::adjoint::builders`]:
 /// `b_mo` is B over every orbital on the host, `[p][q][Q]`, the shared
-/// arrays are [`super::adjoint::builders_streamed`]' over root 0's vector,
+/// arrays are [`super::adjoint::builders_streamed`]' over no state (the module's "The functional"),
 /// and `arrays` holds [`streamed_lens`]' first count. γ_SA's rebuild of g
 /// and ε adds ε's terms over B_cc and B_cv again a run of the whole core's
 /// rows at a time, the runs [`super::adjoint::builders_streamed`] took.
@@ -726,31 +729,24 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let vector = |r: usize| part(vectors, r * n_det, n_det);
     {
         let (mut shared, mut rest) = split_at_mut(arrays, shared_len);
+        // The shared arrays with no state's RDMs: each root's own are
+        // built below, and γ_SA's g and ε after them.
         let shared_scope = scope!("shared builders");
-        match b_host {
-            Some(b) => super::adjoint::builders_streamed(
-                gpu,
-                f,
-                (h_mo, b),
-                strings,
-                &vector(0),
-                &mut shared,
-                host,
-                scratch,
-            )
-            .map(drop)?,
-            None => super::adjoint::builders(
-                gpu,
-                f,
-                (h_mo, b_mo),
-                strings,
-                &vector(0),
-                &mut shared,
-                host,
-                scratch,
-            )
-            .map(drop)?,
-        }
+        let need = match streamed {
+            true => f.streamed_scratch(1)?,
+            false => f.builders_scratch(1)?,
+        };
+        super::adjoint::build(
+            gpu,
+            (f, s, need),
+            (h_mo, b_mo),
+            strings,
+            None::<&Part<'_, f64>>,
+            &mut shared,
+            host,
+            scratch,
+        )
+        .map(drop)?;
         {
             let get = |field: Field| {
                 let (at, l) = s.run(field);
@@ -853,15 +849,28 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let virt = read(gpu, host, &part(&view, at_v, len_v))?;
     let active = std::iter::repeat_n(0.0, a);
     let epsilon = core.into_iter().chain(active).chain(virt).collect();
-    Ok(QdBuilt {
+    Ok(view_of(s, n, arrays, len, epsilon))
+}
+
+/// The [`QdBuilt`] views of `arrays` as [`build`] leaves them over `n`
+/// roots in the layout `s`, its first `len` doubles, with its ε_SA.
+fn view_of<'a>(
+    s: Shape,
+    n: usize,
+    arrays: &'a impl DeviceSlice<f64>,
+    len: usize,
+    epsilon: Vec<f64>,
+) -> QdBuilt<'a> {
+    let shared_len: usize = s.lens().iter().sum();
+    QdBuilt {
         built: Built {
             shape: s,
-            arrays: view,
+            arrays: part(arrays, 0, shared_len),
             epsilon,
         },
         rdms: part(arrays, shared_len, len - shared_len),
         roots: n,
-    })
+    }
 }
 
 /// What [`qd_adjoint`] returns beside h̄, Λ and ȳ.
@@ -1191,6 +1200,7 @@ where
         host,
         Some(stage),
         scratch,
+        None,
     )
 }
 
@@ -1245,21 +1255,26 @@ where
         host,
         None,
         scratch,
+        None,
     )
 }
 
 /// [`adjoint_at`], or, with a `stage`, [`qd_adjoint_streamed`]'s: the
 /// streamed builders, the walk handed the streamed source over the stage.
+/// With `forward`, the ε_SA of a [`builders`] (or, streamed,
+/// [`builders_streamed`]) call that left `arrays` as they are, over these
+/// integrals, strings, vectors and weights, the arrays are read as that
+/// call left them and not built again.
 #[allow(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars, the three adjoints and the stage"
+    reason = "builders', the walk, the bars, the three adjoints, the stage and the forward's"
 )]
 #[allow(
     clippy::type_complexity,
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
-fn adjoint_in<H, T>(
+pub(super) fn adjoint_in<H, T>(
     gpu: &GpuResources,
     f: &Functional,
     weights: &[f64],
@@ -1284,6 +1299,7 @@ fn adjoint_in<H, T>(
     host: &mut Option<H>,
     stage: Option<(&mut PartMut<'_, f64>, [&mut Option<H>; 2])>,
     scratch: &mut impl DeviceSliceMut<f64>,
+    forward: Option<Vec<f64>>,
 ) -> Result<QdAdjoint<T>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -1353,19 +1369,37 @@ where
     stream.zero(y)?;
     let mut bars = part_mut(bars, 0, bars_len);
     stream.zero(&mut bars)?;
-    let qd = {
-        let _builders = scope!("qd builders");
-        build(
-            gpu,
-            (f, streamed),
-            weights,
-            (h_mo, b_mo),
-            strings,
-            vectors,
-            arrays,
-            host,
-            scratch,
-        )?
+    let qd = match forward {
+        Some(epsilon) => {
+            let (s, (len, _)) = match streamed {
+                true => (Shape::of(f).holding(Holds::Streamed), streamed_lens(f, n)),
+                false => (Shape::of(f), arrays_len(f, n)),
+            };
+            if arrays.len() < len || epsilon.len() != f.n_mo() {
+                return Err(Error::config(format!(
+                    "nevpt2 QD adjoint: the forward's arrays are {} doubles and its ε {}, for \
+                     the {len} and {} {n} roots take",
+                    arrays.len(),
+                    epsilon.len(),
+                    f.n_mo()
+                )));
+            }
+            view_of(s, n, arrays, len, epsilon)
+        }
+        None => {
+            let _builders = scope!("qd builders");
+            build(
+                gpu,
+                (f, streamed),
+                weights,
+                (h_mo, b_mo),
+                strings,
+                vectors,
+                arrays,
+                host,
+                scratch,
+            )?
+        }
     };
     let shape = qd.built.shape;
     let lens: Vec<usize> = shape

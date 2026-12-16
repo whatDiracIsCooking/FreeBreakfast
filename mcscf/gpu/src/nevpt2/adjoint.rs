@@ -1860,7 +1860,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, Shape::of(f), need),
         (h_mo, b_mo.into()),
         (alpha, beta),
-        vector,
+        Some(vector),
         arrays,
         host,
         scratch,
@@ -1928,7 +1928,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, Shape::of(f).holding(Holds::Streamed), need),
         (h_mo, BMo::Host(b_mo)),
         (alpha, beta),
-        vector,
+        Some(vector),
         arrays,
         host,
         scratch,
@@ -1936,7 +1936,11 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// [`builders`]' and [`builders_streamed`]' body, over `s`'s layout and
-/// against the `(device, pinned)` scratch `need`.
+/// against the `(device, pinned)` scratch `need`. With no `vector`, step 3
+/// zeroes dm3, f3ca and f3ac in place of `rdm3`, so dm2, dm1, g and ε are
+/// those of no state: the QD builders' shared arrays, whose RDMs no QD
+/// reader takes and whose g and ε are built again over γ_SA
+/// (`super::qd_adjoint`'s "The functional").
 #[allow(
     clippy::too_many_arguments,
     reason = "builders' arguments and the layout"
@@ -1946,12 +1950,12 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the blocks, h2e, the RDMs, the table, the core's runs and the frame's copies, in order"
 )]
 #[track_caller]
-fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (f, s, (need, pinned)): (&Functional, Shape, (usize, usize)),
     (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    vector: Option<&impl DeviceSlice<f64>>,
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -2113,8 +2117,17 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 ));
             };
             let eri = &front[F::Eri as usize];
-            let mut tile = tile_of(scratch, vector.len(), |w| rdm3_scratch_len(s.a, w));
-            rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, &mut tile)?;
+            match vector {
+                Some(vector) => {
+                    let mut tile = tile_of(scratch, vector.len(), |w| rdm3_scratch_len(s.a, w));
+                    rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, &mut tile)?;
+                }
+                None => {
+                    for rdm in [dm3, f3ca, f3ac] {
+                        gpu.stream().zero(rdm)?;
+                    }
+                }
+            }
         }
 
         // 4. The table.
@@ -2788,7 +2801,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, s, (need, pinned)),
         (integrals.0, b_mo),
         strings,
-        vector,
+        Some(vector),
         arrays,
         host,
         scratch,
