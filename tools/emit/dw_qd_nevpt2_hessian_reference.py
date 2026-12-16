@@ -344,11 +344,14 @@ class Runner:
         return found
 
 
-def overlaps(p0: dict, p: dict, ncore: int) -> tuple[numpy.ndarray, float]:
+def overlaps(
+    p0: dict, p: dict, ncore: int, case: dict = CASE
+) -> tuple[numpy.ndarray, float]:
     """<I(R0)|J(R)> over every root pair, and the least singular value of
-    the active spaces' overlap C_act(R0)^T S(R0, R) C_act(R)."""
+    the active spaces' overlap C_act(R0)^T S(R0, R) C_act(R), over `case`'s
+    space (`open_shell_nevpt2_hessian_reference` passes its own)."""
     atoms = p0["atoms"]
-    shells = pyscf_basis(CASE["basis"][1], {symbol for symbol, _ in atoms})
+    shells = pyscf_basis(case["basis"][1], {symbol for symbol, _ in atoms})
     mols = [derivative.pyscf_molecule(q["atoms"], shells) for q in (p0, p)]
     order = tree_rows(mols[0], atoms, shells)
     contraction_norms = molecule_reference().contraction_norms
@@ -356,11 +359,11 @@ def overlaps(p0: dict, p: dict, ncore: int) -> tuple[numpy.ndarray, float]:
         [d for symbol, _ in atoms for d in contraction_norms(shells[symbol])]
     )
     mo0, mo = (derivative.pyscf_orbitals(q["mo"], order, norms) for q in (p0, p))
-    ci0, ci = (derivative.ci_matrices(CASE, q["ci"]) for q in (p0, p))
+    ci0, ci = (derivative.ci_matrices(case, q["ci"]) for q in (p0, p))
     s = nac.ci_overlap(
-        mols[0], mo0, ci0, mols[1], mo, ci, ncore, CASE["ncas"], derivative.spins(CASE)
+        mols[0], mo0, ci0, mols[1], mo, ci, ncore, case["ncas"], derivative.spins(case)
     )
-    active = slice(ncore, ncore + CASE["ncas"])
+    active = slice(ncore, ncore + case["ncas"])
     mixed = mo0[:, active].T @ gto.intor_cross("int1e_ovlp", *mols) @ mo[:, active]
     return s, float(numpy.linalg.svd(mixed, compute_uv=False).min())
 
@@ -584,7 +587,7 @@ def symmetry(entry: dict) -> dict:
         "hessian": (0.5 * (h + h.T)).tolist(),
         "bar": allowed.tolist(),
         "max_asymmetry": float(asym.max()),
-        "translation": float(numpy.abs(h.reshape(-1, 4, 3).sum(1)).max()),
+        "translation": float(numpy.abs(h.reshape(len(h), -1, 3).sum(1)).max()),
         "misses": misses,
     }
 

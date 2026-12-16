@@ -184,8 +184,8 @@ const TAG: &str = "cpp-final:";
 /// file of its own beside them, listed with the port's path (#3531), and
 /// so does a whole-calculation generator new to the tree whose references
 /// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
-/// #3343).
-const CARRIED: [(&str, &str); 45] = [
+/// #3343, and the doublet's, #4157).
+const CARRIED: [(&str, &str); 46] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -365,6 +365,10 @@ const CARRIED: [(&str, &str); 45] = [
     (
         "mcscf/gpu/tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json",
         "tools/emit/dw_qd_nevpt2_hessian_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/nevpt2_hessian_open_shell/h2o_skew_cation_sto3g.json",
+        "tools/emit/open_shell_nevpt2_hessian_reference.py",
     ),
 ];
 

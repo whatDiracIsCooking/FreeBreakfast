@@ -896,9 +896,15 @@ check reads the null modes by σ, not by kind.
 **Nothing is refused for an open shell** beyond the energy's own
 ([`nevpt2.md`](nevpt2.md), "Open shells": a mixed-spin effective
 Hamiltonian). The open-shell references, a doublet's one-root SC and PC
-Hessians and its QD states' H·v over two doublet roots, are differences of
-this tree's own analytic gradient, the only check the open-shell path has
-(#3372).
+Hessians whole and its QD states' H·v over its doublet roots, are
+differences of this tree's own analytic gradient, the only check the
+open-shell path has (#3372): the skew water cation of the gradient's
+references in STO-3G, each displaced CASSCF gated at a minimum of the
+coupled orbital-CI Hessian (`mcscf/gpu/tests/data/nevpt2_hessian_open_shell/`,
+#4157). Its QD is the SA-3 of the three lowest doublets, not of two: a
+triatomic's roots are A′ or A″ at every geometry, so its lowest two never
+couple and a QD over them alone would difference two state-specific
+gradients.
 
 ## Steps
 
@@ -1039,8 +1045,9 @@ generated and committed, never recomputed in a test: at fixed weights the
 (`mcscf/gpu/tests/data/nevpt2_hessian/`, #3342), each with its recorded
 bar, the ladder's floor; at dynamic weights and open shells, directional
 H·v differences of this tree's own analytic gradient by a fourth-order
-central stencil at h, h/2 and h/4, each element with the ladder's error
-estimate (#3343, #3372).
+central stencil at h, h/2 and h/4 (a doublet's one-root Hessians whole,
+column by column), each element with the ladder's error estimate (#3343,
+#4157).
 
 | Held | Against | Bar | Why |
 |---|---|---|---|
@@ -1049,7 +1056,7 @@ estimate (#3343, #3372).
 | The skeleton | the symmetric part of the Jacobian of the gradient's extra-adjoint pass | 1e-7 | that pass re-centres the connection at the displaced point, which adds an antisymmetric part |
 | Each Z term, ζ's three shares, E_ρ's three places | the five-point difference of their functional | 1e-7 hartree/bohr² | the CASSCF Hessian's bars for the same terms |
 | The SC and PC one-root Hessians, each fixed-weight QD state's, every element | the carried reference | its recorded bar (`h2co_neardeg_sto3g` and the degenerate-pair cases twice it: the 1/gap² cancellation spends digits) | the reference's own error |
-| A dynamically weighted QD state's H·d; a doublet's | #3343's; #3372's | twice the recorded error estimate plus 1e-7 | the difference's error and the solves |
+| A dynamically weighted QD state's H·d; a doublet's | #3343's; #4157's | twice the recorded error estimate plus 1e-7 | the difference's error and the solves |
 | A QD state's term (ii) along the carried couplings' direction on `h2co_skew_ccpvdz_sa3` (#4039) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the CASSCF started from the centre's, the roots' signs read off H_eff on the host | 1e-6 hartree/bohr² | the difference's truncation and the displaced runs' stopping points, about 2e-7 |
 | A QD state's term (ii) at dynamic weights, β = 3, along the same direction on `h2co_skew_ccpvdz_sa3_dw` (#4230) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the weights following them, at h = 2⁻¹¹ bohr (the couplings bend on about 0.01 bohr), f(0) taken as its exact 0 | 1e-6 hartree/bohr² | the stencil's rounding, about 1e-7, and its truncation, about 3e-9 |
 | The Hessian's asymmetry before symmetrizing | zero | 1e-9 of max \|H\| | the CP and Z-vector residuals through the first-order form |
@@ -1149,7 +1156,8 @@ memory beside the budget's charge, all on CUDA on one card.
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
 | One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, a subset of coordinates #4217, the unequal-weight case #4218 |
 | The dynamically weighted QD Hessian through the steps: SC (#4158), PC (#3371) | #4158, #3371 |
-| Open shells: a doublet's references and the Hessian through the steps | #3372 |
+| Open shells: a doublet's references | #4157 |
+| Open shells: the doublet's Hessian through the steps | #3372 |
 | "What a run measured" and the crate docs | #3373 |
 | L_AB, Z·∂²g/∂R∂R, at a caller's multipliers | #3460 |
 | Every pair's rotation as a parameter of the operator and the z terms | #3461, #4001, #4002 |
