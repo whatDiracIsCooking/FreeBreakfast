@@ -17,8 +17,8 @@
 //! `fbf_output`, relative to the config's directory), which must not
 //! exist: `budget.txt` (the table printed here) and copies of the config
 //! and the xyz file once budget mode is done, a step's files at its own
-//! end, then `timing.json` and the rest of the products after execute
-//! mode. There is no command-line override. Each step's line of times
+//! end, then `timing.json`, `budget.txt` again with the execute's heap
+//! growth, and the rest of the products after execute mode. There is no command-line override. Each step's line of times
 //! says whether it `ran` or `loaded` its files ([`fb_steps::Run::loaded`]).
 //!
 //! `--budget-only` stops after budget mode, with no buffer allocated,
@@ -37,6 +37,13 @@
 //! full record of a run, its verbosity included (`log_level`, set as the
 //! config is read, before setup). Any other argument, a second path or an
 //! unknown flag, is refused with the usage line (`InvalidConfig`).
+//!
+//! The binary installs the allocation record
+//! ([`AllocationRecord`](fb_core_gpu::budget::AllocationRecord)) to
+//! measure alone, report-only: no step past its 1 MiB threshold fails, as
+//! one does in the test tiers, and the execute's peak growth of Rust's heap
+//! is `budget.txt`'s "heap, unbudgeted" row (`docs/memory.md`, "The
+//! budget").
 
 #![forbid(unsafe_code)]
 
@@ -45,9 +52,14 @@ use std::process::ExitCode;
 
 use fb_core::error_handling::{Error, Status};
 use fb_core::log::{self, LogLevel};
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{AllocationRecord, Backing};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, run};
+
+/// The allocation record, report-only ([`AllocationRecord::report_only`]):
+/// the execute's heap growth for the table, no step failed on it.
+#[global_allocator]
+static RECORD: AllocationRecord = AllocationRecord;
 
 /// The command line: the config and `--budget-only`, the dry budget's flag.
 #[derive(Default)]
@@ -144,6 +156,8 @@ fn main() -> ExitCode {
     // The logger and its panic hook: a panic is a critical line before the
     // release abort.
     log::init();
+    // Measure the heap, never fail a step on it.
+    AllocationRecord::report_only();
     let status = go();
     if let Err(error) = &status {
         log::log_at(LogLevel::Error, error.origin, format_args!("{error}"));

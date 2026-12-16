@@ -3,7 +3,8 @@
 //! the plain heap is asked for. A test binary installs it; the step
 //! wrapper watches each body and `write` and fails a step that made one
 //! allocation past [`RECORD_THRESHOLD`], and an execute's peak heap growth
-//! is the budget table's unbudgeted row.
+//! is the budget table's unbudgeted row. The `free-breakfast` binary
+//! installs it to measure alone ([`AllocationRecord::report_only`]).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -18,6 +19,9 @@ pub const RECORD_THRESHOLD: usize = 1 << 20;
 /// Whether any allocation came through the record: a binary that does
 /// not install it measures nothing.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// Whether the step wrapper fails a step past [`RECORD_THRESHOLD`]: so
+/// until [`AllocationRecord::report_only`].
+static FAILS: AtomicBool = AtomicBool::new(true);
 /// The bytes the record has handed out and not had back.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// The least `LIVE` has been just before an allocation, since the last
@@ -76,6 +80,76 @@ impl AllocationRecord {
         let largest = LARGEST.get();
         drop(restore);
         (value, (largest > RECORD_THRESHOLD).then_some(largest))
+    }
+
+    /// Measure and fail nothing, for the rest of the process: the step
+    /// wrapper no longer fails a step whose body or `write` made one
+    /// allocation past [`RECORD_THRESHOLD`], and an execute's peak heap
+    /// growth is still the table's unbudgeted row
+    /// ([`Ledger::measure_execute`](crate::budget::Ledger::measure_execute)).
+    /// The `free-breakfast` binary calls it first thing, so a run past the
+    /// small-scratch policy the test tiers hold still finishes, its growth
+    /// measured; [`watch`](Self::watch) reports as before. A step that
+    /// makes 2 MiB on the plain heap, which fails a test binary's execute
+    /// (`steps/tests/host/steps_host.rs`), runs, and its growth is the row:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use fb_core::error_handling::{Result, Status};
+    /// use fb_core_gpu::budget::{AllocationRecord, Backing, Budget, Cap, Caps, Lease, Ledger};
+    /// use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+    ///
+    /// #[global_allocator]
+    /// static RECORD: AllocationRecord = AllocationRecord;
+    ///
+    /// struct Run { ledger: Ledger, locks: Locks, out: Slot<usize> }
+    /// impl Bus for Run {
+    ///     type Shared = ();
+    ///     fn shared(&self) -> &() { &() }
+    ///     fn ledger(&self) -> &Ledger { &self.ledger }
+    ///     fn locks(&self) -> &Locks { &self.locks }
+    /// }
+    /// #[derive(Clone, Copy)]
+    /// struct Large;
+    /// impl Step<Run> for Large {
+    ///     const NAME: &'static str = "large";
+    ///     type Output = usize;
+    ///     type Reads = ();
+    ///     type Request = ();
+    ///     fn slot(bus: &Run) -> &Slot<usize> { &bus.out }
+    ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
+    ///     fn compute(out: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+    ///         *out = std::hint::black_box(vec![1u8; 2 << 20]).len();
+    ///         Ok(())
+    ///     }
+    /// #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+    /// #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+    /// }
+    ///
+    /// AllocationRecord::report_only();
+    /// let cap = Cap { written: None, used: 1 << 30, reading: None };
+    /// let caps = Caps { device: vec![cap], host: cap };
+    /// let bus = Arc::new(Run {
+    ///     ledger: Ledger::new(caps, Backing::Host, vec![0], false),
+    ///     locks: Locks::new(&[]),
+    ///     out: Slot::new(),
+    /// });
+    /// let mut dag = Dag::new();
+    /// dag.add(Large);
+    /// let plan = dag.build(bus).unwrap();
+    /// let executor = Executor::new(2);
+    /// plan.budget(&executor).unwrap();
+    /// plan.execute(&executor).unwrap();
+    /// assert!(plan.bus().ledger().heap_growth().unwrap() >= 2 << 20);
+    /// ```
+    pub fn report_only() {
+        FAILS.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the step wrapper fails a step past [`RECORD_THRESHOLD`]: so
+    /// unless [`report_only`](Self::report_only) was called.
+    pub(crate) fn fails() -> bool {
+        FAILS.load(Ordering::Relaxed)
     }
 
     /// Note an allocation of `size` bytes the system made, which grew

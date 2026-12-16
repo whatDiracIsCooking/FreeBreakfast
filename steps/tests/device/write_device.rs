@@ -4,8 +4,9 @@
 //!
 //! 1. **The first** runs and writes: the SCF's files are in its `output`
 //!    once `run` returns, before [`Run::write`], which then adds
-//!    `timing.json` alone; the directory is the record and the SCF's
-//!    files, nothing else. `budget.txt` is the run's table, `timing.json`
+//!    `timing.json` and writes `budget.txt` again; the directory is the
+//!    record and the SCF's files, nothing else. `budget.txt` is the run's
+//!    table after execute, `timing.json`
 //!    names the profile that built it and the steps the run timed, in its
 //!    order, and `config.toml` and `h2o.xyz` are the config's text and the
 //!    geometry's bytes.
@@ -94,7 +95,7 @@ fn a_loaded_scf_writes_its_files_and_a_third_run_loads_them() {
     let (first, first_dir) = chain_run("write_device_first", None);
 
     // The directory is the record and the SCF's files: `Run::write` added
-    // `timing.json` alone.
+    // `timing.json` and wrote `budget.txt` again, the table after execute.
     let mut want: Vec<String> = ["budget.txt", "config.toml", "h2o.xyz", "timing.json"]
         .into_iter()
         .chain(SCF_FILES)

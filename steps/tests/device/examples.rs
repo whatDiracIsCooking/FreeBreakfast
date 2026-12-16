@@ -151,8 +151,9 @@ fn ran(name: &str, file: &str) -> PathBuf {
 }
 
 /// `config` through the binary in `cwd`: exit 0, no error logged, the
-/// record written into `fbf_output` beside it. Returns that directory and
-/// the run's output.
+/// record written into `fbf_output` beside it, `budget.txt`'s unbudgeted
+/// row the execute's heap growth, measured by the binary's allocation
+/// record. Returns that directory and the run's output.
 fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     let out = free_breakfast(cwd, config);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -162,6 +163,11 @@ fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     for file in ["budget.txt", "timing.json", "config.toml"] {
         assert!(dir.join(file).exists(), "{name}: {file} is written");
     }
+    let table = std::fs::read_to_string(dir.join("budget.txt")).unwrap();
+    assert!(
+        table.contains("heap, unbudgeted: the last execute's peak growth"),
+        "{name}: {table}"
+    );
     (dir, out)
 }
 

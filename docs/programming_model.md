@@ -1024,7 +1024,7 @@ documents.
 | **closure** | The DAG's transitive closure: which steps a path orders. Two regions may overlap only if the closure orders their steps |
 | **lower bound** | The heaviest set of mutually unordered scratch declarations: no packing does better |
 | **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
-| **allocation record** | The global allocator's record of large heap allocations made during a body, checked in the test tiers |
+| **allocation record** | The global allocator's record of large heap allocations made during a body, checked in the test tiers and measured, report-only, in the binary |
 
 **GPUs**
 

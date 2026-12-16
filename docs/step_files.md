@@ -123,7 +123,8 @@ type = "orbitals"        # reads run1/orbitals.npy
   written once when the SCF finishes (200 MB each at 5000 basis
   functions). Nothing is written per iteration.
 - **The run's record** is `budget.txt`, written when budget mode ends, so
-  a killed run has it; `timing.json`, at the run's end; and a copy of the
+  a killed run has it, and again at the run's end with the execute's heap
+  growth as its unbudgeted row; `timing.json`, at the run's end; and a copy of the
   config and the xyz file. `timing.json` marks each step `loaded` or not,
   and stdout says of each step whether it ran or loaded
   ([`diagnostics.md`](diagnostics.md), "What a step says").

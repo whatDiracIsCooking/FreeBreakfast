@@ -13,7 +13,7 @@
 //!
 //! | File | Written | What it holds |
 //! |---|---|---|
-//! | `budget.txt` | when budget mode ends | the budget table, [`Run::table`]: what `--budget-only` prints |
+//! | `budget.txt` | when budget mode ends, and again after execute | the budget table, [`Run::table`]: what `--budget-only` prints; after execute, its "heap, unbudgeted" row the execute's heap growth as the allocation record saw it, where the binary installs it |
 //! | `config.toml` | when budget mode ends | the config's text as it was read |
 //! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
 //! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] (`run` the body's time, `compute`'s or `load`'s, and `write` its write's apart, zero for a step that does not write) and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
@@ -160,8 +160,9 @@ impl Run {
     }
 
     /// Write the rest of the run's record into
-    /// [`Config::output`](crate::Config::output): `timing.json`, alone; each
-    /// step wrote its own files at its end. A dry budget, which made no
+    /// [`Config::output`](crate::Config::output): `timing.json`, and
+    /// `budget.txt` again, its unbudgeted row the execute's; each step
+    /// wrote its own files at its end. A dry budget, which made no
     /// output directory, and a config with `output` unset write nothing:
     ///
     /// ```
@@ -187,6 +188,7 @@ impl Run {
         if self.steps.is_empty() {
             return Ok(());
         }
+        write_text(&dir.join("budget.txt"), &self.table)?;
         write_json(&dir.join("timing.json"), &self.timing())
     }
 
