@@ -168,9 +168,17 @@ fn ammoniums_gradient_matches_the_reference() {
 }
 
 /// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
+///
+/// Slow (#4250, `docs/testing.md`, "Slow cases"): cc-pVTZ, 2.2 s on the
+/// gfx1200; `waters_gradient_matches_the_reference` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxides_gradient_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check("co_ccpvtz", "co_ccpvtz", 2);
 }
 

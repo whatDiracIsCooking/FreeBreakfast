@@ -865,9 +865,18 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 /// held to the widest within twice that, `2 ε κ(L)²` of its largest
 /// element: 1.1e-9 here. #2826 asked for 1e-10, which is no bound: one
 /// run measured 2.3e-10 of E1's Coulomb part and another 2.8e-11.
+///
+/// Slow (#4250, `docs/testing.md`, "Slow cases"): several runs of the
+/// chain at bisected widths, 4.9 s on the gfx1200;
+/// `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_e1_fit_terms_match_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let Wide {
         dir,
         groups: wide,

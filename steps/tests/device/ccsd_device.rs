@@ -193,9 +193,17 @@ fn the_least_grant_gives_the_widest_runs_energy() {
 
 /// Water on two logical GPUs of one card against one, at the same
 /// `mem_per_gpu`: the widest's and the least's.
+///
+/// Slow (#4250, `docs/testing.md`, "Slow cases"): four CCSDs, 1.8 s on the
+/// gfx1200; `water_with_all_electrons_matches_pyscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_one_gpus_energy() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     for limit in [None, Some(least())] {
         let (one, _) = water(limit, &[0]);
