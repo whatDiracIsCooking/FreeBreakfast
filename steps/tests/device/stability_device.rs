@@ -144,7 +144,7 @@ fn waters_lowest_eigenvalues_match_pyscf() {
 /// ROHF → UHF there; NaN-filled.
 fn rohf(case: &str) -> Config {
     let runs = common::runs();
-    let fixture = std::fs::read_to_string(runs.join(format!("{case}.toml"))).unwrap();
+    let fixture = common::fixture_scf(case);
     let text =
         format!("input = \"{case}\"\n{fixture}[scf.stability]\nroots = 3\nkind = \"both\"\n");
     let mut config = Config::parse(&text, &runs).unwrap();

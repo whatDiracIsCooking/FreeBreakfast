@@ -72,7 +72,7 @@ fn the_committed_eom_mo_store_is_the_trees() {
     fb_io::npy::write_npy_c(&dir.join("orbitals.npy"), &[n, n], &c).unwrap();
     let eps = flat(&case["arrays"]["eps"]["values"]);
     fb_io::npy::write_npy(&dir.join("orbital_energies.npy"), &[n], &eps).unwrap();
-    let toml = std::fs::read_to_string(common::runs().join("h2o_ccpvdz.toml")).unwrap();
+    let toml = common::fixture_scf("h2o_ccpvdz");
     let text = format!("input = \"{}\"\n{toml}[ccsd]\n", dir.display());
     let mut config = Config::parse(&text, &common::runs()).unwrap();
     config.output = None;

@@ -79,8 +79,7 @@ fn numbers(value: &serde_json::Value) -> Vec<f64> {
 /// The fixture's config, `[scf]` its own, its SCF loaded, with
 /// `[multipoles]` about `origin`: `output` unset, NaN-filled.
 fn loaded(origin: &[f64]) -> Config {
-    let path = common::runs().join(format!("{CASE}.toml"));
-    let fixture = std::fs::read_to_string(&path).unwrap();
+    let fixture = common::fixture_scf(CASE);
     let text = format!(
         "input = \"{CASE}\"\n{fixture}[multipoles]\n\
          origin = [{}, {}, {}]\n",
