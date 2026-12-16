@@ -1777,6 +1777,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (#4081), one chain to the product, 35 s on the gfx1200 in debug;
   `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast
   representative.
+- `fb-steps`' `the_sc_hessian_of_cs_ammonia_refuses_its_a2_block`
+  (`tests/device/nevpt2_sc_nh3_refusal_device.rs`), the one-root SC
+  Hessian of `nh3_cs_sto3g` from the config in its golden's
+  symmetry-adapted coordinates refused `Numerical` on exactly the
+  A″ × A″ off-diagonal block's ten pairs, the golden's failing pairs
+  among them (#4049), one chain to the product, 25 s on the RTX 3080 in
+  debug;
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
 - `fb-steps`' `qd_nevpt2_hessian_example` (`tests/device/examples.rs`),
   `examples/qd_nevpt2_hessian.toml` through the binary, QD state 1 of H4
   at 0.4/0.4/0.2 (#4124), one chain, 36 s on the RTX 3080 in debug;

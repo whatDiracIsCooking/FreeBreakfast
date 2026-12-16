@@ -1146,6 +1146,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | The SC-QD partners' weight slot ẇ | #4170 |
 | τκ, κκ, the κ_oo rows, the mixing refusal, the coordinates and Σ ⟨t, product t⟩ with the partnered pairs | #3360 |
 | The assembly's difference on `h2co_skew_sto3g` and `nh3_cs_sto3g`'s A′–A″ block | #4022 |
+| `nh3_cs_sto3g` from the config in its coordinates: the A″ × A″ block refused through the steps | #4049; its A′ rows and A′–A″ block at the layer #4262 |
 | E_ρ's three places, and x with every pair's rotation | #3361 |
 | `qd_pc_hessian_product` | #3362 |
 | `[hessian]` beside `[nevpt2]`'s config: `coordinates` read and validated, the refusals at read, PC and the chain refused as not built | #4026 |
