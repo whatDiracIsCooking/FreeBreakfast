@@ -285,10 +285,14 @@ book is built, so a page that moves is a failed build, not a dead link.
 
 **The two LaTeX documents stay LaTeX.** `nevpt2.tex` and `hessian.tex` are
 long derivations with TikZ figures and algorithm floats, and a conversion
-would be a rewrite. Their committed PDFs are the one binary media the tree
-carries (1.3 MB between them), and they move out: the site build renders the
-`.tex` and publishes the PDF, so the repo holds the source and the site holds
-the picture. Until the site exists they stay where they are.
+would be a rewrite. Their PDFs move out of the tree: the site build renders
+the `.tex` and publishes the PDF, so the repo holds the source and the site
+holds the picture. `hessian.tex`'s committed PDF stays until the site exists;
+`nevpt2.tex`'s was stale and is gone. Build either by hand from its
+directory with `pdflatex`, run twice for the cross-references, its
+output kept out of the tree: in `docs/nevpt2/`,
+`pdflatex -output-directory=/tmp nevpt2.tex`, twice, writes
+`/tmp/nevpt2.pdf`.
 
 **One site, two generators.** `cargo doc` writes the API under `/api/` and
 mdBook is to write the book at the root, with a link each way, published to
