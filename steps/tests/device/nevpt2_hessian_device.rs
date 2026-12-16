@@ -495,13 +495,18 @@ fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
 /// `h2co_neardeg_sto3g`, `cpp-final`'s `MatchesTheNearDegenerateFixture`:
 /// a virtual pair 6.0e-3 Eh apart, outside PC's 1e-4 Eh reach, so it is
 /// divided, κ_oo^x past 20, and no pair is taken: #3365's path unchanged,
-/// every element within twice its bar (1.9e-7 at its largest). The push
-/// gate's case of #3369's, the cheapest.
+/// every element within twice its bar (1.9e-7 at its largest).
+/// Slow (#4245): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // chain reads the CASSCF's solution, which none holds.
 fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let record = the_hessian_within(
         "pc",
         "h2co_neardeg_sto3g",
@@ -523,7 +528,7 @@ fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
 /// C3v ammonia with H1 2e-6 bohr off along x, its two virtual e pairs
 /// 7.4e-8 and 1.9e-7 Eh apart, no symmetry left; both taken, every
 /// element within twice the ladder's bar, the pairs' part visible.
-/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -547,7 +552,7 @@ fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 /// floor and inside the reach, so both are taken, not divided: every
 /// element within twice its bar and the asymmetry at round-off (1.2e-7
 /// when they were divided).
-/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -574,7 +579,7 @@ fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
 /// virtual triple (13, 14, 15) a cluster inside the reach, its pairs 2.8e-6
 /// to about 7.5e-5 Eh apart, taken whole, and the pair (10, 9), 9.2e-6:
 /// every element within twice the ladder's bar, the pairs' part visible.
-/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -603,7 +608,7 @@ fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
 /// 1s pair (5, 4) 4.6e-7 Eh apart and the next, (1, 0), 3.7e-6, inside the
 /// reach: the taken set the README's two, every element within twice the
 /// ladder's bar; the pairs' part is a few bars here, visible past one.
-/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -669,7 +674,7 @@ fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Valu
 /// the two Hessians, 2e-7 bohr apart, agree within twice the golden's
 /// largest bar: the pair's terms' O(gap) bias and the division's C / gap²
 /// rounding both under it there.
-/// Slow (#3369): `the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair`
+/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -889,13 +894,20 @@ fn refused_with(
 /// ("the ensemble's edge, roots 1 and 2"); and root 1 at E_1 + H_00 −
 /// H_11, where the two roots are of different irreps, so H_eff's coupling
 /// vanishes (checked under 1e-10) and its eigenvalues meet ("states 0 and
-/// 1 of H_eff"). The push gate's divisions case: the edited runs stop at
-/// the forward walk.
+/// 1 of H_eff"). Each edited run plans the whole Hessian, so its SCF and
+/// the siblings' work before their own refusals run too.
+/// Slow (#4245): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative, the QD chain whose table of divisions it
+/// reads, every gap finite and above its floor.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the case's geometry has no committed run directory, and the
 // chain reads the CASSCF's solution, which none holds.
 fn the_qd_divisions_are_refused_before_anything_runs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let dir = common::data("nevpt2_hessian");
     let written = common::fresh_output("nevpt2_qd_divisions_casscf");
     let mut config = Config::parse(&qd_c2v_text(), &dir).unwrap();
