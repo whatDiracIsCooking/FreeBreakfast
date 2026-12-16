@@ -37,7 +37,7 @@
 //! `rounding`, under PC `kept`, `lift_step`, a PC-QD state's `ket_kept`
 //! and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and
 //! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
-//! [`files::PARTS`]' order, `11 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
+//! [`files::PARTS`]' order, `13 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
@@ -46,9 +46,10 @@
 //! `ket_kept` and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under
 //! `[hessian] coordinates`, of a QD state `state`, `w`, `rho`,
 //! `eigenvalues`, `max_theta`, `max_kappa_oo`, `max_zeta` and
-//! `term_ii_share`, and `terms` under `[hessian] terms`, PC's with
-//! `degenerate` and a QD state's with `root_hessian`, `zeta` and
-//! `term_ii`.
+//! `term_ii_share`, with dynamic weights `dynamic_weights_beta`,
+//! `weights` and `mix`, and `terms` under `[hessian] terms`, PC's with
+//! `degenerate`, a QD state's with `root_hessian`, `zeta` and `term_ii`,
+//! and with dynamic weights `dynamic_first` and `dynamic_second`.
 
 pub mod eigenvector;
 pub mod files;
@@ -58,6 +59,7 @@ pub mod sum;
 
 mod body;
 mod coordinates;
+mod dynamic;
 mod e_rho;
 mod pc_qd;
 mod product;
@@ -132,7 +134,7 @@ impl crate::HessianTable {
 /// `[hessian]`'s line, each `Unsupported` naming its issue: a PC-QD
 /// state's at a written `[hessian] pc_floor` other than 0 (#4214), whose
 /// Lagrangian and term (ii) couplings run at the energy's cut. A
-/// dynamically weighted QD state's is [`dynamic_qd_unbuilt`]'s, refused
+/// dynamically weighted PC-QD state's is [`dynamic_pc_unbuilt`]'s, refused
 /// when the plan is budgeted, so a plan that reaches only
 /// `nevpt2_eigenvector_response` runs.
 pub(crate) fn nevpt2_unbuilt(
@@ -157,15 +159,16 @@ pub(crate) fn nevpt2_unbuilt(
     )))
 }
 
-/// The dynamically weighted QD Hessian, not built past term (ii): beside
-/// `[nevpt2] quasi_degenerate` with `[casscf] dynamic_weights_beta`,
-/// `Unsupported` naming #4158, from `nevpt2_hessian_response`'s
-/// `mem_budget`, so the whole Hessian is refused before anything runs and
-/// `nevpt2_eigenvector_response`, which it reads, is built at dynamic
-/// weights (#4230).
-pub(super) fn dynamic_qd_unbuilt(c: &crate::Config) -> fb_core::error_handling::Result<()> {
-    let qd = c.options::<crate::Nevpt2Step>().quasi_degenerate;
-    if !(qd
+/// A PC-QD state's Hessian at dynamic weights, not built: beside
+/// `[nevpt2] quasi_degenerate` at `contraction = "pc"` with `[casscf]
+/// dynamic_weights_beta`, `Unsupported` naming #3371, from
+/// `nevpt2_hessian_response`'s `mem_budget`, so the whole Hessian is
+/// refused before anything runs and `nevpt2_eigenvector_response`, which
+/// it reads, is built at dynamic weights (#4230). SC's is built (#4158).
+pub(super) fn dynamic_pc_unbuilt(c: &crate::Config) -> fb_core::error_handling::Result<()> {
+    let nevpt2 = c.options::<crate::Nevpt2Step>();
+    if !(nevpt2.quasi_degenerate
+        && nevpt2.contraction == crate::Contraction::Pc
         && c.options::<crate::CasscfStep>()
             .dynamic_weights_beta
             .is_some())
@@ -177,9 +180,30 @@ pub(super) fn dynamic_qd_unbuilt(c: &crate::Config) -> fb_core::error_handling::
         .at(<Hessian<crate::Scf> as crate::steps::Entry>::TABLE)
         .unwrap_or_default();
     Err(fb_core::error_handling::Error::unsupported(format!(
-        "{at}: [hessian] beside [nevpt2] quasi_degenerate with [casscf] dynamic_weights_beta: \
-         the dynamically weighted QD Hessian is not built past its term (ii) (#4158)"
+        "{at}: [hessian] beside [nevpt2] quasi_degenerate at contraction = \"pc\" with \
+         [casscf] dynamic_weights_beta: the dynamically weighted PC-QD Hessian is not built \
+         (#3371)"
     )))
+}
+
+/// The dynamically weighted QD Hessian's weight-slot control, for the
+/// crate's own tests alone (feature `test-support`): set, the product
+/// takes its directions and partners without their weight slot ẇ, its
+/// corrections and κ_oo's slot kept. It misses the reference by more than
+/// ten times its bar, the chain's one check of the slot
+/// (`docs/nevpt2_hessian.md`, "The bars"). Without the feature it does not
+/// exist and the slot is always taken.
+#[cfg(feature = "test-support")]
+pub static WEIGHT_SLOT_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `WEIGHT_SLOT_OFF` is set; false in every build without the
+/// feature.
+fn weight_slot_off() -> bool {
+    #[cfg(feature = "test-support")]
+    return WEIGHT_SLOT_OFF.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "test-support"))]
+    false
 }
 
 /// M¹ and every coordinate's S^x and h^x = T^x + V^x into `(m1, s_x, h_x,

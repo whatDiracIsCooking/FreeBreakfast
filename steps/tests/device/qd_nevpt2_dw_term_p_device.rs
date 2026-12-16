@@ -33,10 +33,10 @@
 //!   1e-8 hartree, each run converged to about 1e-10.
 //!
 //! **The plan.** `[hessian]` at dynamic weights beside `[nevpt2]
-//! quasi_degenerate` is refused when it is budgeted, naming #4158, and
-//! the case holds that refusal on a dry budget first, in the gate. The
-//! check then plans the chain to `nevpt2_eigenvector_response` alone
-//! by hand ([`to_term_ii`]), which it may read at dynamic weights.
+//! quasi_degenerate` is budgeted under SC (#4158) and refused under PC,
+//! naming #3371, and the case holds both on a dry budget first, in the
+//! gate. The check then plans the chain to `nevpt2_eigenvector_response`
+//! alone by hand ([`to_term_ii`]), its term (ii) the subject.
 //!
 //! The check, `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`,
 //! is slow (`docs/testing.md`, "Slow cases") past its dry refusal; the
@@ -112,8 +112,8 @@ fn to_term_ii(config: Config) -> Plan<MainBus> {
     plan
 }
 
-/// The dynamically weighted QD Hessian refused on a dry budget naming
-/// #4158; then term_P of QD state [`STATE`] at β = [`BETA`] along the
+/// The dynamically weighted SC-QD Hessian budgeted on a dry budget and
+/// the PC-QD one refused naming #3371; then term_P of QD state [`STATE`] at β = [`BETA`] along the
 /// direction against the committed five-point difference of E_P − 𝓔[W]
 /// at fixed W, after the guard on H_eff's eigenvalues.
 /// Slow (#4230): past the refusal, one cc-pVDZ chain to the step at
@@ -126,12 +126,16 @@ fn to_term_ii(config: Config) -> Plan<MainBus> {
 fn dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w() {
     let base = common::fresh_output(TEST);
     let extra = format!("[hessian]\nroot = {STATE}\n");
-    let Err(error) = run(config(&extra, None, None, &base), Backing::Dry) else {
-        panic!("the dynamically weighted QD Hessian is refused");
+    run(config(&extra, None, None, &base), Backing::Dry)
+        .expect("the dynamically weighted SC-QD Hessian is budgeted");
+    let mut pc = config(&extra, None, None, &base);
+    pc.options_mut::<fb_steps::Nevpt2Step>().contraction = fb_steps::Contraction::Pc;
+    let Err(error) = run(pc, Backing::Dry) else {
+        panic!("the dynamically weighted PC-QD Hessian is refused");
     };
-    println!("{CASE}: [hessian] refused: {error}");
+    println!("{CASE}: PC's [hessian] refused: {error}");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.to_string().contains("#4158"), "{error}");
+    assert!(error.to_string().contains("#3371"), "{error}");
     if fast_tests() {
         return;
     }

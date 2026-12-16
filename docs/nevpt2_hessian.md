@@ -492,9 +492,9 @@ symmetric H_eff(R), and **term (ii)'s h_PQ are the dynamically weighted
 couplings** ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The coupling":
 the W form at W^PQ with q and u): `nevpt2_eigenvector_response` solves G
 and every root's Z-vector once, then takes each pair's Lagrangian at its
-q and u and the pass at its mix ρ + q + u (#4230). Until the rest is
-built the Hessian past term (ii) is refused when the plan is budgeted,
-`Unsupported` naming #4158, so a plan that reaches only that step runs.
+q and u and the pass at its mix ρ + q + u (#4230). SC's whole Hessian
+is built (#4158); a PC-QD state's is refused when the plan is budgeted,
+`Unsupported` naming #3371, so a plan that reaches only that step runs.
 What follows is term (i) at fixed W.
 
 **The weights as parameters.** Write Ẽ = E[W] + Φ^SA, Φ^SA =
@@ -601,7 +601,8 @@ CP's orbital rows, W′ term included, zero at λ^A), and H′ and H″
 weight is unchanged; v may have negative entries, so E_ρ's places take
 Σ_s v_s of the roots' one-hot pieces, as the CASSCF Hessian takes its mix.
 With W′ = W″ = 0, q, u, ẇ and both corrections vanish and this is the
-fixed-weight Hessian at the converged weights.
+fixed-weight Hessian at the converged weights (checked through the chain
+by #4251).
 
 **What it refuses beyond the fixed-weight Hessian's**: a root whose weight
 is under **1e-6** (`hessian_tangents::WEIGHT_FLOOR`, refused by
@@ -964,7 +965,7 @@ the energy's cut, 0, a written `pc_floor` other than 0 refused
 | `nevpt2_response` | The gradient's, its adjoint (h̄, Λ, X), z^c, (Z, z, Θ), ζ and, with dynamic weights, p, q, u and the per-root solves kept; PC at the Hessian's floor; of a QD state the table of divisions right after H_eff, before its Lagrangian and any CP solve (the dynamic weights' per-root solves after it): the edge root by one more CI solve of n + 1 roots over H₀'s sigma at the solution's orbitals, its Davidson scratch the step's, none where Weyl's count of the roots' spin has no further root | As the gradient's, and those; of a QD state the QD gap and the edge | #3327, #3330, #3333, #3363, #4181 |
 | `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks, E_s^(x) and z·G_s^x at the Lagrangian's z, the mix v = ρ + q + u, and the weights' refusals naming β | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks, E_s^(x) and z·G_s^x | #3107, #3363, #4126, #3368, #4229 |
 | `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights, over `nevpt2_response`'s roots' solves); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` but, with dynamic weights, each root's one-hot product over Λ and NEVPT2's z | λ^x, the residuals, with dynamic weights g_s·λ^x and each root's D_x a_r = z·g_r^(x) + z·H_r·λ^x, `dynamic_first`'s | #3099, #3411, #3363, #4126, #4229 |
-| `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms' and the κ_oo rows' brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #3371 |
+| `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms', the κ_oo rows' and H′'s and H″'s brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #4158, #3371 |
 | `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #4230, #3371 |
 | `nevpt2_hessian_skeleton` | On gpu0 under the manager's lock: the skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint through `adjoint_xy` and `EriManager::hessian`, the host's four integrals at its forms | The skeleton, k × k | #3363 |
 | `nevpt2_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, all Cartesian, its asymmetry and symmetrized form, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
@@ -1057,7 +1058,7 @@ estimate (#3343, #3372).
 | On `nh3_cs_sto3g`, the A″ coordinates' populations: Sijr, Srsi and Sir | the golden's `sc_empty_perturbers`; none in the A′ coordinates | exact counts; 1e-10 of the largest population scale | the empty rule's floor; Sij and Srs are one-function classes there, kept with no guard ([`nevpt2.md`](nevpt2.md), "SC and PC") |
 | ½ ⟨t, HVP t⟩ along one A″ coordinate's physical t, its empty perturbers at the ray's limit | the committed seven-point second difference of E_corr over (h + s ḣ, B + s Ḃ, ĉ) | 1e-7 of the largest class energy | the difference's truncation and rounding; at two roots through the couplings (#4063: `h2co_ccpvdz_sa2` unmoved along a random B direction at W = v vᵀ, against the nine-point second difference of E[W] at k = 2⁻⁷), measured 4.1e-10 against 1e-8, the couplings' share 7.7e2 bars (gfx1200) |
 | q, u and ẇ | their sums | 1e-12 | W′'s rows and columns |
-| At W′ = W″ = 0 | the fixed-weight Hessian at the converged weights | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
+| At W′ = W″ = 0 | the fixed-weight Hessian at the converged weights (the step's, #4251) | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
 | With dynamic weights and W′ = W″ = 0, or ẇ dropped from the product | the dynamic reference | misses by more than ten times the bar | the correction is what the case tests |
 | A degenerate pair's case without its terms | its reference | misses by more than ten times the bar | the terms are what the case tests |
 
@@ -1147,7 +1148,7 @@ memory beside the budget's charge, all on CUDA on one card.
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
 | One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, a subset of coordinates #4217, the unequal-weight case #4218 |
-| The dynamically weighted QD Hessian through the steps | #3371 |
+| The dynamically weighted QD Hessian through the steps: SC (#4158), PC (#3371) | #4158, #3371 |
 | Open shells: a doublet's references and the Hessian through the steps | #3372 |
 | "What a run measured" and the crate docs | #3373 |
 | L_AB, Z·∂²g/∂R∂R, at a caller's multipliers | #3460 |

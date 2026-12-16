@@ -243,10 +243,14 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
             let n = eigenvalues.len();
             let r = &vectors[state * n..(state + 1) * n];
             let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+            let beta = shared.options::<crate::CasscfStep>().dynamic_weights_beta;
             Some(QdRecord {
                 state,
                 w: (0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect(),
-                rho: lagrangian.mix().to_vec(),
+                // ρ = diag W: the Lagrangian's mix is v = ρ + q + u at
+                // dynamic weights.
+                rho: (0..n).map(|i| r[i] * r[i]).collect(),
+                dynamic: beta.map(|b| (b, casscf.weights().to_vec(), lagrangian.mix().to_vec())),
                 eigenvalues: eigenvalues.to_vec(),
                 max_zeta,
                 term_ii_share: largest(t.term()) / largest(&out.total),

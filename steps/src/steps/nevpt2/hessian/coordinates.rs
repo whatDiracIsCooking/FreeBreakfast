@@ -94,6 +94,10 @@ pub(super) struct Cartesian<'a> {
     /// Of a QD state, the CP solve's Θ on the host, the rotating pairs' a
     /// Cartesian; empty otherwise.
     pub(super) theta: &'a [f64],
+    /// Of a QD state at dynamic weights, the weight slot ẇ^x on the host,
+    /// `n` roots a Cartesian at `r + n x`, which κ_oo's f^SA tangent takes
+    /// (`docs/nevpt2_hessian.md`, "Dynamic weights"); `None` otherwise.
+    pub(super) w_dot: Option<&'a [f64]>,
 }
 
 /// The coordinates' stacks (the step's doc, stage 2): t_x a run of atoms
@@ -102,8 +106,9 @@ pub(super) struct Cartesian<'a> {
 /// taken into `(h_dot, b_dot, kappa)`'s k columns by [`accumulate`] at Q
 /// (`q_t`, Q's rows on gpu0); then ċ and λ_o in the coordinates from the
 /// Cartesian CP columns, κ_nr unpacked from the latter. Of a QD state the
-/// tangents are [`qd_tangents`]' over every root, κ_oo at f^SA, θ every
-/// pair's, and ċ the run's, taken into the coordinates as ḣ is. It hands
+/// tangents are [`qd_tangents`]' over every root, κ_oo at f^SA along the
+/// run's weight slot too where there is one, θ every pair's, and ċ the
+/// run's, taken into the coordinates as ḣ is. It hands
 /// back what it [`Found`], κ_oo left 0 at a pair PC's rule recorded (none
 /// under SC).
 ///
@@ -199,6 +204,8 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
                     columns.0,
                     columns.1,
                     &cartesian.theta[first * rotating..(first + k) * rotating],
+                    (cartesian.w_dot)
+                        .map(|w| &w[first * weights.len()..(first + k) * weights.len()]),
                 ),
                 (first, pc),
                 (

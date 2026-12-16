@@ -15,10 +15,9 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
 
 pub use super::files::Nevpt2HessianSkeletonOutput;
-use super::files::skeleton_files;
 use super::first_derivatives;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File};
+use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -238,4 +237,17 @@ impl Entry for Nevpt2HessianSkeletonStep {
         let largest = out.skeleton.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         Vec::from([format!("{}: max |skeleton| {largest:.6e}", Self::NAME)])
     }
+}
+
+/// `nevpt2_hessian_skeleton.npy`, `3 n_atom × 3 n_atom`, symmetric to
+/// rounding, in C order.
+pub(super) fn skeleton_files(dims: &Dims) -> Vec<File<Nevpt2HessianSkeletonOutput>> {
+    let x = 3 * dims.n_atom;
+    let skeleton: HostArray<Nevpt2HessianSkeletonOutput> = (|o| &o.skeleton, |o| &mut o.skeleton);
+    Vec::from([File::host(
+        "nevpt2_hessian_skeleton.npy",
+        Vec::from([x, x]),
+        true,
+        skeleton,
+    )])
 }

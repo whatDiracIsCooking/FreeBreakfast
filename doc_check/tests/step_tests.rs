@@ -103,6 +103,11 @@ const STAYS: &[(&str, &str)] = &[
         "its number is the NEVPT2 Hessian chain's sum",
     ),
     (
+        "nevpt2_dw_hessian_device",
+        "its number is the dynamically weighted NEVPT2 Hessian chain's sum, and its controls \
+         the chain's with a correction off (#4158)",
+    ),
+    (
         "scf_limits_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),

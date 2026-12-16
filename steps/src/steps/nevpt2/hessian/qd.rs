@@ -96,7 +96,8 @@ pub(super) fn layout(
 }
 
 /// The roots a body takes, a QD state's own tenants taken from `t`: their
-/// weights (one root of weight 1 at one root), a partnered pair's spans,
+/// weights, `casscf`'s converged ones (the dynamic ones with
+/// `dynamic_weights_beta`; one root of weight 1 at one root), a partnered pair's spans,
 /// ζ's xx share's and E_ρ's places', the root count and the rotations the
 /// operator makes parameters (every pair's of a QD state, the unequal
 /// ones' otherwise).
@@ -106,6 +107,7 @@ pub(super) fn layout(
 )]
 pub(super) fn roots(
     t: &mut Tenants,
+    casscf: &crate::steps::casscf::CasscfOutput,
 ) -> (
     Vec<f64>,
     Option<[Span<f64>; 2]>,
@@ -117,7 +119,8 @@ pub(super) fn roots(
         Some(q) => {
             let n = q.weights.len();
             let own = Some((q.zeta, q.e_rho));
-            (q.weights, Some(q.pair), own, n, Rotations::Every)
+            let weights = casscf.weights().to_vec();
+            (weights, Some(q.pair), own, n, Rotations::Every)
         }
         None => {
             let one = super::tenants::WEIGHTS.to_vec();
@@ -274,7 +277,8 @@ pub(super) fn zeta_xx(
 
 /// A QD state's own three parts into `parts`, `3 × k²` in `files::PARTS`'
 /// order from `cp` (`docs/nevpt2_hessian.md`, "The QD Hessian"): E_ρ's
-/// L_Ax (`cp`) and L_xx (`root_hessian`) by [`e_rho::places`], and ζ's
+/// L_Ax (`cp`) and L_xx (`root_hessian`) by [`e_rho::places`] at the
+/// Lagrangian's mix (at dynamic weights v, its L_xx one-hot), and ζ's
 /// three shares (`zeta`), `casscf_df_hessian`'s ∂²T/∂R∂R and ∂²T/∂R∂λ
 /// against x in both orders, then the xx share by [`zeta_xx`]; each `k ×
 /// k` row-major at `a k + b`, Cartesian. Past the step's sigma and
@@ -315,6 +319,8 @@ pub(super) fn own_parts(
     let (space, _) = space(shared)?;
     let (n, k) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
     let weights = casscf.weights();
+    // At dynamic weights the mix is v = ρ + q + u, E_ρ's places one-hot.
+    let dynamic = (shared.options::<CasscfStep>().dynamic_weights_beta).is_some();
     let (count, rows) = (x_o.len() / k.max(1), x_c.len() / k.max(1));
     let point = e_rho::Point {
         h_c: (part(h.h(), 0, n * n), part(casscf.c(), 0, n * n)),
@@ -353,7 +359,7 @@ pub(super) fn own_parts(
             held,
             &point,
             (sigma, reuse),
-            lagrangian.mix(),
+            (lagrangian.mix(), dynamic),
             (x_o, x_c, x_t),
             (count, rows),
             df.root_rhs(),

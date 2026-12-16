@@ -8,7 +8,6 @@ use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::response::Nevpt2HessianResponseStep;
 use super::sum::Nevpt2HessianStep;
 use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
@@ -22,8 +21,10 @@ use crate::steps::nevpt2::options::Contraction;
 /// along Z), Σ ⟨t_A, HVP t_B⟩, τκ, κκ, the κ_oo rows and PC's degenerate
 /// pairs' terms (zero under SC); then a QD state's own, zero at one root:
 /// E_ρ's L_Ax (the CP right-hand side at ρ against x in both orders) and
-/// L_xx (x_Aᵀ H̃_ρ x_B), and ζ's three shares.
-pub(crate) const PARTS: [&str; 11] = [
+/// L_xx (x_Aᵀ H̃_ρ x_B), and ζ's three shares; then a dynamically
+/// weighted QD state's two corrections, zero at fixed weights: H′
+/// (`dynamic_first`) and H″ (`dynamic_second`).
+pub(crate) const PARTS: [&str; 13] = [
     "z_lxy",
     "z_lx",
     "z_third",
@@ -35,6 +36,8 @@ pub(crate) const PARTS: [&str; 11] = [
     "cp",
     "root_hessian",
     "zeta",
+    "dynamic_first",
+    "dynamic_second",
 ];
 
 /// What `nevpt2_hessian_response` found beside its parts: SC's defect,
@@ -196,17 +199,23 @@ pub(super) struct QdRecord {
     pub(super) max_zeta: f64,
     pub(super) term_ii_share: f64,
     pub(super) gaps: crate::steps::nevpt2::response::Gaps,
+    /// With dynamic weights `[casscf] dynamic_weights_beta`, the converged
+    /// weights and the mix v = ρ + q + u.
+    pub(super) dynamic: Option<(f64, Vec<f64>, Vec<f64>)>,
 }
 
 /// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
 /// table holds them (`docs/nevpt2_hessian.md`, "Steps"): E_xy, at one
 /// root E_cas's response E_xλ λ^y and at a QD state E_ρ's L_Ax, then every
-/// NEVPT2 part ([`PARTS`]'s, the skeleton among them) and a QD state's
-/// term (ii).
-pub(super) const TERMS: [&str; 14] = [
+/// NEVPT2 part ([`PARTS`]'s, the skeleton among them), the dynamic
+/// weights' two corrections and a QD state's term (ii).
+pub(super) const TERMS: [&str; 16] = [
     "exy", PARTS[8], PARTS[0], PARTS[9], PARTS[1], PARTS[2], PARTS[10], "skeleton", PARTS[3],
-    PARTS[4], PARTS[5], PARTS[6], PARTS[7], "term_ii",
+    PARTS[4], PARTS[5], PARTS[6], PARTS[7], PARTS[11], PARTS[12], "term_ii",
 ];
+
+/// [`TERMS`]' the dynamic weights' alone: `hessian.json` holds them there.
+const DW_TERMS: [&str; 2] = [PARTS[11], PARTS[12]];
 
 /// [`TERMS`]' a QD state's alone: `hessian.json` holds them there.
 const QD_TERMS: [&str; 3] = [PARTS[9], PARTS[10], "term_ii"];
@@ -252,45 +261,6 @@ impl Nevpt2HessianOutput {
     pub fn energies(&self) -> (f64, f64) {
         self.energies
     }
-}
-
-/// `nevpt2_hessian_response.json`'s name.
-const RESPONSE_RECORD: &str = "nevpt2_hessian_response.json";
-
-/// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy`, the
-/// parts `11 × 3 n_atom × 3 n_atom` in C order.
-pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
-    let x = 3 * dims.n_atom;
-    let parts: HostArray<Nevpt2HessianResponseOutput> = (|o| &o.parts, |o| &mut o.parts);
-    Vec::from([
-        File::record(
-            RESPONSE_RECORD,
-            |out: &Nevpt2HessianResponseOutput, _| json!(out.report),
-            |out: &mut Nevpt2HessianResponseOutput, _, record| {
-                out.report = read_back::<Nevpt2HessianResponseStep, _>(RESPONSE_RECORD, record)?;
-                Ok(())
-            },
-        ),
-        File::host(
-            "nevpt2_hessian_parts.npy",
-            Vec::from([PARTS.len(), x, x]),
-            true,
-            parts,
-        ),
-    ])
-}
-
-/// `nevpt2_hessian_skeleton.npy`, `3 n_atom × 3 n_atom`, symmetric to
-/// rounding, in C order.
-pub(super) fn skeleton_files(dims: &Dims) -> Vec<File<Nevpt2HessianSkeletonOutput>> {
-    let x = 3 * dims.n_atom;
-    let skeleton: HostArray<Nevpt2HessianSkeletonOutput> = (|o| &o.skeleton, |o| &mut o.skeleton);
-    Vec::from([File::host(
-        "nevpt2_hessian_skeleton.npy",
-        Vec::from([x, x]),
-        true,
-        skeleton,
-    )])
 }
 
 /// `hessian.json`'s name.
@@ -370,13 +340,20 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
         ] {
             record[key] = value;
         }
+        if let Some((beta, weights, mix)) = &qd.dynamic {
+            record["dynamic_weights_beta"] = json!(beta);
+            record["weights"] = json!(weights);
+            record["mix"] = json!(mix);
+        }
     }
     if out.terms.is_some() {
         // `degenerate` is PC's alone, and the QD terms a QD state's.
         let (pc, qd) = (out.contraction == Contraction::Pc, out.qd.is_some());
+        let dw = out.qd.as_ref().is_some_and(|q| q.dynamic.is_some());
         record["terms"] = (out.terms())
             .filter(|(name, _)| pc || *name != PARTS[7])
             .filter(|(name, _)| qd || !QD_TERMS.contains(name))
+            .filter(|(name, _)| dw || !DW_TERMS.contains(name))
             .map(|(name, t)| (name.to_owned(), rows(t, x)))
             .collect::<serde_json::Map<_, _>>()
             .into();
