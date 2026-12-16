@@ -116,7 +116,15 @@
 //!    it is a `Divergence` naming the column: an inner CI solve can stop
 //!    on a direction `H₀ − E_r` is not positive along, and the rows are
 //!    what nothing else checks.
-//! 6. **Refinement**, with dynamic weights in either orientation:
+//! 6. **Refinement**, at fixed weights and with dynamic weights in either
+//!    orientation. The rotation rows of step 5's coupled product take
+//!    `c_s · (H₀ − E_r) λ_c,r = (P H₀ c_s) · λ_c,r`, the roots' own
+//!    residual against λ_c, which H̃'s elimination (Θ read off δ's part
+//!    along the roots) does not see: λ_c,r carries y_r / 2 w_r, so at a
+//!    root of small weight the term passes `tolerance` at any weights
+//!    (#4251: skew H₂CO's SA3 at β = 10, its third root at weight 1.3e-4,
+//!    a QD Lagrangian's fixed-weight Z-vector at 2.1e-10 against 1e-10,
+//!    all of it on the rotation rows, 5.9e-14 after one refinement). And
 //!    Woodbury's λ is exact only for exact z_r, and the roots' residual
 //!    E_Z = A Z + G, held to the caller's tolerance for them, reaches λ's
 //!    as E_Z W′ᵀ a (E_Z W′ β in [`BlockTenants::solve`]'s), past any
@@ -544,7 +552,9 @@ const UNREDUCED_CEILING: f64 = 1e-6;
 /// the CI rows' w and H̃'s λ_o, stops at. A column's unreduced residual is
 /// `‖r‖² = r_o² + ‖e_w + e_δ‖² + r_Θ²`: the orbital rows are H̃'s true
 /// residual r_o, the CI rows w's e_w plus the inner CI responses' e_δ, and
-/// the rotation rows r_Θ exact up to rounding. Each at t the norm reaches
+/// the rotation rows r_Θ the roots' own residual against λ_c, which the
+/// refinements remove (the module's "The block solve", 6.). Each at t the
+/// norm reaches
 /// √2 t; at t / 2 it is under t while ‖e_δ‖ ≤ (√3 − 1) t / 2, about
 /// 0.37 t (`docs/casscf_hessian.md`, "The bound on the response
 /// tolerance").
@@ -559,9 +569,12 @@ const INNER_SHARE: f64 = 0.366_025_403_784_438_6;
 /// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
 /// singular H̃").
 const PROBE_BAR: f64 = 1e-8;
-/// The refinements of the Woodbury path past its first pass, in either
-/// orientation (the module's "The block solve", 6.): each is the solve
-/// again for the unreduced residual r, `λ += Δ`, and shrinks the roots'
+/// The refinements of the block solve past its first pass, at fixed
+/// weights and in either dynamic orientation (the module's "The block
+/// solve", 6.): each is the solve again for the unreduced residual r,
+/// `λ += Δ`, and removes the rotation rows' share of the roots' own
+/// residual (#4251, all of it in one), and with dynamic weights shrinks
+/// the roots'
 /// Z-vectors' share of λ's residual by `‖E_Z W′ᵀ (1 + M W′ᵀ)⁻¹ Gᵀ A⁻¹‖`
 /// (W′ in W′ᵀ's place in the CP orientation), about ‖E_Z‖ times
 /// W′'s and G's order (7.0e-9 to 8.6e-12 in one, #3768's water with the
@@ -922,16 +935,17 @@ impl BlockTenants<'_> {
     /// and H̃'s inner CI responses meanwhile to the room that leaves them,
     /// (√3 − 1) / 2 of `tolerance` at the column's own size, so that at
     /// fixed weights its unreduced residual is under `tolerance` for a
-    /// column of any norm, then checked on the unreduced equations. `rhs` is the
+    /// column of any norm, then checked on the unreduced equations, a
+    /// column above `tolerance` refined on its residual at most three
+    /// times (the module's "The block solve", 6.). `rhs` is the
     /// energy's rows, as [`derivative::Stacks`](crate::derivative::Stacks)
     /// holds them, a column after another: over the pairs (`count`), each
     /// root's CI rows `2 w_r Q H^x c_r` off every root in the full layout
     /// (`R L`), and `2 (w_r − w_s) H^x_rs` a rotating pair ([`rotating_pairs`]); the
     /// solve's rows are those over `2 w_r` and `2 (w_r − w_s)`. With
-    /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury, and a column
-    /// whose unreduced residual is above `tolerance` is refined on it, at
-    /// most three times (the module's "The block solve", 6.), so the roots'
-    /// Z-vectors may stand above `tolerance`. Into `into`'s stacks; the
+    /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury, and the
+    /// refinements also shrink the roots' Z-vectors' share, which may
+    /// stand above `tolerance`. Into `into`'s stacks; the
     /// probe column's Rayleigh quotient ρ back.
     ///
     /// # Errors
@@ -1126,7 +1140,6 @@ impl BlockTenants<'_> {
             (s, h_io),
         )?;
 
-        let refining = dynamic.is_some();
         for start in (0..columns).step_by(k) {
             let kb = k.min(columns - start);
             let (nk, lk, pb) = (n * kb, l * kb, p * kb);
@@ -1569,7 +1582,7 @@ impl BlockTenants<'_> {
                 let met = into.residuals[start..start + kb]
                     .iter()
                     .all(|r| *r <= tolerance);
-                if !refining || met {
+                if met {
                     break;
                 }
             }

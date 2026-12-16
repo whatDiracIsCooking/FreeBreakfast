@@ -737,9 +737,8 @@ error estimate), 1e-6 on every row; `mcscf/gpu/tests/device/nevpt2_qd_device.rs`
 `dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses`,
 one CUDA run on an RTX A6000. The fixed-weight formula's own
 miss, the control's column, is what the reference cannot record: it needs
-the analytic gradient. That column was measured before #4251, when the
-control kept the weights' term in the Z-vector's H̃; the case still holds
-each miss past its bar.
+the analytic gradient. That column is the fixed-weight Z-vector's (#4251),
+one CUDA run on an RTX 3080; the case holds each miss past its bar.
 
 | #3310's case, β | Contraction | State | d · ∇E_K against the reference | q and u dropped |
 |---|---|---|---|---|
@@ -749,12 +748,12 @@ each miss past its bar.
 | `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 0 | 3.8e-11 | not run |
 | `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 1 | 3.5e-9 | not run |
 | `h2co_skew_ccpvdz_sa3_dw`, 3 | PC | 2 | 2.8e-10 | not run |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 0 | 8.4e-10 | 1.8e-4 |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 1 | 1.6e-9 | 7.2e-4 |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 2 | 1.3e-9 | 2.3e-3 |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 0 | 1.5e-9 | 2.8e-4 |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 1 | 4.8e-9 | 6.0e-4 |
-| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 2 | 1.3e-9 | 3.8e-3 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 0 | 8.4e-10 | 9.8e-5 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 1 | 1.6e-9 | 3.8e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | SC | 2 | 1.3e-9 | 1.2e-3 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 0 | 1.5e-9 | 1.5e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 1 | 4.8e-9 | 3.2e-4 |
+| `h2co_skew_ccpvdz_sa3_dw`, 10 | PC | 2 | 1.3e-9 | 2.0e-3 |
 
 **Built (#3336)**: with `[casscf] dynamic_weights_beta` beside the QD
 coupling, `nevpt2_response` takes G and one Z-vector a root first, as a
