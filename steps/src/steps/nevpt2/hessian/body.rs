@@ -17,6 +17,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
 use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
+use super::dynamic::Weights;
 use super::e_rho;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
@@ -64,16 +65,13 @@ pub(super) fn compute(
     let pairs = Pairs::new(m, nc, a)?;
     let (count, dim) = (pairs.count(), sets.0.count() * sets.1.count());
     // A QD state's roots and rotations ([`qd::roots`]), else one root.
-    let (weights, mut qd_pair, mut qd_zeta, roots, rotations) = qd::roots(&mut t);
+    let casscf = view.read(CasscfStep);
+    let (weights, mut qd_pair, mut qd_zeta, roots, rotations) = qd::roots(&mut t, &casscf);
     let (quasi, weights) = (qd_pair.is_some(), &weights[..]);
     let rd = roots * dim;
     let theta_len = rotations.slots(weights);
     let size = count + rd + theta_len;
-    let (casscf, h, eri) = (
-        view.read(CasscfStep),
-        view.read(CoreHamiltonianStep),
-        view.read(EriStep),
-    );
+    let (h, eri) = (view.read(CoreHamiltonianStep), view.read(EriStep));
     let (metric, store) = (view.read(MetricStep), view.read(HessianShellStep));
     let (lagrangian, cp) = (
         view.read(Nevpt2ResponseStep),
@@ -177,6 +175,7 @@ pub(super) fn compute(
     let rotating = cp_t.len() / (cp_o.len() / count.max(1)).max(1);
     let (cp_o, cp_c, cp_t) = (&cp_o[..x * count], &cp_c[..x * rd], &cp_t[..x * rotating]);
     let (q_rows, back) = coordinates(shared)?;
+    let dynamic = Weights::of(view, quasi, x)?;
     let mut q_t = dev(t.q_t);
     for (host, into) in [
         (cp_o, &mut lambda_o),
@@ -196,6 +195,7 @@ pub(super) fn compute(
         c,
         lambda: (part(&lambda_o, 0, x * count), part(&lambda_c, 0, x * rd)),
         theta: cp_t,
+        w_dot: dynamic.as_ref().map(|d| &d.w_dot[..]),
     };
     let mut found = stacks(
         (manager, shared, aux),
@@ -225,12 +225,8 @@ pub(super) fn compute(
     )?;
     let records = std::mem::take(&mut found.degenerate);
     let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, x * m2)?;
-    let h_total = down(
-        held,
-        io.take().expect("the copies' host end is home"),
-        &kappa,
-        x * m2,
-    )?;
+    let home = io.take().expect("the copies' host end is home");
+    let h_total = down(held, home, &kappa, x * m2)?;
     let (eps, totals) = (
         casscf.orbital_energies(),
         (&h_total[..x * m2], &h_kappa[..x * m2]),
@@ -241,17 +237,10 @@ pub(super) fn compute(
 
     let stage = scope!(info, "product");
     let [mut z, mut zc, mut h_bar, mut lambda] = t.multipliers.map(dev);
-    io = Some(copy_up(
-        held,
-        io.take().expect("the copies' host end is home"),
-        &lagrangian.zc[..],
-        &mut zc,
-    )?);
-    let stacks = (
-        part(&h_dot, 0, x * m2),
-        part(&b_dot, 0, x * qm2),
-        part(&c_dot, 0, x * rd),
-    );
+    let home = io.take().expect("the copies' host end is home");
+    io = Some(copy_up(held, home, &lagrangian.zc[..], &mut zc)?);
+    let stacks = (part(&h_dot, 0, x * m2), part(&b_dot, 0, x * qm2));
+    let stacks = (stacks.0, stacks.1, part(&c_dot, 0, x * rd));
     let mut h_work = scratch.pinned(GPU0, t.h_work);
     let product = match qd_pair.take() {
         // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
@@ -259,6 +248,8 @@ pub(super) fn compute(
             let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
             let w = w_of(&lagrangian, eigenvector.as_deref())?;
             let spans = (t.pc_tenants, pair, (scratch, &out.pool));
+            let slot = dynamic.as_ref().and_then(|d| d.slot(q_rows.rows()));
+            let stacks = (stacks.0, stacks.1, stacks.2, slot.as_deref());
             Product::Qd(qd_state(
                 held,
                 (&f, t.pc, records.len()),
@@ -389,6 +380,14 @@ pub(super) fn compute(
                 z_lxy,
             )?;
         }
+    }
+    if let (Some(d), Product::Qd(qd)) = (&dynamic, &product) {
+        d.corrections(
+            view,
+            (&q_rows, back.as_ref()),
+            qd,
+            &mut out.parts[11 * x * x..],
+        )?;
     }
     // The product and the rotation terms, taken along the coordinates'
     // stacks, back in Cartesians; the Z terms' are Cartesian.

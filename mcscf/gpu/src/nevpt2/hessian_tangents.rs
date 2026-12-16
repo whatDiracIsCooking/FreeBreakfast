@@ -927,7 +927,10 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// place of f, and the rotations of the roots among themselves. `z_c` is
 /// the CP-SA-CASSCF columns' ξ, every root's off every root, `(k n + r)
 /// n_det` as [`qd_builders_tangent`] lays them out, and `cp` its Θ, the
-/// rotating pairs' a coordinate in [`rotating_pairs`]' order; `c_dot`
+/// rotating pairs' a coordinate in [`rotating_pairs`]' order, and `w_dot`
+/// the weight slot, ẇ^x_r at `r + n j` ([`weight_tangents`]' over the
+/// run), which f^SA's tangent, and so κ_oo, takes as γ̇_SA += Σ_r ẇ_r γ_r
+/// (the module's "Dynamic weights"), `None` at fixed weights; `c_dot`
 /// takes ċ_r = ξ_r + Σ_s θ_sr c_s in `z_c`'s layout. C's core and
 /// virtuals are canonical in f^SA. `scratch` holds
 /// [`qd_tangents_scratch`]'s device doubles and `host` its pinned ones;
@@ -977,6 +980,19 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "λ^x is the pairs, every root's determinants and the rotating pairs a coordinate"
 )]
 #[debug_requires(
+    eq!(
+        w_dot.map_or(h_x.len() * weights.len(), |w| w.len() * f.n_mo() * f.n_mo()),
+        h_x.len() * weights.len()
+    ),
+    "ẇ is one number a root and coordinate"
+)]
+#[debug_requires(
+    w_dot.is_none_or(|w| w.chunks(weights.len().max(1)).all(|d| {
+        d.iter().sum::<f64>().abs() <= 1e-12 * d.iter().map(|x| x.abs()).sum::<f64>()
+    })),
+    "each coordinate's ẇ sums to 0, so the weights stay an average"
+)]
+#[debug_requires(
     eq!(h_dot.len(), h_x.len()) && eq!(kappa.len(), h_x.len()) && eq!(b_dot.len(), w.len())
         && eq!(c_dot.len(), z_c.len()),
     "the stacks are the run's"
@@ -990,6 +1006,10 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     clippy::too_many_lines,
     reason = "the checks, then the three steps in order"
 )]
+#[allow(
+    clippy::type_complexity,
+    reason = "λ^x's three parts and the weight slot, as the builders' tangent takes the slot"
+)]
 #[track_caller]
 pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -999,7 +1019,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vectors: &impl DeviceSlice<f64>,
     (h_x, tau, w): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    (z_o, z_c, cp): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+    (z_o, z_c, cp, w_dot): (Part<'_, f64>, Part<'_, f64>, &[f64], Option<&[f64]>),
     (first, pc): (usize, bool),
     (h_dot, b_dot, c_dot, kappa): (
         &mut impl DeviceSliceMut<f64>,
@@ -1098,7 +1118,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 part(&*b_dot, 0, k * qm2),
                 part(&*c_dot, 0, z_c.len()),
             ),
-            None,
+            w_dot,
             (&mut value, &mut along),
             host,
             &mut work,

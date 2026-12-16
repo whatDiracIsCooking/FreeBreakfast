@@ -31,7 +31,9 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 
 /// A QD state's product (the step's doc, stage 4): SC's [`qd_product`]
 /// where `pc` is none, else [`qd_pc_product`], over `tenants`' spans and
-/// the pair's, `lease`'s, and `pool`'s slabs, its arguments the two's.
+/// the pair's, `lease`'s, and `pool`'s slabs, its arguments the two's;
+/// the stacks' fourth entry the coordinates' weight slot ẇ, SC's alone
+/// (a PC-QD state at dynamic weights is refused at its budget, #3371).
 ///
 /// # Errors
 /// `Unsupported` under PC where the tangents recorded `records` > 0
@@ -52,17 +54,19 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     sigma: (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     roots: (&[f64], Part<'_, f64>),
     wz: (&[f64], Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     (tenants, pair, (lease, pool)): (PcTenants, [Span<f64>; 2], (&Lease<'_>, &HeldPool)),
     ends: (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
     let Some(pc) = pc else {
         let spans = (tenants.products, pair, tenants.h_hvp, lease);
+        let stacks = (h_dot, b_dot, c_dot, w_dot);
         return qd_product(
             held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,
         );
     };
+    let stacks = (h_dot, b_dot, c_dot);
     if records > 0 {
         return Err(Error::unsupported(format!(
             "nevpt2_hessian_response: a PC-QD state's Hessian at a degenerate inactive pair \
@@ -264,6 +268,8 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
         kept: Some(kept),
         lift_step: Some(lift_step),
         rounding: None,
+        p_dot: Vec::new(),
+        pair_p_dot: Vec::new(),
     })
 }
 

@@ -31,7 +31,11 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// none and 0, and per ket each class's smallest kept metric eigenvalue
 /// over its largest and smallest t* over the coordinates, bohr, `None`
 /// where nothing lifts, in `Class::ALL`'s order; under SC each root W weighs its largest
-/// rounding bound ([`rounding`]), none under PC.
+/// rounding bound ([`rounding`]), none under PC; and ṗ, the tangent of
+/// the weights' explicit derivative p along each coordinate's t_j
+/// (`p_dot`, `k × n` at `j n + r`, SC's; empty under PC), each pair's
+/// partnered one beside it (`pair_p_dot`, ṗ(t_j) with t_i its partner for
+/// the element (i, j)).
 pub(super) struct QdTerms {
     pub(super) hvp: Vec<f64>,
     pub(super) pairs: Vec<(usize, usize)>,
@@ -39,6 +43,8 @@ pub(super) struct QdTerms {
     pub(super) kept: Option<Vec<[f64; 8]>>,
     pub(super) lift_step: Option<Vec<[Option<f64>; 8]>>,
     pub(super) rounding: Option<Vec<Rounding>>,
+    pub(super) p_dot: Vec<f64>,
+    pub(super) pair_p_dot: Vec<((usize, usize), Vec<f64>)>,
 }
 
 /// Σ ⟨t_i, product(t_j)⟩ of a QD state (the step's doc, stage 4): every
@@ -48,7 +54,9 @@ pub(super) struct QdTerms {
 /// gemms into `paired`; then, per ket, every pair of coordinates both
 /// breaking its symmetry ([`breaking_pairs`] over that ket's reports),
 /// taken again as each other's partners through `pair`'s two sets, each
-/// pair's two elements replaced. The spans are the layout's, carved from
+/// pair's two elements replaced. `stacks`' fourth entry is the
+/// coordinates' weight slot ẇ (`k × n` at `j n + r`), each direction's
+/// and each partner's its coordinate's, `None` at fixed weights. The spans are the layout's, carved from
 /// `lease` here: `products` and `paired`, `pair` and the pairing's read
 /// `h_hvp`; `end`, `h_work` and `work` are its host end, host work and
 /// device scratch.
@@ -78,7 +86,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     ([products, paired], pair, h_hvp, lease): (
         [Span<f64>; 2],
         [Span<f64>; 2],
@@ -91,6 +99,8 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
     let [mut two, mut swap] = pair.map(|span| lease.device(GPU0, span));
     let (products, paired, two, swap) = (&mut products, &mut paired, &mut two, &mut swap);
+    let stacks = (h_dot, b_dot, c_dot);
+    let roots = weights.len();
     let h_hvp = lease.pinned(GPU0, h_hvp);
     let (m2, rd) = (f.n_mo() * f.n_mo(), vectors.len());
     let bq = f.counts.aux * m2;
@@ -120,13 +130,15 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         (weights, vectors),
         (w, z),
         BATCH,
-        (stacks.0, stacks.1, stacks.2, None),
+        (stacks.0, stacks.1, stacks.2, w_dot),
         (none, none, none, None),
         &mut part_mut(products, 0, k * len),
         (&mut *end, &mut *h_work),
         &mut *work,
     )?;
     let rounding = rounding(got.reports.iter().map(|r| &r.kets[..]))?;
+    let p_dot = got.p_dot.clone();
+    let mut pair_p_dot = Vec::new();
     // ⟨t_i, P_j⟩ over the first `count` directions of a product laid out
     // field by field (ḣ̄, then Λ̇, then ẏ), `k × count` column-major.
     let pair_with = |gpu: &GpuResources,
@@ -200,11 +212,18 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         );
         // Each partner's weight slot is its coordinate's, as the
         // directions': none at fixed weights.
+        let slot = |first: usize, second: usize| {
+            w_dot.map(|w| {
+                let one = |c: usize| w[c * roots..(c + 1) * roots].iter().copied();
+                one(first).chain(one(second)).collect::<Vec<f64>>()
+            })
+        };
+        let (d_w, p_w) = (slot(j, i), slot(i, j));
         let p = (
             part(&*swap, 0, 2 * m2),
             part(&*swap, 2 * m2, 2 * bq),
             part(&*swap, 2 * (m2 + bq), 2 * rd),
-            None,
+            p_w.as_deref(),
         );
         let into = &mut part_mut(products, k * len, 2 * len);
         let got = qd_sc_hessian_product(
@@ -215,7 +234,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
             (weights, vectors),
             (w, z),
             BATCH,
-            (d.0, d.1, d.2, None),
+            (d.0, d.1, d.2, d_w.as_deref()),
             p,
             into,
             (&mut *end, &mut *h_work),
@@ -246,6 +265,10 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         )?;
         hvp[i + k * j] = read[i];
         hvp[j + k * i] = read[k + j];
+        if w_dot.is_some() {
+            pair_p_dot.push(((i, j), got.p_dot[..roots].to_vec()));
+            pair_p_dot.push(((j, i), got.p_dot[roots..2 * roots].to_vec()));
+        }
         h_hvp = Some(read);
     }
     if !refused.is_empty() {
@@ -261,6 +284,8 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         kept: None,
         lift_step: None,
         rounding: Some(rounding),
+        p_dot,
+        pair_p_dot,
     })
 }
 

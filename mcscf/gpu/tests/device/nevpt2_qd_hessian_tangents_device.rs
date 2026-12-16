@@ -51,6 +51,16 @@
 //!   tangent's integrals; each column's unreduced residual under 1e-9, and
 //!   the unequal pairs' θ the solve's as they come.
 //!
+//! - **The weight slot** (`kappa_oo_takes_the_weight_slot`, the unequal
+//!   point with a seeded ẇ summing to 0 handed to the call,
+//!   `docs/nevpt2_hessian.md`, "Dynamic weights"): κ_oo's condition as
+//!   above, f^SA's change along t_x now the builders' tangent along the
+//!   stacks at fixed weights plus Σ_r ẇ_r f^SA(e_r), f^SA's value at each
+//!   root's one-hot weights: f^SA is affine in the weights and ẇ sums to
+//!   0, so that is ẇ's part exactly, with no step; held at 1e-7 of its
+//!   larger summand, so a slot that κ_oo did not take misses by the whole
+//!   of ẇ's part.
+//!
 //! At equal weights (`defining_conditions_at_equal_weights`) z_o is random
 //! and each ξ_r a random singlet off every root; at unequal weights
 //! (`defining_conditions_at_unequal_weights`) they are the solve's. The
@@ -339,7 +349,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 p.sets,
                 &p.vector,
                 integrals,
-                (z_o, z_c, &[]),
+                (z_o, z_c, &[], None),
                 (0, false),
                 (
                     &mut part_mut(&mut bufs.h_dot, 0, K * m2),
@@ -446,6 +456,10 @@ const ROOTS: usize = 3;
 /// The committed points' weights.
 const EQUAL: [f64; ROOTS] = [1.0 / 3.0; ROOTS];
 const UNEQUAL: [f64; ROOTS] = [0.5, 0.3, 0.2];
+/// The weight slot's seed, and its bar: ẇ's part of f^SA is exact but
+/// for rounding, about 1e-13 of f, so 1e-7 relative has room.
+const W_DOT_SEED: u64 = 41_580;
+const W_DOT_BAR: f64 = 1e-7;
 
 /// Which committed state average the plan is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -454,13 +468,15 @@ enum Case {
     Equal,
     /// `sa_water_sa3_unequal`: every pair's θ the CP solve's.
     Unequal,
+    /// `Unequal`'s with a weight slot ẇ handed to the call.
+    Moving,
 }
 
 impl Case {
     fn weights(self) -> &'static [f64] {
         match self {
             Case::Equal => &EQUAL,
-            Case::Unequal => &UNEQUAL,
+            Case::Unequal | Case::Moving => &UNEQUAL,
         }
     }
 }
@@ -713,7 +729,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), s.extra.weights())?.gauged(GAUGE);
         let qd = qd_tangents_scratch(&f, dim, ROOTS, K)?;
         let scratch = device.span(qd.0);
-        let block = (s.extra == Case::Unequal)
+        let block = (s.extra != Case::Equal)
             .then(|| BlockSpans::new(&mut device, &mut pinned, (count, ROOTS, dim), 1));
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         budget.scratch(0, Kind::Device, device.bytes());
@@ -864,6 +880,16 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                     (l_o, l_c, l_theta)
                 }
             };
+            // ẇ a coordinate, summing to 0 over the roots, at Moving alone.
+            let w_dot: Option<Vec<f64>> = (case == Case::Moving).then(|| {
+                let raw = fd::direction(W_DOT_SEED, K * nr);
+                raw.chunks(nr)
+                    .flat_map(|d| {
+                        let mean = d.iter().sum::<f64>() / nr as f64;
+                        d.iter().map(move |x| 0.2 * (x - mean))
+                    })
+                    .collect()
+            });
             for (host, device) in [
                 (&h_x, &mut bufs.h_x),
                 (&tau, &mut bufs.tau),
@@ -890,7 +916,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                 p.sets,
                 &p.roots,
                 integrals,
-                (lambda.0, lambda.1, &cp),
+                (lambda.0, lambda.1, &cp, w_dot.as_deref()),
                 (0, false),
                 (
                     &mut part_mut(&mut bufs.h_dot, 0, K * m2),
@@ -1008,13 +1034,61 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                     download(held, &at.shared.f_core, nc * nc, &mut bufs.host)?,
                     download(held, &at.shared.f_virt, nv * nv, &mut bufs.host)?,
                 ];
-                for (j, d) in dirs.iter().enumerate() {
-                    let tangent_f = [
+                let mut tangents_f = Vec::with_capacity(K);
+                for d in &dirs {
+                    tangents_f.push([
                         download(held, &d.shared.f_core, nc * nc, &mut bufs.host)?,
                         download(held, &d.shared.f_virt, nv * nv, &mut bufs.host)?,
-                    ];
+                    ]);
+                }
+                // The weight slot's part: Σ_r ẇ_r f^SA(e_r), f^SA affine in
+                // the weights and ẇ summing to 0, onto each coordinate's
+                // tangent.
+                if let Some(w_dot) = &w_dot {
+                    let mut one_hot = Vec::with_capacity(nr);
+                    for r in 0..nr {
+                        let at_w: Vec<f64> =
+                            (0..nr).map(|s| if s == r { 1.0 } else { 0.0 }).collect();
+                        let (at, _) = qd_builders_tangent(
+                            held.gpu(0),
+                            &f,
+                            &at_w,
+                            (p.h_mo, p.b_mo),
+                            p.sets,
+                            &p.roots,
+                            (
+                                part(&bufs.h_dot, 0, m2),
+                                part(&bufs.b_dot, 0, qm2),
+                                part(&bufs.c_dot, 0, nr * dim),
+                            ),
+                            None,
+                            (&mut value, &mut along),
+                            &mut bufs.host,
+                            &mut work,
+                        )?;
+                        one_hot.push([
+                            download(held, &at.shared.f_core, nc * nc, &mut bufs.host)?,
+                            download(held, &at.shared.f_virt, nv * nv, &mut bufs.host)?,
+                        ]);
+                    }
+                    for (j, tangent_f) in tangents_f.iter_mut().enumerate() {
+                        for (b, block) in tangent_f.iter_mut().enumerate() {
+                            for (e, t) in block.iter_mut().enumerate() {
+                                *t += (0..nr)
+                                    .map(|r| w_dot[j * nr + r] * one_hot[r][b][e])
+                                    .sum::<f64>();
+                            }
+                        }
+                    }
+                }
+                let bar = if w_dot.is_some() {
+                    W_DOT_BAR
+                } else {
+                    CONDITION_BAR
+                };
+                for (j, tangent_f) in tangents_f.iter().enumerate() {
                     let kj = &kappas[j * m2..][..m2];
-                    for (((first, width), fv), t) in blocks.iter().zip(&value_f).zip(&tangent_f) {
+                    for (((first, width), fv), t) in blocks.iter().zip(&value_f).zip(tangent_f) {
                         let (first, width) = (*first, *width);
                         let (mut residual, mut largest) = (0.0_f64, 0.0_f64);
                         for a in 0..width {
@@ -1035,7 +1109,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                             let miss = residual / largest;
                             got.worst_kappa_oo = got.worst_kappa_oo.max(miss);
                             got.largest_kappa_summand = got.largest_kappa_summand.max(largest);
-                            if miss > CONDITION_BAR {
+                            if miss > bar {
                                 got.misses.push(format!(
                                     "coordinate {j} block at {first}: f^SA's off-diagonal change \
                                      {residual:.3e}, {miss:.3e} of its larger summand {largest:.3e}"
@@ -1064,7 +1138,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                             p.sets,
                             &p.roots,
                             integrals,
-                            (lambda.0, lambda.1, &[]),
+                            (lambda.0, lambda.1, &[], None),
                             (0, false),
                             (
                                 &mut part_mut(&mut bufs.h_dot, 0, K * m2),
@@ -1128,7 +1202,8 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
 
 /// The state average's plan, run once for the file's tests.
 fn sa_plan(case: Case) -> &'static Plan<Run<SaOutput, Case>> {
-    static PLANS: [OnceLock<Plan<Run<SaOutput, Case>>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static PLANS: [OnceLock<Plan<Run<SaOutput, Case>>>; 3] =
+        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
     PLANS[case as usize].get_or_init(|| water::run(SaProbe, case))
 }
 
@@ -1187,7 +1262,7 @@ fn expect_conditions(case: Case) {
     );
     match case {
         Case::Equal => assert!(got.largest_coupling > 0.0, "an equal pair couples"),
-        Case::Unequal => {
+        Case::Unequal | Case::Moving => {
             assert_eq!(got.residuals.len(), K, "a residual a column");
             for (x, r) in got.residuals.iter().enumerate() {
                 assert!(
@@ -1219,6 +1294,20 @@ fn defining_conditions_at_unequal_weights() {
         return;
     }
     expect_conditions(Case::Unequal);
+}
+
+/// The module's doc: the weight slot, κ_oo's condition with ẇ's part a
+/// ẇ-weighted sum of f^SA at the roots' one-hot weights (#4158).
+///
+/// Slow (#4158): `defining_conditions_at_equal_weights` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn kappa_oo_takes_the_weight_slot() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    expect_conditions(Case::Moving);
 }
 
 /// The module's doc: `Refusals`.

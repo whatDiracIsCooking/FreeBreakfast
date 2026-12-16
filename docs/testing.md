@@ -1876,6 +1876,35 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `a_state_averages_root_matches_the_fixture`
   (`tests/device/casscf_hessian_roots_device.rs`) is its fast
   representative.
+- `fb-steps`' `the_dw_sc_qd_hessian_matches_the_differences_at_state_zero`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the dynamically weighted
+  SC-QD-NEVPT2 Hessian's chain on the skew H₂CO SA-3 at β = 3, state 0's
+  H·d along six directions against #3343's differences (#4158);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_dw_sc_qd_hessian_matches_the_differences_at_state_one`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same at state 1 (#4158);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_dw_sc_qd_hessian_matches_the_differences_at_state_two`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same at state 2 (#4158);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `without_the_corrections_it_misses`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same chain at state 0 with
+  `DYNAMIC_CORRECTIONS_OFF` (#4158);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `without_the_weight_slot_it_misses`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same chain at state 0 with
+  `WEIGHT_SLOT_OFF` (#4158);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
   (`tests/device/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
   resident and walked a root at a time under a cap on the derivative
@@ -2629,6 +2658,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   block solve at random right-hand sides, a second SA solve (#4015);
   `defining_conditions_at_equal_weights`, the same conditions at equal
   weights, is its fast representative.
+- `fb-mcscf`'s `kappa_oo_takes_the_weight_slot`
+  (`tests/device/nevpt2_qd_hessian_tangents_device.rs`), the same
+  conditions at the water's (0.5, 0.3, 0.2) with a seeded weight slot ẇ,
+  f^SA's change along it the ẇ-weighted sum of its values at the roots' one-hot weights (#4158);
+  `defining_conditions_at_equal_weights` is its fast representative.
 - `fb-mcscf`'s `refusals`
   (`tests/device/nevpt2_qd_hessian_tangents_device.rs`), `qd_tangents`'
   refusals on constructed inputs at the equal-weight point (#4015);

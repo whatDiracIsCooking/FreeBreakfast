@@ -10,14 +10,15 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+use serde_json::json;
 
 use super::body;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianResponseOutput;
-use super::files::{PARTS, Report, response_files};
+use super::files::{PARTS, Report};
 use super::tenants::layout;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File};
+use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -101,11 +102,28 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// side at ρ `casscf_df_hessian`'s, x the CP columns with every pair's θ
 /// (#3368).
 ///
-/// Stages 3 to 5 are along the coordinates, and their parts come back to
-/// Cartesians as Qᵀ P Q. Its `Output` is the eleven parts by name, `3
-/// n_atom × 3 n_atom` each in Cartesians (a QD state's three, `cp`,
-/// `root_hessian` and `zeta`, zero at one root), and the report, whose
-/// coordinates are Q's rows.
+/// **At dynamic weights** (`docs/nevpt2_hessian.md`, "Dynamic weights";
+/// #4158) a QD state's roots are at the CASSCF's converged weights; each
+/// root's dE_s/dx is `casscf_df_hessian`'s E_s^(x) + V_nn^x plus
+/// `casscf_hessian_response`'s g_s·λ^x, and ẇ^x = W′ dE/dx
+/// ([`weight_tangents`](fb_mcscf::nevpt2::hessian_tangents::weight_tangents),
+/// a weight under 1e-6 refused naming β) is a slot of t_x: stage 2's κ_oo
+/// takes it and stage 4's product its coordinates' (each partner its
+/// coordinate's), answering with ṗ; E_ρ's L_xx is Σ_s v_s of each root's
+/// one-hot piece at the mix v, its L_Ax v's right-hand side; and past the
+/// rest H′ and H″ in the coordinates,
+/// [`dynamic_first`](fb_mcscf::nevpt2::hessian::dynamic_first) from ẇ,
+/// `casscf_hessian_response`'s D_x a_r and ṗ (a partnered pair's element
+/// at its partnered ṗ), and
+/// [`dynamic_second`](fb_mcscf::nevpt2::hessian::dynamic_second) at
+/// `nevpt2_response`'s a + p.
+///
+/// Stages 3 to 5 and H′ and H″ are along the coordinates, and their parts
+/// come back to Cartesians as Qᵀ P Q. Its `Output` is the thirteen parts
+/// by name, `3 n_atom × 3 n_atom` each in Cartesians (a QD state's three,
+/// `cp`, `root_hessian` and `zeta`, zero at one root, and the two
+/// corrections zero at fixed weights), and the report, whose coordinates
+/// are Q's rows.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -176,7 +194,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, beside a
-    /// dynamically weighted QD state (#4158), past a 32-bit
+    /// dynamically weighted PC-QD state (#3371), past a 32-bit
     /// extent, where not one direction of the product (under SC and its
     /// partner) fit
     /// `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`), and the calls'
@@ -185,7 +203,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// and the layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
-        super::dynamic_qd_unbuilt(&shared.config)?;
+        super::dynamic_pc_unbuilt(&shared.config)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
         let (d, limit) = (&shared.dims.eri, shared.options::<EriStep>().mem_per_gpu);
@@ -301,4 +319,30 @@ impl Entry for Nevpt2HessianResponseStep {
             out.directions
         )])
     }
+}
+
+/// `nevpt2_hessian_response.json`'s name.
+const RESPONSE_RECORD: &str = "nevpt2_hessian_response.json";
+
+/// `nevpt2_hessian_response.json` and `nevpt2_hessian_parts.npy`, the
+/// parts `13 × 3 n_atom × 3 n_atom` in C order.
+pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
+    let x = 3 * dims.n_atom;
+    let parts: HostArray<Nevpt2HessianResponseOutput> = (|o| &o.parts, |o| &mut o.parts);
+    Vec::from([
+        File::record(
+            RESPONSE_RECORD,
+            |out: &Nevpt2HessianResponseOutput, _| json!(out.report),
+            |out: &mut Nevpt2HessianResponseOutput, _, record| {
+                out.report = read_back::<Nevpt2HessianResponseStep, _>(RESPONSE_RECORD, record)?;
+                Ok(())
+            },
+        ),
+        File::host(
+            "nevpt2_hessian_parts.npy",
+            Vec::from([PARTS.len(), x, x]),
+            true,
+            parts,
+        ),
+    ])
 }

@@ -122,8 +122,12 @@ pub(super) struct Reused<'s, 'l> {
 /// CI rows a column; `rhs` the CP right-hand side at ρ, `casscf_df_hessian`'s
 /// root stacks there, `[orbital, ci, theta]` a column a coordinate (Θ
 /// every pair r < s, zero where ρ's two weights are equal), of which the
-/// first `k` columns are read. ρ is `rho`, the QD state's diag W. The
-/// operator is built here, at ρ's RDMs and Fock over `point`, in `t`.
+/// first `k` columns are read. ρ is `rho`, the QD state's diag W, the
+/// operator built here at ρ's RDMs and Fock over `point`, in `t`; or with
+/// `one_hot`, at dynamic weights, the mix v = ρ + q + u, which may have
+/// negative entries: L_xx is then Σ_s v_s of each root's one-hot piece,
+/// the operator built at its RDMs and Fock in turn, and L_Ax v's from
+/// `rhs` at v (`docs/nevpt2_hessian.md`, "Dynamic weights").
 ///
 /// # Errors
 /// `InvalidConfig` for a ρ that is not a mixture
@@ -139,7 +143,7 @@ pub(super) fn places(
     held: &mut Held<'_>,
     point: &Point<'_>,
     (sigma, reuse): (&mut Sigma<'_>, Reused<'_, '_>),
-    rho: &[f64],
+    (rho, one_hot): (&[f64], bool),
     (x_o, x_c, x_t): (&[f64], &[f64], &[f64]),
     (count, rows): (usize, usize),
     rhs: [&[f64]; 3],
@@ -158,36 +162,6 @@ pub(super) fn places(
         matrices: [inactive, active, generalized, g_packed],
     } = reuse;
 
-    // γ and Γ at ρ, and the Fock matrices there.
-    rdm::rdm12(
-        held.gpu(GPU0),
-        point.strings,
-        CiLayout::Full,
-        rho,
-        &point.roots,
-        gamma,
-        gamma2,
-        rdm_scratch,
-    )?;
-    let mut matrices = Matrices {
-        inactive: part_mut(inactive, 0, m * m),
-        active: part_mut(active, 0, m * m),
-        generalized: part_mut(generalized, 0, m * m),
-        gradient: part_mut(g_packed, 0, count),
-    };
-    let mut fock_scratch = scratch.device(GPU0, t.fock);
-    let _ = fock::build(
-        manager,
-        (&dims.eri, &shared.basis),
-        held,
-        (h, c, m),
-        (n_core, a),
-        (e_core, into),
-        (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
-        (&mut fock_scratch, scratch.pinned(GPU0, t.h_energy)),
-        &mut matrices,
-    )?;
-
     // H₀ into the sigma, as the CP solve's: (tu|vw) column-major is its
     // row-major order, by its 8-fold symmetry, and h_eff is symmetric.
     let on = held.gpu(GPU0).stream();
@@ -198,38 +172,6 @@ pub(super) fn places(
     let (h_h_eff, h_eri) = turn_read!(reads)?;
     let staging = scratch.pinned(GPU0, t.h_staging);
     drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
-
-    // H̃ at ρ's RDMs and Fock, its products at ρ.
-    let mut store = scratch.device(GPU0, t.store);
-    let mut blocking = t.block.carve(scratch);
-    let (hessian, _host) = Hessian::new(
-        manager,
-        (&dims.eri, &shared.basis),
-        held,
-        (h, c, m),
-        (n_core, a),
-        into,
-        (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
-        &matrices,
-        (&mut store, scratch.pinned(GPU0, t.h_hessian)),
-    )?;
-    let mut response_sigma = t.response_sigma.carve(scratch, GPU0);
-    let mut responding = t.response.carve(scratch);
-    let roots = part(&point.roots, 0, point.roots.len());
-    let mut relaxed = RelaxedHessian::new(
-        hessian.block(&mut blocking),
-        held,
-        (sigma, &mut response_sigma),
-        point.strings,
-        (point.energies, point.weights, roots),
-        (
-            part(&matrices.inactive, 0, m * m),
-            part(&into.ppaa, 0, m * m * a * a),
-            part(&into.papa, 0, m * m * a * a),
-        ),
-        &mut responding,
-    )?
-    .at_weights(rho);
 
     // The right-hand side at ρ, its Θ cut to the pairs that rotate at ρ,
     // as `share` reads it.
@@ -244,28 +186,137 @@ pub(super) fn places(
                 .filter_map(|(v, &on)| on.then_some(*v))
         })
         .collect();
-    let at_rho = Rhs {
-        orbital: &rhs_o[..k * count],
-        ci: &rhs_c[..k * rows],
-        theta: &theta,
-        weights: rho,
+
+    // The pieces E_ρ's L_xx is summed over: ρ itself with its right-hand
+    // side, or with `one_hot` every root's one-hot e_s at v_s with none,
+    // ρ then the mix v, which may have negative entries
+    // (`docs/nevpt2_hessian.md`, "Dynamic weights").
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the pieces' weights and zero right-hand sides on the host"
+    )]
+    let (zero_o, zero_c, zero_t) = (
+        vec![0.0; k * count],
+        vec![0.0; k * rows],
+        vec![0.0; k * r.saturating_sub(1)],
+    );
+    let pieces: Vec<(Vec<f64>, f64)> = match one_hot {
+        false => Vec::from([(rho.to_vec(), 1.0)]),
+        true => (0..r)
+            .map(|s| {
+                (
+                    (0..r).map(|q| f64::from(u8::from(q == s))).collect(),
+                    rho[s],
+                )
+            })
+            .collect(),
     };
+    let mut store = scratch.device(GPU0, t.store);
+    let mut blocking = t.block.carve(scratch);
+    let mut response_sigma = t.response_sigma.carve(scratch, GPU0);
+    let mut responding = t.response.carve(scratch);
+    let mut fock_scratch = scratch.device(GPU0, t.fock);
+    let mut h_hessian = Some(scratch.pinned(GPU0, t.h_hessian));
+    let mut h_energy = Some(scratch.pinned(GPU0, t.h_energy));
     let [mut v, mut y] = t.columns.map(|s| scratch.device(GPU0, s));
     let mut io: Option<PinnedScratch<'_, f64>> = Some(scratch.pinned(GPU0, t.h_io));
     #[allow(clippy::disallowed_macros, reason = "the k × k share on the host")]
     let mut both = vec![0.0; k * k];
-    share(
-        held,
-        &mut relaxed,
-        rho,
-        (x_o, x_c, x_t),
-        (count, rows),
-        &at_rho,
-        COLUMNS,
-        (&mut v, &mut y),
-        &mut io,
-        &mut both,
-    )?;
+    for (at, coefficient) in &pieces {
+        // γ and Γ at the piece's weights, and the Fock matrices there.
+        rdm::rdm12(
+            held.gpu(GPU0),
+            point.strings,
+            CiLayout::Full,
+            at,
+            &point.roots,
+            &mut *gamma,
+            &mut *gamma2,
+            &mut *rdm_scratch,
+        )?;
+        let mut matrices = Matrices {
+            inactive: part_mut(&mut *inactive, 0, m * m),
+            active: part_mut(&mut *active, 0, m * m),
+            generalized: part_mut(&mut *generalized, 0, m * m),
+            gradient: part_mut(&mut *g_packed, 0, count),
+        };
+        let energy = h_energy.take().expect("the Fock's host end is home");
+        let (_, energy) = fock::build(
+            manager,
+            (&dims.eri, &shared.basis),
+            held,
+            (h, c, m),
+            (n_core, a),
+            (e_core, into),
+            (part(&*gamma, 0, a * a), part(&*gamma2, 0, a.pow(4))),
+            (&mut fock_scratch, energy),
+            &mut matrices,
+        )?;
+        h_energy = Some(energy);
+
+        // H̃ at the piece's RDMs and Fock, its products at its weights.
+        let (hessian, host) = Hessian::new(
+            manager,
+            (&dims.eri, &shared.basis),
+            held,
+            (h, c, m),
+            (n_core, a),
+            into,
+            (part(&*gamma, 0, a * a), part(&*gamma2, 0, a.pow(4))),
+            &matrices,
+            (&mut store, h_hessian.take().expect("H's host end is home")),
+        )?;
+        h_hessian = Some(host);
+        let roots = part(&point.roots, 0, point.roots.len());
+        let mut relaxed = RelaxedHessian::new(
+            hessian.block(&mut blocking),
+            held,
+            (&mut *sigma, &mut response_sigma),
+            point.strings,
+            (point.energies, point.weights, roots),
+            (
+                part(&matrices.inactive, 0, m * m),
+                part(&into.ppaa, 0, m * m * a * a),
+                part(&into.papa, 0, m * m * a * a),
+            ),
+            &mut responding,
+        )?
+        .at_weights(at);
+        let at_rhs = match one_hot {
+            false => Rhs {
+                orbital: &rhs_o[..k * count],
+                ci: &rhs_c[..k * rows],
+                theta: &theta,
+                weights: at,
+            },
+            true => Rhs {
+                orbital: &zero_o,
+                ci: &zero_c,
+                theta: &zero_t,
+                weights: at,
+            },
+        };
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "one piece's k × k share on the host"
+        )]
+        let mut piece = vec![0.0; k * k];
+        share(
+            held,
+            &mut relaxed,
+            at,
+            (x_o, x_c, x_t),
+            (count, rows),
+            &at_rhs,
+            COLUMNS,
+            (&mut v, &mut y),
+            &mut io,
+            &mut piece,
+        )?;
+        for (b, p) in both.iter_mut().zip(&piece) {
+            *b += coefficient * p;
+        }
+    }
 
     // L_Ax alone, G_ρ^a · x^b + G_ρ^b · x^a, the Θ every pair's (zero
     // where ρ's pair is equal, `every_pair`'s layout of the same rows);
@@ -280,6 +331,10 @@ pub(super) fn places(
     let cp: Vec<f64> = (0..k * k)
         .map(|ab| g(ab / k, ab % k) + g(ab % k, ab / k))
         .collect();
-    let root_hessian = both.iter().zip(&cp).map(|(s, p)| s - p).collect();
+    // At ρ `share` added L_Ax to L_xx; the one-hot pieces had none.
+    let root_hessian = match one_hot {
+        false => both.iter().zip(&cp).map(|(s, p)| s - p).collect(),
+        true => both,
+    };
     Ok((cp, root_hessian))
 }

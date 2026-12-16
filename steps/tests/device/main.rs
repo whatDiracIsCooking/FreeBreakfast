@@ -60,6 +60,7 @@ mod mp2_phase_scopes_device;
 mod multipoles_device;
 mod multipoles_mp2_device;
 mod nevpt2_device;
+mod nevpt2_dw_hessian_device;
 mod nevpt2_gradient_device;
 mod nevpt2_hessian_device;
 mod nevpt2_qd_device;
