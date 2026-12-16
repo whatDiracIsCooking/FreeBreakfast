@@ -59,7 +59,7 @@ scratch pinned 0: packed 790.50 KiB, plain sum 2.79 MiB, lower bound 790.50 KiB 
   nevpt2_hessian_skeleton   377.00 KiB at offset 0 B
   nevpt2_response        136.50 KiB at offset 0 B
   orthogonalizer              256 B at offset 34.75 KiB
-  overlap                     512 B at offset 34.75 KiB
+  overlap                     512 B at offset 34.25 KiB
   scf                      1.50 KiB at offset 0 B
 remainder device 0: eri takes 92 of 92 units of 288 bytes, 25.88 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 26496, its first 92 rows on a device

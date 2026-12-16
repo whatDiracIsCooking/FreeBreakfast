@@ -51,7 +51,7 @@ scratch pinned 0: packed 148.00 KiB, plain sum 501.25 KiB, lower bound 148.00 Ki
   mp2_lagrangian          14.25 KiB at offset 0 B
   mp2_response            31.25 KiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
-  overlap                  2.50 KiB at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 58.00 KiB
   scf                      9.75 KiB at offset 0 B
 remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device

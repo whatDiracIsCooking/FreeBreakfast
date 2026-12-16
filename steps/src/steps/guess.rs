@@ -6,8 +6,11 @@
 //! **From orbitals** (`[guess] type = "orbitals"`, `docs/step_files.md`,
 //! "The guess's paths") it is a gpu0 step instead, under gpu0's lock: C is
 //! read from `input`'s `orbitals.npy`, an earlier run's SCF orbitals, into
-//! the same staging, uploaded to its device scratch, and D formed from it
-//! there by the SCF's own routine at this config's occupations,
+//! the same staging, uploaded to its device scratch, carried into this
+//! run's overlap by the CASSCF start's Löwdin routine, so a file from a
+//! nearby geometry seeds the SCF there (an MD step's from the last one's),
+//! and D formed from it there by the SCF's own routine at this config's
+//! occupations,
 //! [`closed_density`] or, for an open shell, [`spin_densities`] in the
 //! SCF's open-shell tenants. The `Output` is the same spinless D on gpu0,
 //! which the SCF factors on its first pass as it does SAD's; an open
@@ -28,19 +31,21 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, PinnedScratch, Span, staging,
+    Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, PinnedScratch, staging,
 };
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, upload};
 use fb_io::sad::builtin_sad_density;
-use fb_scf::{Open, OpenSpans, closed_density, spin_densities};
 use fb_stamps::SadStampLookup;
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::registry::Table;
-use crate::steps::scf::ORBITALS;
-use crate::steps::{Entry, GPU0, check_file, host_copy, read_file};
+use crate::steps::overlap::OverlapStep;
+use crate::steps::{Entry, GPU0, host_copy, read_file};
+use orbitals::{check_orbitals, orbitals_density, orbitals_layout};
+
+mod orbitals;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -168,89 +173,6 @@ fn from_orbitals(shared: &Shared) -> bool {
     shared.options::<GuessStep>().r#type == Some(GuessType::Orbitals)
 }
 
-/// The orbitals path's tenants, one layout for `mem_budget`'s declaration
-/// and `compute`'s carving: C's pinned source and its device copy, and an
-/// open shell's tenants of the SCF's layout, of which [`spin_densities`]
-/// reads its spin densities' two.
-struct OrbitalsLayout {
-    h_c: Span<f64>,
-    c: Span<f64>,
-    open: Option<OpenSpans>,
-    device_bytes: usize,
-    pinned_bytes: usize,
-}
-
-/// [`OrbitalsLayout`] at `dims`.
-fn orbitals_layout(dims: &Dims) -> OrbitalsLayout {
-    let n2 = dims.n_ao * dims.n_ao;
-    let (mut dev, mut pin) = (Layout::new(), Layout::new());
-    let (h_c, c) = (pin.span(n2), dev.span(n2));
-    let open = (dims.n_alpha > dims.n_beta).then(|| {
-        let h_identity = pin.span(n2);
-        OpenSpans::new(&mut dev, h_identity, dims.n_ao, dims.n_alpha - dims.n_beta)
-    });
-    OrbitalsLayout {
-        h_c,
-        c,
-        open,
-        device_bytes: dev.bytes(),
-        pinned_bytes: pin.bytes(),
-    }
-}
-
-/// Setup's refusals of `[guess] type = "orbitals"`, each `InvalidConfig`
-/// naming the table and its key: no `input`, `orbitals.npy` missing from
-/// it, and an array not `n × n`, read from its header alone.
-///
-/// # Errors
-/// Those refusals.
-fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
-    let refused = |why: String| Error::config(format!("[guess] type = \"orbitals\": {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused(format!(
-            "no input is set, the directory {ORBITALS} is read from"
-        )));
-    };
-    check_file(input, ORBITALS, &[n, n], refused)
-}
-
-/// D from `input`'s orbitals into `out` on gpu0 (`docs/step_files.md`,
-/// "The guess's paths"): C read into its pinned source and uploaded (and,
-/// for an open shell, copied into `out`'s), and D formed by the SCF's
-/// routine at the config's occupations.
-///
-/// # Errors
-/// The read's or an enqueue's failure.
-fn orbitals_density(
-    out: &mut GuessOutput,
-    shared: &Shared,
-    held: &mut Held<'_>,
-    scratch: &Lease<'_>,
-) -> Status {
-    let dims = &shared.dims;
-    let n = dims.n_ao;
-    let l = orbitals_layout(dims);
-    let mut h_c = scratch.pinned(GPU0, l.h_c);
-    read_file::<GuessStep>(shared, ORBITALS, &[n, n], &mut h_c)?;
-    let mut c = scratch.device(GPU0, l.c);
-    let gpu = held.gpu(GPU0);
-    // C's copy is dropped: its host end is a tenant of the lease, and D's
-    // product after it is on the same stream.
-    drop(gpu.stream().upload(&mut c, h_c)?);
-    // An open shell's C, kept for the SCF.
-    if let Some(keep) = out.c.as_mut() {
-        gpu.stream().copy_device(keep, &c)?;
-    }
-    match l.open {
-        Some(spans) => {
-            let mut o = Open::carve(gpu, scratch, spans, n)?;
-            let occ = (dims.n_alpha, dims.n_beta);
-            spin_densities(gpu, n, occ, &c, &mut o, &mut out.d)
-        }
-        None => closed_density(gpu, n, dims.n_beta, &c, &mut out.d),
-    }
-}
-
 /// The SAD density of the run's molecule, on the host, into `density`. A
 /// stamp is taken only for a basis resolved by name.
 fn sad_density(shared: &Shared, density: &mut [f64]) -> Status {
@@ -262,7 +184,7 @@ fn sad_density(shared: &Shared, density: &mut [f64]) -> Status {
 impl Step<MainBus> for GuessStep {
     const NAME: &'static str = "guess";
     type Output = GuessOutput;
-    type Reads = ();
+    type Reads = (OverlapStep,);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<GuessOutput> {
@@ -278,7 +200,7 @@ impl Step<MainBus> for GuessStep {
         let mut d_host = None;
         if from_orbitals(shared) {
             check_orbitals(shared, n)?;
-            let l = orbitals_layout(&shared.dims);
+            let l = orbitals_layout(&shared.dims, |k| shared.syevd_lwork(budget, k))?;
             budget.scratch(GPU0, Kind::Device, l.device_bytes);
             budget.scratch(GPU0, Kind::Pinned, l.pinned_bytes);
             files::declare_staging::<Self>(shared, budget);
@@ -310,7 +232,8 @@ impl Step<MainBus> for GuessStep {
                     "[guess] type = \"orbitals\" forms D on a device",
                 ));
             }
-            return orbitals_density(out, shared, held, scratch);
+            let overlap = view.read(OverlapStep);
+            return orbitals_density(out, (shared, overlap.s()), held, scratch);
         }
         let mut staged = scratch.pinned(GPU0, staging(n * n).1);
         sad_density(shared, &mut staged)?;

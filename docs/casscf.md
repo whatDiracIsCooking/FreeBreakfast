@@ -728,6 +728,37 @@ too, since its SCF's frontier is not the π space. From the carried
 converged orbitals ‖g‖ starts at 2.3e-2, and no step reaches TRAH's
 16-micro-iteration cap.
 
+**An SCF started from another geometry's orbitals** (#4145). `[guess]
+type = "orbitals"` from a run's `orbitals.npy`, carried into this run's
+overlap by the same routine (`docs/step_files.md`, "The guess's paths"),
+against the SAD guess at the same geometry; the release binary, the card
+held, the SCF to its default tolerance. Water in cc-pVDZ over
+cc-pVDZ-JKFIT on the gfx1200 (HIP): at its own geometry, the #2264 cases,
+and with the oxygen moved 0.02 bohr; L-RSB (C24H36N+, 530 AOs) at the MD
+step's geometry (one 0.5 fs step from `LRSB_S1_trans`) from that
+geometry's SCF orbitals:
+
+| Case | Card | Start | SCF iterations | SCF s |
+|---|---|---|---|---|
+| Water, its own geometry | gfx1200 | SAD | 11 | 0.073 |
+| | | carried | 2 | 0.095 |
+| Water, O moved 0.02 bohr | gfx1200 | SAD | 11 | 0.099 |
+| | | carried | 9 | 0.102 |
+| Water cation, its own geometry | gfx1200 | SAD | 12 | 0.078 |
+| | | carried | 2 | 0.085 |
+| Water cation, O moved 0.02 bohr | gfx1200 | SAD | 12 | 0.103 |
+| | | carried | 9 | 0.090 |
+| L-RSB, the MD step, `[scf]` alone | gfx1200 | SAD | 23 | 15.58 |
+| | | carried | 16 | 10.52 |
+
+Each pair's energies agree to 1e-12 hartree, at the moved geometries too.
+Water's seconds are latency, about 11 ms a turn after a first pass of
+about 80 ms, and do not order the starts; L-RSB's turn is 0.66 s either
+way, so its seconds follow its iterations. The carried guess's factor has
+the occupied rank, L-RSB's 93, where SAD's has 161. The L-RSB MD step's
+row on the RTX 3080, the energy step with `[casscf] start = "input"`
+beside the carried SCF, is pending.
+
 ## Where each piece is built
 
 | Piece | Issue |

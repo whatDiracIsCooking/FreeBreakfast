@@ -63,7 +63,7 @@ scratch pinned 0: packed 4.10 MiB, plain sum 5.93 MiB, lower bound 4.10 MiB (den
   metric                  53.25 KiB at offset 0 B
   one_electron_cubic      89.25 KiB at offset 4.01 MiB
   orthogonalizer              256 B at offset 62.50 KiB
-  overlap                  2.50 KiB at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 58.00 KiB
   response_hessian        13.25 KiB at offset 0 B
   scf                      9.75 KiB at offset 0 B
 remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB

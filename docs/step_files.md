@@ -381,6 +381,16 @@ guess.
 - **From orbitals, D is formed on gpu0** by the SCF's own routine, from
   C's first `n_alpha` and `n_beta` columns, the occupations the current
   config's. The guess's budget and lock therefore depend on `type`.
+- **The orbitals are carried into this run's overlap first**, by the
+  CASSCF start's routine ("The CASSCF's start", below), its blocks the
+  doubly occupied, the singly occupied and the virtual orbitals: each
+  with the blocks before it projected out and orthonormalized by Löwdin,
+  the orthonormal set nearest the file's, so a file from a nearby
+  geometry in the same basis seeds the SCF there, as an MD step's SCF
+  starts from the last step's, and D holds this run's electron count. At
+  the file's own geometry the carry is the identity to rounding. Another
+  basis is not carried, and the size check refuses its other `n_ao`. The
+  guess reads the overlap step for it, on every path.
 - **An open shell seeded from orbitals starts from C**, as a replay of
   the SCF starts from its own: its first pass is C's two spins', not the
   spinless D's factor. The SCF splits a spinless guess evenly,

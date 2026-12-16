@@ -2,6 +2,7 @@
 //! the bus names every `Output` and a step's writes are private to its
 //! module.
 
+mod carry;
 pub mod casci;
 pub mod casscf;
 pub mod ccsd;
