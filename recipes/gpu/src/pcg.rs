@@ -46,6 +46,20 @@
 //! GEMM each, and every `x`, `r` and `p` update a one-column GEMM against
 //! a device `1.0`: every scalar a BLAS call takes is a host value.
 //!
+//! **Deflation** ([`Solver::solve_grouped`] over [`Pcg::deflating`]'s
+//! layout; Saad, Yeung, Erhel and Guyomarc'h, SIAM J. Sci. Comput. 21,
+//! 1909 (2000)). Given for each group m vectors W and their images AW
+//! under its A, the solve starts from `x = W E⁻¹ Wᵀ b`, `E = WᵀAW`, so
+//! `r = b − AW E⁻¹ Wᵀ b` is orthogonal to W, and makes every direction
+//! A-orthogonal to W, `p = s + β p − W E⁻¹ (AW)ᵀ s`: the recurrence then
+//! runs on A restricted to W's A-orthogonal complement, and converges at
+//! that part's condition, without the spectrum W spans. α, β, the stop
+//! and the true residuals are the plain solve's; each group's `E⁻¹` is
+//! one read of E and a host Cholesky at the start (E not positive
+//! definite is a `Divergence`), and each direction three small device
+//! gemms more, no product and no read. The caller computes AW: A's m
+//! products a group, once for as many solves as the space serves.
+//!
 //! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
 //! in `mem_budget` and again in the body: on gpu0, `r` and `p`, `n × k` each,
 //! the operator's gathered input and its output, `n × k` each at most, the
@@ -61,8 +75,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
-    wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -100,6 +114,29 @@ pub struct Pcg {
     one: Span<f64>,
     h_scalars: Span<f64>,
     h_one: Span<f64>,
+    /// A deflated grouped solve's tenants ([`Pcg::deflating`]).
+    deflation: Option<DeflationSpans>,
+}
+
+/// The tenants of a deflation over `m` vectors a group, `groups` groups:
+/// each group's `(WᵀAW)⁻¹` on the device and its host end, and two
+/// m-vectors.
+struct DeflationSpans {
+    m: usize,
+    groups: usize,
+    inverse: Span<f64>,
+    t: Span<f64>,
+    h_inverse: Span<f64>,
+}
+
+/// [`DeflationSpans`] carved.
+struct Deflated<'a> {
+    m: usize,
+    groups: usize,
+    inverse: DeviceScratch<'a, f64>,
+    t: DeviceScratch<'a, f64>,
+    /// The host end, home between turns; `None` once a read has failed.
+    h: Option<PinnedScratch<'a, f64>>,
 }
 
 /// The solve's tenants carved from a lease for one body
@@ -118,6 +155,7 @@ pub struct Solver<'a> {
     h: Option<PinnedScratch<'a, f64>>,
     /// The `1.0`'s host end, likewise.
     h_one: Option<PinnedScratch<'a, f64>>,
+    deflation: Option<Deflated<'a>>,
 }
 
 impl Pcg {
@@ -138,7 +176,33 @@ impl Pcg {
             one: device.span(1),
             h_scalars: pinned.span(2 * k),
             h_one: pinned.span(1),
+            deflation: None,
         }
+    }
+
+    /// These tenants and a deflation's for [`Solver::solve_grouped`]
+    /// over `m` vectors a group and `groups` groups, after what `device`
+    /// and `pinned` already hold: `m² groups + 2 m` doubles of gpu0's
+    /// device scratch and `m² groups` of its pinned (the module's
+    /// "Deflation").
+    #[requires(fits_i32!(self.n.checked_mul(m)), "a group's n × m vectors fit a 32-bit index")]
+    #[debug_requires(le!(1, m) && le!(1, groups), "a vector, and a group")]
+    #[must_use]
+    pub fn deflating(
+        mut self,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        m: usize,
+        groups: usize,
+    ) -> Pcg {
+        self.deflation = Some(DeflationSpans {
+            m,
+            groups,
+            inverse: device.span(m * m * groups),
+            t: device.span(2 * m),
+            h_inverse: pinned.span(m * m * groups),
+        });
+        self
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
@@ -158,6 +222,13 @@ impl Pcg {
             one: scratch.device(GPU0, self.one),
             h: Some(scratch.pinned(GPU0, self.h_scalars)),
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
+            deflation: self.deflation.map(|d| Deflated {
+                m: d.m,
+                groups: d.groups,
+                inverse: scratch.device(GPU0, d.inverse),
+                t: scratch.device(GPU0, d.t),
+                h: Some(scratch.pinned(GPU0, d.h_inverse)),
+            }),
         }
     }
 }
@@ -216,7 +287,7 @@ impl Solver<'_> {
             (b, diagonal, &|_| 0),
             x,
             (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
-            (residuals, false),
+            (residuals, false, None),
             |held, columns, input, output, fp32| {
                 fp32_sweeps += usize::from(fp32);
                 op.apply(held, columns, input, output, fp32)
@@ -238,8 +309,14 @@ impl Solver<'_> {
     /// and β it read (#4288: whether a deflation would cut the sweeps),
     /// which costs no product and moves nothing.
     ///
+    /// With `deflation`, `(W, AW)`, the solve is deflated (the module's
+    /// "Deflation"): group g's m vectors `W_g` at `g n m` of W, n each,
+    /// and their images under the group's A at the same place of AW, the
+    /// layout's m and groups ([`Pcg::deflating`]).
+    ///
     /// # Errors
-    /// [`Solver::solve`]'s.
+    /// [`Solver::solve`]'s, and a `Divergence` naming `step` and the
+    /// group when a group's `WᵀAW` is not positive definite.
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
@@ -254,6 +331,14 @@ impl Solver<'_> {
     #[debug_requires(
         (0..residuals.len()).all(|j| self.n * (of(j) + 1) <= diagonals.len()),
         "diagonals holds each column's"
+    )]
+    #[debug_requires(
+        deflation.is_none() || self.deflation.as_ref().is_some_and(|d| {
+            let (w, aw) = deflation.unwrap();
+            let whole = self.n * d.m * d.groups;
+            whole <= w.len() && whole <= aw.len() && (0..residuals.len()).all(|j| of(j) < d.groups)
+        }),
+        "a deflation takes the layout's, W and AW hold every group's, and each column's group is one"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -270,7 +355,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations): (f64, usize),
-        residuals: &mut [f64],
+        (residuals, deflation): (&mut [f64], Option<Spaces<'_, '_>>),
         op: &mut impl LinearOperator,
     ) -> Result<usize> {
         self.recurrence(
@@ -279,7 +364,7 @@ impl Solver<'_> {
             (b, diagonals, of),
             x,
             (tolerance, max_iterations, None),
-            (residuals, true),
+            (residuals, true, deflation),
             |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
         )
     }
@@ -288,7 +373,8 @@ impl Solver<'_> {
     /// (`fp32_until`), column `j`'s diagonal at `of(j) n` of `diagonal`,
     /// `op` the operator; its contracts are the entries'. With `ritz` and
     /// the debug level on, each column's Ritz values are said at the end
-    /// ([`ritz_values`]).
+    /// ([`ritz_values`]). With `deflation` it is the module's
+    /// "Deflation", over the layout's.
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
@@ -305,7 +391,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
-        (residuals, ritz): (&mut [f64], bool),
+        (residuals, ritz, deflation): (&mut [f64], bool, Option<Spaces<'_, '_>>),
         mut op: impl FnMut(
             &mut Held<'_>,
             &[usize],
@@ -324,6 +410,7 @@ impl Solver<'_> {
             one,
             h: home,
             h_one: home_one,
+            deflation: tenants,
             ..
         } = self;
         let (n, k) = (*n, residuals.len());
@@ -357,14 +444,45 @@ impl Solver<'_> {
         let mut lanczos: Vec<(Vec<f64>, Vec<f64>)> =
             vec![(Vec::new(), Vec::new()); if ritz { k } else { 0 }];
 
-        // x = 0, r = b, p = s = M r, and the device 1.0.
+        // x = 0, r = b, p = s = M r, and the device 1.0; deflated,
+        // x = W (WᵀAW)⁻¹ Wᵀ b, r = b − A x and p = s − W (WᵀAW)⁻¹ (AW)ᵀ s.
         let gpu = held.gpu(GPU0);
         gpu.stream().zero(&mut part_mut(x, 0, nk))?;
         gpu.stream()
             .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
+        let mut deflation = deflation.zip(tenants.as_mut());
+        if let Some((spaces, d)) = deflation.as_mut() {
+            if let Err(error) = invert(gpu, step, n, *spaces, d) {
+                *home = Some(h);
+                *home_one = Some(h_one);
+                return Err(error);
+            }
+            for j in 0..k {
+                start(
+                    gpu,
+                    n,
+                    (*spaces, &mut **d, of(j)),
+                    &part(b, j * n, n),
+                    (&mut part_mut(x, j * n, n), &mut part_mut(r, j * n, n)),
+                )?;
+            }
+        }
         precondition(gpu, n, m_of, &active, &*r, &mut part_mut(p, 0, nk))?;
         dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
         dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
+        if let Some((spaces, d)) = deflation.as_mut() {
+            // s again, into the gathered block, which nothing holds yet.
+            precondition(gpu, n, m_of, &active, &*r, &mut part_mut(gathered, 0, nk))?;
+            for j in 0..k {
+                deflate(
+                    gpu,
+                    n,
+                    (*spaces, &mut **d, of(j)),
+                    &part(&*gathered, j * n, n),
+                    &mut part_mut(p, j * n, n),
+                )?;
+            }
+        }
         let mut h_one = h_one;
         h_one[0] = 1.0;
         let staged_one = gpu.stream().upload(one, h_one)?;
@@ -556,6 +674,15 @@ impl Solver<'_> {
                     one,
                     (beta, &mut part_mut(p, j * n, n)),
                 )?;
+                if let Some((spaces, d)) = deflation.as_mut() {
+                    deflate(
+                        gpu,
+                        n,
+                        (*spaces, &mut **d, of(j)),
+                        &part(&*product, i * n, n),
+                        &mut part_mut(p, j * n, n),
+                    )?;
+                }
                 rs[j] = h[m + i];
             }
         }
@@ -625,6 +752,173 @@ impl Solver<'_> {
     pub fn residual(&self, columns: usize) -> Part<'_, f64> {
         part(&self.gathered, 0, self.n * columns)
     }
+}
+
+/// A deflated grouped solve's `(W, AW)`, every group's
+/// ([`Solver::solve_grouped`]).
+pub type Spaces<'s, 'p> = (&'s Part<'p, f64>, &'s Part<'p, f64>);
+
+/// Each group's `(WᵀAW)⁻¹` into `d`'s device tenant, by one read of
+/// `WᵀAW` and a host Cholesky ([`spd_inverse`]).
+///
+/// # Errors
+/// A `Divergence` naming `step` and the group when its `WᵀAW` is not
+/// positive definite, or a launch's, an enqueue's or a read's failure.
+fn invert(
+    gpu: &GpuResources,
+    step: &str,
+    n: usize,
+    (w, aw): Spaces<'_, '_>,
+    d: &mut Deflated<'_>,
+) -> Status {
+    let (m, mm) = (d.m, d.m * d.m);
+    // In range: `deflating` refused an n m past i32.
+    let (ni, mi) = (n as i32, m as i32);
+    for g in 0..d.groups {
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            ni,
+            1.0,
+            &part(w, g * n * m, n * m),
+            ni,
+            &part(aw, g * n * m, n * m),
+            ni,
+            0.0,
+            &mut part_mut(&mut d.inverse, g * mm, mm),
+            mi,
+        )?;
+    }
+    let home =
+        d.h.take()
+            .expect("the deflation's host end is home: no earlier read failed");
+    let mut e = turn_read!(
+        gpu.stream()
+            .download(home, &part(&d.inverse, 0, mm * d.groups))?
+    )?;
+    if let Some(g) = (0..d.groups).find(|&g| !spd_inverse(&mut e[g * mm..][..mm], m)) {
+        d.h = Some(e);
+        return Err(Error::divergence(format!(
+            "{step}: the deflation's WᵀAW of group {g} is not positive definite"
+        )));
+    }
+    d.h = Some(turn_read!(gpu.stream().upload(&mut d.inverse, e)?)?);
+    Ok(())
+}
+
+/// A deflated column's start: `x = W μ` and `r −= AW μ`, `μ = (WᵀAW)⁻¹
+/// Wᵀ b`, over group `g`'s space, `r` holding b.
+fn start(
+    gpu: &GpuResources,
+    n: usize,
+    ((w, aw), d, g): (Spaces<'_, '_>, &mut Deflated<'_>, usize),
+    b: &impl DeviceSlice<f64>,
+    (x, r): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+) -> Status {
+    let (m, mm) = (d.m, d.m * d.m);
+    // In range: `deflating` refused an n m past i32.
+    let (ni, mi) = (n as i32, m as i32);
+    let (wg, awg) = (part(w, g * n * m, n * m), part(aw, g * n * m, n * m));
+    let inverse = part(&d.inverse, g * mm, mm);
+    let (mut t, mut mu) = split_at_mut(&mut d.t, m);
+    gpu.gemm(OP_T, OP_N, mi, 1, ni, 1.0, &wg, ni, b, ni, 0.0, &mut t, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, mi, 1, mi, 1.0, &inverse, mi, &t, mi, 0.0, &mut mu, mi,
+    )?;
+    gpu.gemm(OP_N, OP_N, ni, 1, mi, 1.0, &wg, ni, &mu, mi, 0.0, x, ni)?;
+    gpu.gemm(OP_N, OP_N, ni, 1, mi, -1.0, &awg, ni, &mu, mi, 1.0, r, ni)
+}
+
+/// `p −= W (WᵀAW)⁻¹ (AW)ᵀ s` over group `g`'s space: the direction made
+/// A-orthogonal to W.
+fn deflate(
+    gpu: &GpuResources,
+    n: usize,
+    ((w, aw), d, g): (Spaces<'_, '_>, &mut Deflated<'_>, usize),
+    s: &impl DeviceSlice<f64>,
+    p: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (m, mm) = (d.m, d.m * d.m);
+    // In range: `deflating` refused an n m past i32.
+    let (ni, mi) = (n as i32, m as i32);
+    let inverse = part(&d.inverse, g * mm, mm);
+    let (mut t, mut mu) = split_at_mut(&mut d.t, m);
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        1,
+        ni,
+        1.0,
+        &part(aw, g * n * m, n * m),
+        ni,
+        s,
+        ni,
+        0.0,
+        &mut t,
+        mi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, mi, 1, mi, 1.0, &inverse, mi, &t, mi, 0.0, &mut mu, mi,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        1,
+        mi,
+        -1.0,
+        &part(w, g * n * m, n * m),
+        ni,
+        &mu,
+        mi,
+        1.0,
+        p,
+        ni,
+    )
+}
+
+/// The inverse of the symmetric `m × m` `e` in place, by its Cholesky
+/// factor, symmetrized first; false, `e` spent, when a pivot is at or
+/// under 1e-14 of the largest diagonal: not positive definite to
+/// rounding.
+fn spd_inverse(e: &mut [f64], m: usize) -> bool {
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the m × m factor and inverse, m a deflation's few vectors"
+    )]
+    let (mut l, mut inverse) = (vec![0.0; m * m], vec![0.0; m * m]);
+    let largest = (0..m).fold(0.0_f64, |a, i| a.max(e[i + m * i]));
+    for j in 0..m {
+        for i in j..m {
+            let sym = 0.5 * (e[i + m * j] + e[j + m * i]);
+            let sum = sym - (0..j).map(|p| l[i + m * p] * l[j + m * p]).sum::<f64>();
+            if i == j {
+                if sum.is_nan() || sum <= 1e-14 * largest {
+                    return false;
+                }
+                l[j + m * j] = sum.sqrt();
+            } else {
+                l[i + m * j] = sum / l[j + m * j];
+            }
+        }
+    }
+    // Column c of the inverse: L y = e_c, then Lᵀ x = y.
+    for c in 0..m {
+        let mut y = vec![0.0; m];
+        for i in 0..m {
+            let rhs = f64::from(u8::from(i == c));
+            y[i] = (rhs - (0..i).map(|p| l[i + m * p] * y[p]).sum::<f64>()) / l[i + m * i];
+        }
+        for i in (0..m).rev() {
+            y[i] = (y[i] - (i + 1..m).map(|p| l[p + m * i] * y[p]).sum::<f64>()) / l[i + m * i];
+        }
+        inverse[c * m..][..m].copy_from_slice(&y);
+    }
+    e.copy_from_slice(&inverse);
+    true
 }
 
 /// The Ritz values of the preconditioned operator `M A` from one

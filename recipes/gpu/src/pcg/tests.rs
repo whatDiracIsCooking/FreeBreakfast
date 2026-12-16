@@ -54,6 +54,9 @@ struct Case {
     /// `a` and `diagonal` holding them one after another; `None` for a
     /// plain solve.
     group: Option<usize>,
+    /// A deflated grouped solve's W and AW, every group's m vectors, and
+    /// m ([`Pcg::deflating`]); `None` for none.
+    deflation: Option<(Vec<f64>, Vec<f64>, usize)>,
 }
 
 struct Run {
@@ -83,6 +86,9 @@ struct Solved {
     b: DeviceBuf<f64>,
     diagonal: DeviceBuf<f64>,
     x: DeviceBuf<f64>,
+    /// The deflation's W and AW, one double each when there is none.
+    w: DeviceBuf<f64>,
+    aw: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     /// The sweeps and the fp32 sweeps, or the solve's error.
     result: Option<Result<(usize, usize)>>,
@@ -98,10 +104,14 @@ struct Solved {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The solve's layouts for `k` columns.
-fn layouts(n: usize, k: usize) -> (Layout, Layout, Pcg) {
+/// The solve's layouts for the case's columns, deflated over its groups
+/// when it is.
+fn layouts(case: &Case) -> (Layout, Layout, Pcg) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let pcg = Pcg::new(&mut device, &mut pinned, n, k);
+    let mut pcg = Pcg::new(&mut device, &mut pinned, case.n, case.k);
+    if let Some((w, _, m)) = &case.deflation {
+        pcg = pcg.deflating(&mut device, &mut pinned, *m, w.len() / (case.n * m));
+    }
     (device, pinned, pcg)
 }
 
@@ -120,7 +130,8 @@ impl Step<Run> for Probe {
     }
 
     fn mem_budget(case: &Case, budget: &Budget<'_>) -> Result<Solved> {
-        let (device, pinned, _) = layouts(case.n, case.k);
+        let (device, pinned, _) = layouts(case);
+        let spaces = case.deflation.as_ref().map_or(1, |(w, _, _)| w.len());
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
@@ -137,7 +148,9 @@ impl Step<Run> for Probe {
             b: budget.device(GPU0, case.n * case.k),
             diagonal: budget.device(GPU0, case.diagonal.len()),
             x: budget.device(GPU0, case.n * case.k),
-            staging: Some(budget.pinned(GPU0, case.a.len())),
+            w: budget.device(GPU0, spaces),
+            aw: budget.device(GPU0, spaces),
+            staging: Some(budget.pinned(GPU0, case.a.len().max(spaces))),
             result: None,
             x_host: Vec::new(),
             residuals: vec![0.0; case.k],
@@ -156,11 +169,18 @@ impl Step<Run> for Probe {
         let case = view.shared();
         let k = case.k;
         let mut staging = out.staging.take().expect("the staging is home");
+        let none = Vec::new();
+        let (w, aw) = case
+            .deflation
+            .as_ref()
+            .map_or((&none, &none), |(w, aw, _)| (w, aw));
         for (dst, src) in [
             (&mut out.a, &case.a),
             (&mut out.a_fp32, &case.fp32),
             (&mut out.b, &case.b),
             (&mut out.diagonal, &case.diagonal),
+            (&mut out.w, w),
+            (&mut out.aw, aw),
         ] {
             if src.is_empty() {
                 continue;
@@ -168,7 +188,9 @@ impl Step<Run> for Probe {
             staging[..src.len()].copy_from_slice(src);
             staging = held.gpu(GPU0).stream().upload(dst, staging)?.sync()?;
         }
-        let (_, _, pcg) = layouts(case.n, k);
+        let (_, _, pcg) = layouts(case);
+        let (w_all, aw_all) = (part(&out.w, 0, w.len()), part(&out.aw, 0, aw.len()));
+        let deflation = case.deflation.as_ref().map(|_| (&w_all, &aw_all));
         let (a, a_fp32) = (&out.a, &out.a_fp32);
         let (trace, asked) = (&mut out.trace, &mut out.fp32);
         let n = case.n;
@@ -183,7 +205,7 @@ impl Step<Run> for Probe {
                         (&out.b, &out.diagonal, &of),
                         &mut out.x,
                         (TOL, case.max_iterations),
-                        &mut out.residuals,
+                        (&mut out.residuals, deflation),
                         &mut |held: &mut Held<'_>,
                               columns: &[usize],
                               input: &Part<'_, f64>,
@@ -367,6 +389,7 @@ fn spd(max_iterations: usize) -> Case {
         max_iterations,
         fp32: Vec::new(),
         group: None,
+        deflation: None,
     }
 }
 
@@ -557,6 +580,7 @@ fn an_indefinite_operator_is_a_divergence() {
         max_iterations: 100,
         fp32: Vec::new(),
         group: None,
+        deflation: None,
     };
     let (result, _, _, trace, _) = solve(case);
     let error = result.unwrap_err();
@@ -649,6 +673,7 @@ fn a_grouped_solve_is_each_groups_solve_column_by_column() {
         max_iterations: 1000,
         fp32: Vec::new(),
         group: Some(WIDTH),
+        deflation: None,
     };
     let (result, x, residuals, trace, _) = solve(grouped);
     let sweeps = result.unwrap().0;
@@ -663,6 +688,7 @@ fn a_grouped_solve_is_each_groups_solve_column_by_column() {
             max_iterations: 1000,
             fp32: Vec::new(),
             group: None,
+            deflation: None,
         };
         let (lone, x_lone, residuals_lone, trace_lone, _) = solve(alone);
         let lone = lone.unwrap().0;
@@ -748,4 +774,132 @@ fn ritz_values_of_a_whole_krylov_space_are_the_eigenvalues() {
             "{value} against {want}"
         );
     }
+}
+
+/// The CG bound on the sweeps to bring a residual from `start` to
+/// `stop` at condition κ: `‖r_k‖ ≤ 2 √κ q^k ‖r_0‖`,
+/// `q = (√κ − 1) / (√κ + 1)` (the A-norm bound, times √κ for the
+/// residual).
+fn cg_bound(kappa: f64, start: f64, stop: f64) -> usize {
+    let root = kappa.sqrt();
+    let q = (root - 1.0) / (root + 1.0);
+    ((2.0 * root * start / stop).ln() / -q.ln()).ceil() as usize
+}
+
+/// A deflated grouped solve (#4293): two groups, A = H Λ_g H with four
+/// eigenvalues of each Λ_g far under the rest, M the identity, W_g the
+/// four eigenvectors H e_i of those and AW_g = W_g Λ. Deflated, each
+/// column meets the CG bound of the spectrum without the four,
+/// κ = λ_max / λ_5, its true residual its stop and its x the host
+/// Cholesky solve's within the plain solve's bar; and it takes fewer
+/// sweeps than the same solve undeflated. A W whose WᵀAW is singular, a
+/// vector twice, is a `Divergence` naming the group.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_deflated_solve_meets_the_bound_without_the_deflated_spectrum() {
+    const GROUPS: usize = 2;
+    const WIDTH: usize = 2;
+    const M: usize = 4;
+    let h = reflector();
+    let spectra: Vec<Vec<f64>> = (0..GROUPS)
+        .map(|g| {
+            (0..N)
+                .map(|i| {
+                    if i < M {
+                        1e-3 * (1 + i + g) as f64
+                    } else {
+                        KAPPA.powf((i - M) as f64 / (N - 1 - M) as f64)
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let (mut a, mut b, mut w, mut aw) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (g, lambda) in spectra.iter().enumerate() {
+        a.extend(operator(&h, lambda));
+        for i in 0..WIDTH {
+            let col = noise(N, 7.3 + (g * WIDTH + i) as f64);
+            let scale = 1.0 / norm2(&col);
+            b.extend(col.iter().map(|e| e * scale));
+        }
+        for i in 0..M {
+            w.extend_from_slice(&h[i * N..(i + 1) * N]);
+            aw.extend(h[i * N..(i + 1) * N].iter().map(|e| e * lambda[i]));
+        }
+    }
+    let case = |deflation| Case {
+        n: N,
+        a: a.clone(),
+        b: b.clone(),
+        diagonal: vec![1.0; N * GROUPS],
+        k: GROUPS * WIDTH,
+        max_iterations: 1000,
+        fp32: Vec::new(),
+        group: Some(WIDTH),
+        deflation,
+    };
+    let (plain, _, _, plain_trace, _) = solve(case(None));
+    plain.unwrap();
+    let (result, x, residuals, trace, _) = solve(case(Some((w.clone(), aw.clone(), M))));
+    let sweeps = result.unwrap().0;
+    let eps = f64::EPSILON;
+    for j in 0..GROUPS * WIDTH {
+        let g = j / WIDTH;
+        let a_g = &a[g * N * N..][..N * N];
+        let column = &b[j * N..][..N];
+        let reference = cholesky_solve(a_g, column);
+        let error = norm2(
+            &x[j * N..][..N]
+                .iter()
+                .zip(&reference)
+                .map(|(u, v)| u - v)
+                .collect::<Vec<_>>(),
+        );
+        // The plain solve's bar at the whole spectrum's condition, whose
+        // λ_min is λ_1 here: the error is the residual over λ_1.
+        let kappa = spectra[g][N - 1] / spectra[g][0];
+        let drift = N as f64 * eps * kappa;
+        let bar = (TOL + drift) / spectra[g][0] + N as f64 * eps * kappa * norm2(&reference);
+        let deflated_kappa = spectra[g][N - 1] / spectra[g][M];
+        let bound = cg_bound(deflated_kappa, 1.0, TOL);
+        let (with, without) = (sweeps_of(&trace, j), sweeps_of(&plain_trace, j));
+        println!(
+            "group {g} column {j}: {with} sweeps deflated (bound {bound} at κ {deflated_kappa:.0}), \
+             {without} plain; true |r| {:.2e}, |x - x_ref| {error:.2e} against {bar:.2e}",
+            residuals[j]
+        );
+        assert!(
+            with <= bound,
+            "column {j}: {with} sweeps past the bound {bound}"
+        );
+        assert!(
+            with < without,
+            "column {j}: {with} deflated, {without} plain"
+        );
+        assert!(
+            residuals[j] <= TOL + drift,
+            "column {j}: true |r| {}",
+            residuals[j]
+        );
+        assert!(
+            error <= bar,
+            "column {j}: |x - x_ref| {error:e} against {bar:e}"
+        );
+    }
+    println!("{sweeps} sweeps deflated");
+
+    // Group 1's W with its first vector twice: WᵀAW is singular.
+    let mut twice = w.clone();
+    twice.copy_within(N * M..N * (M + 1), N * (M + 1));
+    let mut twice_aw = aw.clone();
+    twice_aw.copy_within(N * M..N * (M + 1), N * (M + 1));
+    let (singular, _, _, trace, _) = solve(case(Some((twice, twice_aw, M))));
+    let error = singular.unwrap_err();
+    println!("{error}");
+    assert_eq!(error.kind, ErrorKind::Divergence, "{error}");
+    assert!(
+        error.message.starts_with(Probe::NAME) && error.message.contains("group 1"),
+        "{error}"
+    );
+    assert!(trace.is_empty(), "it refuses before any product");
 }
