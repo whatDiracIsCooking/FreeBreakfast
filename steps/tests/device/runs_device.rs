@@ -293,9 +293,16 @@ fn a_planted_stale_ccsd_is_found() {
 /// by 1e-3, copied into a directory of its own with the SCF's files: the
 /// restart re-converges the CI from it, so the check finds the file's CI
 /// off the tree's and says how to write it again.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): it checks the guard's machinery,
+/// not a fixture, so the nightly runs it;
+/// `formaldehyde_with_its_sa2_casscf_holds` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_casscf_is_found() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let case = "h2co_ccpvdz_sa2";
     let from = common::runs().join(case);

@@ -2240,6 +2240,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   one amplitude moved, found stale by the CCSD's guard: the guard's
   machinery, not a fixture; `water_in_cc_pvdz_holds` is its fast
   representative.
+- `fb-steps`' `a_planted_stale_casscf_is_found`
+  (`tests/device/runs_device.rs`), a copy of `h2co_ccpvdz_sa2`'s directory
+  with one CI coefficient moved, found stale by the CASSCF's guard: the
+  guard's machinery, not a fixture;
+  `formaldehyde_with_its_sa2_casscf_holds` is its fast representative.
 - `fb-integrals-host`' `the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz`
   (`tests/host/one_electron_hessian.rs`), V's second derivative in cc-pVTZ
   against its gradient's committed difference;
