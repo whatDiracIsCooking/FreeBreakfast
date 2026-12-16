@@ -5,23 +5,33 @@
 //! In `fb-steps`' test sources that hold a device case (an `#[ignore]`
 //! whose reason starts `tier 4` or `tier 5`) and in their shared
 //! `tests/common/`, every `fn` whose body plans a step downstream of the
-//! SCF, the one step whose files the run directories under
-//! `steps/tests/data/runs` hold, either builds its config through
-//! `common::loaded` (a call of `loaded` in the body) or carries a
-//! `// FULL CHAIN: <reason>` comment, in its body or among the comment and
-//! attribute lines directly above it, the reason not empty. A spelling
-//! outside every `fn` (a config's text in a `const`) is held the same way
-//! by the comment lines directly above its line. The marker is the shape of
-//! `// SAFETY:` and `// RELEASE:`. `common::loaded` itself, which takes the
-//! tables its caller names, is the one body passed by name.
+//! SCF either builds its config through `common::loaded` (a call of
+//! `loaded` in the body) or carries a `// FULL CHAIN: <reason>` comment,
+//! in its body or among the comment and attribute lines directly above it,
+//! the reason not empty. A spelling outside every `fn` (a config's text in
+//! a `const`) is held the same way by the comment lines directly above its
+//! line. The marker is the shape of `// SAFETY:` and `// RELEASE:`.
+//! `common::loaded` itself, which takes the tables its caller names, is
+//! the one body passed by name.
+//!
+//! **Step by step.** The run directories under `steps/tests/data/runs`
+//! hold the SCF's files, and some a downstream step's too, each spelled
+//! as a table of the fixture's config past the SCF's (`[ccsd]`). For each
+//! such step [`HELD`] names its type, and the check holds: the directory
+//! of every fixture that spells it has its files
+//! (`every_run_directory_has_its_guard`), and `common::loaded` sets its
+//! `load` (`loaded_loads_every_step_a_run_directory_holds`), so a case
+//! built through `loaded` that plans a reader of it loads it; `loaded`
+//! itself refuses, at run time, a reader asked at a shape the directory
+//! does not hold.
 //!
 //! A body plans a downstream step when it spells one of [`MARKERS`]: a
 //! config's text with a table that requests one, `[scf.localization]`,
-//! `[gradient]`, `[hessian]`, `[mp2]` or `[cubic]`, each closed by its
-//! line's end, or `[casci]` or `[casscf]`; one of those tables set in
-//! code (`set_table("gradient", …)`) or built (`GradientTable::default()`,
-//! `…Table {`); or a downstream step added to a `Dag`
-//! (`.add(HessianResponseStep)`, a property step's instantiation
+//! `[gradient]`, `[hessian]`, `[mp2]`, `[cubic]`, `[ccsd]` or `[eom]`,
+//! each closed by its line's end, or `[casci]` or `[casscf]`; one of those
+//! tables set in code (`set_table("gradient", …)`) or built
+//! (`GradientTable::default()`, `…Table {`); or a downstream step added to
+//! a `Dag` (`.add(HessianResponseStep)`, a property step's instantiation
 //! `.add(OneElectronGradient::<`). It is a text scan, and sees only those
 //! spellings: a config built by a helper of another file, a table parsed
 //! from a string that names none, or a table in a raw string, is not seen;
@@ -39,7 +49,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 42] = [
+const MARKERS: [&str; 46] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -82,6 +92,10 @@ const MARKERS: [&str; 42] = [
     "set_table(\"casscf\"",
     ".add(CasciStep)",
     ".add(CasscfStep)",
+    "[ccsd]\\n",
+    "[eom]\\n",
+    "set_table(\"ccsd\"",
+    "set_table(\"eom\"",
 ];
 
 /// The downstream property steps [`MARKERS`] names, each a generic
@@ -118,6 +132,26 @@ const STEPS: [&str; 15] = [
     "CasciStep",
     "CasscfStep",
 ];
+
+/// The downstream steps a run directory may hold the files of, each its
+/// fixture config's table, the files its directory then holds, and the
+/// type `common::loaded` sets the `load` of.
+const HELD: [(&str, &[&str], &str); 1] = [(
+    "ccsd",
+    &["ccsd.json", "ccsd_t1.npy", "ccsd_t2.npy"],
+    "CcsdStep",
+)];
+
+/// The tables of a fixture's config, `[<name>]` or `[<name>.…]` at a
+/// line's start.
+fn tables(config: &str) -> BTreeSet<String> {
+    config
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix('['))
+        .filter_map(|rest| rest.split([']', '.']).next())
+        .map(str::to_owned)
+        .collect()
+}
 
 /// Whether `lines` (an item's, or a line's leading block) hold the marker
 /// with a reason.
@@ -318,11 +352,63 @@ fn every_run_directory_has_its_guard() {
             runs.join(case).join("scf.json").is_file(),
             "{case}.toml's run directory is committed"
         );
+        let config = std::fs::read_to_string(runs.join(format!("{case}.toml"))).unwrap();
+        let spelled = tables(&config);
+        for (table, files, _) in HELD {
+            if spelled.contains(table) {
+                for file in files {
+                    assert!(
+                        runs.join(case).join(file).is_file(),
+                        "{case}.toml spells [{table}]: its run directory holds {file}"
+                    );
+                }
+            }
+        }
     }
     assert_eq!(
         cases, guarded,
         "each run directory has a guard and each guard a directory"
     );
+}
+
+/// Every downstream step a fixture's config spells is one [`HELD`] names,
+/// and `common::loaded` sets its `load`: a case built through it that
+/// plans a reader of the step loads the step from the directory.
+#[test]
+fn loaded_loads_every_step_a_run_directory_holds() {
+    let root = workspace_root();
+    let runs = root.join("steps/tests/data/runs");
+    let common = std::fs::read_to_string(root.join("steps/tests/common/mod.rs")).unwrap();
+    let mut configs = BTreeSet::new();
+    files_under(&runs, &["toml"], &mut configs);
+    let upstream = ["molecule", "basis", "eri", "scf", "guess", "resources"];
+    let mut held = 0;
+    for path in configs
+        .iter()
+        .filter(|p| p.parent() == Some(runs.as_path()))
+    {
+        let config = std::fs::read_to_string(path).unwrap();
+        for table in tables(&config) {
+            if upstream.contains(&table.as_str()) {
+                continue;
+            }
+            let (_, _, step) = HELD
+                .iter()
+                .find(|(t, _, _)| *t == table)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: [{table}] is a downstream step HELD does not name",
+                        path.display()
+                    )
+                });
+            assert!(
+                common.contains(&format!("options_mut::<{step}>().load = true")),
+                "common::loaded sets {step}'s load"
+            );
+            held += 1;
+        }
+    }
+    assert!(held > 0, "the fixtures hold a downstream step's files");
 }
 
 /// A source of one `fn` whose body is `body`, with `above` over it.

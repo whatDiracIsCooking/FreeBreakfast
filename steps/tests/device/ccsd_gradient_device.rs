@@ -1,11 +1,15 @@
 //! `[ccsd]` with `[gradient]` on a card (tier 4, `docs/ccsd_gradient.md`,
 //! "The bars"): the DF-CCSD gradient of the four cases of
-//! `fb-cc`'s `tests/data/ccsd_gradient.json`, each from its committed SCF run directory
-//! (`common::loaded`, converged to 1e-12 Eh and a commutator of 1e-10),
-//! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
+//! `fb-cc`'s `tests/data/ccsd_gradient.json`, each from its committed run directory
+//! (`common::loaded`, the SCF converged to 1e-12 Eh and a commutator of
+//! 1e-10), through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
 //! `amplitude_tolerance` 1e-9, `ccsd_lambda`, `ccsd_density` and
 //! `ccsd_response` at their defaults, CCSD's `df_gradient` and
-//! `ccsd_gradient`.
+//! `ccsd_gradient`. The water's directories, `h2o_ccpvdz` and
+//! `h2o_ccpvdz_fc`, hold its CCSD too, its update stopped at 1e-10, which
+//! the water's cases load in place of the iteration; the ammonium's and
+//! carbon monoxide's hold the SCF alone, one case each, whose CCSD a
+//! fixture's guard would iterate once again.
 //!
 //! **The reference** is the Richardson difference of PySCF's DF-RHF +
 //! DF-CCSD energy over the same fit, h = 1e-3 and 2e-3 bohr
@@ -81,15 +85,10 @@ fn flat(value: &Value) -> Vec<f64> {
         .collect()
 }
 
-/// The whole chain over the run directory `dir`, its SCF loaded, `frozen`
-/// orbitals frozen, at the cases' tolerances.
+/// The whole chain over the run directory `dir`, its SCF and its CCSD
+/// loaded, `frozen` orbitals frozen, at the cases' tolerances.
 fn chain(dir: &str, frozen: usize) -> Config {
-    let mut config = common::loaded(dir, "[ccsd]\n[gradient]\n");
-    let options = config.options_mut::<CcsdStep>();
-    options.frozen_core = Some(frozen);
-    options.energy_tolerance = 1e-11;
-    options.amplitude_tolerance = 1e-9;
-    config
+    common::ccsd_gradient(dir, frozen)
 }
 
 /// `config` run on the card, timed, the gradient's record printed.
@@ -119,6 +118,12 @@ fn check(name: &str, dir: &str, frozen: usize) {
     let _card = common::hold_the_card();
     let case = case(name);
     let run = ran(chain(dir, frozen));
+    let held = common::runs().join(dir).join("ccsd_t1.npy").is_file();
+    assert_eq!(
+        run.loaded("ccsd"),
+        held,
+        "{name}: the CCSD is the run directory's where it holds it"
+    );
     let out = run.plan.output(Gradient::<Ccsd>(PhantomData));
     let g = out.total();
     let reference = flat(&case["gradient"]);
@@ -152,7 +157,7 @@ fn waters_gradient_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_gradient_with_its_core_frozen_matches_the_reference() {
-    check("h2o_ccpvdz_fc", "h2o_ccpvdz", 1);
+    check("h2o_ccpvdz_fc", "h2o_ccpvdz_fc", 1);
 }
 
 /// The ammonium cation in cc-pVDZ, every electron correlated.
@@ -176,7 +181,7 @@ fn carbon_monoxides_gradient_matches_the_reference() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_six_terms_sum_to_the_total() {
     let _card = common::hold_the_card();
-    let mut config = chain("h2o_ccpvdz", 1);
+    let mut config = chain("h2o_ccpvdz_fc", 1);
     config.options_mut::<Gradient<Scf>>().terms = true;
     let run = ran(config);
     let g = run.plan.output(Gradient::<Ccsd>(PhantomData));
@@ -236,6 +241,8 @@ fn the_scf_densities_give_the_scfs_gradient() {
     let dir = common::fresh_output("ccsd_gradient_scf");
     let mut config = chain("h2o_ccpvdz", 0);
     config.options_mut::<CcsdDensityStep>().write = Some(true);
+    // The second run loads its CCSD from this run's output.
+    config.options_mut::<CcsdStep>().write = Some(true);
     config.output = Some(dir.clone());
     let first = ran(config);
     first.write().unwrap();
@@ -296,7 +303,7 @@ fn the_scf_densities_give_the_scfs_gradient() {
 /// dry budgets: the refusal below each.
 fn least() -> (u64, u64) {
     let takes = |ccsd: Option<u64>, eri: Option<u64>| {
-        let mut config = chain("h2o_ccpvdz", 1);
+        let mut config = chain("h2o_ccpvdz_fc", 1);
         config.options_mut::<CcsdStep>().mem_per_gpu = ccsd;
         config.options_mut::<EriStep>().mem_per_gpu = eri;
         config.output = None;
@@ -331,7 +338,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         return;
     }
     let _card = common::hold_the_card();
-    let plain = ran(chain("h2o_ccpvdz", 1));
+    let plain = ran(chain("h2o_ccpvdz_fc", 1));
     let want = plain
         .plan
         .output(Gradient::<Ccsd>(PhantomData))
@@ -339,10 +346,10 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         .to_vec();
     let (ccsd, eri) = least();
     println!("the least [ccsd] mem_per_gpu = {ccsd}, [eri] mem_per_gpu = {eri}");
-    let mut narrow = chain("h2o_ccpvdz", 1);
+    let mut narrow = chain("h2o_ccpvdz_fc", 1);
     narrow.options_mut::<CcsdStep>().mem_per_gpu = Some(ccsd);
     narrow.options_mut::<EriStep>().mem_per_gpu = Some(eri);
-    let mut two = chain("h2o_ccpvdz", 1);
+    let mut two = chain("h2o_ccpvdz_fc", 1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
         let run = ran(config);

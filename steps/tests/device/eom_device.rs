@@ -5,11 +5,11 @@
 //! water with every electron (`h2o_ccpvdz`), cc-pVDZ over cc-pVDZ-JKFIT,
 //! the chain run; and the vectors' round trip. Its formaldehyde with the
 //! cores frozen is `fb-cc`'s `tests/eom_device.rs`, the solve over a
-//! committed MO store (#3676). Each case loads its SCF from its committed
-//! run directory
-//! (`common::loaded`) and runs the chain to `mo_store`, `ccsd` and `eom`
-//! at the `[ccsd]` and `[eom]` keys the case records:
-//! `amplitude_tolerance` 1e-10, `tolerance` 1e-9, 4 roots.
+//! committed MO store (#3676). Each case loads its SCF and its CCSD from
+//! its committed run directory (`common::loaded`), the CCSD's at the
+//! case's `frozen_core`, its update stopped at 1e-10 as the case's
+//! `amplitude_tolerance` asks, and runs `mo_store` and `eom` at the
+//! `[eom]` keys the case records: `tolerance` 1e-9, 4 roots.
 //!
 //! **The bars, by analysis, one run.**
 //!
@@ -99,6 +99,7 @@ fn check(name: &str) {
     let mut config = config(&case);
     config.output = Some(common::fresh_output(&format!("eom_{name}")));
     let run = ran(config);
+    assert!(run.loaded("ccsd"), "the CCSD is the run directory's");
     let out = run.plan.output(EomStep);
     let ccsd = run.plan.output(CcsdStep);
     assert_eq!(ccsd.frozen() as u64, case["frozen"].as_u64().unwrap());
@@ -142,6 +143,8 @@ fn the_roots_round_trip_with_no_iteration() {
     let case = case("h2o_ccpvdz");
     let mut writes = config(&case);
     writes.options_mut::<EomStep>().write = Some(true);
+    // The second run loads its CCSD from this run's output.
+    writes.options_mut::<CcsdStep>().write = Some(true);
     writes.output = Some(common::fresh_output("eom_written"));
     let first = ran(writes);
     let dir = first.plan.bus().shared().config.output.clone().unwrap();

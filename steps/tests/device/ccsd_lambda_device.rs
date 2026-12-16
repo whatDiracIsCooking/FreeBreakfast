@@ -2,10 +2,11 @@
 //! bars"): the DF-CCSD multipliers of water in cc-pVDZ over cc-pVDZ-JKFIT,
 //! with every electron (the frozen-core water's case is `fb-cc`'s
 //! `tests/lambda_device.rs`, over the iteration itself, #3677), from its committed
-//! SCF run directory (`common::loaded`), converged to 1e-12 Eh and a
-//! commutator of 1e-10, through `mo_store`, `ccsd` at `energy_tolerance`
-//! 1e-11 and `amplitude_tolerance` 1e-9, and `ccsd_lambda` at its
-//! default `tolerance`, 1e-9.
+//! run directory (`common::loaded`): the SCF converged to 1e-12 Eh and a
+//! commutator of 1e-10 and the CCSD, its update stopped at 1e-10, tighter
+//! than the cases' `amplitude_tolerance` 1e-9, each loaded (the round
+//! trip's frozen-core water from `h2o_ccpvdz_fc`); then `mo_store` and
+//! `ccsd_lambda` at its default `tolerance`, 1e-9.
 //!
 //! **The reference** is `fb-cc`'s `tests/data/ccsd_gradient.json`, PySCF's `solve_lambda`
 //! over the same fitted integrals at those run directories' geometry,
@@ -67,12 +68,14 @@ fn case(name: &str) -> Value {
 /// Water's chain to `ccsd_lambda` over its run directory, its SCF loaded,
 /// `frozen` orbitals frozen, at the cases' tolerances.
 fn lambda(frozen: usize) -> Config {
-    let mut config = common::loaded("h2o_ccpvdz", "[ccsd]\n[gradient]\n");
-    let options = config.options_mut::<CcsdStep>();
-    options.frozen_core = Some(frozen);
-    options.energy_tolerance = 1e-11;
-    options.amplitude_tolerance = 1e-9;
-    config
+    common::ccsd_gradient(
+        if frozen == 0 {
+            "h2o_ccpvdz"
+        } else {
+            "h2o_ccpvdz_fc"
+        },
+        frozen,
+    )
 }
 
 /// `config` run on the card, timed.
@@ -122,6 +125,7 @@ fn check(name: &str) {
     let case = case(name);
     let frozen = case["frozen"].as_u64().unwrap() as usize;
     let run = ran(lambda(frozen));
+    assert!(run.loaded("ccsd"), "the CCSD is the run directory's");
     let out = run.plan.output(CcsdLambdaStep);
     // The reference's `nocc` counts the active occupied orbitals.
     let o = case["nocc"].as_u64().unwrap() as usize;
@@ -213,6 +217,8 @@ fn lambda_round_trips_with_no_iteration() {
     let _card = common::hold_the_card();
     let mut config = lambda(1);
     config.options_mut::<CcsdLambdaStep>().write = Some(true);
+    // The second run loads its CCSD from this run's output.
+    config.options_mut::<CcsdStep>().write = Some(true);
     config.output = Some(common::fresh_output("ccsd_lambda_written"));
     let first = ran(config);
     let dir = first.plan.bus().shared().config.output.clone().unwrap();

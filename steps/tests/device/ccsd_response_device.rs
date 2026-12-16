@@ -1,11 +1,12 @@
 //! `ccsd_response` on a card (tier 4, `docs/ccsd_gradient.md`, "The
 //! bars"): the DF-CCSD gradient's Z-vector, relaxed density and W of water
 //! in cc-pVDZ over cc-pVDZ-JKFIT, with every electron and with its core
-//! frozen, from the committed SCF run directory `h2o_ccpvdz`
-//! (`common::loaded`, converged to 1e-12 Eh and a commutator of 1e-10),
-//! through `mo_store`, `ccsd` at `energy_tolerance` 1e-11 and
-//! `amplitude_tolerance` 1e-9, `ccsd_lambda` and `ccsd_density` at their
-//! defaults, and `ccsd_response` at its, 1e-10.
+//! frozen, from the committed run directories `h2o_ccpvdz` and
+//! `h2o_ccpvdz_fc` (`common::loaded`): the SCF converged to 1e-12 Eh and a
+//! commutator of 1e-10 and the CCSD, its update stopped at 1e-10, tighter
+//! than the cases' `amplitude_tolerance` 1e-9, each loaded; then
+//! `mo_store`, `ccsd_lambda` and `ccsd_density` at their defaults, and
+//! `ccsd_response` at its, 1e-10.
 //!
 //! **The reference** is `fb-scf`'s `tests/data/ccsd_response.json`
 //! (`ccsd_response_reference.py`): `ccsd_gradient_dense.py`'s equations
@@ -76,12 +77,14 @@ fn array(case: &Value, key: &str) -> Vec<f64> {
 /// The chain to `ccsd_response` over the run directory `h2o_ccpvdz`, its
 /// SCF loaded, `frozen` orbitals frozen.
 fn chain(frozen: usize) -> Config {
-    let mut config = common::loaded("h2o_ccpvdz", "[ccsd]\n[gradient]\n");
-    let options = config.options_mut::<CcsdStep>();
-    options.frozen_core = Some(frozen);
-    options.energy_tolerance = 1e-11;
-    options.amplitude_tolerance = 1e-9;
-    config
+    common::ccsd_gradient(
+        if frozen == 0 {
+            "h2o_ccpvdz"
+        } else {
+            "h2o_ccpvdz_fc"
+        },
+        frozen,
+    )
 }
 
 /// `config` run on the card, timed, the response's record printed.
@@ -128,6 +131,7 @@ fn check(name: &str, frozen: usize) {
         case["nocc"].as_u64().unwrap() as usize,
     );
     let run = ran(chain(frozen));
+    assert!(run.loaded("ccsd"), "the CCSD is the run directory's");
     let out = run.plan.output(CcsdResponseStep);
     let scf = run.plan.output(ScfStep);
     let c = scf.c();
@@ -196,6 +200,8 @@ fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
     let dir = common::fresh_output("ccsd_response_scf");
     let mut config = chain(0);
     config.options_mut::<CcsdDensityStep>().write = Some(true);
+    // The second run loads its CCSD from this run's output.
+    config.options_mut::<CcsdStep>().write = Some(true);
     config.output = Some(dir.clone());
     let first = ran(config);
     first.write().unwrap();
