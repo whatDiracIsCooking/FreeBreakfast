@@ -11,7 +11,8 @@ indexes the design docs, and `docs/step.md` is the step's home: what a
 step is and how one is written); `tests/pytest/`, `tools/` and `devtools/` are a
 Python tooling layer around it, not a shippable package. `examples/` holds
 one config per calculation for the `free-breakfast` binary, each run through
-it by `fb-steps`' tests.
+it by `fb-steps`' tests: `rhf.toml` on the push gate, the rest in the nightly
+(`docs/testing.md`, "Levels: how much of the DAG a test covers").
 
 It is the rebuild of a C++23 named-module tree, which is retired: that tree
 lives on at the git tag `cpp-final` (cut at 0284a648), and every citation of

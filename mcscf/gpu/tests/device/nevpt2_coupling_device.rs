@@ -600,7 +600,8 @@ fn dw_pairs_reach_the_differences(beta: f64) {
 
 /// #3310's skew formaldehyde SA3 at β = 3: every pair, SC and PC.
 ///
-/// Slow (#4148): `fb-steps`' `qd_nevpt2_dw_nac_example` is its fast representative.
+/// Slow (#4148): `nevpt2_qd_lagrangian_dynamic_device.rs`'
+/// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {

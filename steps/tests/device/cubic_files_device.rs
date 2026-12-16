@@ -312,10 +312,18 @@ fn waters_cubic_round_trips_through_its_files() {
 /// bitwise, the same sum over the same bytes in the same order; and a
 /// load beside `[cubic] terms` refused at a dry setup. No load reads the
 /// groups, so this is their whole test.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): the chain
+/// again with `[cubic] terms`;
+/// `waters_cubic_round_trips_through_its_files`, the cubic's files written
+/// and read back, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the run writing the groups runs the chain.
 fn waters_cubic_writes_its_groups_apart() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let text = format!("{WATER}[cubic]\nterms = true\n");
     let dir = common::fresh_output("cubic_files_device_terms");

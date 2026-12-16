@@ -473,9 +473,16 @@ fn the_skew_water_in_cc_pvdz_matches_pyscf() {
 
 /// The skew formaldehyde in cc-pVDZ / cc-pVDZ-JKFIT: two heavy atoms,
 /// twelve coordinates.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_formaldehyde_in_cc_pvdz_matches_pyscf() {
+    if fast_tests() {
+        return;
+    }
     check("h2co", false, false);
 }
 
@@ -1258,9 +1265,17 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
 /// The host terms take no U and the same loaded D. U read at first order,
 /// as before #2699, would miss by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min`, about 7e-5
 /// e bohr² for the octupole here, orders over this bar.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): two runs,
+/// a tight solve beside the default;
+/// `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`,
+/// the same two runs' dipole order, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives() {
+    if fast_tests() {
+        return;
+    }
     let loose = solved_at(None, 3, true);
     let tight = solved_at(Some(common::TIGHT_CPHF), 3, false);
     let lambda = loose.floor.unwrap();

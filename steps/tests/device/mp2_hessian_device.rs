@@ -319,9 +319,16 @@ fn waters_hessian_matches_the_reference() {
 }
 
 /// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): the frozen
+/// core's chain, which `the_three_parts_sum_to_the_total` runs again and
+/// holds to the same reference, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_with_its_core_frozen_matches_the_reference() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let plan = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
     check("h2o_ccpvdz_fc", &plan);
