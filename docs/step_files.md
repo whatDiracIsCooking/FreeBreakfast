@@ -481,7 +481,9 @@ on `<case>.toml` beside it, written whole as a run writes it: the record
 every step that writes by default, the SCF's, and of a downstream step
 whose table the config spells past the SCF's with `write = true`, the
 CCSD's amplitudes (`h2o_ccpvdz`, and `h2o_ccpvdz_fc` with oxygen's 1s
-frozen, the same SCF). `provenance.json` there names the command, the
+frozen, the same SCF) and the CASSCF's files (`h2o_ccpvdz_cas44`, the
+same SCF, `h2co_ccpvdz_sa2` and `h2co_skew_ccpvdz_sa3`). A directory
+holds one downstream step's: a run has one correlated method. `provenance.json` there names the command, the
 card and the revision. Each config is the
 reference's geometry, charge, multiplicity and sets, the SCF at the tight
 tolerances the references take; PySCF's orbitals are no source, its
@@ -495,7 +497,11 @@ within 2 iterations to the energy in its `scf.json`, at 1e-9 Eh, or the
 guard fails naming the command; where it holds the CCSD's amplitudes,
 the CCSD iterated afresh from that SCF ends within 1e-9 Eh of
 `ccsd.json`'s energy and 1e-8 of each amplitude, or the guard fails the
-same way. The ERI writes nothing there: `b.npy` is
+same way; where it holds the CASSCF's, the CASSCF restarted from its
+`casscf_orbitals.npy` and `casscf_ci.npy` ("The CASSCF's start") in the
+seeded SCF's run takes at most 2 macro iterations to within 1e-9 Eh of
+`casscf.json`'s energy, its CI vectors within 1e-9 of the file's, each
+root up to its sign, or the guard fails the same way. The ERI writes nothing there: `b.npy` is
 the largest file of a run and its load changes the host slab's budget
 ("B's layout").
 

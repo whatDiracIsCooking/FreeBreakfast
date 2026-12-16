@@ -1,9 +1,12 @@
 //! `[casscf]` with `[gradient]` on a card (tier 4): cases of `fb-mcscf`'s
 //! `casscf_gradient.json` through [`fb_steps::run`], the chain from the
-//! run's own DF-RHF or DF-ROHF over the fixture's geometry, cc-pVDZ and
+//! DF-RHF or DF-ROHF over the fixture's geometry, cc-pVDZ and
 //! cc-pVDZ-JKFIT to the CASSCF and its gradient's two steps, against
 //! PySCF's `df.grad.casscf` over the same aux set and the tree's basis
-//! JSON.
+//! JSON. The SCF is loaded from the geometry's committed run directory,
+//! and the CASSCF too where it holds one at the case's active space and
+//! roots (`common::loaded`; `docs/testing.md`, "The steps' tests"), which
+//! is H₂O's and H₂CO's, converged tighter than the cases ask.
 //!
 //! **The bars, by analysis, one run** (`docs/casscf_gradient.md`, "The
 //! bars").
@@ -11,10 +14,10 @@
 //!   bar: the gradient is first order in the CASSCF's ‖g‖, held under
 //!   [`CONV_TOL_GRAD`] by `[casscf] conv_tol_grad`, and in the CI's
 //!   residual; PySCF's reference is polished to ‖g‖ < 1e-10. The start is
-//!   the run's own SCF, at tight `[scf]` tolerances; the converged CASSCF
-//!   does not depend on it, only on the stationary point it reaches,
-//!   which the energy against the reference's (second order in ‖g‖, to
-//!   1e-9) checks first.
+//!   the SCF, at tight `[scf]` tolerances; the converged CASSCF does not
+//!   depend on it, only on the stationary point it reaches, which the
+//!   energy against the reference's (second order in ‖g‖, to 1e-9)
+//!   checks first, a loaded CASSCF's as a computed one's.
 //! - **The total's sum over atoms under 1e-9 per component**: translation
 //!   invariance, up to the same residuals.
 //!
@@ -57,7 +60,7 @@ use std::path::Path;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_steps::{Casscf, Config, Gradient, run};
+use fb_steps::{Casscf, CasscfStep, Config, Gradient, run};
 
 /// Every term and the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -112,34 +115,31 @@ fn rows(v: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// `name`'s run and every check of the module's list.
-// FULL CHAIN: the fixture's geometries have no committed run directory,
-// and the CASSCF's start is the run's own SCF.
-fn matches_pyscf(name: &str) {
+/// `name`'s run over the fixture `fixture` and every check of the
+/// module's list: the SCF loaded from its run directory, and the CASSCF
+/// too where the directory holds it.
+fn matches_pyscf(name: &str, fixture: &str) {
     let case = case(name);
-    let mut reference = case.clone();
-    reference["aux_basis"] = "cc-pvdz-jkfit".into();
-    let mut config = common::reference_config(&reference, "casscf_gradient_");
     let active: Vec<String> = (case["active"].as_array().unwrap().iter())
         .map(ToString::to_string)
         .collect();
-    let casscf = format!(
-        "ncas = {}\nnelecas = {}\nactive = [{}]\nconv_tol = 1e-12\nconv_tol_grad = \
-         {CONV_TOL_GRAD:e}\n",
+    let tables = format!(
+        "[casscf]\nncas = {}\nnelecas = {}\nactive = [{}]\nconv_tol = 1e-12\nconv_tol_grad = \
+         {CONV_TOL_GRAD:e}\n[gradient]\nterms = true\n",
         case["ncas"],
         case["nelecas"],
         active.join(", "),
     );
-    config.set_table("casscf", &casscf).unwrap();
-    config
-        .set_table(
-            "scf",
-            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
-        )
-        .unwrap();
-    config.set_table("gradient", "terms = true\n").unwrap();
-    config.output = None;
+    let config = common::loaded(fixture, &tables);
+    let held = common::runs().join(fixture).join("casscf.json").is_file();
+    assert_eq!(
+        config.options::<CasscfStep>().load,
+        held,
+        "{name}: the CASSCF loaded"
+    );
     let ran = run(config, Backing::Real).expect("the chain runs");
+    assert!(ran.loaded("scf"), "{name}: the SCF loaded");
+    assert_eq!(ran.loaded("casscf"), held, "{name}: the CASSCF loaded");
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
     let casscf = out.casscf().expect("the CASSCF's record");
     let root = &case["roots"][0];
@@ -185,7 +185,7 @@ fn matches_pyscf(name: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2o_gradient_matches_pyscfs_df_casscf() {
-    matches_pyscf("h2o_ccpvdz");
+    matches_pyscf("h2o_ccpvdz", "h2o_ccpvdz_cas44");
 }
 
 /// CH₂'s triplet CAS(6,6) cc-pVDZ from the ROHF, the multiplicity refusal
@@ -198,7 +198,7 @@ fn the_triplet_from_the_rohf_matches_pyscfs_df_casscf() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    matches_pyscf("ch2_ccpvdz_rohf");
+    matches_pyscf("ch2_ccpvdz_rohf", "ch2_ccpvdz");
 }
 
 /// The largest |a_i − b_i|.
@@ -210,8 +210,9 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 /// `config`'s run at `[gradient] root = root`, its root's energy against
 /// `energy`, its Z-vector's residual against [`RESPONSE_TOLERANCE`] and
 /// each of `want` (a term's name or `total`, and its rows) at `bar`.
-// FULL CHAIN: the fixtures' geometries have no committed run directory,
-// and the CASSCF's start is the run's own SCF or the fixture's orbitals.
+// FULL CHAIN: the stretched water has no committed run directory, and its
+// CASSCF starts from the fixture's orbitals; the formaldehyde's caller
+// builds its config through `common::loaded`.
 fn state_average(
     name: &str,
     mut config: Config,
@@ -224,7 +225,13 @@ fn state_average(
         .set_table("gradient", &format!("terms = true\nroot = {root}\n"))
         .unwrap();
     config.output = None;
+    let load = config.options::<CasscfStep>().load;
     let ran = run(config, Backing::Real).expect("the chain runs");
+    assert_eq!(
+        ran.loaded("casscf"),
+        load,
+        "{name} root {root}: the CASSCF loaded"
+    );
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
     let casscf = out.casscf().expect("the CASSCF's record");
     let miss = (casscf.energy() - energy).abs();
@@ -258,26 +265,19 @@ fn state_average(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_roots_match_pyscfs_sacasscf() {
-    // FULL CHAIN: the reference's formaldehyde has no committed run
-    // directory; the SCF is the CASSCF's start.
     let name = "h2co_ccpvdz_sa2";
     let case = case_at(name, &serde_json::json!([0.5, 0.5]));
-    let mut reference = case.clone();
-    reference["aux_basis"] = "cc-pvdz-jkfit".into();
     for root in 0..2 {
-        let mut config = common::reference_config(&reference, "casscf_sa_gradient_");
-        let casscf = format!(
-            "ncas = {}\nnelecas = {}\nnroots = 2\nconv_tol = 1e-12\nconv_tol_grad = \
-             {CONV_TOL_GRAD:e}\n",
+        let tables = format!(
+            "[casscf]\nncas = {}\nnelecas = {}\nnroots = 2\nconv_tol = 1e-12\nconv_tol_grad = \
+             {CONV_TOL_GRAD:e}\n[gradient]\n",
             case["ncas"], case["nelecas"],
         );
-        config.set_table("casscf", &casscf).unwrap();
-        config
-            .set_table(
-                "scf",
-                "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
-            )
-            .unwrap();
+        let config = common::loaded(name, &tables);
+        assert!(
+            config.options::<CasscfStep>().load,
+            "{name}: the CASSCF loaded"
+        );
         let r = &case["roots"][root];
         let want: Vec<(&str, Vec<f64>)> = (TERMS.iter())
             .map(|t| (*t, rows(&r["parts"][t])))

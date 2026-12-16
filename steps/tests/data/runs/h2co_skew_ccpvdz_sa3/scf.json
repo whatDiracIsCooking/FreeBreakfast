@@ -1,0 +1,14 @@
+{
+  "converged": true,
+  "energy": -113.87311877418612,
+  "follow_unconverged": false,
+  "follows": [],
+  "fp32_iterations": 0,
+  "guess_rank": 12,
+  "iterations": 22,
+  "jk_passes": 22,
+  "macro_iterations": 0,
+  "n_alpha": 8,
+  "n_beta": 8,
+  "residual": 2.806407635142521e-11
+}
