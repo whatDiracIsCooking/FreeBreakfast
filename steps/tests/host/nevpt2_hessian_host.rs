@@ -182,20 +182,24 @@ fn each_refusal_names_its_key_at_the_hessians_line() {
     assert!(!error.message.contains("has no Hessian"), "{error}");
 }
 
-/// A key not square, of side 3 (not water's 9), holding a NaN, and a
-/// rotation that is not orthonormal by 1e-6 are each refused naming what
-/// failed; the Cartesians and an exact rotation of them plan the chain.
+/// A key with a row short, no rows, more rows than water's 9, holding a
+/// NaN, and a rotation that is not orthonormal by 1e-6 are each refused
+/// naming what failed; the Cartesians, an exact rotation of them and a
+/// subset of three of their rows plan the chain (#4217).
 #[test]
-fn the_coordinates_are_refused_unless_an_orthonormal_square_of_side_three_n_atom() {
+fn the_coordinates_are_refused_unless_orthonormal_rows_of_three_n_atom() {
     let mut short = identity(9);
     short[4].pop();
+    let mut tall = identity(9);
+    tall.push(identity(9)[0].clone());
     let mut nan = identity(9);
     nan[2][7] = f64::NAN;
     let mut skew = identity(9);
     skew[1][0] = 1e-6;
     for (q, names) in [
-        (short, &["not square", "row 4 of 8"][..]),
-        (identity(3), &["of side 3", "3 n_atom = 9"]),
+        (short, &["row 4 is of 8", "3 n_atom = 9"][..]),
+        (Vec::new(), &["has 0 rows", "from 1 to 3 n_atom = 9"]),
+        (tall, &["has 10 rows", "from 1 to 3 n_atom = 9"]),
         (nan, &["[2][7] = NaN", "not finite"]),
         (skew, &["not orthonormal", "element is 1.000e-6"]),
     ] {
@@ -208,7 +212,8 @@ fn the_coordinates_are_refused_unless_an_orthonormal_square_of_side_three_n_atom
         let x = 3 * a;
         (turn[x][x + 1], turn[x + 1][x], turn[x + 2][x + 2]) = (1.0, -1.0, 1.0);
     }
-    for q in [identity(9), turn] {
+    let subset = turn[3..6].to_vec();
+    for q in [identity(9), turn, subset] {
         let tables = format!("{CASSCF}{SC}[hessian]\n{}", key(&q));
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
         let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");

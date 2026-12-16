@@ -113,9 +113,10 @@ impl Weights {
     }
 
     /// `dynamic_first` and `dynamic_second` into `parts`' first two
-    /// blocks, in the coordinates `q` as the product is and back in
-    /// Cartesians at `back` ([`to_cartesian`]) where there is one, each `k × k`
-    /// row-major at `i k + j` as the product's part: H′ from ẇ,
+    /// `x × x` blocks, in the coordinates `q` as the product is and back
+    /// in Cartesians ([`to_cartesian`]) where `[hessian] coordinates` gave
+    /// them (`keyed`), each `k × k` row-major at `i k + j` as the product's
+    /// part: H′ from ẇ,
     /// `casscf_hessian_response`'s D_x a_r and the product's ṗ along t_j
     /// (`qd`'s, a partnered pair's element (i, j) at its partnered ṗ), and
     /// H″ at `nevpt2_response`'s b = a + p, `dynamic_first`'s and
@@ -128,7 +129,7 @@ impl Weights {
     pub(super) fn corrections(
         &self,
         view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
-        (q, back): (&Coordinates, Option<&Coordinates>),
+        (q, keyed): (&Coordinates, bool),
         qd: &QdTerms,
         parts: &mut [f64],
     ) -> Result<()> {
@@ -150,7 +151,7 @@ impl Weights {
         )]
         let (mut first, mut second) = (vec![0.0; k * k], vec![0.0; k * k]);
         if self.weights.is_none() || qd.p_dot.len() != n * k {
-            parts[..2 * k * k].fill(0.0);
+            parts[..2 * x * x].fill(0.0);
             return Ok(());
         }
         dynamic_first((&w_dot, &d_a, &qd.p_dot), &mut first);
@@ -162,14 +163,15 @@ impl Weights {
         let b: Vec<f64> = a.iter().zip(p).map(|(a, p)| a + p).collect();
         let total = along(rows, &self.total, n);
         dynamic_second(self.weights, (&self.energies, &b, &total), &mut second)?;
-        // Column-major (i + k j) to the parts' row-major (i k + j).
-        for (to, m) in parts.chunks_exact_mut(k * k).zip([first, second]) {
-            for (at, v) in to.iter_mut().enumerate() {
+        // Column-major (i + k j) to the parts' row-major (i k + j), in
+        // the first k² of each x × x block.
+        for (to, m) in parts.chunks_exact_mut(x * x).zip([first, second]) {
+            for (at, v) in to[..k * k].iter_mut().enumerate() {
                 *v = m[at / k + k * (at % k)];
             }
         }
-        if let Some(back) = back {
-            to_cartesian(back, &mut parts[..2 * k * k]);
+        if keyed {
+            to_cartesian(q, &mut parts[..2 * x * x]);
         }
         Ok(())
     }

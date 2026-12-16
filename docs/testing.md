@@ -1777,6 +1777,19 @@ item's case its first name after the crate, which `fb-doc-check`'s
   88 s on the gfx1200 in debug;
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
   fast representative.
+- `fb-steps`' `the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates`
+  (`tests/device/nevpt2_hessian_device.rs`), `h2nb_sto3g_sa2`'s two
+  coupled states under PC-QD in the ten of its golden's coordinates off
+  #953's refused blocks, a subset of `[hessian] coordinates` (#4217), two
+  chains, 40 s on the RTX 3080 in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
+- `fb-steps`' `the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations`
+  (`tests/device/nevpt2_hessian_device.rs`), the same case's state 0 in
+  its three A1 vibrations alone (#4217), one chain, 9 s on the RTX 3080
+  in debug;
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
 - `fb-steps`' `a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped`
   (`tests/device/nevpt2_pc_qd_floor_device.rs`), QD state 0's PC-QD
   Hessian on `h4_631g_sa2` at the default `pc_floor`, 1e-10, against its

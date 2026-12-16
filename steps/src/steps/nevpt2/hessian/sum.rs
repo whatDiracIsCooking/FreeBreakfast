@@ -11,6 +11,7 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_mcscf::df_hessian::total;
 
+use super::coordinates::{project, projector};
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianOutput;
 use super::files::{QdRecord, Report, TERMS, total_files};
@@ -206,20 +207,37 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     }
     drop(stage);
     let _sum = scope!("sum and symmetrize");
+    // Fewer coordinates than Cartesians: every Cartesian part into the
+    // rows' span, Π P Π (the parent module's "The coordinates"); the
+    // response's parts along the coordinates are there already.
+    let pi = projector(shared);
+    let projected = |p: &[f64]| -> Vec<f64> {
+        let mut p = p.to_vec();
+        if let Some(pi) = &pi {
+            project(pi, &mut p);
+        }
+        p
+    };
+    if let Some(pi) = &pi {
+        host.chunks_exact_mut(x * x).for_each(|p| project(pi, p));
+    }
     let mut host = host.chunks_exact(x * x);
     let host = std::array::from_fn(|_| host.next().unwrap_or_default());
-    let mut pieces = df.terms().map(|(_, p)| p);
+    let pieces: Vec<Vec<f64>> = df.terms().map(|(_, p)| projected(p)).collect();
+    let mut pieces = pieces.iter().map(Vec::as_slice);
     let pieces = std::array::from_fn(|_| pieces.next().unwrap_or_default());
     // At a QD state `cp` is E_ρ's L_Ax, `nevpt2_hessian_response`'s:
     // `casscf_hessian_response` solves the CP columns alone there.
     let qd = term_ii.is_some();
-    let named: Vec<(&str, &[f64])> = (!qd)
+    let named: Vec<(&str, Vec<f64>)> = (!qd)
         .then(|| ("cp", cp.response()))
         .into_iter()
         .chain(nevpt2.parts().filter(|(name, _)| qd || *name != "cp"))
         .chain(std::iter::once(("skeleton", skeleton.skeleton())))
         .chain(term_ii.as_ref().map(|t| ("term_ii", t.term())))
+        .map(|(name, p)| (name, projected(p)))
         .collect();
+    let named: Vec<(&str, &[f64])> = named.iter().map(|(n, p)| (*n, p.as_slice())).collect();
     for (i, r) in out.response.iter_mut().enumerate() {
         *r = named.iter().map(|(_, p)| p[i]).sum();
     }

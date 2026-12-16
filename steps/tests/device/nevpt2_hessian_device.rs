@@ -29,7 +29,10 @@
 //! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
 //! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused; and,
 //! slow, `h2nb_sto3g_sa2`'s two coupled states in its golden's
-//! coordinates, each refused on exactly #953's blocks (#4216). Each
+//! coordinates, each refused on exactly #953's blocks (#4216), and, slow,
+//! the same two states in the ten coordinates off those blocks and state 0
+//! in its three A1 vibrations, subsets of `[hessian] coordinates` (#4217),
+//! each within twice the ladder's bar. Each
 //! is a chain run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
@@ -2103,4 +2106,178 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
         let sijr = m.matches("the coupling (0, 1)'s Sijr, ket 1's").count();
         assert_eq!(sijr, expected.len(), "ket 1's Sijr a pair: {m}");
     }
+}
+
+/// QD `states` of `h2nb_sto3g_sa2` under PC (`pc_floor = 0`) in the rows
+/// `only` of its golden's symmetry-adapted coordinates, every one of
+/// `h2nb_sto3g_sa2_hessian`'s PC rows where `only` is empty: the rows the
+/// coupling record's refused blocks leave (all but B2 1 and B2 2, along
+/// which the reference's sampler refuses PC, #1093), a subset of
+/// `[hessian] coordinates` (#4217), so nothing is taken along a refused
+/// block. Each state's run, its reported Cartesian Hessian taken into the
+/// rows, Q H Qᵀ, every element within twice the ladder's bar
+/// (`H2NB_BARS`), the asymmetry under 1e-9 of max |H|, and
+/// `hessian.json`'s `coordinates` the key's rows; `cpp-final`'s
+/// `expect_a1b2_off_the_refused`.
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
+    states: &[usize],
+    only: &[&str],
+    output: &str,
+) {
+    let name = "h2nb_sto3g_sa2";
+    let (golden, whole) = (reference(name), reference(&format!("{name}_hessian")));
+    assert_eq!(golden["coordinates"], whole["coordinates"], "one frame");
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        (v.as_array().unwrap().iter())
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let vectors = rows(&whole["coordinates"]["vectors"]);
+    let labels = strings(&whole["coordinates"]["labels"]);
+    let laddered = strings(&whole["steps"]["pc"]["coordinates"]);
+    // The reference's PC rows are every coordinate but the refused blocks'.
+    let refused: Vec<String> = (golden["expected_refusals"]["pc"].as_array().unwrap().iter())
+        .flat_map(|block| strings(&block["coordinates"]))
+        .collect();
+    let others: Vec<String> = (labels.iter())
+        .filter(|l| !refused.contains(l))
+        .cloned()
+        .collect();
+    assert_eq!(
+        laddered, others,
+        "the ladder's rows are off the refused blocks"
+    );
+    let taken: Vec<String> = match only {
+        [] => laddered.clone(),
+        only => only.iter().map(|&l| l.to_owned()).collect(),
+    };
+    // Each taken row's place among the ladder's, and its vector.
+    let in_ladder: Vec<usize> = (taken.iter())
+        .map(|l| laddered.iter().position(|m| m == l).unwrap())
+        .collect();
+    let q: Vec<Vec<f64>> = (taken.iter())
+        .map(|l| vectors[labels.iter().position(|m| m == l).unwrap()].clone())
+        .collect();
+    let (k, x) = (q.len(), vectors.len());
+    assert!(k < x, "a subset of the coordinates");
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    for &state in states {
+        let text = format!(
+            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}",
+            key(&q)
+        );
+        let mut config = Config::parse(&text, &dir).unwrap();
+        let output = common::fresh_output(&format!("{output}_state{state}"));
+        config.output = Some(output.clone());
+        let started = std::time::Instant::now();
+        let ran = run(config, Backing::Real)
+            .unwrap_or_else(|e| panic!("state {state} over {taken:?}: {e}"));
+        let seconds = started.elapsed().as_secs_f64();
+        let out = ran.plan.output(Nevpt2HessianStep);
+        let total = out.total();
+        // Q H Qᵀ over the taken rows, (i, j) at i k + j.
+        let h: Vec<f64> = (0..k * k)
+            .map(|e| {
+                let (qi, qj) = (&q[e / k], &q[e % k]);
+                (0..x * x)
+                    .map(|at| qi[at / x] * total[at] * qj[at % x])
+                    .sum()
+            })
+            .collect();
+        let want = &whole["pc"]["states"][state];
+        assert_eq!(
+            want["state"].as_u64(),
+            Some(state as u64),
+            "the golden's state"
+        );
+        let (hessian, bar) = (rows(&want["hessian"]), rows(&want["bar"]));
+        assert_eq!(hessian.len(), laddered.len(), "the ladder's block");
+        let (mut worst, mut worst_at) = (0.0_f64, 0);
+        for (e, got) in h.iter().enumerate() {
+            let (a, b) = (in_ladder[e / k], in_ladder[e % k]);
+            let miss = (got - hessian[a][b]).abs() / bar[a][b];
+            if miss > worst {
+                (worst, worst_at) = (miss, e);
+            }
+        }
+        let (i, j) = (worst_at / k, worst_at % k);
+        let top = common::max_abs(&h);
+        println!(
+            "state {state} over {taken:?} in {seconds:.1} s: worst element ({}, {}) {:.10} \
+             against {:.10}, {worst:.3} of its bar {:.2e} (allowed {H2NB_BARS}); asymmetry \
+             {:.2e} of max |H| {top:.6e}",
+            taken[i],
+            taken[j],
+            h[worst_at],
+            hessian[in_ladder[i]][in_ladder[j]],
+            bar[in_ladder[i]][in_ladder[j]],
+            out.asymmetry()
+        );
+        assert!(
+            worst <= H2NB_BARS,
+            "state {state}: ({}, {}) at {worst} of its bar",
+            taken[i],
+            taken[j]
+        );
+        assert!(
+            out.asymmetry() <= ASYMMETRY * top,
+            "state {state}: asymmetry {:e}",
+            out.asymmetry()
+        );
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(output.join("hessian.json")).unwrap()).unwrap();
+        assert_eq!(
+            rows(&record["coordinates"]),
+            q,
+            "hessian.json's coordinates"
+        );
+    }
+}
+
+/// QD states 0 and 1 of `h2nb_sto3g_sa2` under PC in the ten coordinates
+/// off #953's refused blocks ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`];
+/// the golden's PC bars 8.9e-9 and 2.6e-8 hartree/bohr²), `cpp-final`'s
+/// `CoupledA1B2MatchesOffTheRefusedCoordinates` (#4217).
+/// Slow (#4217): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
+        &[0, 1],
+        &[],
+        "nevpt2_hessian_pc_qd_h2nb_off",
+    );
+}
+
+/// QD state 0 of `h2nb_sto3g_sa2` under PC along its three totally
+/// symmetric vibrations alone, A1 1, A1 2 and A1 3
+/// ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`]),
+/// `cpp-final`'s PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations`
+/// (#4217).
+/// Slow (#4217): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
+        &[0],
+        &["A1 1", "A1 2", "A1 3"],
+        "nevpt2_hessian_pc_qd_h2nb_a1",
+    );
 }

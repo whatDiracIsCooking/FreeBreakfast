@@ -174,7 +174,8 @@ pub(super) fn compute(
     let (cp_o, cp_c, cp_t) = cp.lambda();
     let rotating = cp_t.len() / (cp_o.len() / count.max(1)).max(1);
     let (cp_o, cp_c, cp_t) = (&cp_o[..x * count], &cp_c[..x * rd], &cp_t[..x * rotating]);
-    let (q_rows, back) = coordinates(shared)?;
+    let (q_rows, keyed) = coordinates(shared)?;
+    let k = q_rows.k();
     let dynamic = Weights::of(view, quasi, x)?;
     let mut q_t = dev(t.q_t);
     for (host, into) in [
@@ -210,7 +211,7 @@ pub(super) fn compute(
             qd: quasi.then_some((weights, casscf.energies())),
         },
         &cartesian,
-        (part(&q_t, 0, x * x), &pairs),
+        (part(&q_t, 0, x * k), &pairs),
         (run.each_mut(), chunk.each_mut()),
         [
             &mut h_dot,
@@ -224,12 +225,12 @@ pub(super) fn compute(
         &mut work,
     )?;
     let records = std::mem::take(&mut found.degenerate);
-    let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, x * m2)?;
+    let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, k * m2)?;
     let home = io.take().expect("the copies' host end is home");
-    let h_total = down(held, home, &kappa, x * m2)?;
+    let h_total = down(held, home, &kappa, k * m2)?;
     let (eps, totals) = (
         casscf.orbital_energies(),
-        (&h_total[..x * m2], &h_kappa[..x * m2]),
+        (&h_total[..k * m2], &h_kappa[..k * m2]),
     );
     let mix = mix(t.pc.is_some(), totals, eps, (nc, a))?;
     io = Some(h_total);
@@ -239,8 +240,8 @@ pub(super) fn compute(
     let [mut z, mut zc, mut h_bar, mut lambda] = t.multipliers.map(dev);
     let home = io.take().expect("the copies' host end is home");
     io = Some(copy_up(held, home, &lagrangian.zc[..], &mut zc)?);
-    let stacks = (part(&h_dot, 0, x * m2), part(&b_dot, 0, x * qm2));
-    let stacks = (stacks.0, stacks.1, part(&c_dot, 0, x * rd));
+    let stacks = (part(&h_dot, 0, k * m2), part(&b_dot, 0, k * qm2));
+    let stacks = (stacks.0, stacks.1, part(&c_dot, 0, k * rd));
     let mut h_work = scratch.pinned(GPU0, t.h_work);
     let product = match qd_pair.take() {
         // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
@@ -284,10 +285,10 @@ pub(super) fn compute(
         (&mut h_bar, &mut lambda),
         (&mut io, b_end),
         (
-            part(&h_dot, 0, x * m2),
-            part(&b_dot, 0, x * qm2),
-            part(&kappa, 0, x * m2),
-            part(&kappa_nr, 0, x * m2),
+            part(&h_dot, 0, k * m2),
+            part(&b_dot, 0, k * qm2),
+            part(&kappa, 0, k * m2),
+            part(&kappa_nr, 0, k * m2),
         ),
         (&mut end, &mut work),
     )?;
@@ -337,7 +338,7 @@ pub(super) fn compute(
         &mut out.parts,
         (&lambda_columns, &h_lxl[..x * size], &h_y[..x * size]),
         (
-            product.hvp(x),
+            product.hvp(k),
             [
                 &rotation.tau,
                 &rotation.kappa,
@@ -345,6 +346,7 @@ pub(super) fn compute(
                 product.degenerate(),
             ],
         ),
+        x,
     );
     let mut zeta_shares = None;
     match qd_zeta.take() {
@@ -382,17 +384,12 @@ pub(super) fn compute(
         }
     }
     if let (Some(d), Product::Qd(qd)) = (&dynamic, &product) {
-        d.corrections(
-            view,
-            (&q_rows, back.as_ref()),
-            qd,
-            &mut out.parts[11 * x * x..],
-        )?;
+        d.corrections(view, (&q_rows, keyed), qd, &mut out.parts[11 * x * x..])?;
     }
     // The product and the rotation terms, taken along the coordinates'
     // stacks, back in Cartesians; the Z terms' are Cartesian.
-    if let Some(back) = &back {
-        to_cartesian(back, &mut out.parts[3 * x * x..8 * x * x]);
+    if keyed {
+        to_cartesian(&q_rows, &mut out.parts[3 * x * x..8 * x * x]);
     }
     out.report = report(&product, mix, &found, zeta_shares);
     Ok(())

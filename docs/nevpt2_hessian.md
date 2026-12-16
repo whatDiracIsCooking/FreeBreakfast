@@ -383,7 +383,7 @@ its κ_oo rows zero. Every part is symmetric in A and B to its solves'
 residuals; the sum is symmetrized, its asymmetry and its sum over atoms
 reported.
 
-**Coordinates.** The Hessian is taken in k = 3 n_atom coordinates
+**Coordinates.** The Hessian is taken in k ≤ 3 n_atom coordinates
 q_i = Σ_x Q_ix R_x (`[hessian] coordinates`, orthonormal rows; the
 Cartesian ones when not given), every bilinear part as Q P Qᵀ and the
 product along each coordinate's own t_i = Σ_x Q_ix t_x, and reported in
@@ -398,7 +398,14 @@ so the steps take the product, and with it the mixing refusal, the
 partners and the rotation terms over the same stacks, along the
 coordinates, and bring each of those parts back as Qᵀ P Q; the parts
 bilinear in the Cartesian tangents stay Cartesian, where Qᵀ (Q P Qᵀ) Q is
-P, and every step's part and the sum are Cartesian.
+P, and every step's part and the sum are Cartesian. **Fewer rows than
+3 n_atom** take the Hessian over their span alone, nothing taken along
+what they leave (a block where it has no Hessian, "Where there is no
+Hessian", is left out this way, #4217): `nevpt2_hessian` takes every
+Cartesian part into the span, QᵀQ P QᵀQ, so the sum it reports is
+Qᵀ (Q H Qᵀ) Q, zero off the span, and its frequencies are that matrix's,
+not the molecule's. A set of rows that holds a refused block is still
+refused.
 
 ### The QD Hessian
 
@@ -1017,7 +1024,7 @@ the step's issue.
 |---|---|---|
 | `[hessian]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 Hessian (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[hessian] root` of a state average, at fixed or dynamic weights |
 | `[hessian] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[gradient] root` beside it, `InvalidConfig` at its line |
-| `[hessian] coordinates` | Cartesian | `3 n_atom` rows of `3 n_atom`, orthonormal to 1e-10: the coordinates the Hessian is taken in ("The single-state assembly"), reported in Cartesians; give the symmetry-adapted ones at a symmetric geometry under SC |
+| `[hessian] coordinates` | Cartesian | From 1 to `3 n_atom` rows of `3 n_atom`, orthonormal to 1e-10: the coordinates the Hessian is taken in ("The single-state assembly"), reported in Cartesians, over the rows' span where they are fewer; give the symmetry-adapted ones at a symmetric geometry under SC, and leave out a block where there is no Hessian |
 | `[hessian] pc_floor` | 1e-10 | PC's conditioning floor, relative to each metric's largest eigenvalue, for every part and a `[gradient]` beside it; 0 the energy's round-off cut |
 | `[hessian] terms` | | As the DF-RHF Hessian reads it ([`hessian.md`](hessian.md), "Config") |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's, as the CASSCF Hessian's |
@@ -1028,8 +1035,9 @@ the step's issue.
 `[hessian]` beside `[nevpt2]` over a `[casscf]` of two or more roots
 without `quasi_degenerate` (the state-specific NEVPT2 Hessian of a state
 average's root: its reference is the QD Hessian); `[hessian] root` other
-than 0 without `quasi_degenerate`; `coordinates` not square of side
-`3 n_atom`, not orthonormal to 1e-10 or not finite, or beside any method
+than 0 without `quasi_degenerate`; `coordinates` of no rows or more than
+`3 n_atom`, a row not of `3 n_atom`, not orthonormal to 1e-10 or not
+finite, or beside any method
 but `[nevpt2]`; `pc_floor` negative or not finite, or under
 `contraction = "sc"`; and the gradient's and the energy's own refusals
 ([`nevpt2_gradient.md`](nevpt2_gradient.md), "Config"). `hessian.json`
@@ -1050,7 +1058,7 @@ converged `weights` and `mix`.
 In doubles, beside the CASSCF Hessian's ([`casscf_hessian.md`](casscf_hessian.md),
 "What it holds") and the gradient's ([`nevpt2_gradient.md`](nevpt2_gradient.md),
 "What it holds"), each a function of the counts declared in `mem_budget`'s
-scratch layout; k = 3 n_atom, dim the CI's determinants, n the roots:
+scratch layout; k = 3 n_atom (charged so under fewer `[hessian] coordinates` too, an upper bound on their stacks), dim the CI's determinants, n the roots:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
@@ -1180,7 +1188,8 @@ memory beside the budget's charge, all on CUDA on one card.
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
-| One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, a subset of coordinates #4217, the unequal-weight case #4218 |
+| One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, the unequal-weight case #4218 |
+| A subset of `[hessian] coordinates`, fewer rows than 3 n_atom: `h2nb_sto3g_sa2`'s PC-QD states off the refused blocks and along the A1 vibrations | #4217 |
 | The dynamically weighted QD Hessian through the steps: SC (#4158), PC (#3371) | #4158, #3371 |
 | Open shells: a doublet's references | #4157 |
 | Open shells: the doublet's Hessian through the steps | #3372 |

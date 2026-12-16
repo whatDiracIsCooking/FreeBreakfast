@@ -28,8 +28,12 @@
 //! coordinate's own t_i = Σ_x Q_ix t_x, and with it the mixing refusal,
 //! the partners and the rotation terms, whose stacks are the same; each
 //! of those parts comes back to Cartesians as Qᵀ P Q. The Z terms, the
-//! skeleton and E_cas's share are taken in Cartesians, where Qᵀ (Q P Qᵀ) Q
-//! is P. So every step's part, and the sum, is Cartesian.
+//! skeleton and E_cas's share are taken in Cartesians. With 3 n_atom rows
+//! Qᵀ (Q P Qᵀ) Q is P, so every step's part, and the sum, is Cartesian;
+//! with fewer, k, the sum is the Hessian in the k coordinates reported in
+//! Cartesians, Qᵀ (Q H Qᵀ) Q: `nevpt2_hessian` takes every Cartesian part
+//! and the sum into the rows' span (QᵀQ P QᵀQ), and nothing is taken along
+//! what the rows leave.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one list,
 //! the first two off by default: `nevpt2_hessian_response.json`, the
