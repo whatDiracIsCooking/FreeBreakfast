@@ -79,9 +79,10 @@
 //! fixed-weight one. The weights are taken as given, never normalized, so
 //! ẇ need not sum to zero.
 //!
-//! The shared dm3, f3ca, f3ac and dm2 are root 0's, as the value's, which
-//! no walk reads. At one root of weight 1 the shared arrays are
-//! [`builders_tangent`]'s through the same operations.
+//! The shared dm3, f3ca, f3ac and dm2 are zero, as the value's
+//! ([`qd_adjoint`]'s "The functional"), which no walk reads. At one root of
+//! weight 1 every other shared array is [`builders_tangent`]'s through the
+//! same operations.
 //!
 //! # All-electron, and the footprint
 //!
@@ -1012,7 +1013,7 @@ pub fn qd_outputs_len(f: &Functional, roots: usize) -> usize {
 /// the pairs' RDMs.
 pub struct QdOutputs<'a> {
     /// The shared arrays, γ_SA in dm1 and ε_SA, f^SA's two blocks, or
-    /// their tangents; dm2, dm3, f3ca and f3ac root 0's, which no walk
+    /// their tangents; dm2, dm3, f3ca and f3ac zero, which no walk
     /// reads.
     pub shared: Outputs<'a>,
     /// The same arrays with every root's own RDMs and every ordered pair's
@@ -1263,16 +1264,11 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
                 &mut work,
             )?;
         }
-        // The shared RDMs: root 0's, as the value's, and γ̇_SA in dm1.
+        // The shared RDMs: zero, as the value's, and γ̇_SA in dm1.
         {
             let stream = gpu.stream();
-            for (field, at, l) in [
-                (F::Dm2, a2, a4),
-                (F::Dm3, a2 + a4, a6),
-                (F::F3ca, a2 + a4 + a6, a6),
-                (F::F3ac, a2 + a4 + 2 * a6, a6),
-            ] {
-                stream.copy_device(&mut runs[field as usize], &part(&rdms_t, at, l))?;
+            for field in [F::Dm2, F::Dm3, F::F3ca, F::F3ac] {
+                stream.zero(&mut runs[field as usize])?;
             }
             let square = Block::whole(&[a, a]);
             let gamma = &mut runs[F::Dm1 as usize];
