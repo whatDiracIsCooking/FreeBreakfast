@@ -92,6 +92,18 @@ pub fn data(file: &str) -> PathBuf {
         .join(file)
 }
 
+/// The text of the config `tests/data/<file>` from its `[casscf]` line
+/// on: a case's tables past the SCF's, which [`loaded`] reads over the
+/// run directory of the same geometry and sets.
+///
+/// # Panics
+/// If the file cannot be read or spells no `[casscf]`.
+pub fn from_casscf(file: &str) -> String {
+    let text = std::fs::read_to_string(data(file)).unwrap();
+    let at = text.find("\n[casscf]").expect("a [casscf] table") + 1;
+    text[at..].to_owned()
+}
+
 /// `<file>` of the workspace's `tests/data`, the geometries the
 /// crates' tests share.
 pub fn geometry(file: &str) -> PathBuf {
