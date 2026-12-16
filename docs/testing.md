@@ -1679,8 +1679,8 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/qd_nevpt2_dw_term_p_device.rs`), QD state 0's term (ii)
   on `h2co_skew_ccpvdz_sa3_dw` at β = 3 against the committed
   displaced-geometry difference of H_eff (#4230), one chain to
-  `nevpt2_eigenvector_response` planned by hand, past its dry refusal of
-  the whole Hessian, which the gate runs;
+  `nevpt2_eigenvector_response` planned by hand, past its dry budgets of
+  the whole Hessian under SC and PC, which the gate runs;
   `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
 - `fb-steps`' `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`
@@ -1973,6 +1973,32 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/nevpt2_open_shell_hessian_device.rs`), the same at PC
   (#3372); `nevpt2_hessian_device.rs`'
   `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_dw_pc_qd_hessian_matches_the_differences_at_state_zero`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same chain under PC,
+  state 0's H·d along six directions and its whole Hessian against #3343's
+  `full` case (#3371);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_dw_pc_qd_hessian_matches_the_differences_at_state_one`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same under PC at
+  state 1 (#3371);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `the_dw_pc_qd_hessian_matches_the_differences_at_state_two`
+  (`tests/device/nevpt2_dw_hessian_device.rs`), the same under PC at
+  state 2 (#3371);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+  representative.
+- `fb-steps`' `qd_nevpt2_dw_hessian_example`
+  (`tests/device/examples.rs`), `examples/qd_nevpt2_dw_hessian.toml`'s
+  dynamically weighted PC-QD Hessian of H4 in 6-31G through the binary,
+  its files read back (#3371);
+  `nevpt2_hessian_device.rs`'
+  `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
   representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
   (`tests/device/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all

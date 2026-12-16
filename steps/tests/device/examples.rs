@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 45] = [
+const EXAMPLES: [&str; 46] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -102,6 +102,7 @@ const EXAMPLES: [&str; 45] = [
     "qd_nevpt2_nac.toml",
     "qd_nevpt2_dw_nac.toml",
     "qd_nevpt2_hessian.toml",
+    "qd_nevpt2_dw_hessian.toml",
     "nevpt2_hessian.toml",
 ];
 
@@ -1309,6 +1310,74 @@ fn qd_nevpt2_hessian_example() {
     assert_eq!(term.shape, [12, 12], "term (ii)");
     let couplings = fb_io::npy::read_npy(&dir.join("nevpt2_couplings.npy")).unwrap();
     assert_eq!(couplings.shape, [3, 4, 3], "the pairs' couplings");
+}
+
+/// The dynamically weighted PC-QD-NEVPT2 Hessian's example (#3371), QD
+/// state 0 of H4 over a state average at β = 3, writes `hessian.npy`, the
+/// four atoms' twelve coordinates square, symmetric bitwise;
+/// `hessian.json`, PC, the state, `dynamic_weights_beta` 3, two converged
+/// weights, distinct, the mix and ρ each summing to 1 within 1e-12, ρ
+/// W = R_P R_Pᵀ's diagonal within 1e-12, two eigenvalues ascending, the
+/// maxima and term (ii)'s share finite, PC's `kept`, six frequencies; and
+/// `nevpt2_eigenvector_response`'s files, term (ii) twelve square. The
+/// values are `nevpt2_dw_hessian_device.rs`'s to check (formaldehyde's
+/// against #3343's differences).
+/// Slow (#3371): `nevpt2_hessian_device.rs`'
+/// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_dw_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_qd_nevpt2_dw_hessian", "qd_nevpt2_dw_hessian.toml");
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [12, 12], "H4's coordinates square");
+    for r in 0..12 {
+        for c in 0..12 {
+            let (a, b) = (h.data[r + 12 * c], h.data[c + 12 * r]);
+            assert_eq!(a.to_bits(), b.to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    let numbers = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    assert_eq!(json["state"], 0, "{text}");
+    assert_eq!(json["contraction"], "pc", "{text}");
+    assert_eq!(json["dynamic_weights_beta"].as_f64(), Some(3.0), "{text}");
+    let (weights, mix, w, rho, eigenvalues) = (
+        numbers(&json["weights"]),
+        numbers(&json["mix"]),
+        numbers(&json["w"]),
+        numbers(&json["rho"]),
+        numbers(&json["eigenvalues"]),
+    );
+    let lens = (weights.len(), mix.len(), w.len(), rho.len());
+    assert_eq!((lens, eigenvalues.len()), ((2, 2, 4, 2), 2), "{text}");
+    for sums in [&weights, &mix, &rho] {
+        assert!((sums.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    }
+    assert!(weights[0] != weights[1], "the weights are distinct: {text}");
+    for (r, value) in rho.iter().enumerate() {
+        assert!((w[3 * r] - value).abs() <= 1e-12, "ρ is diag W: {text}");
+    }
+    assert!(eigenvalues.is_sorted(), "{text}");
+    for key in ["max_theta", "max_kappa_oo", "max_zc", "term_ii_share"] {
+        assert!(
+            json[key].as_f64().is_some_and(f64::is_finite),
+            "{key}: {text}"
+        );
+    }
+    assert!(json.get("kept").is_some(), "PC's kept: {text}");
+    assert_eq!(numbers(&json["frequencies"]).len(), 6, "H4's modes: {text}");
+    let term = fb_io::npy::read_npy(&dir.join("nevpt2_eigenvector_response.npy")).unwrap();
+    assert_eq!(term.shape, [12, 12], "term (ii)");
 }
 
 /// The SC-NEVPT2 Hessian's example (#4050), HCN in its symmetry-adapted

@@ -26,11 +26,11 @@ aux_basis = "cc-pvdz-jkfit"
 ncas = 2
 nelecas = 2
 nroots = 3
-weights = [0.4, 0.4, 0.2]  # fixed weights; dynamic_weights_beta is not built beside [hessian] (#3371)
+weights = [0.4, 0.4, 0.2]  # fixed weights; qd_nevpt2_dw_hessian.toml takes dynamic_weights_beta
 conv_tol_grad = 1e-10  # the Hessian is first order in |g|: tighten it past the default 1e-6
 
 [nevpt2]               # the run's method; with [hessian] no nevpt2 energy step runs
-contraction = "sc"     # default "pc"; a PC-QD state's Hessian is not built (#3370)
+contraction = "sc"     # default "pc", as qd_nevpt2_dw_hessian.toml takes it
 quasi_degenerate = true  # [hessian] root is then a QD state
 
 [hessian]              # the QD state's Hessian: nevpt2_response, the CASSCF Hessian's two steps, then the NEVPT2 Hessian's

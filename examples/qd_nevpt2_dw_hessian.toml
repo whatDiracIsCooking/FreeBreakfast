@@ -1,0 +1,42 @@
+# The PC-QD-NEVPT2 analytic nuclear Hessian of the lowest QD state of four
+# hydrogens, two skewed H2 (h4.xyz), in 6-31G, over the two lowest
+# singlets' dynamically weighted DF-CASSCF, CAS(2,2) over the RHF's
+# frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, and its
+# harmonic frequencies. The weights are w(E), sech^2 of the roots' energies
+# at beta, and move with the geometry: the weights' tangent w_dot = W' dE/dx
+# is one more slot of each coordinate's tangent, E_rho's places run at the
+# gradient's mix rho + q + u, term (ii) takes the dynamically weighted
+# couplings, and the W' and W'' corrections join the parts
+# (docs/nevpt2_hessian.md, "Dynamic weights"). Writes the SCF's and the
+# CASSCF's files, as casscf_dw.toml does; nevpt2_eigenvector_response.json
+# with term (ii) and the couplings as .npy; and hessian.npy (3 n_atom x
+# 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom order) and
+# hessian.json (qd_nevpt2_hessian.toml's keys with PC's kept and lift_step,
+# and dynamic_weights_beta, the converged weights and the mix), beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "h4.xyz"          # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: QD needs a [casscf] of two roots or more
+ncas = 2
+nelecas = 2
+nroots = 2
+dynamic_weights_beta = 3.0  # inverse hartree: the weights set from the roots' energies, and moving with them
+conv_tol_grad = 1e-10  # the Hessian is first order in |g|: tighten it past the default 1e-6
+
+[nevpt2]               # the run's method; with [hessian] no nevpt2 energy step runs
+quasi_degenerate = true  # [hessian] root is then a QD state; PC, the default contraction
+
+[hessian]              # the QD state's Hessian: nevpt2_response, the CASSCF Hessian's two steps, then the NEVPT2 Hessian's
+root = 0               # the QD state K, H_eff's eigenvalues ascending; past the roots is refused
+
+[nevpt2_eigenvector_response]  # load: read its files from the input; write: them, off by default
+load = false
+write = true
