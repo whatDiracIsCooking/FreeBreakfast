@@ -37,7 +37,11 @@
 //! [`Spans::new`] in `mem_budget` after what the caller's layouts already
 //! hold, and carved once a body ([`Spans::carve`]); the strings are the
 //! caller's tenants. A class walk's scratch is the whole walk's, capped at
-//! 1 GiB of each kind and never under one row's.
+//! 1 GiB of each kind and never under one row's. `rdm3` and QD's
+//! `trans_rdm3` tile the determinants in its front, which they leave
+//! before a walk begins, at the widest tile under the gradient path's
+//! tile cap (`adjoint::capped`, 512 MiB): one cap governs every `rdm3`
+//! call of the step, and the walk's span is the larger of the two.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -55,6 +59,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
+use super::adjoint::{capped, tile_of};
 use super::integrals::{
     BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
     mo_blocks_scratch, streamed_scratch,
@@ -67,10 +72,6 @@ use crate::{OP_N, OP_T, canonical};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
-
-/// The most bytes of `rdm3`'s tile, its D and W over the determinants, as
-/// `rdm12`'s chunk is: the tile is the widest under it, at least one.
-const RDM3_TILE_BYTES: usize = 64 << 20;
 
 /// The most bytes, of each kind, a class walk's scratch takes: the whole
 /// walk's where it is under this, else the widest batch under it, never
@@ -107,13 +108,6 @@ impl Shape {
             virt: self.v,
         }
     }
-}
-
-/// `rdm3`'s tile at `shape`: the widest under [`RDM3_TILE_BYTES`], at
-/// least one determinant, at most every one.
-fn tile(s: &Shape) -> usize {
-    let per = (2 * s.a * s.a + s.a.pow(4)) * size_of::<f64>();
-    (RDM3_TILE_BYTES / per.max(1)).clamp(1, s.dim.max(1))
 }
 
 /// The transition dm1, dm2 and dm3 of (J, I) into `to` from (I, J)'s
@@ -200,8 +194,9 @@ pub struct Spans {
     dm2: Span<f64>,
     /// dm3, f3ca, f3ac.
     dm3: [Span<f64>; 3],
-    rdm3: Span<f64>,
     delta: Span<f64>,
+    /// The class walk's scratch, whose front `rdm3` and `trans_rdm3` tile
+    /// in before the walks: the larger of the two.
     walk: Span<f64>,
     walk_info: Span<i32>,
     h_slab: Span<f64>,
@@ -251,8 +246,8 @@ impl Spans {
     /// `rdm12`'s scratch, [`fock::build`]'s matrices and scratch, F, R,
     /// C_r and [`canonical::scratch_len`]'s, Rᵀ F^I R, the MO blocks and
     /// [`mo_blocks_scratch`]'s, h2e and its scratch, the one-electron
-    /// blocks and their contraction's, dm2, dm3, f3ca, f3ac and `rdm3`'s
-    /// tile, δ, and the class walk's. Pinned: the half-transform's slab and
+    /// blocks and their contraction's, dm2, dm3, f3ca, f3ac, δ, and the
+    /// class walk's, at least `rdm3`'s tile, which its front holds first. Pinned: the half-transform's slab and
     /// the host ends of F's energy sums, the canonicalization, the MO
     /// blocks, the walk and δ.
     ///
@@ -328,10 +323,10 @@ impl Spans {
         let contraction_span = device.span(bytes.div_ceil(size_of::<f64>()));
         let dm2 = device.span(a4);
         let dm3 = [device.span(a6), device.span(a6), device.span(a6)];
-        let rdm3 = device.span(rdm3_scratch_len(a, tile(&s)));
         let delta = device.span(a2);
         let (walk_device, walk_pinned) = walk(&counts, pc, &mut lwork)?;
-        let walk = device.span(walk_device);
+        let tile = capped(s.dim, |w| rdm3_scratch_len(a, w));
+        let walk = device.span(walk_device.max(tile));
         let walk_info = device.span(1);
         Ok(Spans {
             pc,
@@ -362,7 +357,6 @@ impl Spans {
             contraction: contraction_span,
             dm2,
             dm3,
-            rdm3,
             delta,
             walk,
             walk_info,
@@ -754,7 +748,6 @@ impl Tenants<'_> {
         let mut dm2 = dev(me.dm2);
         let [dm3, f3ca, f3ac] = me.dm3;
         let (mut dm3, mut f3ca, mut f3ac) = (dev(dm3), dev(f3ca), dev(f3ac));
-        let mut rdm3_s = dev(me.rdm3);
         let (mut walk, mut walk_info) = (dev(me.walk), scratch.device(GPU0, me.walk_info));
         let mut h_canonical = Some(scratch.pinned(GPU0, me.h_canonical));
         let mut h_info = Some(scratch.pinned(GPU0, me.h_info));
@@ -912,7 +905,7 @@ impl Tenants<'_> {
                 dm3_r,
                 f3ca_r,
                 f3ac_r,
-                &mut rdm3_s,
+                &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
             )?;
             if qd.is_some() {
                 drop(root);
@@ -1061,7 +1054,7 @@ impl Tenants<'_> {
                     sets,
                     (&vector(i), &vector(j)),
                     (d1, d2, d3),
-                    &mut rdm3_s,
+                    &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
                 )?;
                 reversed(gpu, a, (&*d1, &*d2, &*d3), (e1, e2, e3))?;
                 let mut off: Vec<Option<EnergyInputs<'_>>> =

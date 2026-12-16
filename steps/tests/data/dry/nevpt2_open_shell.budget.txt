@@ -11,21 +11,21 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                       13.69 KiB            -     9.19 KiB
 outputs (sum)              2.37 MiB   615.75 KiB     9.73 KiB
-scratch (packed)           1.14 MiB   285.00 KiB            -
-  plain sum                2.34 MiB   639.50 KiB            -
-  lower bound              1.14 MiB   285.00 KiB            -
+scratch (packed)           1.08 MiB   285.00 KiB            -
+  plain sum                2.29 MiB   639.50 KiB            -
+  lower bound              1.08 MiB   285.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.80 MiB   900.75 KiB     9.73 KiB
+total                    131.74 MiB   900.75 KiB     9.73 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 1.14 MiB, plain sum 2.34 MiB, lower bound 1.14 MiB (nevpt2)
+scratch device 0: packed 1.08 MiB, plain sum 2.29 MiB, lower bound 1.08 MiB (nevpt2)
   casscf                 617.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
-  nevpt2                   1.14 MiB at offset 0 B
+  nevpt2                   1.08 MiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    141.00 KiB at offset 0 B

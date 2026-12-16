@@ -409,7 +409,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
-| `rdm3`'s scratch | 2 n_act⁴ + width (2 n_act² + n_act⁴), the widest tile it holds |
+| `rdm3`'s scratch | 2 n_act⁴ + width (2 n_act² + n_act⁴), width the widest tile of determinants under the gradient path's 512 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 579 determinants at CAS(10,10), 3 192 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
 | The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
 | A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
@@ -619,8 +619,8 @@ decapentaene and 1.88 GiB on gly5, whose walk is capped at `WALK_BYTES`.
 **`rdm3` and `trans_rdm3` by phase** (#3698), alone, outside the step:
 one call each at CAS(10,10) and CAS(12,12) with N_α = N_β, a random unit
 vector (and a second for the transition's ket) and random `(tu|vw)`, at
-the step's tile (`RDM3_TILE_BYTES`, 64 MiB: 822 determinants at
-CAS(10,10), 399 at CAS(12,12)), on the RTX 3080 (10 GiB, CUDA 13.0,
+the step's tile then (64 MiB: 822 determinants at CAS(10,10), 399 at
+CAS(12,12); the 512 MiB cap since, #4237, below the tables), on the RTX 3080 (10 GiB, CUDA 13.0,
 driver 580.126.20, the card's lock held, no other compute process on it;
 it also drives the box's display). Each phase is its kernels' GPU time
 in ms from one `nsys` run; the call is its synced host wall time, the
@@ -670,6 +670,36 @@ another card where the seconds do not:
   from 2 × 1 548 + 2 × 534 ms to 2 × 1 409 + 426 + 3 ms on this card,
   4.2 s to 3.2 s. The response's `qd_adjoint` still builds both orders
   (#4004).
+
+**The 512 MiB tile** (#4237): the step's `rdm3` and `trans_rdm3` tile
+under the gradient path's cap, in the front of the walk's scratch, in
+place of a 64 MiB span of their own. On the same RTX 3080, in one
+process, one call each at both tiles, the tile alone moved (synced host
+wall time, uploads and read-back included; the results within 8e-15 of
+the largest element of the 64 MiB build's):
+
+| Call | CAS(10,10), decapentaene's CASSCF vector: 64 MiB | 512 MiB | CAS(12,12), random: 64 MiB | 512 MiB |
+|---|---|---|---|---|
+| `rdm3` | 78 tiles, 1 399 ms | 10 tiles, 1 391 ms | 2 140 tiles, 48 824 ms | 268 tiles, 42 599 ms |
+| `trans_rdm3` | 77 tiles, 475 ms | 10 tiles, 461 ms | 2 119 tiles, 14 072 ms | 266 tiles, 13 618 ms |
+
+- **This card's digests are at its FP64 peak**, so the wider tile buys
+  1 % at CAS(10,10) and 13 % of `rdm3` at CAS(12,12), where the consume's
+  launches it cuts are a larger share; an H100 at 64 MiB was launch-bound
+  where this card is not (milestone 78's `experimental/rdm3_digests`
+  measured 111.4 ms to 39.0 ms at CAS(10,10) there).
+- **Decapentaene's SC step** ("Measured"'s case, from its converged
+  CASSCF, `sync_stages = true`): the step's `run` 2 262 ms before,
+  2 228 ms after; its scratch on gpu0 750 to 822 MiB, the walk's span now
+  the tile's, the budget total 2.01 to 2.08 GiB, and the card's peak
+  (`nvidia-smi`, every 100 ms) 2 962 to 3 037 MiB. The energy moved
+  4e-12 hartree.
+- **L-RSB's PC-QD energy plan** (CAS(12,12), the walk's span past the
+  tile) declares less: 3.18 GiB of scratch where it was 3.24, a total of
+  4.85 GiB at the 3080's default cap of 4.86 (433 MiB of B resident where
+  it was 375) and 7.14 GiB at `device_cap_mib = 8704` where it was 7.20.
+  A span of its own would have grown the scratch by the tile, 448 MiB,
+  and the plan at the default cap would have been refused (4.93 GiB).
 
 ## Where each piece is built
 
