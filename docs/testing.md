@@ -2369,6 +2369,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   product against the difference of its adjoint, and symmetric (#4148);
   `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its
   fast representative.
+- `fb-mcscf`'s `every_chunk_reads_one_store`
+  (`tests/device/nevpt2_pc_hessian_product_chunks_device.rs`),
+  `pc_hessian_product` taken in three chunks symmetric and the one
+  chunk's product, every chunk over one store of the base walks' matrices
+  (#4201); `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric`
+  is its fast representative.
+- `fb-mcscf`'s `every_qd_chunk_reads_one_store`
+  (`tests/device/nevpt2_pc_hessian_product_chunks_device.rs`),
+  `qd_pc_hessian_product` the same on the water SA2 (#4201);
+  `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
 - `fb-mcscf`'s `the_qd_product_is_the_difference_of_the_adjoint`
   (`tests/device/nevpt2_qd_hessian_product_fd_device.rs`),
   `qd_sc_hessian_product` on the water SA2 against the five-point
