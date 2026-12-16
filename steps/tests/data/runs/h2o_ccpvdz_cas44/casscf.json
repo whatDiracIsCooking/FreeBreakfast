@@ -1,0 +1,19 @@
+{
+  "energies": [
+    -76.07783581719617
+  ],
+  "energy": -76.07783581719615,
+  "gradient_norm": 8.457671651173345e-11,
+  "hessian_products": 46,
+  "jk_passes": 145,
+  "macro_iterations": 11,
+  "n_core": 3,
+  "ncas": 4,
+  "nelecas": 4,
+  "spin_squares": [
+    -7.747487067567025e-19
+  ],
+  "weights": [
+    1.0
+  ]
+}

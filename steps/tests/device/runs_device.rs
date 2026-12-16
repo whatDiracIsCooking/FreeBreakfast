@@ -3,10 +3,13 @@
 //! fixture's config seeded from its `orbitals.npy`
 //! ([`common::stale`]) and, where the directory holds the CCSD's
 //! amplitudes, the CCSD iterated afresh from the loaded SCF
-//! ([`common::stale_ccsd`]); and a planted stale fixture of each kind
+//! ([`common::stale_ccsd`]), or where it holds the CASSCF's files, the
+//! CASSCF restarted from them in the seeded SCF's run
+//! ([`common::stale_casscf`]); and a planted stale fixture of each kind
 //! that the same checks refuse. A downstream step's device cases load
 //! their upstream from these (`docs/testing.md`, "The steps' tests"), so a
-//! change to the basis sets, the integrals, the SCF or the CCSD that moves
+//! change to the basis sets, the integrals, the SCF, the CCSD or the
+//! CASSCF that moves
 //! a fixture's files fails here, naming the command that writes it again,
 //! before it moves a reference case's numbers through a load.
 //!
@@ -29,6 +32,20 @@
 //! takes no seed, so the guard iterates from the MP2 start: a CCSD's
 //! card time per fixture, against one per case that loads it.
 //!
+//! **The CASSCF's bars.** At most [`common::RESTART_MACRO_ITERATIONS`],
+//! 2, as the SCF's: the fixture's CASSCF converged to ‖g‖ < 1e-10 under the
+//! same `[casscf]` table, so the first macro iteration from its orbitals
+//! and CI reproduces its energy, and the loop's energy test needs a second
+//! to compare it with. The energy within [`common::ENERGY_BAR`] of
+//! `casscf.json`'s; the CI within [`common::CI_BAR`], 1e-9, of
+//! `casscf_ci.npy` in each element, each root up to its sign: first order
+//! in ‖g‖, held under 1e-10 at both ends. The CI is only the restart's
+//! first guess, so a moved coefficient need not reach the iterations (on
+//! the gfx1200 the planted one took 5) and never reaches the energy; the
+//! written CI's comparison finds it whatever the loop does. One run holds the
+//! SCF's check and the CASSCF's, the SCF seeded as the SCF's guard seeds
+//! it.
+//!
 //! The planted fixture is the skew water's, one orbital coefficient moved
 //! by 1e-3: its density is then off the stationary point at first order,
 //! so the seeded loop takes more than two builds, and the check says so.
@@ -44,12 +61,19 @@
 
 use crate::common;
 
-/// The fixture `case` holds against the tree: its SCF, and its CCSD where
-/// the directory holds the amplitudes.
+/// The fixture `case` holds against the tree: its SCF, its CCSD where
+/// the directory holds the amplitudes, and its CASSCF where it holds the
+/// CASSCF's files.
 fn holds(case: &str) {
     let _card = common::hold_the_card();
     let dir = common::runs().join(case);
-    if let Some(why) = common::stale(case, &dir) {
+    // A CASSCF's check seeds the SCF in its own run, and holds it too.
+    let scf = if dir.join("casscf.json").is_file() {
+        common::stale_casscf(case, &dir)
+    } else {
+        common::stale(case, &dir)
+    };
+    if let Some(why) = scf {
         panic!("{why}");
     }
     if dir.join("ccsd_t1.npy").is_file()
@@ -73,6 +97,30 @@ fn water_in_cc_pvdz_holds() {
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvdz_with_its_core_frozen_holds() {
     holds("h2o_ccpvdz_fc");
+}
+
+/// The same water's SCF and its CAS(4,4) over the active orbitals
+/// [2, 3, 5, 6], `casscf_gradient.json`'s `h2o_ccpvdz`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pvdz_with_its_cas_4_4_holds() {
+    holds("h2o_ccpvdz_cas44");
+}
+
+/// Formaldehyde's SA-2 CAS(4e,3o) at equal weights,
+/// `casscf_gradient.json`'s `h2co_ccpvdz_sa2`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_with_its_sa2_casscf_holds() {
+    holds("h2co_ccpvdz_sa2");
+}
+
+/// The skew formaldehyde's SA-3 CAS(4e,3o) at equal weights,
+/// `casscf_nac.json`'s `h2co_skew_ccpvdz_sa3`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_formaldehyde_with_its_sa3_casscf_holds() {
+    holds("h2co_skew_ccpvdz_sa3");
 }
 
 /// The ammonium cation, `gradient.json`'s.
@@ -245,6 +293,40 @@ fn a_planted_stale_ccsd_is_found() {
     t2[at] += 1e-3;
     fb_io::npy::write_npy_c(&dir.join("ccsd_t2.npy"), &shape, &t2).unwrap();
     let why = common::stale_ccsd(case, &dir).expect("a moved amplitude is stale");
+    println!("{why}");
+    assert!(why.contains(&common::rewrite_command(case)), "{why}");
+}
+
+/// Water's CASSCF fixture with its CI vector's largest coefficient moved
+/// by 1e-3, copied into a directory of its own with the SCF's files: the
+/// restart re-converges the CI from it, so the check finds the file's CI
+/// off the tree's and says how to write it again.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_planted_stale_casscf_is_found() {
+    let _card = common::hold_the_card();
+    let case = "h2o_ccpvdz_cas44";
+    let from = common::runs().join(case);
+    let dir = common::fresh_output("runs_planted_stale_casscf");
+    std::fs::create_dir(&dir).unwrap();
+    for file in [
+        "scf.json",
+        "orbitals.npy",
+        "orbital_energies.npy",
+        "casscf.json",
+        "casscf_orbitals.npy",
+        "casscf_orbital_energies.npy",
+        "casscf_rdm1.npy",
+    ] {
+        std::fs::copy(from.join(file), dir.join(file)).unwrap();
+    }
+    let mut ci = fb_io::npy::read_npy(&from.join("casscf_ci.npy")).unwrap();
+    let at = (0..ci.data.len())
+        .max_by(|&a, &b| ci.data[a].abs().total_cmp(&ci.data[b].abs()))
+        .unwrap();
+    ci.data[at] += 1e-3;
+    fb_io::npy::write_npy(&dir.join("casscf_ci.npy"), &ci.shape, &ci.data).unwrap();
+    let why = common::stale_casscf(case, &dir).expect("a moved CI coefficient is stale");
     println!("{why}");
     assert!(why.contains(&common::rewrite_command(case)), "{why}");
 }

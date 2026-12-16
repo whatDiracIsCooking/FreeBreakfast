@@ -16,8 +16,9 @@
 //!
 //! **Step by step.** The run directories under `steps/tests/data/runs`
 //! hold the SCF's files, and some a downstream step's too, each spelled
-//! as a table of the fixture's config past the SCF's (`[ccsd]`). For each
-//! such step [`HELD`] names its type, and the check holds: the directory
+//! as a table of the fixture's config past the SCF's (`[ccsd]`,
+//! `[casscf]`). For each such step [`HELD`] names its type, and the check
+//! holds: the directory
 //! of every fixture that spells it has its files
 //! (`every_run_directory_has_its_guard`), and `common::loaded` sets its
 //! `load` (`loaded_loads_every_step_a_run_directory_holds`), so a case
@@ -136,11 +137,24 @@ const STEPS: [&str; 15] = [
 /// The downstream steps a run directory may hold the files of, each its
 /// fixture config's table, the files its directory then holds, and the
 /// type `common::loaded` sets the `load` of.
-const HELD: [(&str, &[&str], &str); 1] = [(
-    "ccsd",
-    &["ccsd.json", "ccsd_t1.npy", "ccsd_t2.npy"],
-    "CcsdStep",
-)];
+const HELD: [(&str, &[&str], &str); 2] = [
+    (
+        "ccsd",
+        &["ccsd.json", "ccsd_t1.npy", "ccsd_t2.npy"],
+        "CcsdStep",
+    ),
+    (
+        "casscf",
+        &[
+            "casscf.json",
+            "casscf_orbitals.npy",
+            "casscf_orbital_energies.npy",
+            "casscf_ci.npy",
+            "casscf_rdm1.npy",
+        ],
+        "CasscfStep",
+    ),
+];
 
 /// The tables of a fixture's config, `[<name>]` or `[<name>.…]` at a
 /// line's start.

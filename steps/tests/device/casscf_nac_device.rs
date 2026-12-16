@@ -1,7 +1,9 @@
 //! `[casscf]` with `[nac]` on a card (tier 4): `fb-mcscf`'s
-//! `casscf_nac.json` through [`fb_steps::run`], the chain from the run's
-//! own DF-RHF over the file's geometry, cc-pVDZ and cc-pVDZ-JKFIT to the
-//! CASSCF, `casscf_response`, the CASSCF's `df_gradient` and `Nac<Casscf>`,
+//! `casscf_nac.json` through [`fb_steps::run`], the chain over the file's
+//! geometry, cc-pVDZ and cc-pVDZ-JKFIT, its DF-RHF and the CASSCF loaded
+//! from the case's committed run directory (`common::loaded`;
+//! `docs/testing.md`, "The steps' tests"), to `casscf_response`, the
+//! CASSCF's `df_gradient` and `Nac<Casscf>`,
 //! against PySCF's `nac.sacasscf` over the same aux set and the tree's
 //! basis JSON (`docs/casscf_gradient.md`, "The coupling", "The bars").
 //!
@@ -12,7 +14,7 @@
 //!   element, the loop's first-order bar (the CASSCF's ‖g‖ under
 //!   [`CONV_TOL_GRAD`]; the gap-scaled Z-vector's residual is under it).
 //!   Each is up to the one sign s_I s_J the two roots' phases carry: the
-//!   run's orbitals are its own RHF's, whose signs are not PySCF's, so the
+//!   orbitals are the tree's RHF's, whose signs are not PySCF's, so the
 //!   reference's CI sign rule cannot be applied to its CI. The sign is
 //!   taken from h_IJ's overlap with the file's and held for the CSF term
 //!   and the total, so the CSF term's sign against the numerator's is
@@ -22,7 +24,8 @@
 //!   1e-9 of its largest, two runs in one process, each its own Z-vector
 //!   at the scaled tolerance. Each is taken in the file's phases, its sign
 //!   from its own h_IJ (h_IJ = h_JI): two runs need not share their roots'
-//!   phases, and on the card they did not.
+//!   phases, and two computed CASSCFs on the card did not (both now load
+//!   the one CASSCF; the sign is still taken from each run's own h_IJ).
 //! - Each run's Z-vector true residual under `[casscf] response_tolerance`
 //!   (the default 1e-10) times the gap in [1e-2, 1] hartree.
 //!
@@ -91,43 +94,28 @@ fn largest(a: &[f64]) -> f64 {
     a.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-/// `case`'s CAS(4,3) at its weights, `[nac] states = states`, from the
-/// run's own RHF.
-// FULL CHAIN: the file's geometries have no committed run directory, and
-// the CASSCF's start is the run's own SCF.
+/// `case`'s CAS(4,3) at its weights, `[nac] states = states`, the SCF and
+/// the CASSCF loaded from the case's committed run directory.
 fn coupling(case: &serde_json::Value, states: [usize; 2]) -> Run {
     let name = case["name"].as_str().unwrap();
-    let reference = serde_json::json!({
-        "name": name,
-        "atoms": case["atoms"],
-        "charge": 0,
-        "multiplicity": 1,
-        "basis": "cc-pvdz",
-        "aux_basis": "cc-pvdz-jkfit",
-    });
-    let mut config: Config = common::reference_config(&reference, "casscf_nac_");
     let weights: Vec<String> = (case["weights"].as_array().unwrap().iter())
         .map(ToString::to_string)
         .collect();
-    let casscf = format!(
-        "ncas = {}\nnelecas = {}\nnroots = {}\nweights = [{}]\nconv_tol = 1e-12\n\
-         conv_tol_grad = {CONV_TOL_GRAD:e}\n",
+    let tables = format!(
+        "[casscf]\nncas = {}\nnelecas = {}\nnroots = {}\nweights = [{}]\nconv_tol = 1e-12\n\
+         conv_tol_grad = {CONV_TOL_GRAD:e}\n[nac]\nstates = [{}, {}]\n",
         case["ncas"],
         case["nelecas"],
         weights.len(),
-        weights.join(", ")
+        weights.join(", "),
+        states[0],
+        states[1],
     );
-    config.set_table("casscf", &casscf).unwrap();
-    config
-        .set_table(
-            "scf",
-            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
-        )
-        .unwrap();
-    config
-        .set_table("nac", &format!("states = [{}, {}]\n", states[0], states[1]))
-        .unwrap();
+    let config: Config = common::loaded(name, &tables);
     let ran = run(config, Backing::Real).expect("the chain runs");
+    for step in ["scf", "casscf"] {
+        assert!(ran.loaded(step), "{name}: {step} loaded");
+    }
     let ((e_bra, e_ket), (residual, products)) = {
         let out = ran.plan.output(Nac::<Casscf>(PhantomData));
         let record = out.casscf().expect("the CASSCF's record");

@@ -43,8 +43,8 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep,
-    plan, run,
+    CasscfStart, CasscfStep, CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus,
+    Mp2Step, Run, ScfStep, plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -291,6 +291,79 @@ fn loads_ccsd(case: &str, config: &Config) -> bool {
     true
 }
 
+/// The CASSCF's shape a run directory's files are of, as a config asks
+/// it.
+#[derive(Debug)]
+struct CasscfShape {
+    ncas: Option<usize>,
+    nelecas: Option<usize>,
+    active: Vec<usize>,
+    /// Equal ones spelled out where the table leaves them empty.
+    weights: Vec<f64>,
+    beta: Option<f64>,
+}
+
+impl CasscfShape {
+    /// `config`'s `[casscf]` shape.
+    fn of(config: &Config) -> Self {
+        let table = config.options::<CasscfStep>();
+        let weights = if table.weights.is_empty() {
+            vec![1.0 / table.nroots as f64; table.nroots]
+        } else {
+            table.weights.clone()
+        };
+        Self {
+            ncas: table.ncas,
+            nelecas: table.nelecas,
+            active: table.active.clone(),
+            weights,
+            beta: table.dynamic_weights_beta,
+        }
+    }
+
+    /// Whether `other` is this shape: the weights to 1e-12, the sum's own
+    /// bar (`[casscf] weights`).
+    fn is(&self, other: &Self) -> bool {
+        (self.ncas, self.nelecas, &self.active, self.beta)
+            == (other.ncas, other.nelecas, &other.active, other.beta)
+            && self.weights.len() == other.weights.len()
+            && (self.weights.iter().zip(&other.weights)).all(|(a, b)| (a - b).abs() <= 1e-12)
+    }
+}
+
+/// Whether `config`, built over the fixture `case`, loads the CASSCF from
+/// `case`'s run directory: the directory holds its files, the config plans
+/// a step that reads them (`[gradient]`, `[hessian]` or `[nac]` beside
+/// `[casscf]`, or `[nevpt2]`), so the CASSCF is not the step tested; its
+/// `[casscf]` then asks the fixture's shape ([`CasscfShape`]), so the
+/// files are of the CASSCF it would converge to.
+///
+/// # Panics
+/// Where the directory holds the CASSCF and the config plans a step that
+/// reads it at another shape: the case takes the fixture of its active
+/// space and roots, or runs the chain under a `FULL CHAIN` reason.
+fn loads_casscf(case: &str, config: &Config) -> bool {
+    let reads = config.written::<fb_steps::Gradient<fb_steps::Scf>>()
+        || config.written::<fb_steps::Hessian<fb_steps::Scf>>()
+        || config.written::<fb_steps::Nac<fb_steps::Casscf>>()
+        || config.written::<fb_steps::Nevpt2Step>();
+    if !(config.written::<CasscfStep>() && reads && runs().join(case).join("casscf.json").is_file())
+    {
+        return false;
+    }
+    let (held, asked) = (
+        CasscfShape::of(&fixture_whole(case)),
+        CasscfShape::of(config),
+    );
+    assert!(
+        held.is(&asked),
+        "{case}: the run directory holds the CASSCF at \
+         {held:?} and the case asks {asked:?}: load the fixture of its shape, or run the chain \
+         under a FULL CHAIN reason (docs/testing.md, \"The steps' tests\")"
+    );
+    true
+}
+
 /// The config of the run the TOML tables `tables` request over the
 /// reference case `case` (`"[gradient]\n"`), every step upstream of the
 /// one tested whose files the case's committed run directory, `runs/<case>`,
@@ -299,8 +372,11 @@ fn loads_ccsd(case: &str, config: &Config) -> bool {
 /// the directory and `[scf] load = true`; `[ccsd] load = true` where the
 /// directory holds the CCSD's amplitudes and `tables` plan a step
 /// downstream of it at the fixture's `frozen_core`, which `tables` then
-/// spell (a key set on the returned config is not seen); a Hessian's
-/// CPHF at [`TIGHT_CPHF`]; `output` unset, NaN-filled. The steps between
+/// spell (a key set on the returned config is not seen); `[casscf] load =
+/// true` where the directory holds the CASSCF's files and `tables` plan a
+/// step that reads it at the fixture's active space, roots and weights,
+/// which `tables` spell; a Hessian's CPHF at [`TIGHT_CPHF`]; `output`
+/// unset, NaN-filled. The steps between
 /// run, and so does the ERI, whose `b.npy` is not committed
 /// (`docs/step_files.md`, "B's layout"). A downstream step's device case
 /// builds its config here, or says why it runs the chain
@@ -309,13 +385,16 @@ fn loads_ccsd(case: &str, config: &Config) -> bool {
 ///
 /// # Panics
 /// If the fixture's config cannot be read or parsed with `tables`, or the
-/// directory holds the CCSD at another `frozen_core` than `tables` ask of
-/// a step that reads it.
+/// directory holds the CCSD at another `frozen_core`, or the CASSCF at
+/// another shape, than `tables` ask of a step that reads it.
 pub fn loaded(case: &str, tables: &str) -> Config {
     let mut config = fixture_config(case, &format!("input = \"{case}\"\n"), tables);
     config.options_mut::<ScfStep>().load = true;
     if loads_ccsd(case, &config) {
         config.options_mut::<CcsdStep>().load = true;
+    }
+    if loads_casscf(case, &config) {
+        config.options_mut::<CasscfStep>().load = true;
     }
     if config.written::<fb_steps::Hessian<fb_steps::Scf>>() {
         config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
@@ -362,6 +441,12 @@ pub fn stale(case: &str, dir: &Path) -> Option<String> {
     let top = format!("input = \"{}\"\n", dir.display());
     let config = fixture_config(case, &top, "[guess]\ntype = \"orbitals\"\n");
     let seeded = run(config, Backing::Real).expect("the seeded SCF runs");
+    seeded_scf_stale(case, dir, &seeded)
+}
+
+/// [`stale`]'s check of the seeded run `seeded`'s SCF against `dir`'s
+/// `scf.json`.
+fn seeded_scf_stale(case: &str, dir: &Path, seeded: &Run) -> Option<String> {
     let scf = seeded.plan.output(ScfStep);
     let recorded: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
@@ -436,6 +521,92 @@ pub fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
              Eh off its energy (at most {ENERGY_BAR:e}) and its amplitudes {t1:.1e} (t1) and \
              {t2:.1e} (t2) off its files' (at most {AMPLITUDE_BAR:e}); regenerate it with \
              `{}` and record the card and the revision in runs/provenance.json",
+            dir.display(),
+            rewrite_command(case)
+        )
+    })
+}
+
+/// The most macro iterations a CASSCF restarted from a converged fixture's
+/// orbitals and CI takes: as [`SEEDED_ITERATIONS`], the first iteration's
+/// energy is the fixture's, and the loop's energy test needs a second to
+/// compare it with.
+pub const RESTART_MACRO_ITERATIONS: usize = 2;
+
+/// The bar on a fixture's CI vectors against the tree's, each element, up
+/// to each root's sign: the CI is first order in the CASSCF's ‖g‖, which
+/// both runs hold under the fixture's `conv_tol_grad`, 1e-10, so ten
+/// times that leaves the CI solver's residual and the two runs' stopping
+/// points room, and a planted 1e-3 none.
+pub const CI_BAR: f64 = 1e-9;
+
+/// Why the run directory `dir`, `case`'s or a copy of it, holding the
+/// CASSCF's files, is stale against the tree, or `None` when it is not: in
+/// one run of the fixture's whole config ([`fixture_text`]), its SCF seeded
+/// from `dir`'s `orbitals.npy` and held as [`stale`] holds it, and its
+/// CASSCF restarted from `dir`'s `casscf_orbitals.npy` and `casscf_ci.npy`
+/// (`[casscf] start = "input"`, the frontier `active`, which over the
+/// file's columns is its own active space), the CASSCF takes more than
+/// [`RESTART_MACRO_ITERATIONS`], ends off `dir`'s `casscf.json` energy by
+/// more than [`ENERGY_BAR`], or writes CI vectors off `dir`'s by more than
+/// [`CI_BAR`] in an element, each root up to its sign. The CI is only the
+/// first solve's guess, so a moved coefficient is found by the last; a
+/// change to the CASSCF, or to anything upstream that keeps the SCF's
+/// check, moves one or the other. The message names the regeneration
+/// command.
+///
+/// # Panics
+/// If the fixture's config cannot be parsed, the run fails, or a file of
+/// `dir` or of the run's cannot be read.
+pub fn stale_casscf(case: &str, dir: &Path) -> Option<String> {
+    let (upstream, downstream) = fixture_text(case);
+    let top = format!("input = \"{}\"\n", dir.display());
+    let mut config = Config::parse(&format!("{top}{upstream}{downstream}"), &runs()).unwrap();
+    let name = dir.file_name().unwrap().to_string_lossy();
+    let output = fresh_output(&format!("runs_restart_{name}"));
+    config.output = Some(output.clone());
+    config.resources.nan_fill = true;
+    config.set_table("guess", "type = \"orbitals\"\n").unwrap();
+    // The file's columns are core, active, virtual: the frontier over them
+    // is its own active space, whatever columns of the SCF's it began from.
+    let casscf = config.options_mut::<CasscfStep>();
+    casscf.start = CasscfStart::Input;
+    casscf.active.clear();
+    let restarted = run(config, Backing::Real).expect("the fixture's CASSCF runs");
+    if let Some(why) = seeded_scf_stale(case, dir, &restarted) {
+        return Some(why);
+    }
+    let out = restarted.plan.output(CasscfStep);
+    let recorded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("casscf.json")).unwrap()).unwrap();
+    let off = (out.energy() - recorded["energy"].as_f64().unwrap()).abs();
+    let macros = out.macro_iterations();
+    drop(out);
+    drop(restarted);
+    let (held, ran) = (
+        fb_io::npy::read_npy(&dir.join("casscf_ci.npy")).unwrap(),
+        fb_io::npy::read_npy(&output.join("casscf_ci.npy")).unwrap(),
+    );
+    assert_eq!(held.shape, ran.shape, "casscf_ci.npy's shape");
+    let dim = held.shape[0];
+    // Fortran order: root r is the column r, contiguous.
+    let ci = (held.data.chunks(dim).zip(ran.data.chunks(dim)))
+        .map(|(h, r)| {
+            let minus: Vec<f64> = r.iter().map(|x| -x).collect();
+            max_abs_difference(h, r).min(max_abs_difference(h, &minus))
+        })
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{case}: the CASSCF restarted, {macros} macro iterations, {off:.1e} Eh off the recorded \
+         energy, its CI off by {ci:.1e}"
+    );
+    (macros > RESTART_MACRO_ITERATIONS || off > ENERGY_BAR || ci > CI_BAR).then(|| {
+        format!(
+            "{}: the fixture's CASSCF is stale: restarted from its orbitals and CI it took \
+             {macros} macro iterations (at most {RESTART_MACRO_ITERATIONS}), ended {off:.1e} Eh \
+             off its energy (at most {ENERGY_BAR:e}) and its CI {ci:.1e} off its file's (at most \
+             {CI_BAR:e}); regenerate it with `{}` and record the card and the revision in \
+             runs/provenance.json",
             dir.display(),
             rewrite_command(case)
         )
