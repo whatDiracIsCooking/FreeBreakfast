@@ -134,18 +134,18 @@ use common::{fd, singlet};
 
 const TEST: &str = "nevpt2_qd_hessian_product_device";
 /// The difference's step, Λ's samples' seed and ẇ_a's and ẇ_b's seeds.
-const TAKEN: fd::Taken = fd::Taken {
+pub(super) const TAKEN: fd::Taken = fd::Taken {
     h: 0.000_244_140_625,
     seed: 40_880,
     directions: [40_881, 40_882],
 };
 /// The point's gauge (`Sa::gauged`, #3988).
-const GAUGE: [u64; 2] = [40_883, 40_884];
+pub(super) const GAUGE: [u64; 2] = [40_883, 40_884];
 /// The state average's weights, and W = R Rᵀ at R = (0.8, 0.6).
-const SA2: [f64; 2] = [0.5, 0.5];
-const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
+pub(super) const SA2: [f64; 2] = [0.5, 0.5];
+pub(super) const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
 /// The directions' seed.
-const SEED: u64 = 40_890;
+pub(super) const SEED: u64 = 40_890;
 /// The directions of the run: (ḣ, Ḃ, 0), (0, 0, {ċ_r}), (ḣ, Ḃ, {ċ_r}),
 /// (0, 0, 0, ẇ_a) and (ḣ, Ḃ, {ċ_r}, ẇ_b).
 const K: usize = 5;
@@ -172,12 +172,12 @@ const GAUGE_MOVED: f64 = 1e-6;
 
 /// One product, read back field by field over every direction.
 #[derive(Default, Clone)]
-struct Fields {
-    h: Vec<f64>,
-    lambda: Vec<f64>,
-    y: Vec<f64>,
-    x: Vec<f64>,
-    a: Vec<f64>,
+pub(super) struct Fields {
+    pub(super) h: Vec<f64>,
+    pub(super) lambda: Vec<f64>,
+    pub(super) y: Vec<f64>,
+    pub(super) x: Vec<f64>,
+    pub(super) a: Vec<f64>,
 }
 
 #[derive(Default)]
@@ -216,27 +216,27 @@ struct Got {
     flips: Vec<(Vec<f64>, Fields)>,
 }
 
-struct Bufs {
-    vectors: DeviceBuf<f64>,
-    skewed: DeviceBuf<f64>,
-    h_dot: DeviceBuf<f64>,
-    b_dot: DeviceBuf<f64>,
-    c_dot: DeviceBuf<f64>,
-    z: DeviceBuf<f64>,
-    arrays: DeviceBuf<f64>,
-    bars: DeviceBuf<f64>,
-    h_bar: DeviceBuf<f64>,
-    lambda: DeviceBuf<f64>,
-    y: DeviceBuf<f64>,
-    w_act: DeviceBuf<f64>,
-    product: DeviceBuf<f64>,
-    work: Vec<f64>,
-    host: Option<PinnedBuf<f64>>,
+pub(super) struct Bufs {
+    pub(super) vectors: DeviceBuf<f64>,
+    pub(super) skewed: DeviceBuf<f64>,
+    pub(super) h_dot: DeviceBuf<f64>,
+    pub(super) b_dot: DeviceBuf<f64>,
+    pub(super) c_dot: DeviceBuf<f64>,
+    pub(super) z: DeviceBuf<f64>,
+    pub(super) arrays: DeviceBuf<f64>,
+    pub(super) bars: DeviceBuf<f64>,
+    pub(super) h_bar: DeviceBuf<f64>,
+    pub(super) lambda: DeviceBuf<f64>,
+    pub(super) y: DeviceBuf<f64>,
+    pub(super) w_act: DeviceBuf<f64>,
+    pub(super) product: DeviceBuf<f64>,
+    pub(super) work: Vec<f64>,
+    pub(super) host: Option<PinnedBuf<f64>>,
     /// PC's solver flag.
-    info: DeviceBuf<i32>,
-    host_info: Option<PinnedBuf<i32>>,
+    pub(super) info: DeviceBuf<i32>,
+    pub(super) host_info: Option<PinnedBuf<i32>>,
     /// The PC products' base walks' slabs; none under SC.
-    pool: HeldPool,
+    pub(super) pool: HeldPool,
 }
 
 struct ProbeOutput {
@@ -258,18 +258,24 @@ type Write = bool;
 /// it: h̄ and y whole (every root's), Λ at the samples and against the
 /// weight, X and A whole, and N (a root each).
 #[derive(Clone, Default)]
-struct Held3 {
-    h: Vec<f64>,
-    y: Vec<f64>,
-    lambda: Vec<f64>,
-    contraction: f64,
-    x: Vec<f64>,
-    a: Vec<f64>,
-    n: Vec<f64>,
+pub(super) struct Held3 {
+    pub(super) h: Vec<f64>,
+    pub(super) y: Vec<f64>,
+    pub(super) lambda: Vec<f64>,
+    pub(super) contraction: f64,
+    pub(super) x: Vec<f64>,
+    pub(super) a: Vec<f64>,
+    pub(super) n: Vec<f64>,
 }
 
 impl Held3 {
-    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64]), n: &[f64]) -> Held3 {
+    pub(super) fn of(
+        h: &[f64],
+        y: &[f64],
+        lambda: &[f64],
+        (x, a): (&[f64], &[f64]),
+        n: &[f64],
+    ) -> Held3 {
         let (at, w) = (
             samples(lambda.len()),
             fd::direction(TAKEN.seed + 1, lambda.len()),
@@ -286,7 +292,7 @@ impl Held3 {
     }
 
     /// h̄, y, Λ's samples, the contraction, X, A and N, end to end.
-    fn flat(&self) -> Vec<f64> {
+    pub(super) fn flat(&self) -> Vec<f64> {
         let mut v = self.h.clone();
         v.extend(&self.y);
         v.extend(&self.lambda);
@@ -298,7 +304,7 @@ impl Held3 {
     }
 
     /// The same fields read back out of a [`Held3::flat`] laid out as this.
-    fn unflat(&self, v: &[f64]) -> Held3 {
+    pub(super) fn unflat(&self, v: &[f64]) -> Held3 {
         let mut at = 0;
         let mut next = |len: usize| {
             let got = v[at..at + len].to_vec();
@@ -330,24 +336,24 @@ fn stream(seed: u64) -> impl FnMut() -> u64 {
 }
 
 /// Λ's sampled elements, seeded on the host.
-fn samples(len: usize) -> Vec<usize> {
+pub(super) fn samples(len: usize) -> Vec<usize> {
     let mut next = stream(TAKEN.seed);
     (0..SAMPLES)
         .map(|_| (next() % len as u64) as usize)
         .collect()
 }
 
-fn largest(v: &[f64]) -> f64 {
+pub(super) fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-fn worst(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn worst(a: &[f64], b: &[f64]) -> f64 {
     a.iter()
         .zip(b)
         .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
@@ -378,7 +384,7 @@ fn host_source(
 /// `y_dot` of every ȳ_r: `hessian_product`'s K*(M) at M = Σ_r ẏ_r c_rᵀ,
 /// y_r = ẏ_r − ½ Σ_s c_s (c_s·ẏ_r + c_r·ẏ_s) at orthonormal roots `c`,
 /// stacked root by root at `dim`.
-fn projected(y_dot: &[f64], c: &[f64], dim: usize) -> Vec<f64> {
+pub(super) fn projected(y_dot: &[f64], c: &[f64], dim: usize) -> Vec<f64> {
     let n = c.len() / dim;
     let at = |v: &[f64], r: usize| v[r * dim..(r + 1) * dim].to_vec();
     (0..n)
@@ -402,7 +408,7 @@ fn projected(y_dot: &[f64], c: &[f64], dim: usize) -> Vec<f64> {
     clippy::too_many_arguments,
     reason = "the point, the weights and the buffers"
 )]
-fn adjoint(
+pub(super) fn adjoint(
     gpu: &GpuResources,
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
@@ -488,7 +494,7 @@ fn adjoint(
 
 /// h̄, y and Λ read back from `bufs`, with X and A on the host at `(h, b)`
 /// and N.
-fn held3(
+pub(super) fn held3(
     gpu: &GpuResources,
     bufs: &mut Bufs,
     (h, b): (&[f64], &[f64]),
@@ -504,7 +510,7 @@ fn held3(
 
 /// Direction `seed`'s ḣ (symmetric `m²`) and Ḃ (each Ḃ_L symmetric in its
 /// orbital pair, `[p][r][Q]`), each of unit norm.
-fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
+pub(super) fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
     let h = fd::direction(seed * 100, m * m);
     let b = fd::direction(seed * 100 + 1, m * m * q);
     let h: Vec<f64> = (0..m * m)
@@ -533,7 +539,7 @@ fn ci_direction<E>(s: &Shared<E>, roots: &[f64], seed: u64) -> Vec<f64> {
 
 /// Seeded multipliers z, symmetric over the core–core and virtual–virtual
 /// pairs and zero elsewhere, as z^c is laid out.
-fn multipliers(m: usize, nc: usize, v0: usize) -> Vec<f64> {
+pub(super) fn multipliers(m: usize, nc: usize, v0: usize) -> Vec<f64> {
     let r = fd::direction(SEED + 30, m * m);
     let mut z = vec![0.0; m * m];
     for p in 0..m {
@@ -600,19 +606,19 @@ fn mixed<E>(s: &Shared<E>, h: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
 
 /// A weight direction from `seed`: `n` weights summing to 0, of unit norm,
 /// as a dynamic weights' ẇ = W′ ė sums (W′'s columns sum to 0).
-fn weight_direction(seed: u64, n: usize) -> Vec<f64> {
+pub(super) fn weight_direction(seed: u64, n: usize) -> Vec<f64> {
     let d = fd::direction(seed, n);
     let mean = d.iter().sum::<f64>() / n as f64;
     unit(d.into_iter().map(|x| x - mean).collect())
 }
 
-fn unit(v: Vec<f64>) -> Vec<f64> {
+pub(super) fn unit(v: Vec<f64>) -> Vec<f64> {
     let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / n).collect()
 }
 
 /// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn relative(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "the same stack");
     let scale = b.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
     a.iter()
@@ -621,7 +627,7 @@ fn relative(a: &[f64], b: &[f64]) -> f64 {
         / scale
 }
 
-fn download(
+pub(super) fn download(
     gpu: &GpuResources,
     device: &impl DeviceSlice<f64>,
     (at, len): (usize, usize),
@@ -634,7 +640,7 @@ fn download(
     Ok(got)
 }
 
-fn upload(
+pub(super) fn upload(
     gpu: &GpuResources,
     host: &[f64],
     device: &mut DeviceBuf<f64>,
@@ -652,7 +658,7 @@ fn upload(
 
 /// The product's five fields over `count` directions of `ny` doubles of
 /// y.
-fn fields(
+pub(super) fn fields(
     gpu: &GpuResources,
     (product, count): (&DeviceBuf<f64>, usize),
     (m2, qm2, ny): (usize, usize, usize),

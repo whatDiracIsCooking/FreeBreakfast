@@ -2501,6 +2501,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
   fast representative.
 - `fb-mcscf`'s
+  `at_the_symmetric_point_the_weight_slot_is_the_difference_and_the_partners_moves_nothing`
+  (`tests/device/nevpt2_qd_partner_weight_device.rs`),
+  `qd_sc_hessian_product`'s weight slots on the unmixed, symmetric water
+  SA2, partners in play at an empty tuple, against the five-point
+  difference along ẇ (#4231); `nevpt2_qd_hessian_product_device.rs`'s
+  `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
+  fast representative.
+- `fb-mcscf`'s
   `the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states`
   (`tests/device/nevpt2_qd_adjoint_tangent_device.rs`), `qd_adjoint_tangent`
   on the water SA2 linear in W, and at one root of weight 1 the one-state
