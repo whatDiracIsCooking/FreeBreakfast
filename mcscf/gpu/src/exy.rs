@@ -229,8 +229,10 @@ impl Spans {
             d_ao: device.span(n * n),
             w_ao: device.span(n * n),
             h_raw: pinned.span(o.pow(4)),
+            // Every copy's host end: step 2 holds D and Γ over the
+            // occupied orbitals in it at once, `o² + o⁴`.
             h_io: pinned.span(
-                [n * n, o.pow(4), q * m * m, m * m, 4 * n3 * n3]
+                [n * n, o * o + o.pow(4), q * m * m, m * m, 4 * n3 * n3]
                     .into_iter()
                     .max()
                     .unwrap_or(0),
