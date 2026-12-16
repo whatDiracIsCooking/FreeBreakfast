@@ -513,6 +513,8 @@ struct Got {
     rho: f64,
     /// What the solve cost H̃'s CI response.
     counts: ResponseCounts,
+    /// The host waits the block solve made, by the process's meter.
+    syncs: u64,
     /// `c_s · H′(λ_o) c_r` a rotating pair a column, where eliminated by
     /// hand.
     coupling: Option<Vec<f64>>,
@@ -856,6 +858,7 @@ impl Step<Run> for Probe {
                 products: &mut got.products,
                 residuals: &mut got.residuals,
             };
+            let before = fb_core_gpu::device::sync_meter().0;
             let solved = layouts.block.carve(lease).solve(
                 held,
                 &mut relaxed,
@@ -869,6 +872,7 @@ impl Step<Run> for Probe {
                 Ok(rho) => got.rho = rho,
                 Err(e) => got.refused = Some(e),
             }
+            got.syncs = fb_core_gpu::device::sync_meter().0 - before;
             got.counts = relaxed.counts();
 
             // c_s · H′(λ_o) c_r by one coupled product at (λ_o, 0, 0).
@@ -1074,7 +1078,10 @@ fn check_all(plan: &Plan<Run>) {
         let (orbital, ci, theta) = match &case.want {
             Want::Refused => {
                 let e = got.refused.as_ref().expect("refused");
-                println!("{name}: refused, {e}; {:?}", got.counts);
+                println!(
+                    "{name}: refused, {e}; {:?}; {} host waits",
+                    got.counts, got.syncs
+                );
                 assert_eq!(e.kind, ErrorKind::Divergence, "{name}: {e}");
                 if case.ci.is_none() {
                     assert!(e.message.contains("singular"), "{name}: {e}");
@@ -1087,8 +1094,8 @@ fn check_all(plan: &Plan<Run>) {
             panic!("{name}: the solve failed: {e}");
         }
         println!(
-            "{name}: ρ {:.3e}; products {:?}; unreduced residuals {:?}; {:?}",
-            got.rho, got.products, got.residuals, got.counts
+            "{name}: ρ {:.3e}; products {:?}; unreduced residuals {:?}; {:?}; {} host waits",
+            got.rho, got.products, got.residuals, got.counts, got.syncs
         );
         assert!(got.rho > RHO_FLOOR, "{name}: ρ {:e}", got.rho);
         for (x, residual) in got.residuals.iter().enumerate() {

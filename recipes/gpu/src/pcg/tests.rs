@@ -36,7 +36,9 @@ const KAPPA: f64 = 100.0;
 
 /// What the probe solves.
 struct Case {
-    /// A, `N × N`, column-major.
+    /// The order of A: `N` but for the grouped solve's systems.
+    n: usize,
+    /// A, `n × n`, column-major.
     a: Vec<f64>,
     /// B, `N × k`.
     b: Vec<f64>,
@@ -47,6 +49,11 @@ struct Case {
     /// The operator the fp32 products are by, A perturbed, `N × N`:
     /// empty when the solve allows none.
     fp32: Vec<f64>,
+    /// The columns of each group of a grouped solve
+    /// ([`Solver::solve_grouped`]), whose A and diagonal are the group's,
+    /// `a` and `diagonal` holding them one after another; `None` for a
+    /// plain solve.
+    group: Option<usize>,
 }
 
 struct Run {
@@ -92,9 +99,9 @@ struct Solved {
 struct Probe;
 
 /// The solve's layouts for `k` columns.
-fn layouts(k: usize) -> (Layout, Layout, Pcg) {
+fn layouts(n: usize, k: usize) -> (Layout, Layout, Pcg) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let pcg = Pcg::new(&mut device, &mut pinned, N, k);
+    let pcg = Pcg::new(&mut device, &mut pinned, n, k);
     (device, pinned, pcg)
 }
 
@@ -113,17 +120,24 @@ impl Step<Run> for Probe {
     }
 
     fn mem_budget(case: &Case, budget: &Budget<'_>) -> Result<Solved> {
-        let (device, pinned, _) = layouts(case.k);
+        let (device, pinned, _) = layouts(case.n, case.k);
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
         Ok(Solved {
-            a: budget.device(GPU0, N * N),
-            a_fp32: budget.device(GPU0, if case.fp32.is_empty() { 1 } else { N * N }),
-            b: budget.device(GPU0, N * case.k),
-            diagonal: budget.device(GPU0, N),
-            x: budget.device(GPU0, N * case.k),
-            staging: Some(budget.pinned(GPU0, N * N)),
+            a: budget.device(GPU0, case.a.len()),
+            a_fp32: budget.device(
+                GPU0,
+                if case.fp32.is_empty() {
+                    1
+                } else {
+                    case.n * case.n
+                },
+            ),
+            b: budget.device(GPU0, case.n * case.k),
+            diagonal: budget.device(GPU0, case.diagonal.len()),
+            x: budget.device(GPU0, case.n * case.k),
+            staging: Some(budget.pinned(GPU0, case.a.len())),
             result: None,
             x_host: Vec::new(),
             residuals: vec![0.0; case.k],
@@ -154,10 +168,64 @@ impl Step<Run> for Probe {
             staging[..src.len()].copy_from_slice(src);
             staging = held.gpu(GPU0).stream().upload(dst, staging)?.sync()?;
         }
-        let (_, _, pcg) = layouts(k);
+        let (_, _, pcg) = layouts(case.n, k);
         let (a, a_fp32) = (&out.a, &out.a_fp32);
         let (trace, asked) = (&mut out.trace, &mut out.fp32);
-        let ni = N as i32;
+        let n = case.n;
+        let ni = n as i32;
+        if let Some(width) = case.group {
+            let of = |j: usize| j / width;
+            out.result = Some(
+                pcg.carve(scratch)
+                    .solve_grouped(
+                        held,
+                        Probe::NAME,
+                        (&out.b, &out.diagonal, &of),
+                        &mut out.x,
+                        (TOL, case.max_iterations),
+                        &mut out.residuals,
+                        &mut |held: &mut Held<'_>,
+                              columns: &[usize],
+                              input: &Part<'_, f64>,
+                              output: &mut PartMut<'_, f64>,
+                              _: bool| {
+                            trace.push(columns.to_vec());
+                            // A run of the columns of one group a GEMM by
+                            // its A, as a solve of the group alone takes.
+                            let mut begin = 0;
+                            while begin < columns.len() {
+                                let g = of(columns[begin]);
+                                let end = (begin..columns.len())
+                                    .find(|&i| of(columns[i]) != g)
+                                    .unwrap_or(columns.len());
+                                let (at, len) = (begin * n, (end - begin) * n);
+                                held.gpu(GPU0).gemm(
+                                    OP_N,
+                                    OP_N,
+                                    ni,
+                                    (end - begin) as i32,
+                                    ni,
+                                    1.0,
+                                    &part(a, g * n * n, n * n),
+                                    ni,
+                                    &part(input, at, len),
+                                    ni,
+                                    0.0,
+                                    &mut part_mut(output, at, len),
+                                    ni,
+                                )?;
+                                begin = end;
+                            }
+                            Ok(())
+                        },
+                    )
+                    .map(|sweeps| (sweeps, 0)),
+            );
+            let staging = held.gpu(GPU0).stream().download(staging, &out.x)?.sync()?;
+            out.x_host = staging[..n * k].to_vec();
+            out.staging = Some(staging);
+            return Ok(());
+        }
         out.result = Some(pcg.carve(scratch).solve(
             held,
             Probe::NAME,
@@ -180,7 +248,7 @@ impl Step<Run> for Probe {
             },
         ));
         let staging = held.gpu(GPU0).stream().download(staging, &out.x)?.sync()?;
-        out.x_host = staging[..N * k].to_vec();
+        out.x_host = staging[..n * k].to_vec();
         out.staging = Some(staging);
         Ok(())
     }
@@ -291,12 +359,14 @@ fn spd(max_iterations: usize) -> Case {
         b.extend(col.iter().map(|e| e * scale));
     }
     Case {
+        n: N,
         a,
         b,
         diagonal,
         k: K,
         max_iterations,
         fp32: Vec::new(),
+        group: None,
     }
 }
 
@@ -479,12 +549,14 @@ fn an_indefinite_operator_is_a_divergence() {
     let mut b = h[..N].to_vec();
     b.extend(noise(N, 5.0));
     let case = Case {
+        n: N,
         a: operator(&h, &lambda),
         b,
         diagonal: vec![1.0; N],
         k: 2,
         max_iterations: 100,
         fp32: Vec::new(),
+        group: None,
     };
     let (result, _, _, trace, _) = solve(case);
     let error = result.unwrap_err();
@@ -495,4 +567,145 @@ fn an_indefinite_operator_is_a_divergence() {
         "{error}"
     );
     assert_eq!(trace.len(), 1, "it stops at the first sweep's p·Ap");
+}
+
+/// Uniform in [-1, 1) from `state`, splitmix64.
+fn uniform(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// The order of the grouped solve's systems: past the inner dimension
+/// from which `GpuResources` takes a dot or a few-column product as
+/// gemvs, a column at a time, so a product's arithmetic on a column is
+/// the same whatever the columns beside it.
+const GROUPED_N: usize = 1024;
+
+/// A seeded random SPD system of order [`GROUPED_N`]: `H Λ H`, H the
+/// reflector of a random vector, Λ random in `[1, κ]`, the inverse of its
+/// diagonal, and `width` random right-hand sides of random norms in
+/// `[10⁻⁶, 1]`.
+fn random_system(seed: u64, width: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = GROUPED_N;
+    let mut state = seed;
+    let v: Vec<f64> = (0..n).map(|_| uniform(&mut state)).collect();
+    let vv: f64 = v.iter().map(|e| e * e).sum();
+    let lambda: Vec<f64> = (0..n)
+        .map(|_| 1.0 + (KAPPA - 1.0) * 0.5 * (1.0 + uniform(&mut state)))
+        .collect();
+    // H Λ H = Λ − (2 / vᵀv) (Λ v vᵀ + v vᵀ Λ) + (4 vᵀΛv / (vᵀv)²) v vᵀ.
+    let vlv: f64 = (0..n).map(|i| v[i] * lambda[i] * v[i]).sum();
+    let (two, four) = (2.0 / vv, 4.0 * vlv / (vv * vv));
+    let mut a = vec![0.0; n * n];
+    for c in 0..n {
+        for r in 0..=c {
+            let e = f64::from(u8::from(r == c)) * lambda[r]
+                - two * (lambda[r] + lambda[c]) * v[r] * v[c]
+                + four * v[r] * v[c];
+            a[r + n * c] = e;
+            a[c + n * r] = e;
+        }
+    }
+    let diagonal = (0..n).map(|i| 1.0 / a[i + n * i]).collect();
+    let mut b = Vec::new();
+    for _ in 0..width {
+        let col: Vec<f64> = (0..n).map(|_| uniform(&mut state)).collect();
+        let size = 10f64.powf(-3.0 * (1.0 + uniform(&mut state)));
+        let scale = size / norm2(&col);
+        b.extend(col.iter().map(|e| e * scale));
+    }
+    (a, diagonal, b)
+}
+
+/// Three seeded random SPD systems, each its own A and diagonal and
+/// three right-hand sides, solved together by one grouped solve
+/// ([`Solver::solve_grouped`]) and each alone by [`Solver::solve`]: every
+/// column is bitwise the lone solve's, x and its true residual, and
+/// the grouped solve's sweeps are the most of the lone ones', so its
+/// host reads are a lone solve's and not their sum. Each group's
+/// operator is a GEMM by its A over a run of its columns, the
+/// arithmetic a lone solve's product takes, so any difference is the
+/// solve's: a column preconditioned by another group's diagonal, or
+/// stepped by another column's scalars. The check of
+/// `docs/rules/core.md`'s row for the grouped solve. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_grouped_solve_is_each_groups_solve_column_by_column() {
+    const GROUPS: usize = 3;
+    const WIDTH: usize = 3;
+    let systems: Vec<_> = (0..GROUPS)
+        .map(|g| random_system(4188 + 97 * g as u64, WIDTH))
+        .collect();
+    let grouped = Case {
+        n: GROUPED_N,
+        a: systems.iter().flat_map(|s| s.0.clone()).collect(),
+        diagonal: systems.iter().flat_map(|s| s.1.clone()).collect(),
+        b: systems.iter().flat_map(|s| s.2.clone()).collect(),
+        k: GROUPS * WIDTH,
+        max_iterations: 1000,
+        fp32: Vec::new(),
+        group: Some(WIDTH),
+    };
+    let (result, x, residuals, trace, _) = solve(grouped);
+    let sweeps = result.unwrap().0;
+    let mut most = 0;
+    for (g, (a, diagonal, b)) in systems.into_iter().enumerate() {
+        let alone = Case {
+            n: GROUPED_N,
+            a,
+            diagonal,
+            b,
+            k: WIDTH,
+            max_iterations: 1000,
+            fp32: Vec::new(),
+            group: None,
+        };
+        let (lone, x_lone, residuals_lone, trace_lone, _) = solve(alone);
+        let lone = lone.unwrap().0;
+        most = most.max(lone);
+        for i in 0..WIDTH {
+            let j = g * WIDTH + i;
+            println!(
+                "group {g} column {i}: {} sweeps grouped, {} alone; true |r| {:.2e}, alone {:.2e}",
+                sweeps_of(&trace, j),
+                sweeps_of(&trace_lone, i),
+                residuals[j],
+                residuals_lone[i]
+            );
+            assert_eq!(
+                sweeps_of(&trace, j),
+                sweeps_of(&trace_lone, i),
+                "group {g} column {i}: its sweeps"
+            );
+            assert!(
+                residuals[j] <= TOL,
+                "group {g} column {i}: true |r| {}",
+                residuals[j]
+            );
+            let n = GROUPED_N;
+            let (with, without) = (&x[j * n..][..n], &x_lone[i * n..][..n]);
+            assert!(
+                with.iter()
+                    .zip(without)
+                    .all(|(u, v)| u.to_bits() == v.to_bits()),
+                "group {g} column {i}: x differs from its lone solve's"
+            );
+            assert_eq!(
+                residuals[j].to_bits(),
+                residuals_lone[i].to_bits(),
+                "group {g} column {i}: true |r| {} against {} alone",
+                residuals[j],
+                residuals_lone[i]
+            );
+        }
+    }
+    println!("{sweeps} sweeps grouped, the most alone {most}");
+    assert_eq!(
+        sweeps, most,
+        "the grouped solve runs its slowest group's sweeps"
+    );
 }

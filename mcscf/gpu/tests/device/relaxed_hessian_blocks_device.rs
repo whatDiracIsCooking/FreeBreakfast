@@ -27,6 +27,11 @@
 //!   Θ) has orbital rows H̃ x. Its CI and rotation rows, which the
 //!   elimination zeroes to the response's tolerance, are printed, not
 //!   gated, as is its symmetry (the issue's: implied by the elimination).
+//!   That product's CI response is one solve over its columns' vectors of
+//!   all three roots ([`RelaxedHessian::counts`]' `solves`, 1, and the
+//!   sigmas of the solve every sweep's active vectors of every root), not
+//!   a solve a root: `docs/rules/mcscf.md`'s row for the batched
+//!   response.
 //! - **The one-hot product is root I's own Hessian** (each root of the
 //!   unequal case): H at root I's RDMs and Fock, H̃ at the average's
 //!   weights moved to e_I (`at_weights`), its coupled product at (x, 0, 0)
@@ -71,7 +76,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Block, Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::LinearOperator;
 
@@ -368,6 +373,8 @@ struct Got {
     y_theta: Vec<f64>,
     /// Root I's, at the unequal case.
     one_hot: Vec<OneHot>,
+    /// What H̃'s product on the coupled columns cost its CI response.
+    counts: ResponseCounts,
 }
 
 /// The probe's device buffers on gpu0, its scratch's layouts, and what it
@@ -784,6 +791,7 @@ impl Step<Run> for Probe {
                     &mut part_mut(&mut out.output, 0, COUPLED * count),
                     false,
                 )?;
+                got.counts = relaxed.counts();
                 let mut along = vec![0.0; nroots * nroots];
                 for j in 0..COUPLED {
                     let per = nroots * dim;
@@ -1066,6 +1074,16 @@ fn the_block_and_the_coupled_product_are_the_relaxed_hessians() {
         assert!(
             gap <= BLOCK_BAR * scale,
             "{name}: the block is off the single columns by {gap:e}"
+        );
+
+        // H̃'s product on the coupled columns: one solve over every
+        // root's vectors.
+        let c = got.counts;
+        println!("{name}: H̃ on {COUPLED} columns: {c:?}");
+        assert_eq!(c.solves, 1, "{name}: one solve over the roots, {c:?}");
+        assert!(
+            c.solve_sigmas > c.sweeps,
+            "{name}: a sweep takes the vectors of more than one root, {c:?}"
         );
 
         // The coupled product at the eliminated (x, x_c, Θ): its orbital

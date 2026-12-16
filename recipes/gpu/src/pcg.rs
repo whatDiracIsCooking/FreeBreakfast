@@ -213,7 +213,7 @@ impl Solver<'_> {
         let sweeps = self.recurrence(
             held,
             step,
-            (b, diagonal),
+            (b, diagonal, &|_| 0),
             x,
             (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
             residuals,
@@ -225,8 +225,65 @@ impl Solver<'_> {
         Ok((sweeps, fp32_sweeps))
     }
 
+    /// [`Solver::solve`] with a diagonal of the preconditioner for each
+    /// group of columns: column `j`'s is `diagonals[of(j) n..][..n]`, so
+    /// one solve takes systems that differ in their preconditioner as well
+    /// as in their operator (a shift a column the operator reads from the
+    /// `columns` it is given), and each sweep's two reads are shared by
+    /// all of them. Every product is fp64. Each column's recurrence is its
+    /// own, as in [`Solver::solve`]: a column solved here takes the
+    /// arithmetic it takes in a solve of its group alone, but for the
+    /// operator's. It returns the sweeps run with.
+    ///
+    /// # Errors
+    /// [`Solver::solve`]'s.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed, which took the scalars' host end
+    /// with it.
+    #[debug_requires(
+        le!(1, residuals.len())
+            && le!(residuals.len(), self.k)
+            && le!(self.n * residuals.len(), b.len())
+            && le!(self.n * residuals.len(), x.len()),
+        "a column and at most k, b and x hold them"
+    )]
+    #[debug_requires(
+        (0..residuals.len()).all(|j| self.n * (of(j) + 1) <= diagonals.len()),
+        "diagonals holds each column's"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, its result and its operator"
+    )]
+    pub fn solve_grouped(
+        &mut self,
+        held: &mut Held<'_>,
+        step: &str,
+        (b, diagonals, of): (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &dyn Fn(usize) -> usize,
+        ),
+        x: &mut impl DeviceSliceMut<f64>,
+        (tolerance, max_iterations): (f64, usize),
+        residuals: &mut [f64],
+        op: &mut impl LinearOperator,
+    ) -> Result<usize> {
+        self.recurrence(
+            held,
+            step,
+            (b, diagonals, of),
+            x,
+            (tolerance, max_iterations, None),
+            residuals,
+            |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
+        )
+    }
+
     /// [`Solver::solve`]'s recurrence, the fp32 phase's bound `ρ` given
-    /// (`fp32_until`), `op` the operator; its contracts are the entry's.
+    /// (`fp32_until`), column `j`'s diagonal at `of(j) n` of `diagonal`,
+    /// `op` the operator; its contracts are the entries'.
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
@@ -236,7 +293,11 @@ impl Solver<'_> {
         &mut self,
         held: &mut Held<'_>,
         step: &str,
-        (b, diagonal): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (b, diagonal, of): (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &dyn Fn(usize) -> usize,
+        ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
         residuals: &mut [f64],
@@ -279,13 +340,15 @@ impl Solver<'_> {
             reason = "the batch's column indices, k of them"
         )]
         let mut active = Vec::with_capacity(k);
+        active.extend(0..k);
+        let m_of = (diagonal, of);
 
         // x = 0, r = b, p = s = M r, and the device 1.0.
         let gpu = held.gpu(GPU0);
         gpu.stream().zero(&mut part_mut(x, 0, nk))?;
         gpu.stream()
             .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
-        gpu.dgmm(LEFT, ni, ki, &*r, ni, diagonal, &mut part_mut(p, 0, nk), ni)?;
+        precondition(gpu, n, m_of, &active, &*r, &mut part_mut(p, 0, nk))?;
         dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
         dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
         let mut h_one = h_one;
@@ -346,7 +409,7 @@ impl Solver<'_> {
                     &mut part_mut(r, 0, nk),
                     ni,
                 )?;
-                gpu.dgmm(LEFT, ni, ki, &*r, ni, diagonal, &mut part_mut(p, 0, nk), ni)?;
+                precondition(gpu, n, m_of, &active, &*r, &mut part_mut(p, 0, nk))?;
                 dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
                 dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
                 h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, 2 * k))?)?;
@@ -378,8 +441,6 @@ impl Solver<'_> {
             }
             sweeps += 1;
             let (m, every) = (active.len(), active.len() == k);
-            // In range: m is at most k.
-            let mi = m as i32;
 
             // A p over the active columns, gathered unless they are all, and
             // their p·Ap.
@@ -447,7 +508,7 @@ impl Solver<'_> {
             {
                 let residual = part(if every { &*r } else { &*gathered }, 0, n * m);
                 let mut s = part_mut(product, 0, n * m);
-                gpu.dgmm(LEFT, ni, mi, &residual, ni, diagonal, &mut s, ni)?;
+                precondition(gpu, n, m_of, &active, &residual, &mut s)?;
                 dots(
                     gpu,
                     n,
@@ -559,6 +620,41 @@ fn axpy(
     // In range: `new` refused an n k past i32.
     let ni = n as i32;
     gpu.gemm(OP_N, OP_N, ni, 1, 1, alpha, u, ni, one, 1, beta, y, ni)
+}
+
+/// `into = M from` over the listed `columns`, each of order `n`, side by
+/// side in `from` and `into`: column `j`'s diagonal of M is
+/// `diagonal[of(j) n..][..n]`, one `dgmm` a run of neighbours sharing it.
+fn precondition(
+    gpu: &GpuResources,
+    n: usize,
+    (diagonal, of): (&impl DeviceSlice<f64>, &dyn Fn(usize) -> usize),
+    columns: &[usize],
+    from: &impl DeviceSlice<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: `new` refused an n k past i32, and a run is at most k.
+    let ni = n as i32;
+    let mut begin = 0;
+    while begin < columns.len() {
+        let d = of(columns[begin]);
+        let end = (begin + 1..columns.len())
+            .find(|&i| of(columns[i]) != d)
+            .unwrap_or(columns.len());
+        let (at, len) = (begin * n, (end - begin) * n);
+        gpu.dgmm(
+            LEFT,
+            ni,
+            (end - begin) as i32,
+            &part(from, at, len),
+            ni,
+            &part(diagonal, d * n, n),
+            &mut part_mut(into, at, len),
+            ni,
+        )?;
+        begin = end;
+    }
+    Ok(())
 }
 
 /// The listed `columns` of `from`, each of order `n`, copied side by side
