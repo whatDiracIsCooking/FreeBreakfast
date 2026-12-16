@@ -1105,6 +1105,15 @@ const SKEW_W424: QdCase = QdCase {
     weights: "weights = [0.4, 0.2, 0.4]\n",
 };
 
+/// `h2co_skew_ccpvdz_sa3_weighted`, the same at 0.4/0.4/0.2: (0, 1) an
+/// equal pair, (0, 2) and (1, 2) rotating.
+const SKEW_WEIGHTED: QdCase = QdCase {
+    name: "h2co_skew_ccpvdz_sa3_weighted",
+    dir: "nevpt2_gradient",
+    toml: "h2co_skew_ccpvdz_sa3",
+    weights: "weights = [0.4, 0.4, 0.2]\n",
+};
+
 /// `h4_631g_sa2`, two equal weights.
 const H4: QdCase = QdCase {
     name: "h4_631g_sa2",
@@ -1546,6 +1555,25 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
         let output = format!("nevpt2_hessian_pc_qd_state{state}");
         the_qd_state_matches((&SKEW, "pc"), state, (None, &[]), &output);
     }
+}
+
+/// QD state 1 of `h2co_skew_ccpvdz_sa3_weighted` (0.4/0.4/0.2) under PC
+/// in Cartesians ([`the_qd_state_matches`]; the golden's PC bar 1.0e-7
+/// hartree/bohr² at its largest), `cpp-final`'s
+/// `MatchesTheUnequalWeightFixture` (#3370).
+/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the reference's, which none holds.
+fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let output = "nevpt2_hessian_pc_qd_weighted_state1";
+    the_qd_state_matches((&SKEW_WEIGHTED, "pc"), 1, (None, &[]), output);
 }
 
 /// `cpp-final`'s `RefusesAThinKeptClass` (#3370): `h2co_c2v_sto3g` as a

@@ -65,7 +65,7 @@
 //! The C++'s `span = true` (the energy README's "The PC Hessian-vector
 //! product", `pc_hvp_keep`). S = V σ Vᵀ, V's first `n_d` columns `V_n`
 //! dropped and the other `m` `V_k` kept, moves along the direction by
-//! `E = Vᵀ Ṡ V`, Ṡ the rungs' own; `V_k` rotates into the dropped modes
+//! `E = Vᵀ Ṡ V`, Ṡ the metric's polarization (below); `V_k` rotates into the dropped modes
 //! by `Θ = E_nk ⊘ Γ`, `Γ_nl = σ_l − σ_n`, and U with it,
 //! `U̇ = V_n Θ′`, `Θ′ = Θ V_kᵀ U` (its part within the kept span changes
 //! no energy). A pair within σ's round-off, `ε √d` of S's largest, rotates
@@ -126,14 +126,27 @@
 //! `h2e` and the `h1e_v`; the RDMs and f3; the orbital energies). The six
 //! fixed walks at the shifted inputs, each at its rung's share of the base
 //! multipliers (the bars are linear in them), give the bars' term and,
-//! from what each read, ẏ and Δ̇; S and K built at each rung give Ṡ and
-//! K̇, hence `Ṡ′ = Uᵀ Ṡ U` and `K̇′`. Each shifted walk builds its own S,
-//! K and S₁; the walk at the base inputs reads the base walk's
-//! ("One set of matrices at the base inputs", the energy README's). It
-//! does **not** hold for the multipliers, which is why their tangent is
-//! written analytically.
+//! from what each read, ẏ and Δ̇. Each shifted walk builds its own S, K
+//! and S₁; the walk at the base inputs reads the base walk's ("One set of
+//! matrices at the base inputs", the energy README's). It does **not**
+//! hold for the multipliers, which is why their tangent is written
+//! analytically.
 //!
-//! Seven fixed walks a direction, and six builds of S, K and S₁ (and the
+//! **Ṡ and K̇ are not the rungs'** but their own central polarization,
+//! `(A(x + s_m ẋ) − A(x − s_m ẋ)) / 2 s_m`, exact since S and K are of
+//! degree at most two along the line, at `s_m` the power of two nearest
+//! the smallest ‖x‖ / ‖ẋ‖ over the integrals and the RDMs (`cpp-final`'s
+//! `pc_solve_tangent`, `tangent_steps` and `polarization_step`). The two
+//! carry different rounding into `Ṡ′ = Uᵀ Ṡ U`, whose thin modes amplify
+//! it by 1 / kept: the six rungs at a 64th of the ratio carry about
+//! Σ |w_k| / k · 64 ≈ 117 times a build's rounding over the tangent's
+//! scale, the polarization about one. At a class kept near 1e-8 the rungs'
+//! left the product asymmetric by 1e-11 of its largest term,
+//! `h2co_skew_ccpvdz_sa3_weighted`'s state 1 Hessian by 6e-9 of its
+//! largest element against the page's 1e-9; the polarization's by 6e-11
+//! (#4218). Then `Ṡ′ = Uᵀ Ṡ U` and `K̇′`.
+//!
+//! Seven fixed walks a direction, and two builds of S, K and S₁ (and the
 //! kept span's rotation's four, below).
 //!
 //! # On the device
@@ -142,8 +155,8 @@
 //! [`couplings_hvp_scratch`]'s scratch, `ALGEBRA` (20) slots of `d²` (2 MiB
 //! each at n_act = 8, past the allocation record a step's body is held
 //! to, `docs/memory.md`, "The budget"), and its products are the guard's
-//! gemms: the base walk's U, V, M and M_Δ, put up once; the rungs' Ṡ and
-//! K̇, summed from each rung's S and K as `c S · 1 + Ṡ`; Ṡ′ and K̇′; the
+//! gemms: the base walk's U, V, M and M_Δ, put up once; Ṡ and K̇, summed
+//! from the polarization's two S and K as `c S · 1 + Ṡ`; Ṡ′ and K̇′; the
 //! kept span's E, Θ, Θ′, U̇ and `Vᵀ K U`, and its `Ẏ`; the multipliers'
 //! tangent's Ṁ = Ȧ Wᵀ + A Ẇᵀ and Ṁ_Δ = (A Δ̇ + Ȧ Δ) Wᵀ + A Δ Ẇᵀ, `Ȧ g =
 //! K̇′ G + Δ Ṡ′ G + Δ̇ g` and `aᵀ Ṡ′ w`, each over a run of tuples a tile
@@ -187,7 +200,7 @@
 //! | `pc_class_energies_hvp` along one direction, one class with a solve | [`class_energy_hvp_at`], [`class_energy_hvp`] at the round-off cut |
 //! | its `span` flag | [`Rotation`] |
 //! | `pc_hvp_keep`'s U̇ and span bar derivative, `pc_span_coefficients` | the private span terms (the module's "The kept span's rotation") |
-//! | `pc_solve_tangent`'s Ṫ, K̇′ and Ṡ′ at no rotation | the rungs' y, S and K, by the exact weights |
+//! | `pc_solve_tangent`'s Ṫ, K̇′ and Ṡ′ at no rotation | the rungs' y by the exact weights; S's and K's polarization at its own step |
 //! | `pc_tangent_slab`'s ġ and the multipliers' tangent | from the base walk's report, its matrices' products on the device |
 //! | `pc_fixed_kets`, `pc_hvp_slab`, `pc_fixed_finish` | [`class_energy_walk`](super::pc_adjoint::class_energy_walk) at a [`Held`] |
 //! | `PcMatrixStore`, `PcHvpClass::offsets` | the base walk's S, K and S₁, which the caller holds |
@@ -211,7 +224,7 @@ use super::pc_adjoint::{
 };
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
-use super::sc_hvp::{LINE, line_step, moved, shift, shifted_lens};
+use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
 use crate::{OP_N, OP_T};
 
 /// The classes [`class_energy_hvp_at`] takes: every class with a solve.
@@ -408,7 +421,7 @@ where
 /// on), and `base_matrices` the S, K and S₁ it kept. Its slabs are walked
 /// `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32` each. It
-/// synchronizes a few times a slab, seven walks and six builds a call, and
+/// synchronizes a few times a slab, seven walks and two builds a call, and
 /// four more walks where the kept span's rotation is taken. It is
 /// [`class_couplings_hvp_at`] with no bra at weight 1.
 ///
@@ -725,7 +738,7 @@ where
 
     // The product's d² algebra on the device (the module's "On the
     // device"): the base walk's U, V, M and M_Δ, the held sets' M and M_Δ,
-    // the rungs' Ṡ and K̇, then Ṡ′ and K̇′, the kept span's matrices and
+    // Ṡ and K̇, then Ṡ′ and K̇′, the kept span's matrices and
     // seven tiles, all `d²`, and the one a sum by gemm reads.
     let d2 = d * d;
     let (di, mi, d2i) = (
@@ -763,7 +776,8 @@ where
     let on = gpu.stream();
 
     // The six fixed walks at the shifted inputs, each at its rung's share
-    // of the base multipliers, and the rungs' y, Δ, S and K.
+    // of the base multipliers, and the rungs' y and Δ; then S's and K's
+    // polarization.
     let mut dot = Dots {
         y: vec![0.0; sh * rows],
         delta: vec![0.0; count],
@@ -851,15 +865,6 @@ where
                     &mut work,
                     info,
                 )?;
-                class_matrices(
-                    gpu,
-                    class,
-                    counts,
-                    &at_inputs,
-                    (&mut *host, &mut *host_info),
-                    &mut mats,
-                    &mut work,
-                )?;
                 for (to, from) in [
                     (&mut dot.y, &read.y),
                     (&mut dot.delta, &read.delta),
@@ -869,7 +874,47 @@ where
                         *x += c * v;
                     }
                 }
-                // Ṡ and K̇ summed on the device, d² each.
+            }
+        }
+        // Ṡ and K̇ by their central polarization at the metric step (the
+        // module's "Exact by degree"): S and K are of degree at most two
+        // along the line, so one pair of builds at ± s_m is exact, and s_m
+        // the power of two nearest the smallest ‖x‖ / ‖ẋ‖ over the groups
+        // they read keeps the difference's rounding at the tangent's own
+        // scale, where the line's six rungs at a 64th of it carry about a
+        // hundred times that into Ṡ′ = Uᵀ Ṡ U, whose thin modes amplify it
+        // by 1 / kept (#4218).
+        if let Some(sm) = metric_step(
+            gpu,
+            (blocks, inputs),
+            (dot_blocks, dot_inputs),
+            host,
+            &mut work,
+        )? {
+            for sign in [1.0, -1.0] {
+                let t = sign * sm;
+                let c = sign / (2.0 * sm);
+                let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
+                let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
+                let (mut ket_held, _) = split_at_mut(&mut held, ket_len);
+                let (at_inputs, _) = shift(
+                    gpu,
+                    &lens,
+                    (blocks, inputs),
+                    &along,
+                    t,
+                    &mut ket_held,
+                    (&e_core, &e_virt),
+                )?;
+                class_matrices(
+                    gpu,
+                    class,
+                    counts,
+                    &at_inputs,
+                    (&mut *host, &mut *host_info),
+                    &mut mats,
+                    &mut work,
+                )?;
                 add(gpu, (c, &part(&mats, 0, d2), d2i), &one, &mut s_dot)?;
                 add(gpu, (c, &part(&mats, d2, d2), d2i), &one, &mut k_dot)?;
             }
@@ -1352,7 +1397,7 @@ const FAR: f64 = 1e30;
 /// The `d²` slots of the product's d² algebra on the device (the module's
 /// "On the device"): the base walk's U, V, M and M_Δ, the held sets' M and
 /// M_Δ, Ṡ′ and K̇′, the kept span's E, Θ, Θ′, U̇ and `Vᵀ K U`, and seven
-/// tiles, which hold the rungs' Ṡ and K̇, then the multipliers' and the
+/// tiles, which hold Ṡ and K̇, then the multipliers' and the
 /// span bar's operands.
 const ALGEBRA: usize = 20;
 
