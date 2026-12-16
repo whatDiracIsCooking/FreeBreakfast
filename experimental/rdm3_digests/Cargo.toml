@@ -1,0 +1,27 @@
+[package]
+name = "fb-rdm3-digests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The harness the rdm3 acceleration prototypes run in: fb-ci's rdm3, trans_rdm3 and their adjoints as the reference, on random and real CI vectors, with compare and a synced timer; and today's H100 baseline"
+
+[[bin]]
+name = "baseline"
+path = "src/bin/baseline.rs"
+
+[dependencies]
+# The reference builds, the string sets and the counts.
+fb-ci = { path = "../../ci/gpu" }
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers, the stream and the BLAS guard.
+fb-core-gpu = { path = "../../core/gpu" }
+# A run's casscf_ci.npy.
+fb-io = { path = "../../io" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
