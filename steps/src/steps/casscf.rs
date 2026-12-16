@@ -13,7 +13,6 @@
 //! nroots`; and `casscf_rdm1.npy`, each root's 1-RDM, `nroots × ncas ×
 //! ncas`. The orbitals and the CI are a later run's start.
 
-mod carry;
 pub mod gradient;
 pub mod hessian;
 pub mod options;

@@ -636,14 +636,17 @@ fn each_refusal_names_its_table_at_its_line() {
 /// A run is its tables (`docs/rules/steps.md`, "The step contract", the
 /// request's row): `[scf]` is the SCF's run and `[mp2]` MP2's, whose top
 /// is the run's method; with no method table each table present is a
-/// request with its closure, `[overlap]` alone, `[guess]` alone, `[eri]`
-/// alone with the metric it reads; and every example plans the steps its
+/// request with its closure, `[overlap]` alone, `[guess]` alone with the
+/// overlap it reads, `[eri]` alone with the metric it reads; and every example plans the steps its
 /// `calculation` planned at the parent commit, recorded here.
 #[test]
 fn a_run_is_its_tables() {
     let water = format!("{MOLECULE}{ERI}");
     assert_eq!(planned(&format!("{MOLECULE}[overlap]\n")), ["overlap"]);
-    assert_eq!(planned(&format!("{MOLECULE}[guess]\n")), ["guess"]);
+    assert_eq!(
+        planned(&format!("{MOLECULE}[guess]\n")),
+        ["overlap", "guess"]
+    );
     assert_eq!(
         planned(&format!("{water}write = true\n")),
         ["metric", "eri"]
@@ -740,7 +743,7 @@ fn a_run_is_its_tables() {
             "gradient",
             format!("{scf} densities one_electron_gradient df_gradient gradient"),
         ),
-        ("guess", "guess".to_owned()),
+        ("guess", "overlap guess".to_owned()),
         ("hessian", format!("{scf} {hessian}")),
         ("localization", format!("{scf} localization")),
         ("mixed", scf.to_owned()),

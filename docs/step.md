@@ -222,7 +222,8 @@ load = true
   method: with no method table the run has no method.
 - **A run below a method is its tables.** With no method table, each table
   present is a request, planned with its closure: `[overlap]` alone,
-  `[guess]` alone, `[eri]` alone with the metric it reads. Every
+  `[guess]` alone with the overlap it reads, `[eri]` alone with the
+  metric it reads. Every
   intermediate has that run with no code of its own.
 - **One method a run.** A property table appears once, so two methods'
   gradients cannot be written, and no output file needs a method in its

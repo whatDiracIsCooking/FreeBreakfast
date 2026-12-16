@@ -8,12 +8,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              7.35 MiB    87.95 MiB     9.19 KiB
-scratch (packed)         216.75 KiB     2.44 MiB            -
+scratch (packed)         216.75 KiB     2.43 MiB            -
   plain sum              334.75 KiB     2.45 MiB            -
-  lower bound            216.75 KiB     2.44 MiB            -
+  lower bound            216.75 KiB     2.43 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                703.12 KiB            -            -
-total                    136.25 MiB    90.39 MiB     9.19 KiB
+total                    136.25 MiB    90.38 MiB     9.19 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -23,7 +23,7 @@ scratch device 0: packed 216.75 KiB, plain sum 334.75 KiB, lower bound 216.75 Ki
   orthogonalizer           9.25 KiB at offset 0 B
   overlap                  2.50 KiB at offset 214.25 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 2.44 MiB, plain sum 2.45 MiB, lower bound 2.44 MiB (core_hamiltonian + eri + guess + overlap)
+scratch pinned 0: packed 2.43 MiB, plain sum 2.45 MiB, lower bound 2.43 MiB (core_hamiltonian + eri + guess)
   core_hamiltonian         4.75 KiB at offset 2.43 MiB
   eri                      2.43 MiB at offset 0 B
   guess                    4.50 KiB at offset 2.43 MiB

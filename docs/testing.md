@@ -2218,6 +2218,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   cc-pVTZ-acCD-6-6 against PySCF's;
   `the_water_dications_energy_matches_pyscfs` is its family's
   representative.
+- `fb-steps`' `the_water_cation_carried_from_a_nearby_geometry_reaches_its_energy`
+  (`tests/device/guess_orbitals_device.rs`), the water cation's SCF at the
+  oxygen moved 0.02 bohr from its unmoved run's orbitals carried into the
+  moved overlap, against the moved SAD SCF;
+  `water_carried_from_a_nearby_geometry_reaches_its_energy` is its
+  family's representative.
 - `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_holds`
   (`tests/device/runs_device.rs`), the same ZnH2's committed run directory
   against its fixtures, about 19 s of gradient and Hessian in the gate's

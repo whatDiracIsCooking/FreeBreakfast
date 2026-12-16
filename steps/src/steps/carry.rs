@@ -1,19 +1,22 @@
-//! The `casscf` step's start carried to this geometry (`docs/step_files.md`,
-//! "The CASSCF's start"): an earlier run's orbitals, put in the space's
-//! order, orthonormalized in this run's overlap S block by block, the port
-//! of `cpp-final:src/pipeline/active_space/active_space.cpp`'s
-//! `carried_orbitals` with the core and the active orbitals apart. In a
-//! module of its own beside the step, which would pass its length's cap
-//! with it.
+//! Orbitals carried into this run's overlap S (`docs/step_files.md`, "The
+//! guess's paths", "The CASSCF's start"): an earlier run's orbitals,
+//! orthonormalized in S block by block, the port of
+//! `cpp-final:src/pipeline/active_space/active_space.cpp`'s
+//! `carried_orbitals` over a caller's three blocks. The CASSCF's start
+//! carries its core, active and virtual orbitals; the guess from orbitals
+//! its doubly occupied, singly occupied and virtual ones. One routine for
+//! both, so a file from another geometry is carried the same way into
+//! either.
 //!
-//! Each block B, the core's, then the active orbitals', then the
-//! virtuals', has the blocks before it, P, projected out, B − P (Pᵀ S B),
-//! and is then orthonormalized by Löwdin, B (Bᵀ S B)^(-1/2) (the symmetric
-//! root, [`Orthogonalizer`]'s): the orthonormal set nearest the file's in
-//! each block, so the core, the active space and the virtuals each span
-//! what they spanned, and the CI vectors over the active orbitals stay
-//! the first CI's guess. At the geometry the file was converged at, Bᵀ S
-//! B is the identity to rounding and the orbitals are unchanged.
+//! Each block B, the first, then the second, then the rest, has the
+//! blocks before it, P, projected out, B − P (Pᵀ S B), and is then
+//! orthonormalized by Löwdin, B (Bᵀ S B)^(-1/2) (the symmetric root,
+//! [`Orthogonalizer`]'s): the orthonormal set nearest the file's in each
+//! block, so each block spans what it spanned: the CASSCF's CI vectors
+//! over the active orbitals stay the first CI's guess, and the guess's
+//! density is the projector onto the carried occupied space. At the
+//! geometry the file was converged at, Bᵀ S B is the identity to rounding
+//! and the orbitals are unchanged.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Layout, Lease, Span};
@@ -26,7 +29,7 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// The carry's tenants of gpu0's step scratch: S B, the products' small
 /// matrix and its inverse root, `n_ao²` each, and one [`Orthogonalizer`]
 /// a nonempty block, at its order.
-pub(super) struct Carry {
+pub(crate) struct Carry {
     n: usize,
     blocks: Vec<(usize, usize, Orthogonalizer)>,
     sb: Span<f64>,
@@ -35,22 +38,22 @@ pub(super) struct Carry {
 }
 
 impl Carry {
-    /// The tenants at `n` AOs split `(n_core, n_act)`, appended to the
-    /// step's `device` and `pinned` layouts; `lwork` is syevd's work at an
-    /// order on gpu0.
+    /// The tenants at `n` AOs split into blocks of `n_first` and
+    /// `n_second` columns and the rest, appended to the step's `device` and `pinned`
+    /// layouts; `lwork` is syevd's work at an order on gpu0.
     ///
     /// # Errors
     /// `lwork`'s.
-    pub(super) fn new(
+    pub(crate) fn new(
         (device, pinned): (&mut Layout, &mut Layout),
-        (n, n_core, n_act): (usize, usize, usize),
+        (n, n_first, n_second): (usize, usize, usize),
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Carry> {
         let mut blocks = Vec::new();
         for (first, m) in [
-            (0, n_core),
-            (n_core, n_act),
-            (n_core + n_act, n - n_core - n_act),
+            (0, n_first),
+            (n_first, n_second),
+            (n_first + n_second, n - n_first - n_second),
         ] {
             if m > 0 {
                 let work = syevd_lwork([m], &mut lwork)?;
@@ -66,7 +69,7 @@ impl Carry {
         })
     }
 
-    /// The orbitals `c`, `n_ao × n_ao` in the space's order, carried into
+    /// The orbitals `c`, `n_ao × n_ao` in the blocks' order, carried into
     /// the overlap `s` on `gpu`, gpu0, block by block (the module doc),
     /// the tenants carved from `scratch`.
     ///
@@ -74,7 +77,7 @@ impl Carry {
     /// `Unsupported` past an i32 extent; `Numerical` for a block's
     /// eigensolve that fails ([`Orthogonalizer::run`]); an enqueue's
     /// failure.
-    pub(super) fn run(
+    pub(crate) fn run(
         self,
         gpu: &GpuResources,
         scratch: &Lease<'_>,
@@ -83,7 +86,7 @@ impl Carry {
     ) -> Status {
         let n = self.n;
         let int = |k: usize| {
-            i32::try_from(k).map_err(|_| Error::unsupported(format!("casscf: {k} past an i32")))
+            i32::try_from(k).map_err(|_| Error::unsupported(format!("the carry: {k} past an i32")))
         };
         let ni = int(n)?;
         let mut sb = scratch.device(GPU0, self.sb);

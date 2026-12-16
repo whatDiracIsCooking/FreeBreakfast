@@ -9,12 +9,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.35 MiB   602.25 KiB     9.19 KiB
-scratch (packed)         491.75 KiB   115.50 KiB            -
+scratch (packed)         491.75 KiB   113.00 KiB            -
   plain sum              663.00 KiB   178.75 KiB            -
-  lower bound            491.75 KiB   115.50 KiB            -
+  lower bound            491.75 KiB   113.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                437.72 KiB            -            -
-total                    131.26 MiB   717.75 KiB     9.19 KiB
+total                    131.26 MiB   715.25 KiB     9.19 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -25,13 +25,13 @@ scratch device 0: packed 491.75 KiB, plain sum 663.00 KiB, lower bound 491.75 Ki
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 489.25 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 115.50 KiB, plain sum 178.75 KiB, lower bound 115.50 KiB (core_hamiltonian + eri + guess + overlap)
+scratch pinned 0: packed 113.00 KiB, plain sum 178.75 KiB, lower bound 113.00 KiB (core_hamiltonian + eri + guess)
   core_hamiltonian         4.75 KiB at offset 103.75 KiB
   eri                    103.75 KiB at offset 0 B
   guess                    4.50 KiB at offset 108.50 KiB
   metric                  53.25 KiB at offset 0 B
   orthogonalizer              256 B at offset 53.25 KiB
-  overlap                  2.50 KiB at offset 113.00 KiB
+  overlap                  2.50 KiB at offset 108.50 KiB
   scf                      9.75 KiB at offset 0 B
 remainder device 0: eri takes 116 of 116 units of 3864 bytes, 437.72 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 149408, its first 116 rows on a device

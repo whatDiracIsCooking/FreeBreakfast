@@ -7,7 +7,7 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 
-[guess]                # no method table: the guess step alone, the run's request
-type = "sad"           # the default; "orbitals" forms D from the input's orbitals.npy; either refused beside load = true
+[guess]                # no method table: the guess step, the run's request, and the overlap it reads
+type = "sad"           # the default; "orbitals" forms D from the input's orbitals.npy carried into this overlap; either refused beside load = true
 load = false           # load: read guess.npy, a density D, from the input; write: guess.npy, on where it is the request
 write = true
