@@ -55,7 +55,9 @@ struct Case {
     /// plain solve.
     group: Option<usize>,
     /// A deflated grouped solve's W and AW, every group's m vectors, and
-    /// m ([`Pcg::deflating`]); `None` for none.
+    /// m ([`Pcg::deflating`]); with AW empty, a harvest into W's place,
+    /// appended to the X the probe returns ([`Deflation::Harvest`]);
+    /// `None` for none.
     deflation: Option<(Vec<f64>, Vec<f64>, usize)>,
 }
 
@@ -189,8 +191,22 @@ impl Step<Run> for Probe {
             staging = held.gpu(GPU0).stream().upload(dst, staging)?.sync()?;
         }
         let (_, _, pcg) = layouts(case);
-        let (w_all, aw_all) = (part(&out.w, 0, w.len()), part(&out.aw, 0, aw.len()));
-        let deflation = case.deflation.as_ref().map(|_| (&w_all, &aw_all));
+        let harvesting = case
+            .deflation
+            .as_ref()
+            .is_some_and(|(_, aw, _)| aw.is_empty());
+        let (mut w_out, w_all, aw_all);
+        let deflation = match &case.deflation {
+            None => None,
+            Some(_) if harvesting => {
+                w_out = part_mut(&mut out.w, 0, w.len());
+                Some(Deflation::Harvest(&mut w_out))
+            }
+            Some(_) => {
+                (w_all, aw_all) = (part(&out.w, 0, w.len()), part(&out.aw, 0, aw.len()));
+                Some(Deflation::By(&w_all, &aw_all))
+            }
+        };
         let (a, a_fp32) = (&out.a, &out.a_fp32);
         let (trace, asked) = (&mut out.trace, &mut out.fp32);
         let n = case.n;
@@ -245,6 +261,11 @@ impl Step<Run> for Probe {
             );
             let staging = held.gpu(GPU0).stream().download(staging, &out.x)?.sync()?;
             out.x_host = staging[..n * k].to_vec();
+            let mut staging = staging;
+            if harvesting {
+                staging = held.gpu(GPU0).stream().download(staging, &out.w)?.sync()?;
+                out.x_host.extend_from_slice(&staging[..w.len()]);
+            }
             out.staging = Some(staging);
             return Ok(());
         }
@@ -902,4 +923,120 @@ fn a_deflated_solve_meets_the_bound_without_the_deflated_spectrum() {
         "{error}"
     );
     assert!(trace.is_empty(), "it refuses before any product");
+}
+
+/// A harvest (#4293): the plain grouped solve of
+/// [`a_deflated_solve_meets_the_bound_without_the_deflated_spectrum`]'s
+/// two groups, each harvesting four Ritz vectors of `M A` (M the
+/// identity) from its first column; then the same solve deflated by the
+/// harvest's W and its AW (A W on the host). A harvest that spans the
+/// four outliers' eigenvectors to the solve's own accuracy deflates as
+/// the exact W does: each column within the CG bound of the spectrum
+/// without them, κ = λ_max / λ_5, its true residual at its stop and its
+/// x the host Cholesky solve's within the plain solve's bar; and each
+/// harvested vector's Rayleigh quotient is its outlier's eigenvalue
+/// within 1e-6 relative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_harvested_space_deflates_the_next_solve() {
+    const GROUPS: usize = 2;
+    const WIDTH: usize = 2;
+    const M: usize = 4;
+    let h = reflector();
+    let spectra: Vec<Vec<f64>> = (0..GROUPS)
+        .map(|g| {
+            (0..N)
+                .map(|i| {
+                    if i < M {
+                        1e-3 * (1 + i + g) as f64
+                    } else {
+                        KAPPA.powf((i - M) as f64 / (N - 1 - M) as f64)
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for (g, lambda) in spectra.iter().enumerate() {
+        a.extend(operator(&h, lambda));
+        for i in 0..WIDTH {
+            let col = noise(N, 11.9 + (g * WIDTH + i) as f64);
+            let scale = 1.0 / norm2(&col);
+            b.extend(col.iter().map(|e| e * scale));
+        }
+    }
+    let case = |deflation| Case {
+        n: N,
+        a: a.clone(),
+        b: b.clone(),
+        diagonal: vec![1.0; N * GROUPS],
+        k: GROUPS * WIDTH,
+        max_iterations: 1000,
+        fp32: Vec::new(),
+        group: Some(WIDTH),
+        deflation,
+    };
+    let (plain, x, _, plain_trace, _) =
+        solve(case(Some((vec![0.0; N * M * GROUPS], Vec::new(), M))));
+    plain.unwrap();
+    let w = x[N * GROUPS * WIDTH..].to_vec();
+    assert_eq!(w.len(), N * M * GROUPS);
+    let mut aw = Vec::new();
+    for g in 0..GROUPS {
+        let a_g = &a[g * N * N..][..N * N];
+        for c in 0..M {
+            let v = &w[(g * M + c) * N..][..N];
+            let av: Vec<f64> = (0..N)
+                .map(|r| (0..N).map(|l| a_g[r + N * l] * v[l]).sum())
+                .collect();
+            let quotient = v.iter().zip(&av).map(|(p, q)| p * q).sum::<f64>()
+                / v.iter().map(|e| e * e).sum::<f64>();
+            let want = spectra[g][c];
+            println!(
+                "group {g} vector {c}: Rayleigh quotient {quotient:.9e}, eigenvalue {want:.9e}"
+            );
+            assert!(
+                (quotient - want).abs() <= 1e-6 * want,
+                "group {g} vector {c}: {quotient:e} against {want:e}"
+            );
+            aw.extend(av);
+        }
+    }
+    let (result, x, residuals, trace, _) = solve(case(Some((w, aw, M))));
+    result.unwrap();
+    let eps = f64::EPSILON;
+    for j in 0..GROUPS * WIDTH {
+        let g = j / WIDTH;
+        let reference = cholesky_solve(&a[g * N * N..][..N * N], &b[j * N..][..N]);
+        let error = norm2(
+            &x[j * N..][..N]
+                .iter()
+                .zip(&reference)
+                .map(|(u, v)| u - v)
+                .collect::<Vec<_>>(),
+        );
+        let kappa = spectra[g][N - 1] / spectra[g][0];
+        let drift = N as f64 * eps * kappa;
+        let bar = (TOL + drift) / spectra[g][0] + N as f64 * eps * kappa * norm2(&reference);
+        let bound = cg_bound(spectra[g][N - 1] / spectra[g][M], 1.0, TOL);
+        let (with, without) = (sweeps_of(&trace, j), sweeps_of(&plain_trace, j));
+        println!(
+            "group {g} column {j}: {with} sweeps deflated by the harvest (bound {bound}), \
+             {without} harvesting; true |r| {:.2e}, |x - x_ref| {error:.2e} against {bar:.2e}",
+            residuals[j]
+        );
+        assert!(
+            with <= bound,
+            "column {j}: {with} sweeps past the bound {bound}"
+        );
+        assert!(
+            residuals[j] <= TOL + drift,
+            "column {j}: true |r| {}",
+            residuals[j]
+        );
+        assert!(
+            error <= bar,
+            "column {j}: |x - x_ref| {error:e} against {bar:e}"
+        );
+    }
 }

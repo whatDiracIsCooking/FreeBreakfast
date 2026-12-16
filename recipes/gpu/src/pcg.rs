@@ -60,6 +60,21 @@
 //! gemms more, no product and no read. The caller computes AW: A's m
 //! products a group, once for as many solves as the space serves.
 //!
+//! **Harvest** ([`Deflation::Harvest`]; eigCG, Stathopoulos and
+//! Orginos, SIAM J. Sci. Comput. 32, 439 (2010)). A plain grouped solve
+//! can gather the W a later one deflates by, from the first column of
+//! each group, with no product. Its vectors `v_k = s_k / √(r_k·s_k)`
+//! satisfy `Vᵀ A V = T`, the Lanczos tridiagonal of its α and β with
+//! off-diagonals `−√β_k / α_k`, and `Vᵀ M⁻¹ V = I`, so `T y = θ y` gives
+//! `u = V y` with `M A u ≈ θ u`. The window holds at most `3 m` vectors;
+//! full, it restarts on the m smallest Ritz vectors of T and the m of T
+//! without its newest vector, orthonormalized (at most 2m kept, a
+//! direction under 1e-10 after the others dropped), V ← V Q and
+//! T ← Qᵀ T Q, the next vector coupled to the kept ones by the old
+//! newest vector's row of Q. At the end the m smallest Ritz vectors of
+//! the window are the group's W; a window under m vectors is
+//! `Numerical`.
+//!
 //! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
 //! in `mem_budget` and again in the body: on gpu0, `r` and `p`, `n × k` each,
 //! the operator's gathered input and its output, `n × k` each at most, the
@@ -119,14 +134,17 @@ pub struct Pcg {
 }
 
 /// The tenants of a deflation over `m` vectors a group, `groups` groups:
-/// each group's `(WᵀAW)⁻¹` on the device and its host end, and two
-/// m-vectors.
+/// each group's `(WᵀAW)⁻¹` on the device and its host end, two
+/// m-vectors, and a harvest's windows of `WINDOW m` vectors a group and
+/// its restart's `2 m`.
 struct DeflationSpans {
     m: usize,
     groups: usize,
     inverse: Span<f64>,
     t: Span<f64>,
     h_inverse: Span<f64>,
+    window: Span<f64>,
+    restart: Span<f64>,
 }
 
 /// [`DeflationSpans`] carved.
@@ -137,6 +155,22 @@ struct Deflated<'a> {
     t: DeviceScratch<'a, f64>,
     /// The host end, home between turns; `None` once a read has failed.
     h: Option<PinnedScratch<'a, f64>>,
+    window: DeviceScratch<'a, f64>,
+    restart: DeviceScratch<'a, f64>,
+}
+
+/// A harvest's window, in vectors, over the m it keeps: a restart keeps
+/// `2 m` of `WINDOW m` (the module's "Harvest").
+const WINDOW: usize = 3;
+
+/// What a deflated grouped solve does with its layout's tenants
+/// ([`Solver::solve_grouped`], the module's "Deflation" and "Harvest").
+pub enum Deflation<'s, 'p> {
+    /// Harvest each group's m smallest Ritz vectors of `M A`, from the
+    /// group's first column, into group g's `n m` at `g n m` of the slice.
+    Harvest(&'s mut PartMut<'p, f64>),
+    /// Deflate by W and AW, every group's m vectors at `g n m` of each.
+    By(&'s Part<'p, f64>, &'s Part<'p, f64>),
 }
 
 /// The solve's tenants carved from a lease for one body
@@ -182,10 +216,13 @@ impl Pcg {
 
     /// These tenants and a deflation's for [`Solver::solve_grouped`]
     /// over `m` vectors a group and `groups` groups, after what `device`
-    /// and `pinned` already hold: `m² groups + 2 m` doubles of gpu0's
-    /// device scratch and `m² groups` of its pinned (the module's
-    /// "Deflation").
-    #[requires(fits_i32!(self.n.checked_mul(m)), "a group's n × m vectors fit a 32-bit index")]
+    /// and `pinned` already hold: `m² max(groups, 6) + 2 m + n m (3 groups
+    /// + 2)` doubles of gpu0's device scratch and `m² max(groups, 6)` of
+    /// its pinned (the module's "Deflation" and "Harvest").
+    #[requires(
+        fits_i32!(self.n.checked_mul(WINDOW * m)),
+        "a group's window of n × 3m vectors fits a 32-bit index"
+    )]
     #[debug_requires(le!(1, m) && le!(1, groups), "a vector, and a group")]
     #[must_use]
     pub fn deflating(
@@ -198,9 +235,11 @@ impl Pcg {
         self.deflation = Some(DeflationSpans {
             m,
             groups,
-            inverse: device.span(m * m * groups),
+            inverse: device.span(m * m * groups.max(2 * WINDOW)),
             t: device.span(2 * m),
-            h_inverse: pinned.span(m * m * groups),
+            h_inverse: pinned.span(m * m * groups.max(2 * WINDOW)),
+            window: device.span(self.n * WINDOW * m * groups),
+            restart: device.span(self.n * 2 * m),
         });
         self
     }
@@ -228,6 +267,8 @@ impl Pcg {
                 inverse: scratch.device(GPU0, d.inverse),
                 t: scratch.device(GPU0, d.t),
                 h: Some(scratch.pinned(GPU0, d.h_inverse)),
+                window: scratch.device(GPU0, d.window),
+                restart: scratch.device(GPU0, d.restart),
             }),
         }
     }
@@ -309,14 +350,19 @@ impl Solver<'_> {
     /// and β it read (#4288: whether a deflation would cut the sweeps),
     /// which costs no product and moves nothing.
     ///
-    /// With `deflation`, `(W, AW)`, the solve is deflated (the module's
-    /// "Deflation"): group g's m vectors `W_g` at `g n m` of W, n each,
-    /// and their images under the group's A at the same place of AW, the
-    /// layout's m and groups ([`Pcg::deflating`]).
+    /// With [`Deflation::By`] `(W, AW)` the solve is deflated (the
+    /// module's "Deflation"): group g's m vectors `W_g` at `g n m` of W,
+    /// n each, and their images under the group's A at the same place of
+    /// AW, the layout's m and groups ([`Pcg::deflating`]). With
+    /// [`Deflation::Harvest`] it is the plain solve, and each group's
+    /// first column harvests its m smallest Ritz vectors of `M A` into
+    /// the slice at `g n m` when it ends (the module's "Harvest").
     ///
     /// # Errors
-    /// [`Solver::solve`]'s, and a `Divergence` naming `step` and the
-    /// group when a group's `WᵀAW` is not positive definite.
+    /// [`Solver::solve`]'s; a `Divergence` naming `step` and the group
+    /// when a group's `WᵀAW` is not positive definite; a `Numerical`
+    /// naming them when a harvesting column ends with fewer than m
+    /// vectors in its window.
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
@@ -334,11 +380,18 @@ impl Solver<'_> {
     )]
     #[debug_requires(
         deflation.is_none() || self.deflation.as_ref().is_some_and(|d| {
-            let (w, aw) = deflation.unwrap();
             let whole = self.n * d.m * d.groups;
-            whole <= w.len() && whole <= aw.len() && (0..residuals.len()).all(|j| of(j) < d.groups)
+            let held = match &deflation {
+                Some(Deflation::By(w, aw)) => whole <= w.len() && whole <= aw.len(),
+                Some(Deflation::Harvest(w)) => {
+                    whole <= w.len() && (0..d.groups).all(|g| (0..residuals.len()).any(|j| of(j) == g))
+                }
+                None => true,
+            };
+            held && (0..residuals.len()).all(|j| of(j) < d.groups)
         }),
-        "a deflation takes the layout's, W and AW hold every group's, and each column's group is one"
+        "a deflation takes the layout's, its spaces hold every group's, each column's group is \
+         one, and a harvest has a column of each group"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -355,7 +408,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations): (f64, usize),
-        (residuals, deflation): (&mut [f64], Option<Spaces<'_, '_>>),
+        (residuals, deflation): (&mut [f64], Option<Deflation<'_, '_>>),
         op: &mut impl LinearOperator,
     ) -> Result<usize> {
         self.recurrence(
@@ -391,7 +444,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
-        (residuals, ritz, deflation): (&mut [f64], bool, Option<Spaces<'_, '_>>),
+        (residuals, ritz, deflation): (&mut [f64], bool, Option<Deflation<'_, '_>>),
         mut op: impl FnMut(
             &mut Held<'_>,
             &[usize],
@@ -450,7 +503,16 @@ impl Solver<'_> {
         gpu.stream().zero(&mut part_mut(x, 0, nk))?;
         gpu.stream()
             .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
-        let mut deflation = deflation.zip(tenants.as_mut());
+        let (mut deflation, mut harvest) = match (deflation, tenants.as_mut()) {
+            (Some(Deflation::By(w, aw)), Some(d)) => (Some(((w, aw), d)), None),
+            (Some(Deflation::Harvest(into)), Some(d)) => {
+                let windows = (0..d.groups)
+                    .map(|g| Window::new((0..k).find(|&j| of(j) == g).unwrap_or(k), d.m))
+                    .collect();
+                (None, Some(Harvest { into, d, windows }))
+            }
+            _ => (None, None),
+        };
         if let Some((spaces, d)) = deflation.as_mut() {
             if let Err(error) = invert(gpu, step, n, *spaces, d) {
                 *home = Some(h);
@@ -492,6 +554,12 @@ impl Solver<'_> {
         *home_one = Some(h_one);
         for j in 0..k {
             (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
+        }
+        if let Some(harvest) = harvest.as_mut() {
+            for g in 0..harvest.windows.len() {
+                let j = harvest.windows[g].column;
+                harvest.append(gpu, n, g, &part(&*p, j * n, n), (rs[j], None))?;
+            }
         }
 
         // ‖b‖ of each column, which the fp32 phase's bound ρ scales.
@@ -617,6 +685,9 @@ impl Solver<'_> {
                 if let Some((alphas, _)) = lanczos.get_mut(j) {
                     alphas.push(alpha);
                 }
+                if let Some(harvest) = harvest.as_mut() {
+                    harvest.step(gpu, n, j, alpha)?;
+                }
                 axpy(
                     gpu,
                     n,
@@ -683,8 +754,23 @@ impl Solver<'_> {
                         &mut part_mut(p, j * n, n),
                     )?;
                 }
+                if let Some(harvest) = harvest.as_mut()
+                    && let Some(g) = harvest.windows.iter().position(|w| w.column == j)
+                {
+                    harvest.append(
+                        gpu,
+                        n,
+                        g,
+                        &part(&*product, i * n, n),
+                        (h[m + i], Some(beta)),
+                    )?;
+                }
                 rs[j] = h[m + i];
             }
+        }
+
+        if let Some(harvest) = harvest {
+            harvest.finish(held.gpu(GPU0), step, n)?;
         }
 
         for (j, (alphas, betas)) in lanczos.iter().enumerate() {
@@ -754,9 +840,279 @@ impl Solver<'_> {
     }
 }
 
-/// A deflated grouped solve's `(W, AW)`, every group's
-/// ([`Solver::solve_grouped`]).
-pub type Spaces<'s, 'p> = (&'s Part<'p, f64>, &'s Part<'p, f64>);
+/// A deflation's W and AW, every group's.
+type Spaces<'s, 'p> = (&'s Part<'p, f64>, &'s Part<'p, f64>);
+
+/// One group's harvest window (the module's "Harvest"): its column, the
+/// vectors it holds and their projected A, `T`, `WINDOW m` square and
+/// column-major on the host.
+struct Window {
+    /// The group's first column.
+    column: usize,
+    /// The vectors held, each `z / √(r·z)` or a restart's combination.
+    size: usize,
+    t: Vec<f64>,
+    /// The newest vector's α, once its step is taken.
+    alpha: f64,
+    /// The α and β before the newest vector's, which its diagonal takes.
+    previous: Option<(f64, f64)>,
+    /// After a restart, the last vector before it in the kept basis: the
+    /// next vector's coupling.
+    couple: Option<Vec<f64>>,
+}
+
+impl Window {
+    fn new(column: usize, m: usize) -> Window {
+        let size = WINDOW * m;
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "a harvest's projected A, (3m)² doubles a group"
+        )]
+        let t = vec![0.0; size * size];
+        Window {
+            column,
+            size: 0,
+            t,
+            alpha: f64::NAN,
+            previous: None,
+            couple: None,
+        }
+    }
+}
+
+/// A harvest over the layout's windows, into the caller's slice.
+struct Harvest<'h, 'p, 'a> {
+    into: &'h mut PartMut<'p, f64>,
+    d: &'h mut Deflated<'a>,
+    windows: Vec<Window>,
+}
+
+impl Harvest<'_, '_, '_> {
+    /// Group g's window takes the vector `s / √rs`, `s` the column's
+    /// preconditioned residual and `rs` its `r·s`, coupled to the one
+    /// before it by `−√β / α` when there is one (`beta`).
+    fn append(
+        &mut self,
+        gpu: &GpuResources,
+        n: usize,
+        g: usize,
+        s: &impl DeviceSlice<f64>,
+        (rs, beta): (f64, Option<f64>),
+    ) -> Status {
+        let (m, window) = (self.d.m, &mut self.windows[g]);
+        let order = WINDOW * m;
+        let at = window.size;
+        let column = (g * order + at) * n;
+        // In range: `deflating` refused an n 3m past i32.
+        let ni = n as i32;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            1,
+            1.0 / rs.sqrt(),
+            s,
+            ni,
+            0.0,
+            s,
+            ni,
+            &mut part_mut(&mut self.d.window, column, n),
+            ni,
+        )?;
+        if let Some(beta) = beta {
+            let off = -beta.sqrt() / window.alpha;
+            match window.couple.take() {
+                Some(couple) => {
+                    for (i, c) in couple.iter().enumerate() {
+                        window.t[i + order * at] = off * c;
+                        window.t[at + order * i] = off * c;
+                    }
+                }
+                None => {
+                    window.t[(at - 1) + order * at] = off;
+                    window.t[at + order * (at - 1)] = off;
+                }
+            }
+            window.previous = Some((window.alpha, beta));
+        }
+        window.size += 1;
+        Ok(())
+    }
+
+    /// Column j's step α: its window's newest vector's diagonal, and a
+    /// restart when the window is full.
+    fn step(&mut self, gpu: &GpuResources, n: usize, j: usize, alpha: f64) -> Status {
+        let Some(g) = self.windows.iter().position(|w| w.column == j) else {
+            return Ok(());
+        };
+        let m = self.d.m;
+        let order = WINDOW * m;
+        let window = &mut self.windows[g];
+        let at = window.size - 1;
+        window.t[at + order * at] = 1.0 / alpha + window.previous.map_or(0.0, |(a, b)| b / a);
+        window.alpha = alpha;
+        if window.size < order {
+            return Ok(());
+        }
+        // The restart: the m smallest Ritz vectors of the window and of
+        // the window without its newest vector, orthonormal, as its basis.
+        let (whole, _) = smallest(&window.t, order, order, m);
+        let (before, _) = smallest(&window.t, order, order - 1, m);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a restart's 2m coefficient columns of order 3m"
+        )]
+        let mut q: Vec<Vec<f64>> = Vec::with_capacity(2 * m);
+        for mut v in whole.into_iter().chain(before) {
+            v.resize(order, 0.0);
+            for u in &q {
+                let dot: f64 = u.iter().zip(&v).map(|(a, b)| a * b).sum();
+                v.iter_mut().zip(u).for_each(|(e, f)| *e -= dot * f);
+            }
+            let norm = v.iter().map(|e| e * e).sum::<f64>().sqrt();
+            if norm > 1e-10 {
+                v.iter_mut().for_each(|e| *e /= norm);
+                q.push(v);
+            }
+        }
+        let kept = q.len();
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "a restart's coefficients and projected A, of order 3m"
+        )]
+        let (mut coefficients, mut t) = (vec![0.0; order * kept], vec![0.0; order * order]);
+        for (c, v) in q.iter().enumerate() {
+            coefficients[c * order..][..order].copy_from_slice(v);
+        }
+        for a in 0..kept {
+            for b in 0..kept {
+                let mut sum = 0.0;
+                for i in 0..order {
+                    for l in 0..order {
+                        sum += q[a][i] * window.t[i + order * l] * q[b][l];
+                    }
+                }
+                t[a + order * b] = sum;
+            }
+        }
+        window.t = t;
+        window.couple = Some(q.iter().map(|v| v[order - 1]).collect());
+        window.size = kept;
+        // V Q into the restart's tenant, then back to the window's head.
+        let d = &mut *self.d;
+        let window = part(&d.window, g * order * n, order * n);
+        combine(
+            gpu,
+            n,
+            (&window, order, kept),
+            &coefficients,
+            (&mut d.h, &mut d.inverse),
+            &mut part_mut(&mut d.restart, 0, n * kept),
+        )?;
+        gpu.stream().copy_device(
+            &mut part_mut(&mut d.window, g * order * n, n * kept),
+            &part(&d.restart, 0, n * kept),
+        )
+    }
+
+    /// Each group's m smallest Ritz vectors of its window into the slice.
+    ///
+    /// # Errors
+    /// A `Numerical` naming `step` and the group when its window holds
+    /// fewer than m vectors; an enqueue's or a launch's failure.
+    fn finish(self, gpu: &GpuResources, step: &str, n: usize) -> Status {
+        let Harvest { into, d, windows } = self;
+        let m = d.m;
+        let order = WINDOW * m;
+        for (g, window) in windows.iter().enumerate() {
+            if window.size < m {
+                return Err(Error::numerical(format!(
+                    "{step}: the harvest of group {g} holds {} vectors, fewer than its {m}",
+                    window.size
+                )));
+            }
+            let (vectors, values) = smallest(&window.t, order, window.size, m);
+            log::debug!(
+                "{step}: group {g}'s harvest, {m} Ritz values of M A over a window of {}: {}",
+                window.size,
+                values
+                    .iter()
+                    .map(|v| format!("{v:.4e}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            #[allow(
+                clippy::disallowed_macros,
+                reason = "the harvest's m coefficient columns of order 3m"
+            )]
+            let mut y = vec![0.0; window.size * m];
+            for (c, v) in vectors.iter().enumerate() {
+                y[c * window.size..][..window.size].copy_from_slice(&v[..window.size]);
+            }
+            combine(
+                gpu,
+                n,
+                (
+                    &part(&d.window, g * order * n, window.size * n),
+                    window.size,
+                    m,
+                ),
+                &y,
+                (&mut d.h, &mut d.inverse),
+                &mut part_mut(into, g * n * m, n * m),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// `into = V C` for the `n × order` V and the host `order × columns` C,
+/// C uploaded through the deflation's host end into its device tenant.
+fn combine(
+    gpu: &GpuResources,
+    n: usize,
+    (v, order, columns): (&Part<'_, f64>, usize, usize),
+    c: &[f64],
+    (home, tenant): (
+        &mut Option<PinnedScratch<'_, f64>>,
+        &mut DeviceScratch<'_, f64>,
+    ),
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let mut staged = home
+        .take()
+        .expect("the deflation's host end is home: no earlier read failed");
+    staged[..order * columns].copy_from_slice(c);
+    let mut to = part_mut(tenant, 0, order * columns);
+    *home = Some(turn_read!(gpu.stream().upload(&mut to, staged)?)?);
+    // In range: `deflating` refused an n 3m past i32, and order and
+    // columns are at most 3m.
+    let (ni, oi, ci) = (n as i32, order as i32, columns as i32);
+    gpu.gemm(OP_N, OP_N, ni, ci, oi, 1.0, v, ni, &to, oi, 0.0, into, ni)
+}
+
+/// The `count` smallest eigenpairs of the leading `size × size` block of
+/// the `order`-square column-major `t`: each vector `size` long, and the
+/// values ascending.
+fn smallest(t: &[f64], order: usize, size: usize, count: usize) -> (Vec<Vec<f64>>, Vec<f64>) {
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "a window's block and its rotations, of order 3m"
+    )]
+    let (mut a, mut vectors) = (vec![0.0; size * size], vec![0.0; size * size]);
+    for c in 0..size {
+        a[c * size..][..size].copy_from_slice(&t[c * order..][..size]);
+    }
+    crate::davidson::jacobi(&mut a, &mut vectors, size);
+    let order_of = crate::davidson::ascending(&a, size);
+    let take = order_of.iter().take(count.min(size));
+    (
+        take.clone()
+            .map(|&c| vectors[c * size..][..size].to_vec())
+            .collect(),
+        take.map(|&c| a[c + size * c]).collect(),
+    )
+}
 
 /// Each group's `(WᵀAW)⁻¹` into `d`'s device tenant, by one read of
 /// `WᵀAW` and a host Cholesky ([`spd_inverse`]).
