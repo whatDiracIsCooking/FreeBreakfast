@@ -65,8 +65,10 @@
 //! - **Each root's own RDMs** as above at (c_r, ċ_r), dm2 and dm1 dm3's
 //!   traces.
 //! - **Each ordered pair's** transition dm3, ⟨ċ_M|E E E|c_N⟩ +
-//!   ⟨c_M|E E E|ċ_N⟩, by the bra/ket build, dm2 and dm1 its traces; no f3,
-//!   as the value has none.
+//!   ⟨c_M|E E E|ċ_N⟩, by the bra/ket build for M < N and, for M > N, the
+//!   pair (N, M)'s reversed (#4004: the reversal is linear, so the
+//!   tangent of (I, J)'s reversed is (J, I)'s), dm2 and dm1 its traces; no
+//!   f3, as the value has none.
 //! - **γ_SA's tangent in the shared dm1**, then g, ε_SA and f^SA's blocks
 //!   by the table's product rule over it, the traces left out:
 //!
@@ -1242,19 +1244,31 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
                 &mut work,
             )?;
         }
-        // Each ordered pair's transition RDMs.
+        // Each ordered pair's transition RDMs: a pair (J, I) with J > I
+        // its (I, J)'s dm3 tangent reversed (#4004), the tangent of the
+        // reversal [`qd_adjoint::reverse_dm3`] carries, through the spare's
+        // a⁶; the traces of either.
         for (p, (bra, ket)) in off_diagonal(n).enumerate() {
-            let mut block = part_mut(&mut rdms_t, n * own + p * pair, pair);
+            let (before, mut from_p) = split_at_mut(&mut rdms_t, n * own + p * pair);
+            let mut block = part_mut(&mut from_p, 0, pair);
             let (mut dm12, mut dm3) = split_at_mut(&mut block, a2 + a4);
-            dm3_tangent(
-                gpu,
-                (sets, a),
-                (c(bra), cd(bra)),
-                (c(ket), cd(ket)),
-                &mut dm3,
-                &mut spare,
-                &mut work,
-            )?;
+            if bra > ket {
+                let mirror = n * own + (ket * (n - 1) + bra - 1) * pair + a2 + a4;
+                let from = part(&before, mirror, a6);
+                let mut tmp = part_mut(&mut spare.more, 0, a6);
+                let mut dm3 = part_mut(&mut dm3, 0, a6);
+                qd_adjoint::reverse_dm3(gpu, a, &from, &mut tmp, &mut dm3)?;
+            } else {
+                dm3_tangent(
+                    gpu,
+                    (sets, a),
+                    (c(bra), cd(bra)),
+                    (c(ket), cd(ket)),
+                    &mut dm3,
+                    &mut spare,
+                    &mut work,
+                )?;
+            }
             traces(
                 gpu,
                 (a, per_electron),

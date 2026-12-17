@@ -373,7 +373,7 @@ fn reversal_pass(
 /// transition dm3 is the pair (I, J)'s reversed, since `E_pqᵀ = E_qp` for
 /// real vectors, `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr E_qp|J⟩`. The four
 /// passes ([`reversal_pass`]) go through `tmp` and `to`, each `a⁶` long.
-fn reverse_dm3(
+pub(super) fn reverse_dm3(
     gpu: &GpuResources,
     a: usize,
     from: &Part<'_, f64>,
