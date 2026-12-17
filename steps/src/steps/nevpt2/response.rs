@@ -232,7 +232,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             (&sets, (energies, weights, vectors), tolerance),
             |held, point| {
                 let Point {
-                    strings,
+                    mut roots,
                     e_core,
                     sigma,
                     into,
@@ -242,20 +242,21 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     diagonal,
                     mut h_b,
                 } = point;
-                // B on its host end alone (`layout`'s), which the builders
-                // and z^c read a batch at a time.
-                let (m2, q) = (m * m, dims.eri.n_aux);
-                let integrals = (integrals.0, BMo::Host(&h_b[..q * m2]));
+                // B on its host end alone (`layout`'s), the builders' and z^c's in batches.
+                let integrals = (integrals.0, BMo::Host(&h_b[..dims.eri.n_aux * m * m]));
                 let solve = scope!(info, "lagrangian");
                 let mut lagrange = t.lagrangian.carve(scratch);
                 let mut info = scratch.device(GPU0, t.walk_info);
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
                 let mut dropped = [0u64; 8];
                 let counts = f.counts;
-                // A Hessian's run refuses PC's thin kept classes in the walk,
-                // before the Lagrangian is solved.
+                // A Hessian's run refuses PC's thin kept classes in the walk
+                // before the Lagrangian is solved, and declares no parity.
                 let hessian =
                     (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
+                if hessian {
+                    roots.1.1 = fb_ci::rdm::Parity::None;
+                }
                 // Λ on the host, the `Output`'s (`layout`'s leaves it no span
                 // on gpu0).
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev);
@@ -268,12 +269,11 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
                     let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
-                    let point = (integrals, (strings, vectors), (weights, energies));
                     // The QD point once, the state's and the coupling's.
                     let spectrum = qd::spectrum(
                         &mut lagrange,
                         held,
-                        point,
+                        (integrals, roots, (weights, energies)),
                         (floor, &counts),
                         (&mut host_info, &mut info),
                     )?;
@@ -287,7 +287,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             &mut lagrange,
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), integrals, (strings, vectors), (weights, energies)),
+                            ((c, h), integrals, roots, (weights, energies)),
                             (floor, &counts, k, &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
@@ -310,7 +310,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut lagrange, (spans, scratch)),
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), integrals, (strings, vectors), (weights, energies)),
+                            ((c, h), integrals, roots, (weights, energies)),
                             ((nc, a), (e_core, into)),
                             (floor, &counts, mult_ediff, &mut dynamic),
                             (&spectrum, solves_state),
@@ -330,7 +330,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (&dims.eri, &shared.basis),
                         held,
                         (c, h, integrals.0, integrals.1),
-                        (strings, part(&vectors, 0, dim)),
+                        (roots.0, (part(&vectors, 0, dim), roots.1.1)),
                         |gpu,
                          built: &Built<'_>,
                          source,

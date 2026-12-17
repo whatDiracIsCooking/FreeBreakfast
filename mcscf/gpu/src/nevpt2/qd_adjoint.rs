@@ -665,6 +665,8 @@ fn build_forward(
 /// (`Cᵀ h C`, `n_mo²` row-major), `b_mo` (B over every orbital,
 /// [`super::adjoint::BMo`], whole on gpu0 or on its host end) and the unit CI vectors `vectors` over `alpha`
 /// and `beta` in the full layout, root r at `[r n_det, (r + 1) n_det)`,
+/// each of the swap `parity` its caller declares (`rdm3`'s and
+/// `trans_rdm3`'s, `fb_ci::rdm::Parity`),
 /// into `arrays` on `gpu`'s stream (the module's "The functional"), its
 /// first [`arrays_len`] doubles, with `scratch` of
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
@@ -695,7 +697,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     weights: &[f64],
     (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -706,7 +708,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         weights,
         (h_mo, b_mo.into()),
         strings,
-        vectors,
+        (vectors, parity),
         arrays,
         host,
         scratch,
@@ -747,7 +749,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     weights: &[f64],
     (h_mo, b_mo): (Part<'_, f64>, &[f64]),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -758,7 +760,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         weights,
         (h_mo, BMo::Host(b_mo)),
         strings,
-        vectors,
+        (vectors, parity),
         arrays,
         host,
         scratch,
@@ -782,7 +784,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     weights: &[f64],
     (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -834,7 +836,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (f, s, need),
             (h_mo, b_mo),
             strings,
-            None::<&Part<'_, f64>>,
+            None::<(&Part<'_, f64>, Parity)>,
             &mut shared,
             host,
             scratch,
@@ -857,7 +859,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 rdm3(
                     gpu,
                     strings,
-                    (&vector(r), Parity::None),
+                    (&vector(r), parity),
                     &eri,
                     &mut dm3,
                     &mut f3ca,
@@ -895,7 +897,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         gpu,
                         strings,
                         (&vector(bra), &vector(ket)),
-                        (Parity::None, Parity::None),
+                        (parity, parity),
                         (&mut dm1, &mut dm2, &mut dm3),
                         &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w)),
                     )?;
@@ -1049,6 +1051,7 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 /// # use fb_core::error_handling::Result;
 /// # use fb_core_gpu::budget::PinnedBuf;
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
+/// # use fb_ci::rdm::Parity;
 /// # use fb_ci::strings::DeviceStringSet;
 /// # use fb_mcscf::nevpt2::adjoint::Functional;
 /// # use fb_mcscf::nevpt2::qd_adjoint::{QdAdjoint, qd_adjoint};
@@ -1061,6 +1064,7 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 /// #     integrals: (Part<'_, f64>, Part<'_, f64>),
 /// #     strings: (&DeviceStringSet, &DeviceStringSet),
 /// #     vectors: Part<'_, f64>,
+/// #     parity: Parity,
 /// #     buffers: (PartMut<'_, f64>, PartMut<'_, f64>),
 /// #     out: (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
 /// #     host: &mut Option<PinnedBuf<f64>>,
@@ -1076,7 +1080,7 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 ///     &weights,
 ///     integrals,
 ///     strings,
-///     &vectors,
+///     (&vectors, parity),
 ///     |qd, bars, lambda, transition, host, scratch| {
 ///         sc_effective_hamiltonian_adjoint(
 ///             gpu, &f.counts, &qd.blocks(), &qd.pairs(), &w, Batch::Budget, bars, lambda,
@@ -1122,7 +1126,7 @@ pub fn qd_adjoint<'b, H, T>(
     weights: &[f64],
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [EnergyBars<'_>],
@@ -1150,7 +1154,7 @@ where
         weights,
         integrals,
         strings,
-        vectors,
+        (vectors, parity),
         |qd, bars, onto, handoff, host, scratch| match onto {
             WalkOnto::Whole(lambda, frozen) => {
                 walk(qd, bars, (lambda, frozen), handoff, host, scratch)
@@ -1198,7 +1202,7 @@ pub fn qd_adjoint_rows<'b, H, T>(
     weights: &[f64],
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [EnergyBars<'_>],
@@ -1225,7 +1229,7 @@ where
         weights,
         integrals,
         strings,
-        vectors,
+        (vectors, parity),
         |qd, bars, onto, handoff, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(qd, bars, blocks, handoff, host, scratch),
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
@@ -1277,7 +1281,7 @@ pub fn qd_adjoint_seeds<'b, H, T: Clone>(
     weights: &[f64],
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [&mut [EnergyBars<'_>]],
@@ -1311,7 +1315,7 @@ where
         weights,
         (integrals.0, integrals.1.into()),
         strings,
-        vectors,
+        (vectors, parity),
         |qd, _, sets, ontos, handoff, host, scratch| {
             let mut targets = Vec::new();
             for onto in ontos {
@@ -1363,7 +1367,7 @@ pub fn qd_adjoint_rows_seeds<'b, H, T: Clone>(
     weights: &[f64],
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [&mut [EnergyBars<'_>]],
@@ -1393,7 +1397,7 @@ where
         weights,
         (integrals.0, integrals.1.into()),
         strings,
-        vectors,
+        (vectors, parity),
         |qd, _, sets, ontos, handoff, host, scratch| {
             let mut targets = Vec::new();
             for onto in ontos {
@@ -1483,7 +1487,7 @@ pub fn qd_adjoint_streamed<H, T>(
     weights: &[f64],
     (h_mo, b_mo): (Part<'_, f64>, &[f64]),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &Streamed<'_, H>,
@@ -1512,7 +1516,7 @@ where
         weights,
         (h_mo, BMo::Host(b_mo)),
         strings,
-        vectors,
+        (vectors, parity),
         |qd, source, bars, onto, handoff, host, scratch| match (onto, source) {
             (WalkOnto::Streamed(target), Some(source)) => {
                 walk(qd, source, bars, target, handoff, host, scratch)
@@ -1545,7 +1549,7 @@ pub(super) fn adjoint_at<'b, H, T>(
     weights: &[f64],
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         &mut [EnergyBars<'_>],
@@ -1572,7 +1576,7 @@ where
         weights,
         (integrals.0, integrals.1.into()),
         strings,
-        vectors,
+        (vectors, parity),
         |qd, _, bars, onto, handoff, host, scratch| walk(qd, bars, onto, handoff, host, scratch),
         (arrays, bars),
         (h_bar, lambda, y),
@@ -1604,7 +1608,7 @@ pub(super) fn adjoint_in<H, T>(
     weights: &[f64],
     integrals: (Part<'_, f64>, BMo<'_>),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         Option<&Streamed<'_, H>>,
@@ -1636,7 +1640,7 @@ where
         weights,
         integrals,
         strings,
-        vectors,
+        (vectors, parity),
         |qd, source, sets, ontos, handoff, host, scratch| {
             let onto = ontos.into_iter().next().ok_or_else(other_target)?;
             let bars = sets.first_mut().ok_or_else(other_target)?;
@@ -1701,7 +1705,7 @@ pub(super) fn adjoint_in_seeds<H, T>(
     weights: &[f64],
     (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vectors: &impl DeviceSlice<f64>,
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &QdBuilt<'_>,
         Option<&Streamed<'_, H>>,
@@ -1806,7 +1810,7 @@ where
                 weights,
                 (h_mo, b_mo),
                 strings,
-                vectors,
+                (vectors, parity),
                 arrays,
                 host,
                 scratch,

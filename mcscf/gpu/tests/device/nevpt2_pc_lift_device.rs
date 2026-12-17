@@ -387,7 +387,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
                 &f,
                 (p.h_mo, p.b_mo),
                 p.sets,
-                &part(&p.roots, 0, dim),
+                (&part(&p.roots, 0, dim), Parity::None),
                 arrays,
                 host,
                 scratch,

@@ -405,7 +405,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                             (&s.dims, &s.basis),
                             held,
                             (p.c, p.h_ao, p.h_mo, p.b_mo),
-                            (p.sets, p.roots),
+                            (p.sets, (p.roots, Parity::None)),
                             (p.weights, &p.energies, &pair),
                             |gpu, qd, bars, lambda, handoff, host, scratch| {
                                 water::qd_walk_at(
@@ -459,7 +459,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     tenants.qd_forward(
                         held.gpu(0),
                         (p.h_mo, p.b_mo),
-                        (p.sets, p.roots),
+                        (p.sets, (p.roots, Parity::None)),
                         p.weights,
                         |gpu, qd, end, scratch| {
                             let (blocks, all) = (qd.blocks(), qd.pairs());

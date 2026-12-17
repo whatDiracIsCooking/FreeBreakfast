@@ -57,6 +57,7 @@
 
 use std::sync::OnceLock;
 
+use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
@@ -431,7 +432,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         (&s.dims, &s.basis),
                         held,
                         point,
-                        (p.sets, p.roots),
+                        (p.sets, (p.roots, Parity::None)),
                         (&weights, &energies, &w),
                         walk!(),
                         (&mut *p.relaxed, &p.diagonal, TOLERANCE),
@@ -443,7 +444,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         (&s.dims, &s.basis),
                         held,
                         point,
-                        (p.sets, p.roots),
+                        (p.sets, (p.roots, Parity::None)),
                         (&weights, &energies, &w),
                         walk!(),
                         (&mut *p.relaxed, &p.diagonal, TOLERANCE),

@@ -31,6 +31,7 @@
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
@@ -130,7 +131,7 @@ impl PointLagrangian {
             (&s.dims, &s.basis),
             held,
             (p.c, p.h_ao, p.h_mo, BMo::Host(p.host_b)),
-            (p.sets, part(&p.roots, 0, dim)),
+            (p.sets, (part(&p.roots, 0, dim), Parity::None)),
             |gpu, built, source, bars, target, host, scratch| {
                 sc_adjoint::class_energies_adjoint(
                     gpu,

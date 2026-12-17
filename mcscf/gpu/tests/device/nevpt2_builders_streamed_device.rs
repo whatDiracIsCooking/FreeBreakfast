@@ -42,6 +42,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
@@ -232,7 +233,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &f,
                 (h_mo, part(&b_dev, 0, whole)),
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 &mut arrays,
                 &mut host,
                 &mut scratch,
@@ -246,7 +247,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &f,
                 (h_mo, &b[..]),
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 &mut arrays,
                 &mut host,
                 &mut scratch,
@@ -272,7 +273,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &f,
                 (h_mo, part(&b_dev, 0, whole)),
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 |built, energy_bars, blocks, host, scratch| {
                     class_energies_adjoint(
                         gpu,
@@ -306,7 +307,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &f,
                 (h_mo, &b[..]),
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 |built, source, energy_bars, blocks, host, scratch| {
                     class_energies_adjoint(
                         gpu,
@@ -387,7 +388,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &weights,
                 (h_mo, part(&b_dev, 0, whole)),
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 &mut arrays,
                 &mut host,
                 &mut scratch,
@@ -402,7 +403,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &weights,
                 (h_mo, &b[..]),
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 &mut arrays,
                 &mut host,
                 &mut scratch,
@@ -433,7 +434,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     &weights,
                     (h_mo, part(&b_dev, 0, whole)),
                     sets,
-                    &vectors,
+                    (&vectors, Parity::None),
                     |qd, energy_bars, blocks, transition, host, scratch| {
                         sc_effective_hamiltonian_adjoint(
                             gpu,
@@ -468,7 +469,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     &weights,
                     (h_mo, &b[..]),
                     sets,
-                    &vectors,
+                    (&vectors, Parity::None),
                     |qd, source, energy_bars, blocks, transition, host, scratch| {
                         sc_effective_hamiltonian_adjoint(
                             gpu,

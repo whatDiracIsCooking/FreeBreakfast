@@ -37,6 +37,7 @@
 
 use std::ops::DerefMut;
 
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -224,7 +225,7 @@ fn apart(
             &f,
             (p.h_mo, p.b_mo),
             p.sets,
-            &p.vector,
+            (&p.vector, Parity::None),
             |built, bars, lambda, host, scratch| {
                 walk_with(
                     walk,
@@ -413,7 +414,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                         (&s.dims, &s.basis),
                         held,
                         (p.c, p.h_ao, p.h_mo, p.b_mo),
-                        (p.sets, p.vector),
+                        (p.sets, (p.vector, Parity::None)),
                         |gpu, built, bars, lambda, host, scratch| {
                             walk_with(
                                 walk,

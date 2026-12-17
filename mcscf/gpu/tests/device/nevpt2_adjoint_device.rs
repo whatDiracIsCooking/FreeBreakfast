@@ -85,6 +85,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::rdm;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
@@ -980,7 +981,7 @@ impl Step<Run> for Probe {
                 &f,
                 integrals,
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 &mut arrays,
                 &mut out.staging,
                 &mut out.scratch,
@@ -1026,7 +1027,7 @@ impl Step<Run> for Probe {
                 &f,
                 integrals,
                 sets,
-                &vector,
+                (&vector, Parity::None),
                 Batch::Width(0),
                 &mut arrays,
                 &mut out.staging,
@@ -1095,7 +1096,7 @@ impl Step<Run> for Probe {
                 &f,
                 (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq)),
                 sets,
-                &part(&out.vector, 0, dim),
+                (&part(&out.vector, 0, dim), Parity::None),
                 |built, bars, lambda, host, scratch| {
                     class_energies_adjoint(
                         gpu,
@@ -1232,7 +1233,7 @@ impl Step<Run> for Probe {
                     &f,
                     (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq)),
                     sets,
-                    &part(&out.vector, 0, dim),
+                    (&part(&out.vector, 0, dim), Parity::None),
                     |built, bars, lambda, host, scratch| {
                         class_energies_adjoint(
                             gpu,
@@ -1307,7 +1308,7 @@ impl Step<Run> for Probe {
                     &f,
                     (part(&*mh, 0, m2), part(&*mb, 0, bq)),
                     sets,
-                    &part(&*mc, 0, dim),
+                    (&part(&*mc, 0, dim), Parity::None),
                     Batch::Width(0),
                     &mut part_mut(&mut out.arrays, 0, len),
                     &mut out.staging,

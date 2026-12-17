@@ -908,7 +908,8 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
             f,
             (h_mo, b_mo),
             sets,
-            &vector,
+            // The Hessian's callers do not carry the roots' parity yet: none.
+            (&vector, Parity::None),
             &mut arrays,
             host,
             &mut work,
@@ -1201,7 +1202,8 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
             weights,
             (h_mo, b_mo),
             sets,
-            vectors,
+            // The Hessian's callers do not carry the roots' parity yet: none.
+            (vectors, Parity::None),
             &mut arrays,
             host,
             &mut work,

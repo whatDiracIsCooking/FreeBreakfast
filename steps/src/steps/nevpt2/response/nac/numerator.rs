@@ -5,6 +5,7 @@
 //! at a time, each over the QD point's spectrum its caller ran once.
 
 use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
@@ -58,10 +59,13 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), integrals, (strings, vectors), (weights, energies)): (
+    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
-        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (&[f64], &[f64]),
     ),
     (pc, counts, mult_ediff): (Option<f64>, &Counts, bool),
@@ -89,7 +93,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         (manager, at),
         held,
         (c, h, integrals.0, integrals.1.into()),
-        (strings, vectors),
+        (strings, (vectors, parity)),
         (weights, energies, &pq.w),
         (pc, counts, &mut *host_info, &mut *info),
         (&mut *relaxed, diagonal, pq.tolerance(tolerance)),

@@ -7,6 +7,7 @@
 //! its record [`super::qd_record`]'s.
 
 use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
@@ -71,10 +72,13 @@ pub(super) fn solve<'a>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), integrals, (strings, vectors), (weights, energies)): (
+    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, BMo<'_>),
-        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (&[f64], &[f64]),
     ),
     (pc, counts, k, dynamic): (Option<f64>, &Counts, usize, &mut Option<Weighted<'_, '_>>),
@@ -114,7 +118,7 @@ pub(super) fn solve<'a>(
         (manager, at),
         held,
         (c, h, integrals.0, integrals.1),
-        (strings, vectors),
+        (strings, (vectors, parity)),
         (weights, energies, &w),
         (pc, counts, host_info, info),
         (relaxed, diagonal, tolerance),
@@ -154,9 +158,12 @@ pub(super) fn solve<'a>(
 pub(in crate::steps::nevpt2) fn spectrum<'b>(
     lagrange: &mut Tenants<'_>,
     held: &mut Held<'_>,
-    (integrals, (strings, vectors), (weights, energies)): (
+    (integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
-        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (&[f64], &[f64]),
     ),
     (pc, counts): (Option<f64>, &Counts),
@@ -170,7 +177,7 @@ pub(in crate::steps::nevpt2) fn spectrum<'b>(
         lagrange,
         held.gpu(GPU0),
         integrals,
-        (strings, vectors),
+        (strings, (vectors, parity)),
         weights,
         |gpu, built, blocks, host, scratch| {
             forward(

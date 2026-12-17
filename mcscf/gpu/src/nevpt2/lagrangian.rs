@@ -186,7 +186,7 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::rdm;
+use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
@@ -859,7 +859,10 @@ impl<'a> Tenants<'a> {
         &mut self,
         gpu: &GpuResources,
         (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         weights: &[f64],
         walk: impl FnOnce(
             &GpuResources,
@@ -885,7 +888,7 @@ impl<'a> Tenants<'a> {
                     weights,
                     (h_mo, b_mo),
                     strings,
-                    &roots,
+                    (&roots, parity),
                     &mut self.arrays,
                     &mut self.host,
                     &mut self.scratch,
@@ -938,7 +941,10 @@ impl<'a> Tenants<'a> {
         &mut self,
         gpu: &GpuResources,
         (h_mo, b_mo): (Part<'_, f64>, &[f64]),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         weights: &[f64],
         walk: impl FnOnce(
             &GpuResources,
@@ -966,7 +972,7 @@ impl<'a> Tenants<'a> {
                     weights,
                     (h_mo, b_mo),
                     strings,
-                    &roots,
+                    (&roots, parity),
                     &mut self.arrays,
                     &mut self.host,
                     &mut self.scratch,
@@ -1078,7 +1084,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
             &GpuResources,
@@ -1109,7 +1118,7 @@ impl<'a> Tenants<'a> {
             (dims, basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (strings, roots),
+            (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
@@ -1193,7 +1202,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
             &GpuResources,
@@ -1225,7 +1237,7 @@ impl<'a> Tenants<'a> {
             (dims, basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (strings, roots),
+            (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
@@ -1314,7 +1326,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
             &GpuResources,
@@ -1349,7 +1364,7 @@ impl<'a> Tenants<'a> {
             (dims, basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (strings, roots),
+            (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, source, bars, onto, handoff, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
@@ -1387,7 +1402,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         walk: impl FnOnce(
             &GpuResources,
@@ -1440,7 +1458,7 @@ impl<'a> Tenants<'a> {
                     weights,
                     (h_mo, b_mo.into()),
                     strings,
-                    &roots,
+                    (&roots, parity),
                     |built, source, bars, onto, handoff, host, scratch| {
                         walk(gpu, built, source, bars, onto, handoff, host, scratch)
                     },
@@ -1463,7 +1481,7 @@ impl<'a> Tenants<'a> {
                         weights,
                         (h_mo, BMo::Host(b)),
                         strings,
-                        &roots,
+                        (&roots, parity),
                         |built, source, bars, onto, handoff, host, scratch| {
                             walk(gpu, built, source, bars, onto, handoff, host, scratch)
                         },
@@ -1883,7 +1901,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         walk: impl FnOnce(
             &GpuResources,
             &Built<'_>,
@@ -1911,7 +1932,7 @@ impl<'a> Tenants<'a> {
             (dims, basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (strings, vector),
+            (strings, (vector, parity)),
             |gpu, built, _, bars, onto, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), host, scratch)
@@ -1992,7 +2013,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         walk: impl FnOnce(
             &GpuResources,
             &Built<'_>,
@@ -2023,7 +2047,7 @@ impl<'a> Tenants<'a> {
             (dims, basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (strings, vector),
+            (strings, (vector, parity)),
             |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
                     walk(gpu, built, source, bars, target, host, scratch)
@@ -2058,7 +2082,10 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             impl Into<BMo<'b>> + Copy,
         ),
-        (strings, vector): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         walk: impl FnOnce(
             &GpuResources,
             &Built<'_>,
@@ -2095,7 +2122,7 @@ impl<'a> Tenants<'a> {
                     &f,
                     (h_mo, b_mo),
                     strings,
-                    &vector,
+                    (&vector, parity),
                     |built, bars, onto, host, scratch| {
                         walk(gpu, built, None, bars, onto, host, scratch)
                     },
@@ -2115,7 +2142,7 @@ impl<'a> Tenants<'a> {
                         &f,
                         (h_mo, b),
                         strings,
-                        &vector,
+                        (&vector, parity),
                         |built, source, bars, target, host, scratch| {
                             let onto = WalkOnto::Streamed(target);
                             walk(gpu, built, Some(source), bars, onto, host, scratch)

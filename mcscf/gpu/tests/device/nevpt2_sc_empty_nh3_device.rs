@@ -60,6 +60,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
@@ -375,7 +376,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     &f,
                     (part(h_s, 0, m2), part(b_s, 0, qm2)),
                     p.sets,
-                    &part(c_s, 0, dim),
+                    (&part(c_s, 0, dim), Parity::None),
                     BATCH,
                     &mut bufs.arrays,
                     &mut bufs.host,

@@ -88,6 +88,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::rdm;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
@@ -950,7 +951,7 @@ impl Step<Run> for Probe {
             &f,
             integrals,
             sets,
-            &vector,
+            (&vector, Parity::None),
             &mut part_mut(&mut out.arrays, 0, total),
             &mut out.staging,
             &mut out.scratch,
