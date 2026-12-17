@@ -338,7 +338,8 @@ __global__ void __launch_bounds__(kFourWarps)
        at += stride) {
     const int64_t pq = at / n_det;
     const int64_t j = at % n_det;
-    d_bar[at] = phi_bar[(j * nn) + pq] + phi_plus_bar[(tri(pq / n, pq % n) * n_det) + j];
+    d_bar[at] = phi_bar[(j * nn) + pq] +
+                (phi_plus_bar != nullptr ? phi_plus_bar[(tri(pq / n, pq % n) * n_det) + j] : 0.0);
   }
 }
 
@@ -395,14 +396,15 @@ __device__ int64_t rs_major(const int64_t nn, const int64_t pq, const int64_t rs
 // terms onto Phi~-bar's row J, by atomics. B-bar is width x 3 n^2
 // row-major, Phi~-bar n_det x T row-major. With fold, column k is the
 // triangle element begin + k and its adds take its weight, as
-// combined.cu's gather_b_kernel scales its row.
+// combined.cu's gather_b_kernel scales its row; without with_w, B-bar is
+// R-bar alone, width x n^2, and Phi~-bar is not touched (trans_rdm3's B).
 template <bool Alpha>
 __global__ void __launch_bounds__(kFourWarps)
     gather_b_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                             const uint64_t *const alpha_links, const int32_t alpha_per,
                             const uint64_t *const beta_links, const int32_t beta_per,
                             const int32_t begin, const int32_t width, const bool fold,
-                            const double *const b_bar, double *const c_bar,
+                            const bool with_w, const double *const b_bar, double *const c_bar,
                             double *const phi_tilde_bar) {
   const int32_t per = Alpha ? alpha_per : beta_per;
   const int64_t items = static_cast<int64_t>(width) * per;
@@ -425,9 +427,12 @@ __global__ void __launch_bounds__(kFourWarps)
     const double s = scale * link_sign(l);
     const int64_t p = link_p(l);
     const int64_t q = link_q(l);
-    const double *const row = b_bar + (k * 3 * nn);
-    double *const tilde = phi_tilde_bar + (j * t_pairs);
+    const double *const row = b_bar + (k * (with_w ? 3 : 1) * nn);
     atomicAdd(c_bar + j, s * row[(q * n) + p]);
+    if (!with_w) {
+      continue;
+    }
+    double *const tilde = phi_tilde_bar + (j * t_pairs);
     for (int64_t i = 0; i < n; ++i) {
       atomicAdd(tilde + tri(i, p), s * row[nn + (q * n) + i]);
       atomicAdd(tilde + tri(i, q), s * row[(2 * nn) + (i * n) + p]);
@@ -481,17 +486,18 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The transpose of combined.cu's scatter_kernel for three blocks: Out-bar
-// (column-major 3 n^2 x columns) from the three tensors' bars, every
+// The transpose of combined.cu's scatter_kernel for one or three blocks:
+// Out-bar (column-major blocks n^2 x columns) from the tensors' bars, every
 // element written. Without the wedge the bars are n^6 row-major and column
 // rs n^2 + pq; with it pq-major packed, n^2 (n^2 + 1) / 2 x n^2, and the
 // column the rs-major wedge row of (pq, rs), pq >= rs.
 __global__ void __launch_bounds__(kFourWarps)
-    scatter_adjoint_kernel(const int64_t n, const bool wedge, const double *const x0,
-                           const double *const x1, const double *const x2, double *const out_bar) {
+    scatter_adjoint_kernel(const int64_t n, const int32_t blocks, const bool wedge,
+                           const double *const x0, const double *const x1, const double *const x2,
+                           double *const out_bar) {
   const int64_t nn = n * n;
   const int64_t n6 = nn * nn * nn;
-  const int64_t ld = 3 * nn;
+  const int64_t ld = blocks * nn;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
   for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < n6;
        at += stride) {
@@ -505,8 +511,10 @@ __global__ void __launch_bounds__(kFourWarps)
     const int64_t from = wedge ? (((pq * (pq + 1)) / 2 + rs) * nn) + tu : at;
     double *const to = out_bar + (column * ld) + tu;
     to[0] = x0[from];
-    to[nn] = x1[from];
-    to[2 * nn] = x2[from];
+    if (blocks == 3) {
+      to[nn] = x1[from];
+      to[2 * nn] = x2[from];
+    }
   }
 }
 
@@ -654,15 +662,15 @@ extern "C" fb_launch_status fb_adjoint_combined_gather_d_adjoint(
 
 /// The transpose of fb_fused_phi: d_bar, column-major n_det x n^2,
 /// overwritten from phi_bar (n_det x n^2 row-major) and phi_plus_bar
-/// (column-major n_det x T). Returns FB_LAUNCH_INVALID_ARGUMENT for an n
-/// outside 1 to 64, an n_det below 1 or a null pointer.
+/// (column-major n_det x T), a null phi_plus_bar a zero one (trans_rdm3's
+/// adjoint, which reads no Phi+). Returns FB_LAUNCH_INVALID_ARGUMENT for an
+/// n outside 1 to 64, an n_det below 1 or a null phi_bar or d_bar.
 extern "C" fb_launch_status fb_adjoint_combined_phi_adjoint(const wwr_stream stream,
                                                             const int32_t n, const int32_t n_det,
                                                             const double *const phi_bar,
                                                             const double *const phi_plus_bar,
                                                             double *const d_bar) {
-  if (n < 1 || n > kMaxOrbitals || n_det < 1 || phi_bar == nullptr || phi_plus_bar == nullptr ||
-      d_bar == nullptr) {
+  if (n < 1 || n > kMaxOrbitals || n_det < 1 || phi_bar == nullptr || d_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t items = int64_t{n} * n * n_det;
@@ -689,20 +697,22 @@ extern "C" fb_launch_status fb_adjoint_combined_eri_pairs_adjoint(const wwr_stre
 
 /// The transpose of fb_fused_gather_b over determinants [begin, begin +
 /// width), or with fold of combined_gather_b over triangle elements (n_alpha
-/// = n_beta): b_bar (width x 3 n^2) added onto c_bar (n_det) and
-/// phi_tilde_bar (n_det x T row-major) by atomics. Nothing is zeroed. Returns
+/// = n_beta): b_bar (width x 3 n^2, or without with_w width x n^2, R-bar
+/// alone) added onto c_bar (n_det) and, with with_w, phi_tilde_bar (n_det x
+/// T row-major) by atomics. Nothing is zeroed. Returns
 /// FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a bad shape or a
 /// null pointer.
 extern "C" fb_launch_status fb_adjoint_combined_gather_b_adjoint(
     const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
     const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
     const int32_t beta_per, const int32_t begin, const int32_t width, const bool fold,
-    const double *const b_bar, double *const c_bar, double *const phi_tilde_bar) {
+    const bool with_w, const double *const b_bar, double *const c_bar,
+    double *const phi_tilde_bar) {
   const int64_t columns = fold ? (int64_t{n_alpha} * (n_alpha + 1)) / 2 : int64_t{n_alpha} * n_beta;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (fold && n_alpha != n_beta) ||
       alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 || int64_t{begin} + width > columns ||
       alpha_links == nullptr || beta_links == nullptr || b_bar == nullptr || c_bar == nullptr ||
-      phi_tilde_bar == nullptr) {
+      (with_w && phi_tilde_bar == nullptr)) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   if (width == 0) {
@@ -712,14 +722,14 @@ extern "C" fb_launch_status fb_adjoint_combined_gather_b_adjoint(
   gather_b_adjoint_kernel<true>
       <<<capped(int64_t{width} * alpha_per), free_breakfast::kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, fold,
-          b_bar, c_bar, phi_tilde_bar);
+          with_w, b_bar, c_bar, phi_tilde_bar);
   if (const fb_launch_status status = last(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   gather_b_adjoint_kernel<false>
       <<<capped(int64_t{width} * beta_per), free_breakfast::kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, fold,
-          b_bar, c_bar, phi_tilde_bar);
+          with_w, b_bar, c_bar, phi_tilde_bar);
   return last();
 }
 
@@ -760,22 +770,22 @@ extern "C" fb_launch_status fb_adjoint_combined_gather_l2_adjoint(
   return last();
 }
 
-/// The transpose of combined_scatter for three blocks: out_bar, column-major
-/// 3 n^2 x (n^4, or under the wedge n^2 (n^2 + 1) / 2), overwritten from
-/// the three tensors' bars x0, x1, x2 (n^6 row-major, or pq-major packed
-/// under the wedge). Returns FB_LAUNCH_INVALID_ARGUMENT for an n outside 1
-/// to 64 or a null pointer.
-extern "C" fb_launch_status
-fb_adjoint_combined_scatter_adjoint(const wwr_stream stream, const int32_t n, const bool wedge,
-                                    const double *const x0, const double *const x1,
-                                    const double *const x2, double *const out_bar) {
-  if (n < 1 || n > kMaxOrbitals || x0 == nullptr || x1 == nullptr || x2 == nullptr ||
-      out_bar == nullptr) {
+/// The transpose of combined_scatter for blocks (1 or 3) blocks: out_bar,
+/// column-major blocks n^2 x (n^4, or under the wedge n^2 (n^2 + 1) / 2),
+/// overwritten from the tensors' bars x0, x1, x2 (n^6 row-major, or
+/// pq-major packed under the wedge), x1 and x2 unread for one block.
+/// Returns FB_LAUNCH_INVALID_ARGUMENT for an n outside 1 to 64, another
+/// block count or a null pointer read.
+extern "C" fb_launch_status fb_adjoint_combined_scatter_adjoint(
+    const wwr_stream stream, const int32_t n, const int32_t blocks, const bool wedge,
+    const double *const x0, const double *const x1, const double *const x2, double *const out_bar) {
+  if (n < 1 || n > kMaxOrbitals || (blocks != 1 && blocks != 3) || x0 == nullptr ||
+      (blocks == 3 && (x1 == nullptr || x2 == nullptr)) || out_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t n6 = int64_t{n} * n * n * n * n * n;
   scatter_adjoint_kernel<<<capped(n6), free_breakfast::kFourWarps, 0,
-                           static_cast<::wwr::wwrStream_t>(stream)>>>(n, wedge, x0, x1, x2,
+                           static_cast<::wwr::wwrStream_t>(stream)>>>(n, blocks, wedge, x0, x1, x2,
                                                                       out_bar);
   return last();
 }

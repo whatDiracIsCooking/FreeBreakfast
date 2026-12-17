@@ -1,24 +1,22 @@
-//! `rdm3_adjoint` and `trans_rdm3_adjoint` with the acceleration page's
-//! levers carried to the adjoints (#4240 and its chain #4408 – #4411), on
-//! top of #4208's transposed gather: lever 1, the spin fold (#4240), and
-//! lever 2, the pair wedge (#4408), each behind a switch;
-//! `adjoint_combined.md` comes with the last piece.
+//! `rdm3_adjoint` and `trans_rdm3_adjoint` with levers 1 to 3 of the
+//! acceleration page carried to the adjoints, on top of #4208's transposed
+//! gather (#4240 and its chain #4408 – #4411): the spin fold, the pair
+//! wedge, and Φ̃ with the one-hop gathers and two gemms a tile, each behind
+//! a switch. `adjoint_combined.md` has the results.
 //!
 //! **Lever 1 on an adjoint.** Over one string set for both spins and a
 //! vector of swap parity σ, the forward build's sum over every determinant
 //! is the triangle's with each off-diagonal column scaled by √2
 //! (`spin_fold.cu`'s gather, ported to `fb_ci_rdm3_gather`'s `folded` by
-//! #4234 and called here as it stands). Each
-//! adjoint tile runs over those folded columns: every digest and consume
-//! transposes as `fb-ci`'s does, since each multiplies two folded columns.
-//! `kernels/adjoint_combined.cu`'s `fb_adjoint_combined_fold_gather`, the
-//! transposed gather over the same columns at the same √2, gives g, the
-//! gradient of the triangle's sum, in the full layout; the mirror
-//! `fb_adjoint_combined_mirror` then writes `(g + σ S g) / 2`, S the swap
-//! of the two strings: an off-diagonal column stands for itself and its
-//! mirror, whose gradient is σ S of its own, and the diagonal counts once.
-//! The f3 bars, `dm3_bar` and `(tu|vw)` are spin-summed, so the swap leaves
-//! them alone, and `eri_bar` is the folded tiles' sum as it stands.
+//! #4234). Each adjoint tile runs over those folded columns: every digest
+//! and consume transposes as `fb-ci`'s does, since each multiplies two
+//! folded columns. The transposed gathers over the same columns at the
+//! same √2 give g, the gradient of the triangle's sum, in the full layout;
+//! the mirror `fb_adjoint_combined_mirror` then writes `(g + σ S g) / 2`,
+//! S the swap of the two strings: an off-diagonal column stands for itself
+//! and its mirror, whose gradient is σ S of its own, and the diagonal
+//! counts once. The f3 bars, `dm3_bar` and `(tu|vw)` are spin-summed, so
+//! the swap leaves them alone.
 //!
 //! **Lever 2 on an adjoint.** The forward digests run over L2's wedge rows
 //! `(pq) ≥ (rs)` alone, 10 440 of 20 736 at n = 12 (`pair_wedge.md`), and
@@ -29,43 +27,53 @@
 //! (`fb_adjoint_combined_rebuild_adjoint`), the f3s' Y bars through
 //! `fb_ci_rdm3_fdm2_adjoint` onto dm3's bar and dm3's Y bar through the
 //! trace (`fb_adjoint_combined_dm2_adjoint`) onto its packed bar; then
-//! every digest's transposes run over the packed rows, and the packed
-//! tile's bar goes onto its rows of L2̄ (`fb_adjoint_combined_unpack_add`).
-//! The packed tile takes `n² (n² + 1) / 2` doubles a column inside the same
-//! 512 MiB, so the tile is narrower.
+//! every digest's transposes run over the packed rows.
+//!
+//! **Lever 3 on an adjoint.** The forward (`combined.cu`) builds Φ, Φ⁺ and
+//! Φ̃ = Φ⁺ (wu|xy) once a vector, B = [R | W_ca | W_ac] and L2 by one hop
+//! a tile, and one gemm `Out += B L2ᵀ`; the transition has R alone and no
+//! Φ̃. Backwards: Out̄ from the bars once (the scatter's transpose), two
+//! gemms a tile (`B̄ = Out̄ L2`, `L2̄ = Out̄ᵀ B`), the one-hop gathers'
+//! transposes onto the vector's bar, Φ̃̄ and Φ̄ by atomics, and after the
+//! last tile back through Φ̃, Φ and D onto the vector's bar
+//! (`rdm3_adjoint_phi`, `trans_rdm3_adjoint_phi`). Lever 3 reads `(tu|vw)`
+//! through its stored pairs alone (`w ≥ u`, `x ≥ y`), so its `eri_bar` is
+//! compared folded onto the eightfold symmetry ([`fold_eightfold`]).
 //!
 //! **Switched off**, each adjoint is `adjoint_gather.rs`'s: `fb-ci`'s, launch
 //! for launch, with `fb_adjoint_gather` (`adjoint_gather.cu`) as its
 //! transposed gather, over every determinant.
 //!
 //! ```text
-//! adjoint_combined [--size 10|12]... [--real PATH]... [--first] [--dot] [--lever3]
-//!                  [--adjoint-only]
+//! adjoint_combined [--size 10|12]... [--real PATH]... [--first] [--dot]
+//!                  [--lever3 | --lever3-only] [--adjoint-only]
 //! ```
 //!
 //! Each case (the harness's even random vector at each `--size`, its odd
 //! one for `rdm3_adjoint` at CAS(10,10), and each `--real` file's roots with
 //! the size's random `(tu|vw)` and bars) times one call of the reference
-//! (`fb_ci::rdm`'s, today's) and one of each row in one process, on the
-//! adjoints' 512 MiB tile, and compares each row's bars with the
-//! reference's at 1e-10 relative to the tensor's max norm. The rows are the
-//! transposed gather, the fold, the wedge and both at CAS(10,10), for the
-//! marginal shares, and the transposed gather and both above it. The
-//! transition is the even vector with the harness's ket, or a file's roots
-//! 0 and 1 (root 0 and the random ket for a file of one root). `--first` times one reference `rdm3_adjoint` call
-//! at the first case and stops (with `--lever3`, one call of every lever
-//! on instead). `--dot` adds, at each `--size`, the
-//! wedge's three transposes checked against their forwards on random x and
-//! y (`⟨A x, y⟩ = ⟨x, Aᵀ y⟩`), and the dot-product test of each folded
-//! adjoint, with and without the wedge: E is quadratic in the vector and
-//! linear in `(tu|vw)`, so a central difference of `reference::rdm3` /
-//! `reference::trans_rdm3` at a step of one along a parity-keeping
-//! direction is the directional derivative exactly, roundoff aside. The
-//! `--adjoint-only` skips `trans_rdm3_adjoint`'s cases. `--lever3` runs
-//! lever 3's five transposes alone, each against its
-//! forward on random x and y at each `--size` and the 512 MiB tile's width,
-//! with lever 3's memory, and stops (#4409; the assembly is #4410's). The
-//! exit status is 1 when a check fails.
+//! (`fb_ci::rdm`'s, today's) and one of each row, each on a card of its own
+//! in one process, on the adjoints' 512 MiB tile, and compares each row's
+//! bars with the reference's at 1e-10 relative to the tensor's max norm.
+//! The rows ([`adjoint_rows`]) are the transposed gather and every lever on
+//! at every size, and at CAS(10,10) each lever switched off alone, for the
+//! marginal shares. The transition is the even vector with the harness's
+//! ket, or a file's roots 0 and 1 (root 0 and the random ket for a file of
+//! one root); `--adjoint-only` skips it.
+//!
+//! `--first` times one reference `rdm3_adjoint` call at the first size and
+//! stops (with `--lever3`, one call of every lever on instead). `--dot`
+//! adds, at each `--size`, the wedge's three transposes against their
+//! forwards on random x and y (`⟨A x, y⟩ = ⟨x, Aᵀ y⟩`), and at CAS(10,10)
+//! the dot-product test of each folded adjoint with the wedge and lever 3
+//! added in turn: E is quadratic in the vector and linear in `(tu|vw)`, so a
+//! central difference of `reference::rdm3` / `reference::trans_rdm3` at a
+//! step of one along a parity-keeping direction is the directional
+//! derivative exactly, roundoff aside. `--lever3` adds, at each `--size`
+//! and the 512 MiB tile's width, lever 3's transposes against their
+//! forwards in `fused.cu`, `fb-ci` and `combined.cu`, with its memory;
+//! `--lever3-only` runs those alone and stops. The exit status is 1 when a
+//! check fails.
 
 #![allow(
     clippy::too_many_arguments,
@@ -280,6 +288,7 @@ unsafe extern "C" {
         begin: i32,
         width: i32,
         fold: bool,
+        with_w: bool,
         b_bar: *const f64,
         c_bar: *mut f64,
         phi_tilde_bar: *mut f64,
@@ -306,6 +315,7 @@ unsafe extern "C" {
     fn fb_adjoint_combined_scatter_adjoint(
         stream: wwr_stream,
         n: i32,
+        blocks: i32,
         wedge: bool,
         x0: *const f64,
         x1: *const f64,
@@ -1449,10 +1459,6 @@ fn dot_test(inputs: &Inputs) -> Result<bool> {
             dot(&e_bar, &epsilon),
             e_eri,
         );
-        // Lever 3 is `rdm3_adjoint`'s alone here: the transition's is #4411.
-        if phi {
-            continue;
-        }
         let (b_bar, k_bar) = with_card(n, |card| -> Result<(Vec<f64>, Vec<f64>)> {
             let (bd, kd, bar) = (
                 card.upload(bra),
@@ -1462,7 +1468,7 @@ fn dot_test(inputs: &Inputs) -> Result<bool> {
             let (mut b_bar, mut k_bar) = (card.zeros(bra.len()), card.zeros(ket.len()));
             call_trans(
                 card,
-                (fold, wedge),
+                (fold, wedge, phi),
                 (&bd, &kd, &bar),
                 &mut b_bar,
                 &mut k_bar,
@@ -1879,6 +1885,7 @@ fn lever3_transpose_test(
                 b32,
                 w32,
                 false,
+                true,
                 b_bar_d.as_ptr(),
                 c_bar_p,
                 tilde_bar_p,
@@ -2153,6 +2160,7 @@ fn rdm3_adjoint_phi(
         fb_adjoint_combined_scatter_adjoint(
             raw,
             n32,
+            3,
             wedge,
             first,
             x1.as_ptr(),
@@ -2274,6 +2282,7 @@ fn rdm3_adjoint_phi(
                 begin32,
                 c32,
                 fold.is_some(),
+                true,
                 b_bar_t.as_ptr(),
                 y,
                 tilde_bar_p,
@@ -2388,6 +2397,211 @@ fn rdm3_adjoint_phi(
     Ok(tiles)
 }
 
+/// Check (b) of the transposes lever 3 adds over `combined.cu`'s forwards
+/// (#4410, #4411), `which` 0 to 4, on random x and y at the card's size,
+/// the fold's triangle and the 512 MiB tile's width: the one-hop B's with
+/// W (`rdm3_adjoint`'s) and without (`trans_rdm3_adjoint`'s R) against
+/// `combined_gather_b`, L2's over the wedge's rows against
+/// `combined_gather_l2`, and Out̄'s against `combined_scatter` with three
+/// blocks and with one, under the wedge.
+fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
+    let raw = card.gpu.stream().raw();
+    let set = card.strings;
+    let n = set.n_orbitals();
+    let (nn, t, n_det, m) = (n * n, pairs(n), card.n_det(), set.strings().len());
+    let rows = wedge_rows(n);
+    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (n32, m32) = (n as i32, m as i32);
+    let norm = |v: &[f64]| dot(v, v).sqrt();
+    let seed = 0x4411_0000 + 16 * n as u64 + which as u64;
+    let cols = columns(card, Some(1.0));
+    let width = lever3_width(n, cols);
+    let begin = (cols / 3).min(cols - width);
+    let (b32, w32) = (begin as i32, width as i32);
+    if which <= 1 {
+        let with_w = which == 0;
+        let row = if with_w { 3 * nn } else { nn };
+        let (cx, tilde_x, b_bar) = (
+            draws(n_det, seed),
+            draws(if with_w { n_det * t } else { 1 }, seed + 1),
+            draws(width * row, seed + 2),
+        );
+        let (cxd, tilde_xd, b_bar_d) =
+            (card.upload(&cx), card.upload(&tilde_x), card.upload(&b_bar));
+        let mut b = card.zeros(width * row);
+        let b_p = write_address(&mut b);
+        // SAFETY: B width rows, Φ̃ n_det T (read with W alone), c n_det; the
+        // columns end within the triangle.
+        launch_status("combined_gather_b", || unsafe {
+            combined_gather_b(
+                raw,
+                n32,
+                m32,
+                links,
+                per_set,
+                b32,
+                w32,
+                true,
+                with_w,
+                cxd.as_ptr(),
+                tilde_xd.as_ptr(),
+                b_p,
+            )
+        })?;
+        let (mut c_bar, mut tilde_bar) = (card.zeros(n_det), card.zeros(tilde_x.len()));
+        let (c_bar_p, tilde_bar_p) = (write_address(&mut c_bar), write_address(&mut tilde_bar));
+        // SAFETY: B̄ width rows, c̄ n_det, Φ̃̄ n_det T, apart; atomics alone.
+        launch_status("fb_adjoint_combined_gather_b_adjoint", || unsafe {
+            fb_adjoint_combined_gather_b_adjoint(
+                raw,
+                n32,
+                m32,
+                m32,
+                links,
+                per_set,
+                links,
+                per_set,
+                b32,
+                w32,
+                true,
+                with_w,
+                b_bar_d.as_ptr(),
+                c_bar_p,
+                tilde_bar_p,
+            )
+        })?;
+        let (bv, c_bar, tilde_bar) = (
+            card.download(&b),
+            card.download(&c_bar),
+            card.download(&tilde_bar),
+        );
+        let rhs = dot(&cx, &c_bar)
+            + if with_w {
+                dot(&tilde_x, &tilde_bar)
+            } else {
+                0.0
+            };
+        return Ok(transpose_check(
+            &format!(
+                "CAS({n},{n}) combined gather_b, folded, {}, {width} columns",
+                if with_w { "with W" } else { "R alone" }
+            ),
+            (dot(&bv, &b_bar), rhs),
+            norm(&bv) * norm(&b_bar),
+        ));
+    }
+    if which == 2 {
+        let (phi_x, l2_bar) = (draws(n_det * nn, seed), draws(width * rows, seed + 1));
+        let (phi_xd, l2_bar_d) = (card.upload(&phi_x), card.upload(&l2_bar));
+        let mut index = card.budget.device::<i32>(0, m * nn);
+        let index_p = write_address(&mut index);
+        // SAFETY: the index m n² int32, the links m per words.
+        launch_status("fb_fused_pair_index", || unsafe {
+            fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
+        })?;
+        let mut l2 = card.zeros(width * rows);
+        let l2_p = write_address(&mut l2);
+        // SAFETY: L2 width P, Φ n_det n², the index m n².
+        launch_status("combined_gather_l2", || unsafe {
+            combined_gather_l2(
+                raw,
+                n32,
+                m32,
+                links,
+                per_set,
+                index.as_ptr(),
+                b32,
+                w32,
+                std::ptr::null(),
+                true,
+                true,
+                phi_xd.as_ptr(),
+                l2_p,
+            )
+        })?;
+        let mut phi_bar = card.zeros(n_det * nn);
+        let phi_bar_p = write_address(&mut phi_bar);
+        // SAFETY: L2̄ width P, Φ̄ n_det n², apart; atomics alone.
+        launch_status("fb_adjoint_combined_gather_l2_adjoint", || unsafe {
+            fb_adjoint_combined_gather_l2_adjoint(
+                raw,
+                n32,
+                m32,
+                m32,
+                links,
+                per_set,
+                links,
+                per_set,
+                b32,
+                w32,
+                true,
+                true,
+                l2_bar_d.as_ptr(),
+                phi_bar_p,
+            )
+        })?;
+        let (l2v, phi_bar) = (card.download(&l2), card.download(&phi_bar));
+        return Ok(transpose_check(
+            &format!("CAS({n},{n}) combined gather_l2, folded, the wedge's rows, {width} columns"),
+            (dot(&l2v, &l2_bar), dot(&phi_x, &phi_bar)),
+            norm(&l2v) * norm(&l2_bar),
+        ));
+    }
+    // The scatter: x = Out (blocks n² × P), y = the packed bars.
+    let blocks: usize = if which == 3 { 3 } else { 1 };
+    let packed = nn * rows;
+    let (out_x, bars) = (
+        draws(blocks * nn * rows, seed),
+        (0..blocks)
+            .map(|i| draws(packed, seed + 1 + i as u64))
+            .collect::<Vec<_>>(),
+    );
+    let out_d = card.upload(&out_x);
+    let bars_d: Vec<_> = bars.iter().map(|b| card.upload(b)).collect();
+    let mut xs: Vec<_> = (0..blocks).map(|_| card.zeros(packed)).collect();
+    let ptrs: Vec<*mut f64> = xs.iter_mut().map(write_address).collect();
+    let at = |i: usize| ptrs.get(i).copied().unwrap_or(std::ptr::null_mut());
+    // SAFETY: Out blocks n² P, each target n² P, apart.
+    launch_status("combined_scatter", || unsafe {
+        combined_scatter(
+            raw,
+            n32,
+            blocks as i32,
+            true,
+            out_d.as_ptr(),
+            at(0),
+            at(1),
+            at(2),
+        )
+    })?;
+    let mut out_bar = card.zeros(blocks * nn * rows);
+    let out_bar_p = write_address(&mut out_bar);
+    let bar_at = |i: usize| bars_d.get(i).map_or(std::ptr::null(), |b| b.as_ptr());
+    // SAFETY: the bars n² P each, Out̄ blocks n² P, apart.
+    launch_status("fb_adjoint_combined_scatter_adjoint", || unsafe {
+        fb_adjoint_combined_scatter_adjoint(
+            raw,
+            n32,
+            blocks as i32,
+            true,
+            bar_at(0),
+            bar_at(1),
+            bar_at(2),
+            out_bar_p,
+        )
+    })?;
+    let xv: Vec<Vec<f64>> = xs.iter().map(|x| card.download(x)).collect();
+    let out_bar = card.download(&out_bar);
+    let lhs: f64 = xv.iter().zip(&bars).map(|(x, b)| dot(x, b)).sum();
+    let fx = xv.iter().map(|x| dot(x, x)).sum::<f64>().sqrt();
+    let fy = bars.iter().map(|b| dot(b, b)).sum::<f64>().sqrt();
+    Ok(transpose_check(
+        &format!("CAS({n},{n}) combined scatter, {blocks} block(s), the wedge's rows"),
+        (lhs, dot(&out_x, &out_bar)),
+        fx * fy,
+    ))
+}
+
 /// One timed `rdm3_adjoint` call with the levers `(fold, wedge, phi)`, at
 /// the adjoints' 512 MiB tile of its own scratch: its tiles and seconds.
 fn call_adjoint(
@@ -2436,17 +2650,300 @@ fn call_adjoint(
     })
 }
 
-/// One timed `trans_rdm3_adjoint` call with the levers `(fold, wedge)`, as
-/// [`call_adjoint`].
-fn call_trans(
+/// The doubles of scratch lever 3's `trans_rdm3_adjoint` takes at a tile
+/// of `width` columns over `n_det` determinants: the bra's Φ, D (then Φ̄)
+/// and Φ⁺ (`fb_fused_phi` writes it; nothing reads it), Out̄ (`n² × rows`),
+/// dm3's Y bar (`n⁴`) and with the wedge its packed bar (`n² P`); a
+/// column's R, L2 and their bars, `2 (n² + rows)`.
+fn trans_phi_scratch_len(n: usize, n_det: usize, width: usize, wedge: bool) -> usize {
+    let (nn, n4, t) = (n * n, n.pow(4), pairs(n));
+    let rows = out_rows(n, wedge);
+    let packed = if wedge { nn * wedge_rows(n) } else { 0 };
+    2 * n_det * nn + n_det * t + nn * rows + n4 + packed + width * 2 * (nn + rows)
+}
+
+/// `trans_rdm3_adjoint` with lever 3's one-hop gathers: R by one hop from
+/// the ket (`combined_gather_b` without W) and L2 by one hop from the
+/// bra's Φ (`combined_gather_l2`), the forward's one gemm a tile
+/// `Out += R L2ᵀ` backwards as two, `R̄ = Out̄ L2` and `L2̄ = Out̄ᵀ R`; no
+/// Φ̃, since the transition has no W. The triangle's columns with `fold`
+/// and L2's wedge rows alone with `wedge`. Once, first: the bra's D, Φ and
+/// the pair index, and Out̄ from `dm3_bar` (with the wedge, back through
+/// the rebuild and the dm2 trace onto the packed bar first). Per tile: R̄
+/// onto `ket_bar` (`fb_adjoint_combined_gather_b_adjoint` without W) and
+/// L2̄ onto Φ̄. After the last tile, D̄ from Φ̄ alone (Φ⁺̄ is zero) onto
+/// `bra_bar`, and the fold's mirror on both bars.
+fn trans_rdm3_adjoint_phi(
     card: &Card<'_>,
     (fold, wedge): (Option<f64>, bool),
+    (bra, ket): (&DeviceBuf<f64>, &DeviceBuf<f64>),
+    dm3_bar: &DeviceBuf<f64>,
+    (bra_bar, ket_bar): (&mut DeviceBuf<f64>, &mut DeviceBuf<f64>),
+    index: &mut DeviceBuf<i32>,
+    scratch: &mut DeviceBuf<f64>,
+) -> Result<usize> {
+    let gpu = card.gpu;
+    let set = card.strings;
+    let n = set.n_orbitals();
+    let (nn, n4, t) = (n * n, n.pow(4), pairs(n));
+    let (n_det, m) = (card.n_det(), set.strings().len());
+    let rows = out_rows(n, wedge);
+    let cols = columns(card, fold);
+    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (n32, m32, n_det32) = (n as i32, m as i32, n_det as i32);
+    let (nn32, rows32) = (nn as i32, rows as i32);
+    let fixed = trans_phi_scratch_len(n, n_det, 0, wedge);
+    let width = ((scratch.len() - fixed) / (trans_phi_scratch_len(n, n_det, 1, wedge) - fixed))
+        .min(cols)
+        .min(i32::MAX as usize / rows);
+    let (mut phi, mut rest) = split_at_mut(scratch, n_det * nn);
+    let (mut d, mut rest) = split_at_mut(&mut rest, n_det * nn);
+    let (mut plus, mut rest) = split_at_mut(&mut rest, n_det * t);
+    let (mut out_bar, mut rest) = split_at_mut(&mut rest, nn * rows);
+    let (mut dm2_bar, mut rest) = split_at_mut(&mut rest, n4);
+    let (mut packed_bar, mut rest) =
+        split_at_mut(&mut rest, if wedge { nn * wedge_rows(n) } else { 0 });
+    let (mut r, mut rest) = split_at_mut(&mut rest, nn * width);
+    let (mut l2, mut rest) = split_at_mut(&mut rest, rows * width);
+    let (mut r_bar, mut l2_bar) = split_at_mut(&mut rest, nn * width);
+
+    let stream = gpu.stream();
+    let raw = stream.raw();
+    stream.zero(bra_bar)?;
+    stream.zero(ket_bar)?;
+    stream.zero(&mut d)?;
+    let d_p = write_address(&mut d);
+    // SAFETY: the bra is n_det, D n_det n², over the one set for both spins.
+    launch_status("fb_ci_rdm_gather_d", || unsafe {
+        fb_ci_rdm_gather_d(
+            raw,
+            false,
+            n32,
+            m32,
+            m32,
+            links,
+            per_set,
+            links,
+            per_set,
+            0,
+            n_det32,
+            bra.as_ptr(),
+            d_p,
+        )
+    })?;
+    let (phi_p, plus_p) = (write_address(&mut phi), write_address(&mut plus));
+    // SAFETY: D and Φ n_det n², Φ⁺ n_det T, apart.
+    launch_status("fb_fused_phi", || unsafe {
+        fb_fused_phi(raw, n32, n_det32, d.as_ptr(), phi_p, plus_p)
+    })?;
+    let index_p = write_address(index);
+    // SAFETY: the index m n² int32, the links m per words.
+    launch_status("fb_fused_pair_index", || unsafe {
+        fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
+    })?;
+    // D's buffer holds Φ̄ from here.
+    stream.zero(&mut d)?;
+    let first = if wedge {
+        rebuild_adjoint(card, dm3_bar, &mut packed_bar, &mut dm2_bar)?;
+        dm2_adjoint(card, &dm2_bar, &mut packed_bar)?;
+        packed_bar.as_ptr()
+    } else {
+        dm3_bar.as_ptr()
+    };
+    let out_bar_p = write_address(&mut out_bar);
+    // SAFETY: the bar n⁶ or n² P, Out̄ n² rows, apart; one block.
+    launch_status("fb_adjoint_combined_scatter_adjoint", || unsafe {
+        fb_adjoint_combined_scatter_adjoint(
+            raw,
+            n32,
+            1,
+            wedge,
+            first,
+            std::ptr::null(),
+            std::ptr::null(),
+            out_bar_p,
+        )
+    })?;
+
+    let (bra_y, ket_y, phi_bar_p) = (
+        write_address(bra_bar),
+        write_address(ket_bar),
+        write_address(&mut d),
+    );
+    let mut tiles = 0;
+    for begin in (0..cols).step_by(width) {
+        let count = width.min(cols - begin);
+        let (begin32, c32) = (begin as i32, count as i32);
+        let mut rt = part_mut(&mut r, 0, count * nn);
+        let mut lt = part_mut(&mut l2, 0, count * rows);
+        let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
+        let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
+        let r_p = write_address(&mut rt);
+        // SAFETY: R count n², the ket n_det; no W, so no Φ̃ is read.
+        launch_status("combined_gather_b", || unsafe {
+            combined_gather_b(
+                raw,
+                n32,
+                m32,
+                links,
+                per_set,
+                begin32,
+                c32,
+                fold.is_some(),
+                false,
+                ket.as_ptr(),
+                std::ptr::null(),
+                r_p,
+            )
+        })?;
+        let l2_p = write_address(&mut lt);
+        // SAFETY: L2 count rows, the bra's Φ n_det n², the index m n².
+        launch_status("combined_gather_l2", || unsafe {
+            combined_gather_l2(
+                raw,
+                n32,
+                m32,
+                links,
+                per_set,
+                index.as_ptr(),
+                begin32,
+                c32,
+                std::ptr::null(),
+                fold.is_some(),
+                wedge,
+                phi.as_ptr(),
+                l2_p,
+            )
+        })?;
+        // Column-major: R n² × count, L2 rows × count, Out n² × rows.
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            nn32,
+            c32,
+            rows32,
+            1.0,
+            &out_bar,
+            nn32,
+            &lt,
+            rows32,
+            0.0,
+            &mut r_bar_t,
+            nn32,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            rows32,
+            c32,
+            nn32,
+            1.0,
+            &out_bar,
+            nn32,
+            &rt,
+            nn32,
+            0.0,
+            &mut l2_bar_t,
+            rows32,
+        )?;
+        // SAFETY: R̄ count n², the ket's bar n_det, apart; atomics alone.
+        launch_status("fb_adjoint_combined_gather_b_adjoint", || unsafe {
+            fb_adjoint_combined_gather_b_adjoint(
+                raw,
+                n32,
+                m32,
+                m32,
+                links,
+                per_set,
+                links,
+                per_set,
+                begin32,
+                c32,
+                fold.is_some(),
+                false,
+                r_bar_t.as_ptr(),
+                ket_y,
+                std::ptr::null_mut(),
+            )
+        })?;
+        // SAFETY: L2̄ count rows, Φ̄ n_det n², apart; atomics alone.
+        launch_status("fb_adjoint_combined_gather_l2_adjoint", || unsafe {
+            fb_adjoint_combined_gather_l2_adjoint(
+                raw,
+                n32,
+                m32,
+                m32,
+                links,
+                per_set,
+                links,
+                per_set,
+                begin32,
+                c32,
+                fold.is_some(),
+                wedge,
+                l2_bar_t.as_ptr(),
+                phi_bar_p,
+            )
+        })?;
+        tiles += 1;
+    }
+    let d_bar_p = write_address(&mut phi);
+    // SAFETY: Φ̄ (D's buffer) and D̄ (Φ's) n_det n², apart; no Φ⁺̄.
+    launch_status("fb_adjoint_combined_phi_adjoint", || unsafe {
+        fb_adjoint_combined_phi_adjoint(raw, n32, n_det32, d.as_ptr(), std::ptr::null(), d_bar_p)
+    })?;
+    // SAFETY: D̄ n_det n², the bra's bar n_det, apart.
+    launch_status("fb_adjoint_combined_gather_d_adjoint", || unsafe {
+        fb_adjoint_combined_gather_d_adjoint(
+            raw,
+            n32,
+            m32,
+            m32,
+            links,
+            per_set,
+            links,
+            per_set,
+            phi.as_ptr(),
+            bra_y,
+        )
+    })?;
+    if let Some(sigma) = fold {
+        mirror(card, sigma, bra_bar)?;
+        mirror(card, sigma, ket_bar)?;
+    }
+    Ok(tiles)
+}
+
+/// One timed `trans_rdm3_adjoint` call with the levers `(fold, wedge,
+/// phi)`, as [`call_adjoint`].
+fn call_trans(
+    card: &Card<'_>,
+    (fold, wedge, phi): (Option<f64>, bool, bool),
     (b, k, bar): (&DeviceBuf<f64>, &DeviceBuf<f64>, &DeviceBuf<f64>),
     b_bar: &mut DeviceBuf<f64>,
     k_bar: &mut DeviceBuf<f64>,
 ) -> Result<(usize, f64)> {
     let n = card.set.n_orbitals();
     let cols = columns(card, fold);
+    if phi {
+        let n_det = card.n_det();
+        let len = tiled(cols, ADJOINT_TILE_BYTES, |w| {
+            trans_phi_scratch_len(n, n_det, w, wedge)
+        });
+        let mut scratch = card.zeros(len);
+        let mut index = card.budget.device::<i32>(0, card.set.count() * n * n);
+        return card.timed(|| {
+            trans_rdm3_adjoint_phi(
+                card,
+                (fold, wedge),
+                (b, k),
+                bar,
+                (b_bar, k_bar),
+                &mut index,
+                &mut scratch,
+            )
+        });
+    }
     let len = if wedge {
         tiled(cols, ADJOINT_TILE_BYTES, |w| wedge_scratch_len(n, w, false))
     } else {
@@ -2462,19 +2959,6 @@ fn call_trans(
             trans_rdm3_adjoint(card, fold, (b, k), bar, (b_bar, k_bar), &mut scratch)
         }
     })
-}
-
-/// The rows a case runs past the reference, `(name, fold, wedge)` with σ
-/// the vector's parity: at CAS(10,10) every lever on and off, for the
-/// marginal shares; above it the transposed gather and the headline.
-fn rows(n: usize, sigma: f64) -> Vec<(&'static str, Option<f64>, bool)> {
-    let all = vec![
-        ("gather", None, false),
-        ("fold", Some(sigma), false),
-        ("wedge", None, true),
-        ("fold+wedge", Some(sigma), true),
-    ];
-    if n <= 10 { all } else { vec![all[0], all[3]] }
 }
 
 /// The rows `rdm3_adjoint` runs past the reference, `(name, fold, wedge,
@@ -2606,45 +3090,52 @@ fn run_adjoint(n: usize, what: &str, vector: &[f64], inputs: &Inputs) -> Result<
     Ok(ok)
 }
 
-/// One case of `trans_rdm3_adjoint` between `bra` and `ket`: the
-/// reference, the transposed gather and the fold, one call each; false
-/// when a compare failed.
-fn run_trans(
-    card: &Card<'_>,
-    what: &str,
-    (bra, ket): (&[f64], &[f64]),
-    inputs: &Inputs,
-) -> Result<bool> {
-    let n = card.set.n_orbitals();
-    let n_det = card.n_det();
-    let m = card.set.count();
-    println!("== {what} trans_rdm3_adjoint, CAS({n},{n}), {n_det} determinants");
-    let mut ok = true;
+/// One case of `trans_rdm3_adjoint` between `bra` and `ket` at CAS(n,n):
+/// the reference and each row ([`adjoint_rows`]), one call each, each on a
+/// card of its own; false when a compare failed.
+fn run_trans(n: usize, what: &str, (bra, ket): (&[f64], &[f64]), inputs: &Inputs) -> Result<bool> {
+    let want = with_card(n, |card| -> Result<reference::Run> {
+        println!(
+            "== {what} trans_rdm3_adjoint, CAS({n},{n}), {} determinants",
+            card.n_det()
+        );
+        let want = reference::trans_rdm3_adjoint(card, bra, ket, &inputs.dm3_bar)?;
+        println!(
+            "reference trans_rdm3_adjoint: {:.1} ms; {}",
+            want.seconds * 1e3,
+            counts(card, (None, false, false), want.tiles, false)
+        );
+        Ok(want)
+    })?;
+    let m = fb_ci::strings::StringSet::new(n, n / 2)?.count();
     let sigma = parity(bra, m).filter(|&s| parity(ket, m) == Some(s));
     let sigma = sigma.expect("a bra and a ket of one swap parity");
-    let want = reference::trans_rdm3_adjoint(card, bra, ket, &inputs.dm3_bar)?;
-    println!(
-        "reference trans_rdm3_adjoint: {:.1} ms; {}",
-        want.seconds * 1e3,
-        counts(card, (None, false, false), want.tiles, false)
-    );
-    let (b, k, bar) = (
-        card.upload(bra),
-        card.upload(ket),
-        card.upload(&inputs.dm3_bar),
-    );
-    let (mut b_bar, mut k_bar) = (card.zeros(n_det), card.zeros(n_det));
-    for (row, fold, wedge) in rows(n, sigma) {
-        let (tiles, seconds) =
-            call_trans(card, (fold, wedge), (&b, &k, &bar), &mut b_bar, &mut k_bar)?;
-        println!(
-            "{row} trans_rdm3_adjoint: {:.1} ms; {}",
-            seconds * 1e3,
-            counts(card, (fold, wedge, false), tiles, false)
-        );
+    let mut ok = true;
+    for (row, fold, wedge, phi) in adjoint_rows(n, sigma) {
+        let (b_bar, k_bar) = with_card(n, |card| -> Result<(Vec<f64>, Vec<f64>)> {
+            let (b, k, bar) = (
+                card.upload(bra),
+                card.upload(ket),
+                card.upload(&inputs.dm3_bar),
+            );
+            let (mut b_bar, mut k_bar) = (card.zeros(card.n_det()), card.zeros(card.n_det()));
+            let (tiles, seconds) = call_trans(
+                card,
+                (fold, wedge, phi),
+                (&b, &k, &bar),
+                &mut b_bar,
+                &mut k_bar,
+            )?;
+            println!(
+                "{row} trans_rdm3_adjoint: {:.1} ms; {}",
+                seconds * 1e3,
+                counts(card, (fold, wedge, phi), tiles, false)
+            );
+            Ok((card.download(&b_bar), card.download(&k_bar)))
+        })?;
         for (got, (name, w)) in [&b_bar, &k_bar].into_iter().zip(&want.outputs) {
             let tag = format!("{what} {row} trans_rdm3_adjoint {name}");
-            ok &= compare(&tag, &card.download(got), w, BAR);
+            ok &= compare(&tag, got, w, BAR);
         }
     }
     Ok(ok)
@@ -2653,6 +3144,7 @@ fn run_trans(
 fn main() {
     let (mut sizes, mut reals) = (Vec::new(), Vec::new());
     let (mut first, mut dot, mut lever3, mut adjoint_only) = (false, false, false, false);
+    let mut lever3_only = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -2661,6 +3153,10 @@ fn main() {
             "--first" => first = true,
             "--dot" => dot = true,
             "--lever3" => lever3 = true,
+            "--lever3-only" => {
+                lever3 = true;
+                lever3_only = true;
+            }
             "--adjoint-only" => adjoint_only = true,
             other => panic!("unknown argument {other}"),
         }
@@ -2720,26 +3216,37 @@ fn main() {
                     lever3_transpose_test(card, which, &phi)
                 });
             }
+            for which in 0..5 {
+                ok &= on_card(n, "lever 3's combined transposes", &|card| {
+                    combined_transpose_test(card, which)
+                });
+            }
         }
-        println!(
-            "adjoint_combined: {}",
-            if ok { "all checks ok" } else { "FAIL" }
-        );
-        std::process::exit(i32::from(!ok));
+        if lever3_only {
+            println!(
+                "adjoint_combined: {}",
+                if ok { "all checks ok" } else { "FAIL" }
+            );
+            std::process::exit(i32::from(!ok));
+        }
     }
     for &n in &sizes {
         let inputs = random_inputs(n);
         if dot {
             ok &= on_card(n, "the wedge's transposes", &wedge_transpose_test);
+        }
+        // The end-to-end dot test at CAS(10,10) alone: at CAS(12,12) its
+        // eight forward builds hold the shared card ~10 minutes, and #4240
+        // and #4408 ran it there.
+        if dot && n <= 10 {
             ok &= dot_test(&inputs).unwrap_or_else(|e| panic!("the dot test: {e}"));
         }
         let pair = (inputs.even.as_slice(), inputs.ket.as_slice());
         ok &= run_adjoint(n, "random even", &inputs.even, &inputs)
             .unwrap_or_else(|e| panic!("random even: {e}"));
         if !adjoint_only {
-            ok &= on_card(n, "random even", &|card| {
-                run_trans(card, "random even", pair, &inputs)
-            });
+            ok &= run_trans(n, "random even", pair, &inputs)
+                .unwrap_or_else(|e| panic!("random even: {e}"));
         }
         if n == 10 {
             ok &= run_adjoint(n, "random odd", &inputs.odd, &inputs)
@@ -2769,9 +3276,8 @@ fn main() {
             format!("{} root 0 → the random ket", path.display())
         };
         if !adjoint_only {
-            ok &= on_card(n, &what, &|card| {
-                run_trans(card, &what, (&roots[0], ket), &inputs)
-            });
+            ok &= run_trans(n, &what, (&roots[0], ket), &inputs)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
         }
     }
     println!(
