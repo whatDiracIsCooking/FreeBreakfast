@@ -62,7 +62,8 @@
 //! one root); `--adjoint-only` skips it.
 //!
 //! `--first` times one reference `rdm3_adjoint` call at the first size and
-//! stops (with `--lever3`, one call of every lever on instead). `--dot`
+//! stops (with `--lever3`, one call of each adjoint with every lever on
+//! instead, the profile of `adjoint_combined.md`'s phases). `--dot`
 //! adds, at each `--size`, the wedge's three transposes against their
 //! forwards on random x and y (`⟨A x, y⟩ = ⟨x, Aᵀ y⟩`), and at CAS(10,10)
 //! the dot-product test of each folded adjoint with the wedge and lever 3
@@ -3194,6 +3195,31 @@ fn main() {
             )?;
             println!(
                 "first: fold+wedge+phi rdm3_adjoint CAS({n},{n}): {seconds:.1} s, {tiles} tiles"
+            );
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("CAS({n},{n}): {e}"));
+        if !lever3 {
+            return;
+        }
+        // The transition on a card of its own: beside the first call's Φ
+        // family it would pass the harness ledger's cap.
+        with_card(n, |card| -> Result<()> {
+            let (b, k, bar) = (
+                card.upload(&inputs.even),
+                card.upload(&inputs.ket),
+                card.upload(&inputs.dm3_bar),
+            );
+            let (mut b_bar, mut k_bar) = (card.zeros(card.n_det()), card.zeros(card.n_det()));
+            let (tiles, seconds) = call_trans(
+                card,
+                (Some(1.0), true, true),
+                (&b, &k, &bar),
+                &mut b_bar,
+                &mut k_bar,
+            )?;
+            println!(
+                "first: fold+wedge+phi trans_rdm3_adjoint CAS({n},{n}): {seconds:.1} s, {tiles} tiles"
             );
             Ok(())
         })
