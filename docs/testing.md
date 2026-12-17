@@ -2319,8 +2319,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `stretched_water_dynamic_weights_correction`, the same roots' Z-vectors
   and mix on the stretched water, is its fast representative.
 - `fb-mcscf`'s `skew_formaldehyde_at_beta_10_each_roots_gradient_through_z`
-  (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10, with
-  the same fast representative.
+  (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10;
+  `stretched_water_dynamic_weights_correction` is its fast representative
+  too.
 - `fb-mcscf`'s `every_state_averages_root_matches_the_fixture`
   (`tests/device/casscf_hessian_roots_device.rs`), the CASSCF Hessian
   composed from `fb_mcscf::df_hessian`'s body, CP response and total at
