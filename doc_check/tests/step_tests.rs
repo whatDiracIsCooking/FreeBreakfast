@@ -243,12 +243,12 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "casscf_hessian_device",
-        "its stretched water's total is the state-specific chain run; its averages with z are \
-         fb-mcscf's casscf_hessian_roots_device (#3889); its partly equal average's totals are \
-         measured too small to pay (~2 s, roots 1 and 2 slow cases); fixture cost: z for \
-         h2o_631g_sa3_mixed in casscf_stretched_reference.py --part hessian; its E_xy with the \
-         run width is measured too small to pay (~3.1 s, the formaldehyde directionals slow \
-         cases); fixture cost: an fb-mcscf harness at the fixture's orbitals (#3875)",
+        "its stretched water's total is the state-specific chain run and its partly equal \
+         average's root 0 the state-averaged one; every average's roots, that one's among them \
+         since its case carries z, are fb-mcscf's casscf_hessian_roots_device (#3889, #3894); \
+         its E_xy with the run width stays for the step's width at the least [eri] mem_per_gpu \
+         and its round trip, the width's arithmetic fb-mcscf's casscf_hessian_roots_device \
+         (#3875); the formaldehyde directionals are slow cases (#3875)",
     ),
 ];
 

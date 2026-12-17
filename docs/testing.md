@@ -441,7 +441,7 @@ milestone (the "measured too small to pay" rows):
 | `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (~4 s) (#3823) |
 | `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~0 s since #4103: its reference cases past the chain run are slow cases), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
 | `nevpt2_device` | 23.6 | 7 (0) | casci ×3, casscf ×3 | - | 6 | converted to fb-mcscf (#3606) |
-| `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and, measured too small to pay, the partly equal average (~2 s) and E_xy with the run width (~3.1 s) (#3875) |
+| `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and the state-averaged one, the partly equal average's root 0, whose every root's numbers are fb-mcscf's since its case carries z (#3894), and E_xy with the run width, a slow case, for the step's width at the least `[eri] mem_per_gpu` and its round trip, the width's arithmetic fb-mcscf's (#3875) |
 | `nevpt2_qd_device` | 16.3 | 4 (0) | casscf ×4 | - | 3 | converted to fb-mcscf (#3606) |
 | `eri_host` | 11.8 | 15 (0) | - | fb_integrals ×4 (bare) | 1 | moved: its direct-call cases to fb-integrals' host binary (#3608) |
 | `gradient_device` | 11.7 | 8 (1) | gradient ×6, hessian_response ×2 | - | 2 | STAYS: its subject is the SCF itself, beside the gradient's one chain run (#3640) |
@@ -2327,12 +2327,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   averages, the pairs of equal weights' term among them;
   `an_equal_pairs_root_matches_the_fixture`, one root of each, is its fast
   representative.
-- `fb-steps`' `every_partly_equal_averages_total_matches_the_fixture`
-  (`tests/device/casscf_hessian_device.rs`), `[hessian] root` beside
-  `[casscf]` at the other roots of the stretched water's (0.4, 0.4, 0.2)
-  average, whose case carries no z;
-  `a_partly_equal_averages_total_matches_the_fixture`, its root 0, is its
-  fast representative.
+- `fb-mcscf`'s `the_body_in_runs_of_one_atom_is_one_run_of_every_atom`
+  (`tests/device/casscf_hessian_roots_device.rs`),
+  `fb_mcscf::df_hessian::body` at (0.5, 0.3, 0.2)'s root 2 in runs of one
+  atom against one run of every atom, every stack and piece (#3875);
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s `every_partly_equal_averages_total_matches_the_fixture`
+  (`tests/device/casscf_hessian_roots_device.rs`), every root of the
+  stretched water's (0.4, 0.4, 0.2) average at its committed z, its totals
+  (#3894); `a_state_averages_root_matches_the_fixture` is its fast
+  representative, and `fb-steps`' `casscf_hessian_device.rs`'
+  `a_partly_equal_averages_total_matches_the_fixture`, root 0 through the
+  steps, stays in the gate as the state-averaged Hessian's chain run.
 - `fb-steps`' `formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference`
   (`tests/device/casscf_hessian_device.rs`), the same H·d at both roots of
   H₂CO's SA-2, a pair of equal weights; `fb-mcscf`'s

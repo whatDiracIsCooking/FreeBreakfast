@@ -1464,7 +1464,10 @@
      "one_copy_of_rot_vs_relaxed_energies": 0.02398547954123944,
      "arrays": {
       "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root0_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root0_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root0_relaxed_fd.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_mixed_root0_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_mixed_root0_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_mixed_root0_z_theta.npy"
      }
     },
     {
@@ -1492,7 +1495,10 @@
      "one_copy_of_rot_vs_relaxed_energies": 0.023984994270036225,
      "arrays": {
       "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root1_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root1_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root1_relaxed_fd.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_mixed_root1_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_mixed_root1_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_mixed_root1_z_theta.npy"
      }
     },
     {
@@ -1518,7 +1524,10 @@
      "hessian_vs_relaxed_energies": 3.557052210834133e-06,
      "arrays": {
       "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root2_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root2_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root2_relaxed_fd.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_mixed_root2_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_mixed_root2_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_mixed_root2_z_theta.npy"
      }
     }
    ],
