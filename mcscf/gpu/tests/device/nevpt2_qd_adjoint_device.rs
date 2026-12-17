@@ -45,6 +45,15 @@
 //! - **At one root and W̄ = 1** the call is `class_energies_adjoint`: on
 //!   each of `h6_631g_sa2`'s roots alone, every bar within 1e-12 of the
 //!   largest of `class_energies_adjoint`'s, and the energies its.
+//! - **At two seeds** `sc_effective_hamiltonian_adjoint_seeds` is two
+//!   one-seed calls: on both cases, at the whole batch and at a batch of
+//!   one row (Srsi's whole multipliers over several batches), at W̄ above
+//!   and a second fixed random W̄ of trace zero (its Sijrs bars skipped),
+//!   each seed's bars, the pairs' handed bars and Λ within 1e-12 of the
+//!   largest of its one-seed call's, and the elements within 1e-13. The
+//!   two walks run the same operations on each seed but the Sijrs orbital
+//!   energies' sums, formed once at weight one and scaled per seed on the
+//!   host: one rounding of the bars' size.
 //!
 //! PC-QD, at the same points, W̄ and step:
 //!
@@ -103,7 +112,7 @@ use common::qd_point::{
 use fb_ci::rdm::{rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -114,6 +123,7 @@ use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
+    sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 
 const TEST: &str = "nevpt2_qd_adjoint_device";
@@ -133,6 +143,9 @@ const FORWARD: f64 = 1e-13;
 /// At one root and W̄ = 1 against `class_energies_adjoint`, relative to its
 /// largest bar.
 const ONE_ROOT: f64 = 1e-12;
+/// At two seeds against two one-seed calls, relative to the one-seed
+/// call's largest bar.
+const SEEDS: f64 = 1e-12;
 
 /// The cases the bars are checked on.
 const CASES: [&str; 2] = ["h6_631g_sa2", "h8_ring_sto3g_sa3_polished"];
@@ -259,6 +272,193 @@ fn adjoint(
     }
     let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
     (elements, Bars { fields, lambda })
+}
+
+/// `sc_effective_hamiltonian_adjoint_seeds` at `p` over the seeds `ws` at
+/// `batch`, or at one seed the one-seed call: the elements and each seed's
+/// bars.
+fn seeded(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    p: &Point,
+    ws: &[Vec<f64>],
+    batch: Batch,
+) -> (Vec<ClassEnergies>, Vec<Bars>) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, p);
+    let (n, k) = (p.n, ws.len());
+    let mut sets: Vec<Vec<_>> = (0..k)
+        .map(|_| (0..n).map(|_| bar_buffers(budget, stream, p)).collect())
+        .collect();
+    let mut cores = vec![vec![vec![0.0; c.core]; n]; k];
+    let mut virts = vec![vec![vec![0.0; c.virt]; n]; k];
+    let mut lambdas: Vec<DeviceBuf<f64>> = (0..k)
+        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .collect();
+    let (dev, pinned) = sc_effective_hamiltonian_adjoint_seeds_scratch(c, batch, k).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut handed: BTreeMap<(usize, usize, usize), Vec<Vec<f64>>> = BTreeMap::new();
+    let elements = {
+        let mut bars: Vec<Vec<EnergyBars<'_>>> = sets
+            .iter_mut()
+            .zip(cores.iter_mut().zip(virts.iter_mut()))
+            .map(|(set, (cores, virts))| {
+                set.iter_mut()
+                    .zip(cores.iter_mut().zip(virts.iter_mut()))
+                    .map(|((bufs, lens), (e_core, e_virt))| {
+                        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..]
+                        else {
+                            unreachable!()
+                        };
+                        EnergyBars {
+                            h1e: part_mut(h1e, 0, lens[0]),
+                            h2e: part_mut(h2e, 0, lens[1]),
+                            h1e_v_sr: part_mut(sr, 0, lens[2]),
+                            h1e_v_si: part_mut(si, 0, lens[3]),
+                            h1e_v_sir: part_mut(sir, 0, lens[4]),
+                            dm1: part_mut(dm1, 0, lens[5]),
+                            dm2: part_mut(dm2, 0, lens[6]),
+                            dm3: part_mut(dm3, 0, lens[7]),
+                            f3ca: part_mut(f3ca, 0, lens[8]),
+                            f3ac: part_mut(f3ac, 0, lens[9]),
+                            e_core,
+                            e_virt,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let len = p.b.len();
+        let pairs = card.pairs(p);
+        let mut hand = |s: usize, bra: usize, ket: usize, rdms: [Part<'_, f64>; 3]| {
+            let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            assert!(
+                handed.insert((s, bra, ket), got).is_none(),
+                "seed {s} ({bra}, {ket}) twice"
+            );
+            Ok(())
+        };
+        if k == 1 {
+            let lambda = (&mut part_mut(&mut lambdas[0], 0, len), 0);
+            sc_effective_hamiltonian_adjoint(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                &ws[0],
+                batch,
+                &mut bars[0],
+                lambda,
+                |bra, ket, rdms| hand(0, bra, ket, rdms),
+                &mut host,
+                &mut work,
+            )
+            .unwrap()
+        } else {
+            let mut parts: Vec<_> = lambdas.iter_mut().map(|l| part_mut(l, 0, len)).collect();
+            let mut targets: Vec<_> = parts.iter_mut().map(|l| (l, 0)).collect();
+            let w_bars: Vec<&[f64]> = ws.iter().map(Vec::as_slice).collect();
+            let mut sets: Vec<&mut [EnergyBars<'_>]> =
+                bars.iter_mut().map(Vec::as_mut_slice).collect();
+            sc_effective_hamiltonian_adjoint_seeds(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                &w_bars,
+                batch,
+                &mut sets,
+                &mut targets,
+                &mut hand,
+                &mut host,
+                &mut work,
+            )
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        handed.len(),
+        k * n * (n - 1),
+        "every seed's ordered pairs handed once"
+    );
+    let bars = (0..k)
+        .map(|s| {
+            let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
+            let (shared, _) = &sets[s][0];
+            for f in 0..5 {
+                fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+            }
+            fields[5] = cores[s][0].clone();
+            fields[6] = virts[s][0].clone();
+            for (j, (bufs, lens)) in sets[s].iter().enumerate() {
+                for r in 0..RDMS.len() {
+                    fields[p.rdm(j, j, r)] =
+                        download(budget, stream, &part(&bufs[5 + r], 0, lens[5 + r]));
+                }
+            }
+            for ((_, bra, ket), got) in handed.range((s, 0, 0)..(s + 1, 0, 0)) {
+                for (r, bar) in got.iter().enumerate() {
+                    fields[p.rdm(*bra, *ket, r)] = bar.clone();
+                }
+            }
+            let lambda = download(budget, stream, &part(&lambdas[s], 0, p.b.len()));
+            Bars { fields, lambda }
+        })
+        .collect();
+    (elements, bars)
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_two_seeds_it_is_two_one_seed_calls() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for name in CASES {
+        let (c, at) = load(name);
+        let n = at.n;
+        // W̄ and a second fixed random W̄ of trace zero.
+        let mut traceless = fd::direction(TAKEN.seed + 1, n * n);
+        let trace: f64 = (0..n).map(|j| traceless[j * n + j]).sum();
+        for j in 0..n {
+            traceless[j * n + j] -= trace / n as f64;
+        }
+        let ws = [w_bar(n), traceless];
+        for batch in [Batch::Width(0), Batch::Width(1)] {
+            let (got, bars) = seeded(&budget, &gpu, &c, &at, &ws, batch);
+            for (s, w) in ws.iter().enumerate() {
+                let (want, wanted) = seeded(&budget, &gpu, &c, &at, std::slice::from_ref(w), batch);
+                for (k, (g, f)) in got.iter().zip(&want).enumerate() {
+                    for (class, (x, y)) in g.classes.iter().zip(&f.classes).enumerate() {
+                        let (dn, de) = (x.norm - y.norm, x.energy - y.energy);
+                        assert!(
+                            dn.abs() <= FORWARD && de.abs() <= FORWARD,
+                            "{name} {batch:?} element {k} class {class}: {dn:e}, {de:e} off \
+                             the one-seed call's"
+                        );
+                    }
+                }
+                let all = |b: &Bars| b.fields.concat().into_iter().chain(b.lambda.clone());
+                let largest = all(&wanted[0]).fold(0.0_f64, |m, x| m.max(x.abs()));
+                let worst = all(&bars[s])
+                    .zip(all(&wanted[0]))
+                    .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+                eprintln!(
+                    "{name} {batch:?} seed {s}: bars {worst:.1e} off the one-seed call's, of \
+                     {largest:.1e}"
+                );
+                assert!(largest > 0.0, "{name} seed {s} has no bar");
+                assert!(
+                    worst <= SEEDS * largest,
+                    "{name} {batch:?} seed {s}: the bars are {worst:e} off the one-seed call's, \
+                     past {SEEDS:e} of {largest:e}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
