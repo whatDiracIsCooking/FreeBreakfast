@@ -146,9 +146,11 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "mp2_hessian_device",
-        "measured too small to pay (~2.2 s: the frozen-core water; the ammonium and CO are slow \
-         cases, the all-electron water the target's chain run); fixture cost: a generator row \
-         type committing U^x and an fb-mp2 harness composing the three parts (#3873)",
+        "measured too small to pay (~0 s since #4103: the frozen-core water, the ammonium, the CO \
+         and the amplitudes' and response's reference cases are slow cases; the all-electron \
+         water is the target's chain run, the parts' sum and the round trip the steps'); fixture \
+         cost: a generator row type committing U^x and an fb-mp2 harness composing the three \
+         parts (#3873)",
     ),
     (
         "mp2_hessian_response_device",
@@ -197,7 +199,8 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "open_localization_device",
-        "measured too small to pay (~2.2 s); fixture cost: a new fb-localization generator for \
+        "measured too small to pay (0.37 s on the gfx1200, 2026-12-17: the CH2 triplet's three \
+         gate cases, the water cation's slow); fixture cost: a new fb-localization generator for \
          the two open shells' C and ε (it takes no fb-scf edge, so fb-scf's rows cannot serve) \
          and a harness over the blocks, the IAOs and the LIVVOs (#3869)",
     ),
