@@ -255,8 +255,9 @@ def test_a_phase_past_its_deadline_names_the_cases_in_flight(
     status = _status(kept["record"])
     assert status[HANG] == "fail"
     assert status["test_plant.py::test_ok"] == "pass"
-    child = int((suite / "child.pid").read_text())
-    assert not Path(f"/proc/{child}").exists() or _zombie(child)
+    # The group's SIGKILL is sent, but the grandchild's exit and its reap
+    # by whoever inherits it are its own; give them a bounded while (#4356).
+    assert _gone(int((suite / "child.pid").read_text()), within=10.0)
 
 
 def test_a_phase_killed_from_outside_names_the_case_in_flight(
@@ -274,12 +275,21 @@ def test_a_phase_killed_from_outside_names_the_case_in_flight(
     assert _status(kept["record"])[killed] == "fail"
 
 
-def _zombie(pid: int) -> bool:
-    """A process that has ended and waits only to be reaped."""
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z"
-    except OSError:
-        return True
+def _gone(pid: int, within: float) -> bool:
+    """Whether the process ends within `within` seconds: reaped, or a
+    zombie that waits only to be reaped."""
+    until = time.monotonic() + within
+    while True:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return True
+        # The state follows the command name's closing parenthesis.
+        if stat.rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+            return True
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.05)
 
 
 def test_the_dry_run_names_the_deadline() -> None:
@@ -392,8 +402,7 @@ def test_a_hung_binary_is_killed_at_its_deadline_naming_the_case(
     assert [(m["binary"], m["case"]) for m in named] == [("plant", "tests::hangs")]
     assert gates.TEST_OUTCOME.match("test tests::hangs ... FAILED")
     assert [json.loads(x)["binary"] for x in rss.read_text().splitlines()] == ["plant"]
-    child = int((exe.parent / "child.pid").read_text())
-    assert not Path(f"/proc/{child}").exists() or _zombie(child)
+    assert _gone(int((exe.parent / "child.pid").read_text()), within=10.0)
 
 
 def test_a_hung_case_past_uncaptured_output_is_the_one_named(
