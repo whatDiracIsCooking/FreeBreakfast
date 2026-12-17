@@ -455,14 +455,23 @@ fn tier5_one_host_end_uploads_to_two_gpus_in_one_pending() {
     broadcast_in_one_pending(&[0, 1]);
 }
 
-/// Needs a GPU. The runtime sees the card, and its free memory is under
-/// its total.
+/// Needs a GPU. The runtime sees the card, its free memory is under its
+/// total, and its name is the build's backend's vendor's: an NVIDIA card
+/// on a CUDA build, never one on a HIP build, whatever other card the
+/// host holds.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_card_and_its_memory_are_read() {
+fn the_card_its_memory_and_its_name_are_read() {
     assert!(device_count().unwrap() >= 1);
     let (free, total) = memory(0).unwrap();
     assert!(0 < free && free <= total, "{free} of {total}");
+    let card = name(0).unwrap();
+    assert!(!card.is_empty());
+    let nvidia = card.starts_with("NVIDIA");
+    match env!("FB_KERNELS_BACKEND") {
+        "CUDA" => assert!(nvidia, "a CUDA build's card is {card}"),
+        _ => assert!(!nvidia, "a HIP build's card is {card}"),
+    }
 }
 
 /// Needs a GPU. An upload past its host end panics before anything is

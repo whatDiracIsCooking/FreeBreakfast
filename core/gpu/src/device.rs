@@ -3,8 +3,9 @@
 //! (`docs/gpu_layer.md`, "The runtime").
 //!
 //! - [`ScopedDevice`]: a device made current on this thread, the one
-//!   before restored on drop; [`device_count`] and [`memory`], the devices
-//!   the runtime sees and a device's free and total memory;
+//!   before restored on drop; [`device_count`], [`memory`] and [`name`],
+//!   the devices the runtime sees and a device's free and total memory and
+//!   name;
 //!   [`single_thread_host_blas`], a linked host OpenBLAS kept to one thread.
 //! - [`Stream`]: a stream on one device, whose methods enqueue the copies
 //!   (host to device, device to host, device to device) and the fills, and
@@ -205,6 +206,31 @@ pub fn memory(physical: i32) -> Result<(u64, u64)> {
         wwr_sys::wwr_mem_get_info(&mut free, &mut total)
     })?;
     Ok((free as u64, total as u64))
+}
+
+/// Device `physical`'s name, as its runtime reports it ("NVIDIA GeForce
+/// RTX 3080", "AMD Radeon RX 9060 XT"): the card a run used, whatever
+/// vendor tool the host has, which a generated reference records
+/// (`docs/testing.md`, "Finite-difference references are generated, not
+/// recomputed").
+///
+/// # Errors
+/// The runtime's failure, `WWR_STATUS_NO_DEVICE` on a host with none.
+#[track_caller]
+pub fn name(physical: i32) -> Result<String> {
+    // Both vendors' property structs open with `char name[256]`:
+    // `cudaDeviceProp` is 1008 bytes and `hipDeviceProp_tR0600` 1472, so
+    // 4 KiB aligned to 8 holds either.
+    let mut prop = [0u64; 512];
+    // SAFETY: the runtime writes one property struct, smaller than the
+    // 4 KiB local it is handed.
+    runtime_status("wwr_get_device_properties", || unsafe {
+        wwr_sys::wwr_get_device_properties(prop.as_mut_ptr().cast(), physical)
+    })?;
+    let bytes: Vec<u8> = prop[..32].iter().flat_map(|w| w.to_ne_bytes()).collect();
+    let name = CStr::from_bytes_until_nul(&bytes)
+        .map_or_else(|_| String::from_utf8_lossy(&bytes), |c| c.to_string_lossy());
+    Ok(name.trim().to_owned())
 }
 
 /// Set a host OpenBLAS the process links to one thread, and join the pool

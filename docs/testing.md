@@ -3994,7 +3994,14 @@ hold it:
 2. **A committed reference** it writes beside the crate that reads it,
    `tests/data/<test>_fd.json`, with its provenance: the command that
    wrote it, the card and the revision, and what it was taken at (the
-   step, the seeds of the data and of the directions).
+   step, the seeds of the data and of the directions). The card is GPU 0
+   as the runtime names it (`fb_core_gpu::device::name`), the card the
+   run used whatever vendor tools the host has, and `host` for a host
+   crate's; no source names it by a vendor's tool (#3982). A `card`
+   written before that fix was the first card `nvidia-smi` named,
+   whatever the build's backend, so it may name the wrong card: on a
+   host with both vendors' cards a reference the gfx1200 wrote says
+   "NVIDIA GeForce RTX 3080".
 3. **The test compares against the committed data**, never recomputing
    the difference: the analytic derivative, contracted with each direction,
    against the stored difference at the bar its analysis fixed.

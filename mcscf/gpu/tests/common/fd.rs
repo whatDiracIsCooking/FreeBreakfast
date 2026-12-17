@@ -153,13 +153,14 @@ pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
 }
 
 /// Writes `test`'s reference file: `cases` by key, taken at `taken`, with
-/// the command, the card and the revision.
+/// the command, the card (GPU 0 as the runtime names it, the card the
+/// run used: `fb_core_gpu::device::name`) and the revision.
 pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
     let doc = json!({
         "provenance": {
             "command": command(test),
             "revision": revision(),
-            "card": card(),
+            "card": fb_core_gpu::device::name(0).unwrap(),
         },
         "h": taken.h,
         "seed": taken.seed,
@@ -190,45 +191,4 @@ fn revision() -> String {
     } else {
         format!("{rev}-dirty")
     }
-}
-
-/// The card's name, as the vendor tool of the build's backend prints it
-/// (`FB_KERNELS_BACKEND`, `kernel_lib.rs`): on a HIP build `rocm-smi`'s
-/// "Card Series" of GPU 0, as `devtools/metrics.py` reads it; on a CUDA
-/// build `nvidia-smi`'s name of GPU 0. On a host with both vendors' cards
-/// it names the backend's card, not the first tool to answer. `host` where
-/// the tool does not answer.
-fn card() -> String {
-    let run = |tool: &str, args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new(tool).args(args).output().ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let name = if env!("FB_KERNELS_BACKEND") == "HIP" {
-        // A header row, then one row a card: `card0,<Card Series>,...`.
-        run("rocm-smi", &["--showproductname", "--csv"]).and_then(|text| {
-            let mut rows = text.lines().map(str::trim).filter(|l| !l.is_empty());
-            let header: Vec<&str> = rows.next()?.split(',').collect();
-            let at = header
-                .iter()
-                .position(|h| h.eq_ignore_ascii_case("Card Series"))?;
-            rows.find(|r| r.starts_with("card0,"))
-                .and_then(|r| r.split(',').nth(at))
-                .map(|n| n.trim().to_owned())
-        })
-    } else {
-        run(
-            "nvidia-smi",
-            &["--query-gpu=name", "--format=csv,noheader", "-i", "0"],
-        )
-        .and_then(|text| {
-            text.lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .map(str::to_owned)
-        })
-    };
-    name.filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "host".to_owned())
 }
