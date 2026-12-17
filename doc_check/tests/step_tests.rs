@@ -89,8 +89,8 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "eri_device",
-        "measured too small to pay (~2.0 s); fixture cost: an fb-integrals harness replaying the \
-         SCF's J/K passes at a committed C, and committed C and ε for water at tests/data/h2o.xyz \
+        "measured too small to pay (0.84 s on the gfx1200, 2026-12-17: its three chain runs); \
+         fixture cost: an fb-integrals harness replaying the SCF's J/K passes at a committed C, and committed C and ε for water at tests/data/h2o.xyz \
          and benzene (no run directory: a new generator row kind) (#3833)",
     ),
     (
@@ -122,8 +122,9 @@ const STAYS: &[(&str, &str)] = &[
     (
         "stability_device",
         "its check is fb-scf's (`fb_scf::stability::check`, #3738); its cases over it convert \
-         to fb-scf on committed arrays in a follow-up; gly10's C would be 4.2 MiB and still \
-         build an ERI (decision 6)",
+         to fb-scf on committed arrays, measured too small to pay (1.67 s on the gfx1200, \
+         2026-12-17: its eight gate cases; gly10 a slow case) (#3789); gly10's C would be \
+         4.2 MiB and still build an ERI (decision 6)",
     ),
     ("leak_device", "the leak case, a wrapper facility"),
     (
@@ -217,14 +218,17 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "ccsd_response_device",
-        "its z is fb-scf's (#3783); its D_rel and W are measured too small to pay (~0.4 s); \
+        "its z is fb-scf's (#3783); its D_rel and W are measured too small to pay (0.36 s on the \
+         gfx1200, 2026-12-17: the frozen-core water); \
          fixture cost: a CCSD probe in fb-mp2's mp2_density_device, generator rows for z, D, F^g \
          and x, and X⁰ a second copy of fb-cc's without_z (#3800)",
     ),
     (
         "ccsd_gradient_device",
         "its sum is `fb_integrals_host::df_gradient`'s (#3668); its frozen-core water, ammonium \
-         and carbon monoxide are measured too small to pay (~4 s); fixture cost: an fb-integrals \
+         and carbon monoxide are measured too small to pay (0.91 s on the gfx1200, 2026-12-17: \
+         the frozen-core water 0.37 s and the ammonium 0.54 s, the carbon monoxide a slow case); \
+         fixture cost: an fb-integrals \
          harness over committed D_rel, W and Γ3 stores, 1.5 and 4.5 MiB for the ammonium and \
          carbon monoxide (#3823)",
     ),
@@ -232,7 +236,8 @@ const STAYS: &[(&str, &str)] = &[
         "casscf_gradient_device",
         "its sum is `fb_integrals_host::df_gradient`'s (#3668), which fb-mcscf's gradient cases \
          compose (#3682); its triplet, SA-2 formaldehyde and stretched water are measured too \
-         small to pay (under 3.0 s, the triplet and the stretched water slow cases); fixture \
+         small to pay (1.15 s on the gfx1200, 2026-12-17: the SA-2 formaldehyde, the triplet and \
+         the stretched water slow cases); fixture \
          cost: a ROHF start row and a state-averaged response harness in fb-mcscf (#3812)",
     ),
     (
