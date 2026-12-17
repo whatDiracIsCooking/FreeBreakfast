@@ -23,6 +23,8 @@ def _load(name: str, path: Path):
 
 ni = _load("devtools_nightly_issue", _ROOT / "devtools" / "nightly_issue.py")
 gates = _load("devtools_test_py_for_issue", _ROOT / "devtools" / "test.py")
+# The config issue_title reads (#4105: a HIP preset is the nightly's HIP leg).
+_CFG = {"GPU_HIP_PRESETS": "hip"}
 
 TITLE = "Nightly fails on origin/main"
 
@@ -274,11 +276,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
 
 def test_only_origin_main_files_by_default() -> None:
     args = gates.parse(["nightly"])
-    assert gates.issue_title(args) == ni.DEFAULT_TITLE
+    assert gates.issue_title(args, _CFG) == ni.DEFAULT_TITLE
     args = gates.parse(["nightly", "--rev", "some-branch"])
-    assert gates.issue_title(args) is None
+    assert gates.issue_title(args, _CFG) is None
     args = gates.parse(["nightly", "--rev", "b", "--issue-title", "[t] x"])
-    assert gates.issue_title(args) == "[t] x"
+    assert gates.issue_title(args, _CFG) == "[t] x"
 
 
 def test_no_title_files_nothing(fake: FakeGh, tmp_path: Path) -> None:
