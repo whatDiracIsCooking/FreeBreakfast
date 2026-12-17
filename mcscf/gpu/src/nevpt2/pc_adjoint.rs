@@ -104,7 +104,8 @@
 //! below): each bra's `ȳ` on `y_{I←J}` held beside the ket's, each bra's
 //! T and t1 built from its own transition metrics, unsymmetrized, at the
 //! held U, and each bra's `y_{I←J}` reported. A fixed walk's report
-//! leaves U, V, M and M_Δ empty: it ran at the held set's.
+//! leaves U, V, M, M_Δ, ȳ and the bras' ȳ empty: it ran at the held
+//! set's.
 //!
 //! # The held set's storage
 //!
@@ -557,7 +558,8 @@ pub struct Held<B = Vec<f64>> {
     pub y: Vec<f64>,
     /// Each tuple's Δ.
     pub delta: Vec<f64>,
-    /// `ȳ`, laid as `y`.
+    /// `ȳ`, laid as `y`. A fixed walk reports it empty: it ran at the
+    /// held set's.
     pub y_bar: Vec<f64>,
     /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major. A fixed walk reports it
     /// empty: it ran at the held set's.
@@ -573,7 +575,8 @@ pub struct Held<B = Vec<f64>> {
     /// another (the module's "PC-QD"); empty with no bra.
     pub ys: Vec<f64>,
     /// Each bra's `ȳ` on `y_{I←J}`, laid as `ys`: `−W̄_IJ w` at an own
-    /// walk; empty with no bra.
+    /// walk; empty with no bra, and from a fixed walk, which ran at the
+    /// held set's.
     pub ys_bar: Vec<f64>,
 }
 
@@ -1563,9 +1566,13 @@ where
     let sh_all = shares(class);
     if report {
         seen.y = vec![0.0; sh_all * rows_all];
-        seen.y_bar = vec![0.0; sh_all * rows_all];
         seen.ys = vec![0.0; nbra * rows_all];
-        seen.ys_bar = vec![0.0; nbra * rows_all];
+        // A fixed walk ran at the held set's ȳ: its report leaves them
+        // empty, not a row-long copy (#4313).
+        if fixed.is_none() {
+            seen.y_bar = vec![0.0; sh_all * rows_all];
+            seen.ys_bar = vec![0.0; nbra * rows_all];
+        }
     }
     let on = gpu.stream();
     on.zero(&mut made_bar)?;
@@ -2224,8 +2231,6 @@ where
         seen.virt_bar = virt_bar;
         if let Some((h, _)) = &fixed {
             seen.sigma.clone_from(&h.sigma);
-            seen.y_bar.clone_from(&h.y_bar);
-            seen.ys_bar.clone_from(&h.ys_bar);
         }
     }
     Ok((

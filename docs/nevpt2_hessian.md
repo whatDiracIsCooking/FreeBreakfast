@@ -1120,6 +1120,16 @@ scratch layout; k = 3 n_atom (charged so under fewer `[hessian] coordinates` too
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0; the slabs are never held whole.
 
+**Outside the plan, under PC-QD**: the product's base walks hold their
+rows, y, ȳ and each bra's `y_{I←J}` and ȳ, across every direction, and
+a direction holds its rows' tangents (ẏ, ġ, the tangent walk's ȳ) a
+class at a time, O(n_virt² n_core m) on the Rust heap, which no
+`mem_budget` declares and "Batched only" says are batched. The
+multipliers g are not held and a fixed walk's report copies no ȳ
+(#4313): at S2's QD-PC the base walks hold 31.6 MiB and a direction
+peaks at 12.6 MiB more, the run's unbudgeted heap 45.4 MiB. Batching
+them on the device is #4362.
+
 ## The bars
 
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
