@@ -115,14 +115,18 @@ fn sort_blocks(n: usize) -> Vec<(usize, usize, usize)> {
 /// The tile width the reference takes at [`RDM3_TILE_BYTES`].
 fn rdm3_width(card: &Card<'_>) -> usize {
     let n = card.set.n_orbitals();
-    let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, w));
-    ((len - rdm3_scratch_len(n, 0)) / (2 * n * n + n.pow(4))).min(card.n_det())
+    let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
+        rdm3_scratch_len(n, card.n_det(), w)
+    });
+    ((len - rdm3_scratch_len(n, card.n_det(), 0)) / (2 * n * n + n.pow(4))).min(card.n_det())
 }
 
 /// `trans_rdm3`'s tile width in the same scratch.
 fn trans_width(card: &Card<'_>) -> usize {
     let n = card.set.n_orbitals();
-    let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, w));
+    let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
+        rdm3_scratch_len(n, card.n_det(), w)
+    });
     (len / (n * n + n.pow(4))).min(card.n_det())
 }
 
@@ -689,7 +693,7 @@ fn counts(card: &Card<'_>) {
     let n = card.set.n_orbitals();
     let (nn, n4) = (n * n, n.pow(4));
     let n_det = card.n_det();
-    let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, w));
+    let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, n_det, w));
     let rc = rdm3_counts(n, n_det, full, Parity::None);
     let tc = trans_rdm3_counts(n, n_det, full, (Parity::None, Parity::None));
     let p = wedge_rows(n);
