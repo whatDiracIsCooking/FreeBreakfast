@@ -227,11 +227,11 @@ pub(crate) fn coordinates(table: &HessianTable, dims: &Dims, at: &str) -> Result
 /// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
 /// ([`DfHessian`](crate::DfHessian)), every key at its default
 /// when absent (`docs/hessian.md`, "Config"). It tunes and plans nothing:
-/// it is read where the SCF's or MP2's Hessian is planned, and refused, as
-/// a table whose step the plan does not hold, beside `[casscf]`, whose
-/// Hessian is other steps'. Setup refuses a `cross_pair_threshold` that
-/// is not a positive finite number, and one beside `[mp2]`, whose cross
-/// terms take every pair, `InvalidConfig` naming the key.
+/// it is read where the SCF's, MP2's or the CASSCF's Hessian is planned,
+/// the CASSCF's `load` and `write` alone (`docs/casscf_hessian.md`,
+/// "Config"). Setup refuses a `cross_pair_threshold` that is not a
+/// positive finite number, and one beside `[mp2]` or `[casscf]`, whose
+/// cross terms take every pair, `InvalidConfig` naming the key.
 ///
 /// ```
 /// use std::path::Path;

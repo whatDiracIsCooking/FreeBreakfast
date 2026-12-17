@@ -53,7 +53,7 @@ pub enum StepKind {
     /// `eom`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `casscf_hessian` and `nac`.
+    /// `nac` and `nevpt2_hessian`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -415,7 +415,7 @@ steps! {
     nac::Nac<Nevpt2>,
     hessian::df::DfHessian<Casscf>,
     casscf::hessian::response::CasscfHessianResponseStep,
-    casscf::hessian::sum::CasscfHessianStep,
+    hessian::sum::Hessian<Casscf>,
     nevpt2::hessian::response::Nevpt2HessianResponseStep,
     nevpt2::hessian::skeleton::Nevpt2HessianSkeletonStep,
     nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep,
@@ -711,8 +711,9 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "casscf_hessian"
-                | "nevpt2_hessian" => StepKind::Property,
+                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "nevpt2_hessian" => {
+                    StepKind::Property
+                }
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

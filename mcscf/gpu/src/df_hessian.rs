@@ -13,7 +13,7 @@
 //! its four response terms and its field block ([`SaSpans`], [`Sa`],
 //! [`FIELD_TERMS`], #3686); with dynamic weights its CP solve's
 //! Woodbury term from λ₀^x and each root's g_s·λ^x ([`WoodburySpans`],
-//! [`Woodbury`], [`g_lambda`], #3687); and `casscf_hessian`'s host total,
+//! [`Woodbury`], [`g_lambda`], #3687); and `Hessian<Casscf>`'s host total,
 //! its parts, checks and dipole derivative ([`total`](total()),
 //! [`dipole_derivative`], #3688). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls

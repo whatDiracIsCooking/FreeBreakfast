@@ -1028,7 +1028,7 @@ no multipliers: the Z terms' three places, L_AB among them, are all
 skeleton is a step of its own, `nevpt2_hessian_skeleton`, since its
 explicit pass lays its tenants from the scratch's start as the Z terms'
 L_AB does; and the sum is `nevpt2_hessian`, the plan's target, with no
-`casscf_hessian` planned.
+`Hessian<Casscf>` planned until #4393 makes it the sum.
 **A QD state's term (ii)** is `nevpt2_eigenvector_response`'s: it builds
 `nevpt2_response`'s point and `df_gradient`'s prelude once, then a pair
 P < Q at a time h_PQ's Z-vector, the core-off pass at its multipliers and

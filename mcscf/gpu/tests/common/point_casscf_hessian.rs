@@ -10,7 +10,7 @@
 //!   root and h, one root of weight 1 and no multipliers
 //!   (the CASSCF's `df_hessian`'s `compute`), its seven pieces with
 //!   `fb_integrals_host::df_hessian::whole_terms`' five host terms at its
-//!   D, W and W_PQ summed by `df_hessian::total` (`casscf_hessian`'s
+//!   D, W and W_PQ summed by `df_hessian::total` (`Hessian<Casscf>`'s
 //!   `exy`, explicit plus connection).
 //! - **E_xλ λ^y** ([`Parts::cp`]): one root's response, `G^x_o · λ^y_o +
 //!   G^x_c · λ^y_c`, the body's right-hand sides against the point's own

@@ -156,13 +156,15 @@ Two facts of a method are all a step needs:
   (#3934) and the CASSCF and NEVPT2 (#3936, NEVPT2's the CASSCF's row
   behind `nevpt2_response`), `[nac]` under the CASSCF and NEVPT2
   (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`), and `[hessian]` under the
-  SCF and MP2 (#3937, `Hessian<Scf>` and `Hessian<Mp2>`): the table requests the
+  SCF and MP2 (#3937, `Hessian<Scf>` and `Hessian<Mp2>`) and the CASSCF
+  (#4392, `Hessian<Casscf>`): the table requests the
   property's registry row of the run's method
   ([`derivatives.md`](derivatives.md), "One registry row an
   instantiation"). **Until the rest are generic, a flat property table
   maps to its target step in one function**, `unfolded`, a `match` on the
-  run's method: `[hessian]` to `casscf_hessian` under the CASSCF (#3108;
-  a state average's root #3380; a dynamically weighted one #3111). Under
+  run's method: `[hessian]` to `nevpt2_hessian` under NEVPT2 (#3363,
+  until #4393), consulted before the CASSCF's row NEVPT2's other
+  properties take. Under
   the CASCI (`[casci]`, #3064), which implements no property, under the
   CASSCF for every flat property table but `[gradient]`, `[hessian]` and
   `[nac]`, and under every other method for `[nac]` but NEVPT2, the table
@@ -296,13 +298,15 @@ the last row is.
 
 **Rule 1's listed exceptions**, each until the property traits are built:
 
-- **A flat property table under the CASSCF requests a step that has a
-  table of its own.** `[hessian]` requests `casscf_hessian` under the
-  CASSCF, by the `match` above, so one table names a step of another
-  name; that table gives the step `terms` alone, its `load` and `write`
-  refused beside the method, the files being the step's own table's.
-  Under MP2 the exception ended with `Hessian<M>` (#3937): `[hessian]`
-  requests `Hessian<Mp2>`, its `load` and `write` that step's.
+- **A flat property table under NEVPT2 requests a step that has a
+  table of its own.** `[hessian]` requests `nevpt2_hessian` under
+  NEVPT2, by the `match` above, so one table names a step of another
+  name; that table gives the step its keys but `load` and `write`,
+  refused beside the method, the files being `[nevpt2_hessian]`'s, until
+  NEVPT2's Hessian is `Hessian<Casscf>` behind `nevpt2_response` (#4393).
+  Under MP2 the exception ended with `Hessian<M>` (#3937), under the
+  CASSCF with `Hessian<Casscf>` (#4392): `[hessian]` requests the
+  method's row, its `load` and `write` that step's.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`
@@ -655,7 +659,7 @@ so (#3064, #3067), as are the CASSCF gradient's `df_gradient` and
 `gradient` (#3087, folded #3936), `casscf_response` (#3088; its dynamically
 weighted solves #3090) and the coupling (#3091, `Nac<Casscf>` #3938), and the CASSCF
 Hessian's `df_hessian` (#3107, folded #3939), `casscf_hessian_response` and
-`casscf_hessian` (#3108). The bus says which
+`hessian` (#3108, folded #4392). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.
@@ -739,7 +743,7 @@ own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
 parts' sums) or runs the rest of its work on it (`hessian`'s
-harmonic analysis, every method's, as `casscf_hessian`'s does, the
+harmonic analysis, every method's, `Hessian<Casscf>`'s among them, the
 intensities from the dipole derivative it read) keeps a `load` body that calls
 the generic one first; `hessian_response`'s rebuilds its J/K weights
 before it. A file the `Output` holds only at a reader's request

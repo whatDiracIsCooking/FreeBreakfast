@@ -4,7 +4,7 @@
 //! singlets, cc-pVDZ over cc-pVDZ-JKFIT, from the config through
 //! [`fb_steps::run`] with `[hessian] root = I, terms = true` beside a
 //! `[casscf]` with `dynamic_weights_beta`, the plan's own chain to
-//! `casscf_hessian` with `casscf_response` in it, the CASSCF started from
+//! `Hessian<Casscf>` with `casscf_response` in it, the CASSCF started from
 //! `dw_casscf_derivatives.json`'s orbitals and CI through `[casscf] start
 //! = "input"`.
 //!
@@ -102,10 +102,10 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use std::marker::PhantomData;
 
 use fb_steps::{
-    Casscf, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep, CasscfStep, Config,
-    CoreHamiltonianStep, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, DfHessian, EriStep,
-    GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
+    DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, DfHessian, EriStep, GuessStep, Hessian,
+    HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -307,7 +307,7 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         each_root_through_lambda(plan, &case, beta);
     }
     hessian_along_the_directions(plan, &case, (beta, root));
-    let hessian = plan.output(CasscfHessianStep);
+    let hessian = plan.output(Hessian::<Casscf>(PhantomData));
     let miss = dipole_misses(beta, root, hessian.dipole_derivative());
     assert!(
         miss <= 1.0,
@@ -318,7 +318,8 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         hessian.frequencies().len(),
         "an intensity a frequency"
     );
-    let (dw_beta, mix) = hessian.dynamic().expect("a dynamically weighted record");
+    let record = hessian.casscf().expect("the CASSCF's record");
+    let (dw_beta, mix) = record.dynamic().expect("a dynamically weighted record");
     assert_eq!(
         (dw_beta, mix),
         (beta, response.mix()),
@@ -351,13 +352,10 @@ fn root_matches_the_reference(beta: f64, root: usize) {
 fn loads_and_refuses_another_beta(output: &Path, (total, mix): (Vec<f64>, Vec<f64>)) {
     let loading = || {
         let mut config = config_of(3.0, 0, output, (false, true));
-        config.set_table("hessian", "root = 0\n").unwrap();
-        for table in [
-            "casscf_response",
-            "df_hessian",
-            "casscf_hessian_response",
-            "casscf_hessian",
-        ] {
+        config
+            .set_table("hessian", "root = 0\nload = true\n")
+            .unwrap();
+        for table in ["casscf_response", "df_hessian", "casscf_hessian_response"] {
             config.set_table(table, "load = true\n").unwrap();
         }
         config.input = Some(output.to_path_buf());
@@ -365,12 +363,12 @@ fn loads_and_refuses_another_beta(output: &Path, (total, mix): (Vec<f64>, Vec<f6
         fb_steps::run(config, Backing::Real)
     };
     let run = loading().expect("the loading run");
-    let hessian = run.plan.output(CasscfHessianStep);
-    assert!(run.loaded("casscf_hessian"), "casscf_hessian loaded");
+    let hessian = run.plan.output(Hessian::<Casscf>(PhantomData));
+    assert!(run.loaded("hessian"), "hessian loaded");
     let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
     assert!(same(hessian.total(), &total), "the loaded total");
     assert_eq!(
-        hessian.dynamic().map(|(b, v)| (b, same(v, &mix))),
+        (hessian.casscf().and_then(|c| c.dynamic())).map(|(b, v)| (b, same(v, &mix))),
         Some((3.0, true))
     );
     drop(hessian);
@@ -399,7 +397,7 @@ fn hessian_along_the_directions(
     case: &serde_json::Value,
     (beta, root): (f64, usize),
 ) {
-    let hessian = plan.output(CasscfHessianStep);
+    let hessian = plan.output(Hessian::<Casscf>(PhantomData));
     let response = plan.output(CasscfHessianResponseStep);
     let h = hessian.total();
     let n3 = 3 * plan.bus().shared().dims.n_atom;
@@ -566,7 +564,7 @@ fn control_misses(beta: f64, root: usize) -> (f64, f64) {
         Backing::Real,
     )
     .expect("the control's run");
-    let hessian = run.plan.output(CasscfHessianStep);
+    let hessian = run.plan.output(Hessian::<Casscf>(PhantomData));
     let h = hessian.total();
     let n3 = 3 * run.plan.bus().shared().dims.n_atom;
     let mut worst = 0.0_f64;
@@ -712,7 +710,10 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
     // One root's stacks with E_s^(x) and z·G_s^x, every root's and column's.
     let one = (stack + out.energy_x().len() + out.z_g_x().len()) * size_of::<f64>();
     let (resident, z_g_x) = (
-        run.plan.output(CasscfHessianStep).total().to_vec(),
+        run.plan
+            .output(Hessian::<Casscf>(PhantomData))
+            .total()
+            .to_vec(),
         out.z_g_x().to_vec(),
     );
     drop(out);
@@ -735,7 +736,11 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
     let largest = common::max_abs(&resident);
     let off =
         |a: &[f64], b: &[f64]| (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
-    let walked = run.plan.output(CasscfHessianStep).total().to_vec();
+    let walked = run
+        .plan
+        .output(Hessian::<Casscf>(PhantomData))
+        .total()
+        .to_vec();
     let (miss, z_miss) = (off(&walked, &resident), off(out.z_g_x(), &z_g_x));
     println!(
         "beta {beta} root {root}: one root's stacks {one} bytes; walked against resident off \

@@ -1,23 +1,18 @@
-//! `casscf_hessian`'s files, `hessian.json` and `hessian.npy` (its
-//! module's "Its files"), in a module of their own beside the step, which
-//! would pass its length's cap with them.
+//! `Hessian<Casscf>`'s files, `hessian.json` and `hessian.npy` (`sum`'s
+//! "Its files"), in a module of their own beside the step, which would
+//! pass its length's cap with them.
 
 use fb_core::error_handling::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::files::CasscfHessianOutput;
-use super::sum::CasscfHessianStep;
 use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
+use crate::steps::densities::Casscf;
 use crate::steps::hessian::rows;
+use crate::steps::hessian::sum::{FILE, Hessian, HessianOutput, RECORD as TOTAL_RECORD};
 use crate::steps::hessian_response::DIPOLE;
-
-/// `hessian.json`'s name.
-const TOTAL_RECORD: &str = "hessian.json";
-/// The Hessian's file, `3 n_atom × 3 n_atom`.
-const FILE: &str = "hessian.npy";
 
 /// The fields of `hessian.json` a load reads.
 #[derive(Deserialize)]
@@ -43,51 +38,51 @@ struct ZRecord {
     products: usize,
 }
 
-/// `hessian.json` and `hessian.npy` (`casscf_hessian`'s module doc's "Its
-/// files").
-pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
+/// `hessian.json` and `hessian.npy` (`sum`'s module doc's "Its files").
+pub(super) fn total_files(dims: &Dims) -> Vec<File<HessianOutput>> {
     let x = 3 * dims.n_atom;
-    let total: HostArray<CasscfHessianOutput> = (|out| &out.total, |out| &mut out.total);
+    let total: HostArray<HessianOutput> = (|out| &out.total, |out| &mut out.total);
     Vec::from([
-        File::<CasscfHessianOutput>::record(TOTAL_RECORD, record, |out, _, record| {
-            let r: TotalRecord = read_back::<CasscfHessianStep, _>(TOTAL_RECORD, record)?;
-            if r.root != out.root || r.weights.len() != out.weights.len() {
+        File::<HessianOutput>::record(TOTAL_RECORD, casscf_record, |out, _, record| {
+            let r: TotalRecord = read_back::<Hessian<Casscf>, _>(TOTAL_RECORD, record)?;
+            let Some(c) = out.casscf.as_mut() else {
+                return Ok(());
+            };
+            let table = Hessian::<Casscf>::TABLE;
+            if r.root != c.root || r.weights.len() != c.weights.len() {
                 return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' is root {} of {} roots, not [hessian] \
-                     root = {} of [casscf]'s {}",
-                    CasscfHessianStep::TABLE,
+                    "[{table}] load = true: '{TOTAL_RECORD}' is root {} of {} roots, not \
+                     [hessian] root = {} of [casscf]'s {}",
                     r.root,
                     r.weights.len(),
-                    out.root,
-                    out.weights.len()
+                    c.root,
+                    c.weights.len()
                 )));
             }
-            if r.dynamic_weights_beta != out.beta || r.mix.len() != out.mix.len() {
+            if r.dynamic_weights_beta != c.beta || r.mix.len() != c.mix.len() {
                 return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' is at dynamic_weights_beta = {:?}, not \
-                     [casscf]'s {:?}",
-                    CasscfHessianStep::TABLE,
-                    r.dynamic_weights_beta,
-                    out.beta
+                    "[{table}] load = true: '{TOTAL_RECORD}' is at dynamic_weights_beta = {:?}, \
+                     not [casscf]'s {:?}",
+                    r.dynamic_weights_beta, c.beta
                 )));
             }
-            if r.dipole_derivative.len() * DIPOLE != out.dipole_derivative.len() {
+            let dipole = &mut out.derivatives[0];
+            if r.dipole_derivative.len() * DIPOLE != dipole.len() {
                 return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' holds {} rows of dipole_derivative, not \
-                     {}",
-                    CasscfHessianStep::TABLE,
+                    "[{table}] load = true: '{TOTAL_RECORD}' holds {} rows of \
+                     dipole_derivative, not {}",
                     r.dipole_derivative.len(),
-                    out.dipole_derivative.len() / DIPOLE
+                    dipole.len() / DIPOLE
                 )));
             }
-            (out.dipole_derivative.iter_mut())
+            (dipole.iter_mut())
                 .zip(r.dipole_derivative.iter().flatten())
                 .for_each(|(d, r)| *d = *r);
-            out.mix.copy_from_slice(&r.mix);
+            c.mix.copy_from_slice(&r.mix);
             (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
-            (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
-            out.weights.copy_from_slice(&r.weights);
-            out.z = r.z.map(|z| (z.residual, z.products));
+            (c.energy, c.gradient_norm) = (r.energy, r.gradient_norm);
+            c.weights.copy_from_slice(&r.weights);
+            c.z = r.z.map(|z| (z.residual, z.products));
             Ok(())
         }),
         File::host(FILE, Vec::from([x, x]), false, total),
@@ -95,27 +90,26 @@ pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
 }
 
 /// `hessian.json` from the `Output` (the module doc's "Its files").
-fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
+fn casscf_record(out: &HessianOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
-    let (products, residual, rho) = out.cp;
-    let mut record = json!({
-        "asymmetry": out.asymmetry,
-        "sum_rule": out.sum_rule,
-        "energy": out.energy,
-        "gradient_norm": out.gradient_norm,
-        "root": out.root,
-        "weights": out.weights.to_vec(),
-        "cp": { "products": products, "residual": residual, "rho": rho },
-        "frequencies": out.frequencies(),
-    });
-    if let Some((beta, mix)) = out.dynamic() {
-        record["dynamic_weights_beta"] = beta.into();
-        record["mix"] = mix.into();
+    let mut record = json!({ "asymmetry": out.asymmetry, "sum_rule": out.sum_rule });
+    if let Some(c) = &out.casscf {
+        let (products, residual, rho) = c.cp;
+        record["energy"] = c.energy.into();
+        record["gradient_norm"] = c.gradient_norm.into();
+        record["root"] = c.root.into();
+        record["weights"] = c.weights.to_vec().into();
+        record["cp"] = json!({ "products": products, "residual": residual, "rho": rho });
+        if let Some((beta, mix)) = c.dynamic() {
+            record["dynamic_weights_beta"] = beta.into();
+            record["mix"] = mix.into();
+        }
+        if let Some((residual, products)) = c.z {
+            record["z"] = json!({ "products": products, "residual": residual });
+        }
     }
-    if let Some((residual, products)) = out.z {
-        record["z"] = json!({ "products": products, "residual": residual });
-    }
-    record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE);
+    record["frequencies"] = out.frequencies().into();
+    record["dipole_derivative"] = rows(out.dipole_derivative(), DIPOLE);
     record["intensities"] = out.intensities().into();
     if out.terms.is_some() {
         record["terms"] = out
