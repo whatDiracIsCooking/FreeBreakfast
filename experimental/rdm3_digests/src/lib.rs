@@ -381,7 +381,9 @@ pub mod reference {
     /// The build's.
     pub fn rdm3(card: &Card<'_>, vector: &[f64], eri: &[f64], tile_bytes: usize) -> Result<Run> {
         let n = card.set.n_orbitals();
-        let len = tiled(card.n_det(), tile_bytes, |w| rdm::rdm3_scratch_len(n, w));
+        let len = tiled(card.n_det(), tile_bytes, |w| {
+            rdm::rdm3_scratch_len(n, card.n_det(), w)
+        });
         let (c, e) = (card.upload(vector), card.upload(eri));
         let mut out = [0; 3].map(|_| card.zeros(n.pow(6)));
         let mut scratch = card.zeros(len);
@@ -416,7 +418,7 @@ pub mod reference {
     pub fn trans_rdm3(card: &Card<'_>, bra: &[f64], ket: &[f64]) -> Result<Run> {
         let n = card.set.n_orbitals();
         let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
-            rdm::rdm3_scratch_len(n, w)
+            rdm::rdm3_scratch_len(n, card.n_det(), w)
         });
         let (b, k) = (card.upload(bra), card.upload(ket));
         let mut out = [2, 4, 6].map(|p| card.zeros(n.pow(p)));
