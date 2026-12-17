@@ -1822,6 +1822,61 @@ def test_cargo_cases_read_an_outcome_past_uncaptured_output() -> None:
     ]
 
 
+# A merged doc-test binary's output: a result line for its merged
+# doctests and one for those run standalone, under one `Doc-tests` line
+# (the nightly of 2026-12-14, fb_core_gpu's, cut short).
+_TWO_BLOCK_DOCTESTS = [
+    "     Running unittests src/lib.rs (/t/debug/deps/fb_core_gpu-0123abcd)",
+    "test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured;"
+    " 0 filtered out; finished in 0.25s",
+    "   Doc-tests fb_core_gpu",
+    "running 32 tests",
+    "test result: ok. 31 passed; 0 failed; 1 ignored; 0 measured;"
+    " 0 filtered out; finished in 1.83s",
+    "running 21 tests",
+    "test result: FAILED. 20 passed; 1 failed; 0 ignored; 0 measured;"
+    " 0 filtered out; finished in 0.82s",
+    "all doctests ran in 3.18s; merged doctests compilation took 0.41s",
+    "   Doc-tests fb_recipes",
+    "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured;"
+    " 0 filtered out; finished in 0.50s",
+    "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured;"
+    " 0 filtered out; finished in 0.10s",
+]
+
+
+def test_a_two_block_doc_test_binary_is_counted_whole() -> None:
+    """#4079: cargo_counts, cargo_binary_seconds, cargo_binaries and
+    crate_counts sum every result line under one `Doc-tests` line, so a
+    merged doc-test binary's standalone block is counted, and its seconds
+    are its blocks' `finished in` summed."""
+    lines = _TWO_BLOCK_DOCTESTS
+    rows, totals = gates.cargo_counts(lines)
+    assert rows == [
+        "fb_core_gpu unittests src/lib.rs: 5 passed, 0 failed, 2 ignored",
+        "doc-tests fb_core_gpu: 51 passed, 1 failed, 1 ignored",
+        "doc-tests fb_recipes: 6 passed, 0 failed, 0 ignored",
+    ]
+    assert totals == [62, 1, 3]
+    assert gates.cargo_binary_seconds(lines) == [
+        ("doc-tests fb_core_gpu", pytest.approx(2.65)),
+        ("doc-tests fb_recipes", pytest.approx(0.6)),
+        ("fb_core_gpu unittests src/lib.rs", 0.25),
+    ]
+    assert [
+        (b["binary"], b["cases"], b["seconds"]) for b in gates.cargo_binaries(lines)
+    ] == [
+        ("cargo ? src/lib.rs", 5, 0.25),
+        ("cargo fb_core_gpu doc-tests", 52, pytest.approx(2.65)),
+        ("cargo fb_recipes doc-tests", 6, pytest.approx(0.6)),
+    ]
+    doc_only = lines[2:]
+    assert gates.crate_counts(doc_only, ["fb-core-gpu", "fb-recipes"]) == {
+        "fb-core-gpu": [51, 1, 1],
+        "fb-recipes": [6, 0, 0],
+    }
+
+
 def test_cargo_cases_hold_every_case_of_a_real_steps_device_run() -> None:
     """#4076's acceptance on real output: fb-steps' device binary from the
     nightly of 2026-12-14 (88e3317dc, the 3080), its log lines thinned to
