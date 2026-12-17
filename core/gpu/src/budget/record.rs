@@ -23,15 +23,23 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// until [`AllocationRecord::report_only`].
 static FAILS: AtomicBool = AtomicBool::new(true);
 /// The bytes the record has handed out and not had back.
-static LIVE: AtomicUsize = AtomicUsize::new(0);
+static LIVE: Line = Line(AtomicUsize::new(0));
 /// The least `LIVE` has been just before an allocation, since the last
 /// [`growth`] began.
-static LOW: AtomicUsize = AtomicUsize::new(0);
+static LOW: Line = Line(AtomicUsize::new(0));
 /// The largest rise of `LIVE` above `LOW` since the last [`growth`]
 /// began: an allocation's rise is measured from the least `LIVE` was
 /// before it, its own value just before it included, so it is always
 /// at least that allocation's size.
-static RISE: AtomicUsize = AtomicUsize::new(0);
+static RISE: Line = Line(AtomicUsize::new(0));
+
+/// A counter on a cache line of its own (128 bytes, two of x86's lines,
+/// which its prefetcher pairs): `LIVE` is written by every allocation on
+/// every thread, and `LOW` and `RISE`, read by every one and seldom
+/// written, would otherwise share its line and miss on each of its
+/// writes (#4435).
+#[repr(align(128))]
+struct Line(AtomicUsize);
 
 thread_local! {
     /// Whether this thread is inside a [`AllocationRecord::watch`].
@@ -161,12 +169,21 @@ impl AllocationRecord {
         // `before` is a value `LIVE` held, the read-modify-write's own,
         // so the low is at most it and the rise at least `grown`, whatever
         // another thread frees meanwhile.
-        let before = LIVE.fetch_add(grown, Ordering::Relaxed);
-        let low = LOW.fetch_min(before, Ordering::Relaxed).min(before);
-        RISE.fetch_max(
-            before.wrapping_add(grown).saturating_sub(low),
-            Ordering::Relaxed,
-        );
+        // `LOW` and `RISE` are read first and written only where this
+        // allocation moves them, which few do: a read-modify-write on
+        // every allocation of every thread contends for their line:
+        // gly5's `hessian_shell`, a host pool's many small allocations,
+        // ran 1.04 s before the record was installed and 1.58 s after
+        // (#4435).
+        let before = LIVE.0.fetch_add(grown, Ordering::Relaxed);
+        let mut low = LOW.0.load(Ordering::Relaxed);
+        if before < low {
+            low = LOW.0.fetch_min(before, Ordering::Relaxed).min(before);
+        }
+        let rise = before.wrapping_add(grown).saturating_sub(low);
+        if rise > RISE.0.load(Ordering::Relaxed) {
+            RISE.0.fetch_max(rise, Ordering::Relaxed);
+        }
         // `try_with`: neither cell has a destructor, so neither is ever
         // gone, but nothing here may panic.
         let _ = WATCHED.try_with(|watched| {
@@ -203,7 +220,7 @@ unsafe impl GlobalAlloc for AllocationRecord {
         // SAFETY: `ptr` came from this allocator, so from `System`, with
         // `layout`: the caller's contract.
         unsafe { System.dealloc(ptr, layout) };
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        LIVE.0.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -216,7 +233,8 @@ unsafe impl GlobalAlloc for AllocationRecord {
             if let Some(grown) = new_size.checked_sub(layout.size()) {
                 Self::note(new_size, grown);
             } else {
-                LIVE.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
+                LIVE.0
+                    .fetch_sub(layout.size() - new_size, Ordering::Relaxed);
                 Self::note(new_size, 0);
             }
         }
@@ -250,14 +268,15 @@ pub(crate) fn growth<R>(f: impl FnOnce() -> R) -> (R, Option<u64>) {
     {
         let mut running = MEASURES.lock().unwrap_or_else(PoisonError::into_inner);
         if *running == 0 {
-            LOW.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
-            RISE.store(0, Ordering::Relaxed);
+            LOW.0
+                .store(LIVE.0.load(Ordering::Relaxed), Ordering::Relaxed);
+            RISE.0.store(0, Ordering::Relaxed);
         }
         *running += 1;
     }
     let end = End;
     let value = f();
-    let rise = RISE.load(Ordering::Relaxed);
+    let rise = RISE.0.load(Ordering::Relaxed);
     drop(end);
     let grown = INSTALLED.load(Ordering::Relaxed).then_some(rise as u64);
     (value, grown)
