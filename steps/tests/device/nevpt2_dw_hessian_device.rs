@@ -63,12 +63,13 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
-    CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, Nevpt2HessianStep, Run, WEIGHT_SLOT_OFF, run,
+    Casscf, CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, Hessian, Run, WEIGHT_SLOT_OFF, run,
 };
 
 /// The reference, under `fb-mcscf`'s test data.
@@ -277,7 +278,7 @@ fn asymmetry_bar(record: &serde_json::Value) -> f64 {
 fn the_state_matches(contraction: &str, state: usize) -> Run {
     let output = format!("nevpt2_dw_hessian_{contraction}_{state}");
     let (ran, path) = chain(state, contraction, &output);
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (name, part) in out.terms() {
         println!("{name}: max |part| {:.6e}", common::max_abs(part));
     }
@@ -408,7 +409,7 @@ fn without_the_corrections_it_misses() {
     let _card = common::hold_the_card();
     let _off = Control::on(&DYNAMIC_CORRECTIONS_OFF);
     let (ran, _) = chain(0, "sc", "nevpt2_dw_hessian_corrections_off");
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (name, part) in out.terms() {
         if name.starts_with("dynamic_") {
             assert_eq!(common::max_abs(part), 0.0, "{name} is zero in the control");
@@ -448,8 +449,8 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
     let fixed = Some((&weights[..], dir.as_path()));
     let (fixed, _) = chain_at(0, "sc", fixed, "nevpt2_dw_hessian_fixed");
     let (control, fixed) = (
-        control.plan.output(Nevpt2HessianStep),
-        fixed.plan.output(Nevpt2HessianStep),
+        control.plan.output(Hessian::<Casscf>(PhantomData)),
+        fixed.plan.output(Hessian::<Casscf>(PhantomData)),
     );
     let parts: Vec<(&str, &[f64])> = fixed.terms().collect();
     let mut worst = (0.0_f64, "");
@@ -499,7 +500,11 @@ fn without_the_weight_slot_it_misses() {
     let _card = common::hold_the_card();
     let _off = Control::on(&WEIGHT_SLOT_OFF);
     let (ran, _) = chain(0, "sc", "nevpt2_dw_hessian_slot_off");
-    let (ratio, at) = worst_ratio(ran.plan.output(Nevpt2HessianStep).total(), "sc", 0);
+    let (ratio, at) = worst_ratio(
+        ran.plan.output(Hessian::<Casscf>(PhantomData)).total(),
+        "sc",
+        0,
+    );
     println!("weight slot off: worst {ratio:.3e} bars at {at}");
     assert!(
         ratio > TEN,
@@ -524,7 +529,7 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
     }
     let _card = common::hold_the_card();
     let ran = the_state_matches("pc", 0);
-    let (ratio, at) = worst_full_ratio(ran.plan.output(Nevpt2HessianStep).total());
+    let (ratio, at) = worst_full_ratio(ran.plan.output(Hessian::<Casscf>(PhantomData)).total());
     println!("pc state 0's whole Hessian: worst {ratio:.3} of its bar at {at}");
     assert!(ratio <= 1.0, "the full case: {at}, {ratio} of its bar");
 }

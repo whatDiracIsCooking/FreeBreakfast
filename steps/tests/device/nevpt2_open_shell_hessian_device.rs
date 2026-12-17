@@ -39,7 +39,9 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2HessianStep, Run, run};
+use std::marker::PhantomData;
+
+use fb_steps::{Casscf, CasscfStep, Config, Hessian, Run, run};
 
 /// The reference, under `fb-mcscf`'s test data.
 const REFERENCE: &str =
@@ -183,7 +185,7 @@ fn worst_ratio(total: &[f64], variant: &str, scheme: &str, state: usize) -> (f64
 /// rule; under PC at one root, Sr's and Si's lift steps past the refusal.
 fn the_state_matches(variant: &str, scheme: &str, state: usize) {
     let (ran, path) = chain(variant, scheme, state);
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (name, part) in out.terms() {
         println!("{name}: max |part| {:.6e}", common::max_abs(part));
     }

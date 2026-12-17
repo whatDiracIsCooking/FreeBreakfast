@@ -104,8 +104,8 @@ use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
 use fb_steps::{
-    Casscf, CasscfHessianResponseStep, CasscfStep, Config, DfHessian, Nevpt2HessianResponseStep,
-    Nevpt2HessianSkeletonStep, Nevpt2HessianStep, Run, run,
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, DfHessian, Hessian,
+    Nevpt2HessianResponseStep, Nevpt2HessianSkeletonStep, Run, run,
 };
 
 /// The CASSCF's energy against the reference's, hartree.
@@ -227,7 +227,7 @@ fn the_hessian_within(
         println!("E_CASSCF {casscf:.12} against {e_casscf:.12}");
         assert!((casscf - e_casscf).abs() <= ENERGY_BAR, "E_CASSCF {casscf}");
     }
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let want_h = &want[contraction];
     let (hessian, bar) = (square(&want_h["hessian"]), square(&want_h["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
@@ -693,7 +693,11 @@ fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Valu
     let output = common::fresh_output(output);
     config.output = Some(output.clone());
     let ran = run(config, Backing::Real).expect("the Hessian's run");
-    let total = ran.plan.output(Nevpt2HessianStep).total().to_vec();
+    let total = ran
+        .plan
+        .output(Hessian::<Casscf>(PhantomData))
+        .total()
+        .to_vec();
     let record = std::fs::read_to_string(output.join("hessian.json")).unwrap();
     (total, serde_json::from_str(&record).unwrap())
 }
@@ -1008,7 +1012,10 @@ fn round_trip_text(tables: &str) -> String {
 
 /// The Hessian of `run`.
 fn total(run: &Run) -> Vec<f64> {
-    run.plan.output(Nevpt2HessianStep).total().to_vec()
+    run.plan
+        .output(Hessian::<Casscf>(PhantomData))
+        .total()
+        .to_vec()
 }
 
 /// The Hessians of two runs within 1e-10 of the largest element.
@@ -1062,22 +1069,24 @@ fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
     same_hessian("nevpt2_hessian_skeleton", (&ran, &loaded));
     drop((ran, loaded));
 
-    let text = round_trip_text("[nevpt2_hessian]\n");
-    let (ran, loaded) = common::round_trip_reporting::<Nevpt2HessianStep>(
+    let text = round_trip_text("");
+    let (ran, loaded) = common::round_trip_reporting::<Hessian<Casscf>>(
         &text,
         Backing::Real,
-        "nevpt2_hessian",
+        "hessian",
         &["hessian.json", "hessian.npy"],
         &["hessian.json"],
     );
     let (a, b) = (
-        ran.plan.output(Nevpt2HessianStep),
-        loaded.plan.output(Nevpt2HessianStep),
+        ran.plan.output(Hessian::<Casscf>(PhantomData)),
+        loaded.plan.output(Hessian::<Casscf>(PhantomData)),
     );
     assert_eq!(a.total(), b.total());
+    let energies =
+        |h: &fb_steps::HessianOutput| (h.casscf().and_then(|c| c.nevpt2())).map(|n| n.energies());
     assert_eq!(
-        (a.asymmetry(), a.sum_rule(), a.energies()),
-        (b.asymmetry(), b.sum_rule(), b.energies())
+        (a.asymmetry(), a.sum_rule(), energies(&a)),
+        (b.asymmetry(), b.sum_rule(), energies(&b))
     );
     let modes = common::max_abs_difference(a.frequencies(), b.frequencies());
     assert!(modes <= 1e-3, "the frequencies off by {modes:e} cm⁻¹");
@@ -1235,7 +1244,7 @@ fn the_qd_state_matches(
         println!("E_CASSCF {got:.12} against {want:.12}");
         assert!((got - want).abs() <= ENERGY_BAR, "E_CASSCF {got}");
     }
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (part, p) in out.terms() {
         println!("{part}: max |part| {:.6e}", common::max_abs(p));
     }
@@ -1873,7 +1882,7 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
         "hessian.json's rounding"
     );
 
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let total = in_reference_frame(&golden, out.total());
     let k = q.len();
     let (mut across, mut across_at) = (0.0_f64, 0);
@@ -2210,7 +2219,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
         let ran = run(config, Backing::Real)
             .unwrap_or_else(|e| panic!("state {state} over {taken:?}: {e}"));
         let seconds = started.elapsed().as_secs_f64();
-        let out = ran.plan.output(Nevpt2HessianStep);
+        let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
         let total = out.total();
         // Q H Qᵀ over the taken rows, (i, j) at i k + j.
         let h: Vec<f64> = (0..k * k)
@@ -2371,7 +2380,7 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
     let (ran, record) = pc_qd_degenerate_run(text, (state, floor), output);
     let got: Vec<[usize; 2]> = serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
     assert_eq!(got, pairs, "the recorded pairs");
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let (hessian, bar) = (square(&want["pc"]["hessian"]), square(&want["pc"]["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
     let total = out.total();
@@ -2502,7 +2511,7 @@ fn the_pc_qd_hessian_takes_a_degenerate_cluster_whole() {
         serde_json::from_value(record["degenerate_pairs"].clone()).unwrap();
     let clusters: Vec<Vec<usize>> =
         serde_json::from_value(record["degenerate_clusters"].clone()).unwrap();
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
     let top = common::max_abs(out.total());
     let part = (out.terms().find(|(name, _)| *name == "degenerate"))

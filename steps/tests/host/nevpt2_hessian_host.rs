@@ -17,11 +17,11 @@
 //! - Past every refusal, a PC-QD state's Hessian without `pc_floor`, at
 //!   0 (#3370) and at 1e-10 (#4214), or an SC-QD state's at equal
 //!   weights, under `terms` and in
-//!   coordinates too, and at 0.4/0.2/0.4 (#4124), plans the sum `nevpt2_hessian` with
+//!   coordinates too, and at 0.4/0.2/0.4 (#4124), plans the sum,
+//!   `Hessian<Casscf>`'s `hessian` behind `nevpt2_response`, with
 //!   `nevpt2_eigenvector_response` and `nevpt2_hessian_response`. A
 //!   one-root SC Hessian, in Cartesians or in coordinates, plans the
-//!   chain's sum. Neither plans a `nevpt2` energy step or `hessian`
-//!   (their runs are `nevpt2_hessian_device`'s), and the generic miss
+//!   chain's sum. Neither plans a `nevpt2` energy step (their runs are `nevpt2_hessian_device`'s), and the generic miss
 //!   names `nevpt2` among the Hessian's implementers.
 //! - An open shell beside `[nevpt2]` taken: a doublet's one-root SC and
 //!   PC Hessians and its SA-3's QD states plan the sum; beside `[casscf]`
@@ -217,12 +217,7 @@ fn the_coordinates_are_refused_unless_orthonormal_rows_of_three_n_atom() {
         let tables = format!("{CASSCF}{SC}[hessian]\n{}", key(&q));
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
         let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");
-        assert!(
-            ran.plan
-                .edges()
-                .iter()
-                .any(|(name, _)| *name == "nevpt2_hessian")
-        );
+        assert!(ran.plan.edges().iter().any(|(name, _)| *name == "hessian"));
     }
 }
 
@@ -260,24 +255,19 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
     );
     let config = text_of("nh3_cs_sto3g.xyz", "sto-3g", &tables);
     let ran = dry_in(&dir, &config).expect("the chain plans in the coordinates");
-    assert!(
-        ran.plan
-            .edges()
-            .iter()
-            .any(|(name, _)| *name == "nevpt2_hessian")
-    );
+    assert!(ran.plan.edges().iter().any(|(name, _)| *name == "hessian"));
 }
 
 /// Past every refusal a PC-QD state's Hessian without `pc_floor`, at 0
 /// (#3370) or at 1e-10 (#4214), plans its sum; at equal weights and at
 /// 0.4/0.2/0.4, which #3368 refused
 /// (#4124), a QD state's Hessian plans
-/// the sum `nevpt2_hessian` with `nevpt2_eigenvector_response` and
-/// `nevpt2_hessian_response`, under `[hessian] terms`, in coordinates and
+/// the sum, `Hessian<Casscf>`'s `hessian` behind `nevpt2_response`, with
+/// `nevpt2_eigenvector_response`, `nevpt2_hessian_response` and
+/// `nevpt2_hessian_skeleton`, under `[hessian] terms`, in coordinates and
 /// beside a `[gradient]` too; a one-root SC or PC Hessian plans the
 /// chain's sum, beside a `[gradient]` too; neither plans a `nevpt2` energy
-/// step or `Hessian<Casscf>`'s `hessian`; and the generic miss's implementers name
-/// `nevpt2`.
+/// step; and the generic miss's implementers name `nevpt2`.
 #[test]
 fn the_chain_plans_its_sum_at_fixed_weights() {
     let sa3 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.4, 0.2, 0.4]\n";
@@ -298,13 +288,12 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         for present in [
             "nevpt2_eigenvector_response",
             "nevpt2_hessian_response",
-            "nevpt2_hessian",
+            "nevpt2_hessian_skeleton",
+            "hessian",
         ] {
             assert!(steps.contains(&present), "{present}: {steps:?}");
         }
-        for absent in ["nevpt2", "hessian"] {
-            assert!(!steps.contains(&absent), "{absent}: {steps:?}");
-        }
+        assert!(!steps.contains(&"nevpt2"), "{steps:?}");
     }
     for tables in [
         format!("{CASSCF}{SC}[hessian]\n"),
@@ -315,9 +304,14 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         let config = text_of("h2o.xyz", "cc-pvdz", &tables);
         let ran = dry_in(&common::geometry(""), &config).expect("the chain plans");
         let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
-        assert!(steps.contains(&"nevpt2_hessian"), "{steps:?}");
+        for present in [
+            "nevpt2_hessian_response",
+            "nevpt2_hessian_skeleton",
+            "hessian",
+        ] {
+            assert!(steps.contains(&present), "{present}: {steps:?}");
+        }
         assert!(!steps.contains(&"nevpt2"), "{steps:?}");
-        assert!(!steps.contains(&"hessian"), "{steps:?}");
     }
     let config = text_of("h2o.xyz", "cc-pvdz", "[ccsd]\n[hessian]\n");
     let Err(error) = dry_in(&common::geometry(""), &config) else {
@@ -355,7 +349,7 @@ fn a_doublet_beside_nevpt2_plans_its_sum_and_beside_casscf_is_refused() {
         let ran = dry_in(&common::geometry(""), &(text(&tables), 0))
             .unwrap_or_else(|e| panic!("{tables}: the doublet plans: {e}"));
         let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
-        assert!(steps.contains(&"nevpt2_hessian"), "{steps:?}");
+        assert!(steps.contains(&"hessian"), "{steps:?}");
     }
     let Err(error) = dry_in(
         &common::geometry(""),

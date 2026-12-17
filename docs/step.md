@@ -157,14 +157,11 @@ Two facts of a method are all a step needs:
   behind `nevpt2_response`), `[nac]` under the CASSCF and NEVPT2
   (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`), and `[hessian]` under the
   SCF and MP2 (#3937, `Hessian<Scf>` and `Hessian<Mp2>`) and the CASSCF
-  (#4392, `Hessian<Casscf>`): the table requests the
-  property's registry row of the run's method
+  and NEVPT2 (#4392, #4393, `Hessian<Casscf>`, NEVPT2's behind
+  `nevpt2_response`): the table requests the property's registry row of
+  the run's method, else of the method it is over
   ([`derivatives.md`](derivatives.md), "One registry row an
-  instantiation"). **Until the rest are generic, a flat property table
-  maps to its target step in one function**, `unfolded`, a `match` on the
-  run's method: `[hessian]` to `nevpt2_hessian` under NEVPT2 (#3363,
-  until #4393), consulted before the CASSCF's row NEVPT2's other
-  properties take. Under
+  instantiation"). No flat property table maps to a step by hand. Under
   the CASCI (`[casci]`, #3064), which implements no property, under the
   CASSCF for every flat property table but `[gradient]`, `[hessian]` and
   `[nac]`, and under every other method for `[nac]` but NEVPT2, the table
@@ -296,17 +293,11 @@ That is four refusals, each with its own message:
 A config with no step's table at all requests nothing and is refused as
 the last row is.
 
-**Rule 1's listed exceptions**, each until the property traits are built:
-
-- **A flat property table under NEVPT2 requests a step that has a
-  table of its own.** `[hessian]` requests `nevpt2_hessian` under
-  NEVPT2, by the `match` above, so one table names a step of another
-  name; that table gives the step its keys but `load` and `write`,
-  refused beside the method, the files being `[nevpt2_hessian]`'s, until
-  NEVPT2's Hessian is `Hessian<Casscf>` behind `nevpt2_response` (#4393).
-  Under MP2 the exception ended with `Hessian<M>` (#3937), under the
-  CASSCF with `Hessian<Casscf>` (#4392): `[hessian]` requests the
-  method's row, its `load` and `write` that step's.
+Rule 1 has no exception: the flat property tables that named a step of
+another name under MP2, the CASSCF and NEVPT2 each request the method's
+row of the property's one step since `Hessian<M>` (#3937),
+`Hessian<Casscf>` (#4392) and NEVPT2's Hessian on it (#4393), their
+`load` and `write` that step's.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
 `cubic_response`, which had none, each have one, `load` and `write`

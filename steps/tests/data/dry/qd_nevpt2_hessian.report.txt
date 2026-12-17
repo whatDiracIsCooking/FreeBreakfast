@@ -10,4 +10,4 @@ casscf_hessian_response: 0 CP columns in batches of 15, 0 products of H̃, the l
 nevpt2_hessian_response: max |part| ; max |κ_oo| 0.000e0, t_mix None bohr, 0 partnered pairs, defect 0.0e0, ρ_t []; the product 12 directions a chunk
 nevpt2_hessian_skeleton: max |skeleton| 0.000000e0
 nevpt2_eigenvector_response: QD state 1 term (ii) max |H| 0.000000e0, sum rule 0.0e0, smallest QD gap 0.000000e0 hartree, the couplings' largest residual 0.0e0
-nevpt2_hessian: Sc: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
+hessian: Sc: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest

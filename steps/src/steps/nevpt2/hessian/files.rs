@@ -1,5 +1,5 @@
-//! The NEVPT2 Hessian's three `Output`s and their files (the parent
-//! module's "Its files"), in a module of their own beside the steps,
+//! The NEVPT2 Hessian's two `Output`s, its part of `Hessian<Casscf>`'s
+//! record and their files (the parent module's "Its files"), in a module of their own beside the steps,
 //! which would pass their length's cap with them.
 
 use fb_core::error_handling::{Error, Status};
@@ -8,11 +8,11 @@ use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::sum::Nevpt2HessianStep;
 use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
+use crate::steps::densities::Casscf;
 use crate::steps::hessian::rows;
-use crate::steps::hessian::sum::Hessian;
+use crate::steps::hessian::sum::{FILE, Hessian, HessianOutput, RECORD};
 use crate::steps::nevpt2::options::Contraction;
 
 /// `nevpt2_hessian_response`'s parts by name, in the order
@@ -159,31 +159,36 @@ impl Nevpt2HessianSkeletonOutput {
     }
 }
 
-/// The SC- or PC-NEVPT2 Hessian of one root on the host and what the run found
-/// of it: its parts under `[hessian] terms`, its checks, the energies and
-/// the frequencies.
-pub struct Nevpt2HessianOutput {
-    pub(super) total: HeapSlab<f64>,
+/// The NEVPT2's part of `Hessian<Casscf>`'s record beside `[nevpt2]`
+/// ([`CasscfHessianRecord::nevpt2`](crate::CasscfHessianRecord::nevpt2)):
+/// the SC- or PC-NEVPT2 Hessian's contraction, energies, multipliers and
+/// the response's report, with PC's floor and a QD state's record, which
+/// `hessian.json` holds beside the total in place of the CASSCF's; the
+/// total, its parts under `[hessian] terms`, its checks and the
+/// frequencies are [`HessianOutput`]'s.
+pub struct Nevpt2HessianRecord {
     /// Every part past E_xy summed, the response [`total`] adds.
     ///
     /// [`total`]: fb_mcscf::df_hessian::total
-    pub(super) response: HeapSlab<f64>,
-    pub(super) terms: Option<HeapSlab<f64>>,
-    pub(super) contraction: Contraction,
-    pub(super) frequencies: HeapSlab<f64>,
-    pub(super) modes: usize,
-    pub(super) projected: f64,
-    pub(super) asymmetry: f64,
-    pub(super) sum_rule: f64,
+    pub(crate) response: HeapSlab<f64>,
+    pub(crate) contraction: Contraction,
     /// E_CASSCF and E_corr.
-    pub(super) energies: (f64, f64),
+    pub(crate) energies: (f64, f64),
     /// max |z^c|, the smallest inactive gap and the Z-vector's residual.
-    pub(super) multipliers: (f64, f64, f64),
-    pub(super) report: Report,
+    pub(crate) multipliers: (f64, f64, f64),
+    pub(crate) report: Report,
     /// `[hessian] pc_floor` under PC.
-    pub(super) pc_floor: Option<f64>,
+    pub(crate) pc_floor: Option<f64>,
     /// Of a QD state, what `hessian.json` records of it; none at one root.
-    pub(super) qd: Option<QdRecord>,
+    pub(crate) qd: Option<QdRecord>,
+}
+
+impl Nevpt2HessianRecord {
+    /// E_CASSCF and E_corr, hartree.
+    #[must_use]
+    pub fn energies(&self) -> (f64, f64) {
+        self.energies
+    }
 }
 
 /// A QD state's fields of `hessian.json` (`docs/nevpt2_hessian.md`,
@@ -191,7 +196,7 @@ pub struct Nevpt2HessianOutput {
 /// H_eff's eigenvalues ascending, max |ζ_sr|, term (ii)'s share, max
 /// |term (ii)| over max |H|, and the table of divisions' `gaps`.
 #[derive(Clone, Debug, Default, Serialize)]
-pub(super) struct QdRecord {
+pub(crate) struct QdRecord {
     pub(super) state: usize,
     pub(super) w: Vec<f64>,
     pub(super) rho: Vec<f64>,
@@ -204,12 +209,12 @@ pub(super) struct QdRecord {
     pub(super) dynamic: Option<(f64, Vec<f64>, Vec<f64>)>,
 }
 
-/// `hessian.json`'s `terms` keys, in the order [`Nevpt2HessianOutput`]'s
-/// table holds them (`docs/nevpt2_hessian.md`, "Steps"): E_xy, at one
+/// `hessian.json`'s `terms` keys, in the order [`HessianOutput::terms`]
+/// holds them (`docs/nevpt2_hessian.md`, "Steps"): E_xy, at one
 /// root E_cas's response E_xλ λ^y and at a QD state E_ρ's L_Ax, then every
 /// NEVPT2 part ([`PARTS`]'s, the skeleton among them), the dynamic
 /// weights' two corrections and a QD state's term (ii).
-pub(super) const TERMS: [&str; 16] = [
+pub(crate) const TERMS: [&str; 16] = [
     "exy", PARTS[8], PARTS[0], PARTS[9], PARTS[1], PARTS[2], PARTS[10], "skeleton", PARTS[3],
     PARTS[4], PARTS[5], PARTS[6], PARTS[7], PARTS[11], PARTS[12], "term_ii",
 ];
@@ -219,52 +224,6 @@ const DW_TERMS: [&str; 2] = [PARTS[11], PARTS[12]];
 
 /// [`TERMS`]' a QD state's alone: `hessian.json` holds them there.
 const QD_TERMS: [&str; 3] = [PARTS[9], PARTS[10], "term_ii"];
-
-impl Nevpt2HessianOutput {
-    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
-    /// at `x 3 n_atom + y`: the parts' sum symmetrized, exactly symmetric.
-    #[must_use]
-    pub fn total(&self) -> &[f64] {
-        &self.total
-    }
-
-    /// Under `[hessian] terms`, each part by its name (`exy`, `cp`, then
-    /// the NEVPT2 parts, the skeleton among them, as `hessian.json`'s
-    /// `terms`), as summed, before symmetrizing; none without.
-    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
-        let len = self.total.len().max(1);
-        (self.terms.iter()).flat_map(move |t| TERMS.into_iter().zip(t.chunks_exact(len)))
-    }
-
-    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
-    /// negative.
-    #[must_use]
-    pub fn frequencies(&self) -> &[f64] {
-        &self.frequencies[..self.modes]
-    }
-
-    /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
-    /// discards.
-    #[must_use]
-    pub fn asymmetry(&self) -> f64 {
-        self.asymmetry
-    }
-
-    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
-    #[must_use]
-    pub fn sum_rule(&self) -> f64 {
-        self.sum_rule
-    }
-
-    /// E_CASSCF and E_corr, hartree.
-    #[must_use]
-    pub fn energies(&self) -> (f64, f64) {
-        self.energies
-    }
-}
-
-/// `hessian.json`'s name.
-const TOTAL_RECORD: &str = "hessian.json";
 
 /// The fields of `hessian.json` a load reads.
 #[derive(Deserialize)]
@@ -276,34 +235,42 @@ struct TotalRecord {
     e_corr: f64,
 }
 
-/// `hessian.json` and `hessian.npy` (`nevpt2_hessian`'s doc).
-pub(super) fn total_files(dims: &Dims) -> Vec<File<Nevpt2HessianOutput>> {
+/// `hessian.json` and `hessian.npy` beside `[nevpt2]` (`Hessian<Casscf>`'s
+/// doc).
+pub(crate) fn nevpt2_files(dims: &Dims) -> Vec<File<HessianOutput>> {
     let x = 3 * dims.n_atom;
-    let total: HostArray<Nevpt2HessianOutput> = (|o| &o.total, |o| &mut o.total);
+    let total: HostArray<HessianOutput> = (|o| &o.total, |o| &mut o.total);
     Vec::from([
-        File::record(TOTAL_RECORD, record, set_record),
-        File::host("hessian.npy", Vec::from([x, x]), false, total),
+        File::record(RECORD, nevpt2_record, set_record),
+        File::host(FILE, Vec::from([x, x]), false, total),
     ])
 }
 
 /// `hessian.json` from the `Output`.
-fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
+fn nevpt2_record(out: &HessianOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
-    let (max_zc, gap, residual) = out.multipliers;
     let mut record = json!({
-        "contraction": out.contraction,
         "asymmetry": out.asymmetry,
         "sum_rule": out.sum_rule,
-        "energy": out.energies.0 + out.energies.1,
-        "e_casscf": out.energies.0,
-        "e_corr": out.energies.1,
-        "max_zc": max_zc,
-        "min_inactive_gap": gap,
-        "residual": residual,
         "frequencies": out.frequencies(),
     });
-    let r = &out.report;
-    match out.contraction {
+    let Some(n) = out.casscf().and_then(|c| c.nevpt2.as_ref()) else {
+        return record;
+    };
+    let (max_zc, gap, residual) = n.multipliers;
+    for (key, value) in [
+        ("contraction", json!(n.contraction)),
+        ("energy", json!(n.energies.0 + n.energies.1)),
+        ("e_casscf", json!(n.energies.0)),
+        ("e_corr", json!(n.energies.1)),
+        ("max_zc", json!(max_zc)),
+        ("min_inactive_gap", json!(gap)),
+        ("residual", json!(residual)),
+    ] {
+        record[key] = value;
+    }
+    let r = &n.report;
+    match n.contraction {
         Contraction::Sc => {
             record["defect"] = json!(r.defect);
             record["pairs"] = json!(r.pairs);
@@ -311,7 +278,7 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["rounding"] = json!(r.rounding);
         }
         Contraction::Pc => {
-            record["pc_floor"] = json!(out.pc_floor);
+            record["pc_floor"] = json!(n.pc_floor);
             record["kept"] = json!(r.kept);
             record["lift_step"] = json!(r.lift_step);
             if r.ket_kept.is_some() {
@@ -323,10 +290,10 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
             record["rotation_shift"] = json!(r.rotation_shift);
         }
     }
-    if let Some(q) = &shared.options::<Hessian<crate::Scf>>().coordinates {
+    if let Some(q) = &shared.options::<Hessian<Casscf>>().coordinates {
         record["coordinates"] = json!(q);
     }
-    if let Some(qd) = &out.qd {
+    if let Some(qd) = &n.qd {
         for (key, value) in [
             ("state", json!(qd.state)),
             ("w", json!(qd.w)),
@@ -348,8 +315,8 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
     }
     if out.terms.is_some() {
         // `degenerate` is PC's alone, and the QD terms a QD state's.
-        let (pc, qd) = (out.contraction == Contraction::Pc, out.qd.is_some());
-        let dw = out.qd.as_ref().is_some_and(|q| q.dynamic.is_some());
+        let (pc, qd) = (n.contraction == Contraction::Pc, n.qd.is_some());
+        let dw = n.qd.as_ref().is_some_and(|q| q.dynamic.is_some());
         record["terms"] = (out.terms())
             .filter(|(name, _)| pc || *name != PARTS[7])
             .filter(|(name, _)| qd || !QD_TERMS.contains(name))
@@ -362,16 +329,18 @@ fn record(out: &Nevpt2HessianOutput, shared: &Shared) -> Value {
 }
 
 /// `hessian.json` back into the `Output`, refusing another contraction.
-fn set_record(out: &mut Nevpt2HessianOutput, _: &Shared, record: Value) -> Status {
-    let r: TotalRecord = read_back::<Nevpt2HessianStep, _>(TOTAL_RECORD, record)?;
-    if r.contraction != out.contraction {
+fn set_record(out: &mut HessianOutput, _: &Shared, record: Value) -> Status {
+    let r: TotalRecord = read_back::<Hessian<Casscf>, _>(RECORD, record)?;
+    let Some(n) = out.casscf.as_mut().and_then(|c| c.nevpt2.as_mut()) else {
+        return Ok(());
+    };
+    if r.contraction != n.contraction {
         return Err(Error::config(format!(
-            "[nevpt2_hessian] load = true: '{TOTAL_RECORD}' is contraction {:?}, not \
-             [nevpt2]'s {:?}",
-            r.contraction, out.contraction
+            "[hessian] load = true: '{RECORD}' is contraction {:?}, not [nevpt2]'s {:?}",
+            r.contraction, n.contraction
         )));
     }
+    n.energies = (r.e_casscf, r.e_corr);
     (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
-    out.energies = (r.e_casscf, r.e_corr);
     Ok(())
 }

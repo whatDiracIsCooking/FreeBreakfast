@@ -52,8 +52,8 @@ pub enum StepKind {
     /// A method's energy: `scf`, `mp2`, `casci`, `casscf`, `ccsd`, `nevpt2`,
     /// `eom`.
     Energy,
-    /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
-    /// `nac` and `nevpt2_hessian`.
+    /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`
+    /// and `nac`.
     Property,
     /// A step bound to one method's solution: `stability`, `localization`.
     Bound,
@@ -415,11 +415,10 @@ steps! {
     nac::Nac<Nevpt2>,
     hessian::df::DfHessian<Casscf>,
     casscf::hessian::response::CasscfHessianResponseStep,
-    hessian::sum::Hessian<Casscf>,
     nevpt2::hessian::response::Nevpt2HessianResponseStep,
     nevpt2::hessian::skeleton::Nevpt2HessianSkeletonStep,
     nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep,
-    nevpt2::hessian::sum::Nevpt2HessianStep,
+    hessian::sum::Hessian<Casscf>,
     nevpt2::Nevpt2Step,
 }
 
@@ -468,15 +467,6 @@ fn row(name: &str, reads: &[&str], method: &str) -> Option<&'static Row> {
         })
     };
     of(method).or_else(|| over(method).and_then(of))
-}
-
-/// Step `S`'s row: by name, method and reads.
-pub(crate) fn of<S: Entry>() -> &'static Row {
-    let reads = <S::Reads as ReadSet<MainBus>>::names();
-    let found = STEPS
-        .iter()
-        .find(|r| r.name == S::NAME && r.method == S::METHOD && (r.reads)() == reads);
-    found.unwrap_or_else(|| panic!("step '{}' is in the step list", S::NAME))
 }
 
 /// The plan of the requested steps `requested`, in the step list's order
@@ -623,7 +613,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 67, "the steps");
+        assert_eq!(steps, 66, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -690,7 +680,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 67, "the step tables the registry parses");
+        assert_eq!(parsed, 66, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -711,9 +701,7 @@ mod tests {
         for r in STEPS {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" => StepKind::Energy,
-                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" | "nevpt2_hessian" => {
-                    StepKind::Property
-                }
+                "gradient" | "hessian" | "cubic" | "multipoles" | "nac" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

@@ -290,7 +290,7 @@ pub use steps::nevpt2::hessian::response::{
 pub use steps::nevpt2::hessian::skeleton::{
     Nevpt2HessianSkeletonOutput, Nevpt2HessianSkeletonStep,
 };
-pub use steps::nevpt2::hessian::sum::{Nevpt2HessianOutput, Nevpt2HessianStep};
+pub use steps::nevpt2::hessian::sum::Nevpt2HessianRecord;
 pub use steps::nevpt2::nac::Nevpt2NacRecord;
 pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
@@ -398,9 +398,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
 /// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
 /// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>` or `Hessian<Casscf>` for
-/// `[hessian]`, [`Cubic<Scf>`](Cubic) for `[cubic]`; and until NEVPT2's
-/// Hessian is the CASSCF's, by hand, `[hessian]` to `nevpt2_hessian`
-/// under NEVPT2.
+/// `[hessian]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
+/// [`Cubic<Scf>`](Cubic) for `[cubic]`.
 /// Every other table only tunes.
 ///
 /// # Errors
@@ -452,8 +451,8 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     );
     // The flat property tables by the run's method: the property's row of
     // that method (`docs/derivatives.md`, "One registry row an
-    // instantiation"), or, for a property not yet generic, its target by
-    // hand; `None` for a property the method does not implement, refused
+    // instantiation"), else of the method it is `over`; `None` for a
+    // property the method does not implement, refused
     // naming the methods that do, read from the same (`docs/derivatives.md`,
     // "The refusal").
     let target = |table: &str, method: &str| {
@@ -462,10 +461,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        // `unfolded` first: NEVPT2's Hessian is not yet the CASSCF's row it
-        // is `over` (`docs/derivatives.md`, "Where each piece is built").
-        let row = unfolded(table, method).or_else(|| of(method));
-        row.or_else(|| registry::over(method).and_then(of))
+        of(method).or_else(|| registry::over(method).and_then(of))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
@@ -493,15 +489,6 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         held.push(table);
     }
     Ok((out, held))
-}
-
-/// The target of the flat property table `table` under the method `method`
-/// where the property is not yet one generic step a method
-/// (`docs/derivatives.md`, "Where each piece is built"): the NEVPT2's
-/// Hessian, of one root and of a QD state; `None` for any other.
-fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
-    (method == Nevpt2Step::NAME && table == <Hessian<Scf> as Entry>::TABLE)
-        .then(registry::of::<Nevpt2HessianStep>)
 }
 
 /// What a whole run leaves: the plan (and through it the bus and every
