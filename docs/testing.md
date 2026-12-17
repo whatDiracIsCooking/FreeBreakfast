@@ -2310,6 +2310,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   resident and walked a root at a time under a cap on the derivative
   stacks; `dynamic.rs`' `the_stacks_walk_a_root_at_a_time_past_the_cap`
   is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_at_beta_3_each_roots_gradient_through_z`
+  (`tests/device/casscf_dw_hessian_device.rs`), each root's dynamically
+  weighted gradient through its Z-vector at `dw_casscf_derivatives.json`'s
+  committed fixed point at β = 3, composed from `fb_mcscf::dynamic_response`
+  and `fb_mcscf::df_hessian::body`, against `dw_casscf_hessian.json`'s
+  (#4395); `dynamic_response_device.rs`'
+  `stretched_water_dynamic_weights_correction`, the same roots' Z-vectors
+  and mix on the stretched water, is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_at_beta_10_each_roots_gradient_through_z`
+  (`tests/device/casscf_dw_hessian_device.rs`), the same at β = 10, with
+  the same fast representative.
 - `fb-mcscf`'s `every_state_averages_root_matches_the_fixture`
   (`tests/device/casscf_hessian_roots_device.rs`), the CASSCF Hessian
   composed from `fb_mcscf::df_hessian`'s body, CP response and total at
