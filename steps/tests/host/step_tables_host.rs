@@ -802,6 +802,13 @@ fn a_run_is_its_tables() {
             ),
         ),
         (
+            "qd_nevpt2_gradient_nac",
+            format!(
+                "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient \
+                 nac"
+            ),
+        ),
+        (
             "qd_nevpt2_hessian",
             format!(
                 "{scf} hessian_shell casscf nevpt2_response casscf_response casscf_df_hessian \

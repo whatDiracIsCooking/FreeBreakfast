@@ -2007,6 +2007,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `qd_nevpt2_nac.toml` through the binary (#4250); `fb-mcscf`'s
   `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`) is its fast representative.
+- `fb-steps`' `qd_nevpt2_gradient_nac_example` (`tests/device/examples.rs`),
+  `qd_nevpt2_gradient_nac.toml` through the binary (#4144);
+  `qd_nevpt2_gradient_and_nac_device.rs`'
+  `the_gradient_and_the_coupling_in_one_run_are_each_alone` is its fast
+  representative.
 - `fb-steps`' `qd_nevpt2_dw_gradient_example`
   (`tests/device/examples.rs`), `qd_nevpt2_dw_gradient.toml` through the
   binary (#4250); `fb-mcscf`'s `q_and_u_each_sum_to_zero_at_beta_3_pc`
