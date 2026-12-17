@@ -277,6 +277,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (floor, &counts),
                         (&mut host_info, &mut info),
                     )?;
+                    // Its builders too: the state's Lagrangian, h_PQ's and
+                    // D^PT2's walk read them, h, B, the strings and the
+                    // roots unmoved until the roots' solves are staged.
+                    lagrange.hold_forward();
                     let mut coupling = t.coupling;
                     let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
                         .map(|span| scratch.pinned(GPU0, span));

@@ -424,7 +424,8 @@ pub struct Tenants<'a> {
     /// layout's alone.
     stage: Option<Stage<'a>>,
     /// What the last QD forward left in `arrays`, until a QD Lagrangian
-    /// reads it or another build writes them.
+    /// reads it (unless held, [`Tenants::hold_forward`]) or another build
+    /// writes them.
     forward: Option<Forward>,
     /// A control for the steps' tests, false when carved: true takes
     /// W′ = 0 in [`Tenants::qd_lagrangian_dynamic`], q and u zero and the
@@ -693,11 +694,13 @@ impl Spans {
 
 /// A QD forward's build in the tenants' arrays ([`Tenants::qd_forward`]):
 /// where its inputs lay, h, B, both string sets and the roots, each its
-/// address and length, its weights, and the ε_SA it came down with.
+/// address and length, its weights, the ε_SA it came down with, and
+/// whether the caller holds it ([`Tenants::hold_forward`]).
 struct Forward {
     at: [(usize, usize); 5],
     weights: Vec<f64>,
     epsilon: Vec<f64>,
+    held: bool,
 }
 
 /// Where a QD build's inputs lie, [`Forward::at`]'s.
@@ -801,6 +804,19 @@ impl<'a> Tenants<'a> {
         refuse(&worst)
     }
 
+    /// Holds the note the last QD forward left ([`Self::qd_forward`]), if
+    /// any: a QD Lagrangian reading its arrays no longer ends it, and a QD
+    /// forward over the same places and weights walks over them without
+    /// building again, until a build into the arrays at other inputs ends
+    /// it. The caller leaves what lies at the forward's inputs, h, B, the
+    /// strings and the roots, as it is while it holds: the note knows
+    /// where they lie, not what.
+    pub fn hold_forward(&mut self) {
+        if let Some(was) = self.forward.as_mut() {
+            was.held = true;
+        }
+    }
+
     /// E\[W\]'s elements forward (the module's "The state form"): `qd_adjoint`'s
     /// builders over `h_mo`, `b_mo` and the state average's `roots` at
     /// `weights`, as [`Self::qd_lagrangian`] takes them, into the tenants'
@@ -816,7 +832,10 @@ impl<'a> Tenants<'a> {
     /// Lagrangian over the same places and weights reads these arrays
     /// rather than building them again: between the two calls the caller
     /// leaves what lies there as it is. Any other build into the arrays,
-    /// and that Lagrangian, end the note.
+    /// and that Lagrangian, end the note, unless the caller holds it
+    /// ([`Self::hold_forward`]): then every QD Lagrangian, and every QD
+    /// forward, over the same places and weights reads these arrays, the
+    /// forward walking over them without building.
     ///
     /// # Errors
     /// `qd_adjoint`'s builders' and the walk's.
@@ -849,25 +868,37 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
     ) -> Result<T> {
-        let builders = scope!("builders forward");
-        self.forward = None;
-        let qd = qd_adjoint::builders(
-            gpu,
-            &self.f,
-            weights,
-            (h_mo, b_mo),
-            strings,
-            &roots,
-            &mut self.arrays,
-            &mut self.host,
-            &mut self.scratch,
-        )?;
-        self.forward = Some(Forward {
-            at: inputs_at((h_mo, b_mo.into()), strings, roots),
-            weights: weights.to_vec(),
-            epsilon: qd.epsilon().to_vec(),
-        });
-        drop(builders);
+        let at = inputs_at((h_mo, b_mo.into()), strings, roots);
+        let held = (self.forward.as_ref())
+            .filter(|was| was.held && was.at == at && was.weights == weights)
+            .map(|was| was.epsilon.clone());
+        let qd = match held {
+            Some(epsilon) => {
+                qd_adjoint::held(&self.f, false, weights.len(), &self.arrays, epsilon)?
+            }
+            None => {
+                let _builders = scope!("builders forward");
+                self.forward = None;
+                let qd = qd_adjoint::builders(
+                    gpu,
+                    &self.f,
+                    weights,
+                    (h_mo, b_mo),
+                    strings,
+                    &roots,
+                    &mut self.arrays,
+                    &mut self.host,
+                    &mut self.scratch,
+                )?;
+                self.forward = Some(Forward {
+                    at,
+                    weights: weights.to_vec(),
+                    epsilon: qd.epsilon().to_vec(),
+                    held: false,
+                });
+                qd
+            }
+        };
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(
@@ -920,29 +951,39 @@ impl<'a> Tenants<'a> {
         let Some(stage) = self.stage.as_mut() else {
             return Err(not_streamed());
         };
-        let builders = scope!("builders forward");
-        self.forward = None;
-        let qd = qd_adjoint::builders_streamed(
-            gpu,
-            &self.f,
-            weights,
-            (h_mo, b_mo),
-            strings,
-            &roots,
-            &mut self.arrays,
-            &mut self.host,
-            &mut self.scratch,
-        )?;
-        self.forward = Some(Forward {
-            at: inputs_at((h_mo, BMo::Host(b_mo)), strings, roots),
-            weights: weights.to_vec(),
-            epsilon: qd.epsilon().to_vec(),
-        });
+        let at = inputs_at((h_mo, BMo::Host(b_mo)), strings, roots);
+        let held = (self.forward.as_ref())
+            .filter(|was| was.held && was.at == at && was.weights == weights)
+            .map(|was| was.epsilon.clone());
+        let qd = match held {
+            Some(epsilon) => qd_adjoint::held(&self.f, true, weights.len(), &self.arrays, epsilon)?,
+            None => {
+                let _builders = scope!("builders forward");
+                self.forward = None;
+                let qd = qd_adjoint::builders_streamed(
+                    gpu,
+                    &self.f,
+                    weights,
+                    (h_mo, b_mo),
+                    strings,
+                    &roots,
+                    &mut self.arrays,
+                    &mut self.host,
+                    &mut self.scratch,
+                )?;
+                self.forward = Some(Forward {
+                    at,
+                    weights: weights.to_vec(),
+                    epsilon: qd.epsilon().to_vec(),
+                    held: false,
+                });
+                qd
+            }
+        };
         // The source's two slots, the stage's first half.
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
         let [end, _] = &mut stage.ends;
-        drop(builders);
         let source = source(&qd.built.shape, &qd.built, b_mo, &mut slots, end);
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
@@ -1384,9 +1425,11 @@ impl<'a> Tenants<'a> {
         // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA, over the
         // forward's arrays where they are this point's.
         let inputs = inputs_at((h_mo, b_mo.into()), strings, roots);
-        let forward = (self.forward.take())
-            .filter(|was| was.at == inputs && was.weights == weights)
-            .map(|was| was.epsilon);
+        let note = (self.forward.take()).filter(|was| was.at == inputs && was.weights == weights);
+        let forward = note.as_ref().map(|was| was.epsilon.clone());
+        // The walk backwards reads the arrays and writes none: a held note
+        // outlives this read.
+        self.forward = note.filter(|was| was.held);
         let qd = {
             let _backwards = scope!("E[W] backwards");
             let gpu: &GpuResources = held.gpu(GPU0);
