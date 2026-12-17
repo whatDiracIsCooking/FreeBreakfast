@@ -23,6 +23,7 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python experimental/invariant_ne
 | [`checks/`](checks/) | The note's three determinant-space checks (its section 14), none of which touches the tree's code. |
 | [`states.py`](states.py) | The states every later piece reads, built with `tools/emit/qd_nevpt2_reference.py`'s own functions and cached. |
 | [`oracle.py`](oracle.py) | The off-root oracle: each class's S, S1, A = <M\|mu^+ H nu\|M'> and K between two roots as plain inner products in the active space, in `pc_metrics`' layout, over a `states.py` case or a seeded random active Hamiltonian; its docstring is the table of each class's operator and index order. `test_oracle.py` checks it against `pc_metrics` and `pc_dyall` (every bar under 1e-10, 30 s). |
+| [`dyall_low.py`](dyall_low.py) | Sijr's and Srsi's off-root Dyall blocks K^(M,M') from a pair's transition RDMs, in `pc_dyall`'s layout: `make_a3` with row 1 as `"ia,pi->pa"` and `hdm1`'s constant scaled by the overlap, `make_k27` unchanged. `test_dyall_low.py` checks them against the oracle in both orders, the Hermiticity of the stacked A, and `pc_dyall` on a root (every miss under 1e-14; 3 s of checks after the 40 s import of the generator on one thread). |
 
 ### `checks/`
 
