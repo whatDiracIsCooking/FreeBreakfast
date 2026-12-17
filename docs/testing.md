@@ -3820,10 +3820,12 @@ its cargo half.
   `https://whatdiraciscooking.github.io/FreeBreakfast/coverage/`. Once its
   record is written, the nightly renders the report from `coverage.lcov`
   (`metrics.py`'s `coverage_pages`, into `<log>.coverage/html/`): an
-  index per crate (covered over lines, the percentage and the crate's
-  floor) with the night's commit and date, a page per crate listing its
-  files, and a page per file with each counted line marked hit or missed
-  and its count. It is read from the same report as the table, so its
+  index per crate, lowest first (a bar against the crate's floor, red
+  when short of it, covered over lines, the percentage and the floor)
+  under the night's commit and date and the total as a ring, a page per
+  crate listing its files the same way, and a page per file with each
+  counted line marked hit or missed and its count. Every page is dark by
+  default, with a toggle to light that the browser remembers. It is read from the same report as the table, so its
   numbers are the record's, and a crate whose files sum to anything else
   is refused. The nightly then force-pushes `publish_badge`: one
   parentless commit holding `coverage.json`, a shields.io endpoint badge

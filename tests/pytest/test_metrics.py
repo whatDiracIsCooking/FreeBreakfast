@@ -778,14 +778,20 @@ def test_the_report_is_per_crate_then_per_file_then_per_line(tmp_path: Path) -> 
     index = pages["index.html"]
     # The commit and the run's date, each crate against its floor, and the
     # record's total, which is the badge's.
-    assert _SHA in index and "2026-12-11T10:30:00Z" in index
+    assert _SHA in index and "2026-12-11 10:30 UTC" in index
     assert re.search(
-        r'href="crates/fb-a.html">fb-a</a></td><td>2/3</td>'
-        r"<td>66.7%</td><td>66.6%</td>",
+        r'href="crates/fb-a.html">fb-a</a></td><td class="bar">.*?'
+        r'class="fill bad" style="width:66.7%".*?title="floor 66.6%".*?</td>'
+        r'<td>2/3</td><td class="bad">66.7%</td><td>66.6%</td>',
         index,
     )
-    assert "<td>1/1</td><td>100.0%</td><td>exempt</td>" in index
+    assert '<td>1/1</td><td class="good">100.0%</td><td>exempt</td>' in index
     assert "<th>3/4</th><th>75.0%</th><th>95.0%</th>" in index
+    # Lowest first, the total's ring and tiles, and dark by default.
+    assert index.index("fb-a.html") < index.index("fb-b.html")
+    assert 'stroke-dasharray="75.00 100"' in index
+    assert "<b>1</b><span>lines missed</span>" in index
+    assert '<html lang="en" data-theme="dark">' in index
     assert metrics.coverage_badge(_coverage_record())["message"] == "75.0%"
     crate = pages["crates/fb-a.html"]
     assert 'href="../files/a/src/lib.rs.html">a/src/lib.rs</a>' in crate
