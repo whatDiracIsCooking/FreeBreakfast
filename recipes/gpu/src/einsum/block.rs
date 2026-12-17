@@ -12,7 +12,7 @@ use crate::FB_RECIPES_PERMUTE_MAX_RANK;
 /// The highest rank a [`Block`] has, the permute's.
 const MAX_RANK: usize = FB_RECIPES_PERMUTE_MAX_RANK as usize;
 
-/// The elements of a tensor of rank at most four in a slice of device
+/// The elements of a tensor of rank at most six in a slice of device
 /// memory, laid out row-major in it or in a larger tensor it is a block
 /// of: its extents, slowest first, the slice's stride along each, and its
 /// first element's offset. Made whole ([`Block::whole`]) or as a block of

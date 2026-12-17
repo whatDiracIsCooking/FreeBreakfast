@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /// The highest rank fb_recipes_permute takes.
-#define FB_RECIPES_PERMUTE_MAX_RANK ((int32_t)4)
+#define FB_RECIPES_PERMUTE_MAX_RANK ((int32_t)6)
 
 /// out = alpha permute(input) + beta out over a block, on stream, in doubles:
 /// for each of the n multi-indices x of the block, n the product of dims, the
