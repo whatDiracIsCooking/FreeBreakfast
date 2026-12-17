@@ -20,6 +20,19 @@
 // each a gather, one thread an output element, nothing atomic: the
 // rebuild's onto P-bar and Y-bar, the dm2 trace's onto P-bar, and the
 // pack's, the packed tile's bar added onto its rows of the full L2-bar.
+//
+// Lever 3, Phi and the one-hop gathers (#4409): the transposes of
+// fused.cu's forwards and of fb-ci's gather of D, standalone, each checked
+// against its forward by the dot product. D[pq, J] = sum over J's links
+// (p, q, M, s) of s c[M]; Phi[J, pq] = D[pq, J] and Phi+[(xy), J] = D[xy,
+// J] + [x > y] D[yx, J]; Phi~ = Phi+ (wu|xy) over the pairs (two gemms
+// back, onto Phi+-bar and the pairs' bar, and the pairs' transpose onto
+// the integrals' bar); B = [R | W_ca | W_ac] and L2 by one hop from c, Phi~
+// and Phi. A string's links are symmetric (a link (p, q, M, s) of J has
+// its reverse (q, p, J, s) in M's list), so D's transpose is a gather over
+// M's own links, one thread a determinant; the one-hop gathers' transposes
+// add onto a link's target, which links of other determinants share, by
+// fp64 atomics.
 
 #include "block_params.h"
 #include "primitives.h"
@@ -267,6 +280,171 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
+// The triangle index of the pair (w, u), either order.
+__device__ int64_t tri(const int64_t w, const int64_t u) {
+  return w >= u ? ((w * (w + 1)) / 2) + u : ((u * (u + 1)) / 2) + w;
+}
+
+// The transpose of fb-ci's rdm_gather_d_kernel<false> over every
+// determinant: c-bar[M] = sum over M's links (p', q', J, s) of s D-bar[q'
+// p', J], D-bar column-major n_det x n^2. One thread a determinant, every
+// element written.
+__global__ void __launch_bounds__(kFourWarps)
+    gather_d_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                            const uint64_t *const alpha_links, const int32_t alpha_per,
+                            const uint64_t *const beta_links, const int32_t beta_per,
+                            const double *const d_bar, double *const c_bar) {
+  const int64_t n_det = static_cast<int64_t>(n_alpha) * n_beta;
+  const int64_t m = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (m >= n_det) {
+    return;
+  }
+  const int64_t ma = m / n_beta;
+  const int64_t mb = m % n_beta;
+  // The forward's column of the reverse link: (q', p') of M's link.
+  const auto column = [n](const uint64_t word) {
+    return (static_cast<int64_t>(link_q(word)) * n) + link_p(word);
+  };
+  double v = 0.0;
+  const uint64_t *const a = alpha_links + (ma * alpha_per);
+  for (int32_t e = 0; e < alpha_per; ++e) {
+    const uint64_t l = a[e];
+    if (link_inside(l, n_alpha, n)) {
+      const int64_t j = (static_cast<int64_t>(link_target(l)) * n_beta) + mb;
+      v += link_sign(l) * d_bar[(column(l) * n_det) + j];
+    }
+  }
+  const uint64_t *const b = beta_links + (mb * beta_per);
+  for (int32_t e = 0; e < beta_per; ++e) {
+    const uint64_t l = b[e];
+    if (link_inside(l, n_beta, n)) {
+      const int64_t j = (ma * n_beta) + link_target(l);
+      v += link_sign(l) * d_bar[(column(l) * n_det) + j];
+    }
+  }
+  c_bar[m] = v;
+}
+
+// The transpose of fused.cu's phi_kernel: D-bar[pq, J] = Phi-bar[J, pq] +
+// Phi+-bar[(pq as a pair), J], both orders of an off-diagonal pair reading
+// the one Phi+ element. One thread an element, J fastest, every element
+// written.
+__global__ void __launch_bounds__(kFourWarps)
+    phi_adjoint_kernel(const int64_t n, const int64_t n_det, const double *const phi_bar,
+                       const double *const phi_plus_bar, double *const d_bar) {
+  const int64_t nn = n * n;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < nn * n_det;
+       at += stride) {
+    const int64_t pq = at / n_det;
+    const int64_t j = at % n_det;
+    d_bar[at] = phi_bar[(j * nn) + pq] + phi_plus_bar[(tri(pq / n, pq % n) * n_det) + j];
+  }
+}
+
+// The transpose of fused.cu's eri_pairs_kernel: eri-bar[w, u, x, y] =
+// pairs-bar[(wu), (xy)] for w >= u and x >= y, zero elsewhere (the forward
+// reads no other element). One thread an element of eri, every one
+// written.
+__global__ void __launch_bounds__(kFourWarps)
+    eri_pairs_adjoint_kernel(const int64_t n, const double *const pairs_bar,
+                             double *const eri_bar) {
+  const int64_t nn = n * n;
+  const int64_t t_pairs = (n * (n + 1)) / 2;
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (at >= nn * nn) {
+    return;
+  }
+  const int64_t w = at / (nn * n);
+  const int64_t u = (at / nn) % n;
+  const int64_t x = (at / n) % n;
+  const int64_t y = at % n;
+  eri_bar[at] = w >= u && x >= y ? pairs_bar[(tri(w, u) * t_pairs) + tri(x, y)] : 0.0;
+}
+
+// The transpose of fused.cu's gather_b_kernel over determinants [begin,
+// begin + width): one thread a pair (link e of K's own, K), K fastest, the
+// alpha links' launch then the beta links'. A link (p, q, J, s) took s
+// c[J] into R[qp], s Phi~[J, (u p)] into W_ca[q, u] and s Phi~[J, (t q)]
+// into W_ac[t, p], so it adds s B-bar[K, R qp] onto c-bar[J] and its 2 n
+// terms onto Phi~-bar's row J, by atomics. B-bar is width x 3 n^2
+// row-major, Phi~-bar n_det x T row-major.
+template <bool Alpha>
+__global__ void __launch_bounds__(kFourWarps)
+    gather_b_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                            const uint64_t *const alpha_links, const int32_t alpha_per,
+                            const uint64_t *const beta_links, const int32_t beta_per,
+                            const int32_t begin, const int32_t width, const double *const b_bar,
+                            double *const c_bar, double *const phi_tilde_bar) {
+  const int32_t per = Alpha ? alpha_per : beta_per;
+  const int64_t items = static_cast<int64_t>(width) * per;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t t_pairs = (static_cast<int64_t>(n) * (n + 1)) / 2;
+  for (int64_t item = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; item < items;
+       item += stride) {
+    const int64_t k = item % width;
+    const auto e = static_cast<int32_t>(item / width);
+    const int64_t det = begin + k;
+    const int64_t ka = det / n_beta;
+    const int64_t kb = det % n_beta;
+    const uint64_t l = Alpha ? alpha_links[(ka * alpha_per) + e] : beta_links[(kb * beta_per) + e];
+    if (!link_inside(l, Alpha ? n_alpha : n_beta, n)) {
+      continue;
+    }
+    const int64_t j = Alpha ? (static_cast<int64_t>(link_target(l)) * n_beta) + kb
+                            : (ka * n_beta) + link_target(l);
+    const double s = link_sign(l);
+    const int64_t p = link_p(l);
+    const int64_t q = link_q(l);
+    const double *const row = b_bar + (k * 3 * nn);
+    double *const tilde = phi_tilde_bar + (j * t_pairs);
+    atomicAdd(c_bar + j, s * row[(q * n) + p]);
+    for (int64_t i = 0; i < n; ++i) {
+      atomicAdd(tilde + tri(i, p), s * row[nn + (q * n) + i]);
+      atomicAdd(tilde + tri(i, q), s * row[(2 * nn) + (i * n) + p]);
+    }
+  }
+}
+
+// The transpose of fused.cu's gather_l2_kernel over determinants [begin,
+// begin + width): L2[k, rs, pq] took s Phi[J, pq] from K's link of pair rs
+// of each spin, so each link (p, q, J, s) of K adds s L2-bar[k, (p q), ·]
+// onto Phi-bar's row J. One thread an element of that row, (K, link) the
+// outer index and pq fastest, so a warp reads a contiguous run of L2-bar
+// and adds into one of Phi-bar; the alpha links' launch, then the beta
+// links'.
+template <bool Alpha>
+__global__ void __launch_bounds__(kFourWarps)
+    gather_l2_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                             const uint64_t *const alpha_links, const int32_t alpha_per,
+                             const uint64_t *const beta_links, const int32_t beta_per,
+                             const int32_t begin, const int32_t width, const double *const l2_bar,
+                             double *const phi_bar) {
+  const int32_t per = Alpha ? alpha_per : beta_per;
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t items = static_cast<int64_t>(width) * per * nn;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
+       at += stride) {
+    const int64_t pq = at % nn;
+    const int64_t link = at / nn;
+    const int64_t k = link / per;
+    const auto e = static_cast<int32_t>(link % per);
+    const int64_t det = begin + k;
+    const int64_t ka = det / n_beta;
+    const int64_t kb = det % n_beta;
+    const uint64_t l = Alpha ? alpha_links[(ka * alpha_per) + e] : beta_links[(kb * beta_per) + e];
+    if (!link_inside(l, Alpha ? n_alpha : n_beta, n)) {
+      continue;
+    }
+    const int64_t j = Alpha ? (static_cast<int64_t>(link_target(l)) * n_beta) + kb
+                            : (ka * n_beta) + link_target(l);
+    const int64_t rs = (static_cast<int64_t>(link_p(l)) * n) + link_q(l);
+    atomicAdd(phi_bar + (j * nn) + pq, link_sign(l) * l2_bar[(((k * nn) + rs) * nn) + pq]);
+  }
+}
+
 uint32_t blocks(const int64_t items) {
   return static_cast<uint32_t>(math::idivup(items, int64_t{kFourWarps}));
 }
@@ -388,5 +566,126 @@ extern "C" fb_launch_status fb_adjoint_combined_unpack_add(const wwr_stream stre
   const int64_t items = int64_t{n} * n * n * n * width;
   unpack_add_kernel<<<capped(items), free_breakfast::kFourWarps, 0,
                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, width, packed_bar, l2_bar);
+  return last();
+}
+
+/// The transpose of fb_ci_rdm_gather_d over every determinant of the full
+/// layout (symmetric false): c_bar, n_alpha n_beta, overwritten from d_bar,
+/// column-major n_det x n^2. Relies on each set's links being symmetric.
+/// Returns FB_LAUNCH_INVALID_ARGUMENT for a bad shape or a null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_gather_d_adjoint(
+    const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+    const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
+    const int32_t beta_per, const double *const d_bar, double *const c_bar) {
+  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
+      alpha_links == nullptr || beta_links == nullptr || d_bar == nullptr || c_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  gather_d_adjoint_kernel<<<blocks(int64_t{n_alpha} * n_beta), free_breakfast::kFourWarps, 0,
+                            static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, d_bar, c_bar);
+  return last();
+}
+
+/// The transpose of fb_fused_phi: d_bar, column-major n_det x n^2,
+/// overwritten from phi_bar (n_det x n^2 row-major) and phi_plus_bar
+/// (column-major n_det x T). Returns FB_LAUNCH_INVALID_ARGUMENT for an n
+/// outside 1 to 64, an n_det below 1 or a null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_phi_adjoint(const wwr_stream stream,
+                                                            const int32_t n, const int32_t n_det,
+                                                            const double *const phi_bar,
+                                                            const double *const phi_plus_bar,
+                                                            double *const d_bar) {
+  if (n < 1 || n > kMaxOrbitals || n_det < 1 || phi_bar == nullptr || phi_plus_bar == nullptr ||
+      d_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t items = int64_t{n} * n * n_det;
+  phi_adjoint_kernel<<<capped(items), free_breakfast::kFourWarps, 0,
+                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, n_det, phi_bar, phi_plus_bar,
+                                                                  d_bar);
+  return last();
+}
+
+/// The transpose of fb_fused_eri_pairs: eri_bar, n^4, overwritten from
+/// pairs_bar, T x T. Returns FB_LAUNCH_INVALID_ARGUMENT for an n outside 1
+/// to 64 or a null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_eri_pairs_adjoint(const wwr_stream stream,
+                                                                  const int32_t n,
+                                                                  const double *const pairs_bar,
+                                                                  double *const eri_bar) {
+  if (n < 1 || n > kMaxOrbitals || pairs_bar == nullptr || eri_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  eri_pairs_adjoint_kernel<<<blocks(int64_t{n} * n * n * n), free_breakfast::kFourWarps, 0,
+                             static_cast<::wwr::wwrStream_t>(stream)>>>(n, pairs_bar, eri_bar);
+  return last();
+}
+
+/// The transpose of fb_fused_gather_b over determinants [begin, begin +
+/// width): b_bar (width x 3 n^2) added onto c_bar (n_det) and phi_tilde_bar
+/// (n_det x T row-major) by atomics. Nothing is zeroed. Returns
+/// FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a bad shape or a
+/// null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_gather_b_adjoint(
+    const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+    const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
+    const int32_t beta_per, const int32_t begin, const int32_t width, const double *const b_bar,
+    double *const c_bar, double *const phi_tilde_bar) {
+  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
+      begin < 0 || width < 0 || int64_t{begin} + width > int64_t{n_alpha} * n_beta ||
+      alpha_links == nullptr || beta_links == nullptr || b_bar == nullptr || c_bar == nullptr ||
+      phi_tilde_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  gather_b_adjoint_kernel<true>
+      <<<capped(int64_t{width} * alpha_per), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, b_bar,
+          c_bar, phi_tilde_bar);
+  if (const fb_launch_status status = last(); status != FB_LAUNCH_SUCCESS) {
+    return status;
+  }
+  gather_b_adjoint_kernel<false>
+      <<<capped(int64_t{width} * beta_per), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, b_bar,
+          c_bar, phi_tilde_bar);
+  return last();
+}
+
+/// The transpose of fb_fused_gather_l2 over determinants [begin, begin +
+/// width): l2_bar (width x n^4 row-major, (k, rs, pq)) added onto phi_bar
+/// (n_det x n^2 row-major) by atomics. Nothing is zeroed. Returns
+/// FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a bad shape or a
+/// null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_gather_l2_adjoint(
+    const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+    const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
+    const int32_t beta_per, const int32_t begin, const int32_t width, const double *const l2_bar,
+    double *const phi_bar) {
+  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
+      begin < 0 || width < 0 || int64_t{begin} + width > int64_t{n_alpha} * n_beta ||
+      alpha_links == nullptr || beta_links == nullptr || l2_bar == nullptr || phi_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  const int64_t nn = int64_t{n} * n;
+  gather_l2_adjoint_kernel<true>
+      <<<capped(int64_t{width} * alpha_per * nn), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, l2_bar,
+          phi_bar);
+  if (const fb_launch_status status = last(); status != FB_LAUNCH_SUCCESS) {
+    return status;
+  }
+  gather_l2_adjoint_kernel<false>
+      <<<capped(int64_t{width} * beta_per * nn), free_breakfast::kFourWarps, 0, on>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, l2_bar,
+          phi_bar);
   return last();
 }
