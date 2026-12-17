@@ -286,10 +286,13 @@ packing is tier 3. A unit test of the J kernel is tier 4.
 under `examples/`, and one case runs each example config through the binary,
 as `cpp-final:test/examples/` does for the C++ tree. An example that stops running is
 then a failed test, not a stale document, and the end-to-end level needs no
-configs of its own. The push gate runs one of them, `rhf_example`, the
-binary end to end through the DF-RHF's chain; every other example is a slow
-case, run by the nightly, each naming the device case on the gate that holds
-its chain's numbers ("Slow cases", #4250).
+configs of its own. The push gate runs two of them: `rhf_example`, the
+binary end to end through the DF-RHF's chain, and
+`qd_nevpt2_dw_nac_example`, the dynamically weighted CASSCF's and
+QD-NEVPT2's response and coupling chains, which no other gate case runs
+from the steps. Every other example is a slow case, run by the nightly,
+each naming the device case on the gate that holds its chain's numbers
+("Slow cases", #4250).
 
 Two rules keep the levels apart. They answer where the C++ tree's tests spend
 most of their card time:
@@ -1962,11 +1965,6 @@ item's case its first name after the crate, which `fb-doc-check`'s
   binary (#4250); `fb-mcscf`'s `q_and_u_each_sum_to_zero_at_beta_3_pc`
   (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`) is its fast
   representative.
-- `fb-steps`' `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`),
-  `qd_nevpt2_dw_nac.toml` through the binary (#4250); `fb-mcscf`'s
-  `q_and_u_each_sum_to_zero_at_beta_3_pc`
-  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`) is its fast
-  representative.
 - `fb-steps`' `casscf_gradient_example` (`tests/device/examples.rs`),
   `casscf_gradient.toml` through the binary (#4250);
   `casscf_gradient_device.rs`' `h2o_gradient_matches_pyscfs_df_casscf` is
@@ -2647,15 +2645,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_10_are_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
   QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 10, every pair, SC and
-  PC, against #3310's differences (#3911);
-  `q_and_u_each_sum_to_zero_at_beta_3_pc`
-  (`tests/device/nevpt2_qd_lagrangian_dynamic_device.rs`), the dynamic weights' QD Lagrangian the coupling takes, is its fast
-  representative (β = 3's is slow too, #4148; #4250).
+  PC, against #3310's differences (#3911); `fb-steps`'
+  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the
+  dynamically weighted coupling through the binary, is its fast
+  representative (β = 3's is slow too, #4148).
 - `fb-mcscf`'s `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`
   (`tests/device/nevpt2_coupling_device.rs`), the same coupling at
   β = 1e-6 against the fixed weights', SC, two CASSCF solves (#3911);
-  `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative
-  (#4148, #4250).
+  `fb-steps`' `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`) is
+  its fast representative (#4148).
 - `fb-mcscf`'s `doublet_sa3_pairs_are_the_differences_and_antisymmetric`
   (`tests/device/nevpt2_coupling_device.rs`), the open-shell doublet's
   coupling, every pair and its reverse, SC beside PC (#3911);
@@ -2933,9 +2931,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-mcscf`'s `dynamically_weighted_pairs_at_beta_3_are_the_differences`
   (`tests/device/nevpt2_coupling_device.rs`), the dynamically weighted
   QD-NEVPT2 coupling of the skew H₂CO SA3 at β = 3, every pair, SC and PC,
-  against #3310's differences (#4148);
-  `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative
-  (#4250).
+  against #3310's differences (#4148); `fb-steps`'
+  `qd_nevpt2_dw_nac_example` (`tests/device/examples.rs`), the dynamically
+  weighted coupling's example through the binary, is its fast
+  representative.
 - `fb-mcscf`'s `each_class_in_batches_of_three_is_itself_whole`
   (`tests/device/nevpt2_pc_adjoint_device.rs`,
   `tests/device/nevpt2_sc_adjoint_device.rs`), each PC and SC class's
