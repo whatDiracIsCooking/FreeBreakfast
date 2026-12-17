@@ -51,9 +51,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut, syevd_lwork,
-};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut, syevd_lwork};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
@@ -65,7 +63,7 @@ use super::integrals::{
     mo_blocks_scratch, streamed_scratch,
 };
 use super::sc::{Batch, EnergyInputs};
-use super::{pc, sc};
+use super::{pc, qd_adjoint, sc};
 use crate::fock::{self, Matrices};
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, canonical};
@@ -108,53 +106,6 @@ impl Shape {
             virt: self.v,
         }
     }
-}
-
-/// The transition dm1, dm2 and dm3 of (J, I) into `to` from (I, J)'s
-/// `from`, each over `a` active orbitals in `trans_rdm3`'s layout: for real
-/// vectors ⟨J|E_pq|I⟩ = ⟨I|E_qp|J⟩, so each is the other's indices
-/// reversed, dm1ᴶᴵ_pq = dm1ᴵᴶ_qp, dm2ᴶᴵ_pqrs = dm2ᴵᴶ_srqp and
-/// dm3ᴶᴵ_pqrstu = dm3ᴵᴶ_utsrqp, the same sums as a second `trans_rdm3`
-/// with the bra and the ket swapped, in another grouping. dm1 and dm2 are
-/// one permute each; dm3, past the permute's rank of four, is one a fixed
-/// (p, q, r), its `a³` contiguous (s, t, u) read at strides `a³, a⁴, a⁵`
-/// from `r a² + q a + p`.
-fn reversed(
-    gpu: &GpuResources,
-    a: usize,
-    from: (
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-    ),
-    to: (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-) -> Status {
-    let ((d1, d2, d3), (e1, e2, e3)) = (from, to);
-    let pair = Block::whole(&[a, a]);
-    permute(gpu, 1.0, (d1, &pair.permuted(&[1, 0])), 0.0, (e1, &pair))?;
-    let four = Block::whole(&[a, a, a, a]);
-    permute(
-        gpu,
-        1.0,
-        (d2, &four.permuted(&[3, 2, 1, 0])),
-        0.0,
-        (e2, &four),
-    )?;
-    let (a2, a3) = (a * a, a * a * a);
-    // (u, t, s) of the (I, J) dm3 from a fixed (r, q, p), its last axis one.
-    let read = Block::of(&[a, a, a, a3], &[0; 4], &[a, a, a, 1]).permuted(&[2, 1, 0, 3]);
-    let write = Block::whole(&[a, a, a, 1]);
-    for (p, q, r) in (0..a3).map(|k| (k / a2, k / a % a, k % a)) {
-        let at = r * a2 + q * a + p;
-        let src = part(d3, at, d3.len() - at);
-        let mut dst = part_mut(e3, ((p * a + q) * a + r) * a3, a3);
-        permute(gpu, 1.0, (&src, &read), 0.0, (&mut dst, &write))?;
-    }
-    Ok(())
 }
 
 /// The tenants of the caller's scratch on gpu0 (the module's order): the
@@ -247,7 +198,7 @@ impl Spans {
     /// C_r and [`canonical::scratch_len`]'s, Rᵀ F^I R, the MO blocks and
     /// [`mo_blocks_scratch`]'s, h2e and its scratch, the one-electron
     /// blocks and their contraction's, dm2, dm3, f3ca, f3ac, δ, and the
-    /// class walk's, at least `rdm3`'s tile, which its front holds first. Pinned: the half-transform's slab and
+    /// class walk's, at least `rdm3`'s tile, which its front holds first, and dm3's reversal's a⁶. Pinned: the half-transform's slab and
     /// the host ends of F's energy sums, the canonicalization, the MO
     /// blocks, the walk and δ.
     ///
@@ -326,7 +277,8 @@ impl Spans {
         let delta = device.span(a2);
         let (walk_device, walk_pinned) = walk(&counts, pc, &mut lwork)?;
         let tile = capped(s.dim, |w| rdm3_scratch_len(a, w));
-        let walk = device.span(walk_device.max(tile));
+        // At least dm3's reversal's a⁶ temporary too.
+        let walk = device.span(walk_device.max(tile).max(a6));
         let walk_info = device.span(1);
         Ok(Spans {
             pc,
@@ -579,7 +531,7 @@ impl Tenants<'_> {
     /// [`super::qd::pc_effective_hamiltonian`]) once, its elements each
     /// root's classes on the shared orbitals, into `results`; then per
     /// unordered pair I < J the transition dm1, dm2 and dm3 of (I, J) by
-    /// `trans_rdm3` and of (J, I) as their indices reversed ([`reversed`]),
+    /// `trans_rdm3` and of (J, I) as their indices reversed ([`qd_adjoint::reversed`](super::qd_adjoint)),
     /// and the pair's call with the kets passed back; and
     /// H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's `energies`,
     /// and its eigensolve, into `qd`.
@@ -1056,7 +1008,11 @@ impl Tenants<'_> {
                     (d1, d2, d3),
                     &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
                 )?;
-                reversed(gpu, a, (&*d1, &*d2, &*d3), (e1, e2, e3))?;
+                // (J, I)'s as (I, J)'s reversed, through the walk's front.
+                let mut tmp = part_mut(&mut walk, 0, a.pow(6));
+                for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
+                    qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
+                }
                 let mut off: Vec<Option<EnergyInputs<'_>>> =
                     (0..n_roots * n_roots).map(|_| None).collect();
                 let transition = |d1, d2, d3| EnergyInputs {
