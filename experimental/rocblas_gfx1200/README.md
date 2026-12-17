@@ -97,6 +97,9 @@ The default routing reproduces #4111's numbers within noise: 0.918, 11.3, 89.9,
 default, but still 1,000 to 5,600 times slower than ddot from K = 10⁶ up. So
 `by_columns` is still worth its gemvs on either routing.
 
-#4111 also asks for the RTX 3080's numbers, for contrast, with hipBLAS on CUDA
-or the cuBLAS twin. They have not been run: the card was in use by the nightly
-and another run.
+**The RTX 3080, for contrast** (`issue4104_dot_cuda.cu`, the same program on
+cuBLAS; `nvcc -O2 issue4104_dot_cuda.cu -lcublas`, CUDA 13; measured
+2026-12-17, `issue4104_dot_cuda.out`): the 1 × 1 × K gemm runs at ddot's speed
+at every K, 0.017 ms at K = 1,024 and 0.55 ms at K = 24,295,041 against ddot's
+0.016 and 0.56 ms. cuBLAS splits k across the device; rocBLAS's one-workgroup
+solution does not, which is the whole of #4104's gap.

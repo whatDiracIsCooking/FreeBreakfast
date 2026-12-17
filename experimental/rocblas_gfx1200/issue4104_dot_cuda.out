@@ -1,0 +1,6 @@
+K =      1024: gemm 1x1xK      0.017 ms   ddot    0.016 ms
+K =     16384: gemm 1x1xK      0.015 ms   ddot    0.022 ms
+K =    131072: gemm 1x1xK      0.015 ms   ddot    0.021 ms
+K =   1048576: gemm 1x1xK      0.039 ms   ddot    0.041 ms
+K =   4194304: gemm 1x1xK      0.107 ms   ddot    0.117 ms
+K =  24295041: gemm 1x1xK      0.552 ms   ddot    0.560 ms
