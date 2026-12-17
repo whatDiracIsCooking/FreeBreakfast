@@ -47,7 +47,8 @@ use tenants::{layout, reference, space};
 /// the one-electron blocks of F^I in those orbitals, the MO blocks of B
 /// over them ([`fb_mcscf::nevpt2::integrals::mo_blocks`], no (Q|vv)
 /// block) and h2e, dm2 as ⟨E_pq E_rs⟩, dm3, f3ca and f3ac by
-/// [`fb_ci::rdm::rdm3`], and `[nevpt2] contraction`'s eight classes
+/// [`fb_ci::rdm::rdm3`] (folded at `N_α = N_β`, [`Reference::parity_of`]),
+/// and `[nevpt2] contraction`'s eight classes
 /// ([`fb_mcscf::nevpt2::sc::class_energies`] or
 /// [`fb_mcscf::nevpt2::pc::class_energies`] at no floor). Root r's total
 /// is the CASSCF's `energies[r]` plus the classes' sum. A class PC refuses
@@ -321,6 +322,7 @@ impl Step<MainBus> for Nevpt2Step {
             h: part(h.h(), 0, n * n),
             c: part(c, 0, n * n),
             vectors: part(vectors, 0, vectors.len()),
+            parity: Reference::parity_of((&sets.0, &sets.1)),
             e_nuc: shared.e_nuc,
         };
         out.references.copy_from_slice(energies);

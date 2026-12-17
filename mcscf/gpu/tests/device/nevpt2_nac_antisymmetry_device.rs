@@ -67,6 +67,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
@@ -355,6 +356,9 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         h: p.h_ao,
                         c: p.c,
                         vectors: p.roots,
+                        // A finite difference's probe: declares none, its
+                        // numbers the full walk's as the reference's were.
+                        parity: Parity::None,
                         e_nuc: w.e_nuc,
                     };
                     let spans = energy.take().expect("laid out once");
