@@ -61,6 +61,7 @@ use fb_ci::rdm::{
 };
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::binomial;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
@@ -384,7 +385,7 @@ fn rdm3_matches_pyscfs_make_dm123_and_contract4pdm() {
             sets,
             &case.ci,
             &case.eri,
-            rdm3_scratch_len(n, n_det),
+            rdm3_scratch_len(n, n_det, n_det),
         );
         assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
         for ((g, w), what) in got.iter().zip(&case.want).zip(["dm3", "f3ca", "f3ac"]) {
@@ -410,7 +411,7 @@ fn rdm3_matches_pyscfs_make_dm123_and_contract4pdm() {
 }
 
 /// Tiled against one tile: on each golden case, scratches of
-/// `rdm3_scratch_len(n, w + 1) − 1` doubles give tiles of exactly w,
+/// `rdm3_scratch_len(n, n_det, w + 1) − 1` doubles give tiles of exactly w,
 /// the count saying so: w = 1 and 7 on the CAS(4,4) cases (36
 /// determinants: 36 tiles, and 6 with the last one) and 23 on CAS(8,8)
 /// (4900: 214 tiles, the last one determinant). Each tensor within 1e-13
@@ -432,11 +433,11 @@ fn tiles_at_a_small_budget_match_one_tile() {
             sets,
             &case.ci,
             &case.eri,
-            rdm3_scratch_len(n, n_det),
+            rdm3_scratch_len(n, n_det, n_det),
         );
         let widths: &[usize] = if n == 4 { &[1, 7] } else { &[23] };
         for &w in widths {
-            let scratch = rdm3_scratch_len(n, w + 1) - 1;
+            let scratch = rdm3_scratch_len(n, n_det, w + 1) - 1;
             let (tiles, got) = run(&budget, &gpu, sets, &case.ci, &case.eri, scratch);
             assert_eq!(tiles, Ok(n_det.div_ceil(w)), "{}: width {w}", case.name);
             for ((g, x), what) in got.iter().zip(&whole).zip(["dm3", "f3ca", "f3ac"]) {
@@ -481,7 +482,7 @@ fn open_shells_match_the_host_oracle() {
         let eri = random_eri(n, &mut state);
         let (dm3, f3ca, f3ac) = host_rdm3(&alpha, &beta, &c, &eri);
         for width in [n_det, 7] {
-            let scratch = rdm3_scratch_len(n, width);
+            let scratch = rdm3_scratch_len(n, n_det, width);
             let (tiles, got) = run(&budget, &gpu, (&alpha, &beta), &c, &eri, scratch);
             let what = format!("n {n}, ({na}, {nb}), width {width}");
             assert_eq!(tiles, Ok(n_det.div_ceil(width.min(n_det))), "{what}");
@@ -547,7 +548,7 @@ fn the_folded_builds_match_the_full_walk() {
         }
     };
     for width in [n_det, 7] {
-        let scratch = rdm3_scratch_len(n, width);
+        let scratch = rdm3_scratch_len(n, n_det, width);
         let tiles = |walked: usize| Ok(walked.div_ceil(width.min(walked)));
         for (name, c, parity) in [("even", &even, Parity::Even), ("odd", &odd, Parity::Odd)] {
             let what = format!("rdm3 {name}, width {width}");
@@ -562,8 +563,8 @@ fn the_folded_builds_match_the_full_walk() {
             tiles(n_det),
             "rdm3 of neither parity, width {width}"
         );
-        // The transition's two packed triangles come off its scratch's front.
-        let scratch = 2 * n_tri + trans_scratch(n, width);
+        // The transition's two packed triangles are among its fixed regions.
+        let scratch = trans_scratch(n, n_det, 2 * n_tri, width);
         for (name, (bra, ket), parity) in [
             ("even", (&even, &even2), Parity::Even),
             ("odd", (&odd, &odd2), Parity::Odd),
@@ -589,7 +590,7 @@ fn the_folded_builds_match_the_full_walk() {
     let (alpha, beta) = (StringSet::new(6, 3).unwrap(), StringSet::new(6, 2).unwrap());
     let n_det = alpha.count() * beta.count();
     let c = unit(n_det, &mut state);
-    let scratch = rdm3_scratch_len(n, 7);
+    let scratch = rdm3_scratch_len(n, n_det, 7);
     let (got_tiles, _) = run_as(
         &budget,
         &gpu,
@@ -606,9 +607,9 @@ fn the_folded_builds_match_the_full_walk() {
 }
 
 /// The refusals, each before anything is enqueued, the outputs keeping
-/// their NaNs: a scratch of `rdm3_scratch_len(n, 1) − 1` doubles and of
-/// none is `Unsupported`; a vector one short or one long is
-/// `InvalidConfig`.
+/// their NaNs: a scratch of `rdm3_scratch_len(n, n_det, 1) − 1` doubles and of
+/// none is `Unsupported`, as are seventeen orbitals, past the one-hop
+/// kernels' 16; a vector one short or one long is `InvalidConfig`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
@@ -625,11 +626,11 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
     let mut state = 77;
     let c = unit(n_det + 1, &mut state);
     let eri = random_eri(n, &mut state);
-    let whole = rdm3_scratch_len(n, n_det);
+    let whole = rdm3_scratch_len(n, n_det, n_det);
     let refusals = [
         (
             &c[..n_det],
-            rdm3_scratch_len(n, 1) - 1,
+            rdm3_scratch_len(n, n_det, 1) - 1,
             ErrorKind::Unsupported,
         ),
         (&c[..n_det], 0, ErrorKind::Unsupported),
@@ -652,9 +653,19 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
         (&alpha, &beta),
         &c[..n_det],
         &eri,
-        rdm3_scratch_len(n, 1),
+        rdm3_scratch_len(n, n_det, 1),
     );
     assert_eq!(tiles, Ok(n_det));
+    // Past the one-hop kernels' 16 orbitals, whatever the scratch.
+    let wide = StringSet::new(17, 1).unwrap();
+    let c = unit(wide.count().pow(2), &mut state);
+    let eri = random_eri(17, &mut state);
+    let (tiles, got) = run(&budget, &gpu, (&wide, &wide), &c, &eri, 1);
+    assert_eq!(tiles, Err(ErrorKind::Unsupported), "seventeen orbitals");
+    assert!(
+        got.iter().flatten().all(|x| x.is_nan()),
+        "seventeen orbitals: an output was written"
+    );
 }
 
 /// [`trans_rdm3`] of `bra` and `ket` over `alpha` and `beta`, declared with
@@ -713,10 +724,14 @@ fn run_trans_as(
     (tiles, out.map(|o| read(budget, stream, &o)))
 }
 
-/// The scratch [`trans_rdm3`] takes for a tile of `width` determinants
-/// over `n` orbitals: R and L2, `n² + n⁴` doubles a determinant.
-fn trans_scratch(n: usize, width: usize) -> usize {
-    width * (n * n + n.pow(4))
+/// The scratch [`trans_rdm3`] takes over `n` orbitals and `n_det`
+/// determinants for a tile of `width`, `packed` of it a folded build's two
+/// triangles: the bra's Φ (`n² n_det`), the two pair indices
+/// (`2 n² C(n, ⌊n/2⌋)`), Out (`n⁶`) and dm2 before its transpose (`n⁴`),
+/// then R and L2, `n² + n⁴` doubles a determinant.
+fn trans_scratch(n: usize, n_det: usize, packed: usize, width: usize) -> usize {
+    let strings = binomial(n as i32, (n / 2) as i32) as usize;
+    n * n * n_det + 2 * n * n * strings + n.pow(6) + n.pow(4) + packed + width * (n * n + n.pow(4))
 }
 
 /// Against the QD-NEVPT2 goldens: on each case of `qd_nevpt2.json`, every
@@ -771,7 +786,7 @@ fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
                         &gpu,
                         (&alpha, &beta),
                         (root(i), root(j)),
-                        trans_scratch(n, width),
+                        trans_scratch(n, n_det, 0, width),
                     );
                     let what = format!("{name}, pair ({i}, {j}), width {width}");
                     assert_eq!(tiles, Ok(n_det.div_ceil(width)), "{what}");
@@ -808,14 +823,14 @@ fn trans_rdm3_at_bra_equal_ket_is_rdm3s_dm3() {
             sets,
             &case.ci,
             &case.eri,
-            rdm3_scratch_len(n, n_det),
+            rdm3_scratch_len(n, n_det, n_det),
         );
         let (tiles, got) = run_trans(
             &budget,
             &gpu,
             sets,
             (&case.ci, &case.ci),
-            trans_scratch(n, n_det),
+            trans_scratch(n, n_det, 0, n_det),
         );
         assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
         let err = relative(&got[2], &one[0]);
@@ -854,7 +869,7 @@ fn trans_rdm3_over_open_shells_matches_the_host_oracles() {
         let dm1 = host_trans_rdm1(&alpha, &beta, &bra, &ket);
         let (dm2, dm3) = host_trans_rdm3(&alpha, &beta, &bra, &ket);
         for width in [n_det, 7] {
-            let scratch = trans_scratch(n, width);
+            let scratch = trans_scratch(n, n_det, 0, width);
             let (tiles, got) = run_trans(&budget, &gpu, (&alpha, &beta), (&bra, &ket), scratch);
             let what = format!("n {n}, ({na}, {nb}), width {width}");
             assert_eq!(tiles, Ok(n_det.div_ceil(width.min(n_det))), "{what}");
@@ -871,8 +886,8 @@ fn trans_rdm3_over_open_shells_matches_the_host_oracles() {
 }
 
 /// The transition's refusals, each before anything is enqueued, the
-/// outputs keeping their NaNs: a scratch of `n² + n⁴ − 1` doubles and of
-/// none is `Unsupported`; a bra or a ket one short or one long is
+/// outputs keeping their NaNs: a scratch one double short of its fixed
+/// regions and a tile of one determinant, and of none, is `Unsupported`; a bra or a ket one short or one long is
 /// `InvalidConfig`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -889,10 +904,15 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
     let n_det = alpha.count() * beta.count();
     let mut state = 76;
     let c = unit(n_det + 1, &mut state);
-    let whole = trans_scratch(n, n_det);
+    let whole = trans_scratch(n, n_det, 0, n_det);
     let fit = &c[..n_det];
     let refusals = [
-        (fit, fit, trans_scratch(n, 1) - 1, ErrorKind::Unsupported),
+        (
+            fit,
+            fit,
+            trans_scratch(n, n_det, 0, 1) - 1,
+            ErrorKind::Unsupported,
+        ),
         (fit, fit, 0, ErrorKind::Unsupported),
         (&c[..n_det - 1], fit, whole, ErrorKind::InvalidConfig),
         (fit, &c[..], whole, ErrorKind::InvalidConfig),
@@ -912,7 +932,7 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         &gpu,
         (&alpha, &beta),
         (fit, fit),
-        trans_scratch(n, 1),
+        trans_scratch(n, n_det, 0, 1),
     );
     assert_eq!(tiles, Ok(n_det));
 }
@@ -1047,7 +1067,14 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
             .collect();
         let at = |s: f64| {
             let x: Vec<f64> = c.iter().zip(&u).map(|(c, u)| c + s * u).collect();
-            let (tiles, got) = run(&budget, &gpu, sets, &x, &eri, rdm3_scratch_len(n, n_det));
+            let (tiles, got) = run(
+                &budget,
+                &gpu,
+                sets,
+                &x,
+                &eri,
+                rdm3_scratch_len(n, n_det, n_det),
+            );
             assert_eq!(tiles, Ok(1));
             got
         };
@@ -1119,7 +1146,15 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
             .collect();
         let at = |s: f64| {
             let x: Vec<f64> = eri.iter().zip(&delta).map(|(e, d)| e + s * d).collect();
-            run(&budget, &gpu, sets, &c, &x, rdm3_scratch_len(n, n_det)).1
+            run(
+                &budget,
+                &gpu,
+                sets,
+                &c,
+                &x,
+                rdm3_scratch_len(n, n_det, n_det),
+            )
+            .1
         };
         let (plus, minus) = (at(1.0), at(-1.0));
         let difference: Vec<Vec<f64>> = plus
@@ -1324,8 +1359,13 @@ fn trans_rdm3_adjoint_is_dual_to_trans_rdm3() {
         let d = unit(n_det, &mut state);
         let dm3_bar = random_tensor(n.pow(6), &mut state);
         let dm3 = |(b, k): (&[f64], &[f64])| {
-            let (tiles, [_, _, dm3]) =
-                run_trans(&budget, &gpu, sets, (b, k), trans_scratch(n, n_det));
+            let (tiles, [_, _, dm3]) = run_trans(
+                &budget,
+                &gpu,
+                sets,
+                (b, k),
+                trans_scratch(n, n_det, 0, n_det),
+            );
             assert_eq!(tiles, Ok(1));
             dm3
         };

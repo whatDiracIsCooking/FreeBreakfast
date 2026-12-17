@@ -862,7 +862,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     &mut dm3,
                     &mut f3ca,
                     &mut f3ac,
-                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, w)),
+                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w)),
                 )?;
                 traces(
                     gpu,
@@ -897,7 +897,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         (&vector(bra), &vector(ket)),
                         (Parity::None, Parity::None),
                         (&mut dm1, &mut dm2, &mut dm3),
-                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, w)),
+                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w)),
                     )?;
                 }
                 traces(

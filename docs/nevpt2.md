@@ -409,7 +409,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
-| `rdm3`'s scratch | 2 n_act⁴ + width (2 n_act² + n_act⁴), width the widest tile of determinants under the gradient path's 512 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 579 determinants at CAS(10,10), 3 192 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
+| `rdm3`'s scratch | 2 n_act² n_det + 2 n_act² C(n_act, ⌊n_act/2⌋) + 3 n_act⁶ + width (3 n_act² + n_act⁴): Φ and Φ̃ of every determinant, the pair indices and Out fixed (1.90 GiB at CAS(12,12)), then the tile, width the widest tile of determinants under the gradient path's 512 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 515 determinants at CAS(10,10), 3 170 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
 | The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
 | A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
@@ -723,6 +723,39 @@ and random `(tu|vw)`, the 512 MiB tile, synced host wall time:
 The folded tensors are within 3.9e-15 of the largest element of the full
 walk's; 1.97× and 1.99×, the prototype's H100 ratio.
 
+**Through Φ** (#4235, milestone 78's lever 3): once a vector, Φ[J, pq] =
+⟨c|E_pq|J⟩ by one hop over J's own links and, for `rdm3`, Φ̃ = Φ
+consumeᵀ in one gemm; per tile B = [R | W_ca | W_ac] and L2 each by one
+hop from c, Φ̃ and Φ, and one gemm `Out += B L2ᵀ`, `3 n² × n⁴ × width`, in
+place of the three digests and the consume's `n + n²` gemm launches a
+tile; `trans_rdm3`'s R and L2 the same with no W. Φ and Φ̃ hold a row of
+`n²` a determinant, so the scratch's fixed part grows from `2 n⁴` to
+1.90 GiB at CAS(12,12) (`trans_rdm3`'s, Φ alone, 0.94 GiB). On the same
+RTX 3080 (driver 580.126.20, the card's lock held), one call of each
+build in one process, today's two-hop build (`f56c23685`) then this one,
+N_α = N_β, a random even unit vector (and a second for the transition's
+ket) and random symmetric `(tu|vw)`, each at the 512 MiB tile, synced
+host wall time:
+
+| Call | CAS(10,10), declared none: today | through Φ | declared even: today | through Φ | CAS(12,12), declared none: today | through Φ | declared even: today | through Φ |
+|---|---|---|---|---|---|---|---|---|
+| `rdm3` | 10 tiles, 1 347 ms | 10 tiles, 940 ms | 5 tiles, 666 ms | 5 tiles, 497 ms | 268 tiles, 42 277 ms | 270 tiles, 35 946 ms | 134 tiles, 21 256 ms | 135 tiles, 18 450 ms |
+| `trans_rdm3` | 10 tiles, 435 ms | 9 tiles, 419 ms | 5 tiles, 224 ms | 5 tiles, 243 ms | 266 tiles, 13 548 ms | 91 tiles, 13 563 ms | 135 tiles, 6 765 ms | 46 tiles, 7 258 ms |
+
+Every tensor is within 3.2e-15 of the largest element of today's. On
+this card the fused gemm does the three digests' FP64 work, at its
+peak, so `rdm3` gains 1.15× to 1.43×, the consume's launches and L2's
+re-reads, and `trans_rdm3`, whose digest was one gemm already, none: its
+folded call is 7 % slower, Φ's rows read from memory where the two-hop
+gather read the vector from cache. The prototype's H100, launch- and
+bandwidth-bound, measured 3 156.5 ms to 742.2 ms for `rdm3` at
+CAS(12,12) (`fused.md`). The declarations at L-RSB's CAS(12,12)
+(`fb_mcscf::nevpt2::adjoint::Functional`, every electron correlated):
+the builders' and the adjoint's device scratch 1.44 to 2.40 GiB, the QD
+adjoint's 1.98 to 2.94, the builders' tangent's 8.65 to 9.61; the
+PC-QD energy's walk holds `rdm3`'s 2.40 GiB in its 3.18 GiB span, so
+its plan does not move.
+
 ## Where each piece is built
 
 | Piece | Issue |
@@ -736,6 +769,7 @@ walk's; 1.97× and 1.99×, the prototype's H100 ratio.
 | The open-shell references, and the CAS(2,2) one-function case | #3275 |
 | `fb_ci::rdm::trans_rdm3` | #3276 |
 | `rdm3` and `trans_rdm3` over the spin-swap triangle | #4234 |
+| `rdm3` and `trans_rdm3` through Φ, one-hop gathers and one gemm a tile | #4235 |
 | `EnergyInputs`, the walk, Sijrs, Sijr, Srsi, Srs and Sij, the einsum lowering | #3277 |
 | Sr, Si and Sir, the `n_act⁶` intermediates, the width from the scratch | #3278 |
 | PC's solve and Sijr, Srsi, Srs and Sij | #3279 |

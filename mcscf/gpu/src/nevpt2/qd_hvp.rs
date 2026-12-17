@@ -1556,7 +1556,7 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
     lwork: usize,
 ) -> Result<(usize, usize)> {
     let n = counts.act;
-    let (mut lift, mut pinned) = (rdm3_scratch_len(n, 1), 5 * states * states);
+    let (mut lift, mut pinned) = (rdm3_scratch_len(n, dim, 1), 5 * states * states);
     for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
         let (d, p) = lift_scratch(class, counts, lwork)?;
         lift = lift.max(d);
