@@ -1113,6 +1113,40 @@ transpose)`; f and 𝒲 within 2 γ_K, K = n_aux (n_mo + 1) + n_mo + 1, of
 block; Φ and y^c through them. On water's CAS(4,4) the run measures X at
 under 1e-3 of its bar, 𝒲 at 4e-5 and y^c at 1e-6, and Λ^Φ unchanged.
 
+**PC's thin kept modes set a gradient's repeatability** (#4028). On
+`h2co_skew_ccpvdz_sa3` (SA-3 CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT, β = 3),
+the dynamically weighted PC-QD gradient of state 1 repeats to about
+3e-11 hartree/bohr where its other states and SC's repeat to 3e-13. That
+is what #3343's reference measured as its σ_g, and why its PC step is
+1e-2. The noise is not the CASSCF's and not a solve's: it is there with
+the SCF and CASSCF loaded and the gradient run again over them. The
+source is root 1's **Sijr metric**, which keeps a mode at 1.27e-8 of its
+largest eigenvalue, five orders above the cut (`max(1e-13, 100 ε √d)`,
+[`nevpt2.md`](nevpt2.md), "SC and PC"). Root 1's Srs and Sir keep modes at
+4.2e-9 and 5.7e-9; the other roots' classes keep at least 2.1e-5. A mode
+at relative σ_k turns a relative change η of the metric's entries into
+about η σ_max / σ_k of the class's eigenvector, so of its share of the
+gradient. Between two runs η is the GPU sums' order, a few u, about 1e-15,
+so the noise is at most about 1e-15 × 7.9e7 × the class's gradient. Sijr's
+energy is 1.5e-2 hartree, so the bar is 1.2e-9 hartree/bohr, and the
+measurements below sit under it. Raising the cut over that mode removes
+the noise, but the mode is real (its σ is 1e5 over the cut) and carries
+energy, so the gradient keeps it. The noise is the conditioning of the
+kept span, not a defect, and there is no tolerance to tighten.
+
+Measured on the gfx1200 in one run of each row (a probe script re-running
+the release binary, outside the tree; R0 the
+golden's geometry, its restarts from ±1e-2 bohr along two seeded
+directions):
+
+| Varied | PC state 1, restart σ_g (max) | repeat over one SCF and CASSCF |
+|---|---|---|
+| none: `conv_tol_grad` 1e-11, `response_tolerance` 3e-12 | 1.8e-11 (7.8e-11) | 2.3e-11; PC states 0 and 2, 3.5e-13 and 3.2e-13; SC state 1, 3.8e-13 |
+| `conv_tol_grad` 1e-12 | 1.2e-11 (5.0e-11) | |
+| `response_tolerance` 3e-11; 3e-10 | 1.6e-11 (7.4e-11); 2.0e-11 (1.1e-10) | |
+| the cut raised to 1e-12 … 1e-8 of the largest (a probe build) | | 1.8e-11 to 5.8e-11 |
+| the cut raised to 2e-8, 1e-7, 1e-6, dropping Sijr's 1.27e-8 mode | | 1.2e-13, 2.2e-13, 2.3e-13 |
+
 ## What a run measured
 
 The three steps' wall time by stage, with the peak device memory against
