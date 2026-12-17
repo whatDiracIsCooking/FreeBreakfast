@@ -469,7 +469,7 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 /// `[casscf_gradient]` are `[gradient]`, whose `load` and `write` parse
 /// under each method, `[mp2_df_hessian]` and, under `[casscf]`,
 /// `[casscf_df_hessian]` are `[df_hessian]`, and `[mp2_hessian]` and
-/// `[casscf_hessian]` are `[hessian]`.
+/// `[casscf_hessian]` and `[nevpt2_hessian]` are `[hessian]`.
 #[test]
 fn each_folded_table_is_refused_naming_the_propertys_table() {
     for method in ["[mp2]\n", "[ccsd]\n", "[casscf]\nncas = 4\nnelecas = 4\n"] {
@@ -491,6 +491,7 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("mp2_hessian", "hessian"),
             ("casscf_df_hessian", "df_hessian"),
             ("casscf_hessian", "hessian"),
+            ("nevpt2_hessian", "hessian"),
         ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
@@ -774,7 +775,7 @@ fn a_run_is_its_tables() {
             format!(
                 "{scf} hessian_shell casscf nevpt2_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
-                 nevpt2_hessian"
+                 hessian"
             ),
         ),
         ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
@@ -792,7 +793,7 @@ fn a_run_is_its_tables() {
             format!(
                 "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
-                 nevpt2_eigenvector_response nevpt2_hessian"
+                 nevpt2_eigenvector_response hessian"
             ),
         ),
         (
@@ -817,7 +818,7 @@ fn a_run_is_its_tables() {
             format!(
                 "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
-                 nevpt2_eigenvector_response nevpt2_hessian"
+                 nevpt2_eigenvector_response hessian"
             ),
         ),
         (

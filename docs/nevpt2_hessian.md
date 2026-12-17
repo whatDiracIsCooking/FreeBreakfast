@@ -407,7 +407,7 @@ bilinear in the Cartesian tangents stay Cartesian, where Qᵀ (Q P Qᵀ) Q is
 P, and every step's part and the sum are Cartesian. **Fewer rows than
 3 n_atom** take the Hessian over their span alone, nothing taken along
 what they leave (a block where it has no Hessian, "Where there is no
-Hessian", is left out this way, #4217): `nevpt2_hessian` takes every
+Hessian", is left out this way, #4217): the sum takes every
 Cartesian part into the span, QᵀQ P QᵀQ, so the sum it reports is
 Qᵀ (Q H Qᵀ) Q, zero off the span, and its frequencies are that matrix's,
 not the molecule's. A set of rows that holds a refused block is still
@@ -1000,7 +1000,7 @@ After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
 
 ```text
 hessian_shell ──────────────────────────────────┐
-scf ─ … ─ casscf ─ nevpt2_response ─ df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ nevpt2_hessian
+scf ─ … ─ casscf ─ nevpt2_response ─ df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ hessian
                                    └ nevpt2_hessian_skeleton ────────────────────────────────────────┤
 a QD state, beside them:            nevpt2_eigenvector_response ──────────────────────────────────────┘
 ```
@@ -1027,15 +1027,18 @@ no multipliers: the Z terms' three places, L_AB among them, are all
 `nevpt2_hessian_response`'s, at the Lagrangian's (Z, z), as its fifth. The
 skeleton is a step of its own, `nevpt2_hessian_skeleton`, since its
 explicit pass lays its tenants from the scratch's start as the Z terms'
-L_AB does; and the sum is `nevpt2_hessian`, the plan's target, with no
-`Hessian<Casscf>` planned until #4393 makes it the sum.
+L_AB does; and the sum is `hessian`, the plan's target, `Hessian<Casscf>`
+behind `nevpt2_response` as the gradient is `Gradient<Casscf>`
+([`derivatives.md`](derivatives.md), "What a method implements with its
+own body"; #4393): its own impl reads the NEVPT2 Hessian's steps
+beside `[nevpt2]` and holds NEVPT2's record in its `Output`.
 **A QD state's term (ii)** is `nevpt2_eigenvector_response`'s: it builds
 `nevpt2_response`'s point and `df_gradient`'s prelude once, then a pair
 P < Q at a time h_PQ's Z-vector, the core-off pass at its multipliers and
 h_PQ on the host, every h_PQ in the sign of the first pair's R (each later
 pair's times s_P s_Q, its R_P's and R_Q's signs against those), and the
 closed forms. At a QD state `nevpt2_hessian_response` reads it for
-R_P, and the sum `nevpt2_hessian` for term (ii); E_ρ's L_Ax and L_xx are
+R_P, and the sum `hessian` for term (ii); E_ρ's L_Ax and L_xx are
 `nevpt2_hessian_response`'s, by `hessian_share::share` over H̃ built at
 ρ's RDMs and Fock, one column of x at a time, the right-hand side at ρ
 the CASSCF's `df_hessian`'s, and ζ's mixed share is taken against x there
@@ -1057,7 +1060,7 @@ rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian runs at
 | `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms', the κ_oo rows' and H′'s and H″'s brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #4158, #3371 |
 | `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #4230, #3371 |
 | `nevpt2_hessian_skeleton` | On gpu0 under the manager's lock: the skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint through `adjoint_xy` and `EriManager::hessian`, the host's four integrals at its forms | The skeleton, k × k | #3363 |
-| `nevpt2_hessian` | A host step and gpu0's eigensolve: the sum of every step's parts, all Cartesian, its asymmetry and symmetrized form, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368 |
+| `hessian`, `Hessian<Casscf>` | A host step and gpu0's eigensolve: the sum of every step's parts, all Cartesian, its asymmetry and symmetrized form, the frequencies | `hessian.npy`, `hessian.json` | #3363, #3368, #4393 |
 
 `hessian.json`'s `terms`, under `[hessian] terms`: `exy` (E_xy, at one
 root E_cas's, at a QD state at the Lagrangian with the Z terms' L_AB

@@ -60,7 +60,7 @@ use crate::steps::nac::NacOutput;
 use crate::steps::nevpt2::Nevpt2Output;
 use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseOutput;
 use crate::steps::nevpt2::hessian::files::{
-    Nevpt2HessianOutput, Nevpt2HessianResponseOutput, Nevpt2HessianSkeletonOutput,
+    Nevpt2HessianResponseOutput, Nevpt2HessianSkeletonOutput,
 };
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
@@ -781,7 +781,7 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 11] = [
+const FOLDED: [(&str, &str); 12] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
@@ -793,6 +793,7 @@ const FOLDED: [(&str, &str); 11] = [
     ("mp2_hessian", "hessian"),
     ("casscf_df_hessian", "df_hessian"),
     ("casscf_hessian", "hessian"),
+    ("nevpt2_hessian", "hessian"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1029,7 +1030,6 @@ pub struct MainBus {
     pub(crate) nevpt2_hessian_response: Slot<Nevpt2HessianResponseOutput>,
     pub(crate) nevpt2_hessian_skeleton: Slot<Nevpt2HessianSkeletonOutput>,
     pub(crate) nevpt2_eigenvector_response: Slot<Nevpt2EigenvectorResponseOutput>,
-    pub(crate) nevpt2_hessian: Slot<Nevpt2HessianOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1232,7 +1232,6 @@ impl MainBus {
             nevpt2_hessian_response: Slot::new(),
             nevpt2_hessian_skeleton: Slot::new(),
             nevpt2_eigenvector_response: Slot::new(),
-            nevpt2_hessian: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),

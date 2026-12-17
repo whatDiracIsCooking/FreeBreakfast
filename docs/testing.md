@@ -1749,7 +1749,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `the_nevpt2_hessians_steps_round_trip_through_their_files`
   (`tests/device/nevpt2_hessian_device.rs`), the round trips of
   `nevpt2_hessian_response`, `nevpt2_hessian_skeleton` and
-  `nevpt2_hessian` on `h2co_skew_sto3g`, six chains;
+  `hessian` on `h2co_skew_sto3g`, six chains;
   `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
   there is its fast representative.
 - `fb-steps`' `the_sc_hessian_of_skew_formaldehyde_matches_the_reference`

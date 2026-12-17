@@ -62,7 +62,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    under 1e-8 Eh, `Numerical` naming both states.
 ///
 /// `nevpt2_hessian_response` reads this step's R_P, and the sum
-/// `nevpt2_hessian` its term (ii).
+/// `Hessian<Casscf>` its term (ii).
 ///
 /// | Exploit | Answer |
 /// |---|---|

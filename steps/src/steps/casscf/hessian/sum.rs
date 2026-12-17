@@ -51,6 +51,13 @@ use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian::sum::{Hessian, HessianOutput};
 use crate::steps::hessian::{HessianTable, ORIGIN, harmonic_layout};
 use crate::steps::hessian_response::DIPOLE;
+use crate::steps::nevpt2::Nevpt2Step;
+use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
+use crate::steps::nevpt2::hessian::files::nevpt2_files;
+use crate::steps::nevpt2::hessian::response::Nevpt2HessianResponseStep;
+use crate::steps::nevpt2::hessian::skeleton::Nevpt2HessianSkeletonStep;
+use crate::steps::nevpt2::hessian::sum as nevpt2_sum;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
 /// The CASSCF's `hessian` step: a host step and gpu0's eigensolve under
@@ -85,6 +92,10 @@ impl Step<MainBus> for Hessian<Casscf> {
         Option<CasscfResponseStep>,
         DfHessian<Casscf>,
         CasscfHessianResponseStep,
+        Option<Nevpt2ResponseStep>,
+        Option<Nevpt2HessianResponseStep>,
+        Option<Nevpt2HessianSkeletonStep>,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
     type Request = ();
 
@@ -102,10 +113,16 @@ impl Step<MainBus> for Hessian<Casscf> {
     /// intensities and, under `[hessian] terms`, the parts (three of one
     /// root, five of a state average's) on the heap.
     ///
+    /// Beside `[nevpt2]`, the NEVPT2 Hessian's (`nevpt2::hessian::sum`'s
+    /// `mem_budget`).
+    ///
     /// # Errors
     /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
     /// query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianOutput> {
+        if shared.config.written::<Nevpt2Step>() {
+            return nevpt2_sum::mem_budget(shared, budget);
+        }
         let terms = shared.options::<Self>().terms;
         if shared.options::<Self>().load && terms {
             return Err(Error::config(format!(
@@ -155,11 +172,13 @@ impl Step<MainBus> for Hessian<Casscf> {
                 energy: f64::NAN,
                 gradient_norm: f64::NAN,
                 cp: (0, f64::NAN, f64::NAN),
+                nevpt2: None,
             }),
         })
     }
 
-    /// The sum and its checks on the host, then the analysis on gpu0.
+    /// The sum and its checks on the host, then the analysis on gpu0;
+    /// beside `[nevpt2]` the NEVPT2 Hessian's.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
@@ -171,6 +190,9 @@ impl Step<MainBus> for Hessian<Casscf> {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        if beside_nevpt2(out) {
+            return nevpt2_sum::compute(out, view, held, scratch);
+        }
         sum_parts(out, view)?;
         dipole_derivative(out, view);
         let casscf = view.read(CasscfStep);
@@ -196,6 +218,9 @@ impl Step<MainBus> for Hessian<Casscf> {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        if beside_nevpt2(out) {
+            return nevpt2_sum::load(out, view, held, streams, scratch);
+        }
         files::load(out, view, held, streams, scratch)?;
         analyse(out, view, held, scratch)
     }
@@ -209,6 +234,11 @@ impl Step<MainBus> for Hessian<Casscf> {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
+}
+
+/// Whether `out` is the NEVPT2 Hessian's, beside `[nevpt2]`.
+fn beside_nevpt2(out: &HessianOutput) -> bool {
+    out.casscf().is_some_and(|c| c.nevpt2.is_some())
 }
 
 /// The step after the total and its checks, a run's and a load's alike:
@@ -328,8 +358,18 @@ impl Entry for Hessian<Casscf> {
     const KIND: StepKind = StepKind::Property;
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<HessianOutput>> {
-        total_files(dims)
+    /// Beside `[nevpt2]`, the NEVPT2 Hessian's steps (`nevpt2::hessian::sum`'s
+    /// `requests`).
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        nevpt2_sum::requests(shared)
+    }
+
+    /// Beside `[nevpt2]`, the NEVPT2 Hessian's record in `hessian.json`.
+    fn files(config: &Config, dims: &Dims) -> Vec<File<HessianOutput>> {
+        match config.written::<Nevpt2Step>() {
+            true => nevpt2_files(dims),
+            false => total_files(dims),
+        }
     }
 
     fn lines(out: &HessianOutput, _: &Shared) -> Vec<String> {
@@ -338,6 +378,9 @@ impl Entry for Hessian<Casscf> {
         };
         let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
         let modes = out.frequencies();
+        if let Some(n) = &c.nevpt2 {
+            return nevpt2_sum::lines(out, n);
+        }
         Vec::from([format!(
             "hessian: root {}: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, \
              sum rule {:.2e} at |g| = {:.1e}; {} frequencies, {:.2} to {:.2} cm⁻¹, the rigid \

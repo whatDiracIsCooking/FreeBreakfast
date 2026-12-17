@@ -4,9 +4,12 @@
 //! is `total`'s and `casscf_hessian_response`'s `hessian_files`'.
 
 use fb_ci::strings::StringSet;
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::{Budget, HeapSlab};
 use fb_mcscf::df_hessian::DYNAMIC_TERMS;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
+
+use crate::bus::Shared;
+use crate::steps::nevpt2::hessian::sum::Nevpt2HessianRecord;
 
 /// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
 /// state-specific Hessian", "The state-averaged Hessian"),
@@ -230,9 +233,39 @@ pub struct CasscfHessianRecord {
     /// The CP columns' products, all of them, largest unreduced residual
     /// and the probe's ρ.
     pub(super) cp: (usize, f64, f64),
+    /// Beside `[nevpt2]`, the NEVPT2 Hessian's record, which `hessian.json`
+    /// holds in place of the CASSCF's fields.
+    pub(crate) nevpt2: Option<Nevpt2HessianRecord>,
 }
 
 impl CasscfHessianRecord {
+    /// The record beside `[nevpt2]`: the root and `nevpt2`, the CASSCF's
+    /// fields unset, none of them written.
+    pub(crate) fn beside_nevpt2(
+        shared: &Shared,
+        budget: &Budget<'_>,
+        nevpt2: Nevpt2HessianRecord,
+    ) -> Self {
+        Self {
+            root: crate::steps::casscf::gradient::root(&shared.config),
+            weights: budget.heap(0),
+            beta: None,
+            mix: budget.heap(0),
+            z: None,
+            energy: f64::NAN,
+            gradient_norm: f64::NAN,
+            cp: (0, f64::NAN, f64::NAN),
+            nevpt2: Some(nevpt2),
+        }
+    }
+
+    /// Beside `[nevpt2]`, the NEVPT2 Hessian's record; none beside
+    /// `[casscf]` alone.
+    #[must_use]
+    pub fn nevpt2(&self) -> Option<&Nevpt2HessianRecord> {
+        self.nevpt2.as_ref()
+    }
+
     /// The root, 0-based, and `[casscf]`'s weights.
     #[must_use]
     pub fn root(&self) -> (usize, &[f64]) {

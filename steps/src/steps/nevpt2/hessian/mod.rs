@@ -14,10 +14,10 @@
 //! `nevpt2_hessian_skeleton` ([`skeleton`]), the skeleton at
 //! `nevpt2_response`'s adjoint, a step of its own since its explicit pass
 //! lays its tenants from the region's start as the Z terms' does; and
-//! `nevpt2_hessian` ([`sum`]), the sum, its asymmetry and symmetrized
-//! form, its sum rule and the frequencies. `[hessian]` beside `[nevpt2]`
-//! plans the sum, which reads the rest, and no `nevpt2` energy step and no
-//! `Hessian<Casscf>`. At a QD state the sum takes
+//! the sum, `Hessian<Casscf>` behind `nevpt2_response` ([`sum`], its body
+//! there), its asymmetry and symmetrized form, its sum rule and the
+//! frequencies. `[hessian]` beside `[nevpt2]` plans the sum, which reads
+//! the rest, and no `nevpt2` energy step. At a QD state the sum takes
 //! `nevpt2_eigenvector_response`'s term (ii) beside the rest
 //! (`docs/nevpt2_hessian.md`, "The QD Hessian").
 //!
@@ -31,7 +31,7 @@
 //! skeleton and E_cas's share are taken in Cartesians. With 3 n_atom rows
 //! Qᵀ (Q P Qᵀ) Q is P, so every step's part, and the sum, is Cartesian;
 //! with fewer, k, the sum is the Hessian in the k coordinates reported in
-//! Cartesians, Qᵀ (Q H Qᵀ) Q: `nevpt2_hessian` takes every Cartesian part
+//! Cartesians, Qᵀ (Q H Qᵀ) Q: the sum takes every Cartesian part
 //! and the sum into the rows' span (QᵀQ P QᵀQ), and nothing is taken along
 //! what the rows leave.
 //!

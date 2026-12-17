@@ -55,7 +55,7 @@ pub(super) fn to_cartesian(q: &Coordinates, parts: &mut [f64]) {
 
 /// Π = QᵀQ, `x × x`, where `[hessian] coordinates` gives fewer than
 /// `x = 3 n_atom` rows: the projector onto the rows' span, which
-/// `nevpt2_hessian` takes every Cartesian part into (the parent module's
+/// the sum takes every Cartesian part into (the parent module's
 /// "The coordinates"); `None` otherwise, where Π is the identity.
 pub(super) fn projector(shared: &Shared) -> Option<Vec<f64>> {
     let x = 3 * shared.dims.n_atom;

@@ -26,7 +26,9 @@
 use crate::common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Nevpt2HessianStep, run};
+use std::marker::PhantomData;
+
+use fb_steps::{Casscf, Config, Hessian, run};
 
 /// Two plans' rounding of the same arithmetic in one process, relative
 /// to the total's largest element (#4127).
@@ -65,7 +67,7 @@ fn h4_state_zero(floor: &str, output: &str) -> Ran {
         floor.trim(),
         started.elapsed().as_secs_f64()
     );
-    let out = ran.plan.output(Nevpt2HessianStep);
+    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let terms = out.terms().map(|(name, p)| (name, p.to_vec())).collect();
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(output.join(file)).unwrap()).unwrap()

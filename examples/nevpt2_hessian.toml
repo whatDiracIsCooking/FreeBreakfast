@@ -29,8 +29,10 @@ conv_tol_grad = 1e-10  # the Hessian is first order in |g|: tighten it past the 
 [nevpt2]               # the run's method; with [hessian] no nevpt2 energy step runs
 contraction = "sc"     # default "pc"
 
-[hessian]              # the NEVPT2 Hessian: nevpt2_response, the CASSCF Hessian's two steps, then the NEVPT2 Hessian's three
+[hessian]              # the NEVPT2 Hessian: nevpt2_response, the CASSCF Hessian's two steps, the NEVPT2 Hessian's two, then the sum
 terms = true           # default false: hessian.json holds each term too
+load = false           # read hessian.npy and hessian.json from the input in place of the work (beside terms = false alone)
+write = true           # write them, on by default
 # beside [nevpt2] alone: 3 n_atom orthonormal rows of 3 n_atom over the
 # Cartesians in the atoms' order (H x, H y, H z, C x, ...), the coordinates
 # the Hessian's response is taken in, reported back in Cartesians; absent,
@@ -56,9 +58,5 @@ load = false
 write = true
 
 [nevpt2_hessian_skeleton]  # load: read the skeleton from the input; write: it, off by default
-load = false
-write = true
-
-[nevpt2_hessian]       # load: read hessian.npy and hessian.json from the input; write: them, on by default
 load = false
 write = true

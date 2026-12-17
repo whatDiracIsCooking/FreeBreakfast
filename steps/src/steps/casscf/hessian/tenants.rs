@@ -264,8 +264,7 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
 /// (`docs/nevpt2_hessian.md`, "Config"), in order, each `InvalidConfig`
 /// naming the keys: a `[casci]`; `frozen_core` but `false` or 0; a
 /// `pc_floor` negative, not finite or under SC; two or more roots without
-/// `quasi_degenerate`; a `load` or `write`, the files being
-/// `[nevpt2_hessian]`'s; [`refused`]'s, past the last root at one, not 0.
+/// `quasi_degenerate`; [`refused`]'s, past the last root at one, not 0.
 pub(crate) fn nevpt2_refused(t: &HessianTable, c: &Config, at: &str) -> Result<()> {
     let (nevpt2, roots) = (c.options::<Nevpt2Step>(), c.options::<CasscfStep>().nroots);
     let head = format!("{at}: [hessian] beside [nevpt2]");
@@ -283,8 +282,6 @@ pub(crate) fn nevpt2_refused(t: &HessianTable, c: &Config, at: &str) -> Result<(
             "over [casscf] nroots = {roots} without quasi_degenerate: a state average's root's \
              NEVPT2 Hessian is the QD Hessian's"
         )),
-        () if t.load || t.write.is_some() => no("with [hessian] load or write: the NEVPT2 \
-            Hessian's files are [nevpt2_hessian]'s"),
         () => refused(t, c, at),
     }
 }
