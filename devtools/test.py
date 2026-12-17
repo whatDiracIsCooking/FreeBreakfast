@@ -813,28 +813,47 @@ def cargo_binary(running: re.Match[str]) -> str:
     return f"doc-tests {what}" if running.group(1) == "Doc-tests" else what
 
 
+def cargo_blocks(
+    lines: list[str], name: Callable[[re.Match[str]], str]
+) -> list[tuple[str, list[int] | None, float | None]]:
+    """Each test binary of a cargo test run, named by `name` from its
+    CARGO_RUNNING line, with its [passed, failed, ignored] and its seconds
+    summed over every libtest result line under that line until the next:
+    a merged doc-test binary prints two, its merged and its standalone
+    doctests (#4079). The counts are None where no result line came
+    (`harness = false`, or one that died), the seconds None where no result
+    line carried libtest's `finished in`."""
+    out: list[tuple[str, list[int] | None, float | None]] = []
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            out.append((name(m), None, None))
+        elif out and (m := CARGO_RESULT.match(line)):
+            binary, counts, seconds = out[-1]
+            ran = [int(x) for x in m.groups()]
+            counts = [a + b for a, b in zip(counts or [0, 0, 0], ran, strict=True)]
+            if took := CARGO_FINISHED.search(line):
+                seconds = (seconds or 0.0) + float(took.group(1))
+            out[-1] = (binary, counts, seconds)
+    return out
+
+
 def cargo_counts(lines: list[str]) -> tuple[list[str], list[int]]:
     """cargo test's output read into one line per test binary that ran a
-    case, and the [passed, failed, ignored] totals. A binary with no libtest
-    result line (`harness = false`, or one that died) gets a line saying so,
-    never a silent nothing."""
+    case, and the [passed, failed, ignored] totals, each binary's summed
+    over its result lines (cargo_blocks). A binary with no libtest result
+    line (`harness = false`, or one that died) gets a line saying so, never
+    a silent nothing."""
     rows: list[str] = []
     totals = [0, 0, 0]
-    name = None
-    for line in [*lines, "     Running (end)"]:
-        if m := CARGO_RUNNING.match(line):
-            if name is not None:
-                rows.append(f"{name}: no libtest counts (harness = false, or died)")
-            name = cargo_binary(m)
-        elif (m := CARGO_RESULT.match(line)) and name is not None:
-            counts = [int(x) for x in m.groups()]
-            totals = [t + c for t, c in zip(totals, counts, strict=True)]
-            if any(counts):
-                rows.append(
-                    f"{name}: {counts[0]} passed, {counts[1]} failed,"
-                    f" {counts[2]} ignored"
-                )
-            name = None
+    for name, counts, _ in cargo_blocks(lines, cargo_binary):
+        if counts is None:
+            rows.append(f"{name}: no libtest counts (harness = false, or died)")
+            continue
+        totals = [t + c for t, c in zip(totals, counts, strict=True)]
+        if any(counts):
+            rows.append(
+                f"{name}: {counts[0]} passed, {counts[1]} failed, {counts[2]} ignored"
+            )
     return rows, totals
 
 
@@ -843,17 +862,14 @@ CARGO_FINISHED = re.compile(r"; finished in ([0-9.]+)s\s*$")
 
 
 def cargo_binary_seconds(lines: list[str]) -> list[tuple[str, float]]:
-    """Each test binary's wall time from libtest's result line (`finished
-    in`), as cargo_counts names the binary, slowest first."""
-    times: list[tuple[str, float]] = []
-    name = None
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            name = cargo_binary(m)
-        elif name is not None and (m := CARGO_FINISHED.search(line)):
-            if CARGO_RESULT.match(line):
-                times.append((name, float(m.group(1))))
-            name = None
+    """Each test binary's wall time from libtest's result lines (`finished
+    in`, summed over them: cargo_blocks), as cargo_counts names the binary,
+    slowest first."""
+    times = [
+        (name, seconds)
+        for name, _, seconds in cargo_blocks(lines, cargo_binary)
+        if seconds is not None
+    ]
     return sorted(times, key=lambda t: -t[1])
 
 
@@ -1259,17 +1275,13 @@ def crate_counts(lines: list[str], crates: list[str]) -> dict[str, list[int]] | 
     packages = cargo_messages(lines)[0]
     names = {c.replace("-", "_"): c for c in crates}
     counts = {c: [0, 0, 0] for c in crates}
-    binary = None
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            binary = recorded_binary(m, packages)
-        elif binary and (m := CARGO_RESULT.match(line)):
-            crate = names.get(binary.split(" ")[1].replace("-", "_"))
-            if crate is None:
-                return None
-            ran = (int(x) for x in m.groups())
-            counts[crate] = [a + b for a, b in zip(counts[crate], ran, strict=True)]
-            binary = None
+    for binary, ran, _ in cargo_blocks(lines, lambda m: recorded_binary(m, packages)):
+        if ran is None:
+            continue
+        crate = names.get(binary.split(" ")[1].replace("-", "_"))
+        if crate is None:
+            return None
+        counts[crate] = [a + b for a, b in zip(counts[crate], ran, strict=True)]
     return counts
 
 
@@ -1416,25 +1428,21 @@ def cargo_binaries(lines: list[str]) -> list[dict]:
     result line, as a record's `tier4.binaries` names it: `binary` as
     cargo_cases names it, its `package` (a doc-test's, its crate), `cases`
     run (passed and failed; the ignored are among the skips) and `seconds`,
-    libtest's `finished in`, null where it printed none."""
+    libtest's `finished in`, null where it printed none; both summed over
+    the binary's result lines (cargo_blocks)."""
     packages = cargo_messages(lines)[0]
-    out: list[dict] = []
-    binary = None
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            binary = recorded_binary(m, packages)
-        elif binary and (m := CARGO_RESULT.match(line)):
-            took = CARGO_FINISHED.search(line)
-            out.append(
-                {
-                    "binary": binary,
-                    "package": binary.split(" ")[1],
-                    "cases": int(m.group(1)) + int(m.group(2)),
-                    "seconds": float(took.group(1)) if took else None,
-                }
-            )
-            binary = None
-    return out
+    return [
+        {
+            "binary": binary,
+            "package": binary.split(" ")[1],
+            "cases": counts[0] + counts[1],
+            "seconds": seconds,
+        }
+        for binary, counts, seconds in cargo_blocks(
+            lines, lambda m: recorded_binary(m, packages)
+        )
+        if counts is not None
+    ]
 
 
 # Where `cargo --timings` says it wrote its report, and the units' data in it.
