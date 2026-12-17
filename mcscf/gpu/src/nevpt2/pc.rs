@@ -1098,7 +1098,17 @@ where
         let t1d = t1_dims(class, n, m);
         let t1p = part(&t1, 0, n1 * m);
         let mut energy = 0.0;
-        let mut g = Vec::new();
+        // The ket's amplitudes, every tuple's m, reserved at their exact
+        // length: grown push by push, the capacity doubles up to twice it
+        // (#4349).
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the ket's amplitudes, held whole until #4349 decides between a HeapSlab and batches; sized once, not doubled"
+        )]
+        let mut g = match &ket {
+            Ket::Own(_) => Vec::with_capacity(tuples(class, counts, extent) * m),
+            Ket::Of(..) => Vec::new(),
+        };
         let mut poles = Poles::new();
         let mut b0 = 0;
         while b0 < extent {
