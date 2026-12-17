@@ -53,8 +53,8 @@
 //! - **Each of the eight classes in batches of three against itself
 //!   whole** on the three cases: every bar within 1e-13 of the largest bar,
 //!   the same sums reassociated by a gemm's blocking alone; and the
-//!   returned energy against `class_energy`'s within 1e-13, its amplitudes
-//!   within 1e-10 (the forward's batched bars, `nevpt2_pc_device.rs`).
+//!   returned energy against `class_energy`'s within 1e-13. A walk
+//!   backwards keeps no amplitudes (#4349), so none is compared.
 //! - **PC's invariance**: with the orbital energies of the first two core
 //!   orbitals forced equal, and of the first two virtuals, every class is
 //!   invariant to their rotation, so A's entry for each pair, ⟨Λ, ∂B⟩ along
@@ -110,10 +110,8 @@ const DIFFERENCE: f64 = 1e-7;
 /// stored ones.
 const GUARD: f64 = 1e-12;
 /// In batches against whole: the bars, relative to the largest; the
-/// energy; the amplitudes. The whole call's energies against the
-/// forward's.
+/// energy. The whole call's energies against the forward's.
 const BATCHED: f64 = 1e-13;
-const AMPLITUDES: f64 = 1e-10;
 const FORWARD: f64 = 1e-13;
 /// An inactive pair's A at equal orbital energies, relative to A's
 /// largest entry.
@@ -839,17 +837,6 @@ fn each_class_in_batches_of_three_is_itself_whole() {
                     v.key,
                     got.dropped,
                     forward.dropped
-                );
-                assert_eq!(got.g.len(), forward.g.len());
-                let worst = got
-                    .g
-                    .iter()
-                    .zip(&forward.g)
-                    .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-                assert!(
-                    worst < AMPLITUDES,
-                    "{} {class:?}'s amplitudes {worst:e} off",
-                    v.key
                 );
             }
             let largest = wb.iter().flatten().fold(0.0_f64, |m, x| m.max(x.abs()));
