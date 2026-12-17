@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" font-family="sans-serif" font-size="12">
+<rect width="640" height="400" fill="white"/>
+<line x1="90" x2="620" y1="350.0" y2="350.0" stroke="#ddd"/><text x="84" y="354.0" text-anchor="end">-2.451</text>
+<line x1="90" x2="620" y1="272.5" y2="272.5" stroke="#ddd"/><text x="84" y="276.5" text-anchor="end">11.03</text>
+<line x1="90" x2="620" y1="195.0" y2="195.0" stroke="#ddd"/><text x="84" y="199.0" text-anchor="end">24.52</text>
+<line x1="90" x2="620" y1="117.5" y2="117.5" stroke="#ddd"/><text x="84" y="121.5" text-anchor="end">38</text>
+<line x1="90" x2="620" y1="40.0" y2="40.0" stroke="#ddd"/><text x="84" y="44.0" text-anchor="end">51.49</text>
+<text x="90.0" y="366" text-anchor="middle">-0.02</text>
+<text x="222.5" y="366" text-anchor="middle">-0.01</text>
+<text x="355.0" y="366" text-anchor="middle">0</text>
+<text x="487.5" y="366" text-anchor="middle">0.01</text>
+<text x="620.0" y="366" text-anchor="middle">0.02</text>
+<rect x="90" y="40" width="530" height="310" fill="none" stroke="#444"/>
+<polyline fill="none" stroke="#7f7f7f" stroke-width="1.5" points="90.0,317.7 116.5,319.5 143.0,321.4 169.5,323.2 196.0,325.0 222.5,326.8 249.0,328.6 275.5,330.4 302.0,332.3 328.5,334.1 355.0,335.9 381.5,334.1 408.0,332.3 434.5,330.4 461.0,328.6 487.5,326.8 514.0,325.0 540.5,323.1 567.0,321.3 593.5,319.5 620.0,317.6"/>
+<text x="100" y="56" fill="#7f7f7f">CASSCF</text>
+<polyline fill="none" stroke="#2ca02c" stroke-width="1.5" points="90.0,55.8 116.5,55.9 143.0,56.0 169.5,56.1 196.0,56.2 222.5,56.3 249.0,56.4 275.5,56.4 302.0,56.5 328.5,56.5 355.0,55.0 381.5,56.5 408.0,56.5 434.5,56.5 461.0,56.5 487.5,56.5 514.0,56.5 540.5,56.4 567.0,56.3 593.5,56.3 620.0,56.2"/>
+<text x="100" y="72" fill="#2ca02c">conventional, Rust (#4354)</text>
+<polyline fill="none" stroke="#d62728" stroke-width="1.5" points="90.0,55.8 116.5,55.9 143.0,56.0 169.5,56.1 196.0,56.2 222.5,56.3 249.0,56.4 275.5,56.4 302.0,56.5 328.5,56.5 355.0,55.0 381.5,56.5 408.0,56.5 434.5,56.5 461.0,56.5 487.5,56.5 514.0,56.5 540.5,56.4 567.0,56.3 593.5,56.3 620.0,56.2"/>
+<text x="100" y="88" fill="#d62728">conventional, this prototype</text>
+<polyline fill="none" stroke="#1f77b4" stroke-width="1.5" points="90.0,54.1 116.5,54.2 143.0,54.3 169.5,54.4 196.0,54.5 222.5,54.6 249.0,54.6 275.5,54.7 302.0,54.7 328.5,54.8 355.0,54.8 381.5,54.8 408.0,54.8 434.5,54.8 461.0,54.8 487.5,54.8 514.0,54.8 540.5,54.7 567.0,54.7 593.5,54.6 620.0,54.5"/>
+<text x="100" y="104" fill="#1f77b4">uniform</text>
+<text x="320.0" y="22" text-anchor="middle" font-size="14">PSB3 cuth: S1 - S0</text>
+<text x="320.0" y="388" text-anchor="middle">displacement (Angstrom)</text>
+<text x="16" y="200.0" text-anchor="middle" transform="rotate(-90 16 200.0)">gap (mEh)</text>
+</svg>
