@@ -39,6 +39,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
@@ -214,7 +215,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &f,
                     integrals,
                     sets,
-                    &vector,
+                    (&vector, Parity::None),
                     |built, energy_bars, lambda, host, scratch| {
                         class_energies_adjoint(
                             gpu,
@@ -247,7 +248,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &f,
                     integrals,
                     sets,
-                    &vector,
+                    (&vector, Parity::None),
                     |built, energy_bars, blocks, host, scratch| {
                         class_energies_adjoint(
                             gpu,
@@ -313,7 +314,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &weights,
                     integrals,
                     sets,
-                    &vectors,
+                    (&vectors, Parity::None),
                     |qd, energy_bars, lambda, transition, host, scratch| {
                         sc_effective_hamiltonian_adjoint(
                             gpu,
@@ -349,7 +350,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &weights,
                     integrals,
                     sets,
-                    &vectors,
+                    (&vectors, Parity::None),
                     |qd, energy_bars, blocks, transition, host, scratch| {
                         sc_effective_hamiltonian_adjoint(
                             gpu,

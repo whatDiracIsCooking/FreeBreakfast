@@ -1810,7 +1810,8 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
 /// `n_mo²` row-major), `b_mo` (B over every orbital, [`BMo`], whole on
 /// gpu0 or on its host end) and the unit CI vector `vector` over `alpha`
-/// and `beta` in the full layout, into `arrays` on `gpu`'s stream (the
+/// and `beta` in the full layout, of the swap `parity` its caller declares
+/// (`rdm3`'s, `fb_ci::rdm::Parity`), into `arrays` on `gpu`'s stream (the
 /// module's "The builders"), with `scratch` of
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
 /// ones. B on the host comes up a batch of orbital rows at a time through
@@ -1854,7 +1855,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1865,7 +1866,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, Shape::of(f), need),
         (h_mo, b_mo.into()),
         (alpha, beta),
-        Some(vector),
+        Some((vector, parity)),
         arrays,
         host,
         scratch,
@@ -1922,7 +1923,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, &[f64]),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1933,7 +1934,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, Shape::of(f).holding(Holds::Streamed), need),
         (h_mo, BMo::Host(b_mo)),
         (alpha, beta),
-        Some(vector),
+        Some((vector, parity)),
         arrays,
         host,
         scratch,
@@ -1960,7 +1961,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (f, s, (need, pinned)): (&Functional, Shape, (usize, usize)),
     (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    vector: Option<&impl DeviceSlice<f64>>,
+    vector: Option<(&impl DeviceSlice<f64>, Parity)>,
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -2123,14 +2124,14 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             };
             let eri = &front[F::Eri as usize];
             match vector {
-                Some(vector) => {
+                Some((vector, parity)) => {
                     let mut tile = tile_of(scratch, vector.len(), |w| {
                         rdm3_scratch_len(s.a, vector.len(), w)
                     });
                     rdm3(
                         gpu,
                         (alpha, beta),
-                        (vector, Parity::None),
+                        (vector, parity),
                         eri,
                         dm3,
                         f3ca,
@@ -2261,13 +2262,22 @@ pub fn sc_energy<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     batch: Batch,
     arrays: &mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergies> {
-    let built = builders(gpu, f, integrals, strings, vector, arrays, host, scratch)?;
+    let built = builders(
+        gpu,
+        f,
+        integrals,
+        strings,
+        (vector, parity),
+        arrays,
+        host,
+        scratch,
+    )?;
     class_energies(
         gpu,
         &f.counts,
@@ -2362,6 +2372,7 @@ pub(super) fn symmetrize(
 /// # use fb_core::error_handling::Result;
 /// # use fb_core_gpu::budget::PinnedBuf;
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
+/// # use fb_ci::rdm::Parity;
 /// # use fb_ci::strings::DeviceStringSet;
 /// # use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint};
 /// # use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies};
@@ -2373,6 +2384,7 @@ pub(super) fn symmetrize(
 /// #     integrals: (Part<'_, f64>, Part<'_, f64>),
 /// #     strings: (&DeviceStringSet, &DeviceStringSet),
 /// #     vector: Part<'_, f64>,
+/// #     parity: Parity,
 /// #     buffers: (PartMut<'_, f64>, PartMut<'_, f64>),
 /// #     out: (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
 /// #     host: &mut Option<PinnedBuf<f64>>,
@@ -2385,7 +2397,7 @@ pub(super) fn symmetrize(
 ///     f,
 ///     integrals,
 ///     strings,
-///     &vector,
+///     (&vector, parity),
 ///     |built, energy_bars, lambda, host, scratch| {
 ///         let (blocks, inputs) = (built.blocks(), built.inputs());
 ///         class_energies_adjoint(
@@ -2434,7 +2446,7 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &Built<'_>,
         &mut EnergyBars<'_>,
@@ -2457,7 +2469,7 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         f,
         integrals,
         strings,
-        vector,
+        (vector, parity),
         |built, _, bars, onto, host, scratch| match onto {
             WalkOnto::Whole(lambda, frozen) => walk(built, bars, (lambda, frozen), host, scratch),
             WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
@@ -2511,7 +2523,7 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &Built<'_>,
         &mut EnergyBars<'_>,
@@ -2533,7 +2545,7 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         f,
         integrals,
         strings,
-        vector,
+        (vector, parity),
         |built, _, energy_bars, onto, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(built, energy_bars, blocks, host, scratch),
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
@@ -2600,7 +2612,7 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, &[f64]),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &Built<'_>,
         &Streamed<'_, H>,
@@ -2624,7 +2636,7 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         f,
         (h_mo, BMo::Host(b_mo)),
         strings,
-        vector,
+        (vector, parity),
         |built, source, energy_bars, onto, host, scratch| match (onto, source) {
             (WalkOnto::Streamed(target), Some(source)) => {
                 walk(built, source, energy_bars, target, host, scratch)
@@ -2692,7 +2704,7 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &Built<'_>,
         &mut EnergyBars<'_>,
@@ -2714,7 +2726,7 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         f,
         integrals,
         strings,
-        vector,
+        (vector, parity),
         |built, _, bars, onto, host, scratch| walk(built, bars, onto, host, scratch),
         buffers,
         adjoints,
@@ -2744,7 +2756,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     integrals: (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
     strings: (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
         &Built<'_>,
         Option<&Streamed<'_, H>>,
@@ -2817,7 +2829,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (f, s, (need, pinned)),
         (integrals.0, b_mo),
         strings,
-        Some(vector),
+        Some((vector, parity)),
         arrays,
         host,
         scratch,

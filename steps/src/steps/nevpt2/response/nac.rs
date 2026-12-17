@@ -8,6 +8,7 @@
 //! record.
 
 use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Layout, Lease};
@@ -163,10 +164,13 @@ pub(super) fn solve<'a>(
     (lagrange, (spans, scratch)): (&mut Tenants<'a>, (Spans, &Lease<'_>)),
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), integrals, (strings, vectors), (weights, energies)): (
+    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
         (Part<'_, f64>, BMo<'_>),
-        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
         (&[f64], &[f64]),
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
@@ -212,7 +216,12 @@ pub(super) fn solve<'a>(
         lagrange,
         (manager, at),
         held,
-        ((c, h), integrals, (strings, vectors), (weights, energies)),
+        (
+            (c, h),
+            integrals,
+            (strings, (vectors, parity)),
+            (weights, energies),
+        ),
         (pc, counts, mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
         (&mut *relaxed, diagonal, tolerance),
@@ -245,7 +254,7 @@ pub(super) fn solve<'a>(
         lagrange,
         held.gpu(GPU0),
         integrals,
-        (strings, vectors),
+        (strings, (vectors, parity)),
         weights,
         |gpu, built, blocks, host, walk| {
             density(

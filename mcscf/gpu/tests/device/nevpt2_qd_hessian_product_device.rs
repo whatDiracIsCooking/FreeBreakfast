@@ -107,6 +107,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
@@ -430,7 +431,7 @@ pub(super) fn adjoint(
         weights,
         (h_mo, b_mo),
         sets,
-        &vectors,
+        (&vectors, Parity::None),
         |qd, bars, lambda, transition, host, scratch| {
             sc_effective_hamiltonian_adjoint(
                 gpu,

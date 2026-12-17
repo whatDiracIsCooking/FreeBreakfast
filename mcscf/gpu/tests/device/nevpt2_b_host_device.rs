@@ -23,6 +23,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
@@ -133,7 +134,7 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
                             &f,
                             (h_mo, b_mo),
                             (&alpha, &beta),
-                            &vectors,
+                            (&vectors, Parity::None),
                             &mut arrays,
                             &mut host,
                             &mut scratch,
@@ -147,7 +148,7 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
                             &weights,
                             (h_mo, b_mo),
                             (&alpha, &beta),
-                            &vectors,
+                            (&vectors, Parity::None),
                             &mut arrays,
                             &mut host,
                             &mut scratch,

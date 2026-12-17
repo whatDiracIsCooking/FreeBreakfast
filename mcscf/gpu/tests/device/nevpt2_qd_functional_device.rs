@@ -72,6 +72,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
@@ -744,7 +745,7 @@ fn forward(
         weights,
         (part(h, 0, m * m), part(b, 0, m * m * q)),
         sets,
-        &part(v, 0, weights.len() * dim),
+        (&part(v, 0, weights.len() * dim), Parity::None),
         &mut arrays,
         &mut out.staging,
         &mut out.scratch,
@@ -853,7 +854,7 @@ fn adjoint(
                 weights,
                 integrals,
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 |qd, bars, lambda, transition, host, scratch| {
                     sc_effective_hamiltonian_adjoint(
                         gpu,
@@ -883,7 +884,7 @@ fn adjoint(
                 weights,
                 integrals,
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 |qd, bars, lambda, transition, host, scratch| {
                     pc_effective_hamiltonian_adjoint(
                         gpu,
@@ -1013,7 +1014,7 @@ fn seeded(
                 &WEIGHTS,
                 integrals,
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 |qd, bars, targets, handoff, host, scratch| {
                     walked!(qd, bars, targets, &mut *handoff, host, scratch)
                 },
@@ -1035,7 +1036,7 @@ fn seeded(
                 &WEIGHTS,
                 integrals,
                 sets,
-                &vectors,
+                (&vectors, Parity::None),
                 |qd, bars, targets, handoff, host, scratch| {
                     walked!(qd, bars, targets, &mut *handoff, host, scratch)
                 },
@@ -1085,7 +1086,7 @@ fn one_root(
         f,
         (part(&out.h_mo, 0, m * m), part(&out.b_mo, 0, m * m * q)),
         sets,
-        &part(&out.vectors, 0, dim),
+        (&part(&out.vectors, 0, dim), Parity::None),
         |built, bars, lambda, host, scratch| match walk {
             Walk::Sc => class_energies_adjoint(
                 gpu,
@@ -1337,7 +1338,7 @@ impl Step<Run> for Probe {
                         &[1.0],
                         (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq)),
                         sets,
-                        &part(&out.vectors, 0, dim),
+                        (&part(&out.vectors, 0, dim), Parity::None),
                         &mut arrays,
                         &mut out.staging,
                         &mut out.scratch,

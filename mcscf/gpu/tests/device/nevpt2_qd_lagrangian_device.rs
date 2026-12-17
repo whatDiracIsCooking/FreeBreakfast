@@ -43,6 +43,7 @@
 
 use std::sync::OnceLock;
 
+use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
@@ -202,7 +203,7 @@ fn qd_at(
             (&s.dims, &s.basis),
             held,
             (c, h_ao, h_mo, b_mo),
-            (sets, roots),
+            (sets, (roots, Parity::None)),
             (weights, energies, w),
             |gpu, qd, bars, lambda, handoff, host, scratch| {
                 water::qd_walk_totals(
@@ -357,7 +358,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     (&s.dims, &s.basis),
                     held,
                     (p.c, p.h_ao, p.h_mo, p.b_mo),
-                    (p.sets, p.vector),
+                    (p.sets, (p.vector, Parity::None)),
                     |gpu, built, bars, lambda, host, scratch| {
                         water::walk(
                             contraction,

@@ -11,7 +11,7 @@
 //! module of its own beside the step, and what the step keeps, [`kept`].
 
 use fb_basis::BasisSet;
-use fb_ci::rdm;
+use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
@@ -302,18 +302,18 @@ impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
 /// The two calls'.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs"
-)]
-#[allow(
     clippy::type_complexity,
-    reason = "the Lagrangian's arguments, as it takes them"
+    reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs, as it takes them"
 )]
 pub(super) fn lagrangian<'a>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
     point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, BMo<'_>),
-    (strings, vectors): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+    roots: (
+        (&DeviceStringSet, &DeviceStringSet),
+        (Part<'_, f64>, Parity),
+    ),
     (weights, energies, w): (&[f64], &[f64], &[f64]),
     (pc, counts, host_info, info): (
         Option<f64>,
@@ -344,7 +344,6 @@ pub(super) fn lagrangian<'a>(
         (@blocks $built:ident) => { &$built.blocks() };
         (@blocks $built:ident $source:ident) => { $source };
     }
-    let roots = (strings, vectors);
     let at_w = (weights, energies, w);
     let lambda = match lambda {
         LambdaEnd::Host(lambda) => {

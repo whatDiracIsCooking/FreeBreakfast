@@ -1214,7 +1214,7 @@ pub fn numerator<'a, T>(
             &fb_ci::strings::DeviceStringSet<'_>,
             &fb_ci::strings::DeviceStringSet<'_>,
         ),
-        Part<'_, f64>,
+        (Part<'_, f64>, fb_ci::rdm::Parity),
     ),
     (weights, energies, pair): (&[f64], &[f64], &Pair),
     walk: impl FnOnce(

@@ -65,6 +65,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
@@ -525,7 +526,7 @@ fn adjoint(
         &SA2,
         (h_mo, b_mo),
         sets,
-        &vectors,
+        (&vectors, Parity::None),
         |qd, bars, lambda, transition, host, scratch| match contraction {
             Contraction::Sc => sc_effective_hamiltonian_adjoint(
                 gpu,

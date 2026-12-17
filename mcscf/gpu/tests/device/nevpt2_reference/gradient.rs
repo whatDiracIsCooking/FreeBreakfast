@@ -78,6 +78,7 @@
 use std::ops::DerefMut;
 
 use fb_ci::rdm;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
@@ -198,6 +199,12 @@ fn qd_states<const WITHOUT_Q_AND_U: bool>(ask: Ask) -> Vec<Gradient> {
     );
     let plan = super::plan(ask, GradientS::<WITHOUT_Q_AND_U>);
     plan.output(GradientS::<WITHOUT_Q_AND_U>).states.clone()
+}
+
+/// The roots' parity as `nevpt2_response` declares it, over the system's
+/// sets.
+fn declared(s: &Shared) -> Parity {
+    fb_mcscf::nevpt2::state::Reference::parity_of((&s.alpha, &s.beta))
 }
 
 /// The reference's `dynamic_weights_beta` of a QD run, none otherwise.
@@ -701,6 +708,19 @@ fn body(
 
     let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
     let vectors = part(&out.vectors, 0, roots * dim);
+    // The parity `nevpt2_response` declares of these roots, held against
+    // them on the host.
+    let host = download(held, &mut out.staging, &vectors, roots * dim)?;
+    let miss = super::swap_miss(&host, s.alpha.count(), declared(s));
+    println!(
+        "the roots declared {:?}: max |c - s c^T| / max |c| = {miss:.1e}",
+        declared(s)
+    );
+    assert!(
+        miss <= super::PARITY_BAR,
+        "the roots declared {:?} miss it by {miss:e}",
+        declared(s)
+    );
     let mut tenants = lagrangian_spans.carve(lease);
     tenants.without_q_and_u = without_q_and_u;
     let mut dynamic = (dynamic.map(|d| d.carve(lease)))
@@ -1182,7 +1202,7 @@ fn lagrangian(
         (&s.dims, &s.basis),
         held,
         (c, h, at.h_mo, at.b_mo),
-        (at.sets, part(&vector, 0, dim)),
+        (at.sets, (part(&vector, 0, dim), declared(s))),
         |gpu, built, bars, lambda, host, scratch| {
             let walked = (built, bars, lambda, host, scratch);
             water::walk_at((contraction, 0.0), gpu, &f, walked, (host_info, info))
@@ -1410,7 +1430,7 @@ fn qd_lagrangians(
     let totals = tenants.qd_forward(
         held.gpu(0),
         (h_mo, b_mo),
-        (sets, roots),
+        (sets, (roots, declared(s))),
         weights,
         |gpu, built, host, scratch| {
             let flags = (&mut *host_info, &mut *info);
@@ -1591,7 +1611,7 @@ fn qd_multipliers(
             (&s.dims, &s.basis),
             held,
             (c, h, h_mo, b_mo),
-            (sets, roots),
+            (sets, (roots, declared(s))),
             (weights, energies, w),
             walk!(),
             solve,
@@ -1604,7 +1624,7 @@ fn qd_multipliers(
             (&s.dims, &s.basis),
             held,
             (c, h, h_mo, b_mo),
-            (sets, roots),
+            (sets, (roots, declared(s))),
             (weights, energies, w),
             walk!(),
             solve,
@@ -1814,7 +1834,7 @@ fn couple(
     let totals = tenants.qd_forward(
         held.gpu(0),
         (h_mo, b_mo),
-        (sets, roots),
+        (sets, (roots, declared(s))),
         weights,
         |gpu, built, host, scratch| {
             let flags = (&mut *host_info, &mut *info);
@@ -1842,7 +1862,7 @@ fn couple(
         tenants.qd_forward(
             held.gpu(0),
             (h_mo, b_mo),
-            (sets, roots),
+            (sets, (roots, declared(s))),
             weights,
             |gpu, built, host, scratch| {
                 let flags = (&mut *host_info, &mut *info);

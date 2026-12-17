@@ -37,6 +37,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::rdm;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
@@ -1153,7 +1154,7 @@ impl Moved {
                         &f,
                         integrals,
                         p.sets,
-                        &vector,
+                        (&vector, Parity::None),
                         BATCH,
                         &mut self.arrays,
                         &mut self.host,
@@ -1167,7 +1168,7 @@ impl Moved {
                         &f,
                         integrals,
                         p.sets,
-                        &vector,
+                        (&vector, Parity::None),
                         &mut self.arrays,
                         &mut self.host,
                         &mut self.scratch,
@@ -2608,7 +2609,7 @@ impl QdMoved {
                 &weights,
                 (part(&self.h_mo, 0, m * m), part(&self.b_mo, 0, q * m * m)),
                 p.sets,
-                &part(&self.vectors, 0, nr * dim),
+                (&part(&self.vectors, 0, nr * dim), Parity::None),
                 &mut self.arrays,
                 &mut self.host,
                 &mut self.scratch,

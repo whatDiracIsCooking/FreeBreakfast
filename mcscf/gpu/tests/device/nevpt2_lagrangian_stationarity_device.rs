@@ -53,6 +53,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
@@ -244,7 +245,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                         (&s.dims, &s.basis),
                         held,
                         (p.c, p.h_ao, p.h_mo, p.b_mo),
-                        (p.sets, p.vector),
+                        (p.sets, (p.vector, Parity::None)),
                         |gpu, built, bars, lambda, host, scratch| {
                             water::walk(
                                 contraction,

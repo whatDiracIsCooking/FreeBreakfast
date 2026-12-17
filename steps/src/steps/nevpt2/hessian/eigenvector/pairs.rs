@@ -152,7 +152,7 @@ pub(super) fn couplings(
         (&sets, (energies, weights, vectors()), tolerance),
         |held, point| {
             let Point {
-                strings,
+                roots: ci,
                 e_core,
                 into,
                 integrals,
@@ -161,6 +161,9 @@ pub(super) fn couplings(
                 h_b,
                 ..
             } = point;
+            // The Hessian's builders declare no parity: neither does its
+            // forward.
+            let (strings, ci) = (ci.0, (ci.0, (ci.1.0, fb_ci::rdm::Parity::None)));
             let stage = scope!(info, "the pass's prelude");
             let fock = passes::prelude(
                 (manager, at),
@@ -224,7 +227,7 @@ pub(super) fn couplings(
             let (_, eigenvalues, eigenvectors) = spectrum(
                 &mut lagrange,
                 held,
-                (integrals, (strings, vectors()), (weights, energies)),
+                (integrals, ci, (weights, energies)),
                 (floor, &counts),
                 (&mut host_info, &mut info),
             )?;
@@ -242,7 +245,7 @@ pub(super) fn couplings(
                     &mut lagrange,
                     (manager, at),
                     held,
-                    ((c, h), integrals, (strings, vectors()), (weights, energies)),
+                    ((c, h), integrals, ci, (weights, energies)),
                     (floor, &counts, false),
                     roots.as_ref().map(|roots| roots.dynamic(energies)).as_ref(),
                     (&mut relaxed, diagonal, tolerance),

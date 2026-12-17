@@ -666,7 +666,8 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         f,
         integrals,
         strings,
-        vector,
+        // The Hessian's callers do not carry the roots' parity yet: none.
+        (vector, Parity::None),
         walk,
         (&mut part_mut(value, 0, f.arrays_len()), bars),
         adjoint,
@@ -1531,7 +1532,8 @@ where
             weights,
             integrals,
             strings,
-            vectors,
+            // The Hessian's callers do not carry the roots' parity yet: none.
+            (vectors, Parity::None),
             |qd: &QdBuilt<'_>,
              bars: &mut [EnergyBars<'_>],
              lambda: (&mut PartMut<'_, f64>, usize),

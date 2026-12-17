@@ -4,6 +4,7 @@
 //! (`docs/nevpt2_gradient.md`, "What it holds").
 
 use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
@@ -14,6 +15,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
+use fb_mcscf::nevpt2::state::Reference;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
@@ -21,7 +23,9 @@ use fb_mcscf::zvector::response_tolerance_for;
 use super::tenants::{PreludeSpans, integrals};
 use crate::steps::GPU0;
 
-/// What [`prelude`] hands its body: the strings on gpu0, the core energy,
+/// What [`prelude`] hands its body: the strings on gpu0 and the roots over
+/// them of the parity their solve leaves them
+/// ([`Reference::parity_of`]), the core energy,
 /// H₀'s sigma and the active-space integrals, h and B over every orbital on gpu0
 /// (`n_mo²` and `[p][q][Q]`; B empty where the layout holds it on its host
 /// end alone, `tenants::layout`'s), H̃ over H at [`response_tolerance_for`]
@@ -29,7 +33,10 @@ use crate::steps::GPU0;
 /// and B's host end: B itself where B is not on gpu0, the body's to read
 /// until it is done with B, else free for the body's own reads.
 pub(in crate::steps) struct Point<'p, 'l> {
-    pub(in crate::steps) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+    pub(in crate::steps) roots: (
+        (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+        (Part<'p, f64>, Parity),
+    ),
     pub(in crate::steps) e_core: f64,
     pub(in crate::steps) sigma: &'p Sigma<'p>,
     pub(in crate::steps) into: &'p ActiveSpaceInto<'p>,
@@ -183,7 +190,7 @@ pub(in crate::steps) fn prelude<'l, R>(
     body(
         held,
         Point {
-            strings,
+            roots: (strings, (vectors, Reference::parity_of((&sets.0, &sets.1)))),
             e_core,
             sigma: &sigma,
             into: &into,
