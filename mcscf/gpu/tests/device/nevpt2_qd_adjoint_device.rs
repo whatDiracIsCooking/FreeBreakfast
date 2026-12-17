@@ -93,6 +93,17 @@
 //! - **At one root and W̄ = 1** the call is PC's `class_energies_adjoint`:
 //!   on every root of both cases alone, every bar within 1e-12 of the
 //!   largest of its, measured 6.9e-18, and the energies its.
+//! - **At two seeds** `pc_effective_hamiltonian_adjoint_seeds` is two
+//!   one-seed calls (#4348): on both cases' CI points, at the round-off
+//!   cut and at the floor (the kept span's basis, formed once, read by
+//!   both seeds), at the whole batch and at a batch of one row, at W̄
+//!   above and a second fixed random W̄ of trace zero (its Sijrs bars
+//!   skipped), each seed's bars, the pairs' handed bars and Λ within 1e-10
+//!   of the largest of its one-seed call's, and the elements within 1e-13.
+//!   Each seed's walk runs the one-seed call's operations on the same
+//!   inputs but Sijrs's orbital-energy sums, formed once at weight one and
+//!   scaled per seed (SC's, one rounding); 1e-10 is the split's bar
+//!   (#4348), far past that.
 
 #![allow(
     clippy::disallowed_methods,
@@ -117,6 +128,7 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
+    pc_effective_hamiltonian_adjoint_seeds, pc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian;
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
@@ -146,6 +158,9 @@ const ONE_ROOT: f64 = 1e-12;
 /// At two seeds against two one-seed calls, relative to the one-seed
 /// call's largest bar.
 const SEEDS: f64 = 1e-12;
+/// PC's at two seeds against two one-seed calls, relative to the one-seed
+/// call's largest bar: #4348's bar.
+const PC_SEEDS: f64 = 1e-10;
 
 /// The cases the bars are checked on.
 const CASES: [&str; 2] = ["h6_631g_sa2", "h8_ring_sto3g_sa3_polished"];
@@ -1063,6 +1078,206 @@ fn pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint() {
                 worst <= ONE_ROOT * largest,
                 "{name} root {root}: the bars are {worst:e} off class_energies_adjoint's"
             );
+        }
+    }
+}
+
+/// `pc_effective_hamiltonian_adjoint_seeds` at `p` over the seeds `ws` at
+/// `batch` and `floor`, or at one seed the one-seed call: the elements and
+/// each seed's bars.
+fn pc_seeded(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    c: &Counts,
+    p: &Point,
+    ws: &[Vec<f64>],
+    (batch, floor): (Batch, f64),
+) -> (Vec<pc::ClassEnergies>, Vec<Bars>) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, p);
+    let (n, k) = (p.n, ws.len());
+    let mut sets: Vec<Vec<_>> = (0..k)
+        .map(|_| (0..n).map(|_| bar_buffers(budget, stream, p)).collect())
+        .collect();
+    let mut cores = vec![vec![vec![0.0; c.core]; n]; k];
+    let mut virts = vec![vec![vec![0.0; c.virt]; n]; k];
+    let mut lambdas: Vec<DeviceBuf<f64>> = (0..k)
+        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .collect();
+    let lw = lwork(gpu, c);
+    let (dev, pinned) = pc_effective_hamiltonian_adjoint_seeds_scratch(c, n, batch, lw, k).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    let mut handed: BTreeMap<(usize, usize, usize), Vec<Vec<f64>>> = BTreeMap::new();
+    let elements = {
+        let mut bars: Vec<Vec<EnergyBars<'_>>> = sets
+            .iter_mut()
+            .zip(cores.iter_mut().zip(virts.iter_mut()))
+            .map(|(set, (cores, virts))| {
+                set.iter_mut()
+                    .zip(cores.iter_mut().zip(virts.iter_mut()))
+                    .map(|((bufs, lens), (e_core, e_virt))| {
+                        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..]
+                        else {
+                            unreachable!()
+                        };
+                        EnergyBars {
+                            h1e: part_mut(h1e, 0, lens[0]),
+                            h2e: part_mut(h2e, 0, lens[1]),
+                            h1e_v_sr: part_mut(sr, 0, lens[2]),
+                            h1e_v_si: part_mut(si, 0, lens[3]),
+                            h1e_v_sir: part_mut(sir, 0, lens[4]),
+                            dm1: part_mut(dm1, 0, lens[5]),
+                            dm2: part_mut(dm2, 0, lens[6]),
+                            dm3: part_mut(dm3, 0, lens[7]),
+                            f3ca: part_mut(f3ca, 0, lens[8]),
+                            f3ac: part_mut(f3ac, 0, lens[9]),
+                            e_core,
+                            e_virt,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let len = p.b.len();
+        let pairs = card.pairs(p);
+        let mut hand = |s: usize, bra: usize, ket: usize, rdms: [Part<'_, f64>; 3]| {
+            let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            assert!(
+                handed.insert((s, bra, ket), got).is_none(),
+                "seed {s} ({bra}, {ket}) twice"
+            );
+            Ok(())
+        };
+        if k == 1 {
+            let lambda = (&mut part_mut(&mut lambdas[0], 0, len), 0);
+            pc_effective_hamiltonian_adjoint(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                &ws[0],
+                batch,
+                floor,
+                &mut bars[0],
+                lambda,
+                |bra, ket, rdms| hand(0, bra, ket, rdms),
+                (&mut host, &mut host_info),
+                &mut work,
+                &mut info,
+            )
+            .unwrap()
+        } else {
+            let mut parts: Vec<_> = lambdas.iter_mut().map(|l| part_mut(l, 0, len)).collect();
+            let mut targets: Vec<_> = parts.iter_mut().map(|l| (l, 0)).collect();
+            let w_bars: Vec<&[f64]> = ws.iter().map(Vec::as_slice).collect();
+            let mut sets: Vec<&mut [EnergyBars<'_>]> =
+                bars.iter_mut().map(Vec::as_mut_slice).collect();
+            pc_effective_hamiltonian_adjoint_seeds(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                &w_bars,
+                batch,
+                floor,
+                &mut sets,
+                &mut targets,
+                &mut hand,
+                (&mut host, &mut host_info),
+                &mut work,
+                &mut info,
+            )
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        handed.len(),
+        k * n * (n - 1),
+        "every seed's ordered pairs handed once"
+    );
+    let bars = (0..k)
+        .map(|s| {
+            let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
+            let (shared, _) = &sets[s][0];
+            for f in 0..5 {
+                fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+            }
+            fields[5] = cores[s][0].clone();
+            fields[6] = virts[s][0].clone();
+            for (j, (bufs, lens)) in sets[s].iter().enumerate() {
+                for r in 0..RDMS.len() {
+                    fields[p.rdm(j, j, r)] =
+                        download(budget, stream, &part(&bufs[5 + r], 0, lens[5 + r]));
+                }
+            }
+            for ((_, bra, ket), got) in handed.range((s, 0, 0)..(s + 1, 0, 0)) {
+                for (r, bar) in got.iter().enumerate() {
+                    fields[p.rdm(*bra, *ket, r)] = bar.clone();
+                }
+            }
+            let lambda = download(budget, stream, &part(&lambdas[s], 0, p.b.len()));
+            Bars { fields, lambda }
+        })
+        .collect();
+    (elements, bars)
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pc_at_two_seeds_it_is_two_one_seed_calls() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for name in CASES {
+        let (c, at, _) = load_pc(&budget, &gpu, name);
+        let n = at.n;
+        // W̄ and a second fixed random W̄ of trace zero.
+        let mut traceless = fd::direction(TAKEN.seed + 1, n * n);
+        let trace: f64 = (0..n).map(|j| traceless[j * n + j]).sum();
+        for j in 0..n {
+            traceless[j * n + j] -= trace / n as f64;
+        }
+        let ws = [w_bar(n), traceless];
+        for (key, floor) in FLOORS {
+            for batch in [Batch::Width(0), Batch::Width(1)] {
+                let run = (batch, floor);
+                let (got, bars) = pc_seeded(&budget, &gpu, &c, &at, &ws, run);
+                for (s, w) in ws.iter().enumerate() {
+                    let (want, wanted) =
+                        pc_seeded(&budget, &gpu, &c, &at, std::slice::from_ref(w), run);
+                    for (e, (g, f)) in got.iter().zip(&want).enumerate() {
+                        for (class, (x, y)) in g.classes.iter().zip(&f.classes).enumerate() {
+                            let de = x.energy - y.energy;
+                            assert!(
+                                de.abs() <= FORWARD && x.dropped == y.dropped,
+                                "{key}/{name} {batch:?} element {e} class {class}: {de:e} off \
+                                 the one-seed call's, dropping {} against {}",
+                                x.dropped,
+                                y.dropped
+                            );
+                        }
+                    }
+                    let all = |b: &Bars| b.fields.concat().into_iter().chain(b.lambda.clone());
+                    let largest = all(&wanted[0]).fold(0.0_f64, |m, x| m.max(x.abs()));
+                    let worst = all(&bars[s])
+                        .zip(all(&wanted[0]))
+                        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+                    eprintln!(
+                        "{key}/{name} {batch:?} seed {s}: bars {worst:.1e} off the one-seed \
+                         call's, of {largest:.1e}"
+                    );
+                    assert!(largest > 0.0, "{key}/{name} seed {s} has no bar");
+                    assert!(
+                        worst <= PC_SEEDS * largest,
+                        "{key}/{name} {batch:?} seed {s}: the bars are {worst:e} off the \
+                         one-seed call's, past {PC_SEEDS:e} of {largest:e}"
+                    );
+                }
+            }
         }
     }
 }
