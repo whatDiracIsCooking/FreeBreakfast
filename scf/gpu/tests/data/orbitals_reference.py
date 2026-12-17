@@ -160,6 +160,16 @@ def config(row: dict, output: Path | str, xyz: Path | str) -> str:
     )
 
 
+def backend(card: str) -> str:
+    """The backend that ran on `card`, the runtime's name of it (the run's
+    `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
+    tree's HIP build (ROCm) an AMD one (#4363)."""
+    for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
+        if vendor in card:
+            return name
+    raise SystemExit(f"no backend of the tree runs on {card!r}")
+
+
 def revision() -> str:
     """The checkout's revision."""
     return subprocess.run(
@@ -257,7 +267,7 @@ def ccsd_density(row: dict, run: Path, text: str) -> dict:
         "rhs": f"{stem}_rhs.npy",
         "x": f"{stem}_x.npy",
         "card": card,
-        "backend": "CUDA",
+        "backend": backend(card),
         "rev": revision(),
         "profile": "release",
         "date": datetime.date.today().isoformat(),
@@ -305,7 +315,7 @@ def case(row: dict) -> dict:
         "basis": sets[0],
         "aux_basis": sets[1],
         "card": card,
-        "backend": "CUDA",
+        "backend": backend(card),
         "rev": revision(),
         "profile": "release",
         "date": datetime.date.today().isoformat(),

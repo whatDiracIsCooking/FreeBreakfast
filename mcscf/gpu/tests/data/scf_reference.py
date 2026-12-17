@@ -218,6 +218,16 @@ def config(row: dict, xyz: Path | str, output: Path | str) -> str:
     )
 
 
+def backend(card: str) -> str:
+    """The backend that ran on `card`, the runtime's name of it (the run's
+    `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
+    tree's HIP build (ROCm) an AMD one (#4363)."""
+    for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
+        if vendor in card:
+            return name
+    raise SystemExit(f"no backend of the tree runs on {card!r}")
+
+
 def checks(row: dict, xyz: Path, c: np.ndarray, eps: np.ndarray, ref) -> dict:
     """The measured values of the checks the docstring lists, asserted."""
     atoms = ref.read_xyz(xyz)
@@ -327,7 +337,7 @@ def main() -> None:
             "<scratch>/run",
         ),
         "card": card,
-        "backend": "CUDA",
+        "backend": backend(card),
         "rev": rev,
         "profile": "dev",
         "date": datetime.date.today().isoformat(),
