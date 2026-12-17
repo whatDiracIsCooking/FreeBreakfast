@@ -893,6 +893,17 @@ _THEME = (
     "t=r.dataset.theme==='light'?'dark':'light';r.dataset.theme=t;"
     "localStorage.setItem('fb-theme',t)}</script>"
 )
+
+
+def _nav(here: str) -> str:
+    """The two reports' indexes link each other: siblings on the Pages
+    site, under COVERAGE_DIR and TIMING_DIR; `here` is the one shown."""
+    return " · ".join(
+        f"<b>{label}</b>" if d == here else f'<a href="../{d}/">{label}</a>'
+        for d, label in (("coverage", "coverage"), ("timing", "test and build time"))
+    )
+
+
 _TOGGLE = (
     '<button class="theme" onclick="fbTheme()" title="dark or light">theme</button>'
 )
@@ -1117,7 +1128,7 @@ def coverage_pages(
         "index.html": _page(
             "free-breakfast coverage",
             0,
-            _header("free-breakfast coverage")
+            _header("free-breakfast coverage", _nav("coverage"))
             + stamp
             + '<section class="hero">'
             + _ring(total["covered"], total["count"], f"floor {floor(entry)}")
@@ -1550,6 +1561,30 @@ def _environment(old: dict, new: dict) -> list[str]:
     ]
 
 
+# The README's timing badge, a shields.io endpoint read like BADGE_FILE,
+# from TIMING_DIR on BADGE_BRANCH.
+TIMING_BADGE = "badge.json"
+
+
+def timing_badge(slowest: float | None, gate_total: float) -> dict:
+    """The newest nightly as a shields.io endpoint badge: the slowest
+    tier-4 selection's gate-set seconds against GATE_BUDGET, coloured as
+    the page's budget bars are; the whole gate set's seconds, grey, where
+    there are no selections."""
+    if slowest is None:
+        message, colour = f"gate set {gate_total:.0f} s", "lightgrey"
+    else:
+        share = slowest / GATE_BUDGET
+        colour = "red" if share > 1 else "yellow" if share > 0.75 else "brightgreen"
+        message = f"{slowest:.0f} s of {GATE_BUDGET:.0f} s"
+    return {
+        "schemaVersion": 1,
+        "label": "push gate",
+        "message": message,
+        "color": colour,
+    }
+
+
 # What moved it: the newest comparisons open; the rest folded under one
 # summary, so the page opens on the night's state rather than its history.
 MOVES_SHOWN = 12
@@ -1640,7 +1675,7 @@ def timing_pages(
     nights = [r for r in records if r["kind"] == "nightly"]
     now = nights[-1] if nights else None
     pages = {"style.css": COVERAGE_CSS + TIMING_CSS}
-    body = [_header("Test and build time")]
+    body = [_header("Test and build time", _nav("timing"))]
     crates: dict[str, dict] = {}
     if now is None:
         body.append(
@@ -1701,6 +1736,13 @@ def timing_pages(
                 )
             )
         body.append(f'<div class="hero">{_tiles(tiles)}</div>')
+        pages[TIMING_BADGE] = (
+            json.dumps(
+                timing_badge(worst[1][1] if worst else None, gate_total),
+                separators=(",", ":"),
+            )
+            + "\n"
+        )
 
         if picked:
             top = max(max(s for _, s in picked.values()), GATE_BUDGET)
