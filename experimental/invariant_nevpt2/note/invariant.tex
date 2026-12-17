@@ -1,0 +1,1314 @@
+% invariant.tex -- a model-space-invariant, Hermitian QD-NEVPT2 with
+% internally contracted perturbers. Working note; not compiled here.
+% This file is the one copy: the HTML rendering was folded back into it.
+%
+% Notation follows docs/nevpt2/nevpt2.tex (M, N roots; t external tuples;
+% S, K, S_1, c per class; Delta_t; b_t; C_MN; Heff; R) and, for the
+% Lagrangian, docs/nevpt2_gradient.md (W, tau, zeta, Theta, gamma_SA).
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Heff}{H^{\mathrm{eff}}}
+\newcommand{\HD}{H^{D}}
+\newcommand{\Hact}{H_{\mathrm{act}}}
+\newcommand{\T}{\mathsf T}
+\newcommand{\bS}{\mathbb S}
+\newcommand{\bK}{\mathbb K}
+\newcommand{\bA}{\mathbb A}
+\newcommand{\bb}{\mathbf b}
+\newcommand{\cS}{\mathcal S}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\bra}[1]{\langle #1|}
+\newcommand{\braket}[2]{\langle #1|#2\rangle}
+\newcommand{\mel}[3]{\langle #1|#2|#3\rangle}
+
+\title{A model-space-invariant, Hermitian QD-NEVPT2\\
+with internally contracted perturbers}
+\author{Working note}
+\date{2026-12-10, revised 2026-12-16}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+QD-NEVPT2 as the tree computes it (Park's SA-NEVPT2: state-averaged Dyall
+Hamiltonian, state-specific perturbers, symmetrised effective Hamiltonian)
+is not invariant to a rotation of the reference states within the model
+space. This note writes down the variant that is: one perturber space for
+all states, the union of the states' internally contracted functions. Its
+working equations are the partially contracted ones with every active
+matrix replaced by a block matrix over pairs of states. Its symmetrised
+effective Hamiltonian is the second-order canonical Van Vleck one. At equal
+weights its gradient has no multiplier that divides by a gap between two
+reference states, and its derivative coupling loses the same division. A
+strongly contracted analogue costs one $n\times n$ solve per perturber. It
+is meant to sit beside the conventional theory, which stays the default.
+Everything from \S\ref{sec:uniform} on is derived here;
+\S\ref{sec:cond}--\S\ref{sec:sep} work through the five doubts the first
+draft left, from the tree's code and notes and the papers at hand. The
+operator-level theory (invariance, ordering, the metric bound,
+separability) and two of the off-root builders have since been checked in
+determinant space (\S\ref{sec:numerics}); the RDM working equations and the
+gradient have not been run.
+\end{abstract}
+
+%======================================================================
+\section{Status of the claims}
+
+\begin{itemize}
+\item \textbf{From the literature.} The state-specific perturber space is
+  what breaks the invariance of QD-NEVPT2 once the Dyall Hamiltonian is
+  state-averaged \cite{park2020,sharma2016,nishimoto2020}. A uniform
+  perturber space restores it: Park ran a uniform-perturber QD-NEVPT2 on
+  PSB3 and saw no artifact at the CASSCF intersection
+  \cite{park2020,reynolds2018}. No rotation of the reference states is
+  needed, because they already diagonalise the zeroth-order Hamiltonian
+  \cite{reynolds2018,nishimoto2026}. With one complement projector, the
+  symmetrised second-order effective Hamiltonian is the canonical Van Vleck
+  one \cite{sharma2016}. Granovsky's note sorts the sources of
+  non-invariance into three: an $H_0$ that is not invariant on the model
+  space (type I: MCQDPT2, MS-CASPT2), state-specific perturbers (type II)
+  and a multipartitioning that leaves $H_0$ non-uniform (type III); it
+  expects QD-PC-NEVPT2 to carry II and III and QD-SC-NEVPT2 III alone,
+  and finds both non-invariant on allene's $A'$ intersection and LiF's
+  avoided crossing, SC ``almost invariant'', the artifacts growing with
+  the model space and larger in the states' energies than in their gaps
+  \cite{granovskynote}. Lang, Sivalingam and Neese's Table~I lists as fully
+  invariant only the uncontracted QD-NEVPT2 with a state-averaged Dyall
+  Hamiltonian (Sharma's), MS-MR XMS-CASPT2 and XMCQDPT2; the contracted
+  QD-NEVPT2s carry ``$I$-dependent perturber spaces''
+  \cite{lang2020}. The theory of \S\ref{sec:uniform} is the row that table
+  lacks: contracted, with neither entry.
+\item \textbf{Derived here.} The block form of the partially contracted
+  equations (\S\ref{sec:uniform}), the strongly contracted analogue
+  (\S\ref{sec:sc}), the bound on the union metric (\S\ref{sec:cond}), the
+  frame-covariant functional and what it does to the Lagrangian and the
+  coupling (\S\ref{sec:gradient}), the separability argument
+  (\S\ref{sec:sep}).
+\item \textbf{Read, not run.} The numbers in \S\ref{sec:cond} are the
+  retired C++ tree's measurements on the conventional theory
+  (\code{cpp-final:src/nevpt2/energy/README.md}); nothing was measured for
+  this note.
+\item \textbf{Run, in determinant space} (\S\ref{sec:numerics}). The
+  Bloch-equation form of the theory on a small molecule (frame rotation,
+  ordering, the Weyl bound, separability), the off-root \code{A3} and
+  \code{A25} against explicit inner products, and SC-NEVPT2 under a
+  rotation of a degenerate inactive pair.
+\item \textbf{Not done.} No code in the tree, and no numbers of the RDM
+  working equations (Eq.~\eqref{eq:uniform} through the builders) or of
+  the gradient and coupling.
+\item \textbf{Read on 2026-12-16}, the three sources the first revision
+  could not reach: Granovsky's note \cite{granovskynote} and Lang et al.\
+  \cite{lang2020}, used above and in \S\ref{sec:setting}, and Shiozaki and
+  Mizukami's supporting information \cite{shiozaki2015}. The last is not
+  what this note took it for: its equations are the single-state,
+  strongly contracted NEVPT2, written for spinors with ``some
+  rearrangements of orbital indices because there is no bra-ket
+  symmetry''. No working equations of a multistate-contracted NEVPT2 are
+  published in what is at hand; Reynolds and Shiozaki's were generated by
+  SMITH3 \cite{reynolds2018}.
+\end{itemize}
+
+%======================================================================
+\section{Setting}
+\label{sec:setting}
+
+A state-averaged CASSCF over $n$ roots $\ket{M}$ with equal weights and one
+set of orbitals; $P = \sum_M \ket{M}\bra{M}$ is the model space. The Dyall
+Hamiltonian is built with the state-averaged Fock operator, so it is one
+operator for all roots:
+\begin{equation}
+  \HD = \sum_i \eps_i E_{ii} + \sum_a \eps_a E_{aa} + \Hact + \text{const},
+  \qquad \HD\ket{M} = E_M\ket{M}\quad\text{for every } M .
+  \label{eq:dyall}
+\end{equation}
+$V = H - \HD$. The perturbers fall in eight classes $k$; within a class a
+perturber carries an external tuple $t$ (the inactive indices) and an
+internal operator $\mu$ of the class's active basis (dimension $d$,
+\code{nevpt2.tex}'s table). Write $\Phi^{M}_{t\mu} = \hat E_t\,\hat\mu\ket{M}$
+for the internally contracted function built on root $M$, and $\Delta_t$
+for the tuple's inactive orbital-energy sum.
+
+\subsection{The present theory}
+
+Each root has its own perturber space $\cS^N_k = \operatorname{span}_{t,\mu}
+\{\Phi^N_{t\mu}\}$. With
+\begin{equation}
+  S^{(M,M')}_{\mu\nu} = \mel{M}{\hat\mu^\dagger\hat\nu}{M'},\qquad
+  K^{(M,M')}_{\mu\nu} = \mel{M}{\hat\mu^\dagger[\Hact,\hat\nu]}{M'},
+  \label{eq:blocks}
+\end{equation}
+($S_N \equiv S^{(N,N)}$, $K_N \equiv K^{(N,N)}$), the partially contracted
+coupling is \code{nevpt2.tex}'s
+\begin{equation}
+  C_{MN} = \mel{M}{V}{\Psi^{(1)}_N}
+  = -c\sum_t b^{M\leftarrow N\,\T}_t\bigl(K_N + \Delta_t S_N\bigr)^{+} b^{N}_t ,
+  \label{eq:ss}
+\end{equation}
+where $b^{M\leftarrow N}_{t\mu} = \mel{\Phi^N_{t\mu}}{V}{M}$ is formed from the
+transition metrics of the pair, and
+$\Heff_{MN} = E_M\delta_{MN} + \tfrac12(C_{MN} + C_{NM})$.
+
+\subsection{Why it is not invariant}
+
+The map $\ket{N}\mapsto\ket{\Psi^{(1)}_N}$ in Eq.~\eqref{eq:ss} is not linear:
+$\ket{\Psi^{(1)}_N}$ is the Dyall resolvent's action on $V\ket{N}$
+\emph{projected onto $\cS^N$}, and $\cS^N$ moves with $\ket{N}$. At a
+degeneracy $E_M = E_N$ every rotation of the pair is an equally valid pair
+of CASCI roots, yet
+$\Psi^{(1)}[\cos\theta\,M + \sin\theta\,N] \ne
+ \cos\theta\,\Psi^{(1)}[M] + \sin\theta\,\Psi^{(1)}[N]$,
+so $\Heff$ does not transform as a matrix and its eigenvalues depend on
+$\theta$. Near the degeneracy the CASCI roots turn by $90^\circ$ over a
+width of about the gap, and the energies follow that turn: the cusp at the
+reference intersection that \code{nevpt2.tex} documents.
+
+\subsection{Why there is no rotation to make}
+
+XMS-CASPT2 restores invariance by replacing the state-diagonal projection of
+the Fock operator with $P\hat f P$ and diagonalising it in the model space
+\cite{granovsky2011,parkreview2019}. Here $P\HD P$ is already diagonal in
+the CASCI roots by Eq.~\eqref{eq:dyall}, so that step is the identity
+\cite{reynolds2018,nishimoto2026}. The whole of the remaining
+non-invariance is the state dependence of $\cS^N$ \cite{park2020}.
+(\code{nevpt2.tex} names ``an XMCQDPT2/XMS-style rotation of the model space
+by $f^{\mathrm{SA}}$'' as the remedy; by this argument that rotation does
+nothing, and the remedy is \S\ref{sec:uniform}.) Hermiticity alone is not
+the remedy either: the Hermitian QD-NEVPT2 of Lang, Sivalingam and Neese
+(HQD-NEVPT2, ``simply the Hermitized version of the QD-NEVPT2 effective
+Hamiltonian'') keeps the state-specific perturbers and a state-specific
+Dyall Hamiltonian, and its authors say it is not exactly invariant
+\cite{lang2020}. Their condition for invariance (their Eq.~54) is that the
+zeroth-order Hamiltonians of the states of a degenerate set be identical,
+complement part included; they name the two things that break it,
+perturber spaces that depend on the state and a state-specific model
+operator, and conclude that a multipartitioning theory ``probably cannot
+be made fully invariant''. The tree's theory has removed the second by
+state-averaging the Dyall Hamiltonian; \S\ref{sec:uniform} removes the
+first, and with it the multipartitioning: one $Q_\cS\HD Q_\cS$ for all
+roots. Granovsky makes the same remark about the model-space block that
+this note's \S\ref{sec:gradient} turns on: the off-diagonal block of
+$P H_0 P$ ``is not explicitly considered within QD-NEVPT2, however it is
+vanished in the basis of CASCI eigenvectors'' \cite{granovskynote}.
+
+%======================================================================
+\section{One perturber space for all roots}
+\label{sec:uniform}
+
+\subsection{Definition}
+
+Take, per class,
+\begin{equation}
+  \cS_k = \operatorname{span}\bigl\{\Phi^{M}_{t\mu} :\ M = 1..n,\ t,\ \mu\bigr\}
+  = \sum_M \cS^M_k ,
+\end{equation}
+with projector $Q_\cS$ onto $\cS = \bigoplus_k \cS_k$. Each $\hat E_t\hat\mu$
+is a linear operator, so $\cS_k$ is the image of $P$ under the class's
+operators: it depends on the model space, not on the basis chosen in it.
+Every class changes the occupation of at least one inactive orbital, so
+$\cS \perp P$.
+
+The first-order wave operator $\Omega: P\to\cS$ is the solution of the
+generalised Bloch equation in that space,
+\begin{equation}
+  Q_\cS\bigl(\HD\,\Omega - \Omega\,\HD\bigr)P = -\,Q_\cS V P ,
+  \qquad \Omega = Q_\cS\,\Omega\,P ,
+  \label{eq:bloch}
+\end{equation}
+and the second-order effective Hamiltonian is the Hermitian part of
+$PV\Omega P$:
+\begin{equation}
+  \Heff = P\HD P + \tfrac12\bigl(PV\Omega P + P\Omega^\dagger V P\bigr).
+  \label{eq:heff-op}
+\end{equation}
+Equations~\eqref{eq:bloch} and \eqref{eq:heff-op} name only $P$, $\cS$,
+$\HD$ and $V$. None of the four depends on a basis of $P$, so $\Heff$ is an
+operator on the model space and its eigenvalues are invariant to any
+rotation of the reference states. This is Sharma, Jeanmairet and Alavi's
+construction \cite{sharma2016} with their full complement $Q = 1 - P$
+replaced by the internally contracted $Q_\cS$; Eq.~\eqref{eq:heff-op} is
+the second-order term of the canonical Van Vleck expansion they use.
+
+\subsection{Working equations, partially contracted}
+\label{sec:pc}
+
+Different tuples $t$ stay orthogonal and uncoupled by $\HD$, exactly as in
+the state-specific theory: that algebra acts on the inactive indices and
+never sees which root the internal operator is applied to. So the class
+factor $c$ and the tuple structure carry over unchanged, and for one tuple
+the basis is $\{\Phi^{M'}_{t\nu}\}$ with the compound index $(M'\nu)$ of
+dimension $nd$. With the blocks of Eq.~\eqref{eq:blocks},
+\begin{align}
+  \bS_{M\mu,M'\nu} &= S^{(M,M')}_{\mu\nu}, &
+  \bK_{M\mu,M'\nu} &= K^{(M,M')}_{\mu\nu}, &
+  \bb^{N}_{t,M\mu} &= \mel{\Phi^M_{t\mu}}{V}{N}
+     = \bigl(S^{(M,N)}x_t + S_1^{(M,N)}h_t\bigr)_\mu .
+  \label{eq:bigblocks}
+\end{align}
+$\bb^N_t$ stacks, over $M$, the vectors the present code already forms for
+its couplings. Acting with $\HD - E_N$ on a function built on root $M'$,
+\begin{equation}
+  (\HD - E_N)\,\hat E_t\hat\nu\ket{M'}
+  = \hat E_t\bigl(\Delta_t\hat\nu + [\Hact,\hat\nu]
+     + \hat\nu\,(E_{M'} - E_N)\bigr)\ket{M'} ,
+\end{equation}
+the last term being zero only for $M' = N$. Hence, with
+$\mathbb E = \operatorname{diag}(E_{M'})\otimes 1_d$,
+\begin{equation}
+  \bA \equiv \bK + \bS\,\mathbb E,\qquad
+  \bA_{M\mu,M'\nu} = \mel{M}{\hat\mu^\dagger\,\Hact\,\hat\nu}{M'} ,
+  \label{eq:A}
+\end{equation}
+and the first-order amplitudes of root $N$ on tuple $t$ solve
+\begin{equation}
+  \bigl[\bA + (\Delta_t - E_N)\,\bS\bigr]\,T^N_t = -\,\bb^N_t .
+  \label{eq:amp}
+\end{equation}
+$\bA$ is Hermitian in the compound index by its second form in
+Eq.~\eqref{eq:A}, and $\bS$ is Hermitian and positive semidefinite. Only
+differences of energies enter: the zero of $\Hact$ cancels between $\bA$
+and $E_N\bS$. The coupling is
+\begin{equation}
+  \boxed{\;
+  C_{MN} = \mel{M}{V\Omega}{N}
+  = -c\sum_t \bb^{M\,\T}_t\,
+     \bigl[\bA + (\Delta_t - E_N)\,\bS\bigr]^{+}\,\bb^{N}_t
+  \;}
+  \label{eq:uniform}
+\end{equation}
+and $\Heff_{MN} = E_M\delta_{MN} + \tfrac12(C_{MN} + C_{NM})$ as before.
+$C$ is non-symmetric only through $E_N$ in the resolvent, which is the
+uncontracted theory's own asymmetry.
+
+\paragraph{Spectral form.} $\bA$ and $\bS$ do not depend on $t$ or $N$, so
+one generalised eigenproblem per class serves every tuple and every root:
+\begin{equation}
+  \bA\,U = \bS\,U\,\omega,\qquad U^\T\bS\,U = 1
+  \quad\text{on the span of } \bS ,
+  \label{eq:pencil}
+\end{equation}
+\begin{equation}
+  C_{MN} = -c\sum_t\sum_\lambda
+    \frac{\beta^{M}_{t\lambda}\,\beta^{N}_{t\lambda}}
+         {\omega_\lambda + \Delta_t - E_N},
+  \qquad \beta^{N}_{t\lambda} = u_\lambda^\T\,\bb^{N}_t .
+  \label{eq:spectral}
+\end{equation}
+$\omega_\lambda$ are the energies of the active states with the class's
+electron count (one or two electrons removed or added, or the same number
+for the class with one inactive hole and one inactive particle), as
+resolved in the span of the internal functions. This is the present
+\code{solve\_class} at size $nd$ with $K + E\,S$ in $K$'s place: one solve
+per class where the present QD code makes $n$.
+
+\subsection{What reduces to what}
+
+\begin{itemize}
+\item \textbf{One root.} $\bA + (\Delta_t - E_N)\bS = K_N + \Delta_t S_N$:
+  Eq.~\eqref{eq:uniform} is PC-NEVPT2.
+\item \textbf{The present QD theory} is Eq.~\eqref{eq:uniform} with the
+  matrix and both vectors restricted to the block $M' = N$,
+  Eq.~\eqref{eq:ss}. The uniform theory adds the off-root blocks.
+\item \textbf{The class with no active index} (Sijrs). Its internal space
+  is the model space itself: $\bS = 1_n$, $\bA = \operatorname{diag}(E_{M'})$,
+  and $\bb^N_{t,M} \propto \delta_{MN}$ since the all-external part of $V$
+  does not act on the active state. It stays diagonal, as now.
+\item \textbf{A complete span.} If a class's internal functions span the
+  whole active space of that electron count (small active spaces), then
+  $\omega_\lambda$ are that space's exact CI energies and the class is the
+  uncontracted NEVPT2 of Sharma et al.\ \cite{sharma2016}. This gives a
+  reference that needs no RDM: diagonalise $\Hact$ in the ionised active
+  space and use Eq.~\eqref{eq:spectral}.
+\end{itemize}
+
+\subsection{Properties}
+\label{sec:properties}
+
+\paragraph{Invariance.} Shown above from Eqs.~\eqref{eq:bloch} and
+\eqref{eq:heff-op}. In matrix terms, rotating the reference states by an
+orthogonal $W$ acts on the compound index as $W\otimes 1_d$, a similarity
+of $\bS$ and a congruence of the pencil, so $\omega$ and the spectrum of
+$\bS$ are unchanged; \S\ref{sec:gradient} gives the form of
+Eq.~\eqref{eq:spectral} that holds in a rotated frame.
+
+\paragraph{Smoothness through a reference crossing.} With
+$\ket{t\lambda}$ the orthonormal functions of Eq.~\eqref{eq:pencil} and
+$D_{t\lambda} = \omega_\lambda + \Delta_t$,
+\begin{equation}
+  \Omega = -\sum_{t\lambda}\ket{t\lambda}\bra{t\lambda}\,V\,
+           \bigl(D_{t\lambda} - P\HD P\bigr)^{-1}P ,
+  \label{eq:omega}
+\end{equation}
+which solves Eq.~\eqref{eq:bloch} by direct substitution. $\Omega$ is an
+analytic function of the operator $P\HD P$, and of $P$ and $\cS$. Those
+vary smoothly wherever the state-averaged CASSCF does, whether or not two
+of its roots cross inside the ensemble. Two limits remain. One is the
+ensemble's edge, where root $n+1$ meets root $n$ and $P$ itself is
+discontinuous. The other is the code's, not the theory's: $\cS$ as
+computed is the span kept by a hard cut on the metric, and the energy
+steps where a real mode of $\bS$ crosses that cut (\S\ref{sec:cond}), as
+in the conventional theory. Park met exactly this in XMS-CASPT2 on
+acrolein, in both contraction schemes: with the overlap threshold at
+$10^{-9}$ or $10^{-8}$ an optimisation that did not converge and a
+spurious negative frequency from ``the inconsistency in the internal
+basis in distinct conformations'', which the uncontracted XMCQDPT2 does
+not have \cite{park2021}.
+
+\paragraph{Hermiticity.} Eq.~\eqref{eq:heff-op} is Hermitian by
+construction and is the canonical Van Vleck second-order term, because both
+roots of a pair use the same $Q_\cS$. In the state-specific theory the same
+symmetrisation averages two objects built with different projectors.
+
+\paragraph{Ordering of the diagonal.} Where $\HD - E_N$ is positive
+definite on a perturber space, root $N$'s second-order energy minimises
+the Hylleraas functional over it, so enlarging the space lowers it. Each
+inequality below needs that on the larger space of its pair (the left one
+on the union, the right one on the uncontracted space), which for an
+excited root is more than its own state-specific denominators being
+positive:
+\begin{equation}
+  C_{NN}^{\text{state-specific}} \;\ge\; C_{NN}^{\text{uniform}}
+  \;\ge\; C_{NN}^{\text{uncontracted}} .
+  \label{eq:order}
+\end{equation}
+There is no such bound for the off-diagonal couplings.
+
+\paragraph{Denominators.} $\omega_\lambda - E_N + \Delta_t$. Each
+$\omega_\lambda$ is a Rayleigh quotient of $\Hact$ on a function of the
+class's active space, so it lies between that space's lowest and highest
+energies, and the lowest is no higher than the state-specific theory's (the
+space is larger). For an excited root $N$ the union contains functions
+built on lower roots, whose $\omega$ lie lower by about the excitation
+energy; the state-specific space already contains such components wherever
+$\hat\nu\ket{N}$ overlaps them. The margin is the inactive gap $\Delta_t$
+against the active excitation energies, as in any NEVPT2 of an excited
+state. No shift is introduced, and the present code's rule (``poles, not
+signs'': a negative denominator is allowed, an amplitude above 1 or a
+denominator at round-off is refused) carries over as it stands.
+
+%======================================================================
+\section{The strongly contracted analogue}
+\label{sec:sc}
+
+Strong contraction keeps one function per tuple and root,
+$\ket{t;M} = P_t V\ket{M}$. The uniform space is their span over the $n$
+roots, again linear in the model space, so the theory built on it is
+invariant by the argument of \S\ref{sec:uniform}. Per tuple the matrices
+are $n\times n$:
+\begin{equation}
+  \mathcal N^t_{MM'} = \braket{t;M}{t;M'},\qquad
+  \mathcal A^t_{MM'} = \mel{t;M}{\Hact}{t;M'} ,
+\end{equation}
+the first being the transition norms the present SC couplings already use
+($T^t_{MM'}$ of \code{nevpt2.tex}), the second the quadratic form of
+$\bA$'s blocks in the tuple's slab row. Since
+$\mel{t;M}{V}{N} = \mathcal N^t_{MN}$,
+\begin{equation}
+  C_{MN} = -\sum_t \Bigl[\mathcal N^t\,
+     \bigl(\mathcal A^t + (\Delta_t - E_N)\,\mathcal N^t\bigr)^{+}
+     \mathcal N^t\Bigr]_{MN} .
+  \label{eq:sc}
+\end{equation}
+For $n = 1$ this is $-N_t/(\Delta_t + H_t/N_t)$, the SC energy. The cost
+over the present SC-QD is the off-root $\mathcal A^t_{MM'}$ and one
+$n\times n$ pseudo-inverse per tuple and root. SC's own non-invariance to
+rotations among inactive orbitals is a separate matter and is untouched.
+The present SC code already takes care of one thing this needs: PySCF folds
+two Hermitian conjugates into one in the norms of Sr, Si and Sir, which
+holds only for a state's own RDMs, and the transition norms are the mean of
+the two orientations. The off-root $\mathcal A^t$ needs the same unfolding
+in the Dyall forms of those three classes.
+
+%======================================================================
+\section{What has to be built, and what it costs}
+\label{sec:cost}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+quantity & present QD & uniform \\
+\midrule
+$S^{(M,M')}$, $S_1^{(M,M')}$ & all pairs (for $b^{M\leftarrow N}$) & same \\
+$K^{(M,M')}$ & $M = M'$ only & all pairs, $n(n+1)/2$ \\
+contracted 4-RDMs (f3ca, f3ac) & one per root & one per ordered pair (transition) \\
+eigenproblem per class & $n$ of size $d$ & one of size $nd$: $n^2$ times the work \\
+$\beta$ per tuple and root & $d$ numbers from $d^2$ work & $nd$ numbers from $(nd)^2$ work \\
+external slabs & once & once, unchanged \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Overall the active-space work grows by about $n^2$ and the stored
+metrics by $n$ over what the pairs already need; Yanai et al.\ quote cubic
+scaling in $n$ for the corresponding CASPT2 scheme and note that it is the
+transition 4-RDM that the state-specific scheme avoids \cite{yanai2017}. In
+NEVPT2 that RDM enters only contracted with active integrals, for the two
+classes with a three-index internal operator. The theory stays
+non-iterative.
+
+\paragraph{In the tree.} The retired C++ RDM module built the transition
+f3ca and f3ac between a bra and a ket, with their adjoints (the bra always
+the left state, the two orientations two calls, neither the other's
+transpose). The Rust \code{trans\_rdm3} dropped them: its header says
+QD-NEVPT2 reads f3ca and f3ac on a root's diagonal alone. So the first
+piece is a port, not new work. Everything else is a change to how
+\code{pc.rs} and \code{qd.rs} assemble and solve, over builders that exist.
+
+%======================================================================
+\section{Conditioning of the union metric}
+\label{sec:cond}
+
+\subsection{What the conventional theory measured}
+
+From \code{cpp-final:src/nevpt2/energy/README.md}:
+\begin{itemize}
+\item The cut drops metric modes at or below
+  $\max(10^{-13},\,100\,\epsilon\sqrt d,\,\text{floor})$ of the largest
+  eigenvalue; the floor is 0 for energies and gradients and
+  $10^{-10}$ for the PC Hessian.
+\item At PSB3, CASSCF(6,6)/cc-pVDZ, real modes run through the cut: Sr and
+  Si keep modes at about $5\times10^{-13}$ of the largest eigenvalue.
+\item To first order that is harmless: along the physical directions the
+  bars repeat to $10^{-12}$ or better. To second order it is not: the
+  Hessian's difference ladder is clean only from a floor of $10^{-10}$.
+  ``The near-cut kept modes are what moves: $K$ stops annihilating them off
+  the eigenstate, and their $\lambda$ swings as $1/\sigma$.''
+\item Raising the floor to $10^{-10}$ moves PSB3's correlation energy by
+  $1.2\times10^{-10}$ and $5.8\times10^{-9}\,E_h$ at the two geometries,
+  and HF CAS(10,7)'s by $1.7\times10^{-7}$.
+\item $K$ as coded is the commutator form and is symmetric only to the CI
+  vector's convergence; the solve symmetrises it.
+\end{itemize}
+
+\subsection{The union is not worse where it matters}
+
+The first draft said the union has ``many more near-linear dependencies''.
+That is true of exact ones and wrong of the dangerous ones. The nonzero
+eigenvalues of the Gram matrix $\bS$ are those of the frame operator on the
+class's active space,
+\begin{equation}
+  F = \sum_{M}F_M,\qquad
+  F_M = \sum_\mu \hat\mu\ket{M}\bra{M}\hat\mu^\dagger ,
+\end{equation}
+and each $F_M$ has the nonzero spectrum of root $M$'s own metric $S_M$.
+Every $F_M$ is positive semidefinite, so by Weyl's inequality, with
+eigenvalues in descending order,
+\begin{equation}
+  \sigma_j(\bS) \;\ge\; \max_M\,\sigma_j(S_M)\quad\text{for every } j,
+  \qquad
+  \sigma_1(\bS) \;\le\; \sum_M \sigma_1(S_M) .
+  \label{eq:weyl}
+\end{equation}
+Consequences:
+\begin{itemize}
+\item The $j$-th mode of the union is at least as large, in absolute terms,
+  as the $j$-th mode of any single root. A direction one root spans weakly
+  is strengthened by whatever the others contribute to it, never weakened.
+\item The largest eigenvalue is at most $n\max_M\sigma_1(S_M)$, so relative
+  to it a mode can drop, against the root $M^*$ that spans it best, by at
+  most $n\,\max_M\sigma_1(S_M)/\sigma_1(S_{M^*})$: a factor $n$ when the
+  roots' largest metric eigenvalues are alike, which they are for metrics
+  of the same operators on normalised states, but not a bare $n$.
+\item The rank is bounded by the dimension of the class's active space.
+  The $nd - \operatorname{rank}$ extra null modes are exact, sit at
+  round-off, and are what the $100\,\epsilon\sqrt{nd}$ term of the cut is
+  for; the round-off level rises by $\sqrt n$.
+\item Where one root's span is already complete, the smallest real
+  eigenvalue of the union is no smaller than the best root's.
+\item What Eq.~\eqref{eq:weyl} does not bound is the directions that no
+  single root spans and the union spans weakly: new real modes, which can
+  be small. Whether the population near the cut grows or shrinks is not
+  decided by the argument.
+\end{itemize}
+
+\paragraph{The cut is frame-invariant and first-order harmless.} The
+spectrum of $\bS$ does not change under a rotation of the roots, so the
+kept set cannot jump at a reference crossing. The class's part of
+$V\ket{N}$ is itself $\sum_\mu x_{t\mu}\Phi^N_{t\mu} + \dots$, so
+$\bb^N_t = \bS\,(e_N\otimes x_t) + \dots$ lies in the range of $\bS$; a
+mode of metric eigenvalue $\sigma$ carries $\beta^2\propto\sigma$ over a
+denominator that the Rayleigh bound keeps away from zero. The measured
+shifts above grow about linearly with the floor, as this predicts, though
+with a prefactor that reached $10^{3}$ for HF CAS(10,7).
+
+\paragraph{What is not improved.} Second order. In either theory a null
+mode of the metric is a null mode of the Dyall block only at the
+eigenspace: the coded $\bK + \bS\,\mathbb E$ equals the Gram form
+$\mel{M}{\hat\mu^\dagger\Hact\hat\nu}{M'}$ only when $\Hact\ket{M'} =
+E_{M'}\ket{M'}$, and off it differs by a term of the CI residual's order
+that the metric's inverse amplifies by $1/\sigma$. So the uniform theory
+inherits the Hessian's floor, the kept span's rotation terms and the
+refusal on a smallest kept mode under $10^{-10}$, and the CI must be
+converged as tightly as now. It should symmetrise $\bA$ as the present
+solve symmetrises $K$.
+
+%======================================================================
+\section{The off-root Dyall blocks}
+\label{sec:offroot}
+
+This is the likeliest place for a real error, and reading narrows it to
+three questions per class.
+
+\paragraph{What is known.}
+\begin{itemize}
+\item The builders are PySCF's einsums transcribed string for string, as
+  functions of the RDMs and the active integrals. The C++ ran them off any
+  eigenstate in its tangent and Hessian ladders, so as formulas they do not
+  rest on the eigenvalue equation: they are the commutator form
+  $\langle\hat\mu^\dagger[\Hact,\hat\nu]\rangle$, which is why $K$ is
+  symmetric only at a converged CI vector.
+\item For a transition, only the \emph{norm} builders (the metrics) have
+  been used and vetted: ``each is PySCF's einsum as written, assuming no
+  symmetry of its RDM'', with the terms that read no RDM dropped because
+  they carry $\braket{M}{M'} = 0$ (\code{make\_hdm1}'s and
+  \code{make\_hdm2}'s \code{overlap} argument, which the Rust port fixed
+  at 1).
+\item ``A transition builds no $K$.'' No Dyall builder has ever been given
+  a transition RDM.
+\end{itemize}
+
+\paragraph{What has to be checked, per Dyall builder} (a3, k27, a7, a9,
+a12, a13, a16, a22, and for SC a17, a19, a23, a25):
+\begin{enumerate}
+\item \textbf{Index symmetry.} Whether the einsum uses a transposition
+  symmetry of the RDM, $\langle E_{pq}E_{rs}\rangle = \langle
+  E_{sr}E_{qp}\rangle$ and its higher forms, which a state's RDM has and a
+  transition RDM does not (it maps $(M,M')$ to $(M',M)$).
+\item \textbf{Constant terms.} Every term with a Kronecker delta and no
+  RDM carries $\braket{M}{M'}$ and vanishes off the diagonal; the
+  \code{overlap} switch has to exist again for these builders.
+\item \textbf{Orientation.} f3ca and f3ac between a bra and a ket are not
+  each other's transposes; each off-root block needs its own orientation,
+  as $S_1$ already does.
+\end{enumerate}
+The commutator form needs no eigenvalue substitution, so
+$K^{(M,M')} = \mel{M}{\hat\mu^\dagger[\Hact,\hat\nu]}{M'}$ is what a clean
+builder returns, and the root energies enter only through $\bS\,\mathbb E$.
+
+\paragraph{Two checks that settle it without a reference code.}
+\begin{itemize}
+\item \textbf{Hermiticity of $\bA$}: $K^{(M,M')} + E_{M'}S^{(M,M')}$ equals
+  the transpose of $K^{(M',M)} + E_{M}S^{(M',M)}$ to the CI convergence. A
+  builder that used an index symmetry fails this.
+\item \textbf{A determinant-space oracle}: on a small active space, form
+  the vectors $\hat\mu\ket{M}$ explicitly and take $\bS$ and
+  $\mel{M}{\hat\mu^\dagger\Hact\hat\nu}{M'}$ as plain inner products. This
+  checks every block, both orientations and the constants at once, and it
+  is the reference the complete-span limit of \S\ref{sec:uniform} needs
+  anyway. \code{fb-ci}'s tests already keep host oracles of this kind.
+\end{itemize}
+
+%======================================================================
+\section{Gradient and derivative coupling}
+\label{sec:gradient}
+
+\subsection{A frame-covariant functional}
+
+Let $\{\ket{\bar M}\}$ be any orthonormal basis of $P$ (a \emph{frame}),
+not necessarily the CASCI roots, and
+$h_{MN} = \mel{\bar M}{\Hact}{\bar N}$ the model-space Hamiltonian in it.
+Every block of Eq.~\eqref{eq:blocks} and \eqref{eq:bigblocks} is defined in
+a frame as written, with
+\begin{equation}
+  \bA = \bK + \bS\,(h\otimes 1_d)
+\end{equation}
+since $\Hact\ket{\bar M'} = \sum_L\ket{\bar L}h_{LM'}$. From
+Eq.~\eqref{eq:omega},
+\begin{equation}
+  C = -c\sum_{t\lambda}\beta_{t\lambda}\,\beta_{t\lambda}^\T\,
+      \bigl(D_{t\lambda}\,1_n - h\bigr)^{-1},
+  \qquad \Heff = h + \tfrac12\bigl(C + C^\T\bigr),
+  \label{eq:frame}
+\end{equation}
+with $\beta_{t\lambda}\in\mathbb R^n$ the vector of
+$\beta^N_{t\lambda}$. In the eigen frame $h$ is diagonal and
+Eq.~\eqref{eq:frame} is Eq.~\eqref{eq:spectral}. Under a change of frame
+$\ket{\bar M}\to\sum_L\ket{\bar L}W_{LM}$,
+\begin{equation}
+  h\to W^\T h\,W,\qquad \beta_{t\lambda}\to W^\T\beta_{t\lambda},\qquad
+  \omega\to\omega,\qquad \Heff\to W^\T\Heff\,W .
+  \label{eq:cov}
+\end{equation}
+The tree's functional $E[W] = \sum_{MN}W_{MN}H_{MN}$ becomes
+$\operatorname{tr}(W\Heff)$ with the full $h$ in the place of
+$\sum_M\rho_M E_M$: the off-diagonal $h_{MN} = \mel{c_M}{H}{c_N}$ is zero at
+the roots, but it is an input, and its bar is not zero.
+
+\subsection{The pair rotation's source, $\tau$}
+
+In the tree's Lagrangian a pair of roots $(r,s)$ has the source
+$\tau_{sr} = c_s^\T\bar y_r - c_r^\T\bar y_s$, the derivative of the
+functional along the pair's rotation, and for equal weights the multiplier
+$\zeta_{sr} = -\tau_{sr}/(E_s - E_r)$; that division is the $1/\text{gap}$
+of the gradient and, twice, of the Hessian ($\theta^A$). By
+Eq.~\eqref{eq:cov}, for a rotation with generator $\kappa$,
+\begin{equation}
+  \frac{\partial}{\partial\kappa}\operatorname{tr}(W\Heff)
+  = \operatorname{tr}\bigl([W,\Heff]\,\kappa\bigr) ,
+  \label{eq:tau}
+\end{equation}
+plus whatever reads the roots outside $\Heff$. At equal weights nothing
+does: $\gamma_{\mathrm{SA}}$, hence $\eps$, $f^{\mathrm{SA}}$ and
+$\Phi^{\mathrm{SA}}$, are invariant to the rotation.
+\begin{itemize}
+\item \textbf{A state's gradient.} $W = R_PR_P^\T$ commutes with $\Heff$,
+  so $\tau_{sr} = 0$ for every pair and $\zeta = 0$: no multiplier of the
+  gradient divides by a gap between two reference roots, and the Hessian
+  has no $\theta^A$. What remains is the orbital block and the CI block out
+  of the ensemble, whose smallest denominator is the edge gap
+  $E_{n+1} - E_n$.
+\item \textbf{A coupling's $W^{PQ}$} does not commute:
+  $[W^{PQ},\Heff] = \pm(E_Q - E_P)\,T^{PQ}$, with $T^{PQ}$ the tree's
+  antisymmetric combination. So $\tau_{sr}\propto(E_Q - E_P)\,T^{PQ}_{sr}$,
+  and $\zeta_{sr}$ is exactly the term that cancels the CI part of
+  $d^{\mathrm{CAS}}$ (below).
+\end{itemize}
+
+\paragraph{The term that takes its place.} Differentiating
+Eq.~\eqref{eq:frame} with respect to $h$ in the eigen frame,
+\begin{equation}
+  \mathrm dC_{MN} \ni -c\sum_{t\lambda}\beta^M_{t\lambda}
+    \sum_K \frac{\beta^K_{t\lambda}\;\mathrm dh_{KN}}
+                {(D_{t\lambda} - E_K)(D_{t\lambda} - E_N)},
+  \qquad
+  \mathrm dh_{KN} = \mel{K}{\mathrm d\Hact}{N}\Big|_{\text{frame fixed}} .
+  \label{eq:dh}
+\end{equation}
+$K = N$ is the familiar derivative of the denominator through $E_N$.
+$K\ne N$ is new: a bar $\bar h_{KN}$ on an input the state-specific
+functional takes as diagonal, finite at $E_K = E_N$. Downstream it is a
+transition functional $\mel{c_K}{H}{c_N}$ with a coefficient, the object
+the tree already differentiates for $\zeta$'s terms: a Hellmann--Feynman
+term over $\gamma^{(KN)}$, $\Gamma^{(KN)}$ and its orbital gradient
+$g^{(KN)}$ in $b_o$. It adds no CI row, since
+$\partial h_{KN}/\partial c_K = Hc_N$ has no component out of the ensemble.
+
+Eq.~\eqref{eq:dh} is the resolvent's share only. $h$ also sits in the
+pencil, $\bA = \bK + \bS\,(h\otimes 1_d)$, and that share is
+Eq.~\eqref{eq:hbar-pencil} of the addendum; $\tau = 0$ needs both. The
+pencil's share belongs to this way of building $\bA$: a builder that
+returned the Gram form $\mel{M}{\hat\mu^\dagger\Hact\hat\nu}{M'}$ directly
+would not read $h$ there, and the total gradient would be the same.
+
+\subsection{Derivative coupling}
+
+The tree's coupling (Park's Eqs.~45--50) is
+$d_{PQ} = h_{PQ}/(E_Q - E_P) + d^{\mathrm{CAS}} + d^{\mathrm{PT2}}$, with
+$h_{PQ} = R_P^\T(\nabla\Heff)R_Q$,
+$d^{\mathrm{CAS}} = \sum_{MN}T^{PQ}_{MN}\braket{M}{\nabla N}$ and
+$d^{\mathrm{PT2}}$ the PT2 transition density against
+$\braket{\varphi_x}{\nabla\varphi_y}$. The pairs' numerators in
+$d^{\mathrm{CAS}}$ carry $2T_{MN}/(E_N - E_M)$.
+
+Take the eigen frame at each geometry, $\ket{M}$, and a parallel-transported
+frame $\ket{\bar M}$ that coincides with it at the point of evaluation and
+has no rotation among the CI vectors within $P$. With
+$\Theta_{LM}$ the CI part of $\braket{L}{\nabla M}$ (antisymmetric, the
+quantity that diverges as $1/(E_M - E_L)$), covariance gives
+$\nabla\Heff_{\mathrm{eig}} = \nabla\Heff_{\mathrm{pt}} + [\Heff,\Theta]$,
+and
+\begin{align}
+  \frac{R_P^\T\,\nabla\Heff_{\mathrm{eig}}\,R_Q}{E_Q - E_P}
+     + R_P^\T\,\Theta\,R_Q
+  &= \frac{R_P^\T\,\nabla\Heff_{\mathrm{pt}}\,R_Q}{E_Q - E_P} ,
+  \label{eq:nac}
+\end{align}
+the two $\Theta$ terms cancelling because
+$R_P^\T[\Heff,\Theta]R_Q = (E_P - E_Q)\,R_P^\T\Theta R_Q$. In the tree's
+terms:
+\begin{equation}
+  d_{PQ} = \frac{h^{0}_{PQ}}{E_Q - E_P}
+           + d^{\mathrm{CSF}} + d^{\mathrm{PT2}},
+  \label{eq:nac-tree}
+\end{equation}
+where $h^0_{PQ}$ is the W form at $W^{PQ}$ over the covariant functional
+with $\zeta\equiv0$ (its off-diagonal $W^{PQ}_{MN}h_{MN}$ supplies
+$\mel{M}{\nabla H}{N}$ directly, with no energy denominator), and
+$d^{\mathrm{CSF}}$ is what is left of $d^{\mathrm{CAS}}$, its orbital-basis
+term at $\gamma^T$. The only singularity left is the true one, at the
+intersection of the QD-NEVPT2 states. The identity \eqref{eq:nac} is
+general; what the uniform theory supplies is that $\Heff_{\mathrm{pt}}$
+exists, that is, that $\Heff$ is defined in a frame other than the eigen
+frame.
+
+\paragraph{The first-order functions' part.} $d^{\mathrm{PT2}}$ keeps its
+form. $\Psi^{(1)}_M = \Omega\ket{M}$ still lies outside the active space,
+so $\nabla$ reaches it only through the orbitals, and
+$D^{\mathrm{PT2}}_{xy} = \sum_{MN}T_{MN}\mel{\Psi^{(1)}_M}{E_{xy}}{N}$ is a
+trace over $P$ of $T\,\Omega^\dagger E_{xy}$, frame-covariant because
+$\Omega$ is linear. It is still nonzero on $(t,i)$, $(a,t)$ and $(a,i)$
+alone. What changes is that $\Psi^{(1)}_M$ now has amplitudes on functions
+built on every root, so each of the three classes reads the transition dm1
+and dm2 of every pair $(M',N)$ against root $M$'s amplitudes on block $M'$:
+$n$ times the present contraction, over RDMs the QD walk already holds.
+
+\subsection{Unequal and dynamic weights}
+
+With unequal weights the roots are read outside $\Heff$, through
+$\gamma_{\mathrm{SA}} = \sum_r w_r\gamma_r$ in $\eps$ and
+$f^{\mathrm{SA}}$. A rotation of the pair $(r,s)$ changes
+$\gamma_{\mathrm{SA}}$ by $(w_r - w_s)$ times the pair's symmetrised
+transition density, so for a state's gradient
+\begin{equation}
+  \tau_{sr} \;\propto\; (w_r - w_s)\,
+  \bigl\langle\bar\gamma_{\mathrm{SA}} + \mathcal W,\;
+        \gamma^{(sr)} + \gamma^{(rs)}\bigr\rangle ,
+\end{equation}
+the same Frobenius dot the tree forms for $p_r$, with a transition density
+in $\gamma_r$'s place. The tree sends $\tau$ of an unequal-weight pair to a
+rotation row of the solve, whose diagonal is of order
+$(w_r - w_s)(E_s - E_r)$.
+\begin{itemize}
+\item \textbf{Dynamic weights.} $w_r - w_s\to0$ with the gap, so $\tau$ is
+  of the gap's order and the row's solution $\Theta_{sr}$ is of order
+  $1/\text{gap}$, but it enters the Lagrangian as
+  $2(w_r - w_s)\Theta_{sr}$, which is finite. The conventional theory has
+  in addition a part of $\tau$ that does not vanish with the weights'
+  difference, and that part is what diverges. Within the tree's
+  \code{ROTATION\_WEIGHT\_TOLERANCE} the pair is treated as equal-weight
+  and $\zeta = 0$.
+\item \textbf{Fixed unequal weights.} $\tau$ does not vanish at the
+  crossing and the response diverges there. That is the reference's own
+  behaviour: a state average with fixed unequal weights is not smooth where
+  two of its roots cross, and no perturbation theory on top of it repairs
+  that.
+\end{itemize}
+So the first draft's ``dynamic weights would bring a response back'' is
+right but harmless: it is the response the dynamically weighted CASSCF
+gradient already has, through the same rows, and nothing in it divides by
+a reference gap without a compensating factor.
+
+%======================================================================
+\section{Separability}
+\label{sec:sep}
+
+Two non-interacting fragments, $H = H_A + H_B$, orbitals localised, and a
+model space spanned by products $\ket{m_An_B}$ of fragment CASCI roots.
+Claim: for a ket $\ket{m_An_B}$ the first-order function is
+\begin{equation}
+  \Omega\ket{m_An_B} = \bigl(\Omega_A\ket{m_A}\bigr)\otimes\ket{n_B}
+     + \ket{m_A}\otimes\bigl(\Omega_B\ket{n_B}\bigr),
+\end{equation}
+$\Omega_A$ the fragment's own uniform wave operator over the $A$ roots that
+occur in the model space, so that
+\begin{equation}
+  C_{(mn),(m'n')} = \delta_{nn'}\,C^A_{mm'} + \delta_{mm'}\,C^B_{nn'} .
+  \label{eq:sep}
+\end{equation}
+Sketch: (i) $V = V_A + V_B$ and the perturbers that move an electron
+between the fragments have zero right-hand side. (ii) The ansatz's residual
+for the $A$ part is $r_A\otimes\ket{n_B}$ with $r_A$ orthogonal to
+fragment $A$'s uniform space, because $\ket{n_B}$ is an eigenstate of
+$B$'s active Hamiltonian. (iii) Every supersystem perturber with the same
+fragment electron counts is $s'_A\otimes\tau_B$, where $s'_A$ is a class
+function on an $A$ root whose internal operator may have lost indices to
+spectator operators on $B$; $r_A\otimes\ket{n_B}$ is orthogonal to it as
+soon as $s'_A$ lies in $A$'s uniform space. That holds when the
+lower-rank functions are in the span of the full-rank ones, which they are
+through the number operator, the same fact that makes state-specific
+PC-NEVPT2 size-consistent. (iv) The denominators carry $E^A_m$ alone,
+$E^B_n$ cancelling.
+
+So with Eq.~\eqref{eq:sep} the effective Hamiltonian is the Kronecker sum
+of the fragments' when the model space is a full product, which includes
+the common case $P_A\otimes\ket{0_B}$: a chromophore's states beside an
+unexcited fragment. For a model space that is not a full product (the
+lowest states of each fragment without their double excitation) the
+eigenvalues are not additive; that is the incomplete-model-space
+limitation of every multistate theory and not particular to this one. The
+orbital energies add nothing: with equal weights over product states the
+state-averaged density of each fragment is a state average of its own.
+
+This is an argument, not a proof carried through each of the eight
+classes, and step (iii) is where a class could fail. The check is a
+supersystem run against the sum of its fragments.
+
+%======================================================================
+\section{Beside the conventional theory}
+
+The state-specific theory is the conventional QD-NEVPT2: what Park,
+Nishimoto, ORCA and OpenMolcas compute, and the only one with published
+numbers to check against. It stays the default, and the uniform variant is
+an opt-in key of \code{[nevpt2]}.
+\begin{itemize}
+\item \textbf{Shared}: the integrals and slabs, the RDM builds, the class
+  builders, the symmetrisation and diagonalisation of $\Heff$, the
+  Z-vector's orbital and out-of-ensemble rows, $d^{\mathrm{PT2}}$'s
+  machinery.
+\item \textbf{Uniform only}: the transition f3ca and f3ac, the off-root
+  Dyall blocks, the block solve and its adjoint, the bar on the
+  off-diagonal $h$.
+\item \textbf{Conventional only}: $\zeta$ at equal weights and the
+  Hessian's $\theta^A$.
+\end{itemize}
+Milestones 71 and 72 port the conventional gradient, coupling and Hessian,
+including those rotation terms; none of that is made redundant.
+
+%======================================================================
+\section{Checks that would establish it}
+\label{sec:tests}
+
+\begin{enumerate}
+\item \textbf{One root}: Eq.~\eqref{eq:uniform} against the PC energy.
+\item \textbf{Block restriction}: zeroing the off-root blocks reproduces
+  the conventional QD couplings, Eq.~\eqref{eq:ss}.
+\item \textbf{Frame rotation}: evaluate Eq.~\eqref{eq:frame} in a frame
+  rotated by an arbitrary $W$; the eigenvalues of $\Heff$ must not move.
+  This is the direct test of the property, and the conventional theory
+  cannot pass it.
+\item \textbf{The off-root blocks}: Hermiticity of $\bA$, and the
+  determinant-space oracle of \S\ref{sec:offroot}.
+\item \textbf{Complete span}: on an active space small enough that a
+  class's functions are complete, against the ionised-CI form of
+  Eq.~\eqref{eq:spectral}.
+\item \textbf{Ordering}, Eq.~\eqref{eq:order}, on the lowest root.
+\item \textbf{The metric}: Eq.~\eqref{eq:weyl} mode by mode, and the kept
+  count and smallest kept mode of the union beside each root's, at PSB3
+  where the conventional theory's modes run through the cut.
+\item \textbf{A scan through a reference crossing} with the QD gap open
+  (Park's PSB3 loop around the CASSCF intersection \cite{park2020}, or
+  Granovsky's two, the $A'_1$--$A'_2$ intersection of allene at
+  SA-CASSCF(4,4) and LiF's neutral--ionic crossing at SA-2-CASSCF(6,6)
+  \cite{granovskynote}; Lang et al.\ rerun the allene loop
+  \cite{lang2020}): the conventional energies show the cusp, the uniform
+  ones do not. Granovsky's artifacts grow with the model space, so the
+  scan should be run at two and at more roots.
+\item \textbf{$\tau = 0$}: the pair rotation's source of a state's
+  functional, at equal weights, to the bars' precision.
+\item \textbf{The gradient near that crossing} against differences, with
+  $\zeta$ absent.
+\item \textbf{The coupling}: Eq.~\eqref{eq:nac-tree} against the
+  conventional assembly's value in the uniform theory, where the two must
+  agree away from a reference crossing.
+\item \textbf{Separability}: a supersystem against its fragments,
+  Eq.~\eqref{eq:sep}.
+\end{enumerate}
+
+%======================================================================
+\section{Open questions}
+
+\begin{itemize}
+\item Whether Eq.~\eqref{eq:uniform} is term for term the uniform NEVPT2 of
+  Reynolds and Shiozaki \cite{reynolds2018}. Not answerable from the
+  literature at hand: their code was generated, and the supporting
+  information of \cite{shiozaki2015} holds single-state SC equations. The
+  determinant-space form of \S\ref{sec:numerics} is the reference
+  instead. That supporting information is still of use for
+  \S\ref{sec:offroot}: its matrices are written without bra-ket symmetry
+  ($K_{ab} = \sum_c\gamma_{ac}f^c_{bc} + \dots$, $K'_{ab} = f_{ba} - K_{ab}$:
+  the output index the density's first), the pattern of \code{A3}'s
+  corrected row~1, so it is a published text to read the off-root SC
+  rows against.
+\item Whether any Dyall builder uses an index symmetry of its RDM
+  (\S\ref{sec:offroot}); decided by reading each against PySCF's and by
+  the two checks.
+\item How the population of metric modes near the cut changes in the
+  union, beyond the bound of Eq.~\eqref{eq:weyl}.
+\item The uniform theory's own second order: the Hessian-vector product of
+  the block solve, which inherits the kept span's rotation terms at size
+  $nd$.
+\item How much the off-root blocks change energies away from any crossing.
+  Reynolds and Shiozaki report several percent in zero-field splittings
+  between the two contraction schemes \cite{reynolds2018}; Park finds
+  QD-NEVPT2 more sensitive to the scheme than XMS-CASPT2 \cite{park2020}.
+\item Whether the practical gain justifies the $n^2$: Park and Nishimoto
+  both find the artifact small at the QD-NEVPT2 intersections they
+  examined \cite{park2020,nishimoto2020}, and Nishimoto's 2026 dynamics
+  finds small energy jumps that are ``possibly related'' to it
+  \cite{nishimoto2026}. The case
+  for the uniform theory is a surface that is smooth everywhere the
+  reference is, for dynamics and for second derivatives near a reference
+  crossing.
+\item Prior art. Searches on this date found invariant energies
+  (\cite{sharma2016}, \cite{reynolds2018}) and no gradient of an invariant
+  QD-NEVPT2; no systematic citation search of \cite{park2020} or
+  \cite{sharma2016} has been made. Gradients of the other invariant
+  theories exist: MS-MR XMS-CASPT2's, and Park's for resolvent-fitted
+  XMCQDPT2, which he offers as the alternative to XMS-CASPT2 and
+  QD-NEVPT2 ``when strict invariance is required'' \cite{park2021}. That
+  is the competitor: uncontracted, so free of the metric cut, at a cost
+  that grows with the number of determinants.
+\item Whether SC needs the uniform space as much as PC does. Granovsky
+  expects QD-SC-NEVPT2 to lack the perturber-space (type II)
+  non-invariance and finds it ``almost invariant'' \cite{granovskynote};
+  Lang's table marks SC and PC alike \cite{lang2020}. His runs used a
+  state-specific Dyall Hamiltonian, so they do not separate the two
+  sources for the tree's theory.
+\end{itemize}
+
+%======================================================================
+\section{Addendum: code audit and invariance across \{S,P\}C-\{,QD-\}NEVPT2}
+\label{sec:addendum}
+
+An audit of \S\ref{sec:uniform}--\S\ref{sec:sep} against the Rust NEVPT2
+modules (\code{mcscf/gpu/src/nevpt2/\{intermediates,pc,sc,qd\}.rs}) and
+\code{docs/nevpt2\_gradient.md} turns up three concrete corrections and
+fixes the scope of invariance across all four variants.
+
+\subsection{A second $\bar h_{KN}$ term in \S\ref{sec:gradient}}
+
+In the frame-covariant functional of \S\ref{sec:gradient},
+$h_{KN} = \mel{\bar K}{\Hact}{\bar N}$ enters in two places, not one: the
+resolvent $(D_{t\lambda}\,1_n - h)^{-1}$ of Eq.~\eqref{eq:frame}, and the
+pencil $\bA = \bK + \bS\,(h\otimes 1_d)$ above it (through $\omega_\lambda$
+and $U$). Off-diagonal $h_{KN}$ must sit in $\bA$ for covariance when
+$E_K \ne E_N$: under an infinitesimal frame rotation $\kappa$,
+$\mathrm d\bK = [\bK,\kappa\otimes 1_d]$ and
+$(\mathrm d\bS)\,\mathbb E = [\bS,\kappa\otimes 1_d]\,\mathbb E$, which
+falls short of $[\bA,\kappa\otimes 1_d]$ by
+$\bS\,[\mathbb E,\kappa\otimes 1_d] = \bS\,(\mathrm dh\otimes 1_d)$ with
+$\mathrm dh = [h,\kappa]$. (The sign of $\mathrm dh$ follows the
+convention for $\kappa$, which this note does not fix against the tree's;
+fix it before using the prefactor below as a test value.)
+
+Eq.~\eqref{eq:dh} differentiates only $(D_{t\lambda}\,1_n - h)^{-1}$.
+Pulling the eigensolve's symmetric Dyall adjoint $\bar{\bA}$ back through
+the symmetrised pencil
+$\tfrac12\bigl(\bK + \bK^\T + \bS\,(h\otimes 1_d) + (h\otimes 1_d)\,\bS\bigr)$
+adds a second finite bar beside Eq.~\eqref{eq:dh}'s $\bar h^{(\text{res})}_{KN}$,
+\begin{equation}
+  \bar h^{(\text{pencil})}_{KN}
+  = \operatorname{tr}_d\Bigl(
+      \bigl[\tfrac12(\bar{\bA}\bS + \bS\bar{\bA})\bigr]_{(K,N)}
+    \Bigr) .
+  \label{eq:hbar-pencil}
+\end{equation}
+Without $\bar h^{(\text{pencil})}_{KN}$ ($K \ne N$), Check~9 ($\tau = 0$)
+fails by $2(E_K - E_N)\sum_{\text{classes}}\bar h^{(\text{pencil})}_{KN}$
+whenever $E_K \ne E_N$, and dropping $\zeta$ misses the corresponding MO
+integral bars in the nuclear gradient. With
+$\bar h = \bar h^{(\text{res})} + \bar h^{(\text{pencil})}$,
+$\operatorname{tr}(\bar h) = 0$ holds identically (reflecting cancellation
+of the zero of $\Hact$), so feeding $\bar h_{KN}$ into the full transition
+functional $\mel{c_K}{H}{c_N}$ cancels $E_{\mathrm{core}}\delta_{KN}$ on
+the diagonal automatically.
+
+\subsection{Audit of the existing Dyall builders (\S\ref{sec:offroot})}
+
+Reading \code{intermediates.rs} row by row against
+$\mel{M}{\hat\mu^\dagger[\Hact,\hat\nu]}{M'}$ partially settles Open
+Question~2:
+\begin{itemize}
+\item \textbf{\code{Intermediate::A3} (\code{Sijr}, PC and SC)}: row~1 is
+  \code{("ia,ip->pa", \&[H1e, Built(Hdm1)], 1.0)}, reading
+  $\mathrm{Hdm1}[i,p]$ where $[\Hact^{(1)},a^\dagger_{a\sigma}]$ requires
+  $\mathrm{Hdm1}[p,i]$ (\code{"ia,pi->pa"}). For $M = M'$, $\mathrm{Hdm1}$
+  is symmetric; for $M \ne M'$,
+  $\mathrm{Hdm1}^{(M,M')}[i,p] = -\mel{M}{E_{pi}}{M'} \ne
+   -\mel{M}{E_{ip}}{M'} = \mathrm{Hdm1}^{(M,M')}[p,i]$, breaking
+  Hermiticity of $\bA$ in \code{Sijr}. Confirmed against the oracle
+  (\S\ref{sec:numerics}): as coded it is wrong off-root in every
+  orientation and transpose, and with row~1 as \code{"ia,pi->pa"} it
+  matches to round-off, over RDMs $\mel{M}{E_{pq}}{M'}$ as \code{qd.rs}
+  passes them. Rows~2--3 of \code{A3}, all of
+  \code{K27} and \code{A12}, and the one-body rows of \code{A7}, \code{A9},
+  \code{A17}, \code{A19} and \code{A23} preserve transition index order.
+\item \textbf{\code{Intermediate::A25} (\code{Si} one-body, SC only)}:
+  row~3, \code{("ap->pa", \&[H1e], 2.0)}, reads no RDM (carrying
+  $\braket{M}{M'} = 0$ off-root) and is not stripped by \code{sc.rs}'s
+  \code{without\_overlap}, which strips only \code{Hdm1} and \code{Hdm2};
+  rows~1, 2 and 4 transcribe $A_3^\T$, relying on single-state RDM
+  symmetry. Confirmed: off-root, with row~3 dropped, it equals \code{A3}
+  as coded number for number, so it is wrong the same way; the corrected
+  \code{A3} is the off-root block it should be (\code{A25} itself with a
+  corrected row was not run).
+\item \textbf{PC constant terms}: across all eight PC Dyall builders
+  (\code{A3}, \code{K27}, \code{A7}, \code{A9}, \code{A12}, \code{A13},
+  \code{A16}, \code{A22}), every $\braket{M}{M'}$ constant term enters
+  solely through \code{Built(Hdm1)} (in \code{A3}) and \code{Built(Hdm2)}
+  (in \code{Hdm3} and \code{A9}). Running \code{without\_overlap} on
+  \code{Hdm1} and \code{Hdm2} as they are built already removes all
+  off-root constant terms in PC. The determinant-space oracle and
+  $\bA = \bA^\T$ check remain necessary to vet the higher-body rows of
+  \code{A7}, \code{A9}, \code{A13}, \code{A16} and \code{A22}.
+\end{itemize}
+
+\subsection{Two subtleties in the strongly contracted analogue (\S\ref{sec:sc})}
+
+\begin{enumerate}
+\item \textbf{Shift before averaging orientations.} For \code{Sr}, \code{Si}
+  and \code{Sir}, \code{sc.rs}'s \code{h\_terms} and \code{norm\_terms} fold
+  the same cross-orientation ($2\mel{u_M}{[\Hact,\hat v]}{M'}$ and
+  $2\braket{u_M}{v_{M'}}$; in \code{Sir}, $[\Hact,\hat v] = 0$ so
+  \code{h\_terms} omits \code{H1eV} altogether, even though
+  $\mel{v_M}{[\Hact,\hat u]}{M'} = (E_M - E_{M'})\braket{v_M}{u_{M'}} \ne 0$
+  off-root). Because $(M,M')$ subtracts $E_{M'}$ in the commutator while
+  $(M',M)$ subtracts $E_M$, averaging $H^t(M,M')$ with $H^t(M',M)$ before
+  adding $E_{M'}\mathcal N^t_{MM'}$ is wrong; one must form
+  \begin{equation}
+    \mathcal A^t_{MM'} = \tfrac12\Bigl[
+      \bigl(H^t(M,M') + E_{M'}T^t(M,M')\bigr)
+      + \bigl(H^t(M',M) + E_M T^t(M',M)\bigr)
+    \Bigr] .
+  \end{equation}
+\item \textbf{Per-tuple pseudo-inverse cuts.} Unlike PC (seven class-wide
+  Gram matrices $\bS$ per geometry), Eq.~\eqref{eq:sc} pseudo-inverts an
+  $n\times n$ Gram matrix $\mathcal N^t$ for every external tuple $t$
+  ($O(n_c^2 n_v^2)$ matrices). In one-function classes (\code{nevpt2.tex}
+  \#949, e.g.\ \code{Srs} and \code{Sij} in any CAS(2,2)),
+  $\operatorname{rank}(\mathcal N^t) \le 1$ everywhere, and individual
+  tuple norms routinely pass through nodal zeros as geometry changes, so a
+  hard per-tuple eigenvalue cut re-exposes gradients and Hessians to small
+  step discontinuities.
+\end{enumerate}
+
+\subsection{Further notes on poles, couplings and separability}
+
+\begin{itemize}
+\item \textbf{Symmetry false-positives in \code{Poles::check} and
+  excited-root intruders (\S\ref{sec:properties}).} \code{pc.rs}'s
+  \code{Poles::check} refuses $|\omega_\lambda + \Delta_t - E_N| \le
+  \text{floor}$ regardless of the numerator. Because all roots share
+  $\{\omega_\lambda\}$ in the union space, a mode built on root $0$ in a
+  different irrep from excited root $N$ has exact $\beta^N_{t\lambda} = 0$
+  while $\omega_\lambda + \Delta_t - E_N$ can cross zero when
+  $E_N - E_0 \approx \Delta_t$; modes with $|\beta^N_{t\lambda}|$ at
+  round-off should be skipped in the pole check. Within the same irrep,
+  directions that $\hat\nu\ket{N}$ overlapped weakly ($10^{-4}$) gain
+  $O(1)$ metric weight from $\ket{0}$ in $\cS$, pinning $\omega_\lambda$
+  near $E_0$ and shrinking the intruder margin for wide-energy ensembles
+  ($E_n - E_1 \gtrsim \min\Delta_t$).
+\item \textbf{Derivative-coupling Z-vector count and dynamic weights
+  (\S\ref{sec:gradient}).} Because $\Theta_{LM}$ is the entire
+  CI-coefficient derivative part of $\braket{L}{\nabla M}$ for $L, M \in P$
+  (out-of-ensemble $\delta c_M \perp P$ has zero inner product with
+  $\bra{L} \in P$), $d^{\mathrm{CSF}}$ in Eq.~\eqref{eq:nac-tree} requires
+  no Z-vector solve: $\gamma^T$ is active-only, and the active--active
+  rotations are redundant. $d^{\mathrm{PT2}}$ is not like it: $D^{\mathrm{PT2}}$
+  lives on the non-redundant $(t,i)$, $(a,t)$ and $(a,i)$ blocks, and
+  \code{docs/nevpt2\_gradient.md} gives it its own solve, the orbitals'
+  response with $D^X - D^{X\T}$ in the orbital right-hand side. So
+  $d_{PQ}$ goes from the tree's three Z-vectors to two ($h^0_{PQ}$'s and
+  $d^{\mathrm{PT2}}$'s), not to one; the solve that goes is $d^{\mathrm{CAS}}$'s,
+  which existed for the pairs' $2T_{MN}/(E_N - E_M)$ numerators. Folding
+  the right-hand sides into one solve (Park's Eqs.~51--52) is open to both
+  theories and is no gain of this one. In
+  Eq.~\eqref{eq:nac-tree}, $\zeta \equiv 0$ holds at equal weights; at
+  dynamic or unequal weights, $h^0_{PQ}$ drops the $[W^{PQ},\Heff]$ part of
+  $\tau_{sr}$ (cancelling $d^{\mathrm{CAS}}$'s $\Theta$) while keeping the
+  $(w_r - w_s)\langle\bar\gamma_{\mathrm{SA}} + \mathcal W,
+  \gamma^{(sr)} + \gamma^{(rs)}\rangle$ rotation-row source (finite for
+  dynamic weights). Also note that $E_Q - E_P$ in
+  Eqs.~\eqref{eq:nac}--\eqref{eq:nac-tree} denotes eigenvalues of $\Heff$,
+  whereas $E_K, E_N$ in Eq.~\eqref{eq:dh} denote CASCI energies.
+\item \textbf{Separability (\S\ref{sec:sep}).} Step~(iii) holds
+  algebraically across all eight classes whenever $N_{\mathrm{act},A} \ge 1$
+  (even at $N_{\mathrm{act},A} = 1$ in \code{Sr}, normal-ordering
+  $\sum_{a\in A} a_{a\sigma}E_{ac}\ket{m_A}$ gives
+  $(n_{\mathrm{act},A} + N_{\mathrm{act},A} - 1)a_{c\sigma}\ket{m_A}$ with
+  prefactor $\ge 1$; \code{Sir}'s one-body $E_{r_A i_A}$ fails only at
+  $N_{\mathrm{act},A} = 0$ on non-Brillouin orbitals where
+  $f^{\mathrm{SA}}_{r_A i_A} \ne 0$). Numerically, Check~12 is subject to
+  the relative metric cut scaling with $\sigma_1(\bS_{AB})$, which can drop
+  near-cut modes of $A$ when $\sigma_1(\bS_B) \gg \sigma_1(\bS_A)$.
+\end{itemize}
+
+\subsection{Can \{S,P\}C-\{,QD-\}NEVPT2 be made fully invariant?}
+
+Separating orbital-subspace invariance (core--core, active--active and
+virtual--virtual rotations) from model-space invariance ($O(n)$ rotations
+of the CASCI roots inside $P$) splits the four methods cleanly:
+
+\begin{center}
+\small
+\begin{tabular}{@{}llp{4.3cm}p{5.5cm}@{}}
+\toprule
+method & active--active & core--core \& virt--virt & model-space ($O(n)$ roots) \\
+\midrule
+PC-NEVPT2 & yes & yes (pseudocanonical / full $f_{ij},f_{ab}$ in $\HD$) & n/a ($n = 1$) \\
+PC-QD-NEVPT2 & yes & yes (over $f^{\mathrm{SA}}$) & yes (\S\ref{sec:uniform}; equal weights, smooth at crossings for dynamic) \\
+SC-NEVPT2 & yes & no (uncontracts into PC) & n/a ($n = 1$) \\
+SC-QD-NEVPT2 & yes & no (uncontracts into PC) & algebraically yes (\S\ref{sec:sc}); per-tuple cuts fragile \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Single-state PC-NEVPT2 is already invariant to rotations within all three
+orbital subspaces once core and virtual orbitals are pseudocanonicalised
+(or $\HD$ retains the full $f_{ij}$ and $f_{ab}$ blocks), even across
+degenerate inactive orbitals ($\eps_i = \eps_j$, where the numerator of
+$z^c_{ij}$ vanishes identically in PC). Uniform PC-QD-NEVPT2
+(\S\ref{sec:uniform}, \S\ref{sec:gradient}) extends this to full orbital-
+and model-space invariance, leaving only physical or threshold boundaries:
+ensemble-edge crossings ($E_{n+1} = E_n$), nuclear displacements where a
+weak real eigenvalue of $\bS$ crosses the hard threshold $\tau\sigma_1(\bS)$
+(removable only by a smooth regulariser), and excited-root intruders when
+$E_n - E_1 \gtrsim \min\Delta_t$.
+
+Strong contraction, by contrast, locks the active contraction to each
+individual external tuple $\ket{t;M} = P_t V\ket{M}$ and cannot be made
+invariant to core--core or virtual--virtual rotations (including rotations
+among degenerate inactive shells, or canonical vs.\ localised orbitals)
+without expanding its span to $\operatorname{span}_{t,\mu}\{\hat E_t\hat\mu\ket{M}\}$,
+which is PC-NEVPT2. Nishimoto states the same of SC \cite{nishimoto2026},
+and \S\ref{sec:numerics} measures it; symmetry can hide it, since with a
+totally symmetric active space the active parts of a degenerate pair's
+functions are proportional and the energy does not move. While \S\ref{sec:sc} restores $O(n)$ model-space
+invariance to SC-QD at fixed orbitals, its lack of inactive-degeneracy
+invariance and its $O(n_c^2 n_v^2)$ per-tuple pseudo-inverses make PC the
+natural home for the invariant theory.
+
+%======================================================================
+\section{Numerical checks, 2026-12-16}
+\label{sec:numerics}
+
+Three scripts in \code{experimental/invariant\_nevpt2/checks/}, PySCF 2.14 on
+the host; none touches the tree's code.
+
+\subsection{The operator-level theory (\code{uniform.py})}
+
+Eqs.~\eqref{eq:bloch} and \eqref{eq:heff-op} solved as written, in the
+full determinant space: $\HD$ and $H$ as dense matrices, the perturber
+space of a set of states the span of every $E_{pq}\ket{M}$ and
+$E_{pq}E_{rs}\ket{M}$ with the CAS determinants projected out. No RDM
+formula enters. Distorted BH$_3$, STO-3G, RHF orbitals with the inactive
+blocks canonicalised by $f^{\mathrm{SA}}$, 2 inactive / CAS(4,4) / 2
+virtual, the three lowest singlet CASCI roots at equal weights;
+$\HD\ket{M} = E_M\ket{M}$ and $PVP = 0$ hold to $10^{-14}$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lp{9.3cm}@{}}
+\toprule
+check of \S\ref{sec:tests} & result \\
+\midrule
+dimensions & 326 per root, 514 the union, 4864 uncontracted \\
+3, frame rotation & a random orthogonal $W$: the union's projector the
+  same to $10^{-7}$ (the cut's level), $\Heff_W = W^\T\Heff W$ to
+  $10^{-14}$, eigenvalues to $3\times10^{-14}$. The state-specific recipe
+  in the same frame moves them by $10^{-3}\,E_h$ (not a valid QD-NEVPT2
+  off a degeneracy; it shows the dependence on the perturber space only) \\
+6, ordering & Eq.~\eqref{eq:order} on all three roots; root 0:
+  $-0.0349605 \ge -0.0349611 \ge -0.0349613$ \\
+7, the metric & Eq.~\eqref{eq:weyl} mode by mode to round-off, on the
+  whole space's metric; $\sigma_1(\bS) = 0.75\sum_M\sigma_1(S_M)$ \\
+12, separability & two non-interacting H$_4$ (1 / CAS(2,2) / 1 each),
+  $P = \{0_A,1_A\}\otimes 0_B$: the supersystem's two energies equal
+  fragment $A$'s plus $B$'s single-state one to $4\times10^{-15}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The three QD energies, state-specific, uniform and uncontracted:
+$-26.0991621$, $-26.0991626$, $-26.0991628$; $-25.8366125$, $-25.8366137$,
+$-25.8366138$; $-25.8216412$, $-25.8216421$, $-25.8216421$. Here the
+uniform theory is within $2\times10^{-7}\,E_h$ of the uncontracted one and
+the state-specific one about $10^{-6}$ away. The smallest denominator of
+each root is the same in the two contracted theories on this molecule.
+
+This establishes \S\ref{sec:uniform}'s definition and
+\S\ref{sec:properties}, \S\ref{sec:cond}'s bound and \S\ref{sec:sep}'s
+claim for the $P_A\otimes\ket{0_B}$ case, at the level of the operators.
+It does not test Eq.~\eqref{eq:uniform} as assembled from the builders, a
+reference crossing, or anything in \S\ref{sec:gradient}.
+
+\subsection{The off-root builders (\code{offroot.py})}
+
+A random active Hamiltonian, 4 orbitals and 4 electrons, two singlet
+roots; $\sum_\sigma\mel{M}{a_{p\sigma}[\Hact,a^\dagger_{a\sigma}]}{M'}$ as
+plain inner products against \code{A3}'s and \code{A25}'s rows, over
+transition RDMs in both orientations and both transposes. On a root's
+diagonal every variant matches to $10^{-14}$. Off it, \code{A3} as coded
+is wrong by 2 to 9 in every variant and matches to $7\times10^{-15}$ with
+row~1 as \code{"ia,pi->pa"}; \code{A25} with its constant row dropped
+gives \code{A3}-as-coded's errors exactly. The higher-body builders
+(\code{A7}, \code{A9}, \code{A13}, \code{A16}, \code{A22}) were not run.
+
+\subsection{SC under an inactive rotation (\code{sc\_rotation.py})}
+
+PySCF's SC-NEVPT2 on a CASCI of exactly $C_{3v}$ NH$_3$, 6-31G, the
+orbitals canonicalised and then one degenerate pair rotated by 0.3 and
+0.7 rad. With the active space $3a_1,4a_1$, CAS(2,2), the energy does not
+move ($10^{-16}$). With the active space $3a_1,4a_1$ and the lowest $e$
+virtual pair, CAS(2,4), it moves by $-9.2\times10^{-8}$ and
+$-6.8\times10^{-8}\,E_h$ for the inactive $1e$ pair and by
+$3.3\times10^{-8}$ and $-2.4\times10^{-8}$ for a virtual $e$ pair.
+These are one run's: the values depend on the gauge PySCF's
+eigensolver picks inside each degenerate pair, which changes from run to
+run, and reruns give others between $10^{-8}$ and $2\times10^{-7}$ of
+either sign; that they are not zero does not change. The script runs the
+CAS(2,4) case alone.
+
+%======================================================================
+\begin{thebibliography}{99}
+
+\bibitem{park2020}
+J. W. Park, Analytical gradient theory for quasidegenerate $N$-electron
+valence state perturbation theory (QD-NEVPT2),
+\emph{J. Chem. Theory Comput.} \textbf{16}, 326 (2020).
+File \code{acs.jctc.9b00919}.
+
+\bibitem{sharma2016}
+S. Sharma, G. Jeanmairet and A. Alavi, Quasi-degenerate perturbation theory
+using matrix product states, \emph{J. Chem. Phys.} \textbf{144}, 034103
+(2016). File \code{sharma2016}.
+
+\bibitem{reynolds2018}
+R. D. Reynolds and T. Shiozaki, Zero-field splitting parameters from
+four-component relativistic methods, arXiv:1809.02151 (2018).
+File \code{1809.02151v1}.
+
+\bibitem{nishimoto2020}
+Y. Nishimoto, Locating conical intersections using the quasidegenerate
+partially and strongly contracted NEVPT2 methods, ChemRxiv (2020),
+doi:10.26434/chemrxiv.11618127.v1. File \code{chemrxiv.11618127.v1}.
+
+\bibitem{nishimoto2026}
+Y. Nishimoto, NEVPT2 multiple spawning molecular dynamics simulations for
+uracil, ChemRxiv (2026). File \code{chemrxiv.15002579\_v2}.
+
+\bibitem{yanai2017}
+T. Yanai, M. Saitow, X.-G. Xiong, J. Chalupsk\'y, Y. Kurashige, S. Guo and
+S. Sharma, Multistate complete-active-space second-order
+perturbation theory based on density matrix renormalization group
+reference states, \emph{J. Chem. Theory Comput.} \textbf{13}, 4829 (2017).
+File \code{acs.jctc.7b00735}.
+
+\bibitem{parkreview2019}
+J. W. Park, R. Al-Saadon, M. K. MacLeod, T. Shiozaki and B. Vlaisavljevich,
+Multireference electron correlation methods: journeys along potential
+energy surfaces, arXiv:1911.06836 (2019). File \code{1911.06836v1}.
+
+\bibitem{granovsky2011}
+A. A. Granovsky, Extended multi-configuration quasi-degenerate perturbation
+theory: the new approach to multi-state multi-reference perturbation
+theory, \emph{J. Chem. Phys.} \textbf{134}, 214113 (2011). Not at hand;
+cited as the papers above cite it.
+
+\bibitem{shiozaki2015}
+T. Shiozaki and W. Mizukami, Relativistic internally contracted
+multireference electron correlation methods, \emph{J. Chem. Theory
+Comput.} \textbf{11}, 4733 (2015), arXiv:1508.01461. Files
+\code{1508.01461v2} and, the supporting information,
+\code{ct5b00754\_si\_001}.
+
+\bibitem{lang2020}
+L. Lang, K. Sivalingam and F. Neese, The combination of multipartitioning
+of the Hamiltonian with canonical Van Vleck perturbation theory leads to a
+Hermitian variant of quasidegenerate $N$-electron valence perturbation
+theory, \emph{J. Chem. Phys.} \textbf{152}, 014109 (2020).
+File \code{lang2020}.
+
+\bibitem{granovskynote}
+A. A. Granovsky, On the non-invariance of QD-NEVPT2 theory, slides,
+Firefly Project, 29 September 2011.
+File \code{granovsky-qdnevpt2-non-invariance}.
+
+\bibitem{park2021}
+J. W. Park, Analytical gradient theory for resolvent-fitted second-order
+extended multiconfiguration perturbation theory (XMCQDPT2),
+arXiv:2106.10817 (2021). File \code{2106.10817v2}.
+
+\end{thebibliography}
+
+\end{document}
