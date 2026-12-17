@@ -26,7 +26,7 @@ use std::path::Path;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::Stream;
+use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_core_gpu::flow::{Held, StepStreams, View, upload};
 
 use serde::de::DeserializeOwned;
@@ -65,10 +65,13 @@ enum Part<O> {
     /// One device array, each GPU's copy of it from gpu0, in Fortran
     /// order: gpu0's downloaded through the step's pinned staging when
     /// written ([`declare_staging`]), the file uploaded to every copy
-    /// from that staging when loaded.
+    /// from that staging when loaded. With `columns`, the buffers are not
+    /// copies but the file's columns, each on gpu0, its last axis theirs
+    /// (#4389).
     Device {
         get: fn(&O) -> &[DeviceBuf<f64>],
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
+        columns: bool,
     },
     /// A JSON record, built from the `Output` and read back into it.
     Record {
@@ -119,7 +122,34 @@ impl<O> File<O> {
         get: fn(&O) -> &[DeviceBuf<f64>],
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
     ) -> File<O> {
-        let part = Part::Device { get, get_mut };
+        let part = Part::Device {
+            get,
+            get_mut,
+            columns: false,
+        };
+        File {
+            name,
+            shape,
+            part,
+            held: None,
+        }
+    }
+
+    /// A device array of the `Output` held as its columns, one buffer each
+    /// on gpu0, the file's last axis over them, in Fortran order: each
+    /// column downloaded in turn into its place of the pinned staging when
+    /// written, and uploaded in turn from it when loaded (#4389).
+    pub(crate) fn device_columns(
+        name: &'static str,
+        shape: Vec<usize>,
+        get: fn(&O) -> &[DeviceBuf<f64>],
+        get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
+    ) -> File<O> {
+        let part = Part::Device {
+            get,
+            get_mut,
+            columns: true,
+        };
         File {
             name,
             shape,
@@ -298,7 +328,7 @@ where
 pub(crate) fn load<S: Entry>(
     out: &mut S::Output,
     view: &View<'_, MainBus, S>,
-    _: &mut Held<'_>,
+    held: &mut Held<'_>,
     streams: &StepStreams,
     scratch: &Lease<'_>,
 ) -> Status {
@@ -329,10 +359,41 @@ pub(crate) fn load<S: Entry>(
                     fb_io::npy::read_npy_into(&path, &file.shape, data)?;
                 }
             }
-            (Part::Device { get_mut, .. }, Some(span)) => {
+            (
+                Part::Device {
+                    get_mut,
+                    columns: false,
+                    ..
+                },
+                Some(span),
+            ) => {
                 let mut staged = scratch.pinned(GPU0, span);
                 fb_io::npy::read_npy_into(&path, &file.shape, &mut staged)?;
                 upload(streams, get_mut(out), staged)?;
+            }
+            (
+                Part::Device {
+                    get_mut,
+                    columns: true,
+                    ..
+                },
+                Some(span),
+            ) => {
+                let mut staged = scratch.pinned(GPU0, span);
+                fb_io::npy::read_npy_into(&path, &file.shape, &mut staged)?;
+                let end = end_stream::<S>(held, streams)?;
+                // Each column up from the staging's front, the next moved
+                // there once the last's copy is done.
+                for (j, column) in get_mut(out).iter_mut().enumerate() {
+                    let len = column.len();
+                    staged.copy_within(j * len..(j + 1) * len, 0);
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "a step's load waits for each column's upload before the staging's front is reused (docs/programming_model.md, \"Granularity\")"
+                    )]
+                    let back = end.upload(column, staged)?.sync()?;
+                    staged = back;
+                }
             }
             (Part::Record { set, .. }, _) => {
                 let text = std::fs::read_to_string(&path)
@@ -388,6 +449,28 @@ pub(crate) fn write<S: Entry>(
                 } else {
                     fb_io::npy::write_npy(&path, &file.shape, get(out))?;
                 }
+            }
+            (
+                Part::Device {
+                    get, columns: true, ..
+                },
+                Some(span),
+            ) => {
+                let end = end_stream::<S>(held, streams)?;
+                let mut staged = scratch.pinned(GPU0, span);
+                // The last column first, each down into the staging's
+                // front then moved to its place.
+                for (j, column) in get(out).iter().enumerate().rev() {
+                    let len = column.len();
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
+                    )]
+                    let back = end.download(staged, column)?.sync()?;
+                    staged = back;
+                    staged.copy_within(0..len, j * len);
+                }
+                fb_io::npy::write_npy(&path, &file.shape, &staged[..elements(&file.shape)])?;
             }
             (Part::Device { get, .. }, Some(span)) => {
                 let Some(gpu0) = get(out).first() else {

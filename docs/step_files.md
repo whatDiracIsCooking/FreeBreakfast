@@ -294,7 +294,10 @@ load.
   `File` each: a host array, a device array, a JSON record) and its
   `write` is the generic one of `steps/src/files.rs`, which writes each
   host array as it is held and downloads a device array through the
-  step's pinned staging. The ERI's `write` is its own over its list
+  step's pinned staging, gpu0's copy of it, or, for an array held as
+  its columns on gpu0 (`File::device_columns`: a QD coupling's d^CAS and
+  d^PT2 multipliers), each column into its place, one after another; a
+  load uploads them the same way back (#4389). The ERI's `write` is its own over its list
   (`files::own`), each slab from its host rows as they lie.
 - **B is written from the host slab**, and the conventional slabs from
   theirs, in one sequential write a file at the end of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
