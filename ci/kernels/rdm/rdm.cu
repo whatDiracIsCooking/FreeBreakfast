@@ -18,8 +18,8 @@
 // this library's link words) are four more: the gather of R and L2, one thread
 // a link of K's own and, for L2, the intermediate string's links after it, an
 // alpha launch then a beta one, each element summed in a determinant's
-// thread's order; the consume's copy of (tu|vw); and once after the tiles, fdm2
-// and PySCF's wedge reconstruction, one thread an element or a pair. The
+// thread's order; the consume's copy of (tu|vw); and once after the tiles, fdm2,
+// one thread an element. The
 // gemms between them are on the crate's side. A link a+_p a_q |K> = s |J> of
 // K is <J| E_pq |K> = s and also <K| E_qp |J> = s, so R reads K's own lists
 // and no reverse table exists.
@@ -39,8 +39,7 @@
 // the port of experimental/rdm3_digests' spin_fold.cu): over one set for both
 // spins and vectors of one declared swap parity, a column is a triangle
 // element, each off-diagonal one scaled by sqrt(2), while the vectors stay in
-// the full layout; fb_ci_rdm3_fold_pack packs the other vector of the
-// transition build's gemvs onto that triangle.
+// the full layout.
 //
 // The forward builds run one hop at a time (#4235, the port of
 // experimental/rdm3_digests' fused.cu and combined.cu): Φ[J, pq] =
@@ -48,9 +47,11 @@
 // B = [R | W_ca | W_ac] (or R alone) over a column's own links, one warp a
 // column summing in shared memory, each W term a row of Φ̃ = Φ consume^T,
 // and L2 from a column's alpha and beta link of each pair, found through
-// a pair index, each a row of Φ; after the tiles a scatter moves the one
-// gemm's Out into the n⁶ tensors. The two-hop gather stays for the
-// adjoints.
+// a pair index, each a row of Φ, over the pair wedge's rows (pq) >= (rs)
+// alone (#4236, the port of experimental/rdm3_digests' pair_wedge.cu); after
+// the tiles dm2 is traced from the one gemm's Out and every n⁶ tensor is
+// rebuilt from Out, the rows (pq) < (rs) from the commutator. The two-hop
+// gather stays for the adjoints.
 //
 // Under rdm.h's extern "C", enqueue-only launch wrappers (docs/gpu_layer.md,
 // "From bridge to C ABI"), so the status is the C ABI's wwr_get_last_error()
@@ -309,24 +310,6 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The full-layout vector c over one set of m strings packed onto its
-// triangle, packed[a (a + 1) / 2 + b] = c(a, b), a >= b, times sqrt(2) off
-// the diagonal: the other vector of the folded gather's gemvs. Unlike the
-// sigma's pack, which keeps the symmetric part alone, it reads c(a, b) as
-// stored, so an odd vector packs as faithfully as an even one.
-__global__ void __launch_bounds__(kFourWarps)
-    rdm3_fold_pack_kernel(const int32_t m, const double *const c, double *const packed) {
-  const int64_t element = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
-  if (element >= static_cast<int64_t>(m) * (m + 1) / 2) {
-    return;
-  }
-  int32_t a = 0;
-  int32_t b = 0;
-  triangle_strings(static_cast<int32_t>(element), a, b);
-  const double scale = a != b ? kSqrt2 : 1.0;
-  packed[element] = scale * c[(static_cast<size_t>(a) * static_cast<size_t>(m)) + b];
-}
-
 // The most orbitals the one-hop kernels take (#4235): B's row of one
 // determinant, 3 n² doubles, four warps' of it in shared memory, 24 KiB at
 // the bound.
@@ -478,11 +461,37 @@ __device__ int64_t indexed(const double entry, const int32_t count, double &sign
   return static_cast<int64_t>(magnitude) - 1;
 }
 
-// L2[k, rs, pq] = <c| E_pq E_rs |K> of column begin + k, n⁴ doubles a column
-// (rs-major), times its weight: from K's alpha and then its beta link of
+// The wedge's row of the pair (pq, rs), pq >= rs, rs-major over nn = n²
+// pairs: o(rs) + pq - rs, o(rs) = rs nn - rs (rs - 1) / 2, so a run of rows
+// is one rs and consecutive pq.
+__device__ int64_t wedge_row(const int64_t nn, const int64_t pq, const int64_t rs) {
+  return (rs * nn) - ((rs * (rs - 1)) / 2) + (pq - rs);
+}
+
+// The pair (pq, rs) of the wedge's row j, the inverse of wedge_row: rs the
+// largest with o(rs) <= j, from the quadratic's root and corrected by one
+// either way for its rounding.
+__device__ void wedge_pairs(const int64_t nn, const int64_t j, int64_t &pq, int64_t &rs) {
+  const auto b = static_cast<double>((2 * nn) + 1);
+  rs = static_cast<int64_t>((b - sqrt((b * b) - (8.0 * static_cast<double>(j)))) / 2.0);
+  const auto o = [nn](const int64_t r) { return (r * nn) - ((r * (r - 1)) / 2); };
+  rs = rs < 0 ? 0 : (rs >= nn ? nn - 1 : rs);
+  while (rs > 0 && o(rs) > j) {
+    --rs;
+  }
+  while (rs + 1 < nn && o(rs + 1) <= j) {
+    ++rs;
+  }
+  pq = rs + (j - o(rs));
+}
+
+// L2[k, w(pq, rs)] = <c| E_pq E_rs |K> of column begin + k over the wedge's
+// rows alone, pq >= rs (#4236), n² (n² + 1) / 2 doubles a column, rs-major
+// (wedge_row), times its weight: from K's alpha and then its beta link of
 // pair rs (the pair indices), each adding s Φ[J, pq]. One thread an
-// element, pq fastest, so a warp reads a contiguous run of one of Φ's rows
-// and writes one of L2's; every element is written once.
+// element, the grid over the wedge's rows alone, so a warp reads a
+// contiguous run of one of Φ's rows and writes one of L2's; every element
+// is written once.
 template <bool Folded>
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_one_hop_l2_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
@@ -490,14 +499,15 @@ __global__ void __launch_bounds__(kFourWarps)
                            const int32_t begin, const int32_t width, const double *const phi,
                            double *const l2) {
   const int64_t nn = static_cast<int64_t>(n) * n;
-  const int64_t n4 = nn * nn;
-  const int64_t items = n4 * width;
+  const int64_t rows = (nn * (nn + 1)) / 2;
+  const int64_t items = rows * width;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
   for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
        at += stride) {
-    const int64_t k = at / n4;
-    const int64_t rs = (at / nn) % nn;
-    const int64_t pq = at % nn;
+    const int64_t k = at / rows;
+    int64_t pq = 0;
+    int64_t rs = 0;
+    wedge_pairs(nn, at % rows, pq, rs);
     int32_t ka = 0;
     int32_t kb = 0;
     const double scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
@@ -515,28 +525,90 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// x_b[pq, rs, tu] = out[(rs n² + pq) tensors n² + b n² + tu], n⁶ row-major
-// each, for the tensors (one or three) of Out, column-major tensors n² × n⁴.
-// One thread an element of x_0.
+// Out's element of tensor `tensor` at (pq, rs, tu), pq >= rs: Out is
+// column-major tensors n² × n² (n² + 1) / 2, one column a wedge row.
+__device__ double out_at(const double *const out, const int64_t nn, const int64_t ld,
+                         const int64_t tensor, const int64_t pq, const int64_t rs,
+                         const int64_t tu) {
+  return out[(wedge_row(nn, pq, rs) * ld) + (tensor * nn) + tu];
+}
+
+// The n⁶ tensor x[ab, cd, tu] of Out's tensor `tensor` and the commutator's
+// Y, n⁴: Out's own element for ab >= cd, and for ab < cd, from
+// [E_ab, E_cd] = δ_bc E_ad − δ_da E_cb,
+//   x[ab, cd, tu] = x[cd, ab, tu] − δ_da Y[cb, tu] + δ_bc Y[ad, tu].
+// One thread an element.
 __global__ void __launch_bounds__(kFourWarps)
-    rdm3_scatter_kernel(const int64_t n, const int32_t tensors, const double *const out,
-                        double *const x0, double *const x1, double *const x2) {
+    rdm3_rebuild_kernel(const int64_t n, const int32_t tensors, const int32_t tensor,
+                        const double *const out, const double *const y, double *const x) {
   const int64_t nn = n * n;
   const int64_t n6 = nn * nn * nn;
   const int64_t ld = tensors * nn;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
   for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < n6;
        at += stride) {
-    const int64_t pq = at / (nn * nn);
-    const int64_t rs = (at / nn) % nn;
+    const int64_t ab = at / (nn * nn);
+    const int64_t cd = (at / nn) % nn;
     const int64_t tu = at % nn;
-    const double *const from = out + ((((rs * nn) + pq) * ld) + tu);
-    x0[at] = from[0];
-    if (tensors == 3) {
-      x1[at] = from[nn];
-      x2[at] = from[2 * nn];
+    if (ab >= cd) {
+      x[at] = out_at(out, nn, ld, tensor, ab, cd, tu);
+      continue;
+    }
+    const int64_t a = ab / n;
+    const int64_t b = ab % n;
+    const int64_t c = cd / n;
+    const int64_t d = cd % n;
+    double v = out_at(out, nn, ld, tensor, cd, ab, tu);
+    if (d == a) {
+      v -= y[(((c * n) + b) * nn) + tu];
+    }
+    if (b == c) {
+      v += y[(((a * n) + d) * nn) + tu];
+    }
+    x[at] = v;
+  }
+}
+
+// dm2[ab, cd], n⁴, of N electrons in the ket from Out's tensor 0, its dm3,
+// and dm1: for ab >= cd, the trace over the last pair,
+// Σ_t dm3[ab, cd, tt] / N (E_tt summed is N̂ on the ket); for ab < cd, from
+// the commutator with dm1 as dm3's rebuild takes it with dm2. Zero for no
+// electrons. One thread an element.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_traced_dm2_kernel(const int64_t n, const int32_t electrons, const int32_t tensors,
+                           const double *const out, const double *const dm1, double *const dm2) {
+  const int64_t nn = n * n;
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (at >= nn * nn) {
+    return;
+  }
+  if (electrons == 0) {
+    dm2[at] = 0.0;
+    return;
+  }
+  const int64_t ld = tensors * nn;
+  const int64_t ab = at / nn;
+  const int64_t cd = at % nn;
+  const int64_t hi = ab >= cd ? ab : cd;
+  const int64_t lo = ab >= cd ? cd : ab;
+  double trace = 0.0;
+  for (int64_t t = 0; t < n; ++t) {
+    trace += out_at(out, nn, ld, 0, hi, lo, t * (n + 1));
+  }
+  double v = trace / static_cast<double>(electrons);
+  if (ab < cd) {
+    const int64_t a = ab / n;
+    const int64_t b = ab % n;
+    const int64_t c = cd / n;
+    const int64_t d = cd % n;
+    if (d == a) {
+      v -= dm1[(c * n) + b];
+    }
+    if (b == c) {
+      v += dm1[(a * n) + d];
     }
   }
+  dm2[at] = v;
 }
 
 __global__ void __launch_bounds__(kFourWarps)
@@ -638,9 +710,14 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The adjoint's kernels, the transposes of the four above, forked from
-// cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu's *_adjoint kernels over this
-// library's link words and (tu|vw) row-major.
+// The adjoint's kernels, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu's
+// *_adjoint kernels over this library's link words and (tu|vw) row-major:
+// the transposes of the two-hop gather, the consume and fdm2 above, and of
+// PySCF's wedge reconstruction, f3's rows of first index below its third
+// from the rows above through each order's fdm2. The forward build takes
+// those rows, and the ones of equal first and third index and second below
+// fourth, from the same commutator over the pair wedge; the function is the
+// same, so these are its transposes as they were.
 
 // The wedge's transpose onto f3 before it: one thread an element. The wedge
 // copied raw[i, c, j, b, d, e] (i > j) onto f3[j, b, i, c, d, e] and overwrote
@@ -961,18 +1038,6 @@ fb_ci_rdm3_gather(const wwr_stream stream, const bool folded, const int32_t n,
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status fb_ci_rdm3_fold_pack(const wwr_stream stream, const int32_t m,
-                                                 const double *const c, double *const packed) {
-  using namespace free_breakfast::ci::device;
-  if (m < 1 || c == nullptr || packed == nullptr) {
-    return FB_LAUNCH_INVALID_ARGUMENT;
-  }
-  const int64_t elements = int64_t{m} * (m + 1) / 2;
-  rdm3_fold_pack_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
-                          static_cast<::wwr::wwrStream_t>(stream)>>>(m, c, packed);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
-}
-
 namespace free_breakfast::ci::device {
 namespace {
 
@@ -1080,18 +1145,33 @@ fb_ci_rdm3_gather_l2(const wwr_stream stream, const bool folded, const int32_t n
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status fb_ci_rdm3_scatter(const wwr_stream stream, const int32_t n,
-                                               const int32_t tensors, const double *const out,
-                                               double *const x0, double *const x1,
-                                               double *const x2) {
+extern "C" fb_launch_status fb_ci_rdm3_rebuild(const wwr_stream stream, const int32_t n,
+                                               const int32_t tensors, const int32_t tensor,
+                                               const double *const out, const double *const y,
+                                               double *const x) {
   using namespace free_breakfast::ci::device;
-  if (n < 1 || n > kMaxOneHopOrbitals || (tensors != 1 && tensors != 3) || out == nullptr ||
-      x0 == nullptr || (tensors == 3 && (x1 == nullptr || x2 == nullptr))) {
+  if (n < 1 || n > kMaxOneHopOrbitals || (tensors != 1 && tensors != 3) || tensor < 0 ||
+      tensor >= tensors || out == nullptr || y == nullptr || x == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t n6 = int64_t{n} * n * n * n * n * n;
-  rdm3_scatter_kernel<<<capped(n6), free_breakfast::kFourWarps, 0,
-                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, tensors, out, x0, x1, x2);
+  rdm3_rebuild_kernel<<<capped(n6), free_breakfast::kFourWarps, 0,
+                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, tensors, tensor, out, y, x);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_traced_dm2(const wwr_stream stream, const int32_t n,
+                                                  const int32_t electrons, const int32_t tensors,
+                                                  const double *const out, const double *const dm1,
+                                                  double *const dm2) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || electrons < 0 || (tensors != 1 && tensors != 3) ||
+      out == nullptr || dm1 == nullptr || dm2 == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  rdm3_traced_dm2_kernel<<<blocks(int64_t{n} * n * n * n), free_breakfast::kFourWarps, 0,
+                           static_cast<::wwr::wwrStream_t>(stream)>>>(n, electrons, tensors, out,
+                                                                      dm1, dm2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

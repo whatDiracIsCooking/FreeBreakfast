@@ -96,18 +96,6 @@ fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, int32_t n, in
                                    int32_t width, const double *bra, const double *ket, double *r,
                                    double *l2);
 
-/// The full-layout vector c, m x m doubles over one set of m strings for
-/// both spins, packed onto its triangle into packed, m (m + 1) / 2 doubles,
-/// on stream: packed[a (a + 1) / 2 + b] = c[a m + b] for a >= b, times
-/// sqrt(2) for a > b, c(a, b) as stored whatever its parity. The other
-/// vector of a folded fb_ci_rdm3_gather's gemvs. One thread an element. Both
-/// pointers are device pointers, apart.
-///
-/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an m below 1
-/// or a null pointer; otherwise the launch's status. Launch errors only.
-fb_launch_status fb_ci_rdm3_fold_pack(wwr_stream stream, int32_t m, const double *c,
-                                      double *packed);
-
 /// Phi of every determinant of the full-layout vector c, on stream, in
 /// doubles: Phi[J, p n + q] = <c| E_pq |J> = sum s c_I over J's alpha links
 /// (its beta string held) and then its beta links, each a+_p a_q |J> = s |I>,
@@ -171,16 +159,18 @@ fb_launch_status fb_ci_rdm3_gather_b(wwr_stream stream, bool folded, bool with_w
                                      int32_t beta_per, int32_t begin, int32_t width,
                                      const double *c, const double *phi_tilde, double *b);
 
-/// The one-hop L2 of columns begin to begin + width - 1, on stream, in
-/// doubles: L2[K, (r n + s) n^2 + p n + q] = <c| E_pq E_rs |K>, width x n^4
-/// row-major, overwritten, from K's alpha link and then its beta link of the
+/// The one-hop L2 of columns begin to begin + width - 1 over the pair
+/// wedge's rows alone, on stream, in doubles: L2[K, o(rs) + pq - rs] =
+/// <c| E_pq E_rs |K> for pq = p n + q >= rs = r n + s, o(rs) = rs n^2 -
+/// rs (rs - 1) / 2 (rs-major), width x n^2 (n^2 + 1) / 2 row-major,
+/// overwritten, from K's alpha link and then its beta link of the
 /// pair (r, s), each J reached with sign s adding s phi[J, pq] (phi
 /// fb_ci_rdm3_gather_phi's of c, n_alpha n_beta x n^2). alpha_index and
 /// beta_index are fb_ci_rdm3_pair_index's over the alpha and the beta set,
 /// n_alpha x n^2 and n_beta x n^2; an entry naming no string of its set is
 /// none. Folded as fb_ci_rdm3_gather_b, each off-diagonal row scaled by
-/// sqrt(2). One thread an element, written once. Every pointer is a device
-/// pointer, and l2 overlaps none of the others.
+/// sqrt(2). One thread an element of the wedge, written once. Every pointer is
+/// a device pointer, and l2 overlaps none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 16, an n_alpha or n_beta below 1, folded over n_alpha other than
@@ -192,18 +182,39 @@ fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, bool folded, int32_t n,
                                       const double *beta_index, int32_t begin, int32_t width,
                                       const double *phi, double *l2);
 
-/// The one-hop digest's Out into tensors (1 or 3), on stream, in
-/// doubles: x_b[(p n + q) n^4 + (r n + s) n^2 + tu] = out[((r n + s) n^2 +
-/// p n + q) tensors n^2 + b n^2 + tu], each n^6 row-major and overwritten,
-/// from out, column-major tensors n^2 x n^4 (Out += B L2^T). x1 and x2 are
-/// unread for one tensor. One thread an element. Every pointer is a device
-/// pointer, and the tensors overlap none of the others.
+/// The n^6 tensor x, row-major and overwritten, of tensor `tensor` (0 to
+/// tensors - 1) of the one-hop digest's Out, on stream, in doubles: out is
+/// column-major tensors n^2 x n^2 (n^2 + 1) / 2 (Out += B L2^T), a column
+/// each pair-wedge row (pq, rs), pq >= rs, at o(rs) + pq - rs with o(rs) =
+/// rs n^2 - rs (rs - 1) / 2, rows tensor n^2 + tu. Element (ab, cd, tu) is
+/// Out's for ab >= cd, and for ab < cd, by the commutator
+/// [E_ab, E_cd] = delta_bc E_ad - delta_da E_cb, Out's (cd, ab, tu) minus
+/// delta_da y[cb, tu] plus delta_bc y[ad, tu], y the n^4 tensor of one
+/// excitation fewer: dm2 for dm3, an order's fdm2 for its f3. One thread an
+/// element. Every pointer is a device pointer, and x overlaps neither of
+/// the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 16, tensors other than 1 or 3, or a null pointer (x1's and x2's
-/// only for three tensors); otherwise the launch's status. Launch errors only.
-fb_launch_status fb_ci_rdm3_scatter(wwr_stream stream, int32_t n, int32_t tensors,
-                                    const double *out, double *x0, double *x1, double *x2);
+/// or past 16, tensors other than 1 or 3, a tensor outside them, or a null
+/// pointer; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_rebuild(wwr_stream stream, int32_t n, int32_t tensors, int32_t tensor,
+                                    const double *out, const double *y, double *x);
+
+/// dm2, n^4 row-major and overwritten, from the dm3 in tensor 0 of the
+/// one-hop digest's Out (fb_ci_rdm3_rebuild's layout) and dm1, n^2, on
+/// stream, in doubles, for a ket of electrons electrons: dm2[ab, cd] for
+/// ab >= cd is sum_t dm3[ab, cd, tt] / electrons, the sum over t of E_tt
+/// being the number operator on the ket, and for ab < cd the commutator's
+/// with dm1 as fb_ci_rdm3_rebuild takes it; all zero for no electrons. One
+/// thread an element. Every pointer is a device pointer, and dm2 overlaps
+/// neither of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, negative electrons, tensors other than 1 or 3, or a null
+/// pointer; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_traced_dm2(wwr_stream stream, int32_t n, int32_t electrons,
+                                       int32_t tensors, const double *out, const double *dm1,
+                                       double *dm2);
 
 /// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
 /// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'
@@ -239,12 +250,15 @@ fb_launch_status fb_ci_rdm3_fdm2(wwr_stream stream, bool ac, int32_t n, const do
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64 or a null pointer; otherwise the launch's status. Launch
-/// errors only.
+/// errors only. fb-ci's own build takes these rows through fb_ci_rdm3_rebuild;
+/// the prototypes of experimental/rdm3_digests call this.
 fb_launch_status fb_ci_rdm3_wedge(wwr_stream stream, int32_t n, const double *fdm2, double *f3);
 
-/// The wedge's transpose for one order, on stream, in doubles: from f3_bar, the
-/// bar on fb_ci_rdm3_wedge's f3 (n^6 row-major), raw_bar, the bar on f3 before the
-/// wedge (n^6), and fdm2_bar, the bar on that order's fdm2 (n^4), both
+/// The transpose of PySCF's wedge reconstruction for one order, on stream, in
+/// doubles (the reconstruction sets f3[j, b, i, c, d, e] = f3[i, c, j, b, d, e]
+/// for i > j, then adds fdm2[j, c, d, e] to f3[j, i, i, c, d, e] and takes
+/// fdm2[i, b, d, e] from f3[j, b, i, j, d, e]): from f3_bar, the bar on f3
+/// (n^6 row-major), raw_bar, the bar on f3 before the reconstruction (n^6), and fdm2_bar, the bar on that order's fdm2 (n^4), both
 /// overwritten. raw_bar[i, c, j, b, d, e] is zero for i < j, f3_bar's element
 /// for i = j, and f3_bar[i, c, j, b, d, e] + f3_bar[j, b, i, c, d, e] for
 /// i > j; fdm2_bar[i, b, d, e] = sum_{j > i} f3_bar[i, j, j, b, d, e] -

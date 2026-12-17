@@ -1,7 +1,7 @@
 //! The rdm family's launches (`ci/kernels/rdm/rdm.h`): the gather of D over
 //! the unpacked orbital pairs and Γ's assembly; and the 3-RDM's gather of R
-//! and L2, the consume's copy of (tu|vw), fdm2 and the wedge, and their
-//! transposes for the adjoints. Each gather
+//! and L2, two hops and one, the consume's copy of (tu|vw), fdm2, the traced
+//! dm2 and the pair wedge's rebuild, and the transposes for the adjoints. Each gather
 //! skips a link outside its set or the orbitals, so what a launch trusts is
 //! the lengths of the slices it is handed against the counts it is given,
 //! which its contracts check.
@@ -10,16 +10,16 @@ use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, PartMut, ScopedDevice, launch_status, write_address,
+    DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
 use super::sigma::{MAX_ORBITALS, per, rows};
 use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
-    fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_fold_pack, fb_ci_rdm3_gather,
-    fb_ci_rdm3_gather_adjoint, fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi,
-    fb_ci_rdm3_pair_index, fb_ci_rdm3_scatter, fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
+    fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather, fb_ci_rdm3_gather_adjoint,
+    fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi, fb_ci_rdm3_pair_index,
+    fb_ci_rdm3_rebuild, fb_ci_rdm3_traced_dm2, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -181,36 +181,6 @@ pub(crate) fn gather_r_l2(
         )
     };
     launch_status("fb_ci_rdm3_gather", launch)
-}
-
-/// The full-layout vector `c`, `m²` over one set of `m` strings for both
-/// spins, packed onto its triangle into `packed`, `m (m + 1) / 2`: element
-/// `(a, b)`, `a ≥ b`, is `c(a, b)` as stored, times √2 off the diagonal
-/// (`fb_ci_rdm3_fold_pack`), the other vector of a folded
-/// [`gather_r_l2`]'s gemvs. Enqueue-only.
-///
-/// # Errors
-/// The launch's failure.
-#[requires(le!(1, m) && fits_i32!(m), "a string, its count a 32-bit index")]
-#[requires(
-    le!(m * m, c.len()) && le!(m * (m + 1) / 2, packed.len()),
-    "c holds the vector and packed its triangle"
-)]
-#[track_caller]
-pub(crate) fn fold_pack(
-    gpu: &GpuResources,
-    m: usize,
-    c: &impl DeviceSlice<f64>,
-    packed: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let _current = ScopedDevice::new(gpu.physical());
-    let packed = write_address(packed);
-    // SAFETY: `c` holds the m² vector and `packed` its triangle (the
-    // contracts); `packed` has no other user until the work enqueued here
-    // finishes, so it is apart from `c`.
-    let launch =
-        || unsafe { fb_ci_rdm3_fold_pack(gpu.stream().raw(), m as i32, c.as_ptr(), packed) };
-    launch_status("fb_ci_rdm3_fold_pack", launch)
 }
 
 /// The most orbitals the one-hop kernels take (`fb_ci_rdm3_gather_b`'s row
@@ -375,8 +345,9 @@ pub(crate) fn gather_b(
     launch_status("fb_ci_rdm3_gather_b", launch)
 }
 
-/// The one-hop L2 of columns `[begin, begin + width)` into `l2`,
-/// `width × n⁴` row-major `(K, rs, pq)`, overwritten, from `phi`
+/// The one-hop L2 of columns `[begin, begin + width)` over the pair wedge's
+/// rows `(pq) ≥ (rs)` into `l2`, `width × wedge_rows(n)` row-major, rs-major
+/// within a column, overwritten, from `phi`
 /// ([`gather_phi`]'s) through the two sets' pair indices
 /// ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `folded` as
 /// [`gather_r_l2`]'s. Enqueue-only.
@@ -399,7 +370,7 @@ pub(crate) fn gather_b(
     "the indices hold the sets'"
 )]
 #[requires(le!(rows(false, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
-#[requires(le!(width * n.pow(4), l2.len()), "l2 holds the tile's L2")]
+#[requires(le!(width * wedge_rows(n), l2.len()), "l2 holds the tile's L2")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_l2(
@@ -437,56 +408,102 @@ pub(crate) fn gather_l2(
     launch_status("fb_ci_rdm3_gather_l2", launch)
 }
 
-/// Out, column-major `blocks n² × n⁴` with one or three blocks, into
-/// `x0` and, for three, the two of `rest`, each `n⁶` row-major and
-/// overwritten (`fb_ci_rdm3_scatter`). Enqueue-only.
+/// The doubles of the pair wedge's rows over `n` orbitals, `(pq) ≥ (rs)`:
+/// `n² (n² + 1) / 2`, a one-hop L2 column's and Out's columns.
+pub(crate) fn wedge_rows(n: usize) -> usize {
+    n * n * (n * n + 1) / 2
+}
+
+/// The `n⁶` tensor `x` of tensor `block` of Out, column-major
+/// `tensors n² × wedge_rows(n)`, its rows `(pq) < (rs)` through the
+/// commutator with `y`, `n⁴` (`fb_ci_rdm3_rebuild`). Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure.
+/// The launch's failure, or its refusal (a block past the tensors, other
+/// than one or three tensors).
 #[requires(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(
-    le!(n.pow(6) * if rest.is_some() { 3 } else { 1 }, out.len()) && le!(n.pow(6), x0.len()),
-    "out holds its blocks and x0 n⁶"
+    le!(tensors * n * n * wedge_rows(n), out.len())
+        && le!(n.pow(4), y.len())
+        && le!(n.pow(6), x.len()),
+    "out holds its tensors, y n⁴ and x n⁶"
 )]
-#[requires(
-    le!(n.pow(6), rest.as_ref().map_or(usize::MAX, |(x1, _)| x1.len()))
-        && le!(n.pow(6), rest.as_ref().map_or(usize::MAX, |(_, x2)| x2.len())),
-    "x1 and x2, when given, hold n⁶"
-)]
-#[allow(clippy::type_complexity, reason = "the two other blocks' tensors")]
 #[track_caller]
-pub(crate) fn scatter(
+pub(crate) fn rebuild(
     gpu: &GpuResources,
     n: usize,
+    (tensors, block): (usize, usize),
     out: &impl DeviceSlice<f64>,
-    x0: &mut impl DeviceSliceMut<f64>,
-    rest: Option<(&mut PartMut<'_, f64>, &mut PartMut<'_, f64>)>,
+    y: &impl DeviceSlice<f64>,
+    x: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let blocks = if rest.is_some() { 3 } else { 1 };
-    let x0 = write_address(x0);
-    let (x1, x2) = rest.map_or((std::ptr::null_mut(), std::ptr::null_mut()), |(x1, x2)| {
-        (write_address(x1), write_address(x2))
-    });
-    // SAFETY: `out` holds its blocks and each tensor n⁶ (the contracts), and
-    // the kernel writes x1 and x2 only for three blocks. The tensors have no
-    // other user until the work enqueued here finishes, so they are apart
-    // from `out` and from each other.
+    let x = write_address(x);
+    // SAFETY: `out` holds its tensors, `y` n⁴ and `x` n⁶ (the contracts),
+    // and the kernel refuses a block past the tensors. `x` has no other user
+    // until the work enqueued here finishes, so it is apart from what it
+    // reads.
     let launch = || unsafe {
-        fb_ci_rdm3_scatter(
+        fb_ci_rdm3_rebuild(
             gpu.stream().raw(),
             n as i32,
-            blocks,
+            tensors as i32,
+            block as i32,
             out.as_ptr(),
-            x0,
-            x1,
-            x2,
+            y.as_ptr(),
+            x,
         )
     };
-    launch_status("fb_ci_rdm3_scatter", launch)
+    launch_status("fb_ci_rdm3_rebuild", launch)
+}
+
+/// dm2 into `dm2`, `n⁴`, traced from the dm3 in Out's tensor 0 (of
+/// `tensors`) over a ket of `electrons` electrons, its rows `(ab) < (cd)`
+/// through the commutator with `dm1`, `n²` (`fb_ci_rdm3_traced_dm2`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (other than one or three tensors).
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(fits_i32!(electrons), "the electrons fit a 32-bit count")]
+#[requires(
+    le!(tensors * n * n * wedge_rows(n), out.len())
+        && le!(n * n, dm1.len())
+        && le!(n.pow(4), dm2.len()),
+    "out holds its tensors, dm1 n² and dm2 n⁴"
+)]
+#[track_caller]
+pub(crate) fn traced_dm2(
+    gpu: &GpuResources,
+    n: usize,
+    (electrons, tensors): (usize, usize),
+    out: &impl DeviceSlice<f64>,
+    dm1: &impl DeviceSlice<f64>,
+    dm2: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let dm2 = write_address(dm2);
+    // SAFETY: `out` holds its tensors, `dm1` n² and `dm2` n⁴ (the
+    // contracts); `dm2` has no other user until the work enqueued here
+    // finishes, so it is apart from what it reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_traced_dm2(
+            gpu.stream().raw(),
+            n as i32,
+            electrons as i32,
+            tensors as i32,
+            out.as_ptr(),
+            dm1.as_ptr(),
+            dm2,
+        )
+    };
+    launch_status("fb_ci_rdm3_traced_dm2", launch)
 }
 
 /// The consume's copy of (tu|vw), `consume[x, a, p, q] = (ax|qp)`, `n⁴`
@@ -552,32 +569,6 @@ pub(crate) fn fdm2(
         )
     };
     launch_status("fb_ci_rdm3_fdm2", launch)
-}
-
-/// PySCF's wedge reconstruction of one order's `f3`, `n⁶`, in place, from
-/// its `fdm2`, `n⁴` (`fb_ci_rdm3_wedge`). Enqueue-only.
-///
-/// # Errors
-/// The launch's failure.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
-#[requires(
-    le!(n.pow(4), fdm2.len()) && le!(n.pow(6), f3.len()),
-    "fdm2 holds n⁴ and f3 n⁶"
-)]
-#[track_caller]
-pub(crate) fn wedge(
-    gpu: &GpuResources,
-    n: usize,
-    fdm2: &impl DeviceSlice<f64>,
-    f3: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let _current = ScopedDevice::new(gpu.physical());
-    let f3 = write_address(f3);
-    // SAFETY: `fdm2` holds n⁴ doubles and `f3` n⁶ (the contracts); `f3` has
-    // no other user until the work enqueued here finishes, so it is apart
-    // from `fdm2`.
-    let launch = || unsafe { fb_ci_rdm3_wedge(gpu.stream().raw(), n as i32, fdm2.as_ptr(), f3) };
-    launch_status("fb_ci_rdm3_wedge", launch)
 }
 
 /// The wedge's transpose for one order: from `f3_bar`, `n⁶`, the bar on f3

@@ -563,8 +563,7 @@ fn the_folded_builds_match_the_full_walk() {
             tiles(n_det),
             "rdm3 of neither parity, width {width}"
         );
-        // The transition's two packed triangles are among its fixed regions.
-        let scratch = trans_scratch(n, n_det, 2 * n_tri, width);
+        let scratch = trans_scratch(n, n_det, width);
         for (name, (bra, ket), parity) in [
             ("even", (&even, &even2), Parity::Even),
             ("odd", (&odd, &odd2), Parity::Odd),
@@ -725,13 +724,13 @@ fn run_trans_as(
 }
 
 /// The scratch [`trans_rdm3`] takes over `n` orbitals and `n_det`
-/// determinants for a tile of `width`, `packed` of it a folded build's two
-/// triangles: the bra's Φ (`n² n_det`), the two pair indices
-/// (`2 n² C(n, ⌊n/2⌋)`), Out (`n⁶`) and dm2 before its transpose (`n⁴`),
-/// then R and L2, `n² + n⁴` doubles a determinant.
-fn trans_scratch(n: usize, n_det: usize, packed: usize, width: usize) -> usize {
+/// determinants for a tile of `width`: the bra's Φ (`n² n_det`), the two
+/// pair indices (`2 n² C(n, ⌊n/2⌋)`) and Out (`n² P`, P the pair wedge's
+/// `n² (n² + 1) / 2` rows), then R and L2, `n² + P` doubles a determinant.
+fn trans_scratch(n: usize, n_det: usize, width: usize) -> usize {
     let strings = binomial(n as i32, (n / 2) as i32) as usize;
-    n * n * n_det + 2 * n * n * strings + n.pow(6) + n.pow(4) + packed + width * (n * n + n.pow(4))
+    let rows = n * n * (n * n + 1) / 2;
+    n * n * n_det + 2 * n * n * strings + n * n * rows + width * (n * n + rows)
 }
 
 /// Against the QD-NEVPT2 goldens: on each case of `qd_nevpt2.json`, every
@@ -786,7 +785,7 @@ fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
                         &gpu,
                         (&alpha, &beta),
                         (root(i), root(j)),
-                        trans_scratch(n, n_det, 0, width),
+                        trans_scratch(n, n_det, width),
                     );
                     let what = format!("{name}, pair ({i}, {j}), width {width}");
                     assert_eq!(tiles, Ok(n_det.div_ceil(width)), "{what}");
@@ -830,7 +829,7 @@ fn trans_rdm3_at_bra_equal_ket_is_rdm3s_dm3() {
             &gpu,
             sets,
             (&case.ci, &case.ci),
-            trans_scratch(n, n_det, 0, n_det),
+            trans_scratch(n, n_det, n_det),
         );
         assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
         let err = relative(&got[2], &one[0]);
@@ -869,7 +868,7 @@ fn trans_rdm3_over_open_shells_matches_the_host_oracles() {
         let dm1 = host_trans_rdm1(&alpha, &beta, &bra, &ket);
         let (dm2, dm3) = host_trans_rdm3(&alpha, &beta, &bra, &ket);
         for width in [n_det, 7] {
-            let scratch = trans_scratch(n, n_det, 0, width);
+            let scratch = trans_scratch(n, n_det, width);
             let (tiles, got) = run_trans(&budget, &gpu, (&alpha, &beta), (&bra, &ket), scratch);
             let what = format!("n {n}, ({na}, {nb}), width {width}");
             assert_eq!(tiles, Ok(n_det.div_ceil(width.min(n_det))), "{what}");
@@ -904,13 +903,13 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
     let n_det = alpha.count() * beta.count();
     let mut state = 76;
     let c = unit(n_det + 1, &mut state);
-    let whole = trans_scratch(n, n_det, 0, n_det);
+    let whole = trans_scratch(n, n_det, n_det);
     let fit = &c[..n_det];
     let refusals = [
         (
             fit,
             fit,
-            trans_scratch(n, n_det, 0, 1) - 1,
+            trans_scratch(n, n_det, 1) - 1,
             ErrorKind::Unsupported,
         ),
         (fit, fit, 0, ErrorKind::Unsupported),
@@ -932,7 +931,7 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         &gpu,
         (&alpha, &beta),
         (fit, fit),
-        trans_scratch(n, n_det, 0, 1),
+        trans_scratch(n, n_det, 1),
     );
     assert_eq!(tiles, Ok(n_det));
 }
@@ -1359,13 +1358,8 @@ fn trans_rdm3_adjoint_is_dual_to_trans_rdm3() {
         let d = unit(n_det, &mut state);
         let dm3_bar = random_tensor(n.pow(6), &mut state);
         let dm3 = |(b, k): (&[f64], &[f64])| {
-            let (tiles, [_, _, dm3]) = run_trans(
-                &budget,
-                &gpu,
-                sets,
-                (b, k),
-                trans_scratch(n, n_det, 0, n_det),
-            );
+            let (tiles, [_, _, dm3]) =
+                run_trans(&budget, &gpu, sets, (b, k), trans_scratch(n, n_det, n_det));
             assert_eq!(tiles, Ok(1));
             dm3
         };
