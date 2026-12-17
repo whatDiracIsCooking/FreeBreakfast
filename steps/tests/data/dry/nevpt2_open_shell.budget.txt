@@ -11,17 +11,17 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                       13.69 KiB            -     9.19 KiB
 outputs (sum)              2.37 MiB   615.75 KiB     9.73 KiB
-scratch (packed)           1.08 MiB   285.00 KiB            -
-  plain sum                2.29 MiB   639.50 KiB            -
-  lower bound              1.08 MiB   285.00 KiB            -
+scratch (packed)           1.08 MiB   285.75 KiB            -
+  plain sum                2.29 MiB   640.25 KiB            -
+  lower bound              1.08 MiB   285.75 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.74 MiB   900.75 KiB     9.73 KiB
+total                    131.74 MiB   901.50 KiB     9.73 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 1.08 MiB, plain sum 2.29 MiB, lower bound 1.08 MiB (nevpt2)
-  casscf                 617.25 KiB at offset 0 B
+  casscf                 623.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
@@ -29,8 +29,8 @@ scratch device 0: packed 1.08 MiB, plain sum 2.29 MiB, lower bound 1.08 MiB (nev
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    141.00 KiB at offset 0 B
-scratch pinned 0: packed 285.00 KiB, plain sum 639.50 KiB, lower bound 285.00 KiB (casscf)
-  casscf                 285.00 KiB at offset 0 B
+scratch pinned 0: packed 285.75 KiB, plain sum 640.25 KiB, lower bound 285.75 KiB (casscf)
+  casscf                 285.75 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
