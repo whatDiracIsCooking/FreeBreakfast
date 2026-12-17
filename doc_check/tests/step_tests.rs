@@ -70,7 +70,7 @@ const METHOD_CRATES: [&str; 6] = [
 /// moves it to its crate or converts it to one chain run a target
 /// (`docs/testing.md`, "The move list", its issues as split since). It
 /// may only shrink.
-const KEPT: &[(&str, u32)] = &[("casscf_dw_hessian_device", 3883)];
+const KEPT: &[(&str, u32)] = &[];
 
 /// The files that stay chain tests by decision, each with why: a chain run
 /// is their subject, so they are read for direct calls alone. No debt, so
@@ -253,6 +253,13 @@ const STAYS: &[(&str, &str)] = &[
          its E_xy with the run width stays for the step's width at the least [eri] mem_per_gpu \
          and its round trip, the width's arithmetic fb-mcscf's casscf_hessian_roots_device \
          (#3875); the formaldehyde directionals are slow cases (#3875)",
+    ),
+    (
+        "casscf_dw_hessian_device",
+        "its number is the dynamically weighted CASSCF Hessian chain's sum at each β, its controls \
+         the chain's with the corrections off and its walk a root at a time the step's cap; every \
+         case a slow case (~0 s of gate time); the λ₀ controls are fb-mcscf's \
+         casscf_dw_hessian_device and casscf_dw_qd_nevpt2_device (#3883, #4396, #4397)",
     ),
 ];
 
