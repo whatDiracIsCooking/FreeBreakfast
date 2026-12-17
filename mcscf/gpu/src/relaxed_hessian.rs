@@ -38,7 +38,8 @@
 //!    (#4188: the C++ tree's loops were unpreconditioned and took ~95
 //!    sweeps a solve at CAS(12,12)), x projected off the roots after,
 //!    where the preconditioner moves it and the operator is null;
-//!    deflated for a Z-vector's products from its first on, in
+//!    deflated for a Z-vector's products from its first on, and for
+//!    the CASSCF step's from each macro iteration's first, in
 //!    [`Response::deflating`]'s tenants (`RelaxedHessian::deflate`,
 //!    `crate::zvector`, "Deflation"); each
 //!    right-hand side

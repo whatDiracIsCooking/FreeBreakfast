@@ -231,7 +231,9 @@ product of H̃ is H's plus, per column:
   root (the projector 1 − Σ_s c_s c_sᵀ), preconditioned by
   1 / max(|diag(H₀) − E_r|, 1e-3), every root of weight in one solve over
   the product's columns (#4188: a diagonal and a shift a root, so a
-  sweep's two host reads are the product's, not a root's), to 1e-8 of the right-hand
+  sweep's two host reads are the product's, not a root's), deflated
+  from a step's second product on by the Ritz vectors its first
+  harvests (`fb_mcscf::zvector`, "Deflation"; #3998), to 1e-8 of the right-hand
   side, the loop's unless it is given a share of ‖g‖ ("The response's
   stop"); the Z-vector builds H̃ at its own, 1e-2 of its tolerance
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
@@ -729,6 +731,27 @@ root 1 and 0.194 for root 0, so the harvested fourth vector is not yet
 the exact one and λ₅ lies under the 0.166 the undeflated Lanczos showed.
 The Z-vector's residual is 5.6e-11 (6.0e-11 before), the gradient
 within 3.5e-11 of before, and the seconds 254 against 258.
+
+Since #3998 the CASSCF step's own response is deflated the same way,
+each macro iteration's first product harvesting at that iteration's H₀
+and roots ("The CI-relaxed Hessian"), the stop unchanged. On the
+gfx1200, the release binary, one run each side on binaries differing by
+that alone:
+
+| Case | Macro | Micro | J/K passes | Sweeps, undeflated → deflated | Sigmas, undeflated → deflated | Step s |
+|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), carried one 0.5 fs MD step, to ‖g‖ 1e-7 | 6 | 38 | 268 | 1468 → 1268 | 2749 → 2486 | 216.9 → 212.4 |
+| Decapentaene SA(2)-CAS(10,10), its π, from the SCF, to 1e-6 | 5 | 18 | 106 | 578 → 520 | 969 → 944 | 4.1 → 4.1 |
+| Water SA2 (0.7, 0.3), `casscf_sa_gradient.toml`, to 1e-8 | 11 | 76 | 207 | 580 → 471 | 1360 → 1176 | 0.3 → 0.3 |
+
+Sigmas count the AW's, m a root a macro iteration. Each pair takes the
+same macro iterations, micro-iterations and J/K passes and reaches the
+same weighted energy to 1e-12 hartree, and the water's root-1 gradient
+is within 5.4e-14 of before. The saving is 3 to 14% of the step's
+sigmas and 2% of the L-RSB's step: a step of six products amortizes its
+harvest and AW over five deflated solves, and the J/K passes, H's and
+the Davidson's, do not move. What is left of #3998's win condition, fewer
+J/K passes, is a coupled orbital and CI step's.
 
 **A start carried from another geometry** (#3146). A `[casscf] start =
 "input"` from a run's files at a geometry 0.02 bohr away (one atom
