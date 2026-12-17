@@ -1,8 +1,10 @@
 """PySCF's DF-RHF dipole, quadrupole and octupole derivatives and IR
-intensities, for fb-steps' `hessian_device` test (`docs/hessian.md`,
-"Intensities"). A port of
+intensities, for fb-scf's `cphf_device` and fb-steps' `hessian_device`
+tests (`docs/hessian.md`, "Intensities"). A port of
 `cpp-final:tools/emit/dipole_derivative_reference.py`'s `rhf` cases onto
-this directory's reference helpers.
+fb-steps' reference helpers (`steps/tests/data/molecule.py`) and this
+directory's `hessian_response_reference.py`; moved here from
+`steps/tests/data/` (#4398).
 
 At PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12, `conv_tol_grad`
 1e-10) and its CPHF solved column by column to 1e-12
@@ -86,7 +88,7 @@ pinned to one thread, so a rerun writes the same bytes.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
-    uv run --group tools python steps/tests/data/dipole_derivative_reference.py
+    uv run --group tools python scf/gpu/tests/data/dipole_derivative_reference.py
 """
 
 from __future__ import annotations
@@ -109,6 +111,8 @@ from pyscf.hessian import thermo  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "dipole_derivative.json"
+# fb-steps' reference helpers and its `frequencies.json`.
+STEPS = HERE.parents[3] / "steps" / "tests" / "data"
 FD_STEP = 1e-3
 # The five-point difference of the moment integrals' derivative, bohr, and
 # its guard against int1e_irp at order 1, e.
@@ -433,12 +437,10 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
 
 def main() -> None:
     lib.num_threads(1)
-    ref = load("molecule")
-    response = load(
-        "hessian_response_reference", HERE.parents[2] / "scf" / "gpu" / "tests" / "data"
-    )
+    ref = load("molecule", STEPS)
+    response = load("hessian_response_reference")
     lib.krylov = functools.partial(lib.krylov, lindep=response.KRYLOV_LINDEP)
-    frequencies = json.loads((HERE / "frequencies.json").read_text())
+    frequencies = json.loads((STEPS / "frequencies.json").read_text())
     entry = next(c for c in frequencies["cases"] if c["name"] == "h2o")
     minimum = [(elements.ELEMENTS[a["z"]], tuple(a["bohr"])) for a in entry["atoms"]]
     cases = [(c["name"], c["atoms"], False) for c in response.CASES]
@@ -458,7 +460,7 @@ def main() -> None:
             "numpy": np.__version__,
             "threads": 1,
             "command": "uv run --group tools python "
-            "steps/tests/data/dipole_derivative_reference.py",
+            "scf/gpu/tests/data/dipole_derivative_reference.py",
         },
         "cases": [case(ref, response, *c) for c in cases],
     }

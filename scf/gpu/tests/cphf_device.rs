@@ -57,6 +57,14 @@
 //!   residuals' second-order bound over λ_min(M), floored by
 //!   `fb_scf::stability::check`'s lowest singlet eigenvalue less its
 //!   residual, plus the two runs' rounding: the case's bar, unchanged.
+//! - **The skew water's quadrupole and octupole derivatives** (fb-steps'
+//!   `hessian_device`'s case, moved, #4398): the solve taking the moments'
+//!   columns through the octupole at 1e-10, each order's derivative
+//!   composed as the dipole's, against PySCF's
+//!   (`tests/data/dipole_derivative.json`) at the dipole's 1e-8 e scaled
+//!   by the order's `‖M_e,vo‖` plus U's first-order error, and their
+//!   translational sum rule against the order below's moment: the case's
+//!   bars, unchanged.
 //!
 //! **The bars, by analysis, one run.** For the vector of norm 1, the
 //! true residual `‖M x − b‖` is
@@ -171,8 +179,9 @@ enum Products {
 
 /// A response part's run: the atoms a batch, the products, `[eri]
 /// fp32_copy`, the frozen orbitals of the whole stacks, `None` where
-/// none are kept, the CPHF's tolerance, and whether the singlet's
-/// stability check runs after it ([`Stable`]).
+/// none are kept, the CPHF's tolerance, the moments' highest order the
+/// solve takes columns for (`[scf.response] moment_derivatives`), and
+/// whether the singlet's stability check runs after it ([`Stable`]).
 #[derive(Clone, Copy)]
 struct Setup {
     atoms: usize,
@@ -180,6 +189,7 @@ struct Setup {
     fp32: bool,
     stacks: Option<usize>,
     tolerance: f64,
+    highest: usize,
     stability: bool,
 }
 
@@ -327,7 +337,7 @@ fn least(s: &Shared) -> (usize, usize) {
     let (o, v) = (s.nocc, s.dims.n_ao - s.nocc);
     let mut calls = vec![EriManager::jk_derivative_least(&s.dims, &s.aux, o, r.atoms)];
     if r.fitted() {
-        let k = 3 * r.atoms + columns(1);
+        let k = 3 * r.atoms + columns(r.highest);
         calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (k, RING)));
     }
     if r.products != Products::Fitted {
@@ -930,7 +940,7 @@ struct Responder;
 /// The response part's layout at the case's setup.
 fn spans(s: &Shared, r: &Setup) -> ResponseSpans {
     let n_atom = s.molecule.atoms().len();
-    ResponseSpans::new(&s.dims, (n_atom, s.nocc), (r.atoms, 1), r.fitted())
+    ResponseSpans::new(&s.dims, (n_atom, s.nocc), (r.atoms, r.highest), r.fitted())
 }
 
 impl Step<Run> for Responder {
@@ -950,7 +960,11 @@ impl Step<Run> for Responder {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Responded> {
         let r = s.response.expect("a response case");
         let (n, o) = (s.dims.n_ao, s.nocc);
-        let (vo, x, m) = ((n - o) * o, 3 * s.molecule.atoms().len(), columns(1));
+        let (vo, x, m) = (
+            (n - o) * o,
+            3 * s.molecule.atoms().len(),
+            columns(r.highest),
+        );
         let layout = spans(s, &r);
         budget.scratch(0, Kind::Device, layout.device_bytes());
         budget.scratch(0, Kind::Pinned, layout.pinned_bytes());
@@ -1015,7 +1029,7 @@ impl Step<Run> for Responder {
         staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
         out.staging = Some(staging);
         let c = part(&out.c, 0, n * n);
-        OrbitalHessian::weights(&mut out.weights, 3 * r.atoms + columns(1));
+        OrbitalHessian::weights(&mut out.weights, 3 * r.atoms + columns(r.highest));
         let mut t = spans(s, &r).carve(
             scratch,
             held.gpu(0),
@@ -1431,6 +1445,7 @@ fn plain(m: &str) -> Setup {
         fp32: false,
         stacks: None,
         tolerance: TOL,
+        highest: 1,
         stability: false,
     }
 }
@@ -1680,28 +1695,8 @@ fn pair(tolerance: f64, stability: bool) -> Pair {
     let (n, o, x) = (s.dims.n_ao, s.nocc, 3 * atoms("h2o"));
     let (vo, n2) = ((n - o) * o, n * n);
     let c = &s.c;
-    let mut d = vec![0.0; n2];
-    for q in 0..n {
-        for p in 0..n {
-            d[p + n * q] = 2.0 * (0..o).map(|i| c[p + n * i] * c[q + n * i]).sum::<f64>();
-        }
-    }
-    let mut dipole = vec![f64::NAN; 3 * x];
-    let (mut moments, mut t, mut mu_po, mut w) = (
-        vec![0.0; 3 * n2],
-        vec![0.0; n * o],
-        vec![0.0; n * o],
-        vec![0.0; n2],
-    );
-    fb_integrals_host::df_hessian::moment_derivative(
-        (&s.basis, &s.molecule),
-        &s.pool,
-        (c, &d, o),
-        (1, [0.0; 3]),
-        &out.moment_response,
-        (&mut moments, &mut t, &mut mu_po, &mut w),
-        &mut dipole,
-    );
+    let dipole = moment_derivatives(&plan, 1).remove(0);
+    let mut moments = vec![0.0; 3 * n2];
     // ‖M_e,vo‖ = ‖C_vᵀ M_e C_o‖_F, the largest of the three components.
     fb_integrals_host::r_moment::moment_into(&s.basis, [0.0; 3], 1, &mut moments);
     let mu = moments
@@ -1743,6 +1738,50 @@ fn pair(tolerance: f64, stability: bool) -> Pair {
         lambda_max: s.eps[n - 1] - s.eps[0],
         mu,
     }
+}
+
+/// The moments' derivatives of orders 1 to `highest` of `plan`'s run, each
+/// `3 n_atom` rows of the order's [`components`], composed on the host by
+/// [`fb_integrals_host::df_hessian::moment_derivative`] from the
+/// response's `d^x` of the order and the committed orbitals and their
+/// `D = 2 C_o C_oᵀ`, about the xyz frame's origin, as the `hessian` step
+/// forms them.
+///
+/// [`components`]: fb_integrals_host::r_moment::components
+fn moment_derivatives(plan: &fb_core_gpu::flow::Plan<Run>, highest: usize) -> Vec<Vec<f64>> {
+    let s = plan.bus().shared();
+    let out = plan.output(Responder);
+    let (n, o, x) = (s.dims.n_ao, s.nocc, 3 * s.molecule.atoms().len());
+    let (n2, c) = (n * n, &s.c);
+    let mut d = vec![0.0; n2];
+    for q in 0..n {
+        for p in 0..n {
+            d[p + n * q] = 2.0 * (0..o).map(|i| c[p + n * i] * c[q + n * i]).sum::<f64>();
+        }
+    }
+    let count = |order: usize| fb_integrals_host::r_moment::components(order).len();
+    let (mut moments, mut t, mut mu_po, mut w) = (
+        vec![0.0; count(highest) * n2],
+        vec![0.0; n * o],
+        vec![0.0; n * o],
+        vec![0.0; n2],
+    );
+    (1..=highest)
+        .map(|order| {
+            let (start, nc) = ((1..order).map(count).sum::<usize>(), count(order));
+            let mut derivative = vec![f64::NAN; x * nc];
+            fb_integrals_host::df_hessian::moment_derivative(
+                (&s.basis, &s.molecule),
+                &s.pool,
+                (c, &d, o),
+                (order, [0.0; 3]),
+                &out.moment_response[x * start..x * (start + nc)],
+                (&mut moments, &mut t, &mut mu_po, &mut w),
+                &mut derivative,
+            );
+            derivative
+        })
+        .collect()
 }
 
 /// **The CPHF at its default tolerance against a tight solve** (#2484,
@@ -1811,4 +1850,122 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
     println!("{report}");
     assert!(!h_off.is_nan() && h_off <= h_bar, "{report}");
     assert!(!d_off.is_nan() && d_off <= d_bar, "{report}");
+}
+
+/// The bar on each element of the dipole derivative against PySCF's, e.
+const DIPOLE_BAR: f64 = 1e-8;
+/// The bar on the translational sum rule, of `Σ_A ∂M_e/∂R_Ak` against the
+/// order below's moment.
+const SUM_RULE_BAR: f64 = 1e-8;
+
+/// The case `name` of `tests/data/dipole_derivative.json`
+/// (`dipole_derivative_reference.py`).
+fn dipole_case(name: &str) -> serde_json::Value {
+    let path = data("tests/data/dipole_derivative.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is in the dipole reference"))
+        .clone()
+}
+
+/// The floats of a JSON array, its rows' flattened.
+fn flattened(v: &serde_json::Value) -> Vec<f64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|x| match x.as_array() {
+            Some(row) => row.iter().map(|e| e.as_f64().unwrap()).collect(),
+            None => Vec::from([x.as_f64().unwrap()]),
+        })
+        .collect()
+}
+
+/// The skew water's quadrupole and octupole derivatives, the solve taking
+/// the moments' columns through the octupole (`[scf.response]
+/// moment_derivatives = 3`) at the committed orbitals and the CPHF at
+/// [`TOL`], 1e-10, against PySCF's (`tests/data/dipole_derivative.json`,
+/// `dipole_derivative_reference.py`), and their translational sum rule
+/// (`docs/hessian.md`, "Intensities", "The bars"; fb-steps'
+/// `hessian_device`'s case, moved here, #4398). By analysis, one run:
+/// past the dipole the response term reads U at first order, off by
+/// `4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, at the CPHF's tolerance and the
+/// reference's `moment_vo_norms` and `lambda_min` (its M's, the same
+/// approximation's) 2.7e-9 e bohr and 7.3e-9 e bohr²; beside it the
+/// dipole's own [`DIPOLE_BAR`], whose terms (the orbitals' at the SCF's
+/// commutator, the explicit integrals' and the fit's rounding) each go
+/// through the moment integrals and so scale by the order's `‖M_e,vo‖`
+/// over the dipole's: 1.7e-8 and 4.7e-8. The sum `Σ_A ∂M_e/∂R_Ak` is
+/// `e_k M_(e − 1_k)`, the order below's moment, PySCF's, within
+/// [`SUM_RULE_BAR`] plus U's first-order error summed over the atoms, `4
+/// ‖M_e,vo‖ √n_atom τ / λ_min`. The dipole derivative is held at its own
+/// bar beside them, and the key leaves it the dipole's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
+    let plan = responded(
+        "h2o",
+        5,
+        Setup {
+            products: Products::Triangle,
+            highest: 3,
+            ..plain("h2o")
+        },
+    );
+    let found = moment_derivatives(&plan, 3);
+    let reference = dipole_case("h2o");
+    let n_atom = atoms("h2o");
+    let norms = flattened(&reference["moment_vo_norms"]);
+    let lambda = reference["lambda_min"].as_f64().unwrap();
+    let first_order = |order: usize| 4.0 * norms[order - 1] * TOL / lambda;
+    let dipole = max_abs_difference(&found[0], &flattened(&reference["dipole_derivative"]));
+    let mut report = format!("h2o: ∂μ/∂x {dipole:.1e} off PySCF's");
+    let mut over = Vec::new();
+    if dipole > DIPOLE_BAR {
+        over.push("dipole".to_owned());
+    }
+    // The order below's moments, PySCF's: the dipole, the quadrupole.
+    let below = [
+        flattened(&reference["dipole"]),
+        flattened(&reference["quadrupole"]),
+    ];
+    let powers = |order: usize| fb_integrals_host::r_moment::components(order);
+    for (order, key) in [(2, "quadrupole_derivative"), (3, "octupole_derivative")] {
+        let got = &found[order - 1];
+        let want = flattened(&reference[key]);
+        let nc = powers(order).len();
+        assert_eq!(got.len(), 3 * n_atom * nc, "{key}: 3 n_atom × {nc}");
+        let worst = max_abs_difference(got, &want);
+        let bar = DIPOLE_BAR * (norms[order - 1] / norms[0]).max(1.0) + first_order(order);
+        // Σ_A ∂M_e/∂R_Ak against e_k M_(e − 1_k).
+        let lower = powers(order - 1);
+        let mut drift = 0.0_f64;
+        for k in 0..3 {
+            for (c, e) in powers(order).into_iter().enumerate() {
+                let sum: f64 = (0..n_atom).map(|a| got[nc * (3 * a + k) + c]).sum();
+                let want = if e[k] == 0 {
+                    0.0
+                } else {
+                    let mut lowered = e;
+                    lowered[k] -= 1;
+                    let at = lower.iter().position(|p| *p == lowered).unwrap();
+                    e[k] as f64 * below[order - 2][at]
+                };
+                drift = drift.max((sum - want).abs());
+            }
+        }
+        let sum_bar = SUM_RULE_BAR + first_order(order) * (n_atom as f64).sqrt();
+        report += &format!(
+            ", {key} {worst:.1e} (bar {bar:.1e}), sum rule {drift:.1e} (bar {sum_bar:.1e})"
+        );
+        if worst > bar || drift > sum_bar {
+            over.push(key.to_owned());
+        }
+    }
+    println!("{report}");
+    assert!(over.is_empty(), "{over:?}: {report}");
 }
