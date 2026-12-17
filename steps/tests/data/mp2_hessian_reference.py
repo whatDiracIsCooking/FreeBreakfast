@@ -116,7 +116,8 @@ def km_per_mol() -> float:
     numpy is loaded: it pins OMP_NUM_THREADS to 1 at import, which would
     leave BLAS one thread if it ran first."""
     spec = importlib.util.spec_from_file_location(
-        "dipole_derivative_reference", HERE / "dipole_derivative_reference.py"
+        "dipole_derivative_reference",
+        HERE.parents[2] / "scf/gpu/tests/data/dipole_derivative_reference.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
