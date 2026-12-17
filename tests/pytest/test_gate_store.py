@@ -260,7 +260,23 @@ def test_a_pass_is_stored_and_answers_the_next_run_with_no_test(
     )
     assert "every crate answered from the store -- no test run" in out
     assert stats["cached"] == {"fb-core-wwr": entry}
-    assert "tier4" not in stats
+    # Its record's run (#3721): no crate ran, the one answered is named.
+    assert stats["tier4"] == {
+        "crates": [],
+        "path": "core/wwr/src/lib.rs",
+        "seconds": 0.0,
+        "binaries": [],
+        "skipped": [],
+        "cached": [
+            {
+                "crate": "fb-core-wwr",
+                "commit": _SHA,
+                "date": entry["date"],
+                "passed": 2,
+                "ignored": 0,
+            }
+        ],
+    }
 
 
 def test_a_pass_is_stored_under_its_key_as_the_build_left_it(
@@ -299,6 +315,9 @@ def test_a_partial_hit_runs_only_the_crates_the_store_cannot_answer(
     assert all("-p fb-core-wwr" in r and "fb-scf" not in r for r in runs)
     assert stats["tier4"]["crates"] == ["fb-core-wwr"]
     assert list(stats["cached"]) == ["fb-scf"]
+    assert [(c["crate"], c["passed"]) for c in stats["tier4"]["cached"]] == [
+        ("fb-scf", 7)
+    ]
 
 
 def test_a_failure_stores_nothing(

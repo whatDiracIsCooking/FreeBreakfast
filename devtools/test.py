@@ -1222,6 +1222,23 @@ def gate_context(cfg: dict[str, str], backend: str, fast: bool) -> dict:
     }
 
 
+def cached_rows(cached: dict[str, dict]) -> list[dict]:
+    """The crates the store answered (crate -> its stored pass), as a
+    record's `tier4.cached` holds them: each crate's `crate`, and the
+    `commit`, `date`, `passed` and `ignored` of the pass that answered it
+    (metrics.CACHED_FIELDS), in the order the gate named them."""
+    return [
+        {
+            "crate": crate,
+            "commit": e["commit"],
+            "date": e["date"],
+            "passed": e["passed"],
+            "ignored": e["ignored"],
+        }
+        for crate, e in cached.items()
+    ]
+
+
 def stored_pass(store: Path, key: str, now: float) -> dict | None:
     """The store's pass under `key`, or None: none stored, unreadable, or
     older than GATE_STORE_DAYS at `now` (epoch seconds)."""
@@ -1635,6 +1652,16 @@ def cargo_tier4(
     crates = [c for c in crates if c not in cached]
     if not crates:
         say(f"{tag}: tier 4: every crate answered from the store -- no test run")
+        if stats is not None:
+            fired = fired_paths(files)
+            stats["tier4"] = {
+                "crates": [],
+                "path": fired[0] if fired else None,
+                "seconds": 0.0,
+                "binaries": [],
+                "skipped": [],
+                "cached": cached_rows(cached),
+            }
         return 0
     say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
     say(f"{tag}:   {' '.join(crates)}")
@@ -1729,6 +1756,7 @@ def cargo_tier4(
             "seconds": round(run.seconds, 1),
             "binaries": cargo_binaries(lines),
             "skipped": ignored_cases,
+            "cached": cached_rows(stats.get("cached", {})),
         }
     if ignored_cases:
         say(f"{tag}: tier 4 skipped {len(ignored_cases)} case(s) ({seen}):", log=log)
@@ -2470,7 +2498,8 @@ def gate_status(
     cached = stats.get("cached", {})
     shas = sorted({e["commit"][:12] for e in cached.values()})
     hit = f"cached from {', '.join(shas)}"
-    if "tier4" not in stats and cached and rc == 0:
+    ran = (stats.get("tier4") or {}).get("crates")
+    if not ran and cached and rc == 0:
         which = " ".join(cached) if len(cached) <= 3 else f"{len(cached)} crates"
         passed = sum(e["passed"] for e in cached.values())
         ignored = sum(e["ignored"] for e in cached.values())
@@ -4758,21 +4787,30 @@ def leg_deadline(leg: str, seconds: float | None = None):
         _LEG = None
 
 
+# libtest's line before a block of cases: a binary's, or one of a merged
+# doc-test binary's two.
+LIBTEST_RUNNING = re.compile(r"^running \d+ tests?$")
+
+
 def still_running(cmd: list[str], text: str) -> str:
     """What a command killed at its leg's deadline was running, from its
     output `text`: the test binary and the case whose `test <name> ... `
     line has no outcome yet (one test thread: libtest prints the name
     before it runs the case), else the binary alone, else, between
-    binaries or in a build, the command and its last line."""
-    binary = case = None
+    binaries or in a build, the command and its last line. A binary whose
+    result line came is current again at its next `running N tests` (a
+    merged doc-test binary's standalone block, #4079)."""
+    binary = case = done = None
     last = ""
     for line in text.splitlines():
         if line.strip():
             last = line.strip()
         if m := CARGO_RUNNING.match(line):
-            binary, case = cargo_binary(m), None
+            binary, case, done = cargo_binary(m), None, None
         elif CARGO_RESULT.match(line):
-            binary = case = None
+            done, binary, case = binary or done, None, None
+        elif done and LIBTEST_RUNNING.match(line):
+            binary, done = done, None
         elif m := TEST_STARTED.match(line):
             rest = line[m.end() :].lstrip()
             ended = rest.startswith(("ok", "FAILED", "ignored"))
