@@ -330,15 +330,19 @@ impl Functional {
     /// use fb_mcscf::nevpt2::adjoint::Functional;
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
+    /// use fb_ci::rdm::rdm3_scratch_len;
+    ///
     /// // CAS(12,12), 924² determinants: the tile is capped, not every
-    /// // determinant's 164 KiB.
+    /// // determinant's 164 KiB; past one determinant's, only the tile and
+    /// // `rdm3`'s Φ and Φ̃ of every determinant.
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 12, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 12,
     /// };
     /// let (whole, one) = (f.builders_scratch(924 * 924).unwrap(), f.builders_scratch(1).unwrap());
-    /// assert!(whole.0 - one.0 <= (1 << 29) / 8);
+    /// let phi = rdm3_scratch_len(12, 924 * 924, 0) - rdm3_scratch_len(12, 1, 0);
+    /// assert!(whole.0 - one.0 <= (1 << 29) / 8 + phi);
     /// ```
     ///
     /// # Errors
