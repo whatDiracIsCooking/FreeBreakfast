@@ -31,9 +31,18 @@
 //!   more than 1e-3: W′ is not symmetric at sech² weights.
 //! - **β → 0** (`at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc`):
 //!   at β = 1e-12 (`DynamicWeights` refuses β = 0; W′ is β times order
-//!   one), q and u under 1e-10, and the mix, Z, z, Θ, ζ, z^c, h̄, Λ and X
-//!   within 1e-10 of their largest element of
-//!   `Tenants::qd_lagrangian`'s at fixed weights.
+//!   one), q and u under 1e-10, and the mix, ζ, z^c, h̄, Λ and X, the
+//!   outputs left before the Z-vector but for the mix (ρ + q + u, u of
+//!   order β), within 1e-10 of their largest element of
+//!   `Tenants::qd_lagrangian`'s at fixed weights. The two calls' Z-vectors
+//!   (Z, z, Θ) are not compared with each other: each solve stops anywhere
+//!   under its tolerance, both near 2e-11, so two agree only to that stop
+//!   through H̃'s conditioning (z 1.5e-10 apart once on the gfx1200,
+//!   #4343). Each is checked against its own equations instead, which at
+//!   β = 1e-12 are the fixed weights' to β: its unreduced residual, from a
+//!   coupled product of the solve's own, at or under `water::TOLERANCE`,
+//!   `[casscf] response_tolerance`'s 1e-10 (as
+//!   `nevpt2_qd_coupling_device.rs` holds h_PP's, #4233).
 //!
 //! One plan a contraction, each built once for the binary. Each check's
 //! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
@@ -72,8 +81,9 @@ const BETA: f64 = 3.0;
 const BETA_TO_ZERO: f64 = 1e-12;
 /// q's and u's sums.
 const SUM: f64 = 1e-12;
-/// q and u at β → 0, and every output against the fixed weights', of its
-/// largest element.
+/// q and u at β → 0, and every output left before the Z-vector (and the
+/// mix) against the fixed weights', of its largest element: the same
+/// operations on the same inputs, β = 1e-12 adding terms of order β.
 const FIXED: f64 = 1e-10;
 /// The transposed solve's u against `dynamic_response`'s, of its largest
 /// element: two routes, each through solves at 1e-10, and M's conditioning.
@@ -106,15 +116,14 @@ struct Outputs {
     mix: Vec<f64>,
     q: Vec<f64>,
     u: Vec<f64>,
-    z_o: Vec<f64>,
-    z_c: Vec<f64>,
-    theta: Vec<f64>,
     zeta: Vec<f64>,
     zc: Vec<f64>,
     h_bar: Vec<f64>,
     lambda: Vec<f64>,
     x: Vec<f64>,
     asymmetry: [f64; 6],
+    /// The Z-vector's unreduced residual, against its own equations.
+    residual: f64,
 }
 
 /// Per contraction: fixed weights, β → 0, β = 3; and the orientation's
@@ -460,15 +469,13 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     mix: got.mix,
                     q: got.q,
                     u: got.u,
-                    z_o,
-                    z_c,
-                    theta,
                     zeta,
                     zc,
                     h_bar: download(held, &bufs.h_bar, mm, &mut bufs.host)?,
                     lambda: download(held, &bufs.lambda, q * mm, &mut bufs.host)?,
                     x: download(held, &bufs.x, mm, &mut bufs.host)?,
                     asymmetry: got.asymmetry,
+                    residual: got.residual,
                 };
             }
             got.runs.push((contraction, three));
@@ -563,11 +570,22 @@ fn beta_to_zero(contraction: Contraction) {
             qu <= FIXED,
             "{contraction:?}: q and u reach {qu:e} at β = {BETA_TO_ZERO}"
         );
+        // The Z-vectors (Z, z, Θ) of two solves are not compared (the
+        // module's doc): each is held to its own equations at the stop.
+        for (name, z) in [("fixed weights'", fixed), ("β → 0's", small)] {
+            println!(
+                "{contraction:?}: {name} Z-vector's unreduced residual {:.3e} at the stop {TOLERANCE:e}",
+                z.residual
+            );
+            assert!(
+                z.residual <= TOLERANCE,
+                "{contraction:?}: {name} Z-vector's unreduced residual {:e} is past its stop \
+                 {TOLERANCE:e}",
+                z.residual
+            );
+        }
         for (name, a, b) in [
             ("the mix", &small.mix, &fixed.mix),
-            ("Z", &small.z_o, &fixed.z_o),
-            ("z", &small.z_c, &fixed.z_c),
-            ("Θ", &small.theta, &fixed.theta),
             ("ζ", &small.zeta, &fixed.zeta),
             ("z^c", &small.zc, &fixed.zc),
             ("h̄", &small.h_bar, &fixed.h_bar),
