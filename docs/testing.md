@@ -451,7 +451,7 @@ milestone (the "measured too small to pay" rows):
 | `ccsd_response_device` | 8.4 | 4 (0) | ccsd_density ×1, ccsd_response ×2 | - | 11 | STAYS: its z is fb-scf's (#3783); D_rel and W measured too small to pay (0.36 s on the gfx1200, 2026-12-17) (#3800) |
 | `eri_device` | 6.9 | 8 (0) | scf ×3 | - | 0 | STAYS: measured too small to pay (0.84 s on the gfx1200, 2026-12-17), fixture cost a J/K harness at a committed C (#3833) |
 | `chain_device` | 6.8 | 25 (6) | scf ×20, stability ×1 | - | 7 | STAYS: its subject is the SCF itself (#3640) |
-| `df_cubic_device` | 6.7 | 3 (0) | df_cubic ×2 | - | 5 | KEPT, #3818 |
+| `df_cubic_device` | 6.7 | 3 (0) | df_cubic ×2 | - | 5 | converted, partly: its probe, its fit part against the Hessian's difference and the difference's generator to fb-integrals' `rhf_cubic_fit_device` over `EriManager::rhf_cubic_fit` (#3818); one chain run kept, E1's fit terms against the reference and the step's width at the least `[eri] mem_per_gpu` |
 | `casscf_device` | 6.7 | 4 (1) | casscf ×3 | - | 6 | converted to fb-mcscf (#3627) |
 | `eom_device` | 6.2 | 3 (0) | ccsd ×3 | - | 3 | STAYS: its solve is fb-cc's (#3676), formaldehyde converted there; the water's chain run stays |
 | `hessian_response_device` | 5.3 | 5 (0) | hessian_response ×4 | - | 4 | converted to fb-scf (#3605, #3671) |
@@ -3446,12 +3446,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gradient at the default `[eri] schwarz_threshold` against the unscreened
   one, the screen's bound's only push case of a derivative (#4103);
   `water_in_cc_pvdz_matches_pyscf` is its fast representative.
-- `fb-steps`'
+- `fb-integrals`'
   `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
-  (`tests/device/df_cubic_device.rs`), water's fit part of the cubic
-  against the Hessian's difference along one coordinate (#4103);
-  `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
-  its fast representative.
+  (`tests/device/rhf_cubic_fit_device.rs`), water's fit part of the cubic
+  against the Hessian's difference along one coordinate (#4103, #3818);
+  `fb-steps`' `cubic_device.rs`'
+  `the_skew_water_matches_the_hessians_difference` is its fast
+  representative.
 - `fb-mcscf`'s `at_two_seeds_it_is_two_one_seed_calls`
   (`tests/device/nevpt2_qd_adjoint_device.rs`,
   `tests/device/nevpt2_qd_functional_device.rs`), SC-QD's couplings and
@@ -4060,13 +4061,14 @@ Each crate whose tests take differences keeps the helper in its own
 `tests/common/fd.rs`: `fb-integrals`' kernel tests
 (`three_center_gradient.rs`, `three_center_hessian.rs`, #2385, and
 `three_center_cubic.rs`, #2798), its DF gradient pass, its explicit
-Hessian pass (#2506) and the cubic's explicit and first-order passes
-(`df_gradient_device.rs`, `df_hessian_device.rs`,
-`cubic_explicit_device.rs`, `cubic_first_order_device.rs`),
+Hessian pass (#2506), the cubic's explicit and first-order passes
+and its fit part (`df_gradient_device.rs`, `df_hessian_device.rs`,
+`cubic_explicit_device.rs`, `cubic_first_order_device.rs`,
+`rhf_cubic_fit_device.rs`),
 `fb-integrals-host`'s integral gradients, one-electron and metric Hessians
 and their third derivatives (`one_electron_cubic.rs`,
-`df_metric_cubic.rs`), `fb-steps`' whole Hessian (#2506) and the
-cubic's fit pass (`hessian_device.rs`, `df_cubic_device.rs`), and
+`df_metric_cubic.rs`), `fb-steps`' whole Hessian (#2506)
+(`hessian_device.rs`), and
 `fb-mcscf`'s orbital Hessian at fixed CI and with the CI relaxed and its
 blocks (`hessian_device.rs`, `relaxed_hessian_device.rs`,
 `relaxed_hessian_blocks_device.rs`), the CASSCF gradient's pass with a

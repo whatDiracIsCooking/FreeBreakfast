@@ -18,6 +18,7 @@ mod jk_derivative_device;
 mod jk_many_device;
 mod lambda_derivative_device;
 mod lambda_device;
+mod rhf_cubic_fit_device;
 mod three_center_cubic;
 mod three_center_derivative;
 mod three_center_gradient;
