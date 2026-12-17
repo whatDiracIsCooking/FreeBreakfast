@@ -22,6 +22,9 @@ them under the card's lock, e.g.
 `--cas 4` selects the CAS(4,4) fallback (its own meci, plane and geometries,
 under cas44/).  Each run's config is runs/<point>.<kind>.toml; its output
 directory and log beside it are not committed.
+
+`--system psb3` runs the same over PSB3's DF-SA3-CASSCF(6,6) (#4354), its files
+under ../psb3_meci/, its start `--start`.
 """
 
 import argparse
@@ -39,16 +42,34 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 BINARY = ROOT / "target" / "release" / "free-breakfast"
-START = ROOT / "tests" / "data" / "ethylene_meci856.xyz"
 BOHR = 0.529177210903  # Angstrom, CODATA 2018
 GAP_BAR = 1e-5
 RADII = (0.002, 0.02)  # Angstrom
 NPOINT = 24
 CUT = np.linspace(-0.02, 0.02, 21)  # Angstrom along each unit vector
 
+# Each system: its directory a CAS, its default start, charge and name.
+SYSTEMS = {
+    "ethylene": {
+        "dirs": {2: HERE, 4: HERE / "cas44"},
+        "start": ROOT / "tests" / "data" / "ethylene_meci856.xyz",
+        "charge": 0,
+        "name": "ethylene",
+        "gap_bar": GAP_BAR,
+    },
+    "psb3": {
+        "dirs": {6: HERE.parent / "psb3_meci"},
+        "start": HERE.parent / "psb3_meci" / "park_13_14.xyz",
+        "charge": 1,
+        "name": "PSB3",
+        "gap_bar": 1e-6,  # #4354's acceptance
+    },
+}
+SYSTEM = SYSTEMS["ethylene"]
+
 
 def system_dir(cas):
-    return HERE if cas == 2 else HERE / "cas44"
+    return SYSTEM["dirs"][cas]
 
 
 def read_xyz(path):
@@ -73,7 +94,7 @@ def write_xyz(path, symbols, coords, comment):
 
 
 def casscf_table(cas, start):
-    ncas, nelecas = (2, 2) if cas == 2 else (4, 4)
+    ncas, nelecas = cas, cas
     return (
         "[casscf]\n"
         + (
@@ -122,7 +143,9 @@ def run(cas, kind, name, xyz, start=None):
         f'output = "{out.name}"\n'
         + (f'input = "{os.path.relpath(start, runs)}"\n' if start else "")
         + "\n"
-        f'[molecule]\nxyz = "{os.path.relpath(xyz, runs)}"\n\n'
+        f'[molecule]\nxyz = "{os.path.relpath(xyz, runs)}"\n'
+        + (f"charge = {SYSTEM['charge']}\n" if SYSTEM["charge"] else "")
+        + "\n"
         '[basis]\nname = "cc-pvdz"\n\n'
         '[eri]\naux_basis = "cc-pvdz-jkfit"\n\n'
         f"{casscf_table(cas, start)}\n{TAILS[kind]}"
@@ -147,14 +170,16 @@ def close(args):
     """Newton on the gap along g, each step's CASSCF started from the last
     accepted point's; a step that opens the gap is halved, from that point."""
     sysd = system_dir(args.cas)
-    symbols, r = read_xyz(START if args.start is None else args.start)
+    symbols, r = read_xyz(SYSTEM["start"] if args.start is None else args.start)
     history = []
     best = None  # (r, gap, energies, g, run dir) of the last accepted point
     scale = 1.0
     for it in range(args.steps + 1):
         name = f"close{it}"
         xyz = sysd / "geoms" / f"{name}.xyz"
-        write_xyz(xyz, symbols, r, f"ethylene MECI tightening step {it}, Angstrom")
+        write_xyz(
+            xyz, symbols, r, f"{SYSTEM['name']} MECI tightening step {it}, Angstrom"
+        )
         seed = None if best is None else best[4]
         g0o = run(args.cas, "grad0", name, xyz, seed)
         g1o = run(args.cas, "grad1", name, xyz, seed)
@@ -182,7 +207,7 @@ def close(args):
             best, scale = (r, gap, e, g, g0o), 1.0
         else:
             scale /= 2
-        if best[1] < GAP_BAR or it == args.steps:
+        if best[1] < SYSTEM["gap_bar"] or it == args.steps:
             break
         # Newton on the gap along g: d(gap) = g . dR, so dR = -gap g / |g|^2 (bohr)
         r0, gap0, _, gb, _ = best
@@ -198,7 +223,8 @@ def close(args):
         sysd / "meci.xyz",
         symbols,
         r,
-        f"ethylene DF-SA3-CASSCF({args.cas},{args.cas})/cc-pVDZ S1/S0 intersection "
+        f"{SYSTEM['name']} DF-SA3-CASSCF({args.cas},{args.cas})/cc-pVDZ S1/S0 "
+        "intersection "
         f"(closed along g), gap {gap:.2e} Eh, Angstrom",
     )
     plane = {
@@ -440,7 +466,8 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("command", choices=["close", "geoms", "sweep", "tables"])
-    p.add_argument("--cas", type=int, choices=[2, 4], default=2)
+    p.add_argument("--system", choices=sorted(SYSTEMS), default="ethylene")
+    p.add_argument("--cas", type=int, choices=[2, 4, 6], default=None)
     p.add_argument(
         "--steps", type=int, default=4, help="close: at most this many steps along g"
     )
@@ -456,6 +483,12 @@ def main():
         help="sweep: only these sets (loop0.002 loop0.02 cutg cuth)",
     )
     args = p.parse_args()
+    global SYSTEM
+    SYSTEM = SYSTEMS[args.system]
+    if args.cas is None:
+        args.cas = min(SYSTEM["dirs"])
+    if args.cas not in SYSTEM["dirs"]:
+        p.error(f"--cas {args.cas} is not one of {args.system}'s")
     {"close": close, "geoms": geoms, "sweep": sweep, "tables": tables}[args.command](
         args
     )
