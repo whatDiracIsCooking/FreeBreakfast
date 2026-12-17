@@ -12,6 +12,14 @@
 // the full one, (g + sigma S g) / 2 with S the swap of the two strings, so
 // the diagonal counts once and every off-diagonal column once for itself
 // and once for its mirror.
+//
+// Lever 2, the pair wedge (#4408): the forward digests run over L2's
+// wedge rows (pq) >= (rs) alone (pair_wedge.cu's pair_wedge_pack), and each
+// n^6 tensor T is pair_wedge_rebuild(P, Y) of its packed wedge P and the
+// commutator's Y, dm3's Y being pair_wedge_dm2(P). Their transposes here,
+// each a gather, one thread an output element, nothing atomic: the
+// rebuild's onto P-bar and Y-bar, the dm2 trace's onto P-bar, and the
+// pack's, the packed tile's bar added onto its rows of the full L2-bar.
 
 #include "block_params.h"
 #include "primitives.h"
@@ -139,6 +147,126 @@ __global__ void __launch_bounds__(kFourWarps)
   y[ba] = sigma * v;
 }
 
+// The wedge's packed row of (x, y), x >= y.
+__device__ int64_t wedge(const int64_t x, const int64_t y) {
+  return (x * (x + 1) / 2) + y;
+}
+
+// The transpose of pair_wedge.cu's rebuild_kernel onto the packed wedge:
+// P-bar[(x, y), tu] = T-bar[x, y, tu] + [x > y] T-bar[y, x, tu], every
+// element written.
+__global__ void __launch_bounds__(kFourWarps)
+    rebuild_adjoint_packed_kernel(const int64_t n, const double *const full_bar,
+                                  double *const packed_bar) {
+  const int64_t nn = n * n;
+  const int64_t items = nn * nn * nn;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
+       at += stride) {
+    const int64_t x = at / (nn * nn);
+    const int64_t y = (at / nn) % nn;
+    const int64_t tu = at % nn;
+    if (y > x) {
+      continue;
+    }
+    double v = full_bar[at];
+    if (x > y) {
+      v += full_bar[(((y * nn) + x) * nn) + tu];
+    }
+    packed_bar[(wedge(x, y) * nn) + tu] = v;
+  }
+}
+
+// The transpose of rebuild_kernel onto Y: for (ab) < (cd), T[ab, cd, tu]
+// took -Y[cb, tu] when d = a and +Y[ad, tu] when c = b, so Y-bar[ij, tu] =
+// -sum_a [(a j) < (i a)] T-bar[(a j), (i a), tu]
+// + sum_c [(i c) < (c j)] T-bar[(i c), (c j), tu], every element written.
+__global__ void __launch_bounds__(kFourWarps)
+    rebuild_adjoint_y_kernel(const int64_t n, const double *const full_bar, double *const y_bar) {
+  const int64_t nn = n * n;
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (at >= nn * nn) {
+    return;
+  }
+  const int64_t i = at / (nn * n);
+  const int64_t j = (at / nn) % n;
+  const int64_t tu = at % nn;
+  double v = 0.0;
+  for (int64_t a = 0; a < n; ++a) {
+    const int64_t ab = (a * n) + j;
+    const int64_t cd = (i * n) + a;
+    if (ab < cd) {
+      v -= full_bar[(((ab * nn) + cd) * nn) + tu];
+    }
+  }
+  for (int64_t c = 0; c < n; ++c) {
+    const int64_t ab = (i * n) + c;
+    const int64_t cd = (c * n) + j;
+    if (ab < cd) {
+      v += full_bar[(((ab * nn) + cd) * nn) + tu];
+    }
+  }
+  y_bar[at] = v;
+}
+
+// The transpose of pair_wedge.cu's dm2_kernel, added onto the packed dm3's
+// bar: dm2[pq, rs] summed P[(pq, tt) in the wedge's order, rs] over t and
+// divided by N - [q > p] + [p > q], so row (x, y) takes dm2-bar[x, rs] when
+// y is a diagonal pair and dm2-bar[y, rs] when x is one and x > y.
+__global__ void __launch_bounds__(kFourWarps)
+    dm2_adjoint_kernel(const int64_t n, const int64_t electrons, const double *const dm2_bar,
+                       double *const packed_bar) {
+  const int64_t nn = n * n;
+  const int64_t items = nn * nn * nn;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  const auto diagonal = [n](const int64_t pq) { return pq / n == pq % n; };
+  const auto scale = [n, electrons](const int64_t pq) {
+    const int64_t p = pq / n;
+    const int64_t q = pq % n;
+    const int64_t s = (q > p ? 1 : 0) - (p > q ? 1 : 0);
+    return 1.0 / static_cast<double>(electrons - s);
+  };
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
+       at += stride) {
+    const int64_t x = at / (nn * nn);
+    const int64_t y = (at / nn) % nn;
+    const int64_t rs = at % nn;
+    if (y > x) {
+      continue;
+    }
+    double v = 0.0;
+    if (diagonal(y)) {
+      v += dm2_bar[(x * nn) + rs] * scale(x);
+    }
+    if (x > y && diagonal(x)) {
+      v += dm2_bar[(y * nn) + rs] * scale(y);
+    }
+    packed_bar[(wedge(x, y) * nn) + rs] += v;
+  }
+}
+
+// The transpose of pair_wedge.cu's pq-major pack_kernel: the packed tile's
+// bar (n^2 (n^2 + 1) / 2 x width) added onto its rows of l2_bar (n^4 x
+// width).
+__global__ void __launch_bounds__(kFourWarps)
+    unpack_add_kernel(const int64_t n, const int64_t width, const double *const packed_bar,
+                      double *const l2_bar) {
+  const int64_t nn = n * n;
+  const int64_t items = nn * nn * width;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t item = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; item < items;
+       item += stride) {
+    const int64_t row = item / width;
+    const int64_t k = item % width;
+    const int64_t pq = row / nn;
+    const int64_t rs = row % nn;
+    if (rs > pq) {
+      continue;
+    }
+    l2_bar[item] += packed_bar[(wedge(pq, rs) * width) + k];
+  }
+}
+
 uint32_t blocks(const int64_t items) {
   return static_cast<uint32_t>(math::idivup(items, int64_t{kFourWarps}));
 }
@@ -202,5 +330,63 @@ extern "C" fb_launch_status fb_adjoint_combined_mirror(const wwr_stream stream, 
   const int64_t elements = int64_t{m} * (m + 1) / 2;
   mirror_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
                   static_cast<::wwr::wwrStream_t>(stream)>>>(m, sigma, y);
+  return last();
+}
+
+/// The transpose of pair_wedge_rebuild: from the n^6 tensor's bar full_bar,
+/// the packed wedge's bar into packed_bar, n^2 (n^2 + 1) / 2 x n^2, and Y's
+/// into y_bar, n^4, both overwritten. Returns FB_LAUNCH_INVALID_ARGUMENT for
+/// an n outside 1 to 64 or a null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_rebuild_adjoint(const wwr_stream stream,
+                                                                const int32_t n,
+                                                                const double *const full_bar,
+                                                                double *const packed_bar,
+                                                                double *const y_bar) {
+  if (n < 1 || n > kMaxOrbitals || full_bar == nullptr || packed_bar == nullptr ||
+      y_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  const int64_t n4 = int64_t{n} * n * n * n;
+  rebuild_adjoint_packed_kernel<<<capped(n4 * n * n), free_breakfast::kFourWarps, 0, on>>>(
+      n, full_bar, packed_bar);
+  if (const fb_launch_status status = last(); status != FB_LAUNCH_SUCCESS) {
+    return status;
+  }
+  rebuild_adjoint_y_kernel<<<blocks(n4), free_breakfast::kFourWarps, 0, on>>>(n, full_bar, y_bar);
+  return last();
+}
+
+/// The transpose of pair_wedge_dm2 over electrons electrons: dm2_bar, n^4,
+/// added onto the packed dm3's bar packed_bar. Returns
+/// FB_LAUNCH_INVALID_ARGUMENT for an n outside 1 to 64, electrons below 2 or
+/// a null pointer.
+extern "C" fb_launch_status
+fb_adjoint_combined_dm2_adjoint(const wwr_stream stream, const int32_t n, const int32_t electrons,
+                                const double *const dm2_bar, double *const packed_bar) {
+  if (n < 1 || n > kMaxOrbitals || electrons < 2 || dm2_bar == nullptr || packed_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t items = int64_t{n} * n * n * n * n * n;
+  dm2_adjoint_kernel<<<capped(items), free_breakfast::kFourWarps, 0,
+                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, electrons, dm2_bar,
+                                                                  packed_bar);
+  return last();
+}
+
+/// The transpose of pair_wedge_pack, pq-major: packed_bar, n^2 (n^2 + 1) / 2
+/// x width, added onto its rows of l2_bar, n^4 x width. Returns
+/// FB_LAUNCH_INVALID_ARGUMENT for an n outside 1 to 64, a width below 1 or a
+/// null pointer.
+extern "C" fb_launch_status fb_adjoint_combined_unpack_add(const wwr_stream stream, const int32_t n,
+                                                           const int32_t width,
+                                                           const double *const packed_bar,
+                                                           double *const l2_bar) {
+  if (n < 1 || n > kMaxOrbitals || width < 1 || packed_bar == nullptr || l2_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t items = int64_t{n} * n * n * n * width;
+  unpack_add_kernel<<<capped(items), free_breakfast::kFourWarps, 0,
+                      static_cast<::wwr::wwrStream_t>(stream)>>>(n, width, packed_bar, l2_bar);
   return last();
 }
