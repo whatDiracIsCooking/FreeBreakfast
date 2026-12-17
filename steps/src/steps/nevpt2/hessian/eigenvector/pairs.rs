@@ -20,7 +20,7 @@ use crate::steps::casscf::gradient::{passes, tenants as df};
 use crate::steps::nevpt2::response::nac::{Numerator, numerator};
 use crate::steps::nevpt2::response::prelude::{Point, prelude};
 use crate::steps::nevpt2::response::tenants::{self as point, functional, layout_past};
-use crate::steps::nevpt2::response::{multipliers, tenants};
+use crate::steps::nevpt2::response::{multipliers, spectrum, tenants};
 use crate::steps::nevpt2::tenants::space;
 
 /// The step's tenants: `df_gradient`'s ([`df::layout`], at its pass's
@@ -86,11 +86,12 @@ pub(super) fn layout(
 /// Every pair P < Q's h_PQ into `out` (the step's doc): the QD point and
 /// `df_gradient`'s prelude once, with `[casscf] dynamic_weights_beta` G
 /// and every root's Z-vector once (`nevpt2_response`'s `Roots::solve`),
+/// E\[W\]'s elements forward and H_eff's eigenpairs once ([`spectrum`]),
 /// then a pair at a time [`numerator`] at (P, Q), with dynamic weights
 /// its Lagrangian's q and u over them and the pass at its mix ρ + q + u, Z and z up, h̄, Λ and X down, ζ and Θ as the pass takes them
 /// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
 /// and D and W down ([`passes::download`]), and h_PQ on the host pool
-/// ([`fb_mcscf::nac::numerator`]), signed against the first pair's R;
+/// ([`fb_mcscf::nac::numerator`]), every pair in the sign of the one R;
 /// H_eff's spectrum and each pair's residual into `out`.
 ///
 /// # Errors
@@ -218,17 +219,26 @@ pub(super) fn couplings(
             }
             let every = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
             let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
+            // The QD point's spectrum once: every pair's h_PQ is in its R's
+            // sign.
+            let (_, eigenvalues, eigenvectors) = spectrum(
+                &mut lagrange,
+                held,
+                (integrals, (strings, vectors()), (weights, energies)),
+                (floor, &counts),
+                (&mut host_info, &mut info),
+            )?;
+            out.eigenvalues.copy_from_slice(&eigenvalues);
+            out.eigenvectors.copy_from_slice(&eigenvectors);
             for (at_pair, (p, q_state)) in every.enumerate() {
                 let label = scope!(info, "h_PQ");
                 let Numerator {
-                    eigenvalues,
-                    eigenvectors,
                     got,
                     theta: rotating,
                     zeta,
                     ..
                 } = numerator(
-                    (p, q_state),
+                    ((p, q_state), (&eigenvalues, &eigenvectors)),
                     &mut lagrange,
                     (manager, at),
                     held,
@@ -282,22 +292,6 @@ pub(super) fn couplings(
                         h_pq,
                     );
                 });
-                if at_pair == 0 {
-                    out.eigenvalues.copy_from_slice(&eigenvalues);
-                    out.eigenvectors.copy_from_slice(&eigenvectors);
-                }
-                // s_P s_Q: this pair's R_P and R_Q against the first pair's.
-                let sign = |s: usize| {
-                    let (now, first) =
-                        (&eigenvectors[s * r..][..r], &out.eigenvectors[s * r..][..r]);
-                    now.iter()
-                        .zip(first)
-                        .map(|(u, v)| u * v)
-                        .sum::<f64>()
-                        .signum()
-                };
-                let s = sign(p) * sign(q_state);
-                h_pq.iter_mut().for_each(|v| *v *= s);
                 out.residuals[at_pair] = got.residual;
                 drop(label);
             }

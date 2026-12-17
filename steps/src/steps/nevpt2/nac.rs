@@ -207,16 +207,16 @@ impl Step<MainBus> for Nac<Nevpt2> {
         };
         let ediff = k.report.ediff;
         let stage = scope!("one-electron terms");
-        let passes: &[_] = match n.pieces.is_empty() {
-            true => &[pass.pass(0)],
-            false => &[pass.pass(0), pass.pass(1), pass.pass(2)],
-        };
+        // The coupling's passes are the last, after a state's beside it.
+        let count = if n.pieces.is_empty() { 1 } else { 3 };
+        let first = pass.passes() - count;
+        let passes: Vec<_> = (first..first + count).map(|k| pass.pass(k)).collect();
         let into = (&mut out.total[..], &mut out.numerator[..], &mut out.csf[..]);
         let options = (n.record.mult_ediff, n.record.use_etfs);
         shared.host_pool().install(|| {
             coupling(
                 (&shared.basis, aux, &shared.molecule),
-                passes,
+                &passes,
                 k.motion.split_at(k.motion.len() / 2),
                 (ediff, options),
                 (into.0, into.1, into.2, &mut n.pieces[..]),

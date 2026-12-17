@@ -2,8 +2,9 @@
 //! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
 //! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
 //! (the pair, `pieces`, R, h_PQ's mix, ζ's pair matrix and Θ, d^CAS's and
-//! d^PT2's Θ, P and u, the gaps, `max_zeta` and the three solves'
-//! residuals and products); h_PQ's Z (`nevpt2_hpq_z_orbital.npy`), z
+//! d^PT2's Θ, P and u, the gaps, `max_zeta`, the three solves' residuals
+//! and products, and h_PQ's Φ, z^c's largest, smallest inactive gap and
+//! gate); h_PQ's Z (`nevpt2_hpq_z_orbital.npy`), z
 //! (`nevpt2_hpq_z_ci.npy`), z^c (`nevpt2_hpq_inactive.npy`) and extra
 //! adjoint h̄, Λ and X (`nevpt2_hpq_adjoint_h.npy`,
 //! `nevpt2_hpq_adjoint_lambda.npy`, `nevpt2_hpq_adjoint_x.npy`), the
@@ -97,6 +98,17 @@ pub(crate) struct CouplingReport {
     /// zero.
     pub(crate) residuals: [f64; 3],
     pub(crate) products: [usize; 3],
+    /// h_PQ's Φ = ⟨z^c, f⟩, its largest |z^c_pq|, the smallest inactive
+    /// |ε_p − ε_q| and its gate's six blocks: beside a state's solve the
+    /// record's top level holds the state's, and these h_PQ's.
+    #[serde(default)]
+    pub(crate) phi: f64,
+    #[serde(default)]
+    pub(crate) max_zc: f64,
+    #[serde(default)]
+    pub(crate) min_inactive_gap: f64,
+    #[serde(default)]
+    pub(crate) asymmetry: [f64; 6],
 }
 
 /// The coupling's part of `out`, which its files are declared beside.
@@ -192,7 +204,8 @@ pub(super) fn line(k: &Coupling) -> String {
     let r = &k.report;
     format!(
         "nevpt2_response: the coupling <{}|d{}>, E_Q − E_P {:.6e}, root gap {:.3e}; {} at \
-         {:.3e} in {} products",
+         {:.3e} in {} products; h_PQ's max |z^c| {:.3e}, min inactive gap {:.3e}, Φ {:.3e}, \
+         gate's blocks {:?}",
         k.states.0,
         k.states.1,
         r.ediff,
@@ -204,6 +217,10 @@ pub(super) fn line(k: &Coupling) -> String {
         },
         r.residuals.iter().fold(0.0_f64, |m, x| m.max(*x)),
         r.products.iter().sum::<usize>(),
+        r.max_zc,
+        r.min_inactive_gap,
+        r.phi,
+        r.asymmetry,
     )
 }
 

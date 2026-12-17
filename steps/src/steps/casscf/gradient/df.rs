@@ -7,7 +7,8 @@
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
 //! `[nevpt2]` `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a
-//! QD coupling at h_PQ's (its `Coupling::h_pq`); of a CASSCF
+//! QD coupling at h_PQ's (its `Coupling::h_pq`), with `[gradient]` beside
+//! the coupling the state's pass first and the coupling's after it; of a CASSCF
 //! coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
 //! at the pair and u (zero at fixed weights), then the CSF term's matrix
 //! ([`fb_mcscf::nac::csf_matrix`]).
@@ -45,7 +46,7 @@ use super::files::{df_files, root, roots};
 use super::passes;
 use super::response::CasscfResponseStep;
 use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
-use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::response::{Nevpt2ResponseStep, solves_state};
 
 /// The CASSCF's `df_gradient`: all-GPU under the manager's lock and every
 /// GPU's, reading the manager, H and the CASSCF's solution, and the
@@ -189,9 +190,12 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let response = view.read_optional(CasscfResponseStep);
         // Root I's one-hot mix, a coupling's u (zero at fixed weights), v, or ρ.
         out.mix.fill(0.0);
-        // Of a NEVPT2 coupling h_PQ's, else the state's.
-        let rho =
-            (nevpt2.as_ref()).map(|o| o.coupling().map_or_else(|| o.mix(), |k| &k.h_pq.mix[..]));
+        // Of a NEVPT2 coupling alone h_PQ's, else the state's.
+        let state = solves_state(&shared.config);
+        let rho = (nevpt2.as_ref()).map(|o| match o.coupling().filter(|_| !state) {
+            Some(k) => &k.h_pq.mix[..],
+            None => o.mix(),
+        });
         match (response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty())).or(rho) {
             Some(v) => out.mix.copy_from_slice(v),
             None if pair.is_none() => out.mix[root] = 1.0,
@@ -260,8 +264,49 @@ impl Step<MainBus> for DfGradient<Casscf> {
             }?;
         } else if let Some(nevpt2) = &nevpt2 {
             let mut body = t.body.carve(scratch)?;
-            // The first pass's: of a coupling h_PQ's, else the state's.
-            let (z_o, z_c, pairs, theta, adjoint) = match nevpt2.coupling() {
+            let at = (&dims.eri, (&shared.basis, aux));
+            // A coupling's passes past the first block: beside the state's
+            // h_PQ's first, then the pieces'.
+            if let Some(k) = nevpt2.coupling() {
+                let (mut rest_t, mut rest_w, mut rest_d) = (rest_t, rest_w, rest_d);
+                if state {
+                    let h = &k.h_pq;
+                    let (t_pq, t_rest) = rest_t.split_at_mut(atoms);
+                    let (w_pq, w_rest) = rest_w.split_at_mut(q * q);
+                    let (d_pq, d_rest) = rest_d.split_at_mut(2 * n * n);
+                    body.with_adjoint(
+                        manager,
+                        at,
+                        held,
+                        (c, m),
+                        (nc, a),
+                        solution,
+                        (&h.mix, Some(&h.pairs[..])),
+                        (part(&h.z_o, 0, count), part(&h.z_c, 0, r * dim), &h.theta),
+                        fock,
+                        &h.adjoint(),
+                        (&mut out.store[..], &mut out.partner[..]),
+                        (&mut d, &mut w),
+                        GradientInto {
+                            three_center: t_pq,
+                            w: w_pq,
+                            exchange: None,
+                        },
+                    )?;
+                    ends = passes::download(held, (&d, &w), ends, d_pq)?;
+                    (rest_t, rest_w, rest_d) = (t_rest, w_rest, d_rest);
+                }
+                if k.pieces {
+                    ends = passes::pieces(
+                        (&mut body, manager, at, held),
+                        (((c, m), (nc, a)), solution, fock, k),
+                        ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
+                        (ends, (rest_t, rest_w, rest_d)),
+                    )?;
+                }
+            }
+            // The first block's: of a coupling alone h_PQ's, else the state's.
+            let (z_o, z_c, pairs, theta, adjoint) = match nevpt2.coupling().filter(|_| !state) {
                 Some(k) => {
                     let h = &k.h_pq;
                     let z = (&h.z_o, &h.z_c);
@@ -272,14 +317,6 @@ impl Step<MainBus> for DfGradient<Casscf> {
                     (z_o, z_c, nevpt2.pairs(), nevpt2.theta(), nevpt2.adjoint())
                 }
             };
-            if let Some(k) = nevpt2.coupling().filter(|k| k.pieces) {
-                ends = passes::pieces(
-                    (&mut body, manager, (&dims.eri, (&shared.basis, aux)), held),
-                    (((c, m), (nc, a)), solution, fock, k),
-                    ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
-                    (ends, (rest_t, rest_w, rest_d)),
-                )?;
-            }
             body.with_adjoint(
                 manager,
                 (&dims.eri, (&shared.basis, aux)),

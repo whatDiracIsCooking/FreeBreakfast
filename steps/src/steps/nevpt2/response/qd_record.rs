@@ -51,10 +51,8 @@ pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<
     let want = into
         .as_ref()
         .map(|q| (q.state, q.mix.len(), q.pairs.len(), q.theta.len()));
-    if got.as_ref().map(shape) != want
-        || got
-            .as_ref()
-            .is_some_and(|g| g.eigenvalues.len() != g.mix.len())
+    let eigenvalues = (got.as_ref()).map(|g| g.eigenvalues.len());
+    if got.as_ref().map(shape) != want || eigenvalues != into.as_ref().map(|q| q.eigenvalues.len())
     {
         return Err(Error::config(format!(
             "[{}] load = true: '{RECORD}' is {}, not the config's {}",

@@ -11,9 +11,9 @@
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
-//! Of a coupling, the `coupling` module's in their place (h_PQ's own,
-//! beside d^CAS's and d^PT2's), its QD state's mix, ζ and Θ empty; with
-//! dynamic weights, `kept`'s.
+//! Of a coupling, the `coupling` module's (h_PQ's own, beside d^CAS's and
+//! d^PT2's), alone in the state's place, the mix, ζ and Θ empty, beside
+//! `[gradient]` after QD state K's; with dynamic weights, `kept`'s.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
@@ -68,8 +68,7 @@ pub struct Nevpt2ResponseOutput {
     /// Of a QD state, what the pass takes beside the one root's; none at
     /// one root.
     pub(super) qd: Option<Qd>,
-    /// Of a QD coupling, h_PQ's, d^CAS's and d^PT2's, the multipliers and
-    /// the adjoint above then empty.
+    /// Of a QD coupling, h_PQ's, d^CAS's and d^PT2's ([`nac::solves_state`]).
     pub(super) coupling: Option<Coupling>,
     /// Of a QD state with dynamic weights, [`Kept`]; none otherwise.
     pub(super) kept: Option<Kept>,
@@ -302,9 +301,10 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
         set(s.electrons.0) * set(s.electrons.1) * roots
     });
     let mut files = Vec::from([File::record(RECORD, record, set_record)]);
-    // A coupling's h_PQ holds its multipliers and adjoint, the state none.
-    if nac::states(config).is_some() {
-        files.extend(coupling::files((count, dim, m, q)));
+    // h_PQ's own, and the state's beside them where it solves one.
+    let coupling = nac::states(config).map(|_| coupling::files((count, dim, m, q)));
+    files.extend(coupling.into_iter().flatten());
+    if !nac::solves_state(config) {
         return files;
     }
     files.extend::<[File<Nevpt2ResponseOutput>; 6]>([

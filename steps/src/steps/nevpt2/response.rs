@@ -10,6 +10,7 @@ mod coupling;
 pub(in crate::steps::nevpt2) mod dynamic;
 mod edge;
 mod files;
+mod keep;
 pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
 mod parts;
@@ -20,10 +21,10 @@ pub(in crate::steps) mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, Lease, PinnedScratch};
+use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{scope, turn_read};
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::{BMo, Built};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -44,10 +45,11 @@ pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
 pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
-pub(crate) use nac::states as coupling_states;
+use keep::keep;
+pub(crate) use nac::{solves_state, states as coupling_states};
 pub use options::Nevpt2ResponseTable;
 use prelude::{Point, prelude};
-pub(in crate::steps::nevpt2) use qd::multipliers;
+pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
 use tenants::{functional, layout};
 use walks::walk_back as walk;
 
@@ -79,6 +81,12 @@ use walks::walk_back as walk;
 /// H_eff and the Lagrangian (the `edge` module's): the ensemble's edge by
 /// one more CI solve over n + 1 roots, and two roots or the edge under
 /// 1e-8 Eh refused before any CP solve.
+///
+/// Of a QD coupling (`[nac]` beside `[nevpt2] quasi_degenerate`), the
+/// coupling's three solves in a part of its own, `Coupling`; beside
+/// `[gradient]` too, one step solves both over one point: E\[W\]'s walk
+/// forward and H_eff once, QD state K's Lagrangian first, its multipliers
+/// and adjoint kept, then the coupling's.
 ///
 /// Its `Output` is (Z, z), z^c, the extra MO adjoint (h̄, Λ, X), the class
 /// energies and the diagnostics, and of a QD state with dynamic weights
@@ -159,8 +167,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (r, qd) = qd::budget(shared, budget);
         let coupling = nac::budget(shared, budget, (r, dim, count, q));
         // A coupling's multipliers and adjoint are h_PQ's, its own; the
-        // state's are then empty.
-        let state = usize::from(coupling.is_none());
+        // state's are empty of a coupling alone.
+        let state = usize::from(nac::solves_state(&shared.config));
         Ok(Nevpt2ResponseOutput {
             contraction,
             frozen: functional(shared, &space).frozen,
@@ -255,25 +263,62 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
                 if let Some(k) = out.qd.as_ref().map(|q| q.state) {
                     let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
-                    let coupling =
-                        (t.coupling).map(|s| ((s, scratch), ((nc, a), (e_core, into)), mult_ediff));
+                    let solves_state = nac::solves_state(&shared.config);
                     let mut dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
                     let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
-                    qd::solve(
-                        out,
+                    let point = (integrals, (strings, vectors), (weights, energies));
+                    // The QD point once, the state's and the coupling's.
+                    let spectrum = qd::spectrum(
                         &mut lagrange,
-                        (manager, (&dims.eri, &shared.basis)),
                         held,
-                        ((c, h), integrals, (strings, vectors), (weights, energies)),
-                        (floor, &counts, k, coupling, &mut dynamic),
-                        (edge.as_mut(), sigma),
-                        (&mut relaxed, diagonal, tolerance),
-                        (&mut h_bar, &mut x),
-                        (&mut h_zo[..], &mut h_zc[..]),
+                        point,
+                        (floor, &counts),
                         (&mut host_info, &mut info),
                     )?;
+                    let mut coupling = t.coupling;
+                    let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
+                        .map(|span| scratch.pinned(GPU0, span));
+                    if solves_state {
+                        qd::solve(
+                            out,
+                            &mut lagrange,
+                            (manager, (&dims.eri, &shared.basis)),
+                            held,
+                            ((c, h), integrals, (strings, vectors), (weights, energies)),
+                            (floor, &counts, k, &mut dynamic),
+                            &spectrum,
+                            (edge.as_mut(), sigma),
+                            (&mut relaxed, diagonal, tolerance),
+                            (&mut h_bar, &mut x),
+                            (&mut h_zo[..], &mut h_zc[..]),
+                            (&mut host_info, &mut info),
+                        )?;
+                    }
+                    if let (Some(spans), Some(staged)) = (coupling, end.take()) {
+                        // Beside the state's, its multipliers and adjoint into
+                        // the `Output` before h_PQ's take the same ends.
+                        let mut staged = staged;
+                        if solves_state {
+                            let ends = (h_zo, h_zc, staged);
+                            (h_zo, h_zc, staged) = keep(out, false, held, [&h_bar, &x], ends)?;
+                        }
+                        nac::solve(
+                            out,
+                            (&mut lagrange, (spans, scratch)),
+                            (manager, (&dims.eri, &shared.basis)),
+                            held,
+                            ((c, h), integrals, (strings, vectors), (weights, energies)),
+                            ((nc, a), (e_core, into)),
+                            (floor, &counts, mult_ediff, &mut dynamic),
+                            (&spectrum, solves_state),
+                            (&mut relaxed, diagonal, tolerance),
+                            (&mut h_bar, &mut x),
+                            (&mut h_zo[..], &mut h_zc[..], staged),
+                            (&mut host_info, &mut info),
+                        )?;
+                    }
                     // B's host end, read for the last time, stages the roots' solves.
                     if let (Some((roots, _)), Some(kept)) = (&dynamic, out.kept.as_mut()) {
                         h_b = roots.keep(held, h_b, kept)?;
@@ -306,7 +351,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     )?;
                     files::set(out, &got, energies[0], dropped);
                 }
-                keep(out, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
+                let coupling = out.coupling.is_some();
+                keep(out, coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
                 Ok(())
             },
@@ -336,43 +382,6 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     ) -> Status {
         step_files::write(out, view, held, streams, scratch)
     }
-}
-
-/// The Lagrangian's Z and z up into `out` from their host ends, and the
-/// sums' h̄ and X down into it through `end`, each read waited on, the
-/// state's or of a coupling h_PQ's ([`Coupling::h_pq`]); Λ is already
-/// there, formed on the host.
-///
-/// # Errors
-/// A copy's or a read's failure.
-fn keep(
-    out: &mut Nevpt2ResponseOutput,
-    held: &mut fb_core_gpu::flow::Held<'_>,
-    adjoint: [&DeviceScratch<'_, f64>; 2],
-    (z_o, z_c, mut end): (
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-        PinnedScratch<'_, f64>,
-    ),
-) -> fb_core::error_handling::Status {
-    let on = held.gpu(crate::steps::GPU0).stream();
-    let (to_o, to_c, h_bar, x) = match out.coupling.as_mut() {
-        Some(k) => {
-            let h = &mut k.h_pq;
-            (&mut h.z_o, &mut h.z_c, &mut h.h_bar, &mut h.x)
-        }
-        None => (&mut out.z_o, &mut out.z_c, &mut out.h_bar, &mut out.x),
-    };
-    // Dropped: each host end is a tenant of the lease, and what reads
-    // the copy is on the same stream or past the step-end sync.
-    drop(on.upload(to_o, z_o)?);
-    drop(on.upload(to_c, z_c)?);
-    for (from, to) in adjoint.into_iter().zip([h_bar, x]) {
-        let len = to.len();
-        end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;
-        to.copy_from_slice(&end[..len]);
-    }
-    Ok(())
 }
 
 /// `nevpt2_response.json`, the multipliers and the extra adjoint (the
