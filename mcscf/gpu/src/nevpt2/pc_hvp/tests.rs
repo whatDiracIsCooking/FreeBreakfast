@@ -36,7 +36,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, split_at_mut, syevd_lwork};
 use fb_io::npy::read_npy;
 
-use super::{Rotation, class_couplings_hvp_at, hvp_scratch};
+use super::{Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_of};
 use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
 use crate::nevpt2::sc::{Batch, Class, EnergyInputs};
@@ -346,5 +346,26 @@ fn the_product_makes_no_allocation_past_the_record_at_n_act_8() {
             "{class:?}: the product made a plain-heap allocation of {largest:?} bytes, past \
              {RECORD_THRESHOLD}"
         );
+    }
+}
+
+/// `pair_of`, which the multipliers' tangent reads a run of tuples at a
+/// time, is the pairing `each_tuple` gives every tuple, in every class
+/// with a solve.
+#[test]
+fn pair_of_is_each_tuples_pairing() {
+    let c = Counts {
+        aux: 1,
+        core: 3,
+        act: 2,
+        virt: 4,
+    };
+    for class in Class::ALL {
+        if class == Class::Sijrs {
+            continue;
+        }
+        each_tuple(class, &c, |t, pair, _, _| {
+            assert_eq!(pair_of(class, &c, t), pair, "{class:?} tuple {t}");
+        });
     }
 }
