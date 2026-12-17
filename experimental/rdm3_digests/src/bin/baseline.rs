@@ -15,7 +15,7 @@
 //! `nsys`. `--real` takes a run's `casscf_ci.npy`; its size is read off its
 //! determinants. The exit status is 1 when any check fails.
 
-use fb_ci::rdm::{rdm3_counts, trans_rdm3_counts};
+use fb_ci::rdm::{Parity, rdm3_counts, trans_rdm3_counts};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_rdm3_digests::reference::{self, Run};
@@ -109,10 +109,13 @@ fn random(n: usize, wanted: &[&str], profile: bool) -> Result<bool> {
             report(build, &first);
             match build {
                 "rdm3" | "rdm3_grad" => {
-                    println!("  {:?}", rdm3_counts(n, n_det, first.scratch));
+                    println!("  {:?}", rdm3_counts(n, n_det, first.scratch, Parity::None));
                 }
                 "trans_rdm3" => {
-                    println!("  {:?}", trans_rdm3_counts(n, n_det, first.scratch));
+                    println!(
+                        "  {:?}",
+                        trans_rdm3_counts(n, n_det, first.scratch, (Parity::None, Parity::None))
+                    );
                 }
                 _ => {}
             }

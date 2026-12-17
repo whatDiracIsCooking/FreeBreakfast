@@ -33,7 +33,7 @@
     reason = "a prototype allocates on the plain heap and waits on the stream: it is not a step's body"
 )]
 
-use fb_ci::rdm::{rdm3_counts, rdm3_scratch_len, trans_rdm3_counts};
+use fb_ci::rdm::{Parity, rdm3_counts, rdm3_scratch_len, trans_rdm3_counts};
 use fb_ci::strings::StringSet;
 use fb_ci::{
     fb_ci_rdm3_consume_eri, fb_ci_rdm3_fdm2, fb_ci_rdm3_gather, fb_launch_status, wwr_stream,
@@ -153,6 +153,7 @@ fn gather(
     let launch = || unsafe {
         fb_ci_rdm3_gather(
             card.gpu.stream().raw(),
+            false,
             n as i32,
             m as i32,
             m as i32,
@@ -689,8 +690,8 @@ fn counts(card: &Card<'_>) {
     let (nn, n4) = (n * n, n.pow(4));
     let n_det = card.n_det();
     let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, w));
-    let rc = rdm3_counts(n, n_det, full);
-    let tc = trans_rdm3_counts(n, n_det, full);
+    let rc = rdm3_counts(n, n_det, full, Parity::None);
+    let tc = trans_rdm3_counts(n, n_det, full, (Parity::None, Parity::None));
     let p = wedge_rows(n);
     let sort_entries: usize = sort_blocks(n).iter().map(|&(_, r, c)| r * c).sum();
     let (unique, reversed) = sort_counts(n);

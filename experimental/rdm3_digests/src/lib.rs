@@ -387,8 +387,18 @@ pub mod reference {
         let mut scratch = card.zeros(len);
         let [dm3, f3ca, f3ac] = &mut out;
         let s = (card.strings, card.strings);
-        let (tiles, seconds) =
-            card.timed(|| rdm::rdm3(card.gpu, s, &c, &e, dm3, f3ca, f3ac, &mut scratch))?;
+        let (tiles, seconds) = card.timed(|| {
+            rdm::rdm3(
+                card.gpu,
+                s,
+                (&c, rdm::Parity::None),
+                &e,
+                dm3,
+                f3ca,
+                f3ac,
+                &mut scratch,
+            )
+        })?;
         let [dm3, f3ca, f3ac] = out.map(|o| card.download(&o));
         Ok(Run {
             outputs: vec![("dm3", dm3), ("f3ca", f3ca), ("f3ac", f3ac)],
@@ -413,8 +423,16 @@ pub mod reference {
         let mut scratch = card.zeros(len);
         let [dm1, dm2, dm3] = &mut out;
         let s = (card.strings, card.strings);
-        let (tiles, seconds) =
-            card.timed(|| rdm::trans_rdm3(card.gpu, s, (&b, &k), (dm1, dm2, dm3), &mut scratch))?;
+        let (tiles, seconds) = card.timed(|| {
+            rdm::trans_rdm3(
+                card.gpu,
+                s,
+                (&b, &k),
+                (rdm::Parity::None, rdm::Parity::None),
+                (dm1, dm2, dm3),
+                &mut scratch,
+            )
+        })?;
         let [dm1, dm2, dm3] = out.map(|o| card.download(&o));
         Ok(Run {
             outputs: vec![("dm1", dm1), ("dm2", dm2), ("dm3", dm3)],

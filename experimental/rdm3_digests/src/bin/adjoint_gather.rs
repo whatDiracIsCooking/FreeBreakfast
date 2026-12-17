@@ -99,6 +99,7 @@ fn gather(
     launched("fb_ci_rdm3_gather", || unsafe {
         fb_ci_rdm3_gather(
             card.gpu.stream().raw(),
+            false,
             n,
             m,
             m,
