@@ -1,0 +1,13 @@
+K =      1024: gemm 1x1xK      0.160 ms   ddot    0.057 ms
+K =     16384: gemm 1x1xK      1.898 ms   ddot    0.058 ms
+K =    131072: gemm 1x1xK     14.960 ms   ddot    0.075 ms
+K =   1048576: gemm 1x1xK    117.906 ms   ddot    0.086 ms
+K =   4194304: gemm 1x1xK    720.849 ms   ddot    0.718 ms
+K =  24295041: gemm 1x1xK  10173.144 ms   ddot    1.826 ms
+---
+K =      1024: gemm 1x1xK      0.925 ms   ddot    0.064 ms
+K =     16384: gemm 1x1xK     10.766 ms   ddot    0.059 ms
+K =    131072: gemm 1x1xK     84.337 ms   ddot    0.076 ms
+K =   1048576: gemm 1x1xK    682.697 ms   ddot    0.084 ms
+K =   4194304: gemm 1x1xK   3113.251 ms   ddot    0.744 ms
+K =  24295041: gemm 1x1xK  46279.724 ms   ddot    1.845 ms
