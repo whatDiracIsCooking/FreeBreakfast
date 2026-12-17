@@ -1,0 +1,24 @@
+output = "cutg_19.energy"
+input = "close0.grad0"
+
+[molecule]
+xyz = "../geoms/cutg_19.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+start = "input"       # the orbitals and CI of the run named by input, carried here
+ncas = 2
+nelecas = 2
+nroots = 3             # three singlets, equal weights (the default)
+conv_tol_grad = 1e-8
+response_tolerance = 1e-10
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = false
