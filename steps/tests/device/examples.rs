@@ -162,7 +162,9 @@ fn ran(name: &str, file: &str) -> PathBuf {
 /// `config` through the binary in `cwd`: exit 0, no error logged, the
 /// record written into `fbf_output` beside it, `budget.txt`'s unbudgeted
 /// row the execute's heap growth, measured by the binary's allocation
-/// record. Returns that directory and the run's output.
+/// record, and `timing.json`'s `cards` the runtime's names of the cards,
+/// gpu0's among them (`fb_core_gpu::device::name`; #4350). Returns that
+/// directory and the run's output.
 fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     let out = free_breakfast(cwd, config);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -176,6 +178,19 @@ fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     assert!(
         table.contains("heap, unbudgeted: the last execute's peak growth"),
         "{name}: {table}"
+    );
+    let timing: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("timing.json")).unwrap()).unwrap();
+    let cards: Vec<&str> = timing["cards"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name}: timing.json has no cards"))
+        .iter()
+        .map(|c| c.as_str().unwrap_or_default())
+        .collect();
+    let gpu0 = fb_core_gpu::device::name(0).unwrap();
+    assert!(
+        cards.iter().all(|c| !c.is_empty()) && cards.contains(&gpu0.as_str()),
+        "{name}: timing.json's cards {cards:?}, and gpu0 is {gpu0}"
     );
     (dir, out)
 }

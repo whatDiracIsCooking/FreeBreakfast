@@ -198,17 +198,6 @@ def run(case: dict, scratch: Path, xyz: Path, input_: Path | None) -> Path:
     return out
 
 
-def card() -> str:
-    """The name of the first card the run saw."""
-    names = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return names.splitlines()[0].strip()
-
-
 def tree_rows():
     """`tools/emit/casscf_reference.py`'s `tree_rows`: each of the tree's
     AOs' row in PySCF's order, which sorts an atom's shells by angular
@@ -280,9 +269,11 @@ def checks(case: dict, xyz: Path, c: np.ndarray, eps: np.ndarray) -> dict:
     return {"orthonormal": orthonormal, "roothaan": roothaan}
 
 
-def binary_systems(molecule, cases: dict) -> tuple[dict, str]:
+def binary_systems(molecule, cases: dict) -> tuple[dict, str, str]:
     """The binary's systems run, checked and their arrays written; their
-    records and the config of the frozen-core water, for the manifest."""
+    records, the config of the frozen-core water and the card the runs
+    used (a run's `timing.json` `cards[0]`, the runtime's name), for the
+    manifest."""
     records: dict = {}
     with tempfile.TemporaryDirectory() as scratch_name:
         scratch = Path(scratch_name)
@@ -316,6 +307,7 @@ def binary_systems(molecule, cases: dict) -> tuple[dict, str]:
                         "epsilon": f"mp2_density_{system}_epsilon.npy",
                     }
                 records[name]["z"] = f"mp2_density_{name}_z.npy"
+                card = json.loads((out / "timing.json").read_text())["cards"][0]
         # Every check passed: the arrays are written together.
         for system, names in SYSTEMS.items():
             first = scratch / names[0]
@@ -328,9 +320,10 @@ def binary_systems(molecule, cases: dict) -> tuple[dict, str]:
                     scratch / name / "mp2_z_vector.npy",
                     HERE / f"mp2_density_{name}_z.npy",
                 )
-    return records, config(
+    frozen_core = config(
         cases["h2o_ccpvdz_fc"], "<scratch>/<case>", "<scratch>/<system>.xyz", None
     )
+    return records, frozen_core, card
 
 
 def run_directories(molecule, cases: dict, energy: dict) -> tuple[list, dict]:
@@ -411,7 +404,7 @@ def main() -> None:
     if only_runs:
         manifest = json.loads(MANIFEST.read_text())
     else:
-        records, frozen_core = binary_systems(molecule, cases)
+        records, frozen_core, card = binary_systems(molecule, cases)
         rev = subprocess.run(
             ["git", "rev-parse", "--short=8", "HEAD"],
             cwd=ROOT,
@@ -424,7 +417,7 @@ def main() -> None:
             "binary": " ".join(BINARY) + " <config>",
             "config": frozen_core,
             "reference": REFERENCE.name,
-            "card": card(),
+            "card": card,
             "backend": "CUDA",
             "rev": rev,
             "profile": "release",

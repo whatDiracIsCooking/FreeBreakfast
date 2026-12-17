@@ -16,7 +16,7 @@
 //! | `budget.txt` | when budget mode ends, and again after execute | the budget table, [`Run::table`]: what `--budget-only` prints; after execute, its "heap, unbudgeted" row the execute's heap growth as the allocation record saw it, where the binary installs it |
 //! | `config.toml` | when budget mode ends | the config's text as it was read |
 //! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
-//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] (`run` the body's time, `compute`'s or `load`'s, and `write` its write's apart, zero for a step that does not write) and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
+//! | `timing.json` | after execute | `cards`, the runtime's name of each `[resources] devices` card in its order ([`fb_core_gpu::device::name`]: "NVIDIA GeForce RTX 3080"), the card a generated reference records; the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] (`run` the body's time, `compute`'s or `load`'s, and `write` its write's apart, zero for a step that does not write) and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
 //! | `overlap.npy` | when the overlap writes (by default for `[overlap]` alone, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
 //! | `core_hamiltonian.npy` | when the core Hamiltonian writes (`[core_hamiltonian] write = true`), at the step's end | H = T + V, `n_ao × n_ao` float64, T and V not apart; a loaded step's the bytes it read |
 //! | `guess.npy` | when the guess writes (by default for `[guess]` alone, else `[guess] write = true`), at the step's end | the guess's density D, `n_ao × n_ao` float64, a loaded step's the bytes it read |
@@ -116,7 +116,7 @@
 
 use std::path::Path;
 
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::{Bus, ScopeTime};
 use serde_json::{Value, json};
 
@@ -181,7 +181,8 @@ impl Run {
     /// ```
     ///
     /// # Errors
-    /// `Io`, naming the file that cannot be written.
+    /// `Io`, naming the file that cannot be written; the runtime's, for a
+    /// card whose name it cannot give.
     pub fn write(&self) -> Status {
         let Some(dir) = &self.plan.bus().shared().config.output else {
             return Ok(());
@@ -190,11 +191,21 @@ impl Run {
             return Ok(());
         }
         write_text(&dir.join("budget.txt"), &self.table)?;
-        write_json(&dir.join("timing.json"), &self.timing())
+        write_json(&dir.join("timing.json"), &self.timing()?)
     }
 
     /// `timing.json`'s object.
-    fn timing(&self) -> Value {
+    fn timing(&self) -> Result<Value> {
+        let cards = self
+            .plan
+            .bus()
+            .shared()
+            .config
+            .resources
+            .devices
+            .iter()
+            .map(|&d| fb_core_gpu::device::name(d))
+            .collect::<Result<Vec<String>>>()?;
         let ns = |d: std::time::Duration| d.as_nanos();
         let steps: Vec<Value> = self
             .steps
@@ -215,13 +226,14 @@ impl Run {
                 })
             })
             .collect();
-        json!({
+        Ok(json!({
+            "cards": cards,
             "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
             "setup": ns(self.setup),
             "budget": ns(self.budget),
             "execute": ns(self.execute),
             "steps": steps,
-        })
+        }))
     }
 }
 

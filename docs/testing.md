@@ -3997,7 +3997,11 @@ hold it:
    step, the seeds of the data and of the directions). The card is GPU 0
    as the runtime names it (`fb_core_gpu::device::name`), the card the
    run used whatever vendor tools the host has, and `host` for a host
-   crate's; no source names it by a vendor's tool (#3982). A `card`
+   crate's; no source names it by a vendor's tool (#3982). A Python
+   generator that runs the `free-breakfast` binary (`*/tests/data/*.py`,
+   `tools/emit/*.py`) reads it from the run's `timing.json`, its
+   `cards[0]`, the same runtime name, and runs neither `nvidia-smi` nor
+   `rocm-smi` (#4350). A `card`
    written before that fix was the first card `nvidia-smi` named,
    whatever the build's backend, so it may name the wrong card: on a
    host with both vendors' cards a reference the gfx1200 wrote says
