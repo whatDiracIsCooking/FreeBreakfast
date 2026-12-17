@@ -270,6 +270,19 @@ pub fn ci_tolerance_for(conv_tol_grad: f64, energy: f64, tolerance: f64) -> f64 
     tolerance.min(CI_ROUNDOFF.max(CI_PER_GRADIENT_BAR * conv_tol_grad / scale))
 }
 
+/// The trust radius after an accepted trial `step` from `radius` whose
+/// weighted energy changed by `change` (`docs/casscf.md`, "The step"):
+/// [`updated`] by the ratio to the model's `q`, unless |q| is within
+/// [`ENERGY_RISE`], where the radius stays. There the actual change is the
+/// energy's noise and the ratio says nothing of the model (#3744).
+fn radius_after(radius: f64, step: &Scaled, change: f64) -> f64 {
+    if step.predicted.abs() > ENERGY_RISE {
+        updated(radius, step, change / step.predicted)
+    } else {
+        radius
+    }
+}
+
 /// The CI's relative tolerance at a macro iteration (`docs/casscf.md`,
 /// "The loop"): `min(1e-8, 1e-4 ‖g‖²)`, ‖g‖ the larger of the last
 /// iteration's `last` and the last step's model gradient at its trial,
@@ -887,13 +900,8 @@ impl<'t> Tenants<'t> {
                 self.rotate(held, &pairs, (n, m), s_new.t, c)?;
                 continue;
             }
-            // A trial whose model change is within the energy's noise
-            // leaves the radius: its ratio is the noise's (#3744).
-            if let (Some(_), Some((s_last, _))) = (accepted, step)
-                && s_last.predicted.abs() > ENERGY_RISE
-            {
-                let ratio = change / s_last.predicted;
-                radius = updated(radius, &s_last, ratio);
+            if let (Some(_), Some((s_last, _))) = (accepted, step) {
+                radius = radius_after(radius, &s_last, change);
                 record.trust_radius = radius;
             }
             if done {
@@ -1484,6 +1492,33 @@ mod tests {
         for norm in [1.0, 1e-3, 1e-9] {
             assert_eq!(response_tolerance_for(0.0, norm), RESPONSE_TIGHTEST);
         }
+    }
+
+    /// The check of `docs/rules/mcscf.md`'s step row's radius (#3744,
+    /// #3749): a trial whose model change is within [`ENERGY_RISE`] leaves
+    /// the radius, whatever its actual change; past it the ratio moves the
+    /// radius as [`updated`] does.
+    #[test]
+    fn a_trial_within_the_energys_noise_leaves_the_radius() {
+        let tiny = Scaled {
+            t: 1.0,
+            length: 1e-7,
+            predicted: -5e-14,
+        };
+        for change in [0.0, 1.4e-14, -2.8e-14, 5e-12] {
+            assert_eq!(radius_after(1.0, &tiny, change), 1.0, "{change}");
+        }
+        let large = Scaled {
+            t: 1.0,
+            length: 1e-3,
+            predicted: -1e-6,
+        };
+        assert_eq!(radius_after(0.5, &large, 1e-7), updated(0.5, &large, -0.1));
+        assert_eq!(radius_after(0.5, &large, -1e-6), updated(0.5, &large, 1.0));
+        assert!(
+            radius_after(0.5, &large, 1e-7) < 0.5,
+            "a poor ratio shrinks it"
+        );
     }
 
     /// The schedule: 1e-4 ‖g‖² between the floor and 1e-8, ‖g‖ the last

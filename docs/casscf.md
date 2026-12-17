@@ -350,7 +350,11 @@ point: a rise past 1e-11 hartree over the last accepted iteration rejects
 it, C returns to the accepted orbitals, and the step is searched again in
 the same subspace at `SHRINK` of its length, with no new product; an
 accepted trial sets the radius by `trah`'s `updated`, from the ratio of
-the actual to the predicted change.
+the actual to the predicted change, but only when the predicted change is
+above the same 1e-11 hartree; otherwise the radius stays, since the actual
+change is then the energy's noise and the ratio says nothing of the model
+(#3744; the SCF's TRAH keeps the same guard at its pass's rounding,
+#3750).
 
 **`trah`'s own radius policy**, not the C++ loop's: its initial radius,
 its `SHRINK` and growth and its largest radius. The C++ doubled the
