@@ -222,14 +222,21 @@ pub fn sc_effective_hamiltonian_with_denominator<
             }
         }
     }
-    let kets: Vec<ClassEnergies> = if own {
-        (0..n).filter_map(|j| out[j * n + j].clone()).collect()
-    } else {
-        kets.to_vec()
-    };
     for j in 0..n {
         for i in 0..j {
             let (Some(ij), Some(ji)) = (&pairs[i * n + j], &pairs[j * n + i]) else {
+                continue;
+            };
+            // The kets read in place, the diagonal's own or the caller's,
+            // as `pc_effective_hamiltonian_with_denominator` reads them.
+            let ket = |s: usize| {
+                if own {
+                    out[s * n + s].as_ref()
+                } else {
+                    kets.get(s)
+                }
+            };
+            let (Some(ket_j), Some(ket_i)) = (ket(j), ket(i)) else {
                 continue;
             };
             let mut at_ij = Vec::new();
@@ -245,8 +252,8 @@ pub fn sc_effective_hamiltonian_with_denominator<
                     .map(|(a, b)| 0.5 * (a + b))
                     .collect();
                 // C_IJ reads ket J's amplitudes, C_JI ket I's.
-                at_ij.push(coupling(class, &mean, &kets[j].classes[k], j)?);
-                at_ji.push(coupling(class, &mean, &kets[i].classes[k], i)?);
+                at_ij.push(coupling(class, &mean, &ket_j.classes[k], j)?);
+                at_ji.push(coupling(class, &mean, &ket_i.classes[k], i)?);
             }
             out[i * n + j] = Some(eight(at_ij)?);
             out[j * n + i] = Some(eight(at_ji)?);
@@ -455,11 +462,9 @@ where
             }
         }
     }
-    let kets: Vec<pc::ClassEnergies> = if own {
-        (0..n).filter_map(|j| out[j * n + j].clone()).collect()
-    } else {
-        kets.to_vec()
-    };
+    // The kets read in place, the diagonal's own or the caller's: a copy
+    // would hold every ket's amplitudes twice, n_virt² n_core n_act a state
+    // (#4349).
     for j in 0..n {
         for i in 0..j {
             // C_IJ reads pair (J, I) and ket J, C_JI pair (I, J) and ket I.
@@ -467,9 +472,14 @@ where
                 let Some(inputs) = &pairs[ket * n + bra] else {
                     continue;
                 };
+                let of = match (own, &out[ket * n + ket]) {
+                    (true, Some(diagonal)) => diagonal,
+                    (true, None) => continue,
+                    (false, _) => &kets[ket],
+                };
                 let classes: Vec<pc::ClassEnergy> = Class::ALL
                     .iter()
-                    .zip(&kets[ket].classes)
+                    .zip(&of.classes)
                     .map(|(&class, of_ket)| {
                         pc::coupling(
                             gpu, class, counts, blocks, inputs, of_ket, batch, host, host_info,
