@@ -409,7 +409,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
-| `rdm3`'s scratch | 2 n_act² n_det + 2 n_act² C(n_act, ⌊n_act/2⌋) + 3 n_act⁶ + width (3 n_act² + n_act⁴): Φ and Φ̃ of every determinant, the pair indices and Out fixed (1.90 GiB at CAS(12,12)), then the tile, width the widest tile of determinants under the gradient path's 512 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 515 determinants at CAS(10,10), 3 170 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
+| `rdm3`'s scratch | 2 n_act² n_det + 2 n_act² C(n_act, ⌊n_act/2⌋) + 3 n_act² P + n_act² + 2 n_act⁴ + width (3 n_act² + P), P = n_act² (n_act² + 1) / 2 the pair wedge's rows: Φ and Φ̃ of every determinant, the pair indices, Out, dm1, dm2 and fdm2 fixed (1.87 GiB at CAS(12,12)), then the tile, width the widest tile of determinants under the gradient path's 512 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 12 543 determinants at CAS(10,10), 6 172 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
 | The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
 | A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
@@ -758,6 +758,30 @@ adjoint's 1.98 to 2.94, the builders' tangent's 8.65 to 9.61; the
 PC-QD energy's walk holds `rdm3`'s 2.40 GiB in its 3.18 GiB span, so
 its plan does not move.
 
+**Over the pair wedge** (#4236, milestone 78's lever 2): L2 is gathered
+over the rows `(pq) ≥ (rs)` alone, P = n² (n² + 1) / 2 of n⁴ (10 440 of
+20 736 at n = 12), the grid over those rows alone, and the one gemm runs
+over them; after the last tile dm1 is one gemv over Φ, dm2 is traced from
+Out's dm3, and every tensor is rebuilt from Out, its rows `(pq) < (rs)`
+from the commutator with the tensor of one excitation fewer (dm2 for
+dm3, each order's fdm2 for its f3, in place of PySCF's wedge
+reconstruction). `trans_rdm3`'s per-tile gemvs and dm2's transpose go.
+On the same RTX 3080, one process, one call each, the #4235 build
+(`e08ab5b1a`) then this one, the inputs as above, each at the 512 MiB tile
+(the wedge's tile twice as wide), synced host wall time:
+
+| Call | CAS(10,10), none: #4235 | wedge | even: #4235 | wedge | CAS(12,12), none: #4235 | wedge | even: #4235 | wedge |
+|---|---|---|---|---|---|---|---|---|
+| `rdm3` | 10 tiles, 1 017 ms | 6 tiles, 536 ms | 5 tiles, 511 ms | 3 tiles, 277 ms | 270 tiles, 37 507 ms | 139 tiles, 19 798 ms | 135 tiles, 18 862 ms | 70 tiles, 9 921 ms |
+| `trans_rdm3` | 9 tiles, 423 ms | 5 tiles, 228 ms | 5 tiles, 228 ms | 3 tiles, 125 ms | 91 tiles, 14 040 ms | 47 tiles, 7 623 ms | 46 tiles, 7 459 ms | 24 tiles, 4 156 ms |
+
+Every tensor is within 4.0e-15 of the largest element of the #4235
+build's. The gemm's FP64 work halves, so every call gains 1.8× to 1.9×
+on this card; the folded `trans_rdm3` at CAS(12,12), 7 258 ms when #4235
+landed, is 4 156 ms. Against the two-hop build (`f56c23685`, the table
+above), `rdm3` at CAS(12,12) goes 42 277 to 19 798 ms declared none and
+`trans_rdm3` 13 548 to 7 623 ms.
+
 ## Where each piece is built
 
 | Piece | Issue |
@@ -772,6 +796,7 @@ its plan does not move.
 | `fb_ci::rdm::trans_rdm3` | #3276 |
 | `rdm3` and `trans_rdm3` over the spin-swap triangle | #4234 |
 | `rdm3` and `trans_rdm3` through Φ, one-hop gathers and one gemm a tile | #4235 |
+| `rdm3` and `trans_rdm3` over the pair wedge, the rest from the commutator | #4236 |
 | `EnergyInputs`, the walk, Sijrs, Sijr, Srsi, Srs and Sij, the einsum lowering | #3277 |
 | Sr, Si and Sir, the `n_act⁶` intermediates, the width from the scratch | #3278 |
 | PC's solve and Sijr, Srsi, Srs and Sij | #3279 |
