@@ -24,7 +24,7 @@ mod sealed {
     type Op = wwr_blas_operation;
 
     /// The library's routines over `Self`.
-    pub trait Routines: Sized + Copy {
+    pub trait Routines: Sized + Copy + Default + PartialEq {
         /// Whether the library can emulate `Self`'s gemm, which an
         /// emulated syrk runs as (`GpuResources::emulate_fp64`): `f64`'s.
         const EMULABLE: bool;
@@ -460,10 +460,13 @@ impl GpuResources {
     /// first, shaped as [`Self::gemm`]'s. A batch of [`Self::gemm`]'s
     /// one-tile products whose C columns number 32 or fewer in all runs as
     /// their gemvs, and a C of more than 2²⁰ columns by column blocks, as
-    /// [`Self::gemm`]'s does.
+    /// [`Self::gemm`]'s does. At `alpha` and `beta` both zero, a C whose
+    /// batch lies in one contiguous run (`ldc` m, `stride_c` m n) is zeroed
+    /// in one enqueue, A and B unread: the library zeroes it one batch
+    /// matrix at a time, a host launch each (#4010).
     ///
     /// # Errors
-    /// The library's refusal.
+    /// The library's refusal, or the zero's enqueue's.
     ///
     /// # Panics
     /// If an operand's batch is no batch (as [`Self::gemm`]'s, or a negative
@@ -498,6 +501,13 @@ impl GpuResources {
         check_batch(routine, "A", a.len(), ra, ca, lda, stride_a, batch, false);
         check_batch(routine, "B", b.len(), rb, cb, ldb, stride_b, batch, false);
         check_batch(routine, "C", c.len(), m, n, ldc, stride_c, batch, true);
+        let zero = T::default();
+        if alpha == zero && beta == zero && ldc == m && i64::from(m) * i64::from(n) == stride_c {
+            // The batch's C is `batch · stride_c` elements from its first,
+            // within the slice, checked above.
+            let len = batch as usize * stride_c as usize;
+            return self.stream().zero(&mut part_mut(c, 0, len));
+        }
         if n > WIDE && m > 0 && k > 0 && batch > 0 {
             for j in (0..n).step_by(WIDE as usize) {
                 let (bj, cj) = (column_at(op_b, j, ldb), column_at(OP_N, j, ldc));

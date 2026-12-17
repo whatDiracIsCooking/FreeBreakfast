@@ -185,6 +185,83 @@ fn a_one_tile_product_over_a_long_inner_dimension_is_the_gemms() {
     }
 }
 
+/// At alpha and beta zero a batch only zeroes C, A and B unread (#4010):
+/// 10⁶ one-element products over NaN operands and a NaN C are 10⁶ zeros,
+/// one enqueue in place of the library's memset a batch matrix; and a C
+/// whose batch is not one run (`ldc` past m) the library's, zeros too with
+/// its padding rows left as they were. Each one's time is printed beside
+/// the same batch at alpha one; a wall-clock bar would flake on a shared
+/// card, so none is held.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
+    let gpu = gpu0();
+    let held = gpu.lock().unwrap();
+    let batch = 1_000_000usize;
+    let nan = |len: usize| {
+        let mut buf = DeviceBuf::<f64>::new(len);
+        held.stream().fill(&mut buf, 0xFF).unwrap();
+        buf
+    };
+    let (a, b) = (nan(batch), nan(batch));
+    let mut c = nan(batch);
+    let bi = batch as i32;
+    let timed = |what: &str, run: &mut dyn FnMut()| {
+        drop(host(held.stream(), &a, 1));
+        let start = std::time::Instant::now();
+        run();
+        drop(host(held.stream(), &a, 1));
+        eprintln!("{what}: {:.3} ms", start.elapsed().as_secs_f64() * 1e3);
+    };
+    timed("10⁶ 1 × 1 products at alpha 0, beta 0", &mut || {
+        held.gemm_strided_batched(
+            N, N, 1, 1, 1, 0.0, &a, 1, 1, &b, 1, 1, 0.0, &mut c, 1, 1, bi,
+        )
+        .unwrap();
+    });
+    let got = host(held.stream(), &c, batch);
+    let off = got.iter().filter(|&&x| x.to_bits() != 0).count();
+    assert_eq!(off, 0, "{off} of the {batch} elements are not +0");
+    let ones = device(held.stream(), &vec![1.0; batch]);
+    timed("the same at alpha 1", &mut || {
+        held.gemm_strided_batched(
+            N, N, 1, 1, 1, 1.0, &ones, 1, 1, &ones, 1, 1, 0.0, &mut c, 1, 1, bi,
+        )
+        .unwrap();
+    });
+    // C 1 × 1 at ldc 2: each batch's second row is padding, kept.
+    let mut padded = nan(2 * 8);
+    held.gemm_strided_batched(
+        N,
+        N,
+        1,
+        1,
+        1,
+        0.0,
+        &a,
+        1,
+        1,
+        &b,
+        1,
+        1,
+        0.0,
+        &mut padded,
+        2,
+        2,
+        8,
+    )
+    .unwrap();
+    let got = host(held.stream(), &padded, 16);
+    for (i, x) in got.iter().enumerate() {
+        let kept = if i % 2 == 0 {
+            x.to_bits() == 0
+        } else {
+            x.is_nan()
+        };
+        assert!(kept, "element {i} of the padded C is {x}");
+    }
+}
+
 /// A C past 2²¹ columns is the host's product in every column: `C (6 ×
 /// 2²¹ + 64) = A (6 × 6) B + C`, the PC-NEVPT2 Sijr walk's einsum shape at
 /// L-RSB, whose columns past 2²¹ the gfx1200's rocBLAS got wrong by up to
