@@ -2324,6 +2324,15 @@ item's case its first name after the crate, which `fb-doc-check`'s
   the control at λ₀ missing by more than ten bars;
   `stretched_water_dynamic_weights_correction` is its fast representative
   too.
+- `fb-mcscf`'s `skew_formaldehyde_sa3_at_beta_3_each_roots_derivative_is_the_energies_difference`
+  (`tests/device/casscf_dw_qd_nevpt2_device.rs`), the same composition
+  over three roots at `dw_qd_nevpt2_fixed_point.json`'s committed fixed
+  point, the skew H₂CO SA-3 of the QD-NEVPT2's references at β = 3:
+  each root's d · dE_s/dx through λ^x against
+  `dw_casscf_root_gradients.json`'s difference of the roots' energies,
+  and the control at λ₀ missing by more than ten bars (#4397);
+  `stretched_water_dynamic_weights_correction` is its fast representative
+  too.
 - `fb-mcscf`'s `every_state_averages_root_matches_the_fixture`
   (`tests/device/casscf_hessian_roots_device.rs`), the CASSCF Hessian
   composed from `fb_mcscf::df_hessian`'s body, CP response and total at
