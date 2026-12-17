@@ -431,7 +431,7 @@
       "data/basis/cc-pVDZ.json",
       "data/aux_basis/cc-pVDZ-JKFIT.json"
     ],
-    "hash": "e781e470f8891395"
+    "hash": "39d36f3e8ce1711c"
   },
   "provenance": {
     "card": "NVIDIA GeForce RTX 3080",
