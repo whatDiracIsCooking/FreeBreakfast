@@ -133,7 +133,7 @@ permute's rank rose from four to six, `FB_RECIPES_PERMUTE_MAX_RANK` (#4303);
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 12, the sigma's, then as the solver's joined,
+`FB_CI_ABI_VERSION` is 13, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
 as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
@@ -150,8 +150,9 @@ tile's own links, both bars given and a target for each, then as
 `fb_ci_rdm3_gather` took `folded`, the spin-swap triangle's columns, and
 `fb_ci_rdm3_fold_pack` joined (#4234), then as the one-hop build's
 joined, `fb_ci_rdm3_gather_phi`, `fb_ci_rdm3_pair_index`,
-`fb_ci_rdm3_gather_b`, `fb_ci_rdm3_gather_l2` and `fb_ci_rdm3_scatter`
-(#4235);
+`fb_ci_rdm3_gather_b`, `fb_ci_rdm3_gather_l2` and `fb_ci_rdm3_scatter`,
+then as `fb_ci_rdm3_scatter`'s count of tensors was renamed off a launch
+shape's word (#4235);
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and
