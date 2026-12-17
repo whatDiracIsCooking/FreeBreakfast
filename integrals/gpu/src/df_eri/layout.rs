@@ -146,6 +146,30 @@ pub(crate) struct PassShape {
 }
 
 impl PassShape {
+    /// The shape a pass over `densities` into `weights`' sums runs at on
+    /// `n_gpus` GPUs (#4379): [`PassShape::of`]'s, its half-transform's
+    /// columns the J's alone where no sum weighs a K ([`bd_cols`]), and
+    /// [`PassShape::uncopied`].
+    pub(crate) fn of_run(
+        n_ao: usize,
+        densities: &[Density<'_>],
+        weights: &[(&[f64], &[f64])],
+        (n_gpus, fp32): (usize, bool),
+    ) -> PassShape {
+        let mut shape = PassShape::of(n_ao, densities, weights.len());
+        shape.cols = bd_cols(n_ao, densities, weights);
+        shape.uncopied(n_gpus, fp32)
+    }
+
+    /// This shape with no copy of a density on one GPU, where gpu0 reads
+    /// the caller's (#4379); an fp32 pass keeps them, its casts' sizes.
+    pub(crate) fn uncopied(mut self, n_gpus: usize, fp32: bool) -> PassShape {
+        if n_gpus <= 1 && !fp32 {
+            self.copies.iter_mut().for_each(|c| *c = 0);
+        }
+        self
+    }
+
     /// The shape of a pass over `densities` into `sums` sums.
     pub(crate) fn of(n_ao: usize, densities: &[Density<'_>], sums: usize) -> PassShape {
         PassShape {
@@ -181,6 +205,27 @@ impl PassShape {
             sums: densities * each,
         }
     }
+}
+
+/// The most columns an aux row's half-transform `B_Q X` takes in a pass
+/// over `densities` into `weights`' sums: a factor's columns for J from
+/// [`Density::Occupied`] (`M_Q = B_Q C`), and for K from any density (`n_ao`
+/// from D); none from D or a shared factor's left one in a pass with no K,
+/// whose J reads `B_Q` or the shared half-transform alone.
+pub(crate) fn bd_cols(
+    n_ao: usize,
+    densities: &[Density<'_>],
+    weights: &[(&[f64], &[f64])],
+) -> usize {
+    let wants_k = weights.iter().any(|(_, k)| k.iter().any(|&w| w != 0.0));
+    (densities.iter())
+        .map(|m| match m {
+            Density::Occupied(_, k) => *k,
+            _ if wants_k => m.cols().unwrap_or(n_ao),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// The ERI buffer and its staging during a J/K pass, at an aux batch width

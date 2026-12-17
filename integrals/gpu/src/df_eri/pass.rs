@@ -13,7 +13,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 
-use super::layout::{JkLayout, class_of};
+use super::layout::{JkLayout, bd_cols, class_of};
 use super::manager::GpuState;
 use super::rotation::rotate;
 use super::{Density, EriDims, for_each_pair};
@@ -200,21 +200,20 @@ pub(crate) fn gpu_pass<T: Element>(
     let n2 = n * n;
     let depth = l.staging.len();
     let gather_weights = st.buf.tenant(&l.r.span::<f64>(l.weights, n_col));
-    let staged: Vec<_> = densities
-        .iter()
-        .zip(&l.d)
-        .map(|(m, &at)| st.buf.tenant(&l.r.span::<f64>(at, m.matrix().len())))
-        .collect();
+    // The copies a GPU past gpu0 reads; gpu0 reads the caller's, and on
+    // one GPU the layout holds none.
+    let staged: Vec<_> = match here {
+        Some(_) => Vec::new(),
+        None => (densities.iter().zip(&l.d))
+            .map(|(m, &at)| st.buf.tenant(&l.r.span::<f64>(at, m.matrix().len())))
+            .collect(),
+    };
     let right = densities.iter().find_map(|m| m.right());
     let staged_right = right.map(|r| st.buf.tenant(&l.r.span::<f64>(l.right, r.len())));
     let mut sums: Vec<_> = (l.sums.iter().take(weights.len()))
         .map(|&at| st.buf.tenant(&l.r.span::<f64>(at, n2)))
         .collect();
-    let cols = densities
-        .iter()
-        .map(|m| m.cols().unwrap_or(n))
-        .max()
-        .unwrap_or(0);
+    let cols = bd_cols(n, densities, weights);
     let shared = right.map_or(0, |r| r.len() / n.max(1));
     let mut bd = st.buf.tenant(&l.r.span::<T>(l.bd, width * n * cols));
     let mut x = st.buf.tenant(&l.r.span::<T>(l.x, width * n * shared));

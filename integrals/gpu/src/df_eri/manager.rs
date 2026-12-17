@@ -357,10 +357,11 @@ pub(crate) struct GpuState {
 ///   and its pair batch on the device, and in pinned memory the fitted
 ///   batch on its way down and the cells of each aux momentum.
 /// - **During a pass**: the gather weights (written once, at the end of
-///   the build), a copy of each density's matrix (D, or its factor, `n_ao`
-///   by its columns) and of a shared right factor for a GPU that is not
-///   gpu0, one matrix a sum, one aux batch's work (every `B_Q D`, `B_Q C`
-///   or `B_Q L`, and every `B_Q R`) and its γ, and the pass's ring: per
+///   the build), on several GPUs or in an fp32 pass a copy of each
+///   density's matrix (D, or its factor, `n_ao` by its columns) and of a
+///   shared right factor for a GPU that is not gpu0, one matrix a sum, one
+///   aux batch's work (every `B_Q C`, and every `B_Q D` or `B_Q L` where a
+///   sum weighs a K, and every `B_Q R`) and its γ, and the pass's ring: per
 ///   ring buffer, the gather tables, an aux batch's packed rows and the
 ///   squares gathered from them. Pinned memory holds the ring's host ends
 ///   and, on several GPUs, the host ends of the copies and of the sums
@@ -492,11 +493,16 @@ impl EriManager {
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let buffer = buffer_bytes(dims, densities, ring, limit, n_gpus, least, false);
         let n = dims.n_ao;
-        // Each density takes its copy and its sums, so no more fit than
-        // the buffer holds of them.
-        let most = buffer.0 / (8 * (n * factor.unwrap_or(n) + each * n * n).max(1));
+        // Each density takes its sums, and its copy on several GPUs, so no
+        // more fit than the buffer holds of them.
+        let copy = if n_gpus > 1 {
+            n * factor.unwrap_or(n)
+        } else {
+            0
+        };
+        let most = buffer.0 / (8 * (copy + each * n * n).max(1));
         let fits = |k| {
-            let shape = PassShape::uniform(n, factor, k, each);
+            let shape = PassShape::uniform(n, factor, k, each).uncopied(n_gpus, false);
             pass_fits(dims, &shape, (1, false), ring, buffer)
         };
         let k = widest(0, most, &fits);
@@ -1064,7 +1070,8 @@ impl EriManager {
         sums: usize,
         fp32: bool,
     ) -> Option<usize> {
-        self.width_of(dims, &PassShape::of(dims.n_ao, densities, sums), fp32)
+        let shape = PassShape::of(dims.n_ao, densities, sums).uncopied(self.b.resident.len(), fp32);
+        self.width_of(dims, &shape, fp32)
     }
 
     /// [`Self::pass_width`] of a pass of `shape`.
@@ -1379,7 +1386,11 @@ impl EriManager {
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let n2 = dims.n_ao * dims.n_ao;
-        let Some(jk_width) = self.pass_width(dims, d, sums.len(), fp32) else {
+        let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
+        // The shape the pass runs at: no K's half-transform where no sum
+        // weighs a K, no copies on one GPU (#4379).
+        let shape = PassShape::of_run(dims.n_ao, d, &weights, (self.b.resident.len(), fp32));
+        let Some(jk_width) = self.width_of(dims, &shape, fp32) else {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds no aux batch \
                  of one row in the ERI buffer; raise it",
@@ -1387,13 +1398,7 @@ impl EriManager {
                 sums.len()
             )));
         };
-        let layout = jk_layout(
-            dims,
-            &PassShape::of(dims.n_ao, d, sums.len()),
-            jk_width,
-            self.depth,
-            fp32,
-        );
+        let layout = jk_layout(dims, &shape, jk_width, self.depth, fp32);
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
@@ -1438,7 +1443,6 @@ impl EriManager {
         let streams = self.b.streams(n_gpus);
         let b = if streams { &host[..] } else { &[] };
         let b32 = host32.as_ref().map(|h| if streams { &h[..] } else { &[] });
-        let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
         let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
         let l = &layout;
         let resident = &self.b.resident;
@@ -1554,7 +1558,8 @@ mod tests {
                     if factor.is_none() {
                         assert!(most >= densities, "{what}: {most}");
                     }
-                    let shape = |k| PassShape::uniform(d.n_ao, factor, k, each);
+                    // On one GPU a pass holds no copy of its densities.
+                    let shape = |k| PassShape::uniform(d.n_ao, factor, k, each).uncopied(1, false);
                     assert!(width(&shape(most)).is_some(), "{what}: {most}");
                     assert_eq!(width(&shape(most + 1)), None, "{what}: {most} + 1");
                 }
