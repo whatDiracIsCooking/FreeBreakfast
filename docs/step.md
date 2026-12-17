@@ -947,8 +947,10 @@ scoped threads; it does not move onto the executor.
 ## The step's side and the method crate's
 
 State: the rule and the SCF's wrapper built, and the bodies the first
-milestone (GitHub milestone 61) moved; every other body's move, the
-cubic's bodies to `fb-scf` among them, is not built. One step per file
+milestone (GitHub milestone 61) moved; `hessian_response`'s body to
+`fb-scf` built (#3927), and the cubic's, `cubic_response` and
+`one_electron_cubic`'s (#3926) and `df_cubic` and the cubic sum's
+(#3929). One step per file
 built (#2901, #2902, #2903), the 400-line cap and the copied-helper
 check built (#2867).
 
