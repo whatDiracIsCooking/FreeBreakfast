@@ -3,9 +3,11 @@
 //! read back; and the binary's refusals and a failed run, each its kind's
 //! exit code and `completed: 1 errors`, with no panic.
 //!
-//! The push gate runs one example, [`rhf_example`], the binary end to end
-//! through the DF-RHF's chain, beside the refusals and the binary's other
-//! cases; every other example is a slow case, the nightly's
+//! The push gate runs two examples, [`rhf_example`], the binary end to end
+//! through the DF-RHF's chain, and [`qd_nevpt2_dw_nac_example`], the
+//! dynamically weighted CASSCF's and QD-NEVPT2's response and coupling
+//! chains, beside the refusals and the binary's other cases; every other
+//! example is a slow case, the nightly's
 //! (`docs/testing.md`, "Slow cases", #4250), each naming its fast
 //! representative, the device case that holds its chain's numbers.
 //!
@@ -1407,16 +1409,12 @@ fn qd_nevpt2_dw_gradient_example() {
 /// atoms; `nac.npy` water's atoms by axes. The values are
 /// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
-/// `fb-mcscf`'s `nevpt2_qd_lagrangian_dynamic_device.rs`'
-/// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative, and
-/// [`rhf_example`] the gate's run of an example.
+/// On the gate, beside [`rhf_example`] (#4250): the one example that runs
+/// the DW CASSCF's gradient and coupling chains, the QD coupling's and the
+/// DW QD gradient's and coupling's through the binary, in about 2.4 s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_dw_nac_example() {
-    if common::fast_tests() {
-        return;
-    }
     let dir = ran("example_qd_nevpt2_dw_nac", "qd_nevpt2_dw_nac.toml");
     scf_json(&dir);
     let text = std::fs::read_to_string(dir.join("nac.json")).unwrap();
