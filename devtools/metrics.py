@@ -836,16 +836,66 @@ def coverage_badge(record: dict) -> dict:
 # file with its lines, all read from the coverage run's coverage.lcov, so
 # the page agrees with the table, the record and the floors.
 COVERAGE_DIR = "coverage"
+# Dark by default, and light by the toggle every page carries (_page), the
+# choice kept in localStorage. The timing page shares it (timing_pages).
 COVERAGE_CSS = """\
-body{font:14px/1.4 system-ui,sans-serif;margin:1em auto;max-width:72em;
-padding:0 1em;color:#222;background:#fff}
-table{border-collapse:collapse}td,th{padding:.15em .6em;text-align:right}
+:root{color-scheme:dark;--bg:#0f1117;--panel:#171a22;--line:#272c38;
+--text:#e3e6eb;--muted:#8b93a1;--accent:#6ea8fe;--good:#3fb950;--warn:#d29922;
+--bad:#f85149;--hit:rgba(63,185,80,.14);--miss:rgba(248,81,73,.18)}
+:root[data-theme=light]{color-scheme:light;--bg:#f6f7f9;--panel:#fff;
+--line:#dde1e7;--text:#1f2328;--muted:#656d76;--accent:#0969da;--good:#1a7f37;
+--warn:#9a6700;--bad:#cf222e;--hit:#dafbe1;--miss:#ffebe9}
+*{box-sizing:border-box}
+body{font:14px/1.45 system-ui,sans-serif;margin:0 auto;max-width:72em;
+padding:1em 1.25em 3em;color:var(--text);background:var(--bg)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:1.5em;margin:.2em 0}h2{font-size:1.1em;margin:1.6em 0 .6em}
+.top{display:flex;align-items:center;justify-content:space-between;gap:1em}
+.theme{font:inherit;color:var(--muted);background:var(--panel);cursor:pointer;
+border:1px solid var(--line);border-radius:6px;padding:.25em .7em}
+.crumbs,.meta,.muted{color:var(--muted)}.crumbs{margin:0}
+.hero{display:flex;flex-wrap:wrap;gap:1.5em;align-items:center;margin:1em 0}
+.ring{width:9em;height:9em}.ring .track{stroke:var(--line)}
+.ring text{fill:var(--text);font-size:7.5px;font-weight:600}
+.ring .sub{fill:var(--muted);font-size:3.6px;font-weight:400}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.5em,1fr));
+gap:.75em;flex:1;min-width:18em}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:.6em .8em}.tile b{display:block;font-size:1.4em}
+.tile span{color:var(--muted);font-size:.85em}
+.tile b .bad{color:var(--bad)}.tile b .good{color:var(--good)}
+table{border-collapse:collapse;width:100%}
+td,th{padding:.35em .6em;text-align:right;white-space:nowrap}
 td:first-child,th:first-child{text-align:left}
-pre{margin:0;font:12px/1.35 ui-monospace,monospace}
-.src td{padding:0 .5em;text-align:left;vertical-align:top}
-.src td.n,.src td.c{text-align:right;color:#888}
-tr.hit{background:#dfd}tr.miss{background:#fdd}
+th{color:var(--muted);font-weight:500;border-bottom:1px solid var(--line)}
+.cov tr+tr td{border-top:1px solid var(--line)}
+.cov tr.total th{color:var(--text);font-weight:600;border-top:2px solid var(--line)}
+td.bar{width:45%;min-width:8em}
+.track{position:relative;height:.7em;background:var(--line);border-radius:4px}
+.fill{height:100%;border-radius:4px}
+.flr{position:absolute;top:-.25em;bottom:-.25em;width:2px;background:var(--text)}
+.muted{color:var(--muted)}.good{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.fill.good,.ring .good{background:var(--good);stroke:var(--good)}
+.fill.warn,.ring .warn{background:var(--warn);stroke:var(--warn)}
+.fill.bad,.ring .bad{background:var(--bad);stroke:var(--bad)}
+.below{font-weight:600}
+pre{margin:0;font:12px/1.4 ui-monospace,monospace}
+.src{width:auto;min-width:100%}
+.src td{padding:0 .6em;text-align:left;vertical-align:top}
+.src td.n,.src td.c{text-align:right;color:var(--muted);user-select:none}
+tr.hit{background:var(--hit)}tr.miss{background:var(--miss)}
+figure polyline{stroke:var(--accent)}figure circle{fill:var(--accent)}
 """
+_THEME = (
+    "<script>(function(){var t=localStorage.getItem('fb-theme');"
+    "if(t)document.documentElement.dataset.theme=t})();"
+    "function fbTheme(){var r=document.documentElement,"
+    "t=r.dataset.theme==='light'?'dark':'light';r.dataset.theme=t;"
+    "localStorage.setItem('fb-theme',t)}</script>"
+)
+_TOGGLE = (
+    '<button class="theme" onclick="fbTheme()" title="dark or light">theme</button>'
+)
 
 
 def _lcov_lines(text: str) -> dict[str, tuple[int, int, dict[int, int]]]:
@@ -882,14 +932,76 @@ def _pct(covered: int, count: int) -> str:
     return f"{100.0 * covered / count:.1f}%" if count else "-"
 
 
+def _grade(covered: int, count: int) -> str:
+    """The badge's bands (BADGE_COLOURS) as the page's three classes, and
+    `muted` for a crate or file with no lines to count."""
+    if not count:
+        return "muted"
+    pct = 100.0 * covered / count
+    return "good" if pct >= 90.0 else "warn" if pct >= 80.0 else "bad"
+
+
+def _bar(covered: int, count: int, floor: float | None = None) -> str:
+    """A horizontal bar of `covered` over `count`, with a tick at `floor`,
+    red when it falls short of it."""
+    pct = 100.0 * covered / count if count else 0.0
+    short = floor is not None and count > 0 and pct < floor
+    grade = "bad" if short else _grade(covered, count)
+    tick = (
+        f'<div class="flr" style="left:{floor:.1f}%" title="floor {floor:.1f}%"></div>'
+        if floor is not None
+        else ""
+    )
+    return (
+        f'<td class="bar"><div class="track"><div class="fill'
+        f' {grade}" style="width:{pct:.1f}%"></div>{tick}'
+        "</div></td>"
+    )
+
+
+def _ring(covered: int, count: int, caption: str) -> str:
+    """A donut of `covered` over `count`, its percentage in the middle."""
+    pct = 100.0 * covered / count if count else 0.0
+    return (
+        '<svg class="ring" viewBox="0 0 42 42" role="img">'
+        f"<title>{_pct(covered, count)} of lines covered</title>"
+        '<circle class="track" cx="21" cy="21" r="15.9" fill="none"'
+        ' stroke-width="4"/>'
+        f'<circle class="{_grade(covered, count)}" cx="21" cy="21" r="15.9"'
+        ' fill="none" stroke-width="4" stroke-linecap="round" pathLength="100"'
+        f' stroke-dasharray="{pct:.2f} 100" transform="rotate(-90 21 21)"/>'
+        f'<text x="21" y="22" text-anchor="middle">{_pct(covered, count)}</text>'
+        f'<text class="sub" x="21" y="29" text-anchor="middle">'
+        f"{html.escape(caption)}</text></svg>"
+    )
+
+
+def _tiles(tiles: list[tuple[str, str]]) -> str:
+    return (
+        '<div class="tiles">'
+        + "".join(
+            f'<div class="tile"><b>{value}</b><span>{label}</span></div>'
+            for value, label in tiles
+        )
+        + "</div>"
+    )
+
+
 def _page(title: str, depth: int, body: str) -> str:
     css = "../" * depth + "style.css"
     return (
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<!doctype html><html lang="en" data-theme="dark"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width">'
-        f'<link rel="stylesheet" href="{css}"><title>{html.escape(title)}</title>'
-        f"<body>{body}</body></html>\n"
+        f'<link rel="stylesheet" href="{css}">{_THEME}'
+        f"<title>{html.escape(title)}</title><body>{body}</body></html>\n"
     )
+
+
+def _header(title: str, crumbs: str = "") -> str:
+    """A page's heading with the theme toggle, under its breadcrumbs."""
+    return (
+        f'<p class="crumbs">{crumbs}</p>' if crumbs else ""
+    ) + f'<div class="top"><h1>{title}</h1>{_TOGGLE}</div>'
 
 
 def coverage_pages(
@@ -902,15 +1014,17 @@ def coverage_pages(
 ) -> dict[str, str]:
     """The night's HTML report from `lcov` (coverage.lcov's text): each
     page's path under COVERAGE_DIR to its text. `index.html` is the
-    per-crate table (covered over lines, the percentage, and the floor
-    from `floors`, test.py's coverage_floors, or none), with the record's
-    commit and date; `crates/<name>.html` a crate's files; and
-    `files/<path>.html` a file's source (`read`, its path to its text; the
-    file on disk by default), each counted line marked hit or missed with
-    its count. A file belongs to the member (`members`, its directory
-    relative to `root` with a trailing slash, to its name) whose directory
-    holds it, as test.py's coverage_table places it. Raises MetricsError
-    when a crate's totals differ from the record's."""
+    record's commit and date, the total as a ring with its tiles, and the
+    per-crate table, lowest first (a bar against the floor from `floors`,
+    test.py's coverage_floors, or none, covered over lines, the percentage
+    and the floor); `crates/<name>.html` a crate's files, lowest first,
+    each with its bar; and `files/<path>.html` a file's source (`read`,
+    its path to its text; the file on disk by default), each counted line
+    marked hit or missed with its count. A file belongs to the member
+    (`members`, its directory relative to `root` with a trailing slash, to
+    its name) whose directory holds it, as test.py's coverage_table places
+    it. Raises MetricsError when a crate's totals differ from the
+    record's."""
     read = read or (lambda p: Path(p).read_text())
     crates: dict[str, dict[str, tuple[int, int, dict[int, int]]]] = {
         name: {} for name in record["crates"]
@@ -933,59 +1047,112 @@ def coverage_pages(
                 f"{name}: the report counts {got}, the record {record['crates'][name]}"
             )
 
+    def bar(entry: dict | None) -> float | None:
+        return None if entry is None or "exempt" in entry else entry["floor"]
+
     def floor(entry: dict | None) -> str:
         if entry is None:
             return "-"
         return "exempt" if "exempt" in entry else f"{entry['floor']:.1f}%"
 
+    def below(row: dict, entry: dict | None) -> bool:
+        at = bar(entry)
+        return (
+            at is not None
+            and row["count"] > 0
+            and (100.0 * row["covered"] / row["count"] < at)
+        )
+
+    def ratio(row: dict) -> float:
+        return row["covered"] / row["count"] if row["count"] else 1.0
+
+    e = html.escape
     commit = record["commit"]
+    when = record["started"][:16].replace("T", " ")
     stamp = (
-        f"<p>Line coverage of <code>{commit}</code>, the nightly of"
-        f" {html.escape(record['started'])} on the {html.escape(record['backend'])}"
-        f" card ({html.escape(record['preset'])}). Every page is read from the run's"
-        " <code>coverage.lcov</code>, with"
-        " <code>devtools/coverage_exclude.toml</code>'s"
-        ' files and lines left out (docs/testing.md, "Coverage").</p>'
+        f'<p class="meta"><code title="{e(commit)}">{e(commit[:12])}</code>'
+        f" &middot; {e(when)} UTC &middot; nightly on"
+        f" {e(record['backend'])} ({e(record['preset'])})</p>"
     )
-    head = "<tr><th>crate</th><th>covered/lines</th><th>%</th><th>floor</th></tr>"
+    crate_floors = (floors or {}).get("crates", {})
+    head = (
+        "<tr><th>crate</th><th></th><th>covered/lines</th><th>%</th><th>floor</th></tr>"
+    )
     rows = []
-    for name, row in record["crates"].items():
-        entry = (floors or {}).get("crates", {}).get(name)
+    for name, row in sorted(record["crates"].items(), key=lambda x: ratio(x[1])):
+        entry = crate_floors.get(name)
+        short = below(row, entry)
+        grade = "bad" if short else _grade(row["covered"], row["count"])
+        mark = " below" if short else ""
         rows.append(
-            f'<tr><td><a href="crates/{html.escape(name)}.html">'
-            f"{html.escape(name)}</a></td><td>{row['covered']}/{row['count']}</td>"
-            f"<td>{_pct(row['covered'], row['count'])}</td><td>{floor(entry)}</td></tr>"
+            f'<tr><td><a href="crates/{e(name)}.html">{e(name)}</a></td>'
+            f"{_bar(row['covered'], row['count'], bar(entry))}"
+            f"<td>{row['covered']}/{row['count']}</td>"
+            f'<td class="{grade}{mark}">{_pct(row["covered"], row["count"])}</td>'
+            f"<td>{floor(entry)}</td></tr>"
         )
     total = record["lines"]
     entry = (floors or {}).get("total")
     rows.append(
-        f"<tr><th>total</th><th>{total['covered']}/{total['count']}</th>"
-        f"<th>{_pct(total['covered'], total['count'])}</th><th>{floor(entry)}</th></tr>"
+        f'<tr class="total"><th>total</th><th></th>'
+        f"<th>{total['covered']}/{total['count']}</th>"
+        f"<th>{_pct(total['covered'], total['count'])}</th><th>{floor(entry)}</th>"
+        "</tr>"
+    )
+    short = sum(below(r, crate_floors.get(n)) for n, r in record["crates"].items())
+    tiles = _tiles(
+        [
+            (f"{total['covered']:,}", "lines covered"),
+            (f"{total['count'] - total['covered']:,}", "lines missed"),
+            (str(len(record["crates"])), "crates"),
+            (str(sum(len(f) for f in crates.values())), "files"),
+            (
+                f'<span class="{"bad" if short else "good"}">{short}</span>',
+                "crates below their floor",
+            ),
+        ]
     )
     pages = {
         "style.css": COVERAGE_CSS,
         "index.html": _page(
             "free-breakfast coverage",
             0,
-            f"<h1>free-breakfast: line coverage</h1>{stamp}"
-            f"<table>{head}{''.join(rows)}</table>",
+            _header("free-breakfast coverage")
+            + stamp
+            + '<section class="hero">'
+            + _ring(total["covered"], total["count"], f"floor {floor(entry)}")
+            + tiles
+            + "</section><h2>By crate</h2>"
+            + f'<table class="cov">{head}{"".join(rows)}</table>',
         ),
     }
     for name, files in crates.items():
         lines = [
-            f'<tr><td><a href="../files/{html.escape(rel)}.html">{html.escape(rel)}'
-            f"</a></td><td>{hit}/{found}</td><td>{_pct(hit, found)}</td></tr>"
-            for rel, (found, hit, _) in sorted(files.items())
+            f'<tr><td><a href="../files/{e(rel)}.html">{e(rel)}</a></td>'
+            f"{_bar(hit, found)}<td>{hit}/{found}</td>"
+            f'<td class="{_grade(hit, found)}">{_pct(hit, found)}</td></tr>'
+            for rel, (found, hit, _) in sorted(
+                files.items(), key=lambda x: (x[1][1] / x[1][0] if x[1][0] else 1, x[0])
+            )
         ]
         row = record["crates"][name]
+        entry = crate_floors.get(name)
         pages[f"crates/{name}.html"] = _page(
             name,
             1,
-            f'<p><a href="../index.html">coverage</a> / {html.escape(name)}</p>'
-            f"<h1>{html.escape(name)}: {row['covered']}/{row['count']},"
-            f" {_pct(row['covered'], row['count'])}</h1>"
-            "<table><tr><th>file</th><th>covered/lines</th><th>%</th></tr>"
-            f"{''.join(lines)}</table>",
+            _header(e(name), '<a href="../index.html">coverage</a> / ' + e(name))
+            + '<section class="hero">'
+            + _ring(row["covered"], row["count"], f"floor {floor(entry)}")
+            + _tiles(
+                [
+                    (f"{row['covered']:,}", "lines covered"),
+                    (f"{row['count'] - row['covered']:,}", "lines missed"),
+                    (str(len(files)), "files"),
+                ]
+            )
+            + "</section><h2>By file</h2>"
+            '<table class="cov"><tr><th>file</th><th></th><th>covered/lines</th>'
+            f"<th>%</th></tr>{''.join(lines)}</table>",
         )
         for rel, (found, hit, da) in files.items():
             try:
@@ -995,7 +1162,7 @@ def coverage_pages(
             last = max([len(source), *da])
             out = []
             for n in range(1, last + 1):
-                code = html.escape(source[n - 1]) if n <= len(source) else ""
+                code = e(source[n - 1]) if n <= len(source) else ""
                 if n in da:
                     cls, count = ("hit" if da[n] else "miss"), str(da[n])
                 else:
@@ -1009,9 +1176,13 @@ def coverage_pages(
             pages[f"files/{rel}.html"] = _page(
                 rel,
                 depth,
-                f'<p><a href="{up}index.html">coverage</a> / <a href="{up}crates/'
-                f'{html.escape(name)}.html">{html.escape(name)}</a></p>'
-                f"<h1>{html.escape(rel)}: {hit}/{found}, {_pct(hit, found)}</h1>"
+                _header(
+                    e(rel),
+                    f'<a href="{up}index.html">coverage</a> / <a href="{up}crates/'
+                    f'{e(name)}.html">{e(name)}</a>',
+                )
+                + f'<p class="meta">{hit}/{found} lines,'
+                f' <span class="{_grade(hit, found)}">{_pct(hit, found)}</span></p>'
                 + ("" if source else "<p>The source could not be read.</p>")
                 + f'<table class="src">{"".join(out)}</table>',
             )
@@ -1297,9 +1468,9 @@ def timing_pages(
 
     nights = [r for r in records if r["kind"] == "nightly"]
     now = nights[-1] if nights else None
-    pages = {"style.css": COVERAGE_CSS + ".load{color:#888}\n"}
+    pages = {"style.css": COVERAGE_CSS + ".load{color:var(--muted)}\n"}
     body = [
-        "<h1>free-breakfast: test and build time</h1>",
+        _header("free-breakfast: test and build time"),
         f"<p>The records of one host, <b>{e(host)}</b>, on this box's"
         " <code>metrics</code> branch: the nightly's per-case times and each push"
         ' gate\'s binaries and build (docs/testing.md, "Metrics"). A report, it'
