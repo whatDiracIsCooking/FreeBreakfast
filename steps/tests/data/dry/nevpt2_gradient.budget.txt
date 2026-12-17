@@ -16,7 +16,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.37 MiB   602.25 KiB     1.67 MiB
 scratch (packed)           2.59 MiB     1.49 MiB            -
-  plain sum                4.76 MiB     2.49 MiB            -
+  plain sum                4.76 MiB     2.50 MiB            -
   lower bound              2.59 MiB     1.49 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -25,7 +25,7 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 2.59 MiB, plain sum 4.76 MiB, lower bound 2.59 MiB (nevpt2_response)
-  casscf                 625.00 KiB at offset 0 B
+  casscf                 630.50 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_gradient           1015.00 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
@@ -34,8 +34,8 @@ scratch device 0: packed 2.59 MiB, plain sum 4.76 MiB, lower bound 2.59 MiB (nev
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 1.49 MiB, plain sum 2.49 MiB, lower bound 1.49 MiB (nevpt2_response)
-  casscf                 285.75 KiB at offset 0 B
+scratch pinned 0: packed 1.49 MiB, plain sum 2.50 MiB, lower bound 1.49 MiB (nevpt2_response)
+  casscf                 286.50 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 0 B
   df_gradient            631.75 KiB at offset 0 B
