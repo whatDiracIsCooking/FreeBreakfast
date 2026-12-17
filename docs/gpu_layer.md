@@ -111,7 +111,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 19, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 20, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
@@ -126,7 +126,8 @@ columns' sign convention joined, then as the permute-add and the
 amplitudes' two divisions came from the coupled-cluster library,
 `fb_recipes_permute`, `fb_recipes_divide_t1` and `fb_recipes_divide_t2`,
 then as the nonsymmetric eigensolve and its workspace query joined,
-`fb_hessenberg_qr` and `fb_hessenberg_qr_workspace_bytes`;
+`fb_hessenberg_qr` and `fb_hessenberg_qr_workspace_bytes`, then as the
+permute's rank rose from four to six, `FB_RECIPES_PERMUTE_MAX_RANK` (#4303);
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
 `FB_MP2_ABI_VERSION` is 3, the pair energies' launcher,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes

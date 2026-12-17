@@ -1,7 +1,7 @@
 //! `fb_recipes::einsum` and the denominator divides on GPU 0 (tier 4),
 //! hoisted from `fb-cc` with their cases, each against the host's loop
 //! over the same seeded numbers: the permute-add at every rank through
-//! four, whole and between blocks of larger tensors, added into a block at
+//! six, whole and between blocks of larger tensors, added into a block at
 //! `beta = 1` among them; the amplitudes' division by their denominators;
 //! the contraction over every spec the CCSD prototype's `ccsd.rs` writes,
 //! an outer product with no summed index (`"ia,jb->ijab"`) among them, and
@@ -119,7 +119,7 @@ fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     (ledger, GpuResources::new(0, 0))
 }
 
-/// The permute-add at ranks 0 to 4 against the host's loop, exactly:
+/// The permute-add at ranks 0 to 6 against the host's loop, exactly:
 /// each element is one copy and one multiply-add, and at `alpha = -2` and
 /// `beta = 1/2` both products are exact, so the device's sum and the
 /// host's are the one rounding of the same exact sum, fused or not. Each
@@ -137,8 +137,8 @@ fn the_permute_adds_at_every_rank_whole_and_into_a_block_exactly() {
     let held = gpu.lock().unwrap();
     let stream = held.stream();
     let (alpha, beta) = (-2.0, 0.5);
-    for rank in 0..=4 {
-        let dims = &[3, 4, 2, 5][..rank];
+    for rank in 0..=6 {
+        let dims = &[3, 4, 2, 5, 2, 3][..rank];
         let axes: Vec<usize> = (0..rank).rev().collect();
         let swapped: Vec<usize> = axes.iter().map(|&k| dims[k]).collect();
         let grown = |d: &[usize]| d.iter().map(|x| x + 2).collect::<Vec<_>>();

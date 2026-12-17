@@ -43,7 +43,8 @@
 //! # The einsum
 //!
 //! `fb_recipes::einsum::contract` is a pairwise contraction of tensors of
-//! rank four at most, each index in exactly two of its three terms. The
+//! rank six at most (`FB_RECIPES_PERMUTE_MAX_RANK`), each index in exactly
+//! two of its three terms. The
 //! C++ strings are numpy's general einsum: a third operand
 //! (`"ijka,pj,ik->pa"`), a trace (`"iaji,pj->pa"`), rank six
 //! (`"jn,imkl->ijklmn"`). `einsum` lowers such a string onto it:
@@ -55,9 +56,9 @@
 //!    the pair whose product, over the letters a later term reads, is the
 //!    least, into a zeroed intermediate of the caller's scratch. No pair
 //!    may share a letter a later term reads (a batch index).
-//! 3. **A pairwise contraction or a permute of rank past four**: letters
+//! 3. **A pairwise contraction or a permute of rank past six**: letters
 //!    adjacent in the same order in every term they are in, and in the
-//!    same terms, are one axis; while a term still has more than four, the
+//!    same terms, are one axis; while a term still has more than six, the
 //!    first of its axes that some axis follows in every term it is in is
 //!    looped over, fixed in each term as an offset into the axis after it.
 //!
@@ -89,8 +90,10 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 use super::sc::EnergyInputs;
 use crate::OP_N;
 
-/// The rank of every block `fb_recipes::einsum` takes.
-const MAX_RANK: usize = 4;
+/// The rank of every block `fb_recipes::einsum` takes: six, so the
+/// strings of rank six, the classes' and their Hessian products', run as
+/// one call each, not one a point of a looped letter (#4303).
+const MAX_RANK: usize = fb_recipes::einsum::FB_RECIPES_PERMUTE_MAX_RANK as usize;
 
 /// The most lowerings [`LOWERED`] keeps on a thread before it starts
 /// again: a bound on its megabyte or so, never a tuning, since a run's
@@ -994,7 +997,7 @@ fn binary<const N: usize>(spec: &str, all: [&Term; N]) -> Result<(Call, usize)> 
             axes
         })
         .collect();
-    // Loop over axes until every term is of rank four at most.
+    // Loop over axes until every term is of rank six at most.
     let mut looped: Vec<u8> = Vec::new();
     let free =
         |g: &[(u8, usize)], looped: &[u8]| g.iter().filter(|(c, _)| !looped.contains(c)).count();
@@ -1011,7 +1014,7 @@ fn binary<const N: usize>(spec: &str, all: [&Term; N]) -> Result<(Call, usize)> 
             .iter()
             .map(|g| g.0)
             .find(|&c| !looped.contains(&c) && followed(c));
-        looped.push(pick.ok_or_else(|| fail("a term past rank four has no axis to loop".into()))?);
+        looped.push(pick.ok_or_else(|| fail("a term past rank six has no axis to loop".into()))?);
     }
     let loop_extents: Vec<usize> = looped
         .iter()

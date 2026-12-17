@@ -9,7 +9,7 @@ use fb_core_gpu::device::{
 };
 
 use crate::einsum::Block;
-use crate::fb_recipes_permute;
+use crate::{FB_RECIPES_PERMUTE_MAX_RANK, fb_recipes_permute};
 
 /// `out = alpha · input + beta · out` element by element over a block, on
 /// `gpu`'s stream: the library's [`fb_recipes_permute`], one thread an
@@ -45,18 +45,19 @@ pub fn permute(
     let target = write_address(target);
     // Each extent and stride is at most a reach, so at most a slice's
     // length, which is under isize::MAX.
-    let (mut dims, mut in_strides, mut out_strides) = ([0i64; 4], [0i64; 4], [0i64; 4]);
+    const RANK: usize = FB_RECIPES_PERMUTE_MAX_RANK as usize;
+    let (mut dims, mut in_strides, mut out_strides) = ([0i64; RANK], [0i64; RANK], [0i64; RANK]);
     for (k, &d) in to.dims().iter().enumerate() {
         dims[k] = d as i64;
         in_strides[k] = from.strides()[k] as i64;
         out_strides[k] = to.strides()[k] as i64;
     }
-    // Rank at most 4, a block's.
+    // Rank at most FB_RECIPES_PERMUTE_MAX_RANK, a block's.
     let rank = to.dims().len() as i32;
     // SAFETY: each block's every element, from its offset, lies inside its
     // slice (the contracts), and the two have one shape, so the kernel's
     // reads of `data` and writes of `target` stay inside them; the arrays
-    // are four long and read before the call returns. `target` has no other
+    // are the kernel's rank long and read before the call returns. `target` has no other
     // user until the work enqueued here finishes (DeviceSliceMut's promise),
     // so it is apart from `data`, on the guard's live stream.
     let launch = || unsafe {
