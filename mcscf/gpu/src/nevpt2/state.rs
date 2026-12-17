@@ -276,7 +276,7 @@ impl Spans {
         let dm3 = [device.span(a6), device.span(a6), device.span(a6)];
         let delta = device.span(a2);
         let (walk_device, walk_pinned) = walk(&counts, pc, &mut lwork)?;
-        let tile = capped(s.dim, |w| rdm3_scratch_len(a, w));
+        let tile = capped(s.dim, |w| rdm3_scratch_len(a, s.dim, w));
         // At least dm3's reversal's a⁶ temporary too.
         let walk = device.span(walk_device.max(tile).max(a6));
         let walk_info = device.span(1);
@@ -857,7 +857,7 @@ impl Tenants<'_> {
                 dm3_r,
                 f3ca_r,
                 f3ac_r,
-                &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
+                &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
             )?;
             if qd.is_some() {
                 drop(root);
@@ -1007,7 +1007,7 @@ impl Tenants<'_> {
                     (&vector(i), &vector(j)),
                     (Parity::None, Parity::None),
                     (d1, d2, d3),
-                    &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
+                    &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
                 )?;
                 // (J, I)'s as (I, J)'s reversed, through the walk's front.
                 let mut tmp = part_mut(&mut walk, 0, a.pow(6));

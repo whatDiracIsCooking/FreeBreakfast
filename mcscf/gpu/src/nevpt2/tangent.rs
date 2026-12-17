@@ -238,7 +238,7 @@ fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
     let mut work = f
         .builders_scratch(n_det)?
         .0
-        .max(capped(n_det, |w| rdm3_scratch_len(s.a, w)))
+        .max(capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w)))
         .max(einsum_scratch(H2E, &[aa.s(), aa.s()], &[s.a; 4])?);
     for (space, terms) in F_BLOCKS {
         let (_, n) = s.space(space);
@@ -585,7 +585,7 @@ fn dm3_tangent(
 ) -> Status {
     let (mut e1, _) = split_at_mut(&mut spare.more, a.pow(6));
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    let mut tile = tile_of(work, ket.len(), |w| rdm3_scratch_len(a, w));
+    let mut tile = tile_of(work, ket.len(), |w| rdm3_scratch_len(a, ket.len(), w));
     trans_rdm3(
         gpu,
         sets,
@@ -629,7 +629,7 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (moved, norm) = (&mut spare.moved, &mut spare.norm);
-    let mut tile = tile_of(work, c.len(), |w| rdm3_scratch_len(a, w));
+    let mut tile = tile_of(work, c.len(), |w| rdm3_scratch_len(a, c.len(), w));
     gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, norm)?;
     let squared = read(gpu, host, &*norm)?[0];
     if squared > 0.0 {

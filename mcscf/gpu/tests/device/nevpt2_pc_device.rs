@@ -236,7 +236,7 @@ fn rdm3_of(
     );
     let n6 = n.pow(6);
     let mut out = [0; 3].map(|_| budget.device::<f64>(0, n6));
-    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, 2048));
+    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, alpha.count() * beta.count(), 2048));
     let [dm3, f3ca, f3ac] = &mut out;
     rdm3(
         gpu,

@@ -64,7 +64,7 @@
 //! and f3ac, `n⁶` each, PySCF's `make_dm123` and `_contract4pdm`'s, which
 //! SC- and PC-NEVPT2 read: the port of `cpp-final:src/nevpt2/rdm`, tiled
 //! over the determinants at the widest tile its scratch holds
-//! ([`rdm3_scratch_len`]); [`trans_rdm3`] is the transition dm1, dm2 and
+//! ([`rdm3_scratch_len`]), through Φ by one-hop gathers and one gemm a tile; [`trans_rdm3`] is the transition dm1, dm2 and
 //! dm3 between two vectors from the same gather; [`rdm3_adjoint`] is
 //! [`rdm3`] run backwards, from bars on dm3, f3ca and f3ac onto the vector's
 //! and `(tu|vw)`'s, and [`trans_rdm3_adjoint`] [`trans_rdm3`]'s dm3 run

@@ -10,7 +10,7 @@ use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
+    DeviceSlice, DeviceSliceMut, GpuResources, PartMut, ScopedDevice, launch_status, write_address,
 };
 
 use super::sigma::{MAX_ORBITALS, per, rows};
@@ -18,7 +18,8 @@ use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
     fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_fold_pack, fb_ci_rdm3_gather,
-    fb_ci_rdm3_gather_adjoint, fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
+    fb_ci_rdm3_gather_adjoint, fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi,
+    fb_ci_rdm3_pair_index, fb_ci_rdm3_scatter, fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -210,6 +211,282 @@ pub(crate) fn fold_pack(
     let launch =
         || unsafe { fb_ci_rdm3_fold_pack(gpu.stream().raw(), m as i32, c.as_ptr(), packed) };
     launch_status("fb_ci_rdm3_fold_pack", launch)
+}
+
+/// The most orbitals the one-hop kernels take (`fb_ci_rdm3_gather_b`'s row
+/// of `3 n²` doubles, four warps' of it in shared memory).
+pub(crate) const ONE_HOP_MAX_ORBITALS: usize = 16;
+
+/// `Φ[J, pq] = ⟨c|E_pq|J⟩` of every determinant of the full-layout `c` into
+/// `phi`, `n_det × n²` row-major, overwritten (`fb_ci_rdm3_gather_phi`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
+#[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
+#[requires(le!(rows(false, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[track_caller]
+pub(crate) fn gather_phi(
+    gpu: &GpuResources,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    c: &impl DeviceSlice<f64>,
+    phi: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let phi = write_address(phi);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c` holds the vector over the two sets' counts and `phi` its
+    // Φ (the contracts); each table holds its count's lists, and the kernel
+    // skips a link outside its set or the n orbitals, so no index passes
+    // those counts. `phi` has no other user until the work enqueued here
+    // finishes (DeviceSliceMut's promise), so it is apart from what it reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_phi(
+            gpu.stream().raw(),
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            c.as_ptr(),
+            phi,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_phi", launch)
+}
+
+/// `set`'s pair index into `index`, `count × n²` doubles overwritten:
+/// `s (J + 1)` for each string's link of the pair `(p, q)` to J with sign
+/// s, 0 for none (`fb_ci_rdm3_pair_index`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    le!(set.strings().len() * n * n, index.len()),
+    "index holds the set's"
+)]
+#[track_caller]
+pub(crate) fn pair_index(
+    gpu: &GpuResources,
+    n: usize,
+    set: &DeviceStringSet,
+    index: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let index = write_address(index);
+    let links = set.replacements();
+    // SAFETY: the table holds the set's count of lists and `index` the
+    // count's n² entries (the contract); a link outside the set or the
+    // orbitals is none. `index` has no other user until the work enqueued
+    // here finishes, so it is apart from the table.
+    let launch = || unsafe {
+        fb_ci_rdm3_pair_index(
+            gpu.stream().raw(),
+            n as i32,
+            set.strings().len() as i32,
+            links.as_ptr(),
+            per(set),
+            index,
+        )
+    };
+    launch_status("fb_ci_rdm3_pair_index", launch)
+}
+
+/// The one-hop B of columns `[begin, begin + width)` into `b`, `width` rows
+/// row-major, overwritten (`fb_ci_rdm3_gather_b`): with `with_w`,
+/// `[R | W_ca | W_ac]`, `3 n²` a row, through `phi_tilde`,
+/// `Φ̃ = Φ consumeᵀ` (`n_det × n²`), and without, R alone, `n²`, of the
+/// full-layout `c`, `phi_tilde` unread. `folded` as [`gather_r_l2`]'s.
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (columns past the vector's, a fold
+/// over two sets of different counts); a fault inside the kernel surfaces
+/// at the next sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    fits_i32!(begin.checked_add(width)),
+    "the columns' end fits a 32-bit index"
+)]
+#[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
+#[requires(
+    le!(rows(false, alpha, beta) * n * n, phi_tilde.len()),
+    "phi_tilde holds Φ̃"
+)]
+#[requires(
+    le!(width * n * n * if with_w { 3 } else { 1 }, b.len()),
+    "b holds the tile's B"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_b(
+    gpu: &GpuResources,
+    (folded, with_w): (bool, bool),
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (begin, width): (usize, usize),
+    (c, phi_tilde): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    b: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let b = write_address(b);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c` holds the vector, `phi_tilde` its Φ̃ and `b` the tile's
+    // rows (the contracts); each table holds its count's lists, and the
+    // kernel skips a link outside its set or the n orbitals, so no index
+    // passes those counts. `b` has no
+    // other user until the work enqueued here finishes, so it is apart from
+    // what it reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_b(
+            gpu.stream().raw(),
+            folded,
+            with_w,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            begin as i32,
+            width as i32,
+            c.as_ptr(),
+            phi_tilde.as_ptr(),
+            b,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_b", launch)
+}
+
+/// The one-hop L2 of columns `[begin, begin + width)` into `l2`,
+/// `width × n⁴` row-major `(K, rs, pq)`, overwritten, from `phi`
+/// ([`gather_phi`]'s) through the two sets' pair indices
+/// ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `folded` as
+/// [`gather_r_l2`]'s. Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (columns past the vector's, a fold
+/// over two sets of different counts); a fault inside the kernel surfaces
+/// at the next sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    fits_i32!(begin.checked_add(width)),
+    "the columns' end fits a 32-bit index"
+)]
+#[requires(
+    le!(alpha.strings().len() * n * n, index.0.len())
+        && le!(beta.strings().len() * n * n, index.1.len()),
+    "the indices hold the sets'"
+)]
+#[requires(le!(rows(false, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[requires(le!(width * n.pow(4), l2.len()), "l2 holds the tile's L2")]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_l2(
+    gpu: &GpuResources,
+    folded: bool,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (begin, width): (usize, usize),
+    index: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    phi: &impl DeviceSlice<f64>,
+    l2: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let l2 = write_address(l2);
+    // SAFETY: the indices hold the sets' entries, `phi` the vector's Φ and
+    // `l2` the tile's L2 (the contracts); an entry naming no string of its
+    // set is none, so no index passes the counts. `l2` has no other user
+    // until the work enqueued here finishes, so it is apart from what it
+    // reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_l2(
+            gpu.stream().raw(),
+            folded,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            index.0.as_ptr(),
+            index.1.as_ptr(),
+            begin as i32,
+            width as i32,
+            phi.as_ptr(),
+            l2,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_l2", launch)
+}
+
+/// Out, column-major `blocks n² × n⁴` with one or three blocks, into
+/// `x0` and, for three, the two of `rest`, each `n⁶` row-major and
+/// overwritten (`fb_ci_rdm3_scatter`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    le!(n.pow(6) * if rest.is_some() { 3 } else { 1 }, out.len()) && le!(n.pow(6), x0.len()),
+    "out holds its blocks and x0 n⁶"
+)]
+#[requires(
+    le!(n.pow(6), rest.as_ref().map_or(usize::MAX, |(x1, _)| x1.len()))
+        && le!(n.pow(6), rest.as_ref().map_or(usize::MAX, |(_, x2)| x2.len())),
+    "x1 and x2, when given, hold n⁶"
+)]
+#[allow(clippy::type_complexity, reason = "the two other blocks' tensors")]
+#[track_caller]
+pub(crate) fn scatter(
+    gpu: &GpuResources,
+    n: usize,
+    out: &impl DeviceSlice<f64>,
+    x0: &mut impl DeviceSliceMut<f64>,
+    rest: Option<(&mut PartMut<'_, f64>, &mut PartMut<'_, f64>)>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let blocks = if rest.is_some() { 3 } else { 1 };
+    let x0 = write_address(x0);
+    let (x1, x2) = rest.map_or((std::ptr::null_mut(), std::ptr::null_mut()), |(x1, x2)| {
+        (write_address(x1), write_address(x2))
+    });
+    // SAFETY: `out` holds its blocks and each tensor n⁶ (the contracts), and
+    // the kernel writes x1 and x2 only for three blocks. The tensors have no
+    // other user until the work enqueued here finishes, so they are apart
+    // from `out` and from each other.
+    let launch = || unsafe {
+        fb_ci_rdm3_scatter(
+            gpu.stream().raw(),
+            n as i32,
+            blocks,
+            out.as_ptr(),
+            x0,
+            x1,
+            x2,
+        )
+    };
+    launch_status("fb_ci_rdm3_scatter", launch)
 }
 
 /// The consume's copy of (tu|vw), `consume[x, a, p, q] = (ax|qp)`, `n⁴`

@@ -647,7 +647,7 @@ fn rdms(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, roots: &[Vec<f64>]) ->
     let eri = upload(budget, stream, &ci.eri);
     let mut out =
         [n.pow(2), n.pow(4), n.pow(6), n.pow(6), n.pow(6)].map(|len| budget.device::<f64>(0, len));
-    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim));
+    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim, dim));
     let nr = roots.len();
     let mut fields = Vec::with_capacity(nr * nr * RDMS.len());
     for i in 0..nr {

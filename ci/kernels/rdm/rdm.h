@@ -108,6 +108,103 @@ fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, int32_t n, in
 fb_launch_status fb_ci_rdm3_fold_pack(wwr_stream stream, int32_t m, const double *c,
                                       double *packed);
 
+/// Phi of every determinant of the full-layout vector c, on stream, in
+/// doubles: Phi[J, p n + q] = <c| E_pq |J> = sum s c_I over J's alpha links
+/// (its beta string held) and then its beta links, each a+_p a_q |J> = s |I>,
+/// row-major n_alpha n_beta x n^2, overwritten. The one-hop gathers' rows
+/// (fb_ci_rdm3_gather_b's W through Phi~ = Phi consume^T, and
+/// fb_ci_rdm3_gather_l2's L2). One warp a determinant, each element's sum in
+/// link order; a link outside its set or the orbitals is skipped.
+/// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
+/// every pointer is a device pointer, and phi overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, an n_alpha or n_beta below 1, n_alpha n_beta past INT32_MAX, a
+/// negative alpha_per or beta_per, or a null pointer; otherwise the launch's
+/// status. Launch errors only: a fault inside the kernel surfaces at the next
+/// synchronization.
+fb_launch_status fb_ci_rdm3_gather_phi(wwr_stream stream, int32_t n, int32_t n_alpha,
+                                       int32_t n_beta, const uint64_t *alpha_links,
+                                       int32_t alpha_per, const uint64_t *beta_links,
+                                       int32_t beta_per, const double *c, double *phi);
+
+/// One set's pair index, on stream: index[string n^2 + p n + q] = s (J + 1)
+/// for the string's link a+_p a_q |string> = s |J>, and 0 where it has none,
+/// count x n^2 doubles (each exact), overwritten. A string's links replace
+/// distinct pairs, so there is at most one; a link outside the set or the
+/// orbitals is none. links holds count per words; both pointers are device
+/// pointers, apart. One thread an element.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, a count below 1, a negative per or a null pointer; otherwise
+/// the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_pair_index(wwr_stream stream, int32_t n, int32_t count,
+                                       const uint64_t *links, int32_t per, double *index);
+
+/// The one-hop B of columns begin to begin + width - 1, on stream, in
+/// doubles, width rows row-major, overwritten: with with_w, B[k] = [R | W_ca |
+/// W_ac], 3 n^2 doubles, and without, R alone, n^2. For column K,
+/// R[K, tu] = <K| E_tu |c>, W_ca[K, f, a] = sum_pqx consume[x, a, p, q]
+/// <c| E_pq E_xf |K> and W_ac[K, a, f] = sum_pqx consume[x, a, p, q]
+/// <c| E_pq E_fx |K> (fb_ci_rdm3_consume_eri's consume), each over K's own
+/// links alone: a link a+_p a_q |K> = s |J> adds s c_J to R[K, qp],
+/// s phi_tilde[J, p n + a] to W_ca[K, q, a] and s phi_tilde[J, q n + a] to
+/// W_ac[K, a, p] for every a, where phi_tilde = Phi consume^T, n_alpha n_beta
+/// x n^2 row-major (Phi fb_ci_rdm3_gather_phi's), unread without with_w. c is
+/// the full-layout vector, n_alpha n_beta doubles. With folded, over one set
+/// of n_alpha = n_beta strings for both spins, K is the triangle element
+/// (a, b), a >= b, at a (a + 1) / 2 + b, begin and width count triangle
+/// elements, and each off-diagonal row is scaled by sqrt(2), as in
+/// fb_ci_rdm3_gather. One warp a column, each element's sum in link order;
+/// a link outside its set or the orbitals is skipped. alpha_links holds
+/// n_alpha alpha_per words and beta_links n_beta beta_per; every pointer is a
+/// device pointer, and b overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, an n_alpha or n_beta below 1, folded over n_alpha other than
+/// n_beta, a negative alpha_per, beta_per, begin or width, columns that end
+/// past the vector's, or a null pointer (phi_tilde's only with with_w);
+/// nothing for no width; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_gather_b(wwr_stream stream, bool folded, bool with_w, int32_t n,
+                                     int32_t n_alpha, int32_t n_beta, const uint64_t *alpha_links,
+                                     int32_t alpha_per, const uint64_t *beta_links,
+                                     int32_t beta_per, int32_t begin, int32_t width,
+                                     const double *c, const double *phi_tilde, double *b);
+
+/// The one-hop L2 of columns begin to begin + width - 1, on stream, in
+/// doubles: L2[K, (r n + s) n^2 + p n + q] = <c| E_pq E_rs |K>, width x n^4
+/// row-major, overwritten, from K's alpha link and then its beta link of the
+/// pair (r, s), each J reached with sign s adding s phi[J, pq] (phi
+/// fb_ci_rdm3_gather_phi's of c, n_alpha n_beta x n^2). alpha_index and
+/// beta_index are fb_ci_rdm3_pair_index's over the alpha and the beta set,
+/// n_alpha x n^2 and n_beta x n^2; an entry naming no string of its set is
+/// none. Folded as fb_ci_rdm3_gather_b, each off-diagonal row scaled by
+/// sqrt(2). One thread an element, written once. Every pointer is a device
+/// pointer, and l2 overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, an n_alpha or n_beta below 1, folded over n_alpha other than
+/// n_beta, a negative begin or width, columns that end past the vector's, or
+/// a null pointer; nothing for no width; otherwise the launch's status.
+/// Launch errors only.
+fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, bool folded, int32_t n, int32_t n_alpha,
+                                      int32_t n_beta, const double *alpha_index,
+                                      const double *beta_index, int32_t begin, int32_t width,
+                                      const double *phi, double *l2);
+
+/// The one-hop digest's Out into blocks (1 or 3) tensors, on stream, in
+/// doubles: x_b[(p n + q) n^4 + (r n + s) n^2 + tu] = out[((r n + s) n^2 +
+/// p n + q) blocks n^2 + b n^2 + tu], each n^6 row-major and overwritten,
+/// from out, column-major blocks n^2 x n^4 (Out += B L2^T). x1 and x2 are
+/// unread for one block. One thread an element. Every pointer is a device
+/// pointer, and the tensors overlap none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, blocks other than 1 or 3, or a null pointer (x1's and x2's
+/// only for three blocks); otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_scatter(wwr_stream stream, int32_t n, int32_t blocks, const double *out,
+                                    double *x0, double *x1, double *x2);
+
 /// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
 /// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'
 /// order. One thread an element. Both pointers are device pointers, and

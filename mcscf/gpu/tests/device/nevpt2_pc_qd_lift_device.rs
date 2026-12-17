@@ -764,7 +764,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, 2, BATCH, s.lwork)?;
         let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, dim, 2, s.lwork)?;
         let (mut scratch, mut host) = (
-            bd.max(rdm3_scratch_len(n, dim)).max(hd).max(ld),
+            bd.max(rdm3_scratch_len(n, dim, dim)).max(hd).max(ld),
             bp.max(n.pow(6)).max(hp).max(lp),
         );
         let mut per_ket = 0;

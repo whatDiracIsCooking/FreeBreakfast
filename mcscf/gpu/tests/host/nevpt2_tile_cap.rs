@@ -36,6 +36,13 @@ fn lrsb(act: usize) -> Functional {
     }
 }
 
+/// The doubles `rdm3`'s fixed regions, Φ and Φ̃ of every determinant
+/// (#4235), hold at `n_det` determinants of `n` orbitals past one's: not a
+/// tile, so outside the cap.
+fn phi(n: usize, n_det: usize) -> usize {
+    rdm3_scratch_len(n, n_det, 0) - rdm3_scratch_len(n, 1, 0)
+}
+
 /// C(n, k), the strings of k electrons in n orbitals.
 fn choose(n: usize, k: usize) -> usize {
     (0..k).fold(1, |c, i| c * (n - i) / (i + 1))
@@ -44,7 +51,7 @@ fn choose(n: usize, k: usize) -> usize {
 /// At CAS(12,12), 924² determinants, each declaration past its tile of
 /// one determinant is under the cap (twice it for the QD adjoint, which
 /// holds the hand-off's tile and a root's own at once), beside the CI
-/// vectors it holds; at CAS(4,4), 36 determinants, the tile is every
+/// vectors it holds and `rdm3`'s Φ and Φ̃; at CAS(4,4), 36 determinants, the tile is every
 /// determinant's.
 #[test]
 fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
@@ -54,16 +61,23 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
         f.builders_scratch(n_det).unwrap(),
         f.builders_scratch(1).unwrap(),
     );
-    assert!(builders.0 - one.0 <= CAP, "the builders' tile past the cap");
+    let held = phi(12, n_det);
+    assert!(
+        builders.0 - one.0 <= CAP + held,
+        "the builders' tile past the cap"
+    );
     let (adjoint, one) = (
         f.adjoint_scratch(n_det).unwrap(),
         f.adjoint_scratch(1).unwrap(),
     );
-    assert!(adjoint.0 - one.0 <= CAP, "the adjoint's tile past the cap");
+    assert!(
+        adjoint.0 - one.0 <= CAP + held,
+        "the adjoint's tile past the cap"
+    );
     let qd = qd_adjoint::adjoint_scratch(&f, n_det, (0, 0)).unwrap();
     let one = qd_adjoint::adjoint_scratch(&f, 1, (0, 0)).unwrap();
     assert!(
-        qd.0 - one.0 <= 2 * CAP + 3 * n_det,
+        qd.0 - one.0 <= 2 * CAP + 3 * n_det + held,
         "the QD adjoint's tiles past the cap: {} doubles over one determinant's",
         qd.0 - one.0
     );
@@ -80,7 +94,7 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
         electrons: 4,
     };
     let n_det = choose(4, 2).pow(2);
-    assert!(f.builders_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det));
+    assert!(f.builders_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det, n_det));
     assert!(f.adjoint_scratch(n_det).unwrap().0 >= rdm3_adjoint_scratch_len(4, n_det, true));
 }
 
@@ -141,7 +155,8 @@ fn the_aux_batches_are_capped_and_a_small_case_is_one_batch() {
 /// At L-RSB's CAS(12,12), the builders' tangent (the NEVPT2 Hessian's t_x
 /// run) declares its `rdm3` tile under the cap, as the builders do, not
 /// at every one of the 924² determinants (#4037): past its tile of one
-/// determinant only the cap and the moved vector, and the whole
+/// determinant only the cap, the moved vector and `rdm3`'s Φ and Φ̃, and
+/// the whole
 /// declaration (B_vv and its tangent most of it) under the uncapped tile
 /// alone; at CAS(4,4), 36 determinants, one tile, every
 /// determinant's.
@@ -154,11 +169,11 @@ fn the_tangents_rdm3_tile_is_capped_and_a_small_vector_is_one_tile() {
         f.tangent_scratch(1).unwrap().0,
     );
     assert!(
-        tangent - one <= CAP + n_det,
+        tangent - one <= CAP + n_det + phi(12, n_det),
         "the tangent's tile past the cap: {} doubles over one determinant's",
         tangent - one
     );
-    let uncapped = rdm3_scratch_len(12, n_det);
+    let uncapped = rdm3_scratch_len(12, n_det, n_det);
     assert!(
         tangent < uncapped,
         "the tangent declares {tangent} doubles, the uncapped tile {uncapped}"
@@ -175,5 +190,5 @@ fn the_tangents_rdm3_tile_is_capped_and_a_small_vector_is_one_tile() {
         electrons: 4,
     };
     let n_det = choose(4, 2).pow(2);
-    assert!(f.tangent_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det));
+    assert!(f.tangent_scratch(n_det).unwrap().0 >= rdm3_scratch_len(4, n_det, n_det));
 }

@@ -345,7 +345,7 @@ impl Functional {
     /// `InvalidConfig` for an einsum the lowering refuses at these counts.
     pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
         let s = Shape::of(self);
-        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, w));
+        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w));
         let mut device = h2e_scratch(s.a).max(rdm3);
         for build in BUILDS {
             for term in build.terms {
@@ -516,7 +516,7 @@ impl Functional {
         let (m, q) = (s.m(), s.q);
         let width = core_run(&s);
         let mut device = h2e_scratch(s.a)
-            .max(capped(n_det, |w| rdm3_scratch_len(s.a, w)))
+            .max(capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w)))
             .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
             .max(m * m)
             .max(m * q)
@@ -2120,7 +2120,9 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let eri = &front[F::Eri as usize];
             match vector {
                 Some(vector) => {
-                    let mut tile = tile_of(scratch, vector.len(), |w| rdm3_scratch_len(s.a, w));
+                    let mut tile = tile_of(scratch, vector.len(), |w| {
+                        rdm3_scratch_len(s.a, vector.len(), w)
+                    });
                     rdm3(
                         gpu,
                         (alpha, beta),

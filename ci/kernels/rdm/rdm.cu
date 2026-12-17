@@ -42,6 +42,16 @@
 // the full layout; fb_ci_rdm3_fold_pack packs the other vector of the
 // transition build's gemvs onto that triangle.
 //
+// The forward builds run one hop at a time (#4235, the port of
+// experimental/rdm3_digests' fused.cu and combined.cu): Φ[J, pq] =
+// <c| E_pq |J> of every determinant over its own links once, then per tile
+// B = [R | W_ca | W_ac] (or R alone) over a column's own links, one warp a
+// column summing in shared memory, each W term a row of Φ̃ = Φ consume^T,
+// and L2 from a column's alpha and beta link of each pair, found through
+// a pair index, each a row of Φ; after the tiles a scatter moves the one
+// gemm's Out into the n⁶ tensors. The two-hop gather stays for the
+// adjoints.
+//
 // Under rdm.h's extern "C", enqueue-only launch wrappers (docs/gpu_layer.md,
 // "From bridge to C ABI"), so the status is the C ABI's wwr_get_last_error()
 // and no vendor code crosses.
@@ -315,6 +325,218 @@ __global__ void __launch_bounds__(kFourWarps)
   triangle_strings(static_cast<int32_t>(element), a, b);
   const double scale = a != b ? kSqrt2 : 1.0;
   packed[element] = scale * c[(static_cast<size_t>(a) * static_cast<size_t>(m)) + b];
+}
+
+// The most orbitals the one-hop kernels take (#4235): B's row of one
+// determinant, 3 n² doubles, four warps' of it in shared memory, 24 KiB at
+// the bound.
+constexpr int32_t kMaxOneHopOrbitals = 16;
+
+// What a one-hop gather writes a column: R alone (n² rows, <K| E_tu |c>),
+// B = [R | W_ca | W_ac] (3 n²), or Φ (n², <c| E_pq |K>, R's row transposed).
+enum class OneHop : uint8_t { kR, kB, kPhi };
+
+// The strings (ka, kb) of column element e and the column's weight: the
+// determinant e over n_beta beta strings, or folded, over one set for both
+// spins, the triangle element e, sqrt(2) off the diagonal.
+template <bool Folded>
+__device__ double column_strings(const int32_t e, const int32_t n_beta, int32_t &ka, int32_t &kb) {
+  if constexpr (Folded) {
+    triangle_strings(e, ka, kb);
+    return ka != kb ? kSqrt2 : 1.0;
+  } else {
+    ka = e / n_beta;
+    kb = e % n_beta;
+    return 1.0;
+  }
+}
+
+// The one-hop gather of columns [begin, begin + width) (#4235, the port of
+// experimental/rdm3_digests' fused.cu and combined.cu): one warp a column,
+// walking its K's alpha links then its beta links, each link a+_p a_q |K> =
+// s |J> adding its terms one lane each,
+//   R[qp]        += s c_J                     (<K| E_qp |J> = s)
+//   W_ca[q, a]   += s Φ̃[J, p n + a]  for every a
+//   W_ac[a, p]   += s Φ̃[J, q n + a]  for every a
+//   Φ[pq]        += s c_J                     (<J| E_pq |K> = s)
+// with Φ̃[J, x n + a] = Σ_pq consume[x, a, p, q] Φ[J, pq], so W_ca and W_ac
+// are the consume of the two-hop L2 for each order, by one hop each. An
+// element's lane is fixed by its term, so one lane alone adds into it, in
+// link order, in shared memory; the row is then written whole, times the
+// column's weight. The loop runs the same count in every warp of a block,
+// so its barriers are uniform; a link outside its set or the orbitals is
+// skipped.
+template <OneHop Rows, bool Folded>
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_one_hop_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                        const uint64_t *const alpha_links, const int32_t alpha_per,
+                        const uint64_t *const beta_links, const int32_t beta_per,
+                        const int32_t begin, const int32_t width, const double *const c,
+                        const double *const phi_tilde, double *const out) {
+  // A row is 3 n² doubles: the bound's 24 KiB a block would keep blocks off
+  // an SM that CAS(12,12)'s 13.5 KiB lets on.
+  // dynamic-smem-ok: a runtime size where the bound would cost occupancy
+  extern __shared__ double rows[];
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t row_len = Rows == OneHop::kB ? 3 * nn : nn;
+  const auto lane = static_cast<int32_t>(threadIdx.x % kWarpSize);
+  const auto warp = static_cast<int64_t>(threadIdx.x / kWarpSize);
+  constexpr int64_t kWarps = kFourWarps / kWarpSize;
+  double *const row = rows + (warp * row_len);
+  // R's (or Φ's) term is the last of 2 n + 1 with W, the only one without.
+  const int32_t first = Rows == OneHop::kB ? 0 : 2 * n;
+  const int32_t terms = (2 * n) + 1;
+  for (int64_t base = static_cast<int64_t>(blockIdx.x) * kWarps; base < width;
+       base += static_cast<int64_t>(gridDim.x) * kWarps) {
+    const int64_t k = base + warp;
+    const bool live = k < width;
+    for (int64_t i = lane; i < row_len; i += kWarpSize) {
+      row[i] = 0.0;
+    }
+    __syncthreads();
+    int32_t ka = 0;
+    int32_t kb = 0;
+    double scale = 1.0;
+    if (live) {
+      scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
+      const auto add = [&](const uint64_t l, const int64_t target) {
+        const double s = static_cast<double>(link_sign(l));
+        const int64_t p = link_p(l);
+        const int64_t q = link_q(l);
+        const double *const tilde = phi_tilde + (target * nn);
+        for (int32_t i = first + lane; i < terms; i += static_cast<int32_t>(kWarpSize)) {
+          if (i < n) {
+            row[nn + (q * n) + i] += s * tilde[(p * n) + i];
+          } else if (i < 2 * n) {
+            const int64_t a = i - n;
+            row[(2 * nn) + (a * n) + p] += s * tilde[(q * n) + a];
+          } else if constexpr (Rows == OneHop::kPhi) {
+            row[(p * n) + q] += s * c[target];
+          } else {
+            row[(q * n) + p] += s * c[target];
+          }
+        }
+      };
+      const uint64_t *const a = alpha_links + (static_cast<int64_t>(ka) * alpha_per);
+      for (int32_t e = 0; e < alpha_per; ++e) {
+        const uint64_t l = a[e];
+        if (link_inside(l, n_alpha, n)) {
+          add(l, (static_cast<int64_t>(link_target(l)) * n_beta) + kb);
+        }
+      }
+      const uint64_t *const b = beta_links + (static_cast<int64_t>(kb) * beta_per);
+      for (int32_t e = 0; e < beta_per; ++e) {
+        const uint64_t l = b[e];
+        if (link_inside(l, n_beta, n)) {
+          add(l, (static_cast<int64_t>(ka) * n_beta) + link_target(l));
+        }
+      }
+    }
+    __syncthreads();
+    if (live) {
+      double *const to = out + (k * row_len);
+      for (int64_t i = lane; i < row_len; i += kWarpSize) {
+        to[i] = scale * row[i];
+      }
+    }
+    __syncthreads();
+  }
+}
+
+// index[string, rs] = s (target + 1) of the string's link whose pair (p, q)
+// is rs, or 0 for none, as a double (exact below 2^53): one thread an
+// element. A string's links of one spin replace distinct pairs, so there is
+// at most one; a link outside the set or the orbitals is none.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_pair_index_kernel(const int32_t n, const int32_t count, const uint64_t *const links,
+                           const int32_t per, double *const index) {
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (at >= nn * count) {
+    return;
+  }
+  const int64_t rs = at % nn;
+  const uint64_t *const list = links + ((at / nn) * per);
+  double found = 0.0;
+  for (int32_t e = 0; e < per; ++e) {
+    const uint64_t l = list[e];
+    if (link_inside(l, count, n) && (static_cast<int64_t>(link_p(l)) * n) + link_q(l) == rs) {
+      found = static_cast<double>(link_sign(l)) * (static_cast<double>(link_target(l)) + 1.0);
+    }
+  }
+  index[at] = found;
+}
+
+// The target string of an index entry, or -1 for none or one past count
+// (a NaN among them), and its sign.
+__device__ int64_t indexed(const double entry, const int32_t count, double &sign) {
+  const double magnitude = fabs(entry);
+  if (!(magnitude >= 1.0 && magnitude <= static_cast<double>(count))) {
+    return -1;
+  }
+  sign = entry < 0.0 ? -1.0 : 1.0;
+  return static_cast<int64_t>(magnitude) - 1;
+}
+
+// L2[k, rs, pq] = <c| E_pq E_rs |K> of column begin + k, n⁴ doubles a column
+// (rs-major), times its weight: from K's alpha and then its beta link of
+// pair rs (the pair indices), each adding s Φ[J, pq]. One thread an
+// element, pq fastest, so a warp reads a contiguous run of one of Φ's rows
+// and writes one of L2's; every element is written once.
+template <bool Folded>
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_one_hop_l2_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                           const double *const alpha_index, const double *const beta_index,
+                           const int32_t begin, const int32_t width, const double *const phi,
+                           double *const l2) {
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t n4 = nn * nn;
+  const int64_t items = n4 * width;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
+       at += stride) {
+    const int64_t k = at / n4;
+    const int64_t rs = (at / nn) % nn;
+    const int64_t pq = at % nn;
+    int32_t ka = 0;
+    int32_t kb = 0;
+    const double scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
+    double v = 0.0;
+    double s = 1.0;
+    const int64_t ta = indexed(alpha_index[(static_cast<int64_t>(ka) * nn) + rs], n_alpha, s);
+    if (ta >= 0) {
+      v += s * phi[(((ta * n_beta) + kb) * nn) + pq];
+    }
+    const int64_t tb = indexed(beta_index[(static_cast<int64_t>(kb) * nn) + rs], n_beta, s);
+    if (tb >= 0) {
+      v += s * phi[(((static_cast<int64_t>(ka) * n_beta) + tb) * nn) + pq];
+    }
+    l2[at] = scale * v;
+  }
+}
+
+// x_b[pq, rs, tu] = out[(rs n² + pq) blocks n² + b n² + tu], n⁶ row-major
+// each, for the blocks (one or three) of Out, column-major blocks n² × n⁴.
+// One thread an element of x_0.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_scatter_kernel(const int64_t n, const int32_t blocks, const double *const out,
+                        double *const x0, double *const x1, double *const x2) {
+  const int64_t nn = n * n;
+  const int64_t n6 = nn * nn * nn;
+  const int64_t ld = blocks * nn;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < n6;
+       at += stride) {
+    const int64_t pq = at / (nn * nn);
+    const int64_t rs = (at / nn) % nn;
+    const int64_t tu = at % nn;
+    const double *const from = out + ((((rs * nn) + pq) * ld) + tu);
+    x0[at] = from[0];
+    if (blocks == 3) {
+      x1[at] = from[nn];
+      x2[at] = from[2 * nn];
+    }
+  }
 }
 
 __global__ void __launch_bounds__(kFourWarps)
@@ -748,6 +970,128 @@ extern "C" fb_launch_status fb_ci_rdm3_fold_pack(const wwr_stream stream, const 
   const int64_t elements = int64_t{m} * (m + 1) / 2;
   rdm3_fold_pack_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
                           static_cast<::wwr::wwrStream_t>(stream)>>>(m, c, packed);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+namespace free_breakfast::ci::device {
+namespace {
+
+// The one-hop gather's launch for one choice of rows and fold: one warp a
+// column, a row of four warps' shared memory a block.
+template <OneHop Rows, bool Folded>
+fb_launch_status one_hop(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
+                         const int32_t n_beta, const uint64_t *const alpha_links,
+                         const int32_t alpha_per, const uint64_t *const beta_links,
+                         const int32_t beta_per, const int32_t begin, const int32_t width,
+                         const double *const c, const double *const phi_tilde, double *const out) {
+  constexpr int64_t kWarps = kFourWarps / kWarpSize;
+  const int64_t row = (Rows == OneHop::kB ? 3 : 1) * int64_t{n} * n;
+  const auto shared = static_cast<size_t>(kWarps * row) * sizeof(double);
+  rdm3_one_hop_kernel<Rows, Folded><<<capped(int64_t{width} * kWarpSize), kFourWarps, shared,
+                                      static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, c, phi_tilde,
+      out);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+} // namespace
+} // namespace free_breakfast::ci::device
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_phi(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
+                      const int32_t n_beta, const uint64_t *const alpha_links,
+                      const int32_t alpha_per, const uint64_t *const beta_links,
+                      const int32_t beta_per, const double *const c, double *const phi) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 ||
+      beta_per < 0 || int64_t{n_alpha} * n_beta > INT32_MAX || alpha_links == nullptr ||
+      beta_links == nullptr || c == nullptr || phi == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  return one_hop<OneHop::kPhi, false>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                      beta_links, beta_per, 0, n_alpha * n_beta, c, nullptr, phi);
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_pair_index(const wwr_stream stream, const int32_t n,
+                                                  const int32_t count, const uint64_t *const links,
+                                                  const int32_t per, double *const index) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || count < 1 || per < 0 || links == nullptr ||
+      index == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  rdm3_pair_index_kernel<<<blocks(int64_t{n} * n * count), free_breakfast::kFourWarps, 0,
+                           static_cast<::wwr::wwrStream_t>(stream)>>>(n, count, links, per, index);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_b(const wwr_stream stream, const bool folded, const bool with_w, const int32_t n,
+                    const int32_t n_alpha, const int32_t n_beta, const uint64_t *const alpha_links,
+                    const int32_t alpha_per, const uint64_t *const beta_links,
+                    const int32_t beta_per, const int32_t begin, const int32_t width,
+                    const double *const c, const double *const phi_tilde, double *const b) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 ||
+      (folded && n_alpha != n_beta) || alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 ||
+      int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_links == nullptr ||
+      beta_links == nullptr || c == nullptr || (with_w && phi_tilde == nullptr) || b == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  if (with_w) {
+    return folded ? one_hop<OneHop::kB, true>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                              beta_links, beta_per, begin, width, c, phi_tilde, b)
+                  : one_hop<OneHop::kB, false>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                               beta_links, beta_per, begin, width, c, phi_tilde, b);
+  }
+  return folded ? one_hop<OneHop::kR, true>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                            beta_links, beta_per, begin, width, c, nullptr, b)
+                : one_hop<OneHop::kR, false>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                             beta_links, beta_per, begin, width, c, nullptr, b);
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_l2(const wwr_stream stream, const bool folded, const int32_t n,
+                     const int32_t n_alpha, const int32_t n_beta, const double *const alpha_index,
+                     const double *const beta_index, const int32_t begin, const int32_t width,
+                     const double *const phi, double *const l2) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 ||
+      (folded && n_alpha != n_beta) || begin < 0 || width < 0 ||
+      int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_index == nullptr ||
+      beta_index == nullptr || phi == nullptr || l2 == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const int64_t items = int64_t{n} * n * n * n * width;
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  if (folded) {
+    rdm3_one_hop_l2_kernel<true><<<capped(items), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_index, beta_index, begin, width, phi, l2);
+  } else {
+    rdm3_one_hop_l2_kernel<false><<<capped(items), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_index, beta_index, begin, width, phi, l2);
+  }
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_scatter(const wwr_stream stream, const int32_t n,
+                                               const int32_t blocks, const double *const out,
+                                               double *const x0, double *const x1,
+                                               double *const x2) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || (blocks != 1 && blocks != 3) || out == nullptr ||
+      x0 == nullptr || (blocks == 3 && (x1 == nullptr || x2 == nullptr))) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t n6 = int64_t{n} * n * n * n * n * n;
+  rdm3_scatter_kernel<<<capped(n6), free_breakfast::kFourWarps, 0,
+                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, blocks, out, x0, x1, x2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

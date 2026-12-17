@@ -323,7 +323,10 @@ use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{Parity, rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3, trans_rdm3_adjoint};
+use fb_ci::rdm::{
+    Parity, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
+    trans_rdm3_adjoint,
+};
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -4296,11 +4299,11 @@ fn store_len(counts: &Counts, roots: usize) -> usize {
         .sum()
 }
 
-/// The `(device, pinned)` doubles PC's walks take: the most of the walk
-/// backwards', each class's second order (Sijrs's SC's) and the lift's
-/// (u's norm and Γ(u, u) held before the more of a lift's and a transition
-/// RDM's tile of one determinant).
-fn pc_walks(counts: &Counts, batch: Batch, lwork: usize) -> Result<(usize, usize)> {
+/// The `(device, pinned)` doubles PC's walks take over `n_det`
+/// determinants: the most of the walk backwards', each class's second
+/// order (Sijrs's SC's) and the lift's (u's norm and Γ(u, u) held before
+/// the more of a lift's and a transition RDM's tile of one determinant).
+fn pc_walks(counts: &Counts, n_det: usize, batch: Batch, lwork: usize) -> Result<(usize, usize)> {
     let n = counts.act;
     let rdms = n.pow(2) + n.pow(4) + n.pow(6);
     let (mut device, mut pinned) =
@@ -4311,7 +4314,7 @@ fn pc_walks(counts: &Counts, batch: Batch, lwork: usize) -> Result<(usize, usize
             _ => {
                 let (ld, lp) = lift_scratch(class, counts, lwork)?;
                 let (hd, hp) = pc_hvp::hvp_scratch(class, counts, batch, lwork)?;
-                let lift = 1 + rdms + ld.max(n.pow(2) + n.pow(4));
+                let lift = 1 + rdms + ld.max(rdm3_scratch_len(n, n_det, 1));
                 (hd.max(lift), hp.max(lp))
             }
         };
@@ -4330,7 +4333,7 @@ fn pc_product_work(
     (batch, lwork): (Batch, usize),
     zc: (usize, usize, usize),
 ) -> Result<(usize, usize)> {
-    let walks = pc_walks(&f.counts, batch, lwork)?;
+    let walks = pc_walks(&f.counts, n_det, batch, lwork)?;
     let (td, tp) = f.adjoint_tangent_scratch(n_det, walks)?;
     Ok((td.max(phi_held(f, n_det) + zc.0), tp.max(zc.1)))
 }
