@@ -82,16 +82,9 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 /// `[gradient] root = 1` and `[nac] states = [0, 1]` in one run: the plan
 /// holds both, and the module's quantities are the runs' apart within its
 /// bars.
-///
-/// Slow (#4103): `qd_nevpt2_gradient_device.rs`' `h8_ring_sa3_states_are_the_richardson_values`
-/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_gradient_and_the_coupling_in_one_run_are_each_alone() {
-    if common::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
     let base = common::fresh_output("qd_nevpt2_gradient_and_nac");
     // The ring's fragment with `extra` after its `[nevpt2]` table, the SCF
     // and the CASSCF loaded from its run directory, writing into `dir`.

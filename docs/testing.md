@@ -3440,14 +3440,6 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gradient at the default `[eri] schwarz_threshold` against the unscreened
   one, the screen's bound's only push case of a derivative (#4103);
   `water_in_cc_pvdz_matches_pyscf` is its fast representative.
-- `fb-steps`' `the_gradient_and_the_coupling_in_one_run_are_each_alone`
-  (`tests/device/qd_nevpt2_gradient_and_nac_device.rs`), a QD state's
-  gradient and coupling in one run against each run alone, the shared
-  run's only push case; the coupling's chain stays in the gate in
-  `examples.rs`' `qd_nevpt2_dw_nac_example` (#4103);
-  `qd_nevpt2_gradient_device.rs`'
-  `h8_ring_sa3_states_are_the_richardson_values` is its fast
-  representative.
 - `fb-steps`'
   `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
   (`tests/device/df_cubic_device.rs`), water's fit part of the cubic
