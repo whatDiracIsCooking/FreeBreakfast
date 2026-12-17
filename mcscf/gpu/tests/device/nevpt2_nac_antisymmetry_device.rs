@@ -93,9 +93,6 @@ use common::water::{
 
 /// SA3 at equal weights, #3332's point.
 const SA3: [f64; 3] = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
-/// The SA solve's gradient tolerance: SA3 at equal weights stalls near
-/// `water`'s 1e-8 (`nevpt2_qd_coupling_device.rs`).
-const SA_TOLERANCE: f64 = 2e-8;
 /// The coupled QD states, P < Q; each is run as (P, Q) and as (Q, P).
 const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
 /// d_PQ + d_QP and h_PQ − h_QP, of the piece's largest norm over the
@@ -257,7 +254,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The pass's tenants first, where its manager calls take them.
         let pass = Pass::new(s, budget, (&mut device, &mut pinned), nr)?;
-        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?.converged_to(SA_TOLERANCE);
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
         let spans = Spans::qd(
             &mut device,
             &mut pinned,
