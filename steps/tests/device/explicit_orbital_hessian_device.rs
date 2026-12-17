@@ -181,9 +181,8 @@ struct Found {
 /// fewer. Needs a GPU.
 ///
 /// Slow (#4250, `docs/testing.md`, "Slow cases"): four Hessians, 1.8 s on
-/// the gfx1200; `mp2_df_hessian_device.rs`'
-/// `waters_explicit_part_matches_the_dense_script` is its family's
-/// representative.
+/// the gfx1200; `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+/// total over every part, is its family's representative (#4103).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
@@ -238,9 +237,15 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// Hessian built from them at the bar. A load of the store with the SCF
 /// not loaded is refused at setup: the blocks are in the writing run's
 /// orbitals, whose signs another SCF need not share. Needs a GPU.
+///
+/// Slow (#4103): `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_mo_store_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let parse = |keys: &str| {
         // `[scf]` once: `WATER`'s, or the keys' where they spell it.
         let water = WATER.replacen("[scf]\n", "", usize::from(keys.contains("[scf]\n")));

@@ -13,9 +13,15 @@ use fb_steps::{ScfStep, run};
 use common::ENERGY_BAR;
 
 /// The water cation, writing nothing: converged to PySCF's energy.
+///
+/// Slow (#4103): `rohf_device.rs`' `the_water_cations_doublet_matches_pyscfs` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_writing_nothing_matches_pyscfs() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(common::data("df_rohf.json")).unwrap())
             .unwrap();

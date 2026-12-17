@@ -349,9 +349,15 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// it did not wait for in a run queue: a host wait or a sleep outside
 /// every stage, more than the bar. The syncs move no number: each run's
 /// energy is the unmeasured run's at the energy bar.
+///
+/// Slow (#4103): `waters_energy_matches_the_recorded_one` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sync_stages_times_the_loop_by_stage() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     const STAGES: [&str; 9] = [
         "broadcast",
         "contract",

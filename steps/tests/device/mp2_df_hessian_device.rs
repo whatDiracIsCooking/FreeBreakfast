@@ -105,9 +105,15 @@ pub(crate) fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
 /// The explicit part, every electron correlated and oxygen's 1s frozen,
 /// rebuilt from its pieces, each within [`REFERENCE_BAR`] of the dense
 /// script's largest element.
+///
+/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_explicit_part_matches_the_dense_script() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     for frozen in [0, 1] {
         let plan = common::planned_and_run(water(frozen));
@@ -134,8 +140,8 @@ fn waters_explicit_part_matches_the_dense_script() {
 /// run within [`PLACEMENT_BAR`] of its largest element.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the calculation's chain three
-/// times; `waters_explicit_part_matches_the_dense_script` is its family's
-/// representative.
+/// times; `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+/// total over every part, is its family's representative (#4103).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {

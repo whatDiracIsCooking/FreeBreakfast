@@ -766,9 +766,16 @@ fn slice(plan: &Plan<MainBus>, k: usize) -> Vec<f64> {
 
 /// The step's elements `x, y ≠ z` against the difference of the Hessian's
 /// fit part, Coulomb's and exchange's; the guard.
+///
+/// Slow (#4103): `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_fit_part_is_the_hessians_difference_along_one_coordinate() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let reference = fd::read(TEST, &taken(), "water");
     let input = perturbed_input();
     let start = std::time::Instant::now();
@@ -868,8 +875,8 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 ///
 /// Slow (#4250, `docs/testing.md`, "Slow cases"): several runs of the
 /// chain at bisected widths, 4.9 s on the gfx1200;
-/// `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
-/// is its family's representative.
+/// `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
+/// its family's representative (#4103).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_e1_fit_terms_match_the_reference() {

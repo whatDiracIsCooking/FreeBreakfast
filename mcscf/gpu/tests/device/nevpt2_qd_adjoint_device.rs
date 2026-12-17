@@ -767,9 +767,14 @@ fn pc_key(floor: &str, name: &str) -> String {
     format!("{floor}/{name}")
 }
 
+/// Slow (#4103): `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_couplings_bars_match_the_difference_along_the_shared_fields_and_each_root() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

@@ -1353,9 +1353,15 @@ fn check(plan: &Plan<Run>) {
 
 /// The stretched water's roots at (0.5, 0.3, 0.2), (0.7, 0.3) and equal
 /// weights against the fixture, and two mixes against the roots'.
+///
+/// Slow (#4103): `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_roots_and_mixes_match_the_fixture() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check(&run(stretched()));
 }
 

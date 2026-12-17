@@ -163,9 +163,15 @@ fn water_with_all_electrons_matches_pyscfs_density() {
 
 /// Two logical GPUs of one card against the plain run, water with its core
 /// frozen: D, ℓ³ and x at [`BAR`].
+///
+/// Slow (#4103): `the_densities_round_trip_through_their_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_the_plain_runs_densities() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let at = |devices: &[i32]| {
         let mut config = density("h2o_ccpvdz_fc", 1);

@@ -151,7 +151,12 @@ const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 // FULL CHAIN: the open shell's ROHF and CASSCF are this one push case's;
 // a run directory's guard would set up and iterate them again, costing the
 // push gate about what the load saves.
+/// Slow (#4103): `fb-mcscf`'s `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast representative.
 fn an_open_shells_pc_over_the_casscf_is_block2s() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let text = std::fs::read_to_string(data().join("nevpt2_open_shell.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     let case = &json["cases"][OPEN_SHELL_CASE];

@@ -179,9 +179,15 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) -> G
 }
 
 /// Skewed water's SC and PC gradients.
+///
+/// Slow (#4103): `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_are_the_richardson_values() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     for contraction in ["sc", "pc"] {
         reaches_the_richardson_values("nevpt2_gradient.json", "h2o_skew_ccpvdz", contraction);
     }
@@ -210,9 +216,15 @@ fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
 /// Skewed water's SC and PC gradients with its O 1s frozen (`frozen_core
 /// = 1`, what `true` resolves to), against
 /// `nevpt2_gradient_frozen_core.json`.
+///
+/// Slow (#4103): `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     for contraction in ["sc", "pc"] {
         reaches_the_richardson_values(
             "nevpt2_gradient_frozen_core.json",

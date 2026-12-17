@@ -116,7 +116,12 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
+/// Slow (#4103): `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its fast representative.
 fn nevpt2_response_files_round_trip() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\

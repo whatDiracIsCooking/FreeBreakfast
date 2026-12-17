@@ -304,9 +304,15 @@ fn gap(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// Both checks of the module's list, over two runs.
+///
+/// Slow (#4103): `the_stretched_waters_hessian_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let case = case();
     let first = common::fresh_output("casscf_hessian_first");

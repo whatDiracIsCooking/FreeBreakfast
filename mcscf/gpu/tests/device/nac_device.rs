@@ -1725,9 +1725,17 @@ fn formaldehyde_sa2_coupling_densities_match_pyscf() {
 }
 
 /// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
+///
+/// Slow (#4103): `fb-steps`' `casscf_nac_device.rs`'
+/// `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check(shared(1));
 }
 
@@ -1987,8 +1995,14 @@ fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
 }
 
 /// The skew H₂CO SA-3: as the SA-2's, T over three roots.
+///
+/// Slow (#4103): `formaldehyde_sa2_combination_is_the_pairs_couplings` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_combination_is_the_pairs_couplings() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check_combination(shared(1));
 }

@@ -627,9 +627,15 @@ pub(crate) fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
+/// Slow (#4103): `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_product_matches_the_difference_of_its_bars() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -680,9 +686,15 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
     }
 }
 
+/// Slow (#4103): `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_product_is_symmetric() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

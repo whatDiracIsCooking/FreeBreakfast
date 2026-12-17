@@ -129,9 +129,15 @@ fn water_with_all_electrons_matches_pyscf() {
 }
 
 /// Carbon monoxide in cc-pVTZ, both 1s cores frozen.
+///
+/// Slow (#4103): `water_with_all_electrons_matches_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxide_with_its_cores_frozen_matches_pyscf() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check("co_ccpvtz");
 }
 
@@ -173,9 +179,15 @@ fn same(what: &str, found: f64, widest: f64) {
 /// Water at the least `mem_per_gpu`, its phases at the narrowest the
 /// grant allows and `B̃_vv` streamed through the residual phase, against
 /// the widest run, every phase in one block and `B̃_vv` resident.
+///
+/// Slow (#4103): `water_with_all_electrons_matches_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_least_grant_gives_the_widest_runs_energy() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let (widest, run) = water(None, &[0]);
     let (_, resident) = run.plan.output(CcsdStep).widths();
